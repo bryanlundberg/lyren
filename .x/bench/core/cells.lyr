@@ -1,0 +1,65 @@
+// A Markdown cell is either " |" or " minimum (median) |" in milliseconds.
+let env.core.(
+  arith.(div, rem),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut),
+  num.(u8, u32),
+  option.(some),
+)
+
+let env.std.num.words.(places, write_digits)
+
+// Lowering refused a table loan beside the mutable buffer (#4409).
+// Take the results of samples.readings by value and return the byte
+// count, or zero for an invalid row or too little output space.
+let {pub} cell_into : (bool, u32, u32, u32) -> mut (slice u8) -> u32 / state :=
+  | (false, _, _, _) _           -> 0
+  | (true, 0, _, _) out          -> empty out
+  | (true, _, least, middle) out -> pair least middle out
+
+let empty : mut (slice u8) -> u32 / state :=
+  | out when 2 ≤ slice.len out -> (
+    out[0] := 32;
+    out[1] := 124;
+    2
+  )
+  | _                          -> 0
+
+// Seven whole digits and one fractional digit per time fit in 24 bytes.
+let pair : u32 -> u32 -> mut (slice u8) -> u32 / state :=
+  | least middle out when 24 ≤ slice.len out -> (
+    out[0] := 32;
+    match milliseconds least 1 out with
+      | at when 0 < at ∧ 2 ≤ slice.len out ∧ at ≤ slice.len out - 2 -> (
+        out[at] := 32;
+        out[at + 1] := 40;
+        let end := milliseconds middle (at + 2) out;
+        finish end out
+      )
+      | _                                                           -> 0
+  )
+  | _ _ _ -> 0
+
+let milliseconds : u32 -> u32 -> mut (slice u8) -> u32 / state :=
+  | us start out -> (
+    let whole  := div us 1000;
+    let digits := places 1 10 whole;
+    match write_digits out 10 digits whole start with
+      | some at when 2 ≤ slice.len out ∧ at ≤ slice.len out - 2 -> (
+        out[at] := 46;
+        out[at + 1] := u8 (48 + rem (div us 100) 10);
+        at + 2
+      )
+      | _                                                       -> 0
+  )
+
+let finish : u32 -> mut (slice u8) -> u32 / state :=
+  | at out when 0 < at ∧ 3 ≤ slice.len out ∧ at ≤ slice.len out - 3 -> (
+    out[at] := 41;
+    out[at + 1] := 32;
+    out[at + 2] := 124;
+    at + 3
+  )
+  | _ _ -> 0

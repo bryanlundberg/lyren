@@ -34,6 +34,12 @@ to check the warmup, ascending and descending values, ties and a short row.
 The [test](core/check_samples.lyr) reads the words with the binary library
 and checks the bytes beside the row as well.
 
+For a populated column the [cell writer](core/cells.lyr) needs a 24-byte
+buffer. It truncates both times to tenths of a millisecond and uses the
+upper middle sample for an even run count. A missing program gives ` |`.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_cells.lyr`
+to check the exact text, sample selection and short buffers.
+
 ## Native process probe
 
 The [native report](native.lyr) uses the [comparison driver](../compare.lyr)
