@@ -13,7 +13,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.compiler.book.keys.(
   handlers, initial_summary, panel_fields, preset_area, presets,
-  root_control, row_count, script_block, statements
+  root_control, row_count, script_block, script_bounds, statements
 )
 let env.package.compiler.book.scan.(find, occurrences, prefix_at)
 
@@ -213,13 +213,9 @@ let connection : bytes -> u32 -> u32 -> u32 :=
     let (valid, pair) := handlers html "<script" module code close;
     let _ := require valid "Two handlers in one script";
     let (first, second) := pair;
-    let ready  := check_reply  html first second;
-    let _      := check_events html ready second;
-    let key    := find_text html "query.addEventListener('keydown'"     second;
-    let focus  := find_text html "first.querySelector('input').focus()" key;
-    let queued := "queueMicrotask(filter)\n";
-    let filter := find_text html queued focus + size queued;
-    expect_at html "invoke(root)\n</script>" filter
+    let ready := check_reply  html first second;
+    let _     := check_events html ready second;
+    check_filter html second close
   )
 
 // The first module returns four NUL-separated fields. Check the
@@ -277,6 +273,54 @@ let check_events : bytes -> u32 -> u32 -> u32 :=
     let buttons := (click, keys, "const filterModule = ");
     let valid   := script_block html ready failed events buttons start end;
     require valid "Picker recovery and events"
+  )
+
+// A failed filter must reveal all entries before hiding the panel and
+// rethrowing. Either handler can then fail without disabling the other.
+let check_filter : bytes -> u32 -> u32 -> u32 :=
+  | html second close -> (
+    let fn       := "function filter() {\n";
+    let listener := "query.addEventListener(";
+    let early    := "listen filter listen";
+    let (accepted, _) := script_bounds early "filter" "listen" 0 (size early);
+    let _ := match accepted with
+      | true  -> fail "Accepted an early filter listener"
+      | false -> 0;
+    let (valid, pair) := script_bounds html fn listener second close;
+    let _ := require valid "Filter before listeners";
+    let (start, events) := pair;
+    let _ := filter_response html fn start events;
+    filter_events html events close
+  )
+
+let filter_response : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | html fn start end -> (
+    let call    := "    const output = runFilter(field(query.value).concat(labels))\n";
+    let request := (fn, "  try {\n", call);
+    let text    := "    const text = decoder.decode(output.subarray(entries.length))\n";
+    let hide   := "    entries.forEach((entry, i) => { entry.hidden = !!output[i] })\n";
+    let result := (text, hide, "    shown.textContent = text\n");
+    let show   := "    panel.hidden = false\n";
+    let reset  := "    entries.forEach(entry => { entry.hidden = false })\n";
+    let restore := (show, "  } catch (error) {\n", reset);
+    let failed  := ("    panel.hidden = true\n", "    throw error\n", "  }\n}\n");
+    let valid   := script_block html request result restore failed start end;
+    require valid "Filter visibility and recovery"
+  )
+
+let filter_events : bytes -> u32 -> u32 -> u32 :=
+  | html start end -> (
+    let input    := "query.addEventListener('input', filter)\n";
+    let key      := "query.addEventListener('keydown', event => {\n";
+    let handlers := (input, key, "  if (event.key !== 'Enter') return\n");
+    let ime      := "  if (event.isComposing || event.keyCode === 229) return\n";
+    let first    := "  const first = [...entries].find(row => !row.hidden)\n";
+    let guards   := (ime, first, "  if (!first) return\n");
+    let select   := "  first.querySelector('input').focus()\n";
+    let focus    := ("  event.preventDefault()\n", select, "})\n");
+    let launch   := ("queueMicrotask(", "filter)\n", "invoke(root)\n");
+    let valid    := script_block html handlers guards focus launch start end;
+    require valid "Filter focus and startup"
   )
 
 // Require text at i and return the position after it.
