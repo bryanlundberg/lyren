@@ -35,6 +35,20 @@ The table holds the letters that [names.lyr](../syntax/names.lyr) accepts.
 and the order of all pairs of marks with the tables of
 [std](../std/text/unicode/normal.lyr).
 
-Three places still tell the spellings apart: the name of a precedence group, the editor
-where it looks for the uses of a name in other files, and an import where it looks for the
-file of a module.
+## Before there is a tree
+
+The [operator pass](notation.md) reads a precedence group before there are nodes
+to number. When the first group with a name outside ASCII enters the table, the
+pass checks the names of tokens for marks. It compares the same ordered scalars
+as the pass over nodes. The spelling of a group stays available until
+the operators have their groups, even after its declaration has left the token
+stream. Layout has finished by then, so its stack and the space for the future
+nodes can hold those spellings.
+
+[One group](../../tests/next/rules/syntax/one_group.lyr) can have different
+spellings in a bound and an operator declaration. A
+[second declaration](../../tests/next/refusals/repeated_group.lyr) with the
+same marks in a canonically equivalent order gets N29 at the second name.
+
+Two places still tell the spellings apart. The editor looks for uses of a name
+in other files, and an import looks for the file of a module.

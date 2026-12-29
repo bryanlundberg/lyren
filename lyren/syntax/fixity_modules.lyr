@@ -8,7 +8,7 @@
 // reads the import as one of a plain name and rejects one that its module keeps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
 // Declarations append rows in source order. Only the suffix behind
 // the last module still has path zero. A module may own just one kind.
@@ -246,3 +246,44 @@ let fx_alike : bytes -> u32 -> u32 -> u32 -> bool :=
     | 0 -> true
     | _ when fx_same b left right -> fx_alike b (left + 1) (right + 1) (count - 1)
     | _                           -> false
+
+// Only a group outside ASCII can have another spelling. Check for
+// marks once, when the first such group enters the table. State 1
+// means ordered forms are present, 2 that byte comparison suffices.
+let fx_normal : u32 := syntax_table_base + 4124
+
+let fx_forms : bytes -> u32 -> u32 :=
+  | b i -> match load_word b fx_normal with
+    | 0 when outside_ascii b (token_row i) -> (
+      let end := token_row (token_count b);
+      match marked_names b syntax_token_base end 12 with
+        | false -> store_word b fx_normal 2
+        | true  -> (
+          let table := composition_table 0;
+          let _ := fx_spell b table (alloc (source_length b * 4)) syntax_token_base end;
+          store_word b fx_normal 1
+        )
+    )
+    | _                                    -> 0
+
+let fx_spell : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b table loose row end -> match row = end with
+    | true  -> 0
+    | false -> (
+      let _ := match node_kind b row with
+        | 1 -> spell_name b table loose b (fx_spelling b row) row
+        | _ -> 0;
+      fx_spell b table loose (row + 12) end
+    )
+
+// The group token may have been erased by fx_finish. Its span stays.
+let fx_group_name : bytes -> u32 -> u32 -> bool :=
+  | b i group -> match load_word b fx_normal with
+    | 1 when token_kind b i = 1 ->
+      same_form b (fx_spelling b (token_row i)) (fx_spelling b (token_row group))
+    | _                         -> fx_same b i group
+
+// After layout, use its stack and the future nodes up to the token
+// table. The 6 bytes per source byte and final zero fit in 1,572,862.
+let fx_spelling : bytes -> u32 -> u32 :=
+  | b i -> handler_columns + node_start b i * 6

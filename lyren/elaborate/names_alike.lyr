@@ -23,12 +23,12 @@ let row_alike     := 16
 // Number the names of the nodes up to last. A unit with more numbers than a node has
 // bits for gets no tree.
 let number_names : bytes -> u32 -> u32 :=
-  | b last -> match marked_names b syntax_node_base last with
+  | b last -> match marked_names b syntax_node_base last 20 with
     | false -> 0
     | true  -> (
       let table := composition_table 0;
       let room  := source_length b * 6 + 16;
-      let loose := alloc room;
+      let loose := alloc (source_length b * 4);
       let forms := alloc room;
       let rows  := alloc (alike_row last);
       let count := form_names b table loose forms rows syntax_node_base last 0;
@@ -41,35 +41,6 @@ let number_names : bytes -> u32 -> u32 :=
         )
     )
 
-// Only a mark in a name can affect comparison. A name in a string hole
-// has its own node, separate from the literal text around it.
-let marked_names : bytes -> u32 -> u32 -> bool :=
-  | b node last -> match node < last with
-    | false -> false
-    | true  -> match node_kind b node with
-      | 1 when holds_mark b (node_start b node) (node_end b node) -> true
-      | _ -> marked_names b (node + 20) last
-
-let holds_mark : bytes -> u32 -> u32 -> bool :=
-  | b i stop -> match i < stop with
-    | false -> false
-    | true  -> match lex_mark b i with
-      | true  -> true
-      | false -> holds_mark b (i + 1) stop
-
-// A name outside ASCII, which alone can have a mark or a letter of the table.
-let outside_ascii : bytes -> u32 -> bool :=
-  | b node -> match node_kind b node with
-    | 1 -> has_wide b (node_start b node) (node_end b node)
-    | _ -> false
-
-let has_wide : bytes -> u32 -> u32 -> bool :=
-  | b i stop -> match i < stop with
-    | false -> false
-    | true  -> match source_byte b i < 128 with
-      | true  -> has_wide b (i + 1) stop
-      | false -> true
-
 // Compare each form as soon as it is ordered. Only earlier forms can
 // already have a row in the same bucket.
 let form_names :
@@ -80,85 +51,16 @@ let form_names :
       let more := match outside_ascii b node with
         | false -> 0
         | true  -> (
-          let at    := form_of b node;
-          let start := node_start b node;
-          let _     := spread_scalars b table loose at start (node_end b node);
-          let _     := order_marks table loose forms at at;
+          let _ := spell_name b table loose forms (form_of b node) node;
           match_name b forms rows node count
         );
       form_names b table loose forms rows (node + 20) last (count + more)
-    )
-
-// End the loose spelling with the same zero as the ordered one.
-let spread_scalars : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b table loose p i stop -> match i < stop with
-    | false -> store_word loose p 0
-    | true  -> match source_byte b i with
-      | c when c < 128 ->
-        spread_scalars b table loose (hold_scalar loose p c) (i + 1) stop
-      | _ -> (
-        let end := lex_sequence_end b i;
-        let x   := lex_scalar b i end;
-        spread_scalars b table loose (spread_letter table loose p x) end stop
-      )
-
-// Keep the class in the top byte of a loose mark. Every Unicode scalar
-// fits in the other three, including letters outside the first plane.
-let class_step := 16777216
-
-// Each letter or the final zero ends the preceding run of marks. The
-// buffers have the same offsets because ordering preserves the length.
-// One mark already has its place, so only sort two or more.
-let order_marks : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | table loose forms start i -> (
-    let x := load_word loose i;
-    match mark_class table x with
-      | 0     -> (
-        let _ := match i - start with
-          | 0 -> 0
-          | 4 -> store_word forms start (load_word loose start % class_step)
-          | _ -> copy_classes loose forms start i start 1;
-        let next := hold_scalar forms i x;
-        match x with
-          | 0 -> 0
-          | _ -> order_marks table loose forms next next
-      )
-      | class -> (
-        let _ := store_word loose i (x + class * class_step);
-        order_marks table loose forms start (i + 4)
-      )
-  )
-
-let copy_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i end p class -> match class < mark_classes + 1 with
-    | false -> p
-    | true  -> (
-      let next := copy_class loose forms i end p class;
-      copy_classes loose forms i end next (class + 1)
-    )
-
-let copy_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i end p class -> match i < end with
-    | false -> p
-    | true  -> (
-      let x    := load_word loose i;
-      let next := match x / class_step = class with
-        | true  -> hold_scalar forms p (x % class_step)
-        | false -> p;
-      copy_class loose forms (i + 4) end next class
     )
 
 let form_sum : bytes -> u32 -> u32 -> u32 :=
   | forms p sum -> match load_word forms p with
     | 0 -> sum + sum / 65536
     | x -> form_sum forms (p + 4) ((sum + x) * 2654435769)
-
-let same_form : bytes -> u32 -> u32 -> bool :=
-  | forms p q -> match load_word forms p = load_word forms q with
-    | false -> false
-    | true  -> match load_word forms p with
-      | 0 -> true
-      | _ -> same_form forms (p + 4) (q + 4)
 
 // Each such name has a row behind the buckets: the sum of its scalars, the first node with
 // the same name, the next one of the bucket and, for the first node of a name, the number
