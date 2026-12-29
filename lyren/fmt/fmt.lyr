@@ -528,14 +528,17 @@ let unchanged : u32 -> u32 -> u32 -> u32 :=
     )
 
 // The window behind the byte x at i, unless it ends a character that reorders text.
+// Every reordering character is made of non-ASCII bytes, so an ASCII byte resets it.
 let refuse_reordering : u32 -> u32 -> u32 -> u32 :=
-  | window x i -> (
-    let next := reordering.seen window x;
-    let c    := reordering.reordering next;
-    match c with
-      | 0 -> next
-      | _ -> reordering.refuse c next (i + 1) reordering.by_bytes
-  )
+  | window x i -> match x < 128 with
+    | true  -> 0
+    | false -> (
+      let next := reordering.seen window x;
+      let c    := reordering.reordering next;
+      match c with
+        | 0 -> next
+        | _ -> reordering.refuse c next (i + 1) reordering.by_bytes
+    )
 
 // Lay out only text that is UTF-8 throughout. In another encoding, the byte
 // of a quote or a bar can be a part of some character. And leave a text alone
@@ -579,16 +582,24 @@ let input_end  := 4294967295
 
 let source_end := 255
 
+let valid_text : bytes -> u32 -> bool -> bool -> bool :=
+  | b i ok ascii -> match ok with
+    | false -> false
+    | true  -> match ascii with
+      | true  -> true
+      | false -> (
+        // A zero ends the source for the lexer but is valid UTF-8. Byte 255
+        // stops validation at this source even in the middle of a scalar.
+        let _ := put (b, i, source_end);
+        utf8_valid_prefix b = i
+      )
+
 let ingest :
-  bytes -> buffers -> u32 -> u32 -> u32 -> bool -> bool -> spelling -> u32 -> u32 :=
-  | b work i x window ok crlf form stop -> match true with
+  bytes -> buffers -> u32 -> u32 -> u32 -> bool -> bool -> bool -> spelling -> u32 ->
+    u32 :=
+  | b work i x window ok ascii crlf form stop -> match true with
     | _ when x = stop -> (
-      // A zero ends the source for the lexer but is valid UTF-8. Byte 255
-      // stops validation at this source even in the middle of a scalar.
-      let _     := put (b, i, source_end);
-      let valid := match ok with
-        | false -> false
-        | true  -> utf8_valid_prefix b = i;
+      let valid := valid_text b i ok ascii;
       // The lexer needs zeros for lookups of up to four bytes.
       let _ := little.store b 0 i;
       let _ := match stop with
@@ -601,19 +612,18 @@ let ingest :
       | 255 -> write 256
       | _   -> (let prefix := print.part b 0 i; unchanged x window i)
     | _ -> (
-      let _       := put (b, i, x);
-      let next    := refuse_reordering window x i;
-      let allowed := match x with
-        | 0               -> false
-        | _ when layout x -> true
-        | _               -> printed x;
-      let safe := match ok with
-        | true  -> allowed
-        | false -> false;
-      let has_cr := match x = 13 with
-        | true  -> true
-        | false -> crlf;
-      ingest b work (i + 1) (read 0) next safe has_cr form stop
+      let _ := put (b, i, x);
+      match true with
+        | _ when x - 32 < 95 -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
+        | _ when x = 10      -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
+        | _ when x = 9       -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
+        | _ when x = 13      -> ingest b work (i + 1) (read 0) 0 ok ascii true form stop
+        | _ when x < 128 ->
+          ingest b work (i + 1) (read 0) 0 false ascii crlf form stop
+        | _ -> (
+          let next := refuse_reordering window x i;
+          ingest b work (i + 1) (read 0) next ok false crlf form stop
+        )
     )
 
 // Only the gaps and shifts of this source can be read. A new parenthesis clears
@@ -633,7 +643,7 @@ let batch : bytes -> buffers -> u32 -> u32 :=
   | b work width -> match true with
     | _ when width = input_end -> 0
     | _ when width = table.max_width -> (
-      let _ := ingest b work 0 (read 0) 0 true false as_written source_end;
+      let _ := ingest b work 0 (read 0) 0 true true false as_written source_end;
       let _ := write source_end;
       batch b work (read 0)
     )
@@ -649,7 +659,7 @@ let main : u32 -> u32 :=
     let work   := buffers (edits, source, laid, align.new_page 262144);
     match read 0 with
       | 252 -> batch b work (read 0)
-      | 254 -> ingest b work 0 (read 0) 0 true false as_written input_end
-      | 255 -> ingest b work 0 (read 0) 0 true false in_blocks  input_end
-      | x   -> ingest b work 0 x 0 true false as_written input_end
+      | 254 -> ingest b work 0 (read 0) 0 true true false as_written input_end
+      | 255 -> ingest b work 0 (read 0) 0 true true false in_blocks  input_end
+      | x   -> ingest b work 0 x 0 true true false as_written input_end
   )
