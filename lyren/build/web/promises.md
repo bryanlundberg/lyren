@@ -64,7 +64,8 @@ JS
 ```
 
 Expect `value (ok "hello", 13)`. The emitted `HostImports` type lists
-the reachable callbacks. The same JS driver works with different modules.
+the reachable callbacks. Different modules can [share a JS driver](poll.md#reuse-a-generated-host)
+when their callback signatures and runtime mode agree.
 Each callback receives the following arguments in declaration order, then
 `{ signal, lifetime }`. Both are abort signals. The first covers just the
 request, the second the whole run. A callback may return a value or a

@@ -49,6 +49,7 @@ test('byte replies append to the destination only on success', async () => {
 test('a destination alone accepts a reply without a JS input', async () => {
   const wasm = build('receive', source.replace(/exchange .* data;/, 'receive data;')
     .replace('let exchange :\n  bytes -> u32 -> ', 'let receive : '))
+  const { run } = await import(pathToFileURL(dir + '/receive.js'))
   const imports = {
     receive({ signal }) {
       assert.equal(signal.aborted, false)
@@ -76,6 +77,7 @@ let main :=
 
 let inspect : bytes -> string -> bytes -> u32 / async, io
 `)
+  const { run } = await import(pathToFileURL(dir + '/views.js'))
   const text = await run({ wasm, imports: {
     inspect(empty, label, part) {
       assert.deepEqual(empty, new Uint8Array())

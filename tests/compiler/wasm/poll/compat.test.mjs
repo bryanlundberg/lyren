@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
+
+const dir = mkdtempSync('.work/test-async-host-')
+after(() => rmSync(dir, { recursive: true, force: true }))
+const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
+const source = name => readFileSync('tests/compiler/wasm/poll/' + name + '.lyr', 'utf8')
+writeFileSync(dir + '/package.json', '{"type":"module"}\n')
+
+function build(name, mode, text, flag = '--js') {
+  const base = dir + '/' + name
+  writeFileSync(base + '.lyr', text)
+  const flags = mode === 'workers' ? ['--wasm-poll', '--workers'] : ['--wasm-' + mode]
+  execFileSync(lyr, [
+    'build', '--dialect', 'full', ...flags, ...(flag ? [flag] : []),
+    base + '.lyr', '--out', base + '.wasm',
+  ])
+  return readFileSync(base + '.wasm')
+}
+
+const driver = name => import(pathToFileURL(dir + '/' + name + '.js'))
+const heartbeat = source('heartbeat')
+const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
+  .replace('next_frame n', 'next_frame true').replace('next_frame : u32', 'next_frame : bool')
+const incompatible = /incompatible Lyren async host/i
+
+for (const mode of ['poll', 'workers', 'jspi']) {
+  test(mode + ' accepts changed code and reordered imports with the same signatures', async () => {
+    const text = source('frames')
+    const reversed = text.replace(/(let elapsed[^\n]+)\n\n(let blend[^\n]+)/, '$2\n\n$1')
+    assert.notEqual(reversed, text)
+    const before = build(mode, mode, text)
+    const wasm = build(mode + 'Changed', mode, reversed.replace('0.5', '1.5'), '')
+    assert.notDeepEqual(wasm, before)
+    const { run } = await driver(mode)
+    const calls = []
+    const imports = {
+      elapsed(x) { calls.push(x); return x },
+      blend(x, y) { return x + y },
+    }
+    const answer = await run({ wasm, imports })
+    assert.deepEqual(calls, [1.5, 0.5])
+    assert.equal(answer, mode === 'jspi' ? 2.5 : 'value 0x1.4p+1\n')
+  })
+
+  test(mode + ' rejects changed input types before calling the host', async () => {
+    const name = mode + 'Args'
+    build(name, mode, heartbeat)
+    const { run } = await driver(name)
+    const other = mode === 'jspi'
+      ? heartbeat.replace('num.(u32)', 'num.(f64, u32)')
+        .replace('next_frame n', 'next_frame 0.5').replace('next_frame : u32', 'next_frame : f64')
+      : boolean
+    const wasm = build(name + 'Other', mode, other, '')
+    const calls = []
+    const imports = { next_frame(x) { calls.push(x); return 0 } }
+    await assert.rejects(run({ wasm, imports }), incompatible)
+    assert.deepEqual(calls, [])
+  })
+
+  test(mode + ' checks missing, duplicate and stale metadata before instantiation', async t => {
+    const name = mode + 'Meta'
+    const wasm = build(name, mode, heartbeat)
+    const { run } = await driver(name)
+    const sections = WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'lyren.host')
+    assert.equal(sections.length, 1)
+    const section = Buffer.concat([Buffer.from('\x00\x1b\x0alyren.host'), Buffer.from(sections[0])])
+    const at = wasm.indexOf(section)
+    assert.ok(at > 0)
+    const bare = Buffer.concat([wasm.subarray(0, at), wasm.subarray(at + section.length)])
+    const stale = Buffer.from(wasm)
+    stale[at + section.length - 1] ^= 1
+    const instantiate = t.mock.method(WebAssembly, 'instantiate')
+    for (const data of [bare, Buffer.concat([wasm, section]), stale]) {
+      await assert.rejects(run({ wasm: data, imports: { next_frame: assert.fail } }), incompatible)
+    }
+    assert.equal(instantiate.mock.callCount(), 0)
+  })
+}
+
+test('a name or a fallible reply changes the poll host even with identical inputs', async () => {
+  const input = `let env.core.(num.(u32), result.(result), task.(async, future))
+
+let main := | () -> (future (read_word 1)).await
+
+let read_word : u32 -> u32 / async, io
+`
+  build('word', 'poll', input)
+  const { run } = await driver('word')
+  const imports = { read_word: assert.fail, other: assert.fail }
+  for (const program of [
+    input.replaceAll('read_word', 'other'),
+    input.replace('-> u32 /', '-> result u32 u32 /'),
+  ]) {
+    const wasm = build('otherWord', 'poll', program, '--types')
+    await assert.rejects(run({ wasm, imports }), incompatible)
+  }
+})
+
+test('JSPI checks the result of main even when the imports match', async () => {
+  const text = source('frames')
+  build('floatResult', 'jspi', text)
+  const other = text.replace('blend second weight', 'let _ := blend second weight; second')
+  const wasm = build('doubleResult', 'jspi', other, '')
+  const { run } = await driver('floatResult')
+  const imports = { elapsed: assert.fail, blend: assert.fail }
+  await assert.rejects(run({ wasm, imports }), incompatible)
+})
+
+test('poll rejects different modes even when import names and types match', async () => {
+  const wasm = build('single', 'poll', heartbeat)
+  const parallel = build('multi', 'workers', heartbeat)
+  const stack = build('stack', 'jspi', heartbeat)
+  const imports = { next_frame: assert.fail }
+  const { run } = await driver('single')
+  for (const bytes of [parallel, stack]) {
+    await assert.rejects(run({ wasm: bytes, imports }), incompatible)
+  }
+  await assert.rejects((await driver('multi')).run({ wasm, imports, maxWorkers: 0 }), incompatible)
+  await assert.rejects((await driver('stack')).run({ wasm, imports }), incompatible)
+})
+
+test('a mismatched worker never receives guest memory', { timeout: 10000 }, async t => {
+  const wasm = build('pool', 'workers', source('workers'))
+  build('other', 'workers', heartbeat)
+  writeFileSync(dir + '/pool.worker.js', readFileSync(dir + '/other.worker.js'))
+  const { run } = await driver('pool')
+  const send = Worker.prototype.postMessage
+  let snapshots = 0
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot || message.words) snapshots++
+    return send.call(this, message, ...rest)
+  })
+  await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
+  assert.equal(snapshots, 0)
+  writeFileSync(dir + '/pool.worker.js', `
+    import { parentPort } from 'node:worker_threads'
+    parentPort.on('message', () => parentPort.postMessage([0, 1, 2]))
+  `)
+  await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
+  assert.equal(snapshots, 0)
+  assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
+})

@@ -12,7 +12,7 @@ export async function run({
   if (maxWorkers && typeof SharedArrayBuffer === 'undefined') {
     throw new Error('Lyren workers require SharedArrayBuffer (cross-origin isolation)')
   }
-  const module = await WebAssembly.compile(wasm ?? await load(caller))
+  const module = await hostModule(wasm, caller)
   const words = maxWorkers ? new Int32Array(new SharedArrayBuffer(512 * 176)) : null
   const url = new URL(import.meta.url)
   url.pathname = url.pathname.replace(/\.js$/, '.worker.js')
@@ -32,9 +32,15 @@ export async function run({
 
   function startWorker() {
     const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })
-    const slot = { worker, job: null }
+    const slot = { worker, job: null, ready: false }
     pool.push(slot)
     const done = data => {
+      if (!slot.ready) {
+        if (data?.hostId !== hostId) return fail(new TypeError('Incompatible Lyren worker'))
+        slot.ready = true
+        if (!signal.aborted) dispatch(slot)
+        return
+      }
       if (data.error) return fail(new Error(data.error))
       slot.job.result = data
       slot.job.resolve()
@@ -53,6 +59,18 @@ export async function run({
     return slot
   }
 
+  // Capture memory at the spawn point. Only send it to a worker that
+  // acknowledged this host, once per worker even across multiple scopes.
+  function dispatch(slot) {
+    const { snapshot } = slot.job
+    slot.job.snapshot = null
+    try {
+      slot.worker.postMessage({ module, words, snapshot, renew }, [snapshot.memory])
+    } catch (error) {
+      fail(error)
+    }
+  }
+
   const host = {
     signal,
     renew,
@@ -64,12 +82,13 @@ export async function run({
       const id = ++next
       const slot = pool.find(s => s.job === null) ?? startWorker()
       const { promise, resolve } = Promise.withResolvers()
-      slot.job = { promise, resolve, result: null }
-      jobs.set(id, slot)
       const snapshot = {
         memory: memory.buffer.slice(0), pc: pc.value, sp: sp.value, rp: rp.value,
       }
-      slot.worker.postMessage({ module, words, snapshot, renew }, [snapshot.memory])
+      slot.job = { promise, resolve, snapshot, result: null }
+      jobs.set(id, slot)
+      if (slot.ready) dispatch(slot)
+      else slot.worker.postMessage({ hostId })
       return id
     },
     join: id => jobs.get(id).job.promise,

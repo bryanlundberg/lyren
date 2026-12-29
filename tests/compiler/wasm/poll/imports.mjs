@@ -96,13 +96,12 @@ let sample : f32 -> f64 -> f64 / async, io
     assert.equal(Buffer.from(output).toString(), 'value 0x1.0000000000001p+0\n')
   })
 
-  test('named imports share a driver and retain their types on a cache hit', async () => {
+  test('a cache hit retains named imports and rejects a timer-only guest', async () => {
     build(named, 'plainImports')
     build(named, 'named', '--js')
     build(named, 'importTypes', '--types')
     assert.deepEqual(bytes('named'), bytes('plainImports'))
     assert.deepEqual(bytes('named'), bytes('importTypes'))
-    assert.deepEqual(readFileSync(file('named.js')), readFileSync(file('app.js')))
     const types = readFileSync(file('importTypes.d.ts'), 'utf8')
     const api = readFileSync(file('named.d.ts'), 'utf8')
     assert.doesNotMatch(api, /PollImports|PollExports|PollOperation/)
@@ -111,6 +110,7 @@ let sample : f32 -> f64 -> f64 / async, io
     assert.match(types, /'fetch_text': \(arg0: string,/)
     assert.match(types, /'count_after': \(arg0: number, arg1: number,/)
     const { run } = await import(pathToFileURL(file('named.js')))
+    await assert.rejects(run({ wasm: bytes('app') }), /Incompatible Lyren async host/)
     const wasm = bytes('named')
     const inherited = Object.create({ fetch_text: () => 'ok', count_after: () => 0 })
     await assert.rejects(run({ wasm, imports: inherited }), /Missing Lyren import/)

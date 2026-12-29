@@ -30,6 +30,9 @@ for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jsp
   writeFileSync(path + '.lyr', program)
   serve(name, target, path + '.lyr', parallel)
 }
+// Simulate a stale script next to a newly deployed guest.
+files.set('/mixed.js', files.get('/frames.js'))
+files.set('/mixed.wasm', files.get('/stream.wasm'))
 
 function serve(name, target, source, parallel = false) {
   const path = dir + '/' + name
@@ -84,6 +87,11 @@ for (const engine of [chromium, firefox, webkit]) {
       })
     })
     assert.deepEqual(step, [[1, 0.625], 0xffffffff])
+    const mismatch = await page.evaluate(async () => {
+      const { run } = await import('/mixed.js')
+      return run().catch(error => error.message)
+    })
+    assert.match(mismatch, /Incompatible Lyren async host/)
     const frames = await page.evaluate(async () => {
       const { run } = await import('/frames.js')
       const times = [], calls = []

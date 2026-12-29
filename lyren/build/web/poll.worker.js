@@ -1,5 +1,13 @@
+let ready = false
+
 // Keep the message port live while Atomics.waitAsync is pending.
-async function child({ module, words, snapshot, renew }, reply) {
+async function child(message, reply) {
+  if (!ready) {
+    if (message?.hostId !== hostId) return reply({ error: 'Incompatible Lyren worker' })
+    ready = true
+    return reply({ hostId })
+  }
+  const { module, words, snapshot, renew } = message
   try {
     reply(await drive(module, words, { suspend: p => p, renew }, snapshot))
   } catch (error) {

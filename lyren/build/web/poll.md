@@ -46,7 +46,8 @@ get a private memory snapshot even when they reuse a Worker.
 
 With `--js`, import `run` and the types `RunOptions` and `HostImports` from
 the ES module. The driver handles tickets, control operations and Worker state.
-Keep the generated files together when you deploy the application.
+Keep the generated files together when you deploy the application. To pass
+other Wasm bytes to `run`, check [host compatibility](#reuse-a-generated-host).
 
 If you previously imported `PollImports`, `PollExports` or `PollOperation`
 from that module, build with `--types` and
@@ -152,6 +153,57 @@ const text = await run(options) // "value 42\n", delays is [1]
 A rejected wait rejects `run` with the original reason and abandons the
 instance. A guest failure rejects with an Error containing the transcript.
 A trap propagates as a WebAssembly.RuntimeError.
+
+## Reuse a generated host
+
+You can change the program body or reorder declarations and still use the
+same `run({ wasm, imports })`. The runtime mode and the set of reachable
+callbacks must match. Each callback keeps its name, argument order, numeric
+widths, result type and ability to return an error. For example, changing
+`next_frame` from `u32 -> u32` to `bool -> u32` would otherwise pass a
+boolean to code that expects a number.
+
+After [setup](#prepare-the-example), run this in the same shell. The second
+program starts counting at seven. The third needs a different argument type.
+
+```bash
+loop=tests/compiler/wasm/poll/heartbeat.lyr
+sed 's/frames 0/frames 7/' "$loop" > "$out/seven.lyr"
+sed 's/num.(u32)/bool.(bool, true), num.(u32)/; s/next_frame n/next_frame true/;
+     s/next_frame : u32/next_frame : bool/' "$loop" > "$out/flag.lyr"
+"$lyr" build --dialect full --wasm-poll --js "$loop" --out "$out/loop.wasm"
+for name in seven flag; do
+  "$lyr" build --dialect full --wasm-poll "$out/$name.lyr" --out "$out/$name.wasm"
+done
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { run } from './loop.js'
+
+const calls = []
+const imports = { next_frame(n) { calls.push(n); return 0 } }
+const start = async name => run({ wasm: await readFile(name + '.wasm'), imports })
+process.stdout.write(await start('loop'))
+process.stdout.write(await start('seven'))
+await assert.rejects(start('flag'), /Incompatible Lyren async host/)
+assert.deepEqual(calls, [0, 7])
+JS
+)
+```
+
+Expect `value 0` and `value 7`. The third call rejects before instantiation.
+The same check distinguishes timer-only poll, poll with host I/O,
+[Workers](workers.md#generate-the-host) and [JSPI](jspi.md#choose-the-target).
+It also covers the JSPI entry result and changes to the runtime protocol.
+
+Keep custom sections when packaging Wasm. If the private compatibility
+marker is missing, duplicated or different, rebuild and deploy all files
+together. This check catches accidental mixups. It cannot authenticate
+code or check a stale `.d.ts` at runtime. Keep declarations with their JS.
+Custom hosts can ignore the marker. Its representation and the raw ABI
+are internal to the toolchain.
 
 ## Generate Wasm and drive it yourself
 

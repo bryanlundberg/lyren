@@ -58,7 +58,7 @@ let build_poll : dialect_choice -> native_room -> u32 -> u32 :=
 
 let write_poll :
   wasm_host -> bool -> (u32, u32, u32) -> u32 -> u32 -> product_state -> u32 :=
-  | host workers (types, js, child) place product state -> (
+  | host workers paths place product state -> (
     // The private cache keeps the import signatures ahead of the Wasm
     // magic. Binding choices never enter the cache key or change the Wasm.
     let imports := starts product "I";
@@ -68,9 +68,56 @@ let write_poll :
         (slice product offset (length product), slice product 1 offset)
       )
       | false -> (product, literal "");
-    let _ := poll_bindings host workers imports rows types js child;
-    let _ := publish_binding place wasm;
-    report_build place (length wasm) state
+    let mode := match true with
+      | _ when workers -> "workers:1"
+      | _ when imports -> "poll-io:1"
+      | _              -> "poll:1";
+    let id     := host_id mode rows 0;
+    let output := host_module wasm id;
+    let _      := poll_bindings host workers imports rows paths id;
+    let _      := publish_binding place output;
+    report_build place (length output) state
+  )
+
+// Change the mode revision when its runtime protocol changes. A different
+// body or declaration order can still use the same callbacks. Hash the
+// checked signatures in name order, including reply kinds and number widths.
+let host_id : bytes -> u32 -> u32 -> u32 :=
+  | mode rows result -> (
+    let b     := buffer rows;
+    let order := host_order b 0 [];
+    let hash  := host_hash b order (hash_start mode);
+    literal (key_bytes hash result 0)
+  )
+
+let host_order : bytes -> u32 -> [(u32, u32)] -> [(u32, u32)] :=
+  | b i rows -> match get (b, i) with
+    | 0 -> rows
+    | _ -> (
+      let end := line_end b i;
+      host_order b (end + 1) (insert_host b (i + 3) end rows)
+    )
+
+let insert_host : bytes -> u32 -> u32 -> [(u32, u32)] -> [(u32, u32)] :=
+  | b i end rows -> match rows with
+    | [] -> [(i, end)]
+    | [(j, last), ..more] -> match sorts_behind b i end b j last with
+      | true  -> [(j, last), ..insert_host b i end more]
+      | false -> [(i, end), ..rows]
+
+let host_hash : bytes -> [(u32, u32)] -> (u32, u32) -> (u32, u32) :=
+  | b rows hash -> match rows with
+    | []               -> hash
+    | [(i, end), ..xs] -> host_hash b xs (hash_bytes b i end hash)
+
+// One private custom section with a ten-byte name and sixteen hex digits.
+let host_module : u32 -> u32 -> u32 :=
+  | wasm id -> cat wasm (literal "\x00\x1b\x0alyren.host") id
+
+let host_script : u32 -> u32 -> u32 :=
+  | id script -> (
+    let header := cat (literal "const hostId = '") id (literal "'\n");
+    append header script
   )
 
 let wasm_stem : u32 -> u32 :=
@@ -186,8 +233,8 @@ let stacked_module :
   )
 
 let poll_bindings :
-  wasm_host -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | host workers promises rows types js child -> match host with
+  wasm_host -> bool -> bool -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | host workers promises rows (types, js, child) id -> match host with
     | bare_wasm  -> 0
     | typed_host -> (
       let raw := match true with
@@ -212,10 +259,10 @@ let poll_bindings :
       let _    := match workers with
         | true  -> (
           let worker := file (sibling_path (literal "poll.worker.js"));
-          publish_binding child worker
+          publish_binding child (host_script id worker)
         )
         | false -> 0;
-      let _ := publish_binding js glue;
+      let _ := publish_binding js (host_script id glue);
       publish_binding types (cat (host_types rows) fuel api)
     )
 

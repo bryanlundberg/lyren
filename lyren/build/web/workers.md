@@ -48,6 +48,12 @@ Cross-Origin-Embedder-Policy: require-corp
 
 Each call to `run` creates its own pool. The host starts Workers on demand
 and reuses them across scopes once the parent has read the last result word.
+Each new Worker confirms [host compatibility](poll.md#reuse-a-generated-host)
+once, before receiving the compiled module, memory snapshot or shared mutex
+table. Reuse skips that exchange. A mismatched Worker rejects the run with
+`Incompatible Lyren worker`. The parent may already have done work, so
+refresh the generated files before starting a new run.
+
 The pool keeps idle Workers until the run finishes, fails or is cancelled.
 `maxWorkers` limits the number of outstanding children across scopes, from
 0 to 16, default 16. A scope of size n can use at most n − 1 children.

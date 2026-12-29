@@ -32,10 +32,13 @@ let build_jspi : dialect_choice -> native_room -> u32 -> u32 :=
         check_place types files
       );
     let (header, _, wasm) := wasm_library files jspi_entry;
-    let _ := match js with
+    let result := slice header 0 1;
+    let rows   := slice header 1 (length header);
+    let id     := host_id "jspi:1" rows result;
+    let _      := match js with
       | false -> 0
-      | true  -> jspi_bindings header code types;
-    publish_wasm place wasm
+      | true  -> jspi_bindings result rows code types id;
+    publish_wasm place (host_module wasm id)
   )
 
 let jspi_refusal : bytes -> u32 -> u32 :=
@@ -48,17 +51,15 @@ let jspi_refusal : bytes -> u32 -> u32 :=
 
 // Only Coda names and numeric tags can occur in these rows. HostImports
 // describes the JS callbacks before the driver wraps them in Suspending.
-let jspi_bindings : u32 -> u32 -> u32 -> u32 :=
-  | answer code types -> (
-    let result := slice answer 0 1;
-    let rows   := slice answer 1 (length answer);
-    let tag    := cat (literal "const resultTag = '") result (literal "'\n");
-    let table  := cat (literal "const signatures = [\n")
+let jspi_bindings : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | result rows code types id -> (
+    let tag   := cat (literal "const resultTag = '") result (literal "'\n");
+    let table := cat (literal "const signatures = [\n")
       (jspi_entries rows (buffer rows) 0) (literal "]\n");
     let glue := file (sibling_path (literal "jspi.js"));
     let api  := file (sibling_path (literal "jspi.d.ts"));
     let defs := cat (host_types rows) (lf 0) api;
-    let _    := publish_binding code (cat tag table glue);
+    let _    := publish_binding code (host_script id (cat tag table glue));
     publish_binding types defs
   )
 

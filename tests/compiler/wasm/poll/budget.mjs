@@ -45,6 +45,7 @@ export function testBudget({ build, bytes, file, run }) {
     const program = readFileSync(source, 'utf8').replaceAll('next_frame', name)
     writeFileSync(file('names.lyr'), program)
     build(file('names.lyr'), 'names', '--js')
+    const { run } = await import(pathToFileURL(file('names.js')))
     const imports = { [name]: n => Number(n < count) }
     const output = await run({ wasm: bytes('names'), imports, fuel: 'per-poll' })
     assert.equal(output, 'value ' + count + '\n')
@@ -91,6 +92,7 @@ let count : u32 -> u32 / diverge :=
 let main := | () -> count (future (start 0)).await
 `)
     build(file('longTurn.lyr'), 'longTurn', '--js')
+    const { run } = await import(pathToFileURL(file('longTurn.js')))
     const wasm = smallBudget(bytes('longTurn'))
     let calls = 0
     const imports = { start() { calls++; return 1000000 } }

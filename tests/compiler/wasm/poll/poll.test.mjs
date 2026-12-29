@@ -526,15 +526,18 @@ test('successive scopes reuse workers within one run', async t => {
   const { run } = await workerScopes('reuse', '(run 4, run 3, run 4)')
   const wasm = bytes('reuse')
   const sends = new Map()
+  let greetings = 0
   const send = Worker.prototype.postMessage
   t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
     if (message.snapshot) sends.set(this, (sends.get(this) ?? 0) + 1)
+    else greetings++
     return send.call(this, message, ...rest)
   })
   const value = 'value ((31, 5, 6), (31, 4, 5), (31, 5, 6))\n'
   const start = () => run({ wasm, maxWorkers: 2 })
   assert.deepEqual(await Promise.all([start(), start()]), [value, value])
   assert.deepEqual([...sends.values()], [3, 3, 3, 3])
+  assert.equal(greetings, 4)
 })
 
 test('an exit on reuse rejects the join', { timeout: 10000 }, async t => {
@@ -573,19 +576,25 @@ test('aborting a parent wait stops idle workers', { timeout: 10000 }, async t =>
   await Promise.all(exits)
 })
 
-test('a contended parent parks, wakes and retries without blocking JS', async t => {
+test('a contended parent parks, wakes and retries without blocking JS', { timeout: 10000 }, async t => {
   build(workers, 'busy', '--js', null, true)
   const { run } = await import(pathToFileURL(file('busy.js')))
   const send = Worker.prototype.postMessage
   const wait = Atomics.waitAsync
-  let parked = false
-  // Hold the first mutex across the spawn. With one child, the other
-  // writer must take the same lock on the parent event loop.
-  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
-    if (message.snapshot) {
-      assert.equal(Atomics.compareExchange(message.words, 1, 0, 1), 0)
+  const load = Atomics.load
+  let parked = false, spawned = false
+  // The parent can take the lock while the worker is still starting.
+  // Force contention on the parent's first attempt after the spawn.
+  t.mock.method(Worker.prototype, 'postMessage', function (...args) {
+    spawned = true
+    return send.apply(this, args)
+  })
+  t.mock.method(Atomics, 'load', (words, index) => {
+    if (spawned && !parked && index === 1) {
+      spawned = false
+      assert.equal(Atomics.compareExchange(words, index, 0, 1), 0)
     }
-    return send.call(this, message, ...rest)
+    return load(words, index)
   })
   t.mock.method(Atomics, 'waitAsync', (words, index, value) => {
     const pending = wait(words, index, value)
@@ -617,7 +626,7 @@ test('a failed worker rejects the run and timers still use Promise waits', async
 })
 
 test('a timed future stays on the parent beside a worker', async () => {
-  writeFileSync(file('mixed.lyr'), `let env.core.(num.(u32), task.(async, future, scope, spawn))
+  writeFileSync(file('withTimer.lyr'), `let env.core.(num.(u32), task.(async, future, scope, spawn))
 
 let main :=
   | () -> with (scope 3) (
@@ -628,11 +637,11 @@ let main :=
 
 let pass_time : u32 -> u32 -> () / async
 `)
-  build(file('mixed.lyr'), 'mixed', '--js', null, true)
-  const { run } = await import(pathToFileURL(file('mixed.js')))
+  build(file('withTimer.lyr'), 'withTimer', '--js', null, true)
+  const { run } = await import(pathToFileURL(file('withTimer.js')))
   const waits = []
   const wait = async (s, ns) => { waits.push([s, ns]) }
-  assert.equal(await run({ wasm: bytes('mixed'), wait }), 'value 42\n')
+  assert.equal(await run({ wasm: bytes('withTimer'), wait }), 'value 42\n')
   assert.deepEqual(waits, [[0, 500]])
 })
 

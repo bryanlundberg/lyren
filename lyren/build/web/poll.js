@@ -5,11 +5,12 @@ export async function run({
 } = {}) {
   signal?.throwIfAborted()
   const renew = renewal(fuel)
+  const module = await hostModule(wasm, signal)
   const output = []
   const callbacks = readFile ? { ...imports, readFile } : imports
   const requests = promiseHost(callbacks, { wait, signal, now })
   let pending
-  const { instance, module } = await WebAssembly.instantiate(wasm ?? await load(signal), {
+  const instance = await WebAssembly.instantiate(module, {
     env: {
       wait(s, ns) { pending = () => requests.suspend(s >>> 0, ns) },
       control(op, a, b) {

@@ -12,9 +12,12 @@
 | Separately built component consumer | [`--world WIT`](next.md#components) | The exports of an explicitly versioned WIT world |
 
 Ship generated JS, declarations, any Worker script and Wasm together.
-The JS API hides the calling convention. A custom host depends on the
-experimental ABI of a particular build. Regenerate its bindings and test
-the host when rebuilding. For a separately versioned interface, check the
+The JS API hides the calling convention. You can
+[reuse an async host](web/poll.md#reuse-a-generated-host) when the runtime
+mode, callback signatures and any JSPI result type match.
+A custom host depends on the experimental ABI of a particular build.
+Regenerate its bindings and test the host when rebuilding.
+For a separately versioned interface, check the
 [types supported by the component builder](next.md#components) first.
 See the [WebAssembly profiles in the specification](../.x/spec/35-abi.md#webassembly).
 

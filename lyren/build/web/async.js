@@ -1,3 +1,14 @@
+// The driver and the guest must agree before any Wasm start function or
+// callback can run. Instantiate this exact module, even for mutable inputs.
+async function hostModule(wasm, signal) {
+  const module = await WebAssembly.compile(wasm ?? await load(signal))
+  signal?.throwIfAborted()
+  if (!matchesSection(module, 'lyren.host', hostId)) {
+    throw new TypeError('Incompatible Lyren async host. Rebuild the JS and Wasm together.')
+  }
+  return module
+}
+
 // A callback may ignore cancellation. Stop waiting for it and detach the
 // listener after every suspension so a long stream retains no old waits.
 function interruptible(task, signal) {

@@ -19,6 +19,7 @@ export async function run({ wasm, imports, signal } = {}) {
       typeof WebAssembly.promising !== 'function') {
     throw new Error('This host lacks WebAssembly JSPI. Build with --wasm-poll instead.')
   }
+  const module = await hostModule(wasm, signal)
   const scope = new AbortController()
   const lifetime = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal
   const suspend = suspender(lifetime)
@@ -35,8 +36,7 @@ export async function run({ wasm, imports, signal } = {}) {
         return toWasm(name, tags[0], reply)
       })
     }
-    const bytes = wasm ?? await load(lifetime)
-    const { instance } = await WebAssembly.instantiate(bytes, { 'lyren:jspi': bindings })
+    const instance = await WebAssembly.instantiate(module, { 'lyren:jspi': bindings })
     lifetime.throwIfAborted()
     const result = await WebAssembly.promising(instance.exports.main)()
     return fromWasm(resultTag, result)
