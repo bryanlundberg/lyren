@@ -138,7 +138,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | bounded_signs | The same at `i8`, `i16`, `i32` and `i64`, whose results leave the type on either side. | the lines that Python's integers give |
 | library_function | `compose`, `constant`, `flip`, `on` and `same` of [env.std.function](../../../lyren/std/next/README.md#functions) on words. | `log 7 15`, `log 50 9`, `log before`, `log after`, then `value 15` |
 | library_option | Each function of [env.std.option](../../../lyren/std/next/README.md#optional-values) but `filter` and `flatten`, on words. | `log 6 5`, `log 21 7` twice, each after `log spare`, then `value some 4` |
-| library_pull | `all`, `find` and `nth` of [env.std.iter.pull](../../../lyren/std/next/iter.md) exhaust an owned source. | each ignored box drops before the next read, then the source drops, giving `value (true, 0, 0)` |
+| library_pull | `all`, `find` and `nth` of [env.std.iter.pull](../../../lyren/std/next/iter.md) consume owned sources. | each ignored box drops before another read, and a false predicate closes the source after just one pull, giving `value (true, 0, 0, false)` |
 | int_wrap | `+`, `-` and `*` at each width, through inputs and results. | eight logs from `log 44` to `log 2147483647`, then `value -128` |
 | int_order | Signed and unsigned orders of the same bits, with a numeral on either side. | `value true` |
 | int_match | Negative numeral patterns and a final name of an `i8`. | `log 127`, `log 0`, `log -100`, then `value 97` |
