@@ -1,6 +1,7 @@
 // What a use of a generic function gives its parameters beside the types of its
 // arguments: the indexes that the checker found, and braces such as {a := u8}, which a
-// value of the unit may take too. The rows of the instances are in instances.lyr.
+// value of the unit may take too, as it takes the type of its place. The rows of the
+// instances are in instances.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -148,3 +149,70 @@ let only_braces : bytes -> u32 -> bool :=
     | _ -> match node_with b argument tree_group 123 with
       | true  -> only_braces b (next_sibling b argument)
       | false -> false
+
+// Whether node names a value of the unit, or another name of one, whose written type
+// names a parameter. The place of such a use tells the parameter, as option bool tells
+// a in let truth : option bool := empty for let empty : option a := none, and
+// expect_instance marks the use with the type of the place.
+let told_by_place : bytes -> bytes -> u32 -> bool :=
+  | g b node -> (
+    let declared := match node_kind b node = tree_name with
+      | true  -> find_declared g b node
+      | false -> 0;
+    let kind := match declared with
+      | 0 -> 0
+      | _ -> declared_kind g (declared - 1);
+    let written := match true with
+      | _ when 0 < find_local g b node -> 0
+      | _ when kind = kind_value       -> value_written g b (declared - 1)
+      | _ when kind = kind_alias       -> value_written g b (declared - 1)
+      | _                              -> 0;
+    match written with
+      | 0 -> false
+      | _ -> names_parameter g b written
+  )
+
+// A use of the value with index that a place told, in a row of its own, as braces would
+// give it. Any other use reads the value as before.
+let told_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node index -> (
+    let marked  := noted_mark g b node;
+    let written := match marked with
+      | 0 -> 0
+      | _ -> value_written g b index;
+    let told := match written with
+      | 0 -> false
+      | _ -> names_parameter g b written;
+    match told with
+      | false -> unit_value g b index environment_open
+      | true  -> (
+        let row   := take_row g (node_start b node);
+        let given := match row with
+          | 0 -> environment_open
+          | _ -> marked_row g b row written marked (node_start b node);
+        let (ty, operand) := match generation_failed g with
+          | true  -> (0, 0)
+          | false -> unit_value g b index given;
+        let _ := drop_row g row;
+        (ty, operand)
+      )
+  )
+
+// The type that the signature of the declaration with index writes, or zero.
+let value_written : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
+    let after := next_sibling b (declared_name g index);
+    match node_kind b after = tree_signature with
+      | true  -> first_child b after
+      | false -> 0
+  )
+
+// The row once marked has told it the parameters that written names, if that makes
+// written the type marked there, else environment_open.
+let marked_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row written marked at -> (
+    let _ := match_type g b row written 0 marked (known_type g b row written) at;
+    match known_type g b row written = marked with
+      | true  -> row
+      | false -> environment_open
+  )
