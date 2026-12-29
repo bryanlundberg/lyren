@@ -67,8 +67,8 @@ those elements, last first. The evaluator restores the same prefix when a
 The block header records the drop kind: stride one for a box, stride two with an option
 tag or the word in front of the box, kind 3 for a cell or kind 4 for a vec. `block_drop`
 walks back through the block, skipping empty entries, and drops boxes with `slot_drop`,
-vecs with `vec_drop` or cells through the per-unit `drop_cell_word` hook. See [runtime_elements.lyr](runtime_elements.lyr)
-and the [event order tests](../../tests/compiler/placement/lists/array.txt).
+cells with `drop_cell_word` and vecs with `drop_vec_word`, empty in a program without them. See
+[runtime_elements.lyr](runtime_elements.lyr) and the [event order tests](../../tests/compiler/placement/lists/array.txt).
 
 - **Literals.** `[x, y, z]` runs its elements from left to right. They wait
   on the unwind stack until the last one ran, and only then `block_new` makes
