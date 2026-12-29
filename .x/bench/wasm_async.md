@@ -58,6 +58,54 @@ lowered this loop to a 151-byte module. The 165,684-byte poll module
 includes the scheduler. These times cannot isolate the cost of a single
 suspension or predict the cost of a network request.
 
+### Where the ready loop spends CPU time
+
+To profile the poll build alone, use the [setup above](#reproduce-the-measurements)
+through `./x boot`. Each run uses the generated host, the default fuel
+policy and a fresh instance. If a count or result fails, rerun the
+benchmark above and check the callback rows before reading the profile.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d .work/poll-profile.XXXXXXXX)
+"$(cat .work/boot-path)" build --dialect full --wasm-poll --js \
+  tests/compiler/wasm/poll/heartbeat.lyr --out "$out/loop.wasm"
+(
+  cd "$out"
+  echo '{"type":"module"}' > package.json
+  node --cpu-prof --cpu-prof-interval=200 --cpu-prof-name=loop.cpuprofile \
+    --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { run } from './loop.js'
+
+const wasm = readFileSync('loop.wasm')
+for (let i = 0; i < 3; i++) {
+  let calls = 0
+  const imports = { async next_frame(n) { calls++; return Number(n < 9999) } }
+  assert.equal(await run({ wasm, imports }), 'value 9999\n')
+  assert.equal(calls, 10000)
+}
+JS
+)
+```
+
+In `$out/loop.cpuprofile`, count the leaf frame of each sample, grouping
+by function name across callers. On `f83b340044` with the host above,
+12,251 of 12,677 samples (96.6%) ended in Wasm. Of the Wasm samples,
+4,692 (38.3%) ended in function 8, the poll dispatcher, and 2,110 (17.2%)
+in function 2, which pushes an operand. These are self samples. Counting
+the entire stack under `poll` would also include synchronous JS imports.
+
+For this loop the [driver](../../lyren/cli/poll.lyr) takes the path for
+Promise imports. The [B0 emitter] uses an indirect call per instruction,
+combining some frame operations.
+Reducing dispatches and operand stack traffic is worth testing on this
+path. The profile does not measure time asleep or cover the separate
+[Coda path](../../coda/graph/poll.md) for programs without host imports.
+
+[B0 emitter]: ../../lyren/compiler/backends/wasm/README.md#translation-and-checks
+
 ## Workers
 
 Both columns use the same Worker-enabled Wasm within each row.
