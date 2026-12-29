@@ -1,0 +1,80 @@
+// Replay a fixture group in the order selected by the comparator.
+// Run one child at a time since the filters reuse the same image files.
+let env.core.(
+  effect.(diverge),
+  num.(u32),
+  option.(some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  host.(
+    argument, command, exit, failure, print_error, program, success, with_argument,
+    with_input_from
+  ),
+  process,
+)
+
+let main : () -> exit / async, diverge, io, process :=
+  | () -> match argument 0 with
+    | some dir -> pins (string.view dir)
+    | _        -> failure 1
+
+let pins : str -> exit / async, diverge, io, process :=
+  | dir -> (
+    let command := program "${dir}defaults-compare" |> with_argument "pins";
+    match process.output command with
+      | err _ -> failure 1
+      | ok ended when ended.status = 0 -> (
+        let names := string.view ended.text;
+        match str.len names with
+          | 0                -> refused "empty fixture group"
+          | n when 65536 < n -> refused "fixture group exceeds 65536 bytes"
+          | _ -> fixtures dir "tests/compiler/defaults/pins/" "--scenario" names 0
+      )
+      | ok ended -> failure ended.status
+  )
+
+let fixtures : str -> str -> str -> str -> u32 -> exit / async, diverge, io, process :=
+  | dir base mode names at -> match str.get at names with
+    | some 32 -> fixtures dir base mode names (at + 1)
+    | some 10 -> fixtures dir base mode names (at + 1)
+    | some _  -> (
+      let end := name_end names at;
+      match str.slice at end names with
+        | err _ -> failure 1
+        | ok id -> match fixture dir base mode id with
+          | success      -> fixtures dir base mode names end
+          | failure code -> failure code
+    )
+    | _       -> success
+
+let name_end : str -> u32 -> u32 / diverge :=
+  | names at -> match str.get at names with
+    | some 32 -> at
+    | some 10 -> at
+    | some _  -> name_end names (at + 1)
+    | _       -> at
+
+let fixture : str -> str -> str -> str -> exit / async, io, process :=
+  | dir base mode id -> (
+    match process.run (for_id dir base mode id) with
+      | ok 0 -> success
+      | _    -> refused id
+  )
+
+let for_id : str -> str -> str -> str -> command :=
+  | dir base mode id ->
+    program "${dir}defaults-run"
+      |> with_argument "${mode}"
+      |> with_argument "${dir}"
+      |> with_argument "${id}"
+      |> with_input_from "${base}${id}.lyr"
+
+let refused : str -> exit / io :=
+  | why -> (
+    let _ := print_error "defaults fixture failed: ${why}\n";
+    failure 1
+  )

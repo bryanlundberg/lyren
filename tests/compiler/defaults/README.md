@@ -53,9 +53,16 @@ line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
 
 With one argument, `rows`, `cases` or `pins`, the comparator writes that
-group's fixture ids in replay order. The driver reads each group once.
-It uses the same names to run the filters and append the corresponding
-sources. With no argument the comparator reads the resulting stream.
+group's fixture ids in replay order. The driver reads `rows` and `cases`
+once and uses the same names to run the filters and append the
+corresponding sources. With no argument the comparator reads the
+resulting stream.
+
+The [group program](groups.lyr) reads `pins` and checks the pinned
+fixtures in order. Spaces and line breaks separate names. An empty
+list or one longer than 65536 bytes fails. The program waits for each
+child before starting the next one because the filters share image
+files. The driver checks the status, stderr and complete pin listing.
 
 For each row the replay reads `expect`, finds the program whose first
 line names that id and lists the verdict. The fixture lists supply no
@@ -303,4 +310,22 @@ cmp "$w/run-input" "$w/evaluation"
 "$tools/next_run" < "$w/run-input" | "$tools/next_observe" > "$w/reference"
 "$w/observe" "$tools/next_run" "$tools/next_observe" < "$w/run-input" > "$w/actual"
 cmp "$w/reference" "$w/actual"
+```
+
+Run the pin group with the same tools in a fresh directory. The
+trailing slash separates the directory from each tool name.
+
+```bash
+set -eo pipefail
+"$lyr" build --dialect full tests/compiler/defaults/groups.lyr --out "$w/groups"
+dir=$(mktemp -d "$w/group.XXXXXXXX")
+for pair in compare:compare request:prefix observe:run; do
+  ln -s "$(cd "$w" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"
+done
+for pair in lsp_parse:parse lsp_check:check lsp_settle:settle \
+            next_run:evaluate next_observe:observe; do
+  ln -s "$(cd "$tools" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"
+done
+"$w/groups" "$dir/" > "$dir/pins"
+cmp tests/compiler/defaults/pins.txt "$dir/pins"
 ```
