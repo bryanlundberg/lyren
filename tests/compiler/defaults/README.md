@@ -34,7 +34,8 @@ the parser request for each other full program with `--unit NAME`.
 All four start with `I` and the comparison, list and host modules.
 `check` needs only these modules. `controls`, `groups` and `observe`
 also use time and process. The observer and controls import the
-observation plan.
+observation plan. Only `controls` imports the
+[binary request checks](probes/probes.lyr) as `env.probes`.
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
 the parser can consume a partial unit.

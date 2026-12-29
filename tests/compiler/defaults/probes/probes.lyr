@@ -1,0 +1,210 @@
+// Suite 39. Exercise the request filter on binary input and compare the
+// complete output and status of each child.
+let env.core.(
+  effect.(fail),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  host.(command, program, with_argument, with_input, with_output_to),
+  process,
+)
+
+// Use one full chunk and a NUL followed by LF. The copy must continue
+// past the boundary and the runtime separator must add a second LF.
+let {pub} copies : str -> () / async, fail str, process :=
+  | dir -> (
+    let path  := "${dir}defaults-prefix";
+    let file  := "${dir}defaults-sample";
+    let block := double 16 "x";
+    let data  := "${block}\u{0}\n";
+    sample "${path}" "${file}" "${data}";
+    batch "${path}" "${file}" "${data}";
+    same_listing "${path}" "${file}" "${data}";
+    ordered_parts dir "${file}" "${data}";
+    runtime "${path}" file data;
+    boundary path "${dir}defaults-boundary"
+  )
+
+// The two real listings can both fit in one verifier chunk. Exercise
+// EOF at a full chunk as well as a NUL and LF in the next one.
+let boundary : string -> string -> () / async, fail str, process :=
+  | path file -> (
+    let block := double 13 "x";
+    sample "${path}" "${file}" "${block}";
+    same_listing "${path}" "${file}" "${block}";
+    let tail := "${block}\u{0}\n";
+    sample "${path}" "${file}" "${tail}";
+    same_listing path file tail
+  )
+
+let same_listing : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let child :=
+      program path
+        |> with_argument "--verify"
+        |> with_argument file
+        |> with_input data;
+    expect_output child "verify chunks" 0 ""
+  )
+
+// Empty tail files cannot reveal a swap. Keep the input, table and
+// solutions distinct, including bytes after each NUL.
+let ordered_parts : str -> string -> string -> () / async, fail str, process :=
+  | dir file data -> (
+    let path := "${dir}defaults-prefix";
+    let tail := "${dir}defaults-solutions-sample";
+    sample "${path}" "${tail}" "s\u{0}d";
+    paired "${path}" "C" "${tail}";
+    paired "${path}" "E" "${tail}";
+    paired "${path}" "L" "${tail}";
+    paired "${path}" "D" "${tail}";
+    generator_order path file tail data
+  )
+
+let paired : string -> str -> string -> () / async, fail str, process :=
+  | path mode file -> (
+    let child :=
+      program path
+        |> with_argument "${mode}"
+        |> with_argument file
+        |> with_input "a\u{0}b";
+    expect_output child mode 0 "${mode}a\u{0}bs\u{0}d"
+  )
+
+let generator_order :
+  string -> string -> string -> string -> () / async, fail str, process :=
+  | path table solutions data -> (
+    let child :=
+      program path
+        |> with_argument "P"
+        |> with_argument table
+        |> with_argument solutions
+        |> with_input "a\u{0}b";
+    expect_output child "generator order" 0 "P\u{18}a\u{0}b${data}s\u{0}d"
+  )
+
+let sample : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let stage :=
+      program path
+        |> with_argument "--copy"
+        |> with_input data
+        |> with_output_to file;
+    expect_output stage "copy input" 0 ""
+  )
+
+let runtime : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let join :=
+      program path
+        |> with_argument "--runtime"
+        |> with_argument file
+        |> with_input "a\u{0}b";
+    expect_output join "runtime separator" 0 "${data}\na\u{0}b";
+    long_program path data
+  )
+
+let long_program : string -> string -> () / async, fail str, process :=
+  | path data -> (
+    let long :=
+      program path
+        |> with_argument "--runtime"
+        |> with_argument "/dev/null"
+        |> with_input data;
+    expect_output long "runtime program" 0 "\n${data}"
+  )
+
+let batch : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let command :=
+      program path
+        |> with_argument "--copy"
+        |> with_argument "${file}"
+        |> with_argument "/dev/null"
+        |> with_argument file;
+    expect_output command "copy batch" 0 "${data}${data}"
+  )
+
+// E, L and D each require two binary parts. A missing file argument must
+// fail without writing even a request byte. An empty second file is
+// distinct from a missing argument and leaves the first part intact.
+let {pub} requests : option string -> () / async, fail str, process :=
+  | request -> match request with
+    | none -> ()
+    | some path -> (
+      let parse := program "${path}" |> with_input "a\u{0}b";
+      expect_output parse "parser header" 0 "Ia\u{0}b";
+      let checker :=
+        program "${path}"
+          |> with_argument "C"
+          |> with_input "a\u{0}b";
+      expect_output checker "checker header" 0 "Ca\u{0}b";
+      parts "${path}" "E";
+      parts "${path}" "L";
+      parts "${path}" "D";
+      generator_parts path
+    )
+
+let parts : string -> str -> () / async, fail str, process :=
+  | path mode -> (
+    let missing :=
+      program "${path}"
+        |> with_argument "${mode}"
+        |> with_input "x";
+    expect_output missing mode 1 "";
+    empty_part path mode
+  )
+
+let empty_part : string -> str -> () / async, fail str, process :=
+  | path mode -> (
+    let empty :=
+      program path
+        |> with_argument "${mode}"
+        |> with_argument "/dev/null"
+        |> with_input "a\u{0}b";
+    expect_output empty mode 0 "${mode}a\u{0}b"
+  )
+
+// A missing solutions argument must not start a generator request.
+// Empty files still leave the memory exponent and the whole tree.
+let generator_parts : string -> () / async, fail str, process :=
+  | path -> (
+    let short :=
+      program "${path}"
+        |> with_argument "P"
+        |> with_argument "/dev/null";
+    expect_output (short |> with_input "x") "missing solutions" 1 "";
+    empty_tables path
+  )
+
+let empty_tables : string -> () / async, fail str, process :=
+  | path -> (
+    let empty :=
+      program path
+        |> with_argument "P"
+        |> with_argument "/dev/null"
+        |> with_argument "/dev/null"
+        |> with_input "a\u{0}b";
+    expect_output empty "generator header" 0 "P\u{18}a\u{0}b"
+  )
+
+let {pub} double : u32 -> string -> string :=
+  | n text -> match n with
+    | 0 -> text
+    | _ -> double (n - 1) "${text}${text}"
+
+let {pub} expect_output :
+  command -> str -> u8 -> string -> () / async, fail str, process :=
+  | child name status expected -> (
+    match process.output child with
+      | err _ -> fail name
+      | ok ended
+        when (ended.status = status)
+          ∧ (string.view ended.text = string.view expected) -> ()
+      | ok _ -> fail name
+  )

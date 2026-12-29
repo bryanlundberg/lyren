@@ -14,6 +14,12 @@ finish the comparison, including two empty chunks at an exact boundary.
 
 ## Boundary checks
 
+The [request checks](probes/probes.lyr) run through `controls --suite`.
+They compare a pipe with a staged file at 8192 bytes, then add NUL
+and LF and compare again. They also compare the 65538-byte copy sample.
+Each comparison must succeed without printing anything. These checks
+exercise full reads even when both real listings fit in a single chunk.
+
 After the [local build](README.md#run-on-apple-silicon), use the same
 `w` and run from the repository root. Compare the exact boundary against
 one extra byte in either direction, then change just the first byte after
