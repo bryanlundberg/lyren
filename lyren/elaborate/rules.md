@@ -130,8 +130,9 @@ have the rules for [guards and patterns](guards.md) and for
   instead, so `10 - u32 3` is a `u32` and `256 - u8 1` a type error at
   the numeral. No arithmetic takes a truth value, so `true + 2` is a type
   error at `true`, as row judgments_bad_add of
-  [judgments.jsonl](../.x/tests/judgments.jsonl) says. Two operands of one
-  floating type follow the same rule and give that type, as in
+  [judgments.jsonl](../.x/tests/judgments.jsonl) says. Unit and characters
+  give a [type error](../.x/tests/inference/application/constraints.lyr) too.
+  Two operands of one floating type give that type, as in
   `f64 0.1 + 0.2`, by [chapter 15](../.x/spec/15-numeric.md#floating-semantics),
   and `f64 1.5 + f32 2.5` is a type error at the right operand. A shared loan of
   a number is an operand like the number, by
