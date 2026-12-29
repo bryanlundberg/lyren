@@ -260,6 +260,11 @@ the other fields end with its scope, last first, as in
 [RUN.UNIT.373](../.x/tests/evaluation/units/moved_fields.lyr). A name that a pattern gives
 has no such records, so the move is unsupported if a destructor may run for another field.
 
+When an input needs records, its place takes over an unwind entry at that input's own
+binding position (reserving one first when the input had none). The
+[later inputs](../../tests/compiler/program/count_inputs.lyr) still end before it,
+whether the function returns or fails.
+
 Where another field may be lent then, the checker says so, and `p` stays until the end of
 its scope. If only some arms move a field, `p` stays until the end of its scope, and a
 call there nests, as it does for a whole value that one arm moves.

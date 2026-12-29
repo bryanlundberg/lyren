@@ -236,13 +236,14 @@ let written_result : bytes -> bytes -> u32 -> u32 :=
 // function, bound as locals. A unit input binds nothing and takes no
 // parameter, an option takes two, its tag and its payload, and a function one
 // for each word that it holds. Return the count of parameters.
-let bind_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b pattern count -> match pattern with
+let bind_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern count body -> match pattern with
     | 0 -> count
     | _ -> (
       let (name, ty) := typed_input g b pattern;
       let words := bind_input g b pattern name ty count;
-      bind_inputs g b (next_sibling b pattern) (count + words)
+      let _     := reserve_input_entry g b pattern name ty body;
+      bind_inputs g b (next_sibling b pattern) (count + words) body
     )
 
 // Bind an input after count parameters and return how many it takes. One
@@ -272,6 +273,25 @@ let bind_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _               -> bind_copies g b name ty first;
     words
   )
+
+// A scalar input promoted later by keep_inputs needs its unwind slot at its
+// own binding position, before later inputs acquire theirs.
+let reserve_input_entry : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern name ty body -> match true with
+    | _ when generation_failed g -> 0
+    | _ when name = 0            -> 0
+    | _ when local_count g = 0   -> 0
+    | _ when opposite (is_owned_scalar_type g b (input_written b pattern)) -> 0
+    | _ -> (
+      let index := local_count g - 1;
+      let place := local_record index + 12;
+      match true with
+        | _ when opposite (local_name g index = name) -> 0
+        | _ when opposite (load_word g place = 0)     -> 0
+        | _ when may_write g b name ty local_owned body ->
+          store_word g place (push_unwind g 0 0 (node_start b pattern))
+        | _                                             -> 0
+    )
 
 // An owned input belongs to the callee, which drops it on every exit
 // where it still holds it. Only a provider and an owned input reach
@@ -338,7 +358,7 @@ let emit_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _      := set_part g 8 0;
     let held   := bind_held g b index;
     let own_in := local_count g;
-    let inputs := bind_inputs g b first held;
+    let inputs := bind_inputs g b first held body;
     let words  := match member with
       | true  -> open_member g b index
       | false -> open_function g b index inputs;
