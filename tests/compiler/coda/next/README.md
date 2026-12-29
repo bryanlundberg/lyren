@@ -393,8 +393,19 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    operation with `io` that has no form here refuses with `unsupported expression@<offset>`
    where it is declared, and `debug` of a cell where it is called. The
    bump heap (a `string` with a hole, also in the default of a field, a recursive sum),
-   a box in a type that holds itself and a frame in a recursion that is no tail call refuse with
+   a box in a type that holds itself and a frame in a recursion that is no tail call and
+   has no bound refuse with
    `unsupported memory@<offset>`: the native runs of `fill` show the end of that memory.
+   [depth_programs.txt](depth_programs.txt) has the recursions that
+   [show a bound](../../../../lyren/coda/README.md): `depth_down` and `depth_up` nest as
+   many frames as their proof allows, so a room for one frame less would end them.
+   `depth_pair` charges a frame in a function that has none, `depth_tail` has tail calls
+   that keep the measure, `depth_kept` a call that keeps it with a frame,
+   `depth_later_input` a measure behind the two words of a pair, and `depth_wide` the
+   most frames that fit. The last four sources of
+   [program_refusals.txt](program_refusals.txt) show no bound: the measure goes both
+   ways, a call keeps it into a function that does the same, the call takes another
+   input, and the frames need more than 1 MiB.
    In `kept_inner_box`, searching `outer` reaches `nums`, which holds
    itself through a box. The next search starts at `nums` and must visit
    it again. Reusing the first search's marks gives `limit depth` at

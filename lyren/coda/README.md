@@ -64,8 +64,7 @@ amount of stack. So a program with such a box or vec refuses, and a library neve
 frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
 bump heap, which never frees (a recursive sum, an atomic or a closure that escapes), still
 refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
-and has a frame: how much room it may take is a question of
-[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575).
+in a program with frames, unless [a proof bounds the calls that nest](depth.md).
 
 The allocator of flat memory only moves a cursor through 1 MiB and never frees. The
 program traps at the end of that memory, without a word, after 262,143 cells of one
@@ -410,6 +409,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    [frames.lyr](frames.lyr), [frame_calls.lyr](frame_calls.lyr), [frame_scan.lyr](frame_scan.lyr) and
    [frame_graph.lyr](frame_graph.lyr) give each function its frame, move owned arrays
    and cells between frames, and find the `"room"` of the whole graph of calls.
+   [frame_depth.lyr](frame_depth.lyr) gives a recursion of a program its share of that.
    When a library or world uses frames, the tree scan marks each strongly
    connected component that contains a non-tail call between its members.
    Every member can reach that call and return along graph edges. No closed
