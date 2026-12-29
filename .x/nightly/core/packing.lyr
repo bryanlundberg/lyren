@@ -2,21 +2,44 @@ let env.core.(
   array.(slice),
   bool.(decide_bool, false, true),
   effect.(state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
+  text.(str),
 )
 let env.x.nightly.core.manifest.(
-  compact_tool, ignored, invalid_path, record, selected, short_record, unterminated,
+  compact_tool, ignored, invalid_path, next_tool, record, selected, short_record,
+  unterminated,
 )
 
-let {pub} packing := (
+let {pub} selection := (
   | missing_lf
   | too_short
   | bad_path
   | no_tools
   | packed u32
-  | resume (u32, u32)
 )
+
+let {pub} packing := (
+  | finished selection
+  | resume   (u32, u32)
+)
+
+// Keep the markers here so the adapter only lends one writable buffer.
+// Every resumed record consumes at least its LF. A read of n bytes
+// therefore bounds the number of selections, even with a skipped tail.
+let {pub} pack_tools : mut (slice u8) -> u32 -> selection / state :=
+  | data n -> collect n data n 0 0 (str.bytes "  workspace-tools/") (str.bytes "/../")
+
+let collect :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
+    selection / state :=
+  | 0 _ _ _ _ _ _ -> no_tools
+  | left data n start used prefix forbidden -> (
+    let item := next_tool data n start prefix forbidden;
+    match pack_record data item used n with
+      | finished result    -> result
+      | resume (next, out) -> collect (left - 1) data n next out prefix forbidden
+  )
 
 // A final selected row completes the list without another read.
 // An error after a successful copy must still reject the whole list.
@@ -24,15 +47,15 @@ let {pub} pack_record : mut (slice u8) -> record -> u32 -> u32 -> packing / stat
   | data item used n -> (
     let (result, out) := compact_tool data item used;
     match result with
-      | unterminated -> missing_lf
-      | short_record -> too_short
-      | invalid_path -> bad_path
+      | unterminated -> finished missing_lf
+      | short_record -> finished too_short
+      | invalid_path -> finished bad_path
       | ignored _    -> (
         match out with
-          | 0 -> no_tools
-          | _ -> packed out
+          | 0 -> finished no_tools
+          | _ -> finished (packed out)
       )
       | selected (_, next) -> match decide_bool (next = n) with
-        | true  -> packed out
+        | true  -> finished (packed out)
         | false -> resume (next, out)
   )

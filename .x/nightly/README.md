@@ -84,14 +84,15 @@ number on that day. A completed prerelease is left alone. A reserved
 tag without a release can resume. Conflicting metadata, a draft or
 an inconclusive lookup stops publication. A failed run can leave a gap.
 
-The [bundler](bundle.lyr) reads one selected record at a time with
-`next_tool`. The [packing step](core/packing.lyr) calls `compact_tool` in
-the [manifest reader](core/manifest.lyr) after the read ends. Each skipped
-record consumes at least its LF, so the number of bytes read bounds the
-scan. The reader constructs one result for the entire skipped run. The two
-operations borrow the same buffer. A successful copy includes the LF.
-Only a selection with more input returns both cursors for the next read.
-An error after a successful copy still stops the entire bundle.
+The [bundler](bundle.lyr) lends the manifest buffer and the byte count to
+[`pack_tools`](core/packing.lyr). Only a complete selection gives the host
+a length to save. The full Lyren loop creates the two ASCII markers once
+with [literal octets](../../lyren/modules/README.md) and keeps both cursors.
+This lets the [module writer](../../lyren/modules/border.lyr) accept a
+single writable buffer. Each [read](core/manifest.lyr) ends before the
+in-place copy begins. A copy includes its LF and never overtakes the next
+record. Each selected or skipped row consumes at least one LF, so the byte
+count bounds both loops. A bad tail still rejects the entire selection.
 The offline suite checks an overlapping copy followed by a skipped record.
 
 Join the publisher-only packing step to the reader for the full Lyren
