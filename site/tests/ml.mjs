@@ -60,6 +60,14 @@ test('invalid operands cannot cancel or disappear behind zero', () => {
   for (let probe = 21; probe <= 25; probe++) spec(Buffer.of(probe), null)
 })
 
+test('normalize signed endpoints and a constant column before batching', () => {
+  const data = program('data_probe')
+  data(Buffer.of(0), Buffer.of(0, 0, 50, 0, 100, 0))
+  data(Buffer.of(1), Buffer.of(0, 0, 100, 0, 50, 0))
+  data(Buffer.of(2), null)
+  data(Buffer.of(3), null)
+})
+
 test('non-square signed products match a separate integer implementation', () => {
   for (let n = 1; n <= 30; n++) {
     const rows = 1 + n % 5, inner = 1 + n % 7, cols = 1 + n % 4
