@@ -1,0 +1,117 @@
+// Run a self-contained full lesson with the native images of the Playground
+// filters. Prepare them once and reuse the image buffer between batches.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.site.tests.frame_io.(expect_file)
+let env.site.tools.ssg_io.(scratch, save, load, filter, stop_build)
+let env.site.tools.stages.(lower)
+let env.deps.driver.native.host.(append_bytes, equal_prefix)
+
+let {pub} lesson := new (before : bytes, after : bytes, work : bytes)
+
+let {pub} prepare : bytes -> lesson :=
+  | path -> (
+    let _    := lower "next_run"     "next_run";
+    let _    := lower "next_observe" "next_observe";
+    let buf  := alloc 262144;
+    let n    := load path buf;
+    let call := "example input";
+    let at   := locate buf n call 0;
+    lesson (before := part buf 0 at, after := part buf (at + size call) n, work := buf)
+  )
+
+let locate : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | buf n call i -> match true with
+    | _ when n < i + size call    -> stop_build "missing example call" call
+    | _ when matches buf i call 0 -> i
+    | _                           -> locate buf n call (i + 1)
+
+let matches : bytes -> u32 -> bytes -> u32 -> bool :=
+  | buf at text i -> match i with
+    | _ when i = size text -> true
+    | _ when get (buf, at + i) = get (text, i) -> matches buf at text (i + 1)
+    | _                                        -> false
+
+let part : bytes -> u32 -> u32 -> bytes :=
+  | src start end -> copied src start (alloc (end - start)) 0
+
+let copied : bytes -> u32 -> bytes -> u32 -> bytes :=
+  | src start dst i -> match i with
+    | _ when i = size dst -> dst
+    | _ -> (
+      let _ := put (dst, i, get (src, start + i));
+      copied src start dst (i + 1)
+    )
+
+// The test generator produces ASCII expressions with tabs, CR and LF.
+let {pub} call : bytes -> bytes :=
+  | input -> (
+    let buf  := alloc (2 * size input);
+    let line := part buf 0 (quoted input 0 buf 0);
+    append_bytes "example \"" (append_bytes line "\"")
+  )
+
+let quoted : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | src i out at -> match i with
+    | _ when i = size src -> at
+    | _ -> (
+      let b       := get (src, i);
+      let escaped := match b with
+        | 9  -> 116
+        | 10 -> 110
+        | 13 -> 114
+        | 34 -> 34
+        | 92 -> 92
+        | 36 -> stop_build "unexpected interpolation" src
+        | _  -> 0;
+      match escaped with
+        | 0 -> (
+          let _ := put (out, at, b);
+          quoted src (i + 1) out (at + 1)
+        )
+        | _ -> (
+          let _ := put (out, at, 92);
+          let _ := put (out, at + 1, escaped);
+          quoted src (i + 1) out (at + 2)
+        )
+    )
+
+// Follow the worker's plain run path. Reject a missing or truncated image
+// before evaluation and compare the whole report including unit and NUL.
+let {pub} expect : lesson -> bytes -> bytes -> u32 :=
+  | (lesson (before := before, after := after, work := buf)) calls expected -> (
+    let input  := scratch "lesson.in";
+    let out    := scratch "lesson.out";
+    let src    := append_bytes before (append_bytes calls after);
+    let _      := save input "I" src (size src);
+    let _      := filter (scratch "lsp_parse") input out;
+    let n      := load out buf;
+    let tree   := part buf 0 n;
+    let _      := save input "W" tree n;
+    let _      := filter (scratch "next_groups") input out;
+    let _      := accepted out buf;
+    let _      := save input "C" tree n;
+    let _      := filter (scratch "lsp_check") input out;
+    let marks  := part buf 0 (load out buf);
+    let _      := save input (append_bytes "E" marks) tree n;
+    let _      := filter (scratch "lsp_settle") input out;
+    let solved := nonempty out buf;
+    let _      := save input (append_bytes "P" tree) buf solved;
+    let _      := filter (scratch "next_run") input out;
+    // The evaluator echoes P in front of the trace. This is exactly the
+    // observer request, including its first byte.
+    let report := append_bytes expected "value ()\n\x00";
+    expect_file "next_observe" calls out 0 report
+  )
+
+let accepted : bytes -> bytes -> u32 :=
+  | path buf -> match load path buf with
+    | n when n < 8 -> stop_build "missing group verdict" path
+    | _ when equal_prefix buf "accepted" 8 -> 0
+    | _                                    -> stop_build "group check failed" path
+
+let nonempty : bytes -> bytes -> u32 :=
+  | path buf -> match load path buf with
+    | 0 -> stop_build "empty lesson image" path
+    | n -> n

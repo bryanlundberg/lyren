@@ -440,6 +440,25 @@ test('the formatter stabilizes and the linter reports a missing blank', async ()
   assert.equal(lint.diagnostics[0].code, 'L4')
 })
 
+test('the compiler lesson checks structure before running proposed code', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  assert.equal(lessonDialect('ex-compiler'), 'full')
+  assert.equal(load('examples/ex-compiler.in').length, 0)
+  const source = example('ex-compiler')
+  const sample = source.match(/let input := """[^]*?"""/)[0]
+  async function check(input, output) {
+    const code = input === undefined ? source :
+      source.replace(sample, () => 'let input := ' + JSON.stringify(input))
+    const reply = await full('run', code)
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, output)
+    assert.equal(reply.written, Buffer.byteLength(output))
+  }
+  const file = path.join(__dirname, '../guide/examples/ex-compiler.out')
+  await check(undefined, fs.readFileSync(file, 'utf8'))
+  await require('./worker/compiler.cjs')(check)
+})
+
 test('worker bounds source, input and output', async () => {
   assert.equal((await ask('run', 'a'.repeat(81920))).ok, false)
   assert.equal((await ask('run', example('count'), 'é'.repeat(32769))).ok, false)

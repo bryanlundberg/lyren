@@ -4,27 +4,27 @@ let env.memory := 15
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
-let env.site.tests.frame_io.(expect_frame)
-let env.site.tools.ssg_io.(program, octet)
+let env.site.tests.full_lesson.(lesson, prepare, call, expect)
+let env.site.tools.ssg_io.(octet)
 let env.deps.driver.native.host.(append_bytes, transfer)
 
 let main :=
   | () -> (
-    let _ := program "ex-compiler" "site/public/playground/examples/ex-compiler.lyr";
-    let _ := changed_trees ();
-    let _ := source_errors ();
-    let _ := code_errors ();
-    let _ := bounds ();
-    let _ := scheduling ();
-    let _ := matrix false 0;
-    let _ := matrix true  0;
-    let _ := transfer false 1 "ex-compiler passed 2916 generated and 30 fixed.\n" 0;
+    let test := prepare "site/public/playground/examples/ex-compiler.lyr";
+    let _    := changed_trees test;
+    let _    := source_errors test;
+    let _    := code_errors test;
+    let _    := bounds test;
+    let _    := scheduling test;
+    let _    := matrix test false 0;
+    let _    := matrix test true  0;
+    let _    := transfer false 1 "ex-compiler passed 2916 generated and 30 fixed.\n" 0;
     0
   )
 
 // Five changes preserve the value at this x. The last line repairs the first.
-let changed_trees : () -> u32 :=
-  | () -> (
+let changed_trees : lesson -> u32 :=
+  | test -> (
     let input := concat [
       "2 -x2 | 2x-\n",
       "9 +x0 | x0-\n",
@@ -34,7 +34,7 @@ let changed_trees : () -> u32 :=
       "2 -x2 | x2-\n",
     ];
     let reject := "test reject different tree\n";
-    check input (concat [
+    check test input (concat [
       "emit x2- ok peak=2 value=0\n", reject,
       "emit x0+ ok peak=2 value=9\n", reject,
       "emit x0+2+ ok peak=2 value=5\n", reject,
@@ -44,8 +44,8 @@ let changed_trees : () -> u32 :=
     ])
   )
 
-let scheduling : () -> u32 :=
-  | () -> (
+let scheduling : lesson -> u32 :=
+  | test -> (
     let input := concat [
       "7!+1*x3|1x3*+\n",
       "7!-1*x3|x3*1-\n",
@@ -55,7 +55,7 @@ let scheduling : () -> u32 :=
       "0!*+12-34|43-12+*\n",
     ];
     let reject := "test reject different tree\n";
-    check input (concat [
+    check test input (concat [
       "emit x3*1+ ok peak=2 value=22\ntest ok peak=3 value=22\n",
       "emit 1x3*- ok peak=3 value=4294967276\n", reject,
       "emit x2+ ok peak=2 value=4\ntest ok peak=2 value=4\n",
@@ -65,20 +65,20 @@ let scheduling : () -> u32 :=
     ])
   )
 
-let source_errors : () -> u32 :=
-  | () -> (
+let source_errors : lesson -> u32 :=
+  | test -> (
     let input := "xx\n0\n3+x|x2+\n4/12\n5+*2x?\n6x0|x\n";
-    check input (concat [
+    check test input (concat [
       "expected digit for x\nbad expression\nbad expression\n",
       "bad expression\nbad expression\ntrailing source\n",
     ])
   )
 
-let code_errors : () -> u32 :=
-  | () -> (
+let code_errors : lesson -> u32 :=
+  | test -> (
     let input := "0x|\n0x|xx\n0x|x?\n0x|+\n0x|x+\n0-01|01--\n";
     let leaf  := "emit x ok peak=1 value=0\n";
-    check input (concat [
+    check test input (concat [
       leaf, "test reject empty\n",
       leaf, "test reject extra values\n",
       leaf, "test reject bad opcode\n",
@@ -90,8 +90,8 @@ let code_errors : () -> u32 :=
 
 // Thirty pending additions leave 30 ones on the stack before the final x.
 // Exercise 62, 63 and 64 significant bytes, draining overflow before recovery.
-let bounds : () -> u32 :=
-  | () -> (
+let bounds : lesson -> u32 :=
+  | test -> (
     let deep   := concat ["9", repeat "+1" 30, "x"];
     let code   := concat [repeat "1" 30, "x", repeat "+" 30];
     let result := concat ["emit ", code, " ok peak=31 value=39\n"];
@@ -103,7 +103,7 @@ let bounds : () -> u32 :=
       "0 0\n",
       "9\t-\r0 x | 0 x -",
     ];
-    check input (concat [
+    check test input (concat [
       result, result, "test reject empty\n",
       "line too long\nline too long\n",
       "emit 0 ok peak=1 value=0\n",
@@ -118,16 +118,31 @@ let repeat : bytes -> u32 -> bytes :=
 
 // Five ternary digits select three leaves and two operations. Each of the
 // 243 batches per mode covers two shapes for each of three x values.
-let matrix : bool -> u32 -> u32 :=
-  | opt i -> match i with
+let matrix : lesson -> bool -> u32 -> u32 :=
+  | test opt i -> match i with
     | 243 -> 0
     | _   -> (
-      let (a, first) := shapes opt i 0;
-      let (b, second) := shapes opt i 2;
-      let (c, third) := shapes opt i 9;
-      let _ := check (concat [a, b, c]) (concat [first, second, third]);
-      matrix opt (i + 1)
+      let (calls, output) := batch opt i 27;
+      let _ := expect test (concat ["(", calls, ")"]) output;
+      matrix test opt (i + 27)
     )
+
+// Each call retains its own six-line limit. Group 27 calls in one program
+// to share the frontend work without joining the inputs of two sessions.
+let batch : bool -> u32 -> u32 -> (bytes, bytes) :=
+  | opt i left -> (
+    let (a, first) := shapes opt i 0;
+    let (b, second) := shapes opt i 2;
+    let (c, third) := shapes opt i 9;
+    let here   := call (concat [a, b, c]);
+    let output := concat [first, second, third];
+    match left with
+      | 1 -> (here, output)
+      | _ -> (
+        let (more, rest) := batch opt (i + 1) (left - 1);
+        (concat [here, "; ", more], append_bytes output rest)
+      )
+  )
 
 // Write both traversals directly from the five choices. For (a op b) op c
 // the first reduction frees a slot before c. For a op (b op c) in source order, three
@@ -183,8 +198,8 @@ let digits : u32 -> bytes :=
     | true  -> octet (48 + n)
     | false -> append_bytes (digits (n / 10)) (octet (48 + n % 10))
 
-let check : bytes -> bytes -> u32 :=
-  | input expected -> expect_frame "ex-compiler" input input (size input) 0 expected
+let check : lesson -> bytes -> bytes -> u32 :=
+  | test input expected -> expect test (call input) expected
 
 let concat : [bytes] -> bytes :=
   | parts -> match parts with

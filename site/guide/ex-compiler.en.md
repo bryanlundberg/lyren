@@ -10,305 +10,300 @@ Trace an expression to stack instructions and inspect the correctness proof.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/compiler)
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
-
-// Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
-let tree := (
-  | atom   u32
-  | branch (u32, tree, tree)
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  io.(print, println),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
 )
 
-let parse_result := (
-  | malformed
-  | parsed (tree, u32)
-)
+let input := """
+  4 - * + x 2 3 5
+  2 - x 2 | 2 x -
+  7 + 1 * x 3 | 1 x 3 * +
+  0 - 0 1 | 0 -
+  3 + x
+  7 ! + 1 * x 3 | x 3 * 1 +
+  """
 
-let verdict := (
-  | rejected bytes
-  | rebuilt  (tree, u32)
-)
+// The tree has a unique prefix spelling. Carry its direct value and the
+// code for the chosen traversal together as we finish each subtree.
+let plan := (form : string, value : u32, code : string, peak : u32)
 
 let main :=
-  | () -> sessions (alloc 63) 6
+  | () -> example input
 
-let sessions : bytes -> u32 -> u32 :=
-  | buf remaining -> match remaining with
-    | 0 -> 0
-    | _ -> (
-      let (n, done) := collect buf 0;
-      let _ := match n with
-        | 0 -> 0
-        | _ when size buf < n -> line (bytes "line too long")
-        | _                   -> session buf n;
-      match done with
-        | true  -> 0
-        | false -> match n with
-          | 0 -> sessions buf remaining
-          | _ -> sessions buf (remaining - 1)
-    )
+let example : str -> () / state, alloc, fail oom, log, diverge :=
+  | text -> sessions (str.bytes text) 0 6
 
-// Consume the entire line even on overflow. One extra count records the error.
-let collect : bytes -> u32 -> (u32, bool) :=
-  | buf n -> (
-    let b := read 0;
-    match b with
-      | 4294967295 -> (n, true)
-      | 10         -> (n, false)
-      | 13         -> collect buf n
-      | 9          -> collect buf n
-      | 32         -> collect buf n
-      | _ when n < size buf -> (
-        let _ := put (buf, n, b);
-        collect buf (n + 1)
+let sessions :
+  bytes -> u32 -> u32 -> () / state, alloc, fail oom, log, diverge :=
+  | data start left when 0 < left ∧ start < slice.len data -> (
+    let room := arena 4294967295;
+    let line : vec u8 := mut (vec.empty_in room ());
+    let next := collect data start line;
+    let n := vec.len line;
+    match n with
+      | 0 -> sessions data next left
+      | _ -> (
+        match n with
+          | 64 -> println "line too long"
+          | _ -> match with (attempt string) (session (vec.view line)) with
+            | err message -> println message
+            | ok _ -> ();
+        sessions data next (left - 1)
       )
-      | _                   -> collect buf (size buf + 1)
   )
+  | _ _ _ -> ()
 
-let line : bytes -> u32 :=
-  | s -> (
-    let _ := print s;
-    write 10
+// Keep one extra byte to mark overflow and drain the rest of that line.
+let collect : bytes -> u32 -> mut (vec u8) -> u32 / state, alloc, fail oom :=
+  | data i line when i < slice.len data -> (
+    match data[i] with
+      | 10 when vec.len line = 0 -> collect data (i + 1) line
+      | 10 -> i + 1
+      | 9 -> collect data (i + 1) line
+      | 13 -> collect data (i + 1) line
+      | 32 -> collect data (i + 1) line
+      | b -> (
+        match vec.len line with
+          | 64 -> ()
+          | _ -> push b line;
+        collect data (i + 1) line
+      )
   )
+  | _ i _ -> i
 
-let print : bytes -> u32 :=
-  | s -> show s 0 (size s)
+let push : a -> mut (vec a) -> () / state, alloc, fail oom :=
+  | item out -> match vec.push item out with
+    | ok _ -> ()
+    | err _ -> fail (oom ())
 
-let show : bytes -> u32 -> u32 -> u32 :=
-  | s i end -> match i < end with
-    | false -> 0
-    | true  -> (
-      let _ := write (get (s, i));
-      show s (i + 1) end
-    )
-
-let session : bytes -> u32 -> u32 :=
-  | src n -> match digit (get (src, 0)) with
-    | false -> line (bytes "expected digit for x")
-    | true  -> (
-      let x    := get (src, 0) - 48;
-      let stop := separator src 1 n;
-      let opt  := match 1 < stop with
-        | true  -> get (src, 1) = 33
-        | false -> false;
-      let offset := match opt with
-        | true  -> 2
-        | false -> 1;
-      match parse src offset stop with
-        | malformed -> line (bytes "bad expression")
-        | parsed (e, next) -> match next = stop with
-          | false -> line (bytes "trailing source")
-          | true  -> (
-            let code := alloc (stop - offset);
-            let (target, cost) := match opt with
-              | true  -> schedule e
-              | false -> (e, 0);
-            let end := compile target code 0;
-            let _   := print (bytes "emit ");
-            let _   := show code 0 end;
-            let _   := write 32;
-            let _   := check e x code 0 end opt cost;
-            match stop = n with
-              | true  -> 0
-              | false -> (
-                let _ := print (bytes "test ");
-                check e x src (stop + 1) n opt 0
-              )
+let session : bytes -> () / state, alloc, fail oom, fail string, log, diverge :=
+  | src when 0 < slice.len src ∧ digit src[0] -> (
+    let x := u32 src[0] - 48;
+    let opt := match slice.get 1 src with
+      | some 33 -> true
+      | _ -> false;
+    let offset := match opt with
+      | true -> 2
+      | false -> 1;
+    let stop := separator src offset;
+    let next := span src offset stop 1;
+    match next with
+      | _ when next < stop -> fail "trailing source"
+      | _ -> (
+        let room := arena 4294967295;
+        let stack : vec plan := mut (vec.empty_in room ());
+        let e := compile src offset next x opt stack;
+        print "emit ${string.view e.code} ";
+        check e x (str.bytes (string.view e.code)) opt e.peak;
+        match stop with
+          | _ when stop + 1 ≤ slice.len src -> (
+            print "test ";
+            check e x src[stop + 1..slice.len src] opt 0
           )
-    )
-
-// Choose the cheapest order for every subtree. Keep ties stable.
-let schedule : tree -> (tree, u32) :=
-  | e -> match e with
-    | atom _ -> (e, 1)
-    | branch (op, l, r) -> (
-      let (a, p) := schedule l;
-      let (b, q) := schedule r;
-      match op with
-        | _ when q < p -> (branch (op, a, b), p)
-        | _ when p = q -> (branch (op, a, b), p + 1)
-        | 45           -> (branch (op, a, b), q + 1)
-        | _            -> (branch (op, b, a), q)
-    )
-
-let digit : u32 -> bool :=
-  | b -> (b - 48) < 10
-
-let separator : bytes -> u32 -> u32 -> u32 :=
-  | src i n -> match i = n with
-    | true  -> n
-    | false -> match get (src, i) with
-      | 124 -> i
-      | _   -> separator src (i + 1) n
-
-// Return the first unread position along with each subtree.
-let parse : bytes -> u32 -> u32 -> parse_result :=
-  | src i end -> match i < end with
-    | false -> malformed
-    | true  -> (
-      let b := get (src, i);
-      match operand b with
-        | true  -> parsed (atom b, i + 1)
-        | false -> match operator b with
-          | false -> malformed
-          | true  -> match parse src (i + 1) end with
-            | malformed -> malformed
-            | parsed (left, mid) -> match parse src mid end with
-              | malformed            -> malformed
-              | parsed (right, next) -> parsed (branch (b, left, right), next)
-    )
-
-let operand : u32 -> bool :=
-  | b -> match b with
-    | 120 -> true
-    | _   -> digit b
-
-let operator : u32 -> bool :=
-  | b -> match b with
-    | 43 -> true
-    | 45 -> true
-    | 42 -> true
-    | _  -> false
-
-// One byte per node. Return the next free slot.
-let compile : tree -> bytes -> u32 -> u32 :=
-  | e code i -> match e with
-    | atom b -> (
-      let _ := put (code, i, b);
-      i + 1
-    )
-    | branch (op, left, right) -> (
-      let mid  := compile left  code i;
-      let last := compile right code mid;
-      let _    := put (code, last, op);
-      last + 1
-    )
-
-let check : tree -> u32 -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | e x code start end opt cost -> match replay code start end [] 0 0 with
-      | rejected reason -> (
-        let _ := print (bytes "reject ");
-        line reason
-      )
-      | rebuilt (root, peak) -> match agrees e root opt with
-        | false -> line (bytes "reject different tree")
-        | true  -> match cost with
-          | 0 -> run e x code start end peak
-          | _ when cost = peak -> run e x code start end peak
-          | _                  -> line (bytes "cost mismatch")
-
-let run : tree -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e x code start end peak -> (
-    let mem    := alloc (4 * peak);
-    let result := execute code start end x mem 0;
-    match result = evaluate e x with
-      | false -> line (bytes "machine mismatch")
-      | true  -> (
-        let _ := print (bytes "ok peak=");
-        let _ := decimal peak;
-        let _ := print (bytes " value=");
-        let _ := decimal result;
-        write 10
+          | _ -> ()
       )
   )
 
-// Run bytecode symbolically, without consulting the source or the value of x.
-let replay : bytes -> u32 -> u32 -> [tree] -> u32 -> u32 -> verdict :=
-  | code pc end stack depth peak -> match pc = end with
-    | true  -> (match stack with
-      | [] -> rejected (bytes "empty")
-      | [root, ..rest] -> match rest with
-        | []       -> rebuilt (root, peak)
-        | [_, .._] -> rejected (bytes "extra values"))
-    | false -> (
-      let b := get (code, pc);
-      match operand b with
-        | true  -> (
-          let high := match peak < depth + 1 with
-            | true  -> depth + 1
-            | false -> peak;
-          replay code (pc + 1) end [atom b, ..stack] (depth + 1) high
-        )
-        | false -> match operator b with
-          | false -> rejected (bytes "bad opcode")
-          | true  -> match stack with
-            | [] -> rejected (bytes "underflow")
-            | [right, ..below] -> match below with
-              | [] -> rejected (bytes "underflow")
-              | [left, ..tail] -> (
-                let node := branch (b, left, right);
-                replay code (pc + 1) end [node, ..tail] (depth - 1) peak
-              )
-    )
+  | _ -> fail "expected digit for x"
 
-// Replay never calls the scheduler. It checks the original source tree.
-let agrees : tree -> tree -> bool -> bool :=
-  | a b opt -> match a with
-    | atom x -> (match b with
-      | atom y   -> x = y
-      | branch _ -> false)
-    | branch (op, l, r) -> match b with
-      | atom _ -> false
-      | branch (other, u, v) -> match op = other with
-        | false -> false
-        | true  -> match ordered l r u v opt with
-          | true  -> true
-          | false -> match opt with
-            | false -> false
-            | true  -> match op with
-              | 43 -> ordered l r v u opt
-              | 42 -> ordered l r v u opt
-              | _  -> false
+let digit : u8 -> bool :=
+  | b when 48 ≤ b ∧ b ≤ 57 -> true
+  | _ -> false
 
-let ordered : tree -> tree -> tree -> tree -> bool -> bool :=
-  | l r u v opt -> match agrees l u opt with
-    | false -> false
-    | true  -> agrees r v opt
+let separator : bytes -> u32 -> u32 :=
+  | src i when i < slice.len src -> (match src[i] with
+    | 124 -> i
+    | _ -> separator src (i + 1))
+  | _ i -> i
 
-// Only checked code reaches this machine. sp counts bytes, not words.
-let execute : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
-  | code pc end x mem sp -> match pc = end with
-      | true  -> get4 (mem, 0)
-      | false -> (
-        let b := get (code, pc);
-        match operand b with
-          | true  -> (
-            let _ := put4 (mem, sp, value b x);
-            execute code (pc + 1) end x mem (sp + 4)
-          )
-          | false -> (
-            let right := get4 (mem, sp - 4);
-            let left  := get4 (mem, sp - 8);
-            let _     := put4 (mem, sp - 8, combine b left right);
-            execute code (pc + 1) end x mem (sp - 4)
-          )
-      )
-
-let value : u32 -> u32 -> u32 :=
-  | b x -> match b with
-    | 120 -> x
-    | _   -> b - 48
-
-let combine : u32 -> u32 -> u32 -> u32 :=
-  | op left right -> match op with
-    | 43 -> left + right
-    | 45 -> left - right
-    | _  -> left * right
-
-let evaluate : tree -> u32 -> u32 :=
-  | e x -> match e with
-    | atom b            -> value b x
-    | branch (op, l, r) -> combine op (evaluate l x) (evaluate r x)
-
-let decimal : u32 -> u32 :=
-  | n -> (
-    let _ := match n / 10 with
-      | 0 -> 0
-      | _ -> decimal (n / 10);
-    write (48 + n % 10)
+// Count unfilled operand slots. Stop as soon as one complete tree ends,
+// even when an invalid byte follows it.
+let span : bytes -> u32 -> u32 -> u32 -> u32 / fail string :=
+  | _ i _ 0 -> i
+  | src i stop slots when i < stop ∧ i < slice.len src -> (
+    match src[i] with
+      | b when operand b -> span src (i + 1) stop (slots - 1)
+      | b when operator b -> span src (i + 1) stop (slots + 1)
+      | _ -> fail "bad expression"
   )
+  | _ _ _ _ -> fail "bad expression"
+
+let operand : u8 -> bool :=
+  | 120 -> true
+  | b -> digit b
+
+let operator : u8 -> bool :=
+  | 43 -> true
+  | 45 -> true
+  | 42 -> true
+  | _ -> false
+
+// Read prefix backwards. The left child now comes off the stack first.
+let compile :
+  bytes -> u32 -> u32 -> u32 -> bool -> mut (vec plan) ->
+    plan / state, alloc, fail oom, fail string :=
+  | src start i x opt stack when start < i ∧ i ≤ slice.len src -> (
+    let mark := glyph src[i - 1];
+    let item := match src[i - 1] with
+      | b when operand b -> (
+        let label := "${string.view mark}";
+        plan (form := label, value := value b x, code := mark, peak := 1)
+      )
+      | op -> (
+        let l := pop stack;
+        let r := pop stack;
+        schedule op (string.view mark) l r opt
+      );
+    push item stack;
+    compile src start (i - 1) x opt stack
+  )
+  | _ _ _ _ _ stack -> pop stack
+
+let glyph : u8 -> string / fail string :=
+  | b -> (
+    let one := [b];
+    match str.from_utf8 one[0..1] with
+      | ok letter -> "${letter}"
+      | err _ -> fail "bad opcode"
+  )
+
+// Keep ties stable. Subtraction always preserves the operand order.
+let schedule : u8 -> str -> ref plan -> ref plan -> bool -> plan :=
+  | op mark l r opt -> (
+    let a := string.view l.code;
+    let b := string.view r.code;
+    let p := l.peak;
+    let q := r.peak;
+    let (code, peak) := match (opt, op) with
+      | (true, 43) when p < q -> ("${b}${a}${mark}", q)
+      | (true, 42) when p < q -> ("${b}${a}${mark}", q)
+      | _ when q < p -> ("${a}${b}${mark}", p)
+      | _ -> ("${a}${b}${mark}", q + 1);
+    let form := branch op mark (string.view l.form) (string.view r.form) opt;
+    plan (form := form, value := combine op l.value r.value, code := code, peak := peak)
+  )
+
+// Normalize the two children by spelling, independently of their costs.
+let branch : u8 -> str -> str -> str -> bool -> string :=
+  | op mark l r opt -> match (opt, op) with
+    | (true, 43) -> sorted mark l r
+    | (true, 42) -> sorted mark l r
+    | _ -> "${mark}${l}${r}"
+
+let sorted : str -> str -> str -> string :=
+  | mark l r -> match compare (str.bytes l) (str.bytes r) 0 with
+    | 2 -> "${mark}${r}${l}"
+    | _ -> "${mark}${l}${r}"
+
+let compare : bytes -> bytes -> u32 -> u32 :=
+  | a b i when i < slice.len a ∧ i < slice.len b -> (
+    match a[i] with
+      | c when c < b[i] -> 1
+      | c when b[i] < c -> 2
+      | _ -> compare a b (i + 1)
+  )
+  | a b _ when slice.len a < slice.len b -> 1
+  | a b _ when slice.len b < slice.len a -> 2
+  | _ _ _ -> 0
+
+let check :
+  ref plan -> u32 -> bytes -> bool -> u32 ->
+    () / state, log, alloc, fail oom, fail string, diverge :=
+  | e x code opt cost -> (
+    let room := arena 4294967295;
+    let trees : vec string := mut (vec.empty_in room ());
+    match with (attempt string) (replay code 0 opt trees 0) with
+      | err reason -> println "reject ${reason}"
+      | ok (root, peak) -> (
+        let source := str.bytes (string.view e.form);
+        let rebuilt := str.bytes (string.view root);
+        match compare source rebuilt 0 with
+          | 0 -> (match cost with
+            | 0 -> run e x code peak
+            | _ when cost = peak -> run e x code peak
+            | _ -> println "cost mismatch")
+          | _ -> println "reject different tree"
+      )
+  )
+
+// Rebuild a tree and measure the peak without knowing x or the source.
+let replay :
+  bytes -> u32 -> bool -> mut (vec string) -> u32 ->
+    (string, u32) / state, alloc, fail oom, fail string, diverge :=
+  | code i opt stack peak when i < slice.len code -> (
+    match code[i] with
+      | b when operand b -> push (glyph b) stack
+      | op when operator op -> (
+        let r := pop stack;
+        let l := pop stack;
+        let mark := glyph op;
+        let form := branch op (string.view mark) (string.view l) (string.view r) opt;
+        push form stack
+      )
+      | _ -> fail "bad opcode";
+    let depth := vec.len stack;
+    match peak with
+      | _ when peak < depth -> replay code (i + 1) opt stack depth
+      | _ -> replay code (i + 1) opt stack peak
+  )
+  | _ _ _ stack peak -> match vec.len stack with
+    | 0 -> fail "empty"
+    | 1 -> (pop stack, peak)
+    | _ -> fail "extra values"
+
+let pop : mut (vec a) -> a / state, fail string :=
+  | stack -> match vec.pop stack with
+    | none -> fail "underflow"
+    | some item -> item
+
+let run :
+  ref plan -> u32 -> bytes -> u32 ->
+    () / state, alloc, fail oom, fail string, log, diverge :=
+  | e x code peak -> (
+    let room := arena 4294967295;
+    let stack : vec u32 := mut (vec.empty_in room ());
+    let result := execute code 0 x stack peak;
+    match result with
+      | _ when result = e.value -> println "ok peak=${peak} value=${result}"
+      | _ -> println "machine mismatch"
+  )
+
+// Only checked code reaches this machine. Count words, not byte offsets.
+let execute :
+  bytes -> u32 -> u32 -> mut (vec u32) -> u32 ->
+    u32 / state, alloc, fail oom, fail string, diverge :=
+  | code i x stack peak when i < slice.len code -> (
+    let n := match code[i] with
+      | b when operand b -> value b x
+      | op -> (
+        let r := pop stack;
+        let l := pop stack;
+        combine op l r
+      );
+    match vec.len stack with
+      | d when d < peak -> push n stack
+      | _ -> fail "cost mismatch";
+    execute code (i + 1) x stack peak
+  )
+  | _ _ _ stack _ -> pop stack
+
+let value : u8 -> u32 -> u32 :=
+  | 120 x -> x
+  | b _ -> u32 b - 48
+
+let combine : u8 -> u32 -> u32 -> u32 :=
+  | 43 l r -> l + r
+  | 45 l r -> l - r
+  | _ l r -> l * r
 
 ```
 
@@ -318,7 +313,7 @@ Open in Playground
 
 ## Run it {#run}
 
-Each line starts with a single digit giving the value of `x`. Write one expression in prefix order. A digit or `x` is a leaf. Each of `+`, `-` and `*` takes two expressions. After an optional `|` you can supply your own machine code for the same expression.
+Edit the multiline string `input` in the full Lyren program. Each line starts with a single digit giving the value of `x`. Write one expression in prefix order. A digit or `x` is a leaf. Each of `+`, `-` and `*` takes two expressions. After an optional `|` you can supply your own machine code for the same expression.
 
 ```text
 4 - * + x 2 3 5
@@ -348,7 +343,9 @@ test ok peak=2 value=22
 
 ## Follow a saved operand {#stack}
 
-On the third line, `parse` reads `+ 1 * x 3` as `1 + (x * 3)`. It returns the first unread position so the caller knows where the next child starts. The outer call must consume the entire expression.
+Read the third line, `+ 1 * x 3`. The function `span` counts the operand slots still open. Start at one. An operator fills a slot and opens two, so the count goes up by one. A leaf fills a slot. The counts after the five symbols are 2, 1, 2, 1 and 0. Reaching zero too early means trailing source. A positive count at the end means an incomplete expression.
+
+Now scan backwards. The compiler pushes a plan for 3, then a plan for x. At `*` it takes x as the left child and 3 as the right one. Its new plan holds the original form `*x3`, the value 21, the code `x3*` and the peak 2.
 
 `compile` writes a leaf as one push instruction. For a branch it writes the left child, the right child and finally the operator. The machine pops the right operand first. With the top shown on the left, the five instructions change the stack as follows.
 
@@ -366,7 +363,7 @@ Notice how the multiplication preserves the saved `1`. A proof that starts every
 
 Fix any word `x`. Let `V(e)` denote evaluation of a finite tree, interpreting leaves as their digit or the chosen word and branches as their indicated operation modulo 2^32. Write `C(e)` for the instructions above, `++` for concatenation and `v :: S` for pushing onto stack `S`. Running a sequence means taking its instructions in order, failing if a pop finds an empty stack.
 
-First connect `C` to the buffer. Given enough room at offset `i`, `compile` writes exactly `C(e)` there and returns the first free offset. A leaf writes one byte and returns `i + 1`. Inductively the left call returns the start of the right segment, and the right call returns the slot for the operator. Writing it advances the offset once more. This uses one byte per node, exactly the length of the parsed prefix expression.
+First connect `C` to the `code` field of a plan in the default mode. A leaf contributes one byte. Reading a prefix branch backwards visits the right subtree and then the left. By induction the two plans now on top carry `C(l)` and `C(r)` in that order. The operator replaces them with one plan containing `C(l) ++ C(r) ++ [op]`. The length is one byte per node, exactly the length of the prefix expression.
 
 **Claim.** For every tree `e` and every initial stack `S`, running `C(e)` succeeds and leaves exactly `V(e) :: S`. Its maximum depth is `length(S) + H(e)`. Define `H(leaf) = 1` and `H(op(l,r)) = max(H(l), 1 + H(r))`.
 
@@ -378,11 +375,11 @@ Measured above the original depth, the two parts peak at `H(l)` and `1 + H(r)`. 
 
 ## Check a translation {#check}
 
-`replay` starts with an empty stack of trees. A push creates a leaf. An operator takes the top tree as its right child and the next as its left. Unknown instructions, missing operands and any final depth other than one cause rejection. In the default mode, `agrees` compares every label and both ordered children with the parsed source.
+`replay` starts with an empty stack of trees. A push creates a leaf. An operator takes the top tree as its right child and the next as its left. Unknown instructions, missing operands and any final depth other than one cause rejection. Each tree is stored as a prefix string. In the default mode, `compare` requires an exact match with the source. Fixed arities make the spelling unambiguous.
 
 This check certifies the code through a prefix invariant. After each successful prefix, concatenating the compilations of the trees **from bottom to top** gives exactly that prefix. Initially both are empty. A push appends a one-byte compilation. An operator replaces the last two compilations `C(l) ++ C(r)` with `C(op(l,r))`, which appends precisely the operator just read. Induction on the prefix length proves the invariant. A single matching tree thus certifies that the entire stream equals `C(e)`. The theorem applies for every choice of `x`.
 
-The symbolic and numeric machines have identical depth changes. `replay` measures the peak in words and `run` allocates four bytes per word. Only accepted code reaches `execute`. The final comparison with `evaluate` tests one input and shares the arithmetic helpers. The inductions here are mathematical proofs. S0 checks individual translations at runtime. No proof kernel has verified the parser, checker or native implementation.
+The symbolic and numeric machines have identical depth changes. Only accepted code reaches `execute`. Before pushing a word it checks the depth against the peak measured by `replay`. The final comparison with the value in the plan tests one input and shares the arithmetic helpers. The inductions here are mathematical proofs. The full Lyren program checks individual translations at runtime. No proof kernel has verified the parser, checker or native implementation.
 
 ## Try a different tree {#try}
 
@@ -394,7 +391,7 @@ It would compute 22 with a peak of two words. The multiplication would finish be
 
 ## Schedule the deeper subtree first {#schedule}
 
-Compare lines three and six. Both evaluate `1 + (x * 3)` at 7. The `!` after the input digit asks the compiler to minimize the peak. Instead of keeping 1 live across the multiplication, it emits `x3*1+`. At most two words are live, so the machine allocates 8 bytes instead of 12. Both streams still contain five instructions.
+Compare lines three and six. Both evaluate `1 + (x * 3)` at 7. The `!` after the input digit asks the compiler to minimize the peak. Instead of keeping 1 live across the multiplication, it emits `x3*1+`. The maximum number of live words falls from three to two. Both streams still contain five instructions.
 
 Let p and q be the least peaks for the left and right children. Completing the left child first costs `max(p, 1 + q)`. Completing the right first costs `max(q, 1 + p)`. When p and q are equal, either order costs one extra word. Otherwise the deeper child can finish first at no extra cost if the operator permits a swap. The scheduler preserves the source order on ties and at every subtraction.
 
@@ -402,7 +399,9 @@ This is optimal among plans that finish one child before starting the other and 
 
 ## Check a rewrite independently {#commute}
 
-The checker reconstructs the emitted tree and compares it with the **original** expression. At a matching addition or multiplication, `agrees` can pair children directly or crosswise. Every successful comparison preserves values for every x by induction, since unsigned addition and multiplication commute modulo 2^32. Subtraction always requires the direct pairing. Changing parentheses alone can still fail the check.
+How can the checker recognize a legal swap without trusting `schedule`? In `!` mode both the source and the replay give each subtree a canonical prefix spelling. For addition and multiplication, `branch` orders the two child spellings by their bytes. Subtraction keeps the left child first. For instance, `1x3*+` and `x3*1+` both give `+*3x1`. The checker compares the entire strings, ignoring the costs used by the scheduler.
+
+Induct on the tree. At a leaf the symbol must match. At a branch the operator and both canonical children must match, allowing a swap only for addition or multiplication. These operations commute modulo 2^32, so a successful check preserves the value for every x. Reassociation can still fail.
 
 The predicted peak is checked against the measured peak of the compiler output. For a stream supplied after `|`, the checker verifies the rewrite and reports the measured peak even if that stream needs more space. Try these cases.
 
@@ -440,5 +439,5 @@ The model uses inductive code and stacks. Connecting those objects to byte offse
 ## Sources {#sources}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

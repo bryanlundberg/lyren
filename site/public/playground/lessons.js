@@ -5,6 +5,7 @@ export function lessonDialect(slug) {
   if (['ex-count', 'ex-run', 'ex-pair', 'ex-buffer'].includes(slug)) return 'full'
   if (['ex-letter', 'ex-hex', 'ex-rotate'].includes(slug)) return 'full'
   if (['guards', 'packets'].includes(slug)) return 'full'
+  if (slug === 'ex-compiler') return 'full'
   if (slug.startsWith('repair-')) return 'full'
   if (slug === 'ex-galois') return 'full'
   if (slug === 'ex-os') return 'full'

@@ -146,6 +146,15 @@ in `main`. The worker checks all four sign choices, the fixed maps and the
 polynomial for orbits of size one, two and four. The separate
 [general project](../lyren/examples/galois/) uses S0.
 
+Edit `input` in the [compiler workshop](guide/ex-compiler.en.md) to try a
+translation. The [native suite](tests/compiler_project.lyr) checks 30 fixed
+cases and 2,916 generated cases against independently computed output.
+The [test driver](tests/full_lesson.lyr) replaces the single `example input`
+call with calls on the test strings. Keep the lesson self-contained with
+`env.core` imports. The driver uses the Playground filters directly, so
+the parser receives the lesson without a library prefix. Each call keeps
+its six-line limit. The worker tests also run the original sample.
+
 The [editor policy](core/editor.lyr) decides how the reader responds to
 edits, queued runs and worker replies in the full dialect.
 [reader_state.lyr](tools/reader_state.lyr) translates between these decisions
