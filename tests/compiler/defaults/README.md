@@ -148,7 +148,9 @@ expected answers.
   [checker](../../../lyren/elaborate/report.lyr) supplies a decimal
   offset after it. The comparator accepts a bare rule, `type@0` and
   `type@39` followed by a space and a reason. It rejects `type@`,
-  `type@x` and `type@4x` before printing the rule.
+  `type@x` and `type@4x` before printing the rule. A bare rule or
+  feature must end the line. A space in `type 39`, `type @39` or
+  `type scope@39` used to hide the rest of the verdict.
 - A row without a program is listed as pending, and a program without
   a row fails the replay. The full module counts lines beginning with
   `// row ` followed by at least one byte. It looks for the whole id up to
