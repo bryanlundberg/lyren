@@ -522,3 +522,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    ends its block a second time, and `next_coda` has to refuse the function with
    `unsupported expression` at that call instead of printing it. No source reaches
    that refusal while each consumer asks.
+   The `leaking_free` control removes the free-list push. The box loop must
+   then fail with `oom` and status 1. The same copy of the filter also runs
+   `joined_replaced` in one page for 100,000 turns. It must report a full
+   text space with status 3 instead of returning 100000.
