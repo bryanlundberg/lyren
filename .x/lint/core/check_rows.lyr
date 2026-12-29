@@ -7,9 +7,9 @@ let env.core.(
   num.(u8),
   option.(some),
 )
-let env.tokens.(claim_name, clear_names, open_row)
+let env.tokens.(claim_name, clear_names, open_row, register_name)
 let env.std.(
-  encoding.binary.(little, problem, put_u32, u32_at),
+  encoding.binary.(little, problem, put_u16, put_u32, u32_at),
   host.(exit, failure, success),
 )
 
@@ -43,10 +43,60 @@ let main : () -> exit / alloc, fail problem, state :=
         match (missing, one, two, three, before) with
           | (false, false, false, false, some 0) -> (
             match (full, owner, link, left, slot, start) with
-              | (true, 258, some 4, 0, some 258, some 0) -> success
+              | (true, 258, some 4, 0, some 258, some 0) -> collisions ()
               | _                                        -> failure 1
           )
           | _                                    -> failure 3
       )
       | _  -> failure 2
+  )
+
+// Ab and BC start in the second slot. BC must wrap to the first.
+// Repeating Ab keeps its original owner even with both slots occupied.
+let collisions : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u16 little (65 + 256 * 98) b;
+    put_u16 little (66 + 256 * 67) b;
+    blank_row b;
+    blank_row b;
+    blank_row b;
+    put_u32 little 0 b;
+    match vec.len b with
+      | 80 -> (
+        let _      := open_row (mut b[0..80]) 4  0 2 1;
+        let _      := open_row (mut b[0..80]) 28 2 4 1;
+        let _      := open_row (mut b[0..80]) 52 0 2 1;
+        let wrap   := register_name (mut b[0..80]) 3 0 2 4 2147483648 76 2;
+        let short  := register_name (mut b[0..79]) 1 0 2 4 24         76 2;
+        let first  := register_name (mut b[0..80]) 1 0 2 4 24         76 2;
+        let full   := register_name (mut b[0..80]) 2 2 4 4 24         78 1;
+        let second := register_name (mut b[0..80]) 2 2 4 4 24         76 2;
+        let again  := register_name (mut b[0..80]) 3 0 2 4 24         76 2;
+        let link   := u32_at little 72 b[0..80];
+        let slots  := u32_at little 76 b[0..80];
+        match (wrap, short, first, full, second, again, link, slots) with
+          | (
+            (false, 80),
+            (false, 79),
+            (true, 1),
+            (false, 80),
+            (true, 2),
+            (true, 1),
+            some 52,
+            some 65538
+          ) -> success
+          | _ -> failure 4
+      )
+      | _  -> failure 5
+  )
+
+let blank_row : mut (vec u8) -> () / alloc, fail problem, state :=
+  | b -> (
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b
   )
