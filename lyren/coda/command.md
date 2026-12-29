@@ -111,14 +111,21 @@ active lane in the loop's arguments. After the oldest timer fires, the command
 finishes that job and starts the next one in the freed slot. Time spent writing
 the result counts toward the other timers' waits.
 
+When a [delay reads the job index](../../tests/compiler/wasm/command/varied.lyr),
+[spread_indexed.lyr](spread_indexed.lyr) keeps the deadline and job number of
+each lane in 16 bytes of the frame. It waits for the earliest deadline, then
+visits the lanes in join order with the same clock reading for all of them.
+A [lane that takes a new job](../../tests/compiler/wasm/command/refill.lyr)
+starts its delay at the time of that call. A nonpositive delay finishes in
+the same turn. A write can make another timer due for the next
+[batch](../.x/spec/29-concurrency.md#commitment).
+
 [spread_shape.lyr](spread_shape.lyr) checks the shared counter and the recursive
 join in the [library](../std/next/process.lyr) by following the calls and binders.
 The limit and count must be literals. Zero lanes means one and zero jobs means
-no calls. The loop has room for 127 lanes and one index. A lambda without
+no calls. Both paths accept up to 127 active lanes. A lambda without
 captures can sleep and print text with the index, directly or through a helper
-that takes an integer literal and the text. Other cases, including a
-[delay that depends on the index](../../tests/compiler/wasm/command/varied.lyr),
-use the generator.
+that takes an integer literal and the text. Other cases use the generator.
 
 ## Functions that can fail
 
