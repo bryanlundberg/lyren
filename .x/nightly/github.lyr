@@ -2,11 +2,12 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
-let env.x.nightly.core.refs.(valid_run)
+let env.x.nightly.core.refs.(matching_run, not_utc, read_run, wrong_run)
+let env.x.nightly.core.refs.(release_matches, valid_run)
 let env.x.nightly.host.(github, response, local, fail)
 let env.x.nightly.version.(valid_date)
 let env.std.text.copy.(concat, take)
-let env.std.text.find.(is_at, is_slice)
+let env.std.text.find.(is_at)
 
 let {pub} day : bytes -> bytes -> bytes :=
   | run sha -> (
@@ -15,11 +16,12 @@ let {pub} day : bytes -> bytes -> bytes :=
     let fields := "{{.created_at}} {{.event}} {{.head_branch}} {{.head_sha}}";
     let _      := success (github ["api", path, "--template", fields]) "run lookup";
     let data   := response 160;
-    let stamp  := take 20 data;
     let suffix := concat [" push main ", sha];
-    let _      := require (is_slice suffix data 20 (size data)) "run does not match";
-    let _      := require (is_at "Z" stamp 19) "expected a UTC run timestamp";
-    japanese_day stamp
+    let _      := match read_run data suffix with
+      | wrong_run    -> fail "run does not match"
+      | not_utc      -> fail "expected a UTC run timestamp"
+      | matching_run -> 0;
+    japanese_day (take 20 data)
   )
 
 // Use the original workflow creation time even on a rerun after midnight.
@@ -90,9 +92,8 @@ let {pub} inspect : bytes -> u32 :=
     let result   := github ["api", path, "--include", "--template", format];
     let raw      := response 16384;
     let expected := concat ["false true ", name];
-    let start    := size raw - size expected;
     match result with
-      | 0 when is_slice expected raw start (size raw) -> 1
+      | 0 when release_matches raw expected -> 1
       | 0 -> fail "release exists with different metadata"
       | _ when http raw "404" -> 0
       | _                     -> fail "release lookup failed"
