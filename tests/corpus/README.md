@@ -25,7 +25,13 @@ of 1. The [process contract](../README.md) describes the other fields.
 The [report](../../.x/coverage.md#rules-and-their-evidence) reads it and
 fails if a full run passes other ones.
 
-Integer operations use decimal digit arrays. The [division
+The [integer range check](rounding/integers.lyr) skips leading zeroes
+and accumulates at most 39 significant digits in four 32-bit words.
+It rejects a carry out of the last word. Only negative signed values
+can reach the sign bit exactly. Unsigned types allow negative zero.
+The scanner checks the whole spelling before testing the range.
+
+The [division
 model](rounding/division.lyr) puts the dividend and divisor in two equal
 halves of a single buffer. Each step compares just the divisor width and
 a carry digit. The remainder then fits without that digit, leaving room

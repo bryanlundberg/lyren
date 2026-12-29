@@ -1,0 +1,76 @@
+// Compare the decimal span directly with the range of a fixed integer.
+// The four words of the magnitude are in increasing order of significance.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} int_width : u32 -> bool :=
+  | 8   -> true
+  | 16  -> true
+  | 32  -> true
+  | 64  -> true
+  | 128 -> true
+  | _   -> false
+
+let limbs := new (u32, u32, u32, u32)
+
+let {pub} fits_integer : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> bool -> bool :=
+  | s i stop width signed minus when i < stop ∧ stop ≤ slice.len s -> (
+    let start := first_nonzero s i stop;
+    match start with
+      | _ when start = stop      -> int_width width
+      | _ when 39 < stop - start -> false
+      | _ -> match (signed, minus) with
+        | (false, true) -> false
+        | _ -> accumulate s start stop (limbs (0, 0, 0, 0)) width signed minus
+  )
+  | _ _ _ _ _ _ -> false
+
+// Zero has no significant digits. This also admits unsigned negative zero.
+let first_nonzero : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | s i stop when i < stop ∧ i < slice.len s ∧ (s[i] = 48) ->
+    first_nonzero s (i + 1) stop
+  | _ i _ -> i
+
+let accumulate : ref (slice u8) -> u32 -> u32 -> limbs -> u32 -> bool -> bool -> bool :=
+  | _ i stop n width signed minus when i = stop -> in_range n width signed minus
+  | s i stop (limbs (a, b, c, d)) width signed minus
+    when i < stop ∧ i < slice.len s ∧ s[i] - 48 < 10 -> (
+      let (x, ab) := extend_limb a (u32 s[i] - 48);
+      let (y, bc) := extend_limb b ab;
+      let (z, cd) := extend_limb c bc;
+      let (w, carry) := extend_limb d cd;
+      match carry with
+        | 0 -> accumulate s (i + 1) stop (limbs (x, y, z, w)) width signed minus
+        | _ -> false
+    )
+  | _ _ _ _ _ _ _ -> false
+
+// A carry is at most nine. Splitting into halves keeps both products
+// below 655360. Only the low word of the combined result wraps.
+let extend_limb : u32 -> u32 -> (u32, u32) :=
+  | word digit -> (
+    let low  := mod word 65536 * 10 + digit;
+    let high := div word 65536 * 10 + div low 65536;
+    (word * 10 + digit, div high 65536)
+  )
+
+let in_range : limbs -> u32 -> bool -> bool -> bool :=
+  | (limbs (a, 0, 0, 0)) 8  s m when a < 256   -> top a 128        true s m
+  | (limbs (a, 0, 0, 0)) 16 s m when a < 65536 -> top a 32768      true s m
+  | (limbs (a, 0, 0, 0)) 32  s m               -> top a 2147483648 true s m
+  | (limbs (a, b, 0, 0)) 64  s m -> top b 2147483648 (decide_bool (a = 0)) s m
+  | (limbs (a, b, c, d)) 128 s m ->
+    top d 2147483648 (decide_bool ((a = 0) ∧ (b = 0) ∧ (c = 0))) s m
+  | _ _ _ _ -> false
+
+// A negative signed number may reach the sign bit exactly.
+let top : u32 -> u32 -> bool -> bool -> bool -> bool :=
+  | _ _ _ false _ -> true
+  | x bit clear true true when x = bit -> clear
+  | x bit _ _ _ when x < bit           -> true
+  | _ _ _ _ _ -> false
