@@ -23,7 +23,7 @@ recovered
   further right. The groups that it passes end in front of it, and it closes the next.
 - In `([1)`, the sign matches the group immediately around the open brackets.
   Layout ends the brackets with `token_unclosed` and gives the parenthesis to
-  its own group. In `g (1]` before a bar or an implicit semicolon, the parser
+  its own group. In `g (1]` before a bar, pipe or implicit semicolon, the parser
   keeps the stray sign after the missing close so the next clause or step
   stays in its list. The [editor](../lsp/fixes.lyr) can then replace the sign.
 - At column 0 only a `let` leaves a group, since each token of an expression can stand on
