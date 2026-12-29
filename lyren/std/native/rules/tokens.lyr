@@ -1,0 +1,100 @@
+// Scan the template stream without moving the reader's cursor.
+// The caller keeps the framed holes and the terminating zero in place.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+
+let {pub} starts : ref (slice u8) -> u32 -> ref (slice u8) -> bool :=
+  | text at word -> compare text at word 0
+
+let compare : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | _ _ word i when i = slice.len word -> true
+  | text at word i when at < slice.len text ∧ i < slice.len word -> (
+    match text[at] with
+      | c when c = word[i] -> compare text (at + 1) word (i + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> false
+
+let {pub} skip_space : ref (slice u8) -> u32 -> u32 :=
+  | text at when at < slice.len text -> (
+    match text[at] with
+      | 9  -> skip_space text (at + 1)
+      | 10 -> skip_space text (at + 1)
+      | 13 -> skip_space text (at + 1)
+      | 32 -> skip_space text (at + 1)
+      | _  -> at
+  )
+  | _ at -> at
+
+let {pub} name_byte : u32 -> bool :=
+  | 45 -> true
+  | 95 -> true
+  | c when 97 ≤ c ∧ c < 123 -> true
+  | c when 65 ≤ c ∧ c < 91  -> true
+  | c -> digit c
+
+let digit : u32 -> bool :=
+  | c when 48 ≤ c ∧ c < 58 -> true
+  | _                      -> false
+
+// A class name cannot start with a digit. An unchanged offset means
+// that no name was present.
+let {pub} name_end : ref (slice u8) -> u32 -> u32 :=
+  | text at when at < slice.len text -> (
+    match digit (u32 text[at]) with
+      | true  -> at
+      | false -> tail text at
+  )
+  | _ at -> at
+
+let tail : ref (slice u8) -> u32 -> u32 :=
+  | text at when at < slice.len text -> (
+    match name_byte (u32 text[at]) with
+      | true  -> tail text (at + 1)
+      | false -> at
+  )
+  | _ at -> at
+
+// Return the offset after the last digit and the pixel count. A
+// successful prefix fits in 16 bits, so one more digit fits in u32.
+let {pub} decimal : ref (slice u8) -> u32 -> option (u32, u32) :=
+  | text at when at < slice.len text -> (
+    let c := u32 text[at];
+    match digit c with
+      | true  -> more text (at + 1) (c - 48)
+      | false -> none
+  )
+  | _ _ -> none
+
+let more : ref (slice u8) -> u32 -> u32 -> option (u32, u32) :=
+  | _ _ n when 65535 < n -> none
+  | text at n when at < slice.len text -> (
+    let c := u32 text[at];
+    match digit c with
+      | true  -> more text (at + 1) (n * 10 + c - 48)
+      | false -> some (at, n)
+  )
+  | _ at n -> some (at, n)
+
+let {pub} destination : ref (slice u8) -> bool :=
+  | path when 0 < slice.len path ∧ slice.len path ≤ 513 -> (
+    match path[0] with
+      | 47 -> local_path path 1 true
+      | _  -> false
+  )
+  | _                                                   -> false
+
+let local_path : ref (slice u8) -> u32 -> bool -> bool :=
+  | path at slash when at < slice.len path -> (
+    match path[at] with
+      | 47 when slash -> false
+      | 47            -> local_path path (at + 1) true
+      | c when name_byte (u32 c) -> local_path path (at + 1) false
+      | _                        -> false
+  )
+  | _ _ _ -> true
