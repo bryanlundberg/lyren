@@ -35,6 +35,7 @@ export const standard = {
       prices: ['Look up a price', '価格を調べる'],
       words: ['Count words', '単語を数える'],
       common: ['Most frequent words', '出現回数の多い単語'],
+      leaders: ['Keep the top two words', '上位 2 語を残す'],
       new: ['Find new words', '新しい単語を探す']
     }
   },

@@ -165,6 +165,89 @@ tea: 2
 
 `by` は数の順序から項目の順序を作り，`reversed` はそれを逆にします．
 
+## 上位 2 語だけを残す {#leaders}
+
+同じ 2 回でも，なぜ `and` より `tea` が先なのでしょうか．マップでは
+`and` が先に現れますが，`cons` は新しい項目をリストの先頭に置きます．
+安定ソートでは，回数が同じなら，こうして逆になったキーの順が保たれます．
+
+同じマップをたどりながら[上位 2 語を残す](/ja/playground/?example=full/leaders)
+方法を試しましょう．`leaders` には，そこまでに見た単語のうち上位 2 語が残ります．
+まだ 2 語に満たなければ，すべて残します．新しい単語が 1 位になると，
+それまでの 1 位は 2 位に移ります．どちらにも入らない単語はコピーせずに済みます．
+
+```lyren full
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.(
+  cmp.(by, texts),
+  io.(println),
+  map,
+  map.(map),
+  text,
+)
+
+let entry := (
+  word  : string,
+  times : u32
+)
+
+let leaders := (
+  | empty
+  | one entry
+  | two (entry, entry)
+)
+
+let main :=
+  | () ->
+    let counts := text.words count (map.empty ()) "the tea and the cake and the tea"
+    map.look select empty counts |> show
+
+let count : map string u32 -> str -> map string u32 / alloc, fail oom :=
+  | counts word -> map.update by_name one_more 0 "${word}" counts
+
+let one_more : u32 -> u32 :=
+  | n -> n + 1
+
+// The later key wins a tie, just as in the list built with cons.
+let select : leaders -> ref string -> ref u32 -> leaders :=
+  | empty word n -> one (item word n)
+  | (one a) word n when a.times ≤ u32 n -> two (item word n, a)
+  | (one a) word n -> two (a, item word n)
+  | (two (a, _)) word n when a.times ≤ u32 n -> two (item word n, a)
+  | (two (a, b)) word n when b.times ≤ u32 n -> two (a, item word n)
+  | pair _ _ -> pair
+
+let item : ref string -> ref u32 -> entry :=
+  | word n -> entry (word := "${word}", times := u32 n)
+
+let show : leaders -> () / log :=
+  | empty   -> ()
+  | (one a) -> line a
+  | (two (a, b)) -> (
+    line a;
+    line b
+  )
+
+let line : entry -> () / log :=
+  | e -> println "${e.word}: ${e.times}"
+
+let by_name := texts |> by (| (name : ref string) -> string.view name)
+```
+
+`"a a a b c c d"` を試します．`c` が `b` に代わって 2 位になり，`d` は入りません．
+次に `"b a c"` と `"c b a"` を試します．どちらも `c: 1`，`b: 1` の順に表示します．
+2 か所の順位で使う `≤` により，同数なら後から見たキーが先になります．
+
+どちらの方法でも回数のマップは持ちます．この方法では異なる単語を一度ずつ調べ，
+次の単語に進むときに残す項目は最大 2 つです．全体の順位が欲しいときは，
+並べ替えたリストを使います．
+
 ## 集合で新しい単語を見つける {#set}
 
 集合は，値のないマップです．このプログラムは，1 つ目のテキストの単語を集合に入れ，2 つ目のテキストの単語がそこにあるかを調べます．

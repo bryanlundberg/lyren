@@ -164,6 +164,89 @@ tea: 2
 
 `by` makes an order for entries from the one for numbers, and `reversed` reverses it.
 
+## Keep just the top two {#leaders}
+
+Why does `tea` beat `and`? Both occur twice. The map visits `and` first,
+but `cons` puts each new entry at the front. The stable sort preserves
+that reversed key order when counts tie.
+
+[Keep the top two words](/playground/?example=full/leaders) while walking
+the same map. After each key, `leaders` holds the best two entries seen
+so far, or all of them if there are fewer. A new winner pushes first place
+into second. A word that misses both places needs no copy.
+
+```lyren full
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.(
+  cmp.(by, texts),
+  io.(println),
+  map,
+  map.(map),
+  text,
+)
+
+let entry := (
+  word  : string,
+  times : u32
+)
+
+let leaders := (
+  | empty
+  | one entry
+  | two (entry, entry)
+)
+
+let main :=
+  | () ->
+    let counts := text.words count (map.empty ()) "the tea and the cake and the tea"
+    map.look select empty counts |> show
+
+let count : map string u32 -> str -> map string u32 / alloc, fail oom :=
+  | counts word -> map.update by_name one_more 0 "${word}" counts
+
+let one_more : u32 -> u32 :=
+  | n -> n + 1
+
+// The later key wins a tie, just as in the list built with cons.
+let select : leaders -> ref string -> ref u32 -> leaders :=
+  | empty word n -> one (item word n)
+  | (one a) word n when a.times ≤ u32 n -> two (item word n, a)
+  | (one a) word n -> two (a, item word n)
+  | (two (a, _)) word n when a.times ≤ u32 n -> two (item word n, a)
+  | (two (a, b)) word n when b.times ≤ u32 n -> two (a, item word n)
+  | pair _ _ -> pair
+
+let item : ref string -> ref u32 -> entry :=
+  | word n -> entry (word := "${word}", times := u32 n)
+
+let show : leaders -> () / log :=
+  | empty   -> ()
+  | (one a) -> line a
+  | (two (a, b)) -> (
+    line a;
+    line b
+  )
+
+let line : entry -> () / log :=
+  | e -> println "${e.word}: ${e.times}"
+
+let by_name := texts |> by (| (name : ref string) -> string.view name)
+```
+
+Try `"a a a b c c d"`. The word `c` replaces `b` in second place, then
+`d` misses both places. Try `"b a c"` and then `"c b a"`. Both print
+`c: 1` followed by `b: 1`. Each `≤` lets the later key win a tie.
+
+Both approaches keep the count map. With this one, selecting the winners
+takes one pass over the distinct words and retains at most two entries
+between steps. Use the sorted list when you need the whole ranking.
+
 ## Find new words with a set {#set}
 
 A set is a map without values. This program puts the words of one text into a set and looks up the words of another text in it.

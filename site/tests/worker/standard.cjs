@@ -26,7 +26,7 @@ module.exports = function standardPrograms({ test, example, read, full }) {
         }
       }
     }
-    assert.equal(seen.size, 37)
+    assert.equal(seen.size, 38)
   })
 
   async function output(source, expected) {
@@ -42,6 +42,27 @@ module.exports = function standardPrograms({ test, example, read, full }) {
     const { code, line, column, start, end } = reply.diagnostics[0]
     assert.deepEqual([code, line, column, source.slice(start, end)], ['N30', ...expected])
   }
+
+  test('standard chapters select the same two words as the stable sort', async () => {
+    const sample = 'the tea and the cake and the tea'
+    for (const name of ['common', 'leaders']) {
+      const source = program(name)
+      assert.ok(source.includes(sample))
+      for (const [text, expected] of [
+        ['', ''],
+        ['tea tea', 'tea: 2\n'],
+        [sample, 'the: 3\ntea: 2\n'],
+        ['a a a b c c d', 'a: 3\nc: 2\n'],
+        ['a b b c c c', 'c: 3\nb: 2\n'],
+        ['a a b c', 'a: 2\nc: 1\n'],
+        ['b a c', 'c: 1\nb: 1\n'],
+        ['c b a', 'c: 1\nb: 1\n'],
+        ['tea 茶\\ncafé 茶\\tcoffee', '茶: 2\ntea: 1\n']
+      ]) {
+        await output(source.replace(sample, text), expected)
+      }
+    }
+  })
 
   test('standard chapters repair a missing branch and a second use of a list', async () => {
     const clock = program('clock')
