@@ -51,7 +51,7 @@ let behind_binders : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The next slot after this group, or zero to leave the group in place.
-// Only long type names need slots. The letters already have codes.
+// In the open row the letter names keep their own codes.
 let after_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b owner group rest slot -> (
     let inner   := first_child b group;
@@ -83,18 +83,36 @@ let name_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when name = 0    -> slot
     | _ when name = sort -> slot
     | _ when opposite (node_kind b name = tree_name) -> 0
-    | _ when parameter_letter b name ->
-      name_types b owner (next_sibling b name) sort rest slot
     | _ when unresolved b name               -> 0
     | _ when word_settled < node_fact b name -> 0
     | _ when wildcard_name b name            -> 0
     | _ when 255 < slot -> 0
-    | _ -> (
-      let _ := mark_interface b owner name rest slot;
-      name_types b owner (next_sibling b name) sort rest (slot + 1)
-    )
+    | _ when whole_type (prelude_code b name) -> 0
+    | _ when integer_scalar b name            -> 0
+    | _ when 0 < named_declaration b name (first_declaration b) -> 0
+    | _ when names_among b (next_sibling b name) sort name      -> 0
+    | _ when bound_there b rest name -> 0
+    | _ -> match name_types b owner (next_sibling b name) sort rest (slot + 1) with
+      | 0     -> 0
+      | after -> (
+        let _ := mark_interface b owner name rest slot;
+        after
+      )
 
-// Give a long name its meaning only in this signature and the types
+// Repeated binders have no type here. Leave the group for the collector,
+// just as for a name already held by a declaration or a prelude type.
+let bound_there : bytes -> u32 -> u32 -> bool :=
+  | b node name -> (
+    let group := match arrow_of b node with
+      | 0     -> node
+      | arrow -> first_child b arrow;
+    match true with
+      | _ when opposite (node_with b group tree_group 123) -> false
+      | _ when group_binds b group name -> true
+      | _                               -> bound_there b (next_sibling b group) name
+  )
+
+// Give a type name its meaning only in this signature and the types
 // its clauses write. A bare input already shares its type with the
 // signature. In the private copies of both filters a type name's height
 // byte is free for the slot. The fact next to it distinguishes the name
@@ -214,9 +232,33 @@ let plain_domain : bytes -> u32 -> u32 :=
 // its binder. A clause may rename that input or discard it altogether.
 let explicit_index := 251
 
+// A brace on the left of an arrow binds through its right side, the
+// next sibling of the group. Do not mark either with an outer name.
+let group_binds : bytes -> u32 -> u32 -> bool :=
+  | b group name -> match node_with b group tree_group 123 with
+    | false -> false
+    | true  -> (
+      let inner := first_child b group;
+      let bound := child_of b inner;
+      match node_kind b inner = tree_ascription with
+        | false -> false
+        | true  -> match node_kind b bound = tree_apply with
+          | true  -> names_among b (first_child b bound) 0 name
+          | false -> same_spelling b bound name
+    )
+
+// The names in {a b : type} stand like a function and its arguments.
+let names_among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node stop name -> match true with
+    | _ when node = 0    -> false
+    | _ when node = stop -> false
+    | _ when same_spelling b node name -> true
+    | _                                -> names_among b (next_sibling b node) stop name
+
 let mark_parameter : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b name node slot -> match node with
     | 0 -> 0
+    | _ when group_binds b node name -> 0
     | _ -> (
       let _ := match node_kind b node with
         | 1 when slot = 0 -> match node_fact b node with

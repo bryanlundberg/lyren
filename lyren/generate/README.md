@@ -462,13 +462,13 @@ or several, as in `ref {r} (cell u32) -> u32 / log, state r` or `(a -> b / e) ->
 / e`. The generator only takes the type of a failure from them: the checker decides
 whether the body stays within them. A signature that differs from its clause, one with
 another effect, one of several clauses without a pattern and one of anything but a
-function are unsupported. When such a signature names a type parameter, only a use of
-its function is, as of `uncurry : (a -> b -> c) -> (a, b) -> c`. So a unit may join a
-library for the functions whose types are read here. One with `{n : nat}` has an
-instance for [each length](arrays.md#lengths-that-a-call-finds). Braces can also
-name a longer [type parameter](../.x/spec/10-elaboration.md#which-names-can-be-omitted)
-in a signature or clause, as in [`{item : type} -> item -> item`](../../tests/compiler/placement/values/generic_braces.lyr).
-The [two filters](usages.lyr) keep its uses in scope when they remove the braces.
+function are unsupported. An unread generic signature matters only at a call, so a
+unit may still join the library. A function with `{n : nat}` has an instance for
+[each length](arrays.md#lengths-that-a-call-finds). Braces can name a longer
+[type parameter](../.x/spec/10-elaboration.md#which-names-can-be-omitted), as in
+[`{item : type} -> item -> item`](../../tests/compiler/placement/values/generic_braces.lyr).
+The [filters](usages.lyr) mark its uses in the signature and clause types before
+erasing the braces. A name that already denotes a type leaves the signature unread.
 
 Every constructor of a sum has no payload, one field or a parenthesized pair of
 them, as in `( | nil | cons (a, list a) )`. A sum that names itself, or that holds
