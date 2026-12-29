@@ -17,10 +17,24 @@ let message_base  := source_base + source_limit
 
 let message_limit := 73728
 
+// After the packets keep the start and end of the last displayed line,
+// then its column index. A block records the last complete character
+// boundary and the one-based column there. Even the longest line needs
+// just 577 pairs, including the first one.
+let shown_line   := message_base + message_limit + 32
+
+let block_size   := 4096
+
+let indexed_line := shown_line + 8
+
+let columns      := indexed_line + 8
+
+let arena_end    := columns + 8 * (source_limit / block_size + 1)
+
 // The message packet holds up to 72 KiB, enough for 200 rule findings.
 let main : u32 -> u32 :=
   | _ -> (
-    let b      := alloc (message_base + message_limit + 32);
+    let b      := alloc arena_end;
     let mode   := put (b, 0, byte 0);
     let path   := packet b 16 131072;
     let length := save b 1 path;
@@ -49,7 +63,7 @@ let render : bytes -> u32 -> u32 -> u32 :=
     | _ when get (b, message_base) = 1  ->
       lint_rows b (message_base + 1) (row (source_base, 1)) 0
     | _ when get (b, message_base) = 2  ->
-      next_rows b (message_base + 1) (row (source_base, 1))
+      next_rows b (message_base + 1) (row (source_base, 1)) source_base
     | _ when get (b, message_base) = 76 ->
       lint_rows b message_base (row (source_base, 1)) 0
     | _ -> (
@@ -478,15 +492,64 @@ let json_hint : (hint_reach, span) -> u32 :=
     )
     | for_people -> 0
 
+// Resuming at a character boundary also works when offsets arrive out
+// of order. Only a different line invalidates the preceding blocks.
+let column_of : bytes -> u32 -> u32 -> u32 :=
+  | b start point -> (
+    let block := (point - start) / block_size;
+    let (at, col) := match block with
+      | 0 -> (start, 1)
+      | _ -> (
+        let done := match word b indexed_line with
+          | line when line = start -> word b (indexed_line + 4)
+          | _ -> (
+            let _ := save b indexed_line start;
+            let _ := save b columns start;
+            let _ := save b (columns + 4) 1;
+            0
+          );
+        column_block b start (min done block) block
+      );
+    let (_, n) := characters b at point col;
+    n
+  )
+
+let column_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b start i block -> (
+    let cell := columns + i * 8;
+    let at   := word b cell;
+    let col  := word b (cell + 4);
+    match i with
+      | _ when i = block -> (at, col)
+      | _ -> (
+        let end := start + (i + 1) * block_size;
+        let (next, n) := characters b at end col;
+        let _ := save b (cell + 8)  next;
+        let _ := save b (cell + 12) n;
+        let _ := save b (indexed_line + 4) (i + 1);
+        column_block b start (i + 1) block
+      )
+  )
+
 let human : (record, position, explanation) -> u32 :=
   | (r, position (point, row (start, line)), explanation (title, hint, detail, _)) -> (
     let record (b, _, _) := r;
     let path       := human_location b line (column_of b start point);
     let message    := human_message (r, title, detail);
-    let context    := excerpt b start point (line_end b start (source_end b));
+    let context    := excerpt b start point (shown_end b start);
     let suggestion := help hint;
     write 10
   )
+
+let shown_end : bytes -> u32 -> u32 :=
+  | b start -> match word b shown_line with
+    | at when at = start -> word b (shown_line + 4)
+    | _ -> (
+      let end := line_end b start (source_end b);
+      let _   := save b shown_line start;
+      let _   := save b (shown_line + 4) end;
+      end
+    )
 
 let human_location : bytes -> u32 -> u32 -> u32 :=
   | b line col -> (
@@ -515,24 +578,29 @@ let help : span -> u32 :=
       terminal b start n
     )
 
-// Each finding on a next-dialect source is one line, N<code>@<offset>, a
-// space and its title, mostly in source order. An earlier offset starts
-// over from the top.
-let next_rows : bytes -> u32 -> row -> u32 :=
-  | b i previous -> (
+// A next-dialect finding gives a byte offset. All bytes between the
+// start of the last row and the last point are known to be on that row.
+let next_rows : bytes -> u32 -> row -> u32 -> u32 :=
+  | b i previous scanned -> (
     let end := word b 9;
     match end - i with
       | 0 -> 0
       | _ -> (
         let at    := find b i end 64;
         let point := min (source_base + number b (at + 1) 0) (source_end b);
-        let row (start, _) := previous;
-        let from := match point with
-          | _ when point < start -> row (source_base, 1)
-          | _                    -> previous;
-        let current := line_at (b, from, point, 0);
-        let _       := show (record (b, i, at)) (position (point, current));
-        next_rows b (find b at end 10 + 1) current
+        let row (start, line) := previous;
+        let current := match point with
+          | _ when point < start   -> line_at (b, row (source_base, 1), point, 0)
+          | _ when point < scanned -> previous
+          | _ -> (
+            let next := line_at (b, row (scanned, line), point, 0);
+            let row (_, n) := next;
+            match n = line with
+              | true  -> previous
+              | false -> next
+          );
+        let _ := show (record (b, i, at)) (position (point, current));
+        next_rows b (find b at end 10 + 1) current point
       )
   )
 

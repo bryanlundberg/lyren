@@ -45,6 +45,7 @@ let main : u32 -> u32 :=
     let tool   := under (arg 1) "diagnostics";
     let _      := diagnostic_packet tool;
     let _      := long_excerpt tool;
+    let _      := repeated_positions tool;
     out (literal "Unit limit checks passed.\n")
   )
 
@@ -475,6 +476,27 @@ let diagnostic_packet : u32 -> u32 :=
     let _      := ensure (status = 1) "Expected a packet limit.\n";
     let bytes  := length (stream 1) + length (stream 2);
     ensure (bytes = 0) "Expected no partial diagnostic.\n"
+  )
+
+// One long line. Offsets go backwards and forwards across character
+// boundaries. Byte 4096 is the final byte of a three-byte character.
+let repeated_positions : u32 -> u32 :=
+  | renderer -> (
+    let header := literal "\x08\x00\x00\x00long.lyr\x02\x00\x03\x00ab";
+    let body   := doubled (literal "\xe7\x95\x8c") 16;
+    let near   := literal "N30@4096 Broken name\nN30@4097 Broken name\n";
+    let far    := literal "N30@196610 Broken name\nN30@196609 Broken name\n";
+    let rows   := doubled (append far near) 5;
+    let report := append (literal "\x01\x0b\x00\x00\x02") rows;
+    let input  := cat header body report;
+    let human  := run_filter renderer (append (literal "H") input);
+    let _      := expect_count human "error[N30]" 128;
+    let _      := expect_count human "long.lyr:1:65538 " 32;
+    let json   := run_filter renderer (append (literal "J") input);
+    let _      := expect_count json "\"column\":65539,\"offset\":196610" 32;
+    let _      := expect_count json "\"column\":65538,\"offset\":196609" 32;
+    let _      := expect_count json "\"column\":1367,\"offset\":4096"    32;
+    expect_count json "\"column\":1368,\"offset\":4097" 32
   )
 
 // Scanning this entire line for display widths used to exhaust the filter.
