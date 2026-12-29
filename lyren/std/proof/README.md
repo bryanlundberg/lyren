@@ -79,6 +79,20 @@ checks the inferred proofs against `unique a` and `set_of_prop h`.
 transport along it applies the map. The laws that give a path between two paths are
 opaque. No program computes with one, and a statement that uses it stays small.
 
+## Equivalences
+
+For a map `f : a -> b`, [equivalence.lyr](equivalence.lyr) defines
+`fiber f y` as a preimage `x` together with a path `y = f x`.
+The proof `h : is_equiv f` contracts each fiber to one such pair.
+The center gives `inverse f h y` and its `right` law. Projecting the
+contraction at `(x, refl)` gives the `left` law at `x`. The path
+`unique f h k` identifies any two proofs for the same map.
+
+The types can lie in different universes. When they share a level,
+`equal_types f h` gives a path between them by univalence.
+[Exchanging the factors of a pair](../../../tests/dependent/library/swap.lyr)
+works for arbitrary types and transport along its path swaps the entries.
+
 ## Families of sets
 
 [families.lyr](families.lyr) works with a family `b : a -> type v` over
