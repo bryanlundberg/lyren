@@ -88,7 +88,20 @@ meaning none, the inactive payload of a tagged option, uninit storage,
 zero of a wasm32 reference, half of the carrier of `option reference` and
 the padding after the fin of a pair.
 
-With empty stdin, the probes compute the five digits of the independent
+With empty stdin, the probes first check thirteen fixed query results
+against the [full Lyren product model](products/products.lyr). Then, on
+each of sysv64 and wasm32, they take all 144 ordered pairs from twelve
+field types. The model checks both ordinary field offsets and the size,
+alignment and niche of each ordinary and packed pair. It starts with
+fixed field profiles and computes padding from the remainder.
+
+The cases include a zero-sized field and a three-byte finite domain.
+A reference can lend its zero code on sysv64 only. A nested pair can
+lend a carrier at a nonzero byte within the second field, even when the
+outer pair is packed. On equal spare counts the first field wins.
+A mismatch stops the probe before it prints the first digit.
+
+The probes then compute the five digits of the independent
 [codec model](../../../lyren/.x/tests/niches.lyr) with the engine instead:
 the sizes at (254, 2), (254, 3), (255, 1) and (256, 1) layers, then whether
 every byte of `option (option (fin n))` reads as the model's codes for

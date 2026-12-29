@@ -1,0 +1,87 @@
+// Expected answers to the original size, alignment and offset queries.
+// Keep the literal answers independent of the product calculation.
+let env.core.(
+  arith.(mod),
+  bool.(bool, decide_bool, false, true),
+  num.(u32),
+)
+
+let {pub} fixed_queries :
+  (u32, u32) -> (u32, u32, u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32, u32) ->
+    bool :=
+  | (4, 4) (8, 4, 0, 4) (16, 8) (4, 8) (0, 1, 1) -> true
+  | _ _ _ _ _ -> false
+
+// A field has a byte extent and alignment, then the offset, width,
+// first code and number of spare codes of its carrier, if any.
+let field := (
+  | measured (u32, u32, u32, u32, u32, u32)
+)
+
+let {pub} field_count : u32 := 12
+
+// Public offsets describe ordinary pairs. Packing removes both the
+// inner gap and the tail padding, and does not change the field itself.
+let {pub} offsets_match : bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | wasm a b 0 second -> (
+    match profile wasm a with
+      | measured (size, _, _, _, _, _) -> match profile wasm b with
+        | measured (_, align, _, _, _, _) -> decide_bool (second = padded size align)
+  )
+  | _ _ _ _ _ -> false
+
+let {pub} product_matches :
+  bool -> bool -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32) -> bool :=
+  | wasm tight a b actual -> match profile wasm a with
+    | measured (x, left, i, w, first, n) -> match profile wasm b with
+      | measured (y, right, j, v, second, m) -> (
+        let at := match tight with
+          | true  -> x
+          | false -> padded x right;
+        let align := match tight with
+          | true -> 1
+          | false when left < right -> right
+          | false -> left;
+        let size := padded (at + y) align;
+        // Prefer the first carrier on a tie. A nested carrier starts
+        // at its own offset relative to the chosen field.
+        match n with
+          | _ when n < m -> agrees actual (size, align, at + j, v, second, m)
+          | _            -> agrees actual (size, align, i, w, first, n)
+      )
+
+let agrees : (u32, u32, u32, u32, u32, u32) -> (u32, u32, u32, u32, u32, u32) -> bool :=
+  | (a, b, c, d, e, f) (u, v, w, x, y, z)
+    when decide_bool (a = u)
+      ∧ decide_bool (b = v)
+      ∧ decide_bool (c = w)
+      ∧ decide_bool (d = x)
+      ∧ decide_bool (e = y) -> decide_bool (f = z)
+  | _ _ -> false
+
+// Use the remaining gap instead of the engine's quotient formula.
+let padded : u32 -> u32 -> u32 :=
+  | n 0     -> n
+  | n align -> match mod n align with
+    | 0   -> n
+    | gap -> n + (align - gap)
+
+// The same order as specimen in probes.lyr. The last three profiles
+// depend on whether zero is a live reference. The final field itself
+// contains a pair, so its reference need not begin at the field start.
+let profile : bool -> u32 -> field :=
+  | _ 0      -> measured (0,  1, 0, 0, 0,     0)
+  | _ 1      -> measured (1,  1, 0, 0, 0,     0)
+  | _ 2      -> measured (4,  4, 0, 0, 0,     0)
+  | _ 3      -> measured (8,  8, 0, 0, 0,     0)
+  | _ 4      -> measured (1,  1, 0, 1, 254,   2)
+  | _ 5      -> measured (2,  2, 0, 2, 65535, 1)
+  | _ 6      -> measured (3,  1, 0, 3, 65537, 16711679)
+  | _ 7      -> measured (1,  1, 0, 1, 2,     254)
+  | _ 8      -> measured (16, 8, 0, 1, 2,     254)
+  | true 9   -> measured (4,  4, 0, 0, 0,     0)
+  | false 9  -> measured (8,  8, 0, 8, 0,     1)
+  | true 10  -> measured (8,  4, 0, 1, 2,     254)
+  | false 10 -> measured (8,  8, 0, 0, 0,     0)
+  | true _   -> measured (8,  4, 0, 0, 0,     0)
+  | false _  -> measured (16, 8, 8, 8, 0,     1)

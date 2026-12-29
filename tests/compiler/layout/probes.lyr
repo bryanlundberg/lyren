@@ -19,6 +19,9 @@ let env.deps.compiler.layout.decode.(unreadable, invalid_bytes, unset_byte)
 let env.deps.compiler.layout.decode.(read_masked, read_value)
 let env.deps.compiler.layout.extents.(layout, sysv64, wasm32)
 let env.package.compiler.layout.codec.(invalid_matches, none_matches, scalar_matches)
+let env.package.compiler.layout.products.(
+  field_count, fixed_queries, offsets_match, product_matches
+)
 let env.package.compiler.layout.rows.(
   checked_row, compare, differs, fields, line_end, pending, same
 )
@@ -71,25 +74,72 @@ let model_digits : u32 -> u32 :=
 // five-digit niche sweep follows only when these agree.
 let query_checks : u32 -> u32 :=
   | _ -> (
-    let _ := query_equals (size_of  sysv64 (uint 32)) 4;
-    let _ := query_equals (align_of sysv64 (uint 32)) 4;
-    let _ := query_equals (size_of  sysv64 (pair (uint 8, uint 32))) 8;
-    let _ := query_equals (align_of sysv64 (pair (uint 8, uint 32))) 4;
-    let _ := query_equals (offset_of sysv64 (uint 8) (uint 32) 0) 0;
-    let _ := query_equals (offset_of sysv64 (uint 8) (uint 32) 1) 4;
-    let _ := query_equals (size_of  sysv64 (option (uint 64))) 16;
-    let _ := query_equals (align_of sysv64 (option (uint 64))) 8;
-    let _ := query_equals (size_of wasm32 reference) 4;
-    let _ := query_equals (size_of sysv64 reference) 8;
-    let _ := query_equals (size_of  sysv64 (fin 0)) 0;
-    let _ := query_equals (align_of sysv64 (fin 0)) 1;
-    query_equals (offset_of sysv64 (fin 254) (fin 254) 1) 1
+    let t      := sysv64;
+    let x      := uint 8;
+    let y      := uint 32;
+    let r      := pair (x, y);
+    let opt    := option (uint 64);
+    let word   := (size_of t y, align_of t y);
+    let fields := (size_of t r, align_of t r, offset_of t x y 0, offset_of t x y 1);
+    let tagged := (size_of t opt, align_of t opt);
+    let refs   := (size_of wasm32 reference, size_of t reference);
+    let tied   := offset_of t (fin 254) (fin 254) 1;
+    let zero   := (size_of t (fin 0), align_of t (fin 0), tied);
+    match fixed_queries word fields tagged refs zero with
+      | false -> write 256
+      | true  -> (
+        let _ := check_pairs false 0 0;
+        check_pairs true 0 0
+      )
   )
 
-let query_equals : u32 -> u32 -> u32 :=
-  | actual expected -> match actual - expected with
-    | 0 -> 0
-    | _ -> write 256
+// Ask the engine for both offsets, then for the complete carrier of
+// the ordinary and packed product. Keep each observation on its target.
+let check_pairs : bool -> u32 -> u32 -> u32 :=
+  | wasm i j -> match i with
+    | _ when i = field_count -> 0
+    | _ when j = field_count -> check_pairs wasm (i + 1) 0
+    | _ -> (
+      let t := match wasm with
+        | false -> sysv64
+        | true  -> wasm32;
+      let x      := specimen i;
+      let y      := specimen j;
+      let first  := offset_of t x y 0;
+      let second := offset_of t x y 1;
+      let plain  := layout_of t (pair   (x, y));
+      let tight  := layout_of t (packed (x, y));
+      let _      := require_query (offsets_match wasm i j first second);
+      let _      := require_query (product_matches wasm false i j (observed plain));
+      let _      := require_query (product_matches wasm true  i j (observed tight));
+      check_pairs wasm i (j + 1)
+    )
+
+let require_query : bool -> u32 :=
+  | ok -> match ok with
+    | false -> write 256
+    | true  -> 0
+
+let observed : layout -> (u32, u32, u32, u32, u32, u32) :=
+  | found -> (
+    let layout (n, align, at, width, start, spare) := found;
+    (n, align, at, width, start, spare)
+  )
+
+let specimen : u32 -> representation :=
+  | i -> match i with
+    | 0  -> fin 0
+    | 1  -> uint 8
+    | 2  -> uint 32
+    | 3  -> uint 64
+    | 4  -> fin 254
+    | 5  -> fin 65535
+    | 6  -> fin 65537
+    | 7  -> boolean
+    | 8  -> option (uint 64)
+    | 9  -> reference
+    | 10 -> option reference
+    | _  -> pair (uint 8, reference)
 
 let size_digit : u32 -> u32 -> u32 :=
   | n depth -> (
