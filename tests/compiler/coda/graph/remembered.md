@@ -34,6 +34,10 @@ one log that grows from module to module. The second time nothing may be new. At
 gets another bit at 200 places, ends at 200 places and goes on with what a run has added to
 another log. The answer stays the same, and the damaged log gives way to a new one.
 
+The two-run fixture also requires a packed first segment. Giving its first short
+word the long spelling leaves the decoded words and sum intact. The reader still
+has to discard this log and produce the same module.
+
 A module needs some more bytes than its small functions have, since the optimizer leaves
 the log alone if there is [little room](../../../../coda/graph/memo.md#what-it-remembers). The
 function `fills` in the modules is there for that.

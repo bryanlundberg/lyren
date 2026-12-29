@@ -6,10 +6,12 @@
 //   BLOB     two times the number of its words  hash  word...
 //   ENTRY    1  setting  code  context  result  callees  effort  saving  span
 //
-// All of these are numbers of four bytes. In the region of the tool the records stand
-// together, behind four bytes that nobody uses. So no record has the place 0. The first five
-// fields of an entry behind the 1 name blobs by their place, or are 0. A blob stands in
-// front of each entry that names it, and no other blob has the same words.
+// The low bit of the first place marks a packed segment. The sum takes this
+// flag and the unpacked words. Places and lengths count unpacked bytes.
+// In memory all fields have four bytes. Records start after four unused
+// bytes, so no record has the place 0. The first five fields of an entry
+// after the 1 name blobs by their place, or are 0. A blob comes before
+// each entry that names it, and no other blob has the same words.
 //
 // The sum of a segment goes on from that of the one in front of it. So a segment that comes
 // to stand behind another log than its run has read is no part of that one.
@@ -99,19 +101,60 @@ let segments : bytes -> u32 -> u32 :=
           | false -> lose b
           | true  -> (
             let stop  := from + bytes;
-            let front := add (cells.load4 b chain) stands;
-            let sum   := add front bytes |> words b from stop;
-            let told  := read 0 |> word_behind;
-            match told with
-              | _ when told = sum -> (
-                let _ := index b from stop;
-                let _ := cells.store4 b chain sum;
-                segments b stop
-              )
-              | _                 -> lose b
+            let front := add (add (cells.load4 b chain) stands) bytes;
+            match stands % 2 with
+              | 0 -> words b from stop front |> checked b from stop
+              | _ -> unpack b from from stop front
           )
       )
   )
+
+let checked : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop sum -> (
+    let x := read 0;
+    let y := read 0;
+    let z := read 0;
+    let w := read 0;
+    match w with
+      | 4294967295 -> lose b
+      | _ when x + 256 * y + 65536 * z + 16777216 * w = sum -> (
+        let _ := index b from stop;
+        let _ := cells.store4 b chain sum;
+        segments b stop
+      )
+      | _                                                   -> lose b
+  )
+
+// Two small halves use one byte each. Only a word that needs the long
+// form may follow 255. Never index a partial segment.
+let unpack : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first from stop sum -> match from with
+    | _ when from = stop -> checked b first stop sum
+    | _ -> (
+      let x := read 0;
+      let y := read 0;
+      match x with
+        | 255 -> (
+          let word := word_behind y;
+          match short word with
+            | true  -> lose b
+            | false -> (
+              let _ := cells.store4 b from word;
+              unpack b first (from + 4) stop (add sum word)
+            )
+        )
+        | _ when y < 256 -> (
+          let word := x + 65536 * y;
+          let _    := cells.store4 b from word;
+          unpack b first (from + 4) stop (add sum word)
+        )
+        | _              -> lose b
+    )
+
+let short : u32 -> bool :=
+  | word -> match word < 16777216 with
+    | true  -> word % 65536 < 255
+    | false -> false
 
 let word_behind : u32 -> u32 :=
   | x -> (
@@ -123,10 +166,10 @@ let word_behind : u32 -> u32 :=
 
 let has_place : u32 -> u32 -> u32 -> bool :=
   | from stands bytes -> match stands with
-    | _ when stands = place from -> match bytes % 4 with
+    | _ when stands = place from + stands % 2 -> match bytes % 4 with
       | 0 -> bytes < memo_places.log_stop - from + 1
       | _ -> false
-    | _                          -> false
+    | _                                       -> false
 
 // Start with an empty log, which has to take the place of the old one.
 let lose : bytes -> u32 :=
@@ -355,11 +398,44 @@ let write_news : bytes -> u32 -> u32 -> u32 :=
   | b from stop -> match from with
     | _ when from = stop -> head "more " 0
     | _ -> (
+      let bytes := stop - from;
+      let small := packed_size b from stop 0;
+      let (flag, size) := match small < bytes with
+        | true  -> (1, small)
+        | false -> (0, bytes);
       let _ := match cells.load4 b is_new with
-        | 0 -> head "more " (stop - from + 12)
-        | _ -> head "anew " (stop - from + 12);
-      let sum := cells.load4 b chain |> give (place from) |> give (stop - from);
-      give_all b from stop sum |> write_word
+        | 0 -> head "more " (size + 12)
+        | _ -> head "anew " (size + 12);
+      let sum := cells.load4 b chain |> give (place from + flag) |> give bytes;
+      match flag with
+        | 0 -> give_all b from stop sum |> write_word
+        | _ -> pack b from stop sum |> write_word
+    )
+
+// The answer gives the number of bytes on disk before the segment itself.
+// Keep the plain encoding if packing would not save space.
+let packed_size : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop n -> match from with
+    | _ when from = stop -> n
+    | _ -> match short (cells.load4 b from) with
+      | true  -> packed_size b (from + 4) stop (n + 2)
+      | false -> packed_size b (from + 4) stop (n + 5)
+
+let pack : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop sum -> match from with
+    | _ when from = stop -> sum
+    | _ -> (
+      let word := cells.load4 b from;
+      let _    := match short word with
+        | true  -> (
+          let _ := write (word % 256);
+          write (word / 65536)
+        )
+        | false -> (
+          let _ := write 255;
+          write_word word
+        );
+      add sum word |> pack b (from + 4) stop
     )
 
 let head : bytes -> u32 -> u32 :=

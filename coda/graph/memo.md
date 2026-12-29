@@ -81,6 +81,18 @@ stop in the same place without a log. A module of less than about 2 KB so never 
 [memo_log.lyr](memo_log.lyr) describes the bytes. A log is a row of segments, one from each run
 that found something new. Each piece of code stands there once, whoever names it.
 
+In memory each word has four bytes. On disk a new segment packs the words of its
+records if that makes it shorter. In a packed segment a word with low half below 255
+and high half below 256 takes two bytes, low half first. All other words take a 255
+and the four bytes of the word, least significant first. A long spelling of a short
+pair is invalid.
+
+The first place of a segment is a multiple of four. Its low bit on disk names the
+packed form. The sum takes the marked place, the uncompressed byte count and the
+unpacked words. All places and limits still count uncompressed bytes. Only the
+`more` or `anew` line counts the bytes to write. A segment that replaces the log
+after dropping unused records stays plain, and later ones may be packed again.
+
 Each segment ends with a sum that goes on from the one in front of it. So the reader notices
 a byte that has changed, a log that was cut off and a segment that some other run wrote
 behind another log. Then it takes none of it, and says `anew`. The sum finds accidents. It
