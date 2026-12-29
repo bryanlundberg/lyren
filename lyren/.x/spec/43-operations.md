@@ -352,8 +352,7 @@ the [module](../../std/next/README.md#results) run in the reference evaluator.
 
 ## Integers
 
-Each T in u8, u16, u32, u64, i8, i16, i32 and i64 has an env.std.num.T module with
-[bits and texts](15-numeric.md#one-module-for-each-type). U has the same width without a sign.
+For [env.std.num.T](15-numeric.md#one-module-for-each-type) with T in u8, u16, u32, u64, i8, i16, i32, i64, U is its unsigned peer.
 Operations give exact numbers or causes. None wraps, fails or allocates.
 
 | Path | Inputs | Result | Types |
@@ -431,6 +430,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
 | [num.interval.square, sqrt](../../std/next/exact.md#intervals) | ref interval x, with u32 p first for sqrt | result interval cause, tight bounds for the square of one value or outward multiples of 2^-p for square roots. Zero denominators give by_zero. Negative root inputs, p above 63 and unrepresentable ends give out_of_range |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
+| [num.f64.of_u64, to_u64](../../std/next/floats.md#unsigned-counts) | u64 n or f64 x | f64 nearest to n, ties to even. The reverse gives some u64 exactly for whole x in [0, 2^64), either zero maps to 0, otherwise none |
 | [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |
 | [stats.repeated](../../std/next/stats.md#frequency-counts) | u64 n, f64 x | sample, empty for zero, otherwise n copies of x with zero spread in range or NaN for nonfinite x |
 | [stats.paired](../../std/next/stats.md#paired-readings) | empty (), add x y, covariance extent, correlation, predict x | add to readings while the count fits u64. Queries borrow readings and return option f64. Covariance uses the variance divisor, Pearson correlation needs two varying samples, least squares prediction needs varying x |
