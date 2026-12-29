@@ -3,6 +3,27 @@
 See the [workspace protocol](../../lyren/lint/README.md) for the input and
 output of the three rules. Use the packed driver from the repository root.
 
+## Replay an empty file stream
+
+The standalone rule used to allocate two suffix literals per path.
+Send 140,000 empty files to one process, then a source and a Markdown
+file to confirm it can still select both scanners.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+{
+  printf 'x\0\0%.0s' {1..140000}
+  printf 'a.lyr\0%89s\n\0a.md\0~~~lyren\n%89s\n~~~\n\0' x x
+} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  printf '\0%.0s' {1..140000}
+  for line in 1 2; do
+    printf 'L8@%d:89 Code exceeds 88 columns\t' "$line"
+    printf 'Break the expression at an argument boundary.\n\0'
+  done
+)
+```
+
 ## Replay one file with many findings
 
 L8 shares its message across findings. Rebuilding the literals for each
