@@ -422,6 +422,12 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    In `partial_value_first` and `partial_callback_first`, two partial applications
    of the same function need different wrappers. Only the callback returns a
    status. In either order, adding three twice to one and then five gives 12.
+   [`closure_captures_a_callee`](closure_programs.txt) calls a named
+   callback through another lambda. The rows for limits 10 and 6 return
+   success with 12 and failure with 6. In `captured_partials` a nested
+   callback calls an alias of a partial and a declared function. The two
+   failures and success give `(103, 126, 8)`. A [returned reader](closure_refusals.txt)
+   still cannot keep a partial from the frame it leaves.
    [`long_bounded`](failure_programs.txt) exports all three forms of each
    bounded operation. [The rows](cases.txt) compare the tag, both words of the
    payload, the overflow flag and the clamped result. `long_bounds` in

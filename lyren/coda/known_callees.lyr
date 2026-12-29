@@ -4,8 +4,8 @@
 // with that type makes an instance for each callee, see inst_collect_known_args, and what
 // is passed is the environment. The rows of those inputs come with the instance. A name of
 // a `let` for a lambda, a partial application or a declared function is another name for
-// the callee in the rest of its function, and has a row here. A lambda that captures it
-// is refused, because its body has its rows from the instance alone.
+// the callee in the rest of its function, and has a row here. Lifted lambdas recover
+// input rows from their instance and captured local rows from the known-callee pool.
 //
 // Where a lambda with a name cannot fail, the name is a value. The place that wants a
 // function that can fail takes the lambda itself instead, with an environment of its own.
@@ -113,4 +113,55 @@ let lower_named_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let (vs, vc) := lower_known_arg_val b e f value at;
         ir_bind_node f name vs vc
       )
+  )
+
+// Each captured local callee needs its target and signature after the next
+// start_source_function clears the names. Tag the binder word of the capture
+// with the address of the saved row. Only the environment travels at run time.
+// An instance already restores its inputs, whose rows precede known_rows.
+// A partial's environment may be in this frame, so refuse an escaping closure.
+let known_capture : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f binder row at -> match true with
+    | _ when row < known_rows -> binder
+    | _ when fr_fn_closure_escapes f ->
+      unsupported e missing_effect_set at
+    | _ -> (
+      let count := load_word f inst_kpool_off;
+      match count < inst_kpool_limit with
+        | false -> exhausted e limit_steps at
+        | true  -> (
+          let dst := inst_kpool_row count;
+          let _   := known_copy e row f dst;
+          let _   := store_word f inst_kpool_off (count + 1);
+          known_value + dst
+        )
+    )
+
+let known_restore : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f name at -> match name < known_value with
+    | true  -> name
+    | false -> (
+      let count := load_word e known_count;
+      let _     := match count < known_limit with
+        | false -> exhausted e limit_bindings at
+        | true  -> (
+          let _ := known_copy f (name - known_value) e (known_rows + count * 24);
+          store_word e known_count (count + 1)
+        );
+      known_binder f name
+    )
+
+let known_binder : bytes -> u32 -> u32 :=
+  | f name -> match name < known_value with
+    | true  -> name
+    | false -> load_word f (name - known_value)
+
+let known_copy : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | source src target dst -> (
+    let _ := store_word target dst (load_word source src);
+    let _ := store_word target (dst + 4)  (load_word source (src + 4));
+    let _ := store_word target (dst + 8)  (load_word source (src + 8));
+    let _ := store_word target (dst + 12) (load_word source (src + 12));
+    let _ := store_word target (dst + 16) (load_word source (src + 16));
+    store_word target (dst + 20) (load_word source (src + 20))
   )

@@ -133,7 +133,10 @@ No value is a function that can fail, since a reference in Coda has one list of 
 function is an input only where its call names it, also with its first inputs as in
 `regex.fold (counted 3) 0 text x`, see [partials.lyr](partials.lyr). A `let` may give it another
 name first, and so may one for a lambda that cannot fail and goes where a function may, see
-[known_callees.lyr](known_callees.lyr).
+[known_callees.lyr](known_callees.lyr). A lambda on the frame can call the named function.
+Its environment holds one word for the callee's environment. Lowering keeps the target,
+signature and effects in the same pool as the known inputs of instances. Each captured
+local callee takes one of its 1,024 rows and one of the 128 names in the lifted body.
 
 ## What it refuses
 
@@ -143,6 +146,6 @@ among those that `next_coda` refuses.
 
 - `process` and `net`, whose effects a command does not have, and handlers that the program
   writes for its own effects.
-- A closure that owns something, and a lambda that captures the name of a [function that can
-  fail](#functions-that-can-fail).
+- A closure that owns something, or one that can leave its frame with a local name
+  for a [function that can fail](#functions-that-can-fail).
 - A [part](parts.lyr) that moves out of a record with more than 64 owning leaves.
