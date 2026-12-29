@@ -1,6 +1,7 @@
 // Edge cases for Montgomery modular exponentiation in env.std.num.big:
-// trivial exponents/bases, signs, max-limb carry (extra = 1), Karatsuba cutover
-// (47/48/49 limbs), and all odd sliding-window widths (k = 1, 3, 4, 5, 6, 7).
+// trivial exponents/bases, small-power fallback, signs, max-limb carry (extra = 1),
+// Karatsuba cutover (47/48/49 limbs), and widest_odd window widths (k = 1, 3..7;
+// fitting_odd can also narrow to k = 2 for very large moduli).
 let env.core.(
   effect.(attempt, fail, log),
   failure.(oom, zero_divisor),
@@ -30,6 +31,8 @@ let check_trivial : () -> () / alloc, fail oom, log :=
     let m1   := big.of 1;
     let m2   := (one |> big.doubled 64) |> big.plus one;
     let m2m1 := m2 |> big.less one;
+    let m2p1 := m2 |> big.plus one;
+    let m3   := (one |> big.doubled 192) |> big.plus one;
     let n25  := big.of 25;
     println "neg_exp=${show_pow two neg1 m2}";
     println "zero_mod=${show_pow two one z}";
@@ -39,7 +42,10 @@ let check_trivial : () -> () / alloc, fail oom, log :=
     println "exp1_m2=${show_pow m2m1 one m2}";
     println "base0=${show_pow z n25 m2}";
     println "base1=${show_pow one n25 m2}";
-    println "basem=${show_pow m2 n25 m2}"
+    println "basem=${show_pow m2 n25 m2}";
+    println "basem1=${show_pow m2p1 n25 m2}";
+    println "small_p=${show_pow two two m3}";
+    println "small_n=${show_pow (big.of (-2)) (big.of 3) m3}"
   )
 
 let check_signs : () -> () / alloc, fail oom, log :=
@@ -75,19 +81,23 @@ let check_max_limbs : () -> () / alloc, fail oom, log :=
   )
 
 // 47, 48, and 49 limbs span the < 48 in-place vs >= 48 Karatsuba threshold.
-// (m - 2)^29 mod m = m - 2^29 = m - 536870912 for every m > 2^29.
+// Covers both k = 1 ((m - 2)^29 mod m = m - 2^29) and k = 3 sliding windows.
 let check_cutover : () -> () / alloc, fail oom, log :=
   | () -> (
     let one  := big.of 1;
     let two  := big.of 2;
     let exp  := big.of 29;
+    let win  := exp_bits 25;
     let drop := big.of 536870912;
     let m47  := (one |> big.doubled (47 * 64)) |> big.less one;
     let m48  := (one |> big.doubled (48 * 64)) |> big.less one;
     let m49  := (one |> big.doubled (49 * 64)) |> big.less one;
     println "cut47=${check_eq (m47 |> big.less two) exp m47 (m47 |> big.less drop)}";
     println "cut48=${check_eq (m48 |> big.less two) exp m48 (m48 |> big.less drop)}";
-    println "cut49=${check_eq (m49 |> big.less two) exp m49 (m49 |> big.less drop)}"
+    println "cut49=${check_eq (m49 |> big.less two) exp m49 (m49 |> big.less drop)}";
+    println "cut47_w=${check_law (m47 |> big.less (big.of 7)) win exp m47}";
+    println "cut48_w=${check_law (m48 |> big.less (big.of 7)) win exp m48}";
+    println "cut49_w=${check_law (m49 |> big.less (big.of 7)) win exp m49}"
   )
 
 let check_eq : ref big -> ref big -> ref big -> ref big -> str / alloc, fail oom :=
@@ -98,6 +108,25 @@ let check_eq : ref big -> ref big -> ref big -> ref big -> str / alloc, fail oom
         | _         -> "wrong"
     )
     | _           -> "wrong"
+
+let check_law : ref big -> ref big -> ref big -> ref big -> string / alloc, fail oom :=
+  | x a b m -> (
+    let mask := big.of 1 |> big.doubled 64;
+    let ab   := a |> big.plus b;
+    match with (attempt zero_divisor) (
+      match (x |> big.power_in m a, x |> big.power_in m b, x |> big.power_in m ab) with
+        | (some va, some vb, some vab) -> (
+          let prod  := (va |> big.times vb) |> big.over m;
+          let split := va |> big.over mask;
+          match big.order prod.rest vab with
+            | cmp.equal -> big.shown_in num.hexadecimal split.rest
+            | _         -> "wrong"
+        )
+        | _                            -> "wrong"
+    ) with
+      | ok s  -> s
+      | err _ -> "zero_divisor"
+  )
 
 // Exponent bit widths crossing every widest_odd boundary (k = 1, 3, 4, 5, 6, 7).
 let check_windows : () -> () / alloc, fail oom, log :=

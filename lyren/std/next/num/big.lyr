@@ -161,21 +161,32 @@ let raised_in : slice u64 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom
         vec.view one |> rest_in m
       )
       | 1 -> x |> rest_in m
-      | _ when 1 < slice.len m ∧ slice.len m < 67108864 -> (
-        match limbs.digit 0 m & 1 with
-          | 1 -> raised_mont bits m n (x |> rest_in m)
-          | _ -> raised_plain bits m n x
+      | _ -> (
+        let first := x |> rest_in m;
+        match (vec.len first, limbs.digit 0 (vec.view first)) with
+          | (0, _) -> first
+          | (1, 1) -> first
+          | _ -> match use_mont m n (vec.len first) with
+            | false -> raised_plain bits m n first
+            | true  -> raised_mont  bits m n first
       )
-      | _                                               -> raised_plain bits m n x
   )
 
+// Odd multi-limb moduli use Montgomery form when the unreduced power can reach m.
+let use_mont : slice u64 -> slice u64 -> u32 -> bool :=
+  | m _ _ when slice.len m < 2 ∨ 67108863 < slice.len m -> false
+  | m _ _ when limbs.digit 0 m & 1 = 0 -> false
+  | _ n _ when 1 < slice.len n         -> true
+  | m n _ when u64 (slice.len m) - 1 < limbs.digit 0 n     -> true
+  | m n b when limbs.digit 0 n * u64 b < u64 (slice.len m) -> false
+  | _ _ _ -> true
+
 let raised_plain :
-  u32 -> slice u64 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
-  | bits m n x -> (
+  u32 -> slice u64 -> slice u64 -> vec u64 -> vec u64 / alloc, fail oom :=
+  | bits m n first -> (
     let (k, count) := groups bits (slice.len m);
     let one   := limbs.single 1;
     let start := (vec.view one) |> rest_in m;
-    let first := x |> rest_in m;
     match k with
       | 1 -> by_bits count m n (vec.view first) start
       | _ -> (
@@ -190,48 +201,45 @@ let raised_plain :
 // (bits - 1) of n is 1; starting from the top window skips squaring 1.
 let raised_mont :
   u32 -> slice u64 -> slice u64 -> vec u64 -> vec u64 / alloc, fail oom :=
-  | bits m n first -> match (vec.len first, limbs.digit 0 (vec.view first)) with
-    | (0, _) -> first
-    | (1, 1) -> first
-    | _ -> (
-      let len  := slice.len m;
-      let inv  := neg_inv (limbs.digit 0 m);
-      let base := limbs.raised (len << 6) (vec.view first);
-      let x_m  := mut (vec.view base |> rest_in m);
-      pad_to len x_m;
-      let buf := mut (limbs.zeros (2 * len));
-      let acc := mut (limbs.zeros len);
-      let k   := mont_window bits len;
-      match k with
-        | 1 -> (
-          copy_slice 0 (vec.view x_m) (mut acc[0..vec.len acc]);
-          mont_bits (bits - 1) len inv m n (vec.view x_m) acc buf
-        )
-        | _ -> (
-          let x2 := mut (limbs.zeros len);
-          mont_sq_into len inv m (vec.view x_m) x2 (mut buf[0..vec.len buf]);
-          let table := mut (vec.empty_in shelf ());
-          limbs.keep (limbs.copied (vec.view x_m)) table;
-          let half := k - 1;
-          let more := (u32 1 << (half & 7)) - 1;
-          add_odd more len inv m (vec.view x2) table (mut buf[0..vec.len buf]);
-          let span := match bits < k with
-            | true  -> bits
-            | false -> k;
-          let raw := u32 (limbs.bits (bits - span) n & 127) & (u32 1 << (span & 7)) - 1;
-          let (w, odd) := trim_window span raw;
-          let idx := odd >> 1;
-          match idx < vec.len table with
-            | true  -> copy_slice 0 (vec.view table[idx]) (mut acc[0..vec.len acc])
-            | false -> copy_slice 0 (vec.view x_m) (mut acc[0..vec.len acc]);
-          mont_slide (bits - w) (bits - w) k len inv m n table acc buf
-        );
-      zero_slice 0 (mut buf[0..vec.len buf]);
-      copy_slice 0 (vec.view acc) (mut buf[0..vec.len buf]);
-      mont_finish len inv m (mut buf[0..vec.len buf]) acc;
-      limbs.trim acc;
-      acc
-    )
+  | bits m n first -> (
+    let len  := slice.len m;
+    let inv  := neg_inv (limbs.digit 0 m);
+    let base := limbs.raised (len << 6) (vec.view first);
+    let x_m  := mut (vec.view base |> rest_in m);
+    pad_to len x_m;
+    let buf := mut (limbs.zeros (2 * len));
+    let acc := mut (limbs.zeros len);
+    let k   := mont_window bits len;
+    match k with
+      | 1 -> (
+        copy_slice 0 (vec.view x_m) (mut acc[0..vec.len acc]);
+        mont_bits (bits - 1) len inv m n (vec.view x_m) acc buf
+      )
+      | _ -> (
+        let x2 := mut (limbs.zeros len);
+        mont_sq_into len inv m (vec.view x_m) x2 (mut buf[0..vec.len buf]);
+        let table := mut (vec.empty_in shelf ());
+        limbs.keep (limbs.copied (vec.view x_m)) table;
+        let half := k - 1;
+        let more := (u32 1 << (half & 7)) - 1;
+        add_odd more len inv m (vec.view x2) table (mut buf[0..vec.len buf]);
+        let span := match bits < k with
+          | true  -> bits
+          | false -> k;
+        let raw := u32 (limbs.bits (bits - span) n & 127) & (u32 1 << (span & 7)) - 1;
+        let (w, odd) := trim_window span raw;
+        let idx := odd >> 1;
+        match idx < vec.len table with
+          | true  -> copy_slice 0 (vec.view table[idx]) (mut acc[0..vec.len acc])
+          | false -> copy_slice 0 (vec.view x_m) (mut acc[0..vec.len acc]);
+        mont_slide (bits - w) (bits - w) k len inv m n table acc buf
+      );
+    zero_slice 0 (mut buf[0..vec.len buf]);
+    copy_slice 0 (vec.view acc) (mut buf[0..vec.len buf]);
+    mont_finish len inv m (mut buf[0..vec.len buf]) acc;
+    limbs.trim acc;
+    acc
+  )
 
 // -m0^(-1) mod 2^64 for odd m0 via Newton steps (3 -> 6 -> 12 -> 24 -> 48 -> 64 bits).
 let neg_inv : u64 -> u64 :=

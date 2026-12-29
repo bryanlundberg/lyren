@@ -130,12 +130,14 @@ The module and what it is made of have about 13,400 of the 65,536
   products and divisions skip the whole 64-bit digits among them. For example, a cut
   at `10^323` leaves the lowest five digits of the number in the remainder unchanged.
   Zeros in front of a text are only read.
-- **Powers over a number.** For odd moduli of at least two digits, `power_in` runs in
-  Montgomery form using a reused scratch buffer, replacing per-step division with word
-  products, and slides a window of up to 7 bits over a table of odd powers (up to 64
-  entries). Even and single-digit moduli take up to 6 bits at once with up to 63 powers
-  of `x`. Short exponents skip the table, and long `m` gets smaller windows so that no
-  table has more than 65,536 digits.
+- **Powers over a number.** For odd moduli of `2` to `67,108,863` digits (`2 <= len <
+  2^26`), `power_in` runs in Montgomery form when the unreduced power can reach `m`,
+  using a reused scratch buffer to replace per-step division with word products and
+  sliding a window of up to 7 bits over a table of odd powers (up to 64 entries).
+  Single-digit, even and longer moduli, as well as small powers guaranteed to fit
+  below `m`, use the plain division path, taking up to 6 bits at once with up to 63
+  powers of `x`. Short exponents skip the table, and long `m` gets smaller windows so
+  that no table has more than 65,536 digits.
 
 This is no arithmetic for secrets. The time of a step depends on the numbers, and a
 number that ends stays in the memory until something else takes its place.
@@ -157,7 +159,10 @@ to 8,000 bits with those of Python, and
 [long.lyr](../../../tests/next/num/big/long.lyr) 748 on numbers of up to 32,704 bits,
 with exponents on both sides of each size of a group, and the texts of 3,900 numbers
 beside a power of ten. [space.lyr](../../../tests/next/num/big/space.lyr) runs in 16 MB,
-where a table of long powers of 1 or one for the zeros in front of a text would not fit.
+where a table of long powers of 1 or one for the zeros in front of a text would not fit,
+and checks that small powers below a huge odd modulus avoid unnecessary full-width
+Montgomery work. [montgomery.lyr](../../../tests/next/num/big/montgomery.lyr) covers
+Montgomery edge cases, the 47/48/49-digit threshold and the `widest_odd` window widths.
 [texts.lyr](../../../tests/next/num/big/texts.lyr) reads and writes numbers beside the
 ends of a digit of 64 bits against their hexadecimal digits, and reports each kind of
 stray byte. [cuts.lyr](../../../tests/next/num/big/cuts.lyr) has numbers on both sides
