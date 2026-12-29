@@ -70,6 +70,14 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   stays in the call's effects, so no guard and no bound without it admits
   the call. A clause value keeps its body's effects latent until a call.
   [EFF.ROW](../.x/tests/effects/rows/solved.lyr) shows these.
+- **Clause inputs.** In `higher (| h -> h 1) noisy`, the type of `h` comes
+  from the call of `higher`. Its effect variable belongs to that call.
+  [The checker](input_rows.lyr) keeps the variable fixed in the body,
+  so calling `h` or returning it carries that same variable. Passing `h`
+  to a helper that requires a pure function constrains the variable even
+  after the helper call ends. The surrounding call must satisfy this
+  constraint whether `noisy` came first or last. Ignoring `h` imposes no
+  such bound. See [the parameter cases](../.x/tests/effects/rows/parameters.lyr).
 - **Open effects.** An argument may allow a variable more than the others
   add while a later input names it. Then two types fit a partial
   application, as when `size` takes a function that may log and runs none:

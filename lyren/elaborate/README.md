@@ -126,7 +126,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     of a pipeline. [callbacks.lyr](callbacks.lyr) tells when the last comes first,
     or only its type.
 19. [effects.lyr](effects.lyr) solves effect variables per call and checks
-    handler scopes. [allowed.lyr](allowed.lyr) tells whether the row around a place
+    handler scopes. [input_rows.lyr](input_rows.lyr) keeps the effect variables
+    of inferred inputs tied to their call. [allowed.lyr](allowed.lyr) tells whether the row around a place
     lets it [fail](effects.md#checks).
 20. [expressions.lyr](expressions.lyr) checks names, applications, groups,
     sequences and their local bindings and clause values. A call checked

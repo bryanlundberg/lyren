@@ -380,3 +380,253 @@ let spawned_callback := (
   ),
   execute := (status := pass, trace := ("a",), native := pass),
 )
+
+// An input typed by a surrounding call keeps that call's effect variable
+// through local bindings, helper calls and the function that a clause returns.
+
+let inferred_call := (
+  id := "EFF.ROW.124",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> run (| h -> h 1) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 11, text := "noisy"),
+    message := "Calling h requires the effects of noisy.",
+  ),
+)
+
+let inferred_result := (
+  id := "EFF.ROW.125",
+  source := raw """
+    let stop : u32 -> u32 / fail oom :=
+      | n -> fail (oom ())
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> run (
+        | h -> (
+          let r := h 1;
+          r
+        )
+      ) stop
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 13, text := "stop"),
+    message := "The local result cannot hide the failure of h.",
+  ),
+)
+
+let inferred_forward := (
+  id := "EFF.ROW.126",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let one : (u32 -> u32 / e) -> u32 / e :=
+      | f -> f 1
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> run (| h -> one h) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 14, text := "noisy"),
+    message := "The call of one carries the effects of h.",
+  ),
+)
+
+let inferred_bound := (
+  id := "EFF.ROW.127",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let use : (u32 -> u32) -> u32 :=
+      | f -> f 1
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> run (| h -> use h) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 14, text := "noisy"),
+    message := "The input of use must be pure.",
+  ),
+)
+
+let inferred_first := (
+  id := "EFF.ROW.128",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let after : (u32 -> u32 / e) -> ((u32 -> u32 / e) -> u32) -> u32 :=
+      | f g -> g f
+
+    let main : () -> u32 :=
+      | () -> after noisy (| h -> h 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 11, text := "("),
+    message := "The callback would log in a pure clause.",
+  ),
+)
+
+let inferred_pipe := (
+  id := "EFF.ROW.129",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> noisy |> run (| h -> h 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 11, text := "run"),
+    message := "The piped function logs.",
+  ),
+)
+
+let inferred_return := (
+  id := "EFF.ROW.130",
+  source := raw """
+    let apply :
+      ((u32 -> u32 / e) -> (u32 -> u32)) -> (u32 -> u32 / e) -> (u32 -> u32) :=
+      | g f -> g f
+
+    let plain : (u32 -> u32 / state) -> (u32 -> u32) :=
+      | f -> apply (| h -> h) f
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 6, text := "f"),
+    message := "The returned function must still name state.",
+  ),
+)
+
+let inferred_pure := (
+  id := "EFF.ROW.131",
+  source := raw """
+    let next : u32 -> u32 :=
+      | n -> n + 1
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> run (| h -> h 1) next
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+let inferred_unused := (
+  id := "EFF.ROW.132",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let run : ((u32 -> u32 / e) -> u32) -> (u32 -> u32 / e) -> u32 :=
+      | g f -> g f
+
+    let main : () -> u32 :=
+      | () -> run (| h -> 5) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "5", native := pass),
+)
+
+let inferred_allowed := (
+  id := "EFF.ROW.133",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "a";
+        n + 1
+      )
+
+    let one : (u32 -> u32 / e) -> u32 / e :=
+      | f -> f 1
+
+    let run : ((u32 -> u32 / e) -> u32 / e) -> (u32 -> u32 / e) -> u32 / e :=
+      | g f -> g f
+
+    let main : () -> u32 / log :=
+      | () -> run (| h -> one h) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("a",), native := pass),
+)
