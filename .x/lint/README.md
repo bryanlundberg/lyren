@@ -474,6 +474,30 @@ lyr=$(cat .work/boot-path)
 )
 ```
 
+The [order rule](order.lyr) reserves the last source byte for a NUL.
+Only a complete, nonempty source reaches the declaration reader. The
+built-in linter rejects larger files. Check the same finding at 65,535
+bytes and at physical EOF, with an oversized and an empty file between.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v head 'let f := | x -> x\nlet m := f\n//'
+printf -v row '%s%*s' "$head" "$((65535 - ${#head}))" ''
+{
+  printf 'fit.lyr\0%s\0' "$row"
+  printf 'over.lyr\0%s!\0' "$row"
+  printf 'empty.lyr\0\0'
+  printf 'last.lyr\0%s' "$head"
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  for i in 1 2; do
+    if test "$i" = 2; then printf '\0\0'; fi
+    printf 'L9@1:1 Function above its first caller\t'
+    printf 'Move it below m, which calls it first.\n\0'
+  done
+)
+```
+
 ## Replay a dense declaration scan
 
 Each input starts with 32,745 pairs of parentheses before the first

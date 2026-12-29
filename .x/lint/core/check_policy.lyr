@@ -8,13 +8,42 @@ let env.core.(
   text.(str),
 )
 let env.paths.(
-  check_path, its_own, order, policy_end, policy_start, record_policy, top_down, waiting
+  finish_source, inspect_source, drain_source, empty_source, short_buffer, check_path,
+  its_own, order, policy_end, policy_start, record_policy, top_down, waiting
 )
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 8192
 
+let input   := arena 128
+
+// Use four source bytes and four bytes of row storage. Neither a
+// missing terminator slot nor a rejected source may touch row data.
 let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in input ());
+    put_u32 little 4294967295 b;
+    put_u32 little 4294967295 b;
+    match vec.len b with
+      | 8 -> (
+        let long  := finish_source (mut b[0..8]) 4 4;
+        let small := finish_source (mut b[0..3]) 1 4;
+        let zero  := finish_source (mut b[0..8]) 0 0;
+        let full  := finish_source (mut b[0..8]) 3 4;
+        let blank := finish_source (mut b[0..8]) 0 4;
+        match (long, small, zero) with
+          | (drain_source, short_buffer, short_buffer) -> (
+            let prefix := (u32 b[0], u32 b[1], u32 b[2], u32 b[3], u32 b[4]);
+            match (full, blank, prefix) with
+              | (inspect_source, empty_source, (0, 255, 255, 0, 255)) -> paths ()
+              | _                                                     -> failure 7
+          )
+          | _                                          -> failure 6
+      )
+      | _ -> failure 5
+  )
+
+let paths : () -> exit / alloc, fail problem, state :=
   | () -> (
     let b : vec u8 := mut (vec.empty_in storage ());
     zeros 448 b;

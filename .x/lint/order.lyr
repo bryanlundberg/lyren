@@ -10,6 +10,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 let env.x.lint.core.paths.(
+  finish_source, inspect_source, empty_source, drain_source, short_buffer,
   order, top_down, its_own, waiting, policy_start, policy_end, record_policy, check_path
 )
 let env.x.lint.core.coordinates.(first_place, next_digit)
@@ -231,9 +232,16 @@ let files : bytes -> bytes -> rule -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let n := read_path name x 0;
-      let _ := match n with
-        | _ when bound name n fixed -> file b (read_text b (next 0) 0) fixed
-        | _                         -> skip (next 0);
+      let _ := match bound name n fixed with
+        | false -> skip ()
+        | true  -> (
+          let end := read_text b 0;
+          match finish_source b end source_size with
+            | inspect_source -> file b end fixed
+            | empty_source   -> 0
+            | drain_source   -> skip ()
+            | short_buffer   -> put (b, size b, 0)
+        );
       let _ := write 0;
       files b name fixed (next 0)
     )
@@ -428,20 +436,20 @@ let forget : bytes -> u32 -> u32 :=
     | 0    -> 0
     | left -> save_half b (word b (row_at left + to_place)) 0
 
-// Keep the bytes of the file and return their number. The built-in linter
-// refuses a source of more than 65,535 bytes, so this rule keeps none of it.
-let read_text : bytes -> u32 -> u32 -> u32 :=
-  | b x i -> match x with
-    | 0 -> (
-      let _ := put (b, i, 0);
-      i
-    )
-    | _ when i = source_size - 1 -> skip (next 0)
-    | _ -> (
+// The built-in linter refuses sources longer than 65,535 bytes.
+// Stop on the first excess byte. Leave the next read to the drainer.
+let read_text : bytes -> u32 -> u32 :=
+  | b i -> match read 0 with
+    | 0          -> i
+    | 4294967295 -> i
+    | _ when i = source_size - 1 -> source_size
+    | x -> (
       let _ := put (b, i, x);
-      read_text b (next 0) (i + 1)
+      read_text b (i + 1)
     )
 
-let skip : u32 -> u32 :=
-  | 0 -> 0
-  | _ -> skip (next 0)
+let skip : () -> u32 :=
+  | () -> match read 0 with
+    | 0          -> 0
+    | 4294967295 -> 0
+    | _          -> skip ()
