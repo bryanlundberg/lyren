@@ -18,14 +18,9 @@ let {pub} until : u32 -> ref (slice u8) -> u32 -> u32 :=
   )
   | _ _ at -> at
 
+// The third code cannot match a byte, including NUL and 255.
 let {pub} until_either : u32 -> u32 -> ref (slice u8) -> u32 -> u32 :=
-  | one other text at when at < slice.len text -> (
-    match u32 text[at] with
-      | c when c = one   -> at
-      | c when c = other -> at
-      | _                -> until_either one other text (at + 1)
-  )
-  | _ _ _ at -> at
+  | one other text at -> to_three text at one other 256
 
 let {pub} until_any : u32 -> u32 -> u32 -> ref (slice u8) -> u32 -> u32 :=
   | one other last text at -> to_three text at one other last
@@ -41,12 +36,23 @@ let to_three : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | _ at _ _ _ -> at
 
 let {pub} until_in : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
-  | set text at when at < slice.len text -> (
-    match until (u32 text[at]) set 0 with
-      | i when i < slice.len set -> at
-      | _                        -> until_in set text (at + 1)
+  | set text at -> scan_set set text at false
+
+let {pub} past_in : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
+  | set text at -> scan_set set text at true
+
+// Continue over nonmembers for until_in and members for past_in.
+let scan_set : ref (slice u8) -> ref (slice u8) -> u32 -> bool -> u32 :=
+  | set text at member when at < slice.len text -> (
+    let found := until (u32 text[at]) set 0;
+    let skip  := match found < slice.len set with
+      | true  -> member
+      | false -> ¬member;
+    match skip with
+      | true  -> scan_set set text (at + 1) member
+      | false -> at
   )
-  | _ _ at -> at
+  | _ _ at _ -> at
 
 let {pub} past : u32 -> ref (slice u8) -> u32 -> u32 :=
   | code text at -> past_before code text (slice.len text) at
@@ -59,14 +65,6 @@ let {pub} past_before : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
       | _               -> at
   )
   | _ _ _ at -> at
-
-let {pub} past_in : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
-  | set text at when at < slice.len text -> (
-    match until (u32 text[at]) set 0 with
-      | i when i < slice.len set -> past_in set text (at + 1)
-      | _                        -> at
-  )
-  | _ _ at -> at
 
 // The offset after the last matching byte before at, or zero.
 let {pub} backward : u32 -> ref (slice u8) -> u32 -> u32 :=
@@ -158,13 +156,15 @@ let {pub} repeat_prefix : mut (slice u8) -> u32 -> u32 -> bool / state :=
 // The caller has put one copy at start. A template can have other
 // chunks on both sides, so check the whole range before the first write.
 let {pub} repeat_range : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state :=
-  | out start stop 0 _ -> decide_bool ((start = stop) ∧ (stop ≤ slice.len out))
-  | out start stop _ 0 -> decide_bool ((start = stop) ∧ (stop ≤ slice.len out))
-  | out start stop width count
-    when start ≤ stop
-      ∧ stop ≤ slice.len out
-      ∧ (div (stop - start) width = count)
-      ∧ (width * count = stop - start) -> repeat_from out width (start + width) stop
+  | out start stop width count when start ≤ stop ∧ stop ≤ slice.len out -> (
+    let length := stop - start;
+    match width with
+      | 0                -> decide_bool (length = 0)
+      | _ when count = 0 -> decide_bool (length = 0)
+      | _ when (div length width = count) ∧ (width * count = length) ->
+        repeat_from out width (start + width) stop
+      | _                                                            -> false
+  )
   | _ _ _ _ _ -> false
 
 let repeat_from : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
