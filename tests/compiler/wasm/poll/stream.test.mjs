@@ -9,6 +9,7 @@ const dir = mkdtempSync('.work/test-stream-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const source = readFileSync('tests/compiler/wasm/poll/stream.lyr', 'utf8')
+const binary = readFileSync('tests/compiler/wasm/poll/byte_stream.lyr', 'utf8')
 writeFileSync(dir + '/package.json', '{"type":"module"}\n')
 
 async function build(name, program = source, workers = false) {
@@ -18,10 +19,10 @@ async function build(name, program = source, workers = false) {
     'build', '--dialect', 'full', '--wasm-poll', '--js', ...(workers ? ['--workers'] : []),
     file + '.lyr', '--out', file + '.wasm',
   ])
-  const { run, textChunks } = await import(pathToFileURL(file + '.js'))
+  const { run, textChunks, byteChunks } = await import(pathToFileURL(file + '.js'))
   const wasm = readFileSync(file + '.wasm')
   return {
-    textChunks,
+    textChunks, byteChunks,
     files: readFile => run({ wasm, readFile }),
     read: (read_chunk, signal, wait) => run({ wasm, signal, wait, imports: { read_chunk } }),
   }
@@ -37,6 +38,87 @@ function bytes(...parts) {
 }
 
 const { textChunks, read } = await build('stream')
+const raw = await build('binary', binary)
+
+test('binary streams preserve every byte and reuse a bounded guest vector', async () => {
+  const input = Buffer.alloc(100003)
+  for (let i = 0; i < input.length; i++) input[i] = i % 256
+  assert.equal(await raw.read(() => input), 'value err 27\n')
+  const parallel = await build('binaryWorker', binary, true)
+  for (const host of [raw, parallel]) {
+    const next = host.byteChunks(() => bytes(
+      Buffer.alloc(0), input.subarray(0, 4000), Buffer.alloc(0), input.subarray(4000),
+    ))
+    const parts = []
+    const output = await host.read(async options => {
+      const chunk = await next(options)
+      assert.ok(chunk instanceof Uint8Array)
+      assert.ok(chunk.length <= 4096)
+      assert.equal(chunk.buffer.byteLength, chunk.length)
+      parts.push(chunk)
+      return chunk
+    })
+    assert.equal(output, 'value ok 100003\n')
+    assert.deepEqual(Buffer.concat(parts), input)
+    assert.equal(parts.at(-1).length, 0)
+  }
+})
+
+test('an eight MiB read fits the poll instruction budget', async () => {
+  const part = new Uint8Array(65536).fill(255)
+  const next = raw.byteChunks(() => bytes(...Array(128).fill(part)))
+  assert.equal(await raw.read(next), 'value ok 8388608\n')
+})
+
+test('byte chunk sizes respect the reply limit and the guest arena', async () => {
+  const { byteChunks } = raw
+  for (const chunkSize of [0, -1, 1.5, 16385, NaN]) {
+    assert.throws(() => byteChunks(assert.fail, { chunkSize }), RangeError)
+  }
+  const small = await build('small', binary.replace('arena 16384', 'arena 8'))
+  const full = () => bytes(new Uint8Array(16384))
+  assert.equal(await raw.read(byteChunks(full, { chunkSize: 16384 })), 'value ok 16384\n')
+  const open = () => bytes(Uint8Array.of(255, 0, 128, 0, 255, 0, 128, 0, 255))
+  assert.equal(await small.read(byteChunks(open)), 'value err 12\n')
+  assert.equal(await small.read(byteChunks(open, { chunkSize: 4 })), 'value ok 9\n')
+  assert.equal(await raw.read(byteChunks(() => null)), 'value ok 0\n')
+  assert.equal(await raw.read(byteChunks(() => bytes())), 'value ok 0\n')
+  assert.equal(await raw.read(byteChunks(() => ({ errno: 5 }))), 'value err 5\n')
+})
+
+test('a cancelled byte read resumes at the same offset and releases the stream', async () => {
+  const program = binary.slice(0, binary.indexOf('    receive 0 data'))
+    .replace('async, future', 'async, future, race') + `
+    let get := future (read_chunk data);
+    let a := (race (get, future (pass_time 1 0; timeout ()))).await;
+    let b := read_chunk data;
+    let c := read_chunk data;
+    let last := vec.pop data;
+    (a, b, c, last, vec.pop data)
+  )
+
+let pass_time : u32 -> u32 -> () / async
+
+let timeout : () -> result u32 u32 :=
+  | () -> err 125
+
+let read_chunk : mut (vec u8) -> result u32 u32 / alloc, async, net, state
+`
+  const host = await build('byteRace', program)
+  let controller, cancelled = 0, calls = 0
+  const stream = new ReadableStream({
+    start(c) { controller = c },
+    cancel() { cancelled++ },
+  })
+  const next = host.byteChunks(() => stream, { chunkSize: 1 })
+  const output = await host.read(options => {
+    if (++calls === 2) controller.enqueue(Uint8Array.of(255, 0, 17))
+    return next(options)
+  }, undefined, async () => {})
+  assert.equal(output, 'value (err 125, ok 1, ok 1, some 0, some 255)\n')
+  assert.equal(cancelled, 1)
+  assert.equal(stream.locked, false)
+})
 
 test('a single reply stays bounded while the same bytes stream through futures', async () => {
   const input = Buffer.from('\uFEFFxあ𠮷\0'.repeat(9200))

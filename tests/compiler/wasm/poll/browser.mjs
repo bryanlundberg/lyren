@@ -10,10 +10,11 @@ import { chromium, firefox, webkit } from 'playwright'
 const dir = mkdtempSync('.work/browser-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
-const source = readFileSync('tests/compiler/wasm/poll/stream.lyr', 'utf8')
 const files = new Map()
-for (const name of ['stream', 'parallel']) {
+for (const name of ['stream', 'parallel', 'byte_stream']) {
   const parallel = name === 'parallel'
+  const input = parallel ? 'stream' : name
+  const source = readFileSync('tests/compiler/wasm/poll/' + input + '.lyr', 'utf8')
   const path = dir + '/' + name
   const program = parallel ? source
     .replace('async, future', 'async, future, scope, spawn')
@@ -33,6 +34,7 @@ for (const name of ['stream', 'parallel']) {
 }
 
 const data = Buffer.from('あ𠮷\0'.repeat(10000))
+const binary = Buffer.alloc(70001, 255)
 const server = createServer((req, res) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
@@ -45,6 +47,7 @@ const server = createServer((req, res) => {
     res.write(data.subarray(0, 2))
     return setImmediate(() => res.end(data.subarray(2)))
   }
+  if (req.url === '/bytes') return res.end(binary)
   if (req.url === '/unfinished') return res.write('partial')
   res.writeHead(404).end()
 })
@@ -66,13 +69,16 @@ for (const engine of [chromium, firefox, webkit]) {
     const results = await page.evaluate(async () => {
       const stream = await import('/stream.js')
       const parallel = await import('/parallel.js')
-      const from = url => stream.textChunks(async ({ signal }) => {
+      const bytes = await import('/byte_stream.js')
+      const from = (url, chunks = stream.textChunks) => chunks(async ({ signal }) => {
         const response = await fetch(url, { signal })
         return response.ok ? response.body : { errno: response.status }
       })
       const imports = { read_chunk: from('/text') }
       const single = await stream.run({ imports })
       const pair = await parallel.run({ imports })
+      const read_chunk = from('/bytes', bytes.byteChunks)
+      const raw = await bytes.run({ imports: { read_chunk } })
       const missing = await stream.run({ imports: { read_chunk: from('/missing') } })
       const stop = new AbortController()
       const next = from('/unfinished')
@@ -87,11 +93,11 @@ for (const engine of [chromium, firefox, webkit]) {
         } },
       })
       const cancelled = await task.catch(error => error === stop.signal.reason)
-      return [single, pair, missing, cancelled, lifetime.aborted]
+      return [single, pair, raw, missing, cancelled, lifetime.aborted]
     })
     assert.deepEqual(results, [
       'value ok ' + data.length + '\n', 'value (42, ok ' + data.length + ')\n',
-      'value err 404\n', true, true,
+      'value ok ' + binary.length + '\n', 'value err 404\n', true, true,
     ])
     assert.deepEqual(children, ['/parallel.worker.js'])
   })

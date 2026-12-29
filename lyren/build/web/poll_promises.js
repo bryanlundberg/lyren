@@ -1,4 +1,6 @@
 
+const maxReplyBytes = 16384
+
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
 function promiseHost(imports, wait, signal) {
@@ -26,8 +28,9 @@ function promiseHost(imports, wait, signal) {
     job.status = 0
     if ((kind === 2 && value instanceof Uint8Array) ||
         (kind === 3 && typeof value === 'string')) {
-      const data = kind === 2 || value.length > 16384 ? value : new TextEncoder().encode(value)
-      if (data.length > 16384) {
+      const data = kind === 2 || value.length > maxReplyBytes
+        ? value : new TextEncoder().encode(value)
+      if (data.length > maxReplyBytes) {
         if (job.kind >= 10) throw new RangeError(job.name + ' returned too much data')
         job.status = -27
       } else {

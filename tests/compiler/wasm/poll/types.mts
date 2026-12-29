@@ -134,3 +134,23 @@ textChunks(() => new ReadableStream<string>())
 textChunks(async () => 'text')
 // @ts-expect-error The caller passes the controller's signal.
 stream({ imports: { read_chunk }, signal: new AbortController() })
+
+import { byteChunks, run as readBytes } from './byteStream.js'
+import { byteChunks as workerBytes } from './parallel.js'
+import type { HostImports as ByteImports } from './byteOnly.d.ts'
+
+const readBytesChunk = byteChunks(async ({ signal }) => {
+  const response = await fetch('./data', { signal })
+  return response.ok ? response.body : { errno: response.status }
+}, { chunkSize: 1024 })
+const byteImports: ByteImports = { read_chunk: readBytesChunk }
+const received: Promise<string> = readBytes({ imports: byteImports })
+const fromWorkerBytes: typeof readBytesChunk = workerBytes(() => null)
+// @ts-expect-error A text chunk cannot fill a byte vector.
+readBytes({ imports: { read_chunk } })
+// @ts-expect-error A byte chunk cannot satisfy a text import.
+stream({ imports: byteImports })
+// @ts-expect-error The limit is a byte count.
+byteChunks(() => null, { chunkSize: '512' })
+// @ts-expect-error A manual host supplies its own adapter.
+type BareReader = typeof import('./byteOnly.d.ts').byteChunks

@@ -11,7 +11,8 @@ resumes it. Both hosts use the same Wasm bytes.
 | `--types` | `app.wasm`, `app.d.ts` | Your host, with types for the Wasm boundary |
 
 Declare [named host operations](promises.md) to await JS Promises from Lyren.
-Use [textChunks](promises.md#read-a-stream) for a response larger than 16 KiB.
+Use [textChunks](promises.md#read-a-stream) for UTF-8 or
+[byteChunks](promises.md#stream-binary-data) for arbitrary bytes over 16 KiB.
 The [file adapters](files.md) for `take_text` and `pour_file` use the same
 control import and support the `readFile` shorthand.
 Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
@@ -199,8 +200,8 @@ and sockets remain unsupported.
 
 [Coda](../../../coda/graph/poll.md) makes the module from the program and the parts of its
 [runtime](../../generate/turns.md#a-program-that-rests) that it reaches. The example above takes
-2,399 bytes, and 1,456 with `gzip -n`. A program with tasks, `join` and `race` that all wait takes
-about 11 KiB.
+about 2.4 KiB, or 1.4 KiB with `gzip -n`. A program with tasks, `join` and
+`race` that all wait takes about 11 KiB.
 
 Nothing counts the steps of the program or the depth of its calls. A program that does not end
 runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
@@ -232,6 +233,10 @@ input=tests/compiler/wasm/poll/imports.lyr
 cmp "$out/named.wasm" "$out/bareImports.wasm"
 input=tests/compiler/wasm/poll/stream.lyr
 "$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/stream.wasm"
+input=tests/compiler/wasm/poll/byte_stream.lyr
+"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/byteStream.wasm"
+"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/byteOnly.wasm"
+cmp "$out/byteStream.wasm" "$out/byteOnly.wasm"
 node --test --test-concurrency=1 tests/compiler/wasm/poll/*.test.mjs
 cp tests/compiler/wasm/poll/types.mts "$out/"
 tsc --strict --noEmit --module nodenext --target es2022 "$out/types.mts"

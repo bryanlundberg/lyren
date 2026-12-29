@@ -173,6 +173,70 @@ call. The opener receives the run's lifetime signal so it can keep the
 connection open between calls. Ending the run cancels any unfinished
 reader and releases its lock, including when the guest returns early.
 
+## Stream binary data
+
+Use `byteChunks` to read a `ReadableStream<Uint8Array>` without UTF-8 decoding.
+The [byte counter](../../../tests/compiler/wasm/poll/byte_stream.lyr) uses a
+[byte destination](#exchange-bytes) and requests one piece per future.
+
+```lyren
+let read_chunk : mut (vec u8) -> result u32 u32 / alloc, async, net, state
+```
+
+Each `(future (read_chunk data)).await` appends the next piece. Process it
+before calling `vec.truncate 0 data` to reuse the buffer. An empty reply
+gives `ok 0` at EOF. The adapter skips empty chunks from the source.
+
+After [setup](poll.md#prepare-the-example), try this offline example.
+The source contains 70,001 bytes of `ff`, which would fail UTF-8 validation.
+
+```bash
+bytes=tests/compiler/wasm/poll/byte_stream.lyr
+"$lyr" build --dialect full --wasm-poll --js "$bytes" --out "$out/byteStream.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { byteChunks, run } from './byteStream.js'
+
+const wasm = await readFile('./byteStream.wasm')
+const read_chunk = byteChunks(
+  () => new Response(new Uint8Array(70001).fill(255)).body,
+  { chunkSize: 4096 },
+)
+process.stdout.write(await run({ wasm, imports: { read_chunk } }))
+JS
+)
+```
+
+Expect `value ok 70001`. The opener can also return `response.body` from
+`fetch`, `null` or an errno. Both stream adapters share the cancellation
+and concurrency rules [above](#read-a-stream). Each binary reply owns its
+bytes. The adapter retains the unread part of the current source chunk.
+
+`chunkSize` defaults to 4096. Use an integer from 1 to 16384. A smaller
+limit helps when the guest arena is small. Leave space for vector growth
+if a short piece arrives before a full one. An allocation failure returns
+`err 12`. The example stops on error.
+
+Streaming bounds the size of each reply. The
+[instruction budget](../../compiler/backends/wasm/README.md#poll-module)
+still applies across all polls in the run. How much data fits depends
+on the work per byte and the number of requests.
+
+For a [manual host](#supply-a-host), the Wasm is identical.
+
+```bash
+"$lyr" build --dialect full --wasm-poll "$bytes" --out "$out/byteBare.wasm"
+cmp "$out/byteStream.wasm" "$out/byteBare.wasm"
+```
+
+Treat each call to `read_chunk` as one request with reply tag 2. Keep
+the reader open between requests. At each suspension, obtain one piece
+before resuming `poll`. Return its length at operation 18 and its bytes
+at 19. Return zero length only at EOF. Operation 20 releases the current
+reply. Close the reader when the program ends or the run is cancelled.
+
 ## Stop a run
 
 Pass `signal: controller.signal` to `run` and call `controller.abort(reason)`
@@ -237,9 +301,9 @@ call named by operation 20. Never reenter `poll` from an import.
 ## Test browser I/O
 
 The optional [Playwright test](../../../tests/compiler/wasm/poll/browser.mjs)
-serves the generated modules on loopback. It checks an 80,000-byte response,
-a worker alongside a read, a 404 and a cancelled response body in Chromium,
-Firefox and WebKit. After `./x boot`, run these commands from the repository
+serves the generated modules on loopback. It checks 80,000 bytes of UTF-8,
+70,001 raw bytes, a worker alongside a read, a 404 and cancellation in
+Chromium, Firefox and WebKit. After `./x boot`, run these commands from the repository
 root. Skip the browser installation if the engines are already present.
 
 ```sh
