@@ -304,15 +304,48 @@ let fmt_batched : u32 -> u32 :=
     ensure (same (run_filter filter given) both) "A source changed the next one.\n"
   )
 
-let fmt_s0_indents : u32 -> u32 :=
-  | tools -> (
+let fmt_s0_indents : u32 -> u32 -> u32 -> u32 :=
+  | tools lyr work -> (
     let body   := "| _ -> 1";
     let arm    := alloc (1 + 232 + size body);
     let first  := fmt_repeat arm " " (fmt_put_text arm "\n" 0 0) 232;
     let _      := fmt_put_text arm body first 0;
     let source := fmt_indented_matches " | _ -> 1";
     let laid   := run_filter (under tools "fmt") source;
-    fmt_expect laid (fmt_indented_matches arm)
+    let _      := fmt_expect laid (fmt_indented_matches arm);
+    fmt_s0_fuel lyr work arm
+  )
+
+// One long match can run out of fuel while writing the layout. Then the
+// file stays as it was and the prefix belongs to neither output stream.
+// If the formatter finishes, check all bytes of the expanded match.
+let fmt_s0_fuel : u32 -> u32 -> bytes -> u32 :=
+  | lyr work arm -> (
+    let path   := under work "fmt-fuel.lyr";
+    let source := fmt_long_match " | _ -> 1";
+    let _      := save path source;
+    let code   := fmt_run lyr "\tfmt\t--dialect\ts0\t--write\t" path;
+    match code with
+      | 0 -> (
+        let _ := fmt_expect (stream 1) (append path (lf 0));
+        let _ := fmt_expect (stream 2) 0;
+        fmt_expect (file path) (fmt_long_match arm)
+      )
+      | 1 -> (
+        let fuel := literal "fmt: Out of fuel after 5 billion steps\n";
+        let stop := literal "lyr: The tool stopped early on ";
+        let _    := fmt_expect (stream 1) 0;
+        let _    := fmt_expect (stream 2) (cat fuel stop (append path (literal ".\n")));
+        fmt_expect (file path) source
+      )
+      | _ -> fail "Unexpected status of lyr fmt.\n"
+  )
+
+let fmt_long_match : bytes -> u32 :=
+  | arm -> (
+    let first := fmt_followed "let body := (\n" " " 230;
+    let body  := fmt_followed "match x with"    arm 890;
+    cat first body (literal ";\n)\n")
   )
 
 // Eight arms on each of 110 lines expand to almost a page. Counting the

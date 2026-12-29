@@ -31,7 +31,7 @@ a.lyr:1:13  error[N15] U+202E reorders the text around it. Write \u{202E} in a s
 ```
 
 [reordering.lyr](reordering.lyr) looks at each byte that a formatter reads.
-
+If the S0 filter stops, `lyr` names the file and discards any partial layout.
 A directory or a file without read permission gives
 `lyr: Cannot read source file` and its path.
 

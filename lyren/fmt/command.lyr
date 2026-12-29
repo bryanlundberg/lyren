@@ -105,12 +105,36 @@ let format_source : u32 -> bytes -> u32 -> u32 -> u32 :=
   | image form path source ->
     match end_of (run_image image (append (literal form) source)) with
       | finished text -> text
-      | stopped text  -> match true with
-        | _ when starts text "N15@" ->
-          rejected path source (append (literal "\x02") text)
-        | _ when starts text "E2@"  -> rejected path source text
-        | _ when length text = 0    -> rejected path 0 0
-        | _                         -> rejected path 0 (cat path (literal ": ") text)
+      | stopped text  -> match get (form, 0) with
+        | 253 -> match true with
+          | _ when starts text "N15@" ->
+            rejected path source (append (literal "\x02") text)
+          | _ when length text = 0    -> rejected path 0 0
+          | _                         -> rejected path 0 (cat path (literal ": ") text)
+        | _   -> rejected path source (s0_reason text)
+
+// A stopped S0 formatter has only one explicit refusal, from reordering.lyr.
+// Past 65,535 input bytes it copies the source as it reads, so even that
+// refusal may follow a partial line. A trap while writing a layout leaves
+// just the prefix. Never pass that prefix to the diagnostics filter.
+let s0_reason : u32 -> u32 :=
+  | text -> match written_in text " in a string\n" with
+    | false -> 0
+    | true  -> (
+      // The code, a decimal u32 and the advice together fit in 96 bytes.
+      let n    := length text;
+      let tail := slice text (n - chunk (n, 96)) n;
+      let at   := reordering_error (buffer tail) (length tail);
+      slice tail at (length tail)
+    )
+
+// Find the last E2@, even if the source itself contains an earlier one.
+let reordering_error : bytes -> u32 -> u32 :=
+  | b end -> match end < 3 with
+    | true  -> size b - 1
+    | false -> match equal_chunk b (end - 3) "E2@" 0 3 with
+      | true  -> end - 3
+      | false -> reordering_error b (end - 1)
 
 // What happens to a file with another layout: it gets the new one, or the
 // command fails in the end. Both print its path on a line of stdout.
