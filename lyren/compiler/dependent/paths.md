@@ -369,6 +369,12 @@ let start : ∀ (a : type 0) -> itself a 0 = a :=
   under the same pairing and in the same kernel round. Reusing scratch starts
   a new round. If the walk cannot establish equality, conversion still opens
   the paths at a fresh dimension. See the [counts and controls](../../../.x/bench/conversion.md).
+- **Faces of a transport.** Before moving the base, [glue.lyr](glue.lyr)
+  checks its line with the same cell comparison as
+  [kernel_paths.lyr](kernel_paths.lyr). A side can hide a changing base.
+  In [this box](../../../tests/dependent/path/glued_face.lyr), the path
+  `box j` carries a face that `plain (box j)` leaves out. Both transports
+  have the right ends. Only the first one must stay for the changing base.
 - **Joined paths.** A path joined to another one between types is a box of types. A value
   moves along it by both maps, as [an example](../examples/dependent/joined.lyr) shows for
   lights and flags. Such a box prints as a glued type too. Its sides have a line of types

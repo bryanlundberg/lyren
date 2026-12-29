@@ -109,8 +109,15 @@ to i = comp t [f -> u at (i ∧ k), i = 0 -> w] w
 
 ## Transport along glued types
 
-A value moves along a line of glued types by its base. This is the operation of CCHM,
-section 6.2:
+A value moves along a line of glued types by its base. The rule below
+requires the line of bases `b` to be constant on every cell of `h`, as
+[transport](12-kernel.md#transport) requires for the step that gives `y`.
+A side can hold throughout a cell and hide a change of `b` there. In
+that case the outer transport stays, retaining its face. With an empty
+face the condition holds for every base. See the
+[box between paths](../../../tests/dependent/path/glued_face.lyr).
+
+Under this condition the computation follows CCHM, section 6.2.
 
 ```text
 tr {| i -> glue (b i) [r i -> (t i, e i), ..]} [h] x
@@ -124,9 +131,8 @@ x' = y, and p = y                                        for e 1 = same
 
 - **Known points.** The face known has the cells of r i that hold at every place i. There
   z is x moved in t, and q leads from y to its image. The proofs c and d take g y and s y
-  to them, so x' is z there. Where h holds the line is constant, so each of its sides
-  holds at every place, and x' is x. A side with `same` needs no box, since x is its own
-  base there.
+  to them, so x' is z there. Where h holds the result must be x. A side with `same`
+  needs no box, since x is its own base there.
 - **Along ua.** `transport (ua f g s c d) x` is f x, moved along the constant line b. For
   numbers and for a sum without parameters or indices that move changes nothing, and
   `refl` proves the equation. For a type b that is assumed the move stays. An
