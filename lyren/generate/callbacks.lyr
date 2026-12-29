@@ -251,21 +251,20 @@ let literal_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let literal := unwrapped b start;
       let clauses := first_child b (code_value g code);
       let ty      := match true with
-        | _ when numeral_node b literal -> 0
+        | _ when numeral_node b literal -> unique_number g b clauses 0
         | _ when true_word b literal    -> type_bool
         | _ when false_word b literal   -> type_bool
         | _ when opposite (node_kind b literal = tree_string) -> 0
-        | _ when 0 < first_child b literal   -> type_string
-        | _ when any_word b clauses type_str -> type_str
-        | _                                  -> type_string;
+        | _ when 0 < first_child b literal           -> type_string
+        | _ when 0 < first_word g b clauses type_str -> type_str
+        | _                                          -> type_string;
       let grouped := match ty with
         | 0 -> false
-        | _ -> all_words b clauses;
+        | _ -> all_words g b clauses;
       let picked := match true with
-        | _ when numeral_node b literal -> unique_number b clauses 0
-        | _ when ty = 0                 -> 0
-        | _ when grouped                -> first_word b clauses ty
-        | _                             -> unique_word b clauses ty 0;
+        | _ when ty = 0  -> 0
+        | _ when grouped -> first_word g b clauses ty
+        | _              -> unique_word g b clauses ty 0;
       let chosen := match grouped with
         | true  -> ty
         | false -> 0;
@@ -274,31 +273,31 @@ let literal_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> declared_overload g b code picked chosen at
     )
 
-let unique_number : bytes -> u32 -> u32 -> u32 :=
-  | b clause found -> match clause with
+let unique_number : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause found -> match clause with
     | 0 -> found
-    | _ when takes_number b clause -> match true with
-      | _ when 0 < found                 -> 0
-      | _ when 0 < clause_guard b clause -> 0
-      | _ -> unique_number b (next_sibling b clause) clause
-    | _                            -> unique_number b (next_sibling b clause) found
+    | _ -> match number_word b (written_first g b clause) with
+      | 0                 -> unique_number g b (next_sibling b clause) found
+      | ty when found = 0 -> unique_number g b (next_sibling b clause) ty
+      | ty when found = ty -> unique_number g b (next_sibling b clause) ty
+      | _                  -> 0
 
-let unique_word : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b clause ty found -> match clause with
+let unique_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause ty found -> match clause with
     | 0 -> found
-    | _ when takes_word b clause ty -> match true with
+    | _ when takes_word g b clause ty -> match true with
       | _ when 0 < found                 -> 0
       | _ when 0 < clause_guard b clause -> 0
-      | _ -> unique_word b (next_sibling b clause) ty clause
-    | _                             -> unique_word b (next_sibling b clause) ty found
+      | _ -> unique_word g b (next_sibling b clause) ty clause
+    | _ -> unique_word g b (next_sibling b clause) ty found
 
 // Whether each clause from this one on writes a word of the prelude as the type of its
 // first input, which known_type reads without lowering what this generator lacks.
-let all_words : bytes -> u32 -> bool :=
-  | b clause -> match clause with
+let all_words : bytes -> bytes -> u32 -> bool :=
+  | g b clause -> match clause with
     | 0 -> true
-    | _ -> match prelude_written b (written_first b clause) with
-      | true  -> all_words b (next_sibling b clause)
+    | _ -> match prelude_written b (written_first g b clause) with
+      | true  -> all_words g b (next_sibling b clause)
       | false -> false
 
 let prelude_written : bytes -> u32 -> bool :=
@@ -309,43 +308,31 @@ let prelude_written : bytes -> u32 -> bool :=
     | _                                -> 0 < text_type b written
 
 // The first clause from this one on whose first input takes the type ty that the
-// prelude's bool, str or string writes.
-let first_word : bytes -> u32 -> u32 -> u32 :=
-  | b clause ty -> match clause with
+// prelude's number, bool, str or string writes.
+let first_word : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause ty -> match clause with
     | 0 -> 0
-    | _ when takes_word b clause ty -> clause
-    | _                             -> first_word b (next_sibling b clause) ty
+    | _ when takes_word g b clause ty -> clause
+    | _                               -> first_word g b (next_sibling b clause) ty
 
-// Whether a clause from this one on takes the type ty first.
-let any_word : bytes -> u32 -> u32 -> bool :=
-  | b clause ty -> match clause with
-    | 0 -> false
-    | _ when takes_word b clause ty -> true
-    | _                             -> any_word b (next_sibling b clause) ty
-
-let takes_number : bytes -> u32 -> bool :=
-  | b clause -> match written_first b clause with
-    | 0       -> false
-    | written -> 0 < number_word b written
-
-// Whether a clause takes first the type ty that the prelude's bool, str or string
-// writes.
-let takes_word : bytes -> u32 -> u32 -> bool :=
-  | b clause ty -> (
-    let written := written_first b clause;
+// Whether the first input takes the prelude type ty.
+let takes_word : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b clause ty -> (
+    let written := written_first g b clause;
     match true with
-      | _ when written = 0         -> false
-      | _ when bool_word b written -> ty = type_bool
-      | _                          -> text_type b written = ty
+      | _ when written = 0               -> false
+      | _ when bool_word b written       -> ty = type_bool
+      | _ when 0 < number_word b written -> number_word b written = ty
+      | _                                -> text_type b written = ty
   )
 
 // The type that the first input of a clause writes, or zero.
-let written_first : bytes -> u32 -> u32 :=
-  | b clause -> match first_child b (first_child b clause) with
+let written_first : bytes -> bytes -> u32 -> u32 :=
+  | g b clause -> match first_child b (first_child b clause) with
     | 0     -> 0
     | first -> match input_written b first with
       | 0       -> 0
-      | written -> unwrapped b written
+      | written -> input_head g b written
 
 // The declaration that runs the clause picked of the set code, as its index plus one,
 // with the clauses after it whose first input has the type ty, which chose it, or alone
@@ -520,7 +507,7 @@ let chosen_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0     -> 0
     | group -> (
       let _ := store_word b (group + 4) (node_start b clause);
-      match form_of b group with
+      match form_of g b group with
         | one_typed -> joined_group g b group
         | _         -> group
     )
