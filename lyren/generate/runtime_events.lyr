@@ -15,7 +15,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(bytes, get, get4, put, put4, size)
 
 let machine_provider_limit  := 32
 
@@ -156,11 +156,15 @@ let box_block : bytes -> u32 -> u32 -> u32 :=
     block
   )
 
+// Put the argument first so C0 can copy both expressions at their uses.
 let block_record : u32 -> u32 :=
-  | handle -> machine_block_base + handle % block_places * 4
+  | handle -> handle % block_places * 4 + machine_block_base
+
+let block_stamp : u32 -> u32 :=
+  | handle -> handle / block_places * 2 + 1
 
 let block_live : bytes -> u32 -> bool :=
-  | m handle -> word_at m (block_record handle) = handle / block_places * 2 + 1
+  | m handle -> get4 (m, block_record handle) = block_stamp handle
 
 // Where the words of a block start.
 let block_start : bytes -> u32 -> u32 :=
@@ -168,26 +172,29 @@ let block_start : bytes -> u32 -> u32 :=
     | false -> machine_fault m "use of an array that is not live"
     | true  -> block_record handle + 8
 
-// Where the byte at an offset lies. One past the end of the block would mean that the
-// proof of an index was wrong.
+// Read the live stamp and the byte extent from the same record. The high
+// bits of the extent describe drops and give no room for more elements.
 let block_spot : bytes -> u32 -> u32 -> u32 :=
   | m handle offset -> (
-    let start := block_start m handle;
-    match offset < word_at m (block_record handle + 4) % machine_block_room with
-      | true  -> start + offset
-      | false -> machine_fault m "index past the end of an array"
+    let record := block_record handle;
+    match get4 (m, record) = block_stamp handle with
+      | false -> machine_fault m "use of an array that is not live"
+      | true  -> match offset < get4 (m, record + 4) % machine_block_room with
+        | true  -> record + 8 + offset
+        | false -> machine_fault m "index past the end of an array"
   )
 
-let block_place : bytes -> u32 -> u32 -> u32 :=
+// Reject large indices before multiplying. Keep the guard at both calls
+// so a word access needs only one call to locate its bytes.
+let block_word : bytes -> u32 -> u32 -> u32 :=
   | m handle index -> match index < block_places with
-    | true  -> block_spot m handle (index * 4)
+    | true  -> get4 (m, block_spot m handle (index * 4))
     | false -> machine_fault m "index past the end of an array"
 
-let block_word : bytes -> u32 -> u32 -> u32 :=
-  | m handle index -> word_at m (block_place m handle index)
-
 let block_put : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m handle index word -> set_word m (block_place m handle index) word
+  | m handle index word -> match index < block_places with
+    | true  -> put4 (m, block_spot m handle (index * 4), word)
+    | false -> machine_fault m "index past the end of an array"
 
 // What the generator adds to the handle of a table, see tables.lyr.
 let block_zero := 0
