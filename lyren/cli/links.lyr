@@ -432,20 +432,45 @@ let header_of : u32 -> u32 :=
   | module -> append (literal "\nlet env.module := env.") module
 
 // The paths of modules, a line each, with the package in place of env.package.
+// Reserve just the final list. Copies of all its prefixes together can take
+// more room than the Playground has for the records of the whole unit.
 let in_own_package : u32 -> u32 -> u32 :=
-  | lines whose -> match length whose * length lines with
-    | 0 -> lines
-    | _ -> with_package (buffer lines) 0 whose 0
+  | lines whose -> match length whose with
+    | 0     -> lines
+    | width -> (
+      let b := buffer lines;
+      match package_count b 0 0 with
+        | 0 -> lines
+        | n -> (
+          let h := reserve (size b - 1 - n * 7 + n * width);
+          let _ := with_package b 0 0 whose (h + 4);
+          h
+        )
+    )
 
-let with_package : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i whose found -> match get (b, i) with
-    | 0 -> found
+let package_count : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match get (b, i) with
+    | 0 -> n
     | _ -> (
-      let end := line_end b i;
-      let now := match starts_package b i with
-        | true  -> with_line (append found whose) b (i + 7) end
-        | false -> with_line found b i end;
-      with_package b (end + 1) whose now
+      let next := line_end b i + 1;
+      match starts_package b i with
+        | true  -> package_count b next (n + 1)
+        | false -> package_count b next n
+    )
+
+// Copy untouched runs between the prefixes, including the last LF.
+let with_package : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i from whose at -> match get (b, i) with
+    | 0 -> write_store at b from (i - from)
+    | _ -> (
+      let next := line_end b i + 1;
+      match starts_package b i with
+        | false -> with_package b next from whose at
+        | true  -> (
+          let after := write_store at b from (i - from);
+          let past  := move_store (whose + 4) after (length_only whose);
+          with_package b next (i + 7) whose past
+        )
     )
 
 let starts_package : bytes -> u32 -> bool :=
