@@ -154,6 +154,11 @@ The
 [shared harness selector](core/programs.lyr) visits the same columns for
 versions and timing, keeping Node in column 6 even without the ports.
 The version list ends with the original checkout and its optional ports.
+The selector also gives the tool label, directory and the bytes around
+the path in each command. The host keeps the path as one record. A tab
+after the harness name separates it from the benchmark arguments.
+Run `"$lyr" exec --dialect full .x/bench/core/check_programs.lyr` to check
+the six layouts, launch prefixes and version probes.
 For each configured tool the [report](awfy/report.lyr) saves two
 [record handles](core/samples.lyr) during the version pass. One runs
 the availability check and the other starts the benchmark command.

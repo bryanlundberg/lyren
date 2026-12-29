@@ -86,51 +86,22 @@ let version_prefix : u32 -> u32 -> u32 -> u32 :=
 // can appear or disappear between any two benchmark rows.
 let external_version : (harness_kind, u32) -> bytes -> u32 -> u32 :=
   | (tool, folder) records next -> (
-    let dir := tool_dir tool folder;
-    let (check, prefix) := match launch_command tool with
-      | node_script   -> (
-        let script := cat (literal "node\t") dir (literal "/harness.js\t");
-        (literal "node\t--version", script)
-      )
-      | native_binary -> (
-        let path := append dir (literal "/harness");
-        (append (literal "test\t-x\t") path, append path (literal "\t"))
-      )
-      | _             -> (0, 0);
+    let (name, suffix) := harness_layout tool;
+    let dir := append folder (literal suffix);
+    let (probe, launch) := harness_calls tool dir;
+    let check  := harness_call probe;
+    let prefix := harness_call launch;
     let saved  := remember_harness records next (check, prefix);
     let _      := ensure saved "Missing harness records.\n";
     let status := capture_in check 0 0;
-    let cmd    := match choose_command query_version tool status with
-      | cpp_version  -> literal "g++\t--version"
-      | node_version -> check
-      | port_version -> cat (literal "cat\t") dir (literal "/version")
-      | _            -> 0;
-    match cmd with
-      | 0 -> 0
-      | _ -> print_version (language tool) cmd
+    let (available, cmd) := version_call tool dir check status;
+    match available with
+      | false -> 0
+      | true  -> print_version name (harness_call cmd)
   )
 
-// Each port puts its compiler version beside its executable.
-let tool_dir : harness_kind -> u32 -> u32 :=
-  | tool folder -> (
-    let part := match tool with
-      | cpp_tool  -> "/benchmarks/C++"
-      | rust_tool -> "/rust"
-      | go_tool   -> "/go"
-      | zig_tool  -> "/zig"
-      | moon_tool -> "/moonbit"
-      | node_tool -> "/benchmarks/JavaScript";
-    append folder (literal part)
-  )
-
-let language : harness_kind -> bytes :=
-  | tool -> match tool with
-    | cpp_tool  -> "C++"
-    | rust_tool -> "Rust"
-    | go_tool   -> "Go"
-    | zig_tool  -> "Zig"
-    | moon_tool -> "MoonBit"
-    | node_tool -> "Node"
+let harness_call : (bytes, u32, bytes) -> u32 :=
+  | (before, handle, after) -> cat (literal before) handle (literal after)
 
 // A record buffer includes one trailing NUL after the last LF.
 let all_rows :

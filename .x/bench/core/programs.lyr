@@ -7,6 +7,7 @@ let env.core.(
   mem.(ref),
   num.(u8, u32),
   option.(none, option, some),
+  text.(str),
 )
 
 // Return the exclusive ends of the stem, harness call and answer.
@@ -206,6 +207,41 @@ let {pub} choose_command : harness_use -> harness_kind -> u32 -> harness_command
 let {pub} launch_command : harness_kind -> harness_command :=
   | node_tool -> node_script
   | _         -> native_binary
+
+// The checkout itself stays in the record store, even for a long path.
+// Each tool gives its display name and its directory inside that checkout.
+let {pub} harness_layout : harness_kind -> (slice u8, slice u8) :=
+  | cpp_tool  -> (str.bytes "C++",     str.bytes "/benchmarks/C++")
+  | rust_tool -> (str.bytes "Rust",    str.bytes "/rust")
+  | go_tool   -> (str.bytes "Go",      str.bytes "/go")
+  | zig_tool  -> (str.bytes "Zig",     str.bytes "/zig")
+  | moon_tool -> (str.bytes "MoonBit", str.bytes "/moonbit")
+  | node_tool -> (str.bytes "Node",    str.bytes "/benchmarks/JavaScript")
+
+// A command surrounds one record with two constant byte strings. The
+// probe and the launch prefix stay available even if the first probe
+// fails. The final tab separates the prefix from the benchmark name.
+let {pub} harness_calls :
+  harness_kind -> u32 -> ((slice u8, u32, slice u8), (slice u8, u32, slice u8)) :=
+  | tool dir -> match launch_command tool with
+    | node_script -> (
+      (str.bytes "node\t--version", 0, str.bytes ""),
+      (str.bytes "node\t", dir, str.bytes "/harness.js\t"),
+    )
+    | _ -> (
+      (str.bytes "test\t-x\t", dir, str.bytes "/harness"),
+      (str.bytes "", dir, str.bytes "/harness\t"),
+    )
+
+// Node's availability probe is also its version command. Use the
+// command handle again so the host still captures a fresh first line.
+let {pub} version_call :
+  harness_kind -> u32 -> u32 -> u32 -> option (slice u8, u32, slice u8) :=
+  | tool dir probe status -> match choose_command query_version tool status with
+    | cpp_version  -> some (str.bytes "g++\t--version", 0, str.bytes "")
+    | node_version -> some (str.bytes "", probe, str.bytes "")
+    | port_version -> some (str.bytes "cat\t", dir, str.bytes "/version")
+    | _            -> none
 
 // Only an optional comparison compiler may be absent. A record for the
 // destination can already exist when a required build fails.

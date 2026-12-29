@@ -1,20 +1,23 @@
 let env.core.(
-  bool.(bool, false, true),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge),
   num.(u8),
   option.(none, some),
+  result.(err, ok),
   text.(str),
 )
 let env.programs.(
-  compile_port, packaged_port, port_path, select_port, source_port, choose_command,
-  cpp_version, native_binary, no_harness, node_script, node_version, port_version,
-  query_version, run_benchmark, names_complete, named_program, select_program,
-  use_manifest, build_result, built_path, failed_build, lyren_compiler,
-  optional_compiler, skipped_build, awfy_entry, extra_program, invalid_program,
-  library_end, library_entry, list_complete, program_at, program_ready, cpp_tool,
-  go_tool, harness_target, moon_tool, node_tool, rust_tool, zig_tool, lyren_revision,
-  next_harness, next_version, original_revision, ports_revision, tool_revision,
-  versions_done, next_benchmark, next_library,
+  harness_kind, harness_layout, harness_calls, version_call, compile_port,
+  packaged_port, port_path, select_port, source_port, choose_command, cpp_version,
+  native_binary, no_harness, node_script, node_version, port_version, query_version,
+  run_benchmark, names_complete, named_program, select_program, use_manifest,
+  build_result, built_path, failed_build, lyren_compiler, optional_compiler,
+  skipped_build, awfy_entry, extra_program, invalid_program, library_end, library_entry,
+  list_complete, program_at, program_ready, cpp_tool, go_tool, harness_target,
+  moon_tool, node_tool, rust_tool, zig_tool, lyren_revision, next_harness, next_version,
+  original_revision, ports_revision, tool_revision, versions_done, next_benchmark,
+  next_library,
 )
 let env.std.host.(exit, failure, success)
 
@@ -233,8 +236,80 @@ let commands : () -> exit :=
     let moon    := choose_command run_benchmark moon_tool 0;
     match (available, absent, failed, missing, denied, moon) with
       | (true, no_harness, no_harness, no_harness, no_harness, native_binary) ->
-        compilers ()
+        arguments ()
       | _ -> failure 1
+  )
+
+// Keep the checkout handle separate from the bytes on either side of
+// it. Use a different handle for Node's already prepared version probe.
+let arguments : () -> exit :=
+  | () -> (
+    let original := layout cpp_tool "C++" "/benchmarks/C++"
+      ∧ layout node_tool "Node" "/benchmarks/JavaScript";
+    let ports := layout rust_tool "Rust" "/rust"
+      ∧ layout go_tool "Go" "/go"
+      ∧ layout zig_tool "Zig" "/zig"
+      ∧ layout moon_tool "MoonBit" "/moonbit";
+    let tools := binary cpp_tool
+      ∧ binary rust_tool
+      ∧ binary go_tool
+      ∧ binary zig_tool
+      ∧ binary moon_tool;
+    match original ∧ ports ∧ tools ∧ script () ∧ queries () with
+      | true  -> compilers ()
+      | false -> failure 2
+  )
+
+let layout : harness_kind -> str -> str -> bool :=
+  | tool label dir -> (
+    let (name, suffix) := harness_layout tool;
+    spells name label ∧ spells suffix dir
+  )
+
+let spells : slice u8 -> str -> bool :=
+  | data want -> match str.from_utf8 data with
+    | ok text -> decide_bool (text = want)
+    | err _   -> false
+
+let binary : harness_kind -> bool :=
+  | tool -> (
+    let ((test, dir, file), (start, path, end)) := harness_calls tool 11;
+    match (dir, path) with
+      | (11, 11) ->
+        spells test "test\t-x\t"
+          ∧ spells file "/harness"
+          ∧ spells start ""
+          ∧ spells end "/harness\t"
+      | _        -> false
+  )
+
+let script : () -> bool :=
+  | () -> (
+    let ((test, handle, file), (start, path, end)) := harness_calls node_tool 11;
+    match (handle, path) with
+      | (0, 11) ->
+        spells test "node\t--version"
+          ∧ spells file ""
+          ∧ spells start "node\t"
+          ∧ spells end "/harness.js\t"
+      | _       -> false
+  )
+
+let queries : () -> bool :=
+  | () -> (
+    let cpp     := version_call cpp_tool  11 22 0;
+    let node    := version_call node_tool 11 22 0;
+    let port    := version_call go_tool   11 22 0;
+    let skipped := version_call rust_tool 11 22 127;
+    match (cpp, node, port, skipped) with
+      | (some (a, 0, b), some (c, 22, d), some (e, 11, f), none) ->
+        spells a "g++\t--version"
+          ∧ spells b ""
+          ∧ spells c ""
+          ∧ spells d ""
+          ∧ spells e "cat\t"
+          ∧ spells f "/version"
+      | _                                                        -> false
   )
 
 // The same destination handle may still name a previous executable.
