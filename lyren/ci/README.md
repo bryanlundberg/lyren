@@ -60,7 +60,9 @@ the name of a task, the milliseconds that it takes and how many of a million run
 fails, with tabs between them. A task without a line counts as one that takes five seconds
 and fails once in a hundred runs. Without the file all do, and `lyr ci` works as well.
 
-The scheduler validates the whole file and looks up the tasks in the plan.
+The scheduler validates the whole file. It indexes the names in the plan once
+to find prerequisites and reads the history once to fill in their estimates.
+For fewer than four steps it looks up each estimate directly instead.
 For repeated names the first row supplies the initial numbers. Keep names in
 strictly increasing byte order for faster learning. The learner reads those
 rows once, then updates each measured task in place. An out-of-order name or

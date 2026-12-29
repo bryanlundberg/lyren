@@ -19,7 +19,7 @@ let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 let env.std.cmp.(equal, greater, larger, less, same, texts)
 let env.std.io.input
 let env.std.io.print
-let env.std.text.copy.(slice, take)
+let env.std.text.copy.(into, slice, take)
 let env.std.text.find
 let env.std.text.scan
 let env.package.history
@@ -100,15 +100,18 @@ let rows_from : bytes -> u32 -> [row] -> bool -> [row] :=
         | false -> false
         | true  -> follows rows name;
       let (time, rate) := match unique with
-        | true  -> (
-          let (ms, gap) := history.number_at text (tab + 1) 0;
-          let (rate, _) := history.number_at text (gap + 1) 0;
-          (ms, rate)
-        )
+        | true  -> numbers_at text (tab + 1)
         | false -> history.known text name;
       let one := new_row name time rate;
       rows_from text (scan.next_line text at) [one, ..rows] unique
     )
+
+let numbers_at : bytes -> u32 -> (u32, u32) :=
+  | text at -> (
+    let (ms, gap) := history.number_at text at 0;
+    let (rate, _) := history.number_at text (gap + 1) 0;
+    (ms, rate)
+  )
 
 let in_order : [row] -> [row] -> [row] :=
   | rows result -> match rows with
@@ -278,15 +281,32 @@ let move : bytes -> bool -> u32 -> u32 :=
 // of which stand before it.
 let step := new (name : bytes, works : bool, waits_for : [bytes])
 
+// Each distinct step keeps its name, a tab, the last position in the
+// plan and the offset of the milliseconds in its first history row. Zero
+// means no history. Slots hold the start of the name plus one.
+let schedule := new (names : bytes, slots : bytes, history : bytes, direct : bool)
+
 let order : bytes -> u32 :=
   | region -> (
-    let steps   := read_steps region [];
-    let text    := history_text region 0 10;
-    let _       := check_history text;
-    let count   := length_of steps 0;
+    let steps := read_steps region [];
+    let text  := history_text region 0 10;
+    let _     := check_history text;
+    let (count, room) := dimensions steps 0 0;
+    // A short plan can read its few estimates without indexing a long log.
+    let direct := count < 4;
+    let rows   := schedule (
+      names   := alloc room,
+      slots   := alloc (count * 8 + 4),
+      history := text,
+      direct  := direct,
+    );
+    let _ := index_steps rows steps count 0;
+    let _ := match direct with
+      | true  -> 0
+      | false -> index_history rows 0;
     let chains  := alloc (4 * count);
     let chances := alloc (4 * count);
-    let _       := weigh text steps count chains chances;
+    let _       := weigh rows steps count chains chances;
     show_order chains chances 0
   )
 
@@ -319,41 +339,135 @@ let with_plan_line : bytes -> [step] -> [step] :=
       [step (name := take end line, works := works, waits_for := []), ..steps]
     )
 
-let length_of : [step] -> u32 -> u32 :=
-  | steps n -> match steps with
-    | []          -> n
-    | [_, ..rest] -> length_of rest (n + 1)
+let dimensions : [step] -> u32 -> u32 -> (u32, u32) :=
+  | steps n bytes_used -> match steps with
+    | [] -> (n, bytes_used)
+    | [step (name := name, ..), ..rest] ->
+      dimensions rest (n + 1) (bytes_used + size name + 9)
+
+// Steps arrive in reverse order. Keep the last position of each name.
+let index_steps : schedule -> [step] -> u32 -> u32 -> u32 :=
+  | rows steps count at -> match steps with
+    | [] -> 0
+    | [step (name := name, ..), ..rest] -> (
+      let schedule (names := names, slots := slots, ..) := rows;
+      let slot := name_slot rows name (name_hash name 0 0);
+      let next := match get4 (slots, slot) with
+        | 0 -> (
+          let tab := into names name at;
+          let _   := put (names, tab, 9);
+          let _   := put4 (names, tab + 1, count);
+          let _   := put4 (slots, slot, at + 1);
+          tab + 9
+        )
+        | _ -> at;
+      index_steps rows rest (count - 1) next
+    )
+
+let name_hash : bytes -> u32 -> u32 -> u32 :=
+  | name i h -> match i with
+    | _ when i = size name -> h
+    | _                    -> name_hash name (i + 1) (h * 31 + get (name, i))
+
+// There are more slots than steps, so even a miss finds an empty slot.
+let name_slot : schedule -> bytes -> u32 -> u32 :=
+  | rows name h -> (
+    let schedule (names := names, slots := slots, ..) := rows;
+    let at := h % (size slots / 4) * 4;
+    match get4 (slots, at) with
+      | 0 -> at
+      | pos when same_name names (pos - 1) name -> at
+      | _                                       -> name_slot rows name (h + 1)
+  )
+
+let same_name : bytes -> u32 -> bytes -> bool :=
+  | names start name -> match find.is_at name names start with
+    | false -> false
+    | true  -> match start + size name < size names with
+      | true  -> get (names, start + size name) = 9
+      | false -> false
+
+// The first observation supplies both numbers, even in an unsorted file.
+let index_history : schedule -> u32 -> u32 :=
+  | rows at -> (
+    let schedule (names := names, history := text, ..) := rows;
+    match true with
+      | _ when at = size text      -> 0
+      | _ when get (text, at) = 35 -> index_history rows (scan.next_line text at)
+      | _ -> (
+        let tab := scan.until 9 text at;
+        let _   := match numbers_for rows (slice at tab text) with
+          | 0 -> 0
+          | pos when get4 (names, pos + 4) = 0 -> put4 (names, pos + 4, tab + 1)
+          | _                                  -> 0;
+        index_history rows (scan.next_line text tab)
+      )
+  )
+
+let numbers_for : schedule -> bytes -> u32 :=
+  | rows name -> (
+    let schedule (slots := slots, ..) := rows;
+    match get4 (slots, name_slot rows name (name_hash name 0 0)) with
+      | 0   -> 0
+      | pos -> pos + size name
+  )
 
 // By the time a step is reached, all that wait for it have told it their numbers.
-let weigh : bytes -> [step] -> u32 -> bytes -> bytes -> u32 :=
-  | text steps count chains chances -> match steps with
+let weigh : schedule -> [step] -> u32 -> bytes -> bytes -> u32 :=
+  | rows steps count chains chances -> match steps with
     | [] -> 0
     | [last, ..before] -> (
       let step (name := name, works := works, waits_for := others) := last;
       let at := 4 * (count - 1);
       let (time, rate) := match works with
-        | true  -> history.known text name
+        | true  -> estimate rows name
         | false -> (0, 0);
       let chain  := get4 (chains, at) + time;
       let _      := put4 (chains, at, chain);
       let chance := larger (get4 (chances, at)) (history.chance time rate);
       let _      := put4 (chances, at, chance);
-      let _      := tell others before (count - 1) (chains, chain) (chances, chance);
-      weigh text before (count - 1) chains chances
+      let _ := tell rows others before (count - 1) (chains, chain) (chances, chance);
+      weigh rows before (count - 1) chains chances
     )
 
-let tell : [bytes] -> [step] -> u32 -> (bytes, u32) -> (bytes, u32) -> u32 :=
-  | others before count chain chance -> match others with
+let estimate : schedule -> bytes -> (u32, u32) :=
+  | rows name -> (
+    let schedule (names := names, history := text, direct := direct, ..) := rows;
+    // Preserve direct lookup for names that begin with the comment marker.
+    match true with
+      | _ when direct             -> history.known text name
+      | _ when get (name, 0) = 35 -> history.known text name
+      | _ -> match get4 (names, numbers_for rows name + 4) with
+        | 0  -> (history.unknown_time, history.unknown_rate)
+        | at -> numbers_at text at
+  )
+
+let tell :
+  schedule -> [bytes] -> [step] -> u32 -> (bytes, u32) -> (bytes, u32) -> u32
+:=
+  | rows others before count chain chance -> match others with
     | [] -> 0
     | [name, ..rest] -> (
-      let _ := match place_of name before count with
+      let _ := match earlier_step rows name before count with
         | 0 -> 0
         | n -> (
           let _ := raise chain (4 * (n - 1));
           raise chance (4 * (n - 1))
         );
-      tell rest before count chain chance
+      tell rows rest before count chain chance
     )
+
+// A normal plan lists each prerequisite once, before the dependent.
+// For a repeated name preserve the nearest preceding match.
+let earlier_step : schedule -> bytes -> [step] -> u32 -> u32 :=
+  | rows name before count -> (
+    let schedule (names := names, ..) := rows;
+    match numbers_for rows name with
+      | 0   -> 0
+      | pos -> match get4 (names, pos) with
+        | n when count < n -> place_of name before count
+        | n                -> n
+  )
 
 // The number of the step with this name, from 1 on, or 0.
 let place_of : bytes -> [step] -> u32 -> u32 :=

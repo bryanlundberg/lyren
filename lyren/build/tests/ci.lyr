@@ -13,6 +13,7 @@ let ci_checks : u32 -> u32 -> u32 :=
     let _    := runs_every_step driver work;
     let _    := learns driver work;
     let _    := many_rows driver work;
+    let _    := many_steps (append (parent_path driver) (literal "ci")) work;
     let _    := refuses_rows driver work;
     let _    := starts_empty driver work;
     mixed_after_plan driver dir
@@ -110,6 +111,57 @@ let fill_history : bytes -> u32 -> u32 -> u32 :=
       let _ := read_store (suffix + 4) rows (i * 12 + 4) 8;
       fill_history rows suffix (i + 1)
     )
+
+// The last step waits for all 2,048 earlier steps. Each contributes its
+// own failure chance but shares the last ten milliseconds of its chain.
+let many_steps : u32 -> u32 -> u32 :=
+  | tool work -> (
+    let steps := alloc (2048 * 9);
+    let edges := alloc (2048 * 6);
+    let rows  := alloc (2048 * 12);
+    let _     := fill_steps steps edges (literal "\trun\n") 0;
+    let _     := fill_history rows (literal "\t5\t1000\n") 0;
+    let one   := cat (literal "O") (literal steps) (literal "end\trun\n");
+    let two   := cat (literal edges) (lf 0) (literal rows);
+    let input := cat one two (literal "end\t10\t44\n");
+    let first := repeat_priority (literal "15 166666\n") 11;
+    let want  := append first (literal "10 4000\n");
+    let path  := join work (literal "priority.in");
+    let _     := priority_case tool path input want;
+
+    // a and j share a slot. z waits for the earlier a. The first
+    // observation of a applies to both positions.
+    let plan := literal "Oa\trun\nj\trun\nz\trun\n\ta\n\tunknown\na\trun\n\n";
+    let log  := literal "z\t10\t44\na\t5\t1000\nj\t4\t1\na\t30\t500";
+    let out  := literal "15 166666\n4 200\n10 4000\n5 166666\n";
+    priority_case tool path (append plan log) out
+  )
+
+let fill_steps : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | steps edges suffix i -> match i with
+    | 2048 -> 0
+    | _    -> (
+      let id := digits (1000 + i) + 4;
+      let _  := read_store id steps (i * 9) 4;
+      let _  := read_store (suffix + 4) steps (i * 9 + 4) 5;
+      let _  := read_store (suffix + 4) edges (i * 6) 1;
+      let _  := read_store id edges (i * 6 + 1) 4;
+      let _  := read_store (suffix + 8) edges (i * 6 + 5) 1;
+      fill_steps steps edges suffix (i + 1)
+    )
+
+let repeat_priority : u32 -> u32 -> u32 :=
+  | text n -> match n with
+    | 0 -> text
+    | _ -> repeat_priority (append text text) (n - 1)
+
+let priority_case : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | tool path input want -> (
+    let _ := save path input;
+    let _ := ensure (capture_in tool path 0 = 0) (bytes "CI ordering failed.\n");
+    let _ := ensure (length (stream 2) = 0) (bytes "CI ordering wrote stderr.\n");
+    ensure (same (stream 1) want) (bytes "Wrong priorities for CI.\n")
+  )
 
 // A run and a lesson both name the line, and the file stays as it is.
 let refuses_rows : u32 -> u32 -> u32 :=
