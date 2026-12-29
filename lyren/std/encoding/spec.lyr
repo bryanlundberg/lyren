@@ -94,15 +94,28 @@ let store : bool -> bytes -> u32 -> u32 :=
     | true  -> leb128.store_signed row word 0
     | false -> leb128.store row word 0
 
-// Each returned offset starts the next write, including the closing bracket.
-let adjacent : u32 -> bytes :=
-  | _ -> (
-    let region := alloc 7;
-    let _      := put (region, 0, 91);
-    let next   := leb128.store region 624485 1;
-    let stop   := leb128.store_signed region 4294967231 next;
-    let _      := put (region, stop, 93);
-    region
+// Check each suffix before the next write can hide an extra byte.
+let adjacent : u32 -> u32 :=
+  | pad -> (
+    let row    := alloc 7;
+    let _      := guards.frame row pad;
+    let next   := leb128.store row 624485 1;
+    let first  := guards.written row next "[\xe5\x8e\x26" pad;
+    let stop   := leb128.store_signed row 4294967231 next;
+    let second := guards.written row stop "[\xe5\x8e\x26\xbf\x7f" pad;
+    let closed := guards.close row stop;
+    first * second * closed * is "[\xe5\x8e\x26\xbf\x7f]" row
+  )
+
+// A stop outside the row cannot close it or change the written bytes.
+let cannot_close : u32 -> u32 :=
+  | stop -> (
+    let row := alloc 3;
+    let _   := guards.prepare row;
+    let _   := leb128.store row 128 1;
+    match guards.close row stop with
+      | 0 -> is "[\x80\x01" row
+      | _ -> 0
   )
 
 let short_write : u32 -> bool -> u32 -> u32 -> u32 :=
@@ -221,7 +234,10 @@ env.test (
     | expect (leb128.width 16384)     to_be 3
     | expect (leb128.width 2097152)   to_be 4
     | expect (leb128.width 268435456) to_be 5
-    | expect (adjacent 0 |> is "[\xe5\x8e\x26\xbf\x7f]") to_be 1
+    | expect (adjacent     0)  to_be 1
+    | expect (adjacent     63) to_be 1
+    | expect (cannot_close 3)  to_be 1
+    | expect (cannot_close 4294967295) to_be 1
     | expect (leb128.store (alloc 2) 0 1) to_be 2
     | expect (leb128.store_signed (alloc 2) 4294967232 1) to_be 2
     | expect (stores true 4294967232 "\x40") to_be 1
