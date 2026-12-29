@@ -306,24 +306,6 @@ let path_letters : bytes -> u32 -> u32 :=
 let source_byte : bytes -> u32 -> u32 :=
   | b i -> get (b, i)
 
-let gather_lines : module_lines -> u32 -> module_lines :=
-  | (module_lines (total, parts)) more -> match length_only more with
-    | 0 -> module_lines (total, parts)
-    | n -> module_lines (total + n, [more, ..parts])
-
-// Fill from the end to preserve file order and leave a final zero byte.
-let line_buffer : module_lines -> bytes :=
-  | (module_lines (total, parts)) -> copy_lines (alloc (total + 1)) total parts
-
-let copy_lines : bytes -> u32 -> [u32] -> bytes :=
-  | b end parts -> match parts with
-    | [] -> b
-    | [part, ..rest] -> (
-      let n := length_only part;
-      let _ := read_store (part + 4) b (end - n) n;
-      copy_lines b (end - n) rest
-    )
-
 // Keep only imports that may need files. The destination never passes the
 // source, so the forward copy in write_part works even where they overlap.
 let unmet : bytes -> u32 -> bytes -> u32 -> u32 :=
@@ -340,6 +322,28 @@ let unmet : bytes -> u32 -> bytes -> u32 -> u32 :=
         | _ when i = found -> end + 1
         | _                -> write_part lines lines i (end + 1) found;
       unmet lines (end + 1) known now
+    )
+
+// Built-in env.core.* and env.s0.* modules have no files on disk (see module_at).
+let is_builtin_import : bytes -> u32 -> u32 -> bool :=
+  | lines i end -> match is_core_import lines i end with
+    | true  -> true
+    | false -> is_s0_import lines i end
+
+let is_core_import : bytes -> u32 -> u32 -> bool :=
+  | lines i end -> match 4 < end - i with
+    | false -> false
+    | true  -> match load_word lines i = 1701998435 with
+      | true  -> get (lines, i + 4) = 46
+      | false -> false
+
+let is_s0_import : bytes -> u32 -> u32 -> bool :=
+  | lines i end -> match 2 < end - i with
+    | false -> false
+    | true  -> (
+      let head :=
+        get (lines, i) * 65536 + get (lines, i + 1) * 256 + get (lines, i + 2);
+      head = 7548974
     )
 
 // Whether one of the lines from i on has the n bytes of text at place.
