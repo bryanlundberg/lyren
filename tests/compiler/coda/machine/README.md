@@ -367,6 +367,13 @@ immediately after the low sum. If only the high addition needs the bit,
 `adds` sets C and `adc` adds C to the high word. Keeping the low sum
 live ensures that the flags are set. Slot accesses preserve them.
 
+[Register literals](../graph/modules/register_literals.coda) combine a
+shift with addition or a bitwise operation when the literal already needs
+a register. The examples put the literal on either side, use both word
+widths and include a product and an unsigned quotient. Other readers
+keep a shift separate. Small immediates, bit fields and a signed comparison
+still use their own forms.
+
 [Two-word sums](../graph/modules/carry_words.coda) check carry out of
 bit 63, a carry only out of bit 31, high-word wrap, and the case where
 the low word has no other reader. The model remembers only C from
