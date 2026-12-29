@@ -2,6 +2,10 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.compiler.coda.graph.scales.(
+  bad_product, fold_scale, quotient_test, scale_overflow, scale_rule, scale_word,
+  zero_divisor
+)
 
 // Suite 66 reads the same divisor, threshold and proposed word as naturals.
 // Check the exact graph, then the result of both graphs at the boundaries.
@@ -10,7 +14,13 @@ let scale_line : bytes -> bytes -> u32 :=
     let divisor := scale_number (part line 1);
     let limit   := scale_number (part line 2);
     let product := scale_number (part line 3);
-    let _       := require (divisor * limit = product) "wrong proposed word";
+    let label   := part line 4;
+    let rule    := scale_rule divisor limit product;
+    let _       := match rule with
+      | bad_product    -> fail "wrong proposed word"
+      | zero_divisor   -> require (same label "zero")     line
+      | scale_overflow -> require (same label "overflow") line
+      | fold_scale     -> require (same label "apply")    line;
     let div     := append_bytes "    %1 := %0 /u " (scale_const divisor);
     let pair    := append_bytes div "    %2 := %1 <u ";
     let before  := scale_module (append_bytes pair (scale_const limit)) "2";
@@ -22,21 +32,50 @@ let scale_line : bytes -> bytes -> u32 :=
     let _       := save_wire dir "unguarded.cw" after;
     let wrong   := append_bytes dir "unguarded.cw";
     let _       := optimized dir "optimize" "write fold dead" input "folded.cw";
-    let _       := match same (part line 4) "apply" with
-      | true  -> load wrong |> expect line output
-      | false -> (
-        let _ := load input |> expect line output;
-        // At 2 the unguarded comparison is false. Division traps or gives true.
-        must_run dir wrong "1000 f 2" "return 0\n"
+    let _       := match rule with
+      | fold_scale -> load wrong |> expect line output
+      | _ -> (
+        let _      := load input |> expect line output;
+        let at_two := match 2 < product with
+          | true  -> "return 1\n"
+          | false -> "return 0\n";
+        let _ := must_run dir wrong "1000 f 2" at_two;
+        // At the proposed word the comparison is always false. Division
+        // traps or gives a quotient below the limit for every overflow.
+        must_run dir wrong (append_bytes "1000 f " (digits product)) "return 0\n"
       );
-    scale_values dir divisor limit [0, 2, 13, 14, 4294967293, 4294967294, 4294967295]
+    let fixed := [0, 2, 13, 14, 4294967293, 4294967294, 4294967295];
+    let _     := scale_values dir divisor limit fixed;
+    match product with
+      | 0 -> 0
+      | _ -> scale_values dir divisor limit [product - 1, product]
   )
 
 let scale_number : bytes -> u32 :=
   | text -> (
-    let n := number_from text 0 0;
-    let _ := require (same text (digits n)) "expected an unsigned i32 literal";
+    let (valid, n) := scale_word text;
+    let _ := require valid "expected an unsigned i32 literal";
     n
+  )
+
+let scale_checks : u32 -> u32 :=
+  | _ -> (
+    let _ := refuse_word "";
+    let _ := refuse_word "01";
+    let _ := refuse_word "-1";
+    let _ := refuse_word "4294967296";
+    let _ := refuse_word "4294967300";
+    match scale_rule 2 7 13 with
+      | bad_product -> 0
+      | _           -> fail "accepted the wrong product"
+  )
+
+let refuse_word : bytes -> u32 :=
+  | text -> (
+    let (valid, _) := scale_word text;
+    match valid with
+      | false -> 0
+      | true  -> fail (append_bytes "accepted invalid word: " text)
   )
 
 // A literal at the end of its line.
@@ -61,10 +100,12 @@ let scale_values : bytes -> u32 -> u32 -> [u32] -> u32 :=
     | [] -> 0
     | [x, ..rest] -> (
       let request := append_bytes "1000 f " (digits x);
-      let want    := match n with
-        | 0                -> "trap\n"
-        | _ when x / n < k -> "return 1\n"
-        | _                -> "return 0\n";
+      let (defined, result) := quotient_test n k x;
+      let want := match defined with
+        | false -> "trap\n"
+        | true  -> match result with
+          | 1 -> "return 1\n"
+          | _ -> "return 0\n";
       let _ := must_run dir (append_bytes dir "scale.cw")  request want;
       let _ := must_run dir (append_bytes dir "folded.cw") request want;
       scale_values dir n k rest

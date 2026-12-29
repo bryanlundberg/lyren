@@ -288,8 +288,11 @@ and the other tables that state what a module answers.
 gives a name, divisor, threshold, proposed product modulo 2^32 and decision for the
 unsigned comparison `x / n < k`. Suite 52 requires the exact output of `fold dead`. Only
 `apply` may replace the division with `x < k * n`. Each module runs before and after at
-0, 2, 13, 14 and the last three words. At 2 the unguarded proposal for every refused row
-returns 0. The original traps for `zero` and returns 1 for `overflow`. See
+0, 2, 13, 14, the last three words, the proposed product and its predecessor
+when that exists. The [full model](scales/scales.lyr) checks the literals, decision
+and unsigned quotient. At the proposed product the unguarded comparison returns 0.
+The original traps for `zero` and returns 1 for `overflow`. At 2 both graphs
+return 1 for `scale_high_wrap`, so that input alone cannot expose the error. See
 [#3987](https://github.com/ubugeeei-prod/lyren/issues/3987).
 
 [Suite 52](passes.lyr) asks the [optimizer](../../../../coda/graph/README.md#optimize-a-module)

@@ -1,0 +1,51 @@
+// The graph uses words. The proof requests use canonical natural literals.
+let env.core.(
+  arith.(div),
+  array.(slice),
+  bool.(decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} scale_word : bytes -> option u32 / diverge :=
+  | s when 0 < slice.len s -> (
+    match s[0] with
+      | 48 when 1 < slice.len s -> none
+      | _                       -> accumulate s 0 0
+  )
+  | _                      -> none
+
+let accumulate : bytes -> u32 -> u32 -> option u32 / diverge :=
+  | s i n when i < slice.len s -> (
+    let d := u32 s[i] - 48;
+    match d with
+      | _ when 9 < d         -> none
+      | _ when 429496729 < n -> none
+      | _ when (n = 429496729) ∧ 5 < d -> none
+      | _                              -> accumulate s (i + 1) (n * 10 + d)
+  )
+  | _ _ n -> some n
+
+let {pub} decision := (
+  | bad_product
+  | zero_divisor
+  | scale_overflow
+  | fold_scale
+)
+
+// Even for a refused proposal the table gives the low word of the product.
+// Compare the threshold with the greatest quotient before authorizing a fold.
+let {pub} scale_rule : u32 -> u32 -> u32 -> decision :=
+  | n k p -> match decide_bool (n * k = p) with
+    | false -> bad_product
+    | true  -> match n with
+      | 0 -> zero_divisor
+      | _ when div 4294967295 n < k -> scale_overflow
+      | _                           -> fold_scale
+
+let {pub} quotient_test : u32 -> u32 -> u32 -> option u32 :=
+  | 0 _ _ -> none
+  | n k x when div x n < k -> some 1
+  | _ _ _ -> some 0

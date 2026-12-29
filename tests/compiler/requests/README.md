@@ -81,7 +81,7 @@ signed numbers, since the shift on halves needs the room. The last one uses abou
 its [budget](../../../lyren/compiler/dependent/requests.md#answers) of instructions and
 leaves about 6 KiB for more text.
 
-One further process uses [the same six comparisons](../coda/graph/scaled.txt)
+One further process uses [the same seven comparisons](../coda/graph/scaled.txt)
 as [suite 52](../coda/graph/README.md#passes). For each row the filter checks
 a positive divisor at place 1, a product below 2^32 at place 2 and a use of
 `test_scaled` with the literal in the proposed graph at place 3. The three
