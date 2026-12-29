@@ -98,8 +98,10 @@ let assoc :=
   takes those types, and the instance that they choose is typed before the call runs
   ([uses.lyr](uses.lyr) `template_domain`). The call still runs once, where it stands,
   and finds the same instance. A generic call of a numeral, as `same 5`, shows nothing,
-  since the numeral's type is a guess, and neither does one that takes a function or an
-  array.
+  since the numeral's type is a guess. An open input can take the shape of a
+  function, including the types of its captures, before the call collects their
+  values. So `apply (| (n : u16) -> n + 1) (u16 7)` tells `u16` in TYP.MATCH.324.
+  A call that takes an array still shows nothing.
 - An argument that carries nothing takes, in the same way, what the arguments behind it
   tell before it runs, as `none` in `get none "seven"` for `get : option a -> a -> a`.
   One that carries a payload but tells only part of its type, as `left true` of

@@ -223,7 +223,7 @@ let marked_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // what the checker found for this use, as behind_given gives it, then the types that
 // the arguments show, and the instance that it asks for is typed as call_defined types
 // it once the arguments ran. They run later at those types, so the call finds the same
-// instance. An argument that shows no type, or a function or an array, leaves the call
+// instance. An argument that shows no type, or an array, leaves the call
 // to tell its type only as it runs, and the row goes back unused.
 let template_domain : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b code node -> (
@@ -267,19 +267,24 @@ let shows_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // other written type has nothing to tell.
 let shows_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b row pattern value -> (
-    let ty   := evident_type g b value;
-    let sure := match node_kind b value = tree_apply with
-      | true  -> 0 < ty
-      | false -> sure_type g b value;
+    let open := open_input b pattern;
+    let ty   := match open with
+      | true  -> shown_input g b value
+      | false -> evident_type g b value;
+    let sure := match true with
+      | _ when is_function ty                 -> open
+      | _ when node_kind b value = tree_apply -> 0 < ty
+      | _                                     -> sure_type g b value;
     let written := input_written b pattern;
     let at      := node_start b value;
     match true with
-      | _ when ty = 0               -> false
-      | _ when opposite sure        -> false
-      | _ when function_or_arrow ty -> false
-      | _ when is_array ty          -> false
+      | _ when ty = 0        -> false
+      | _ when opposite sure -> false
+      | _ when is_arrow ty   -> false
+      | _ when is_array ty   -> false
       | _ when opposite (stands_for_letter ty) -> false
-      | _ when open_input b pattern -> match kept_type g b row (pattern + 2) with
+      | _ when open -> match kept_type g b row (pattern + 2) with
+        | 0 when is_function ty -> 0 < take_type g b row pattern ty at
         | 0 -> (
           let _ := guess_type g ty;
           fill_row g (row_record row) (pattern + 2) ty at 0
@@ -290,3 +295,14 @@ let shows_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when opposite (names_parameter g b written) -> true
       | _ -> match_type g b row written 0 ty (known_type g b row written) at
   )
+
+// An open input takes the same shape as at the call. Only the call collects
+// the captured words, after the arguments before it have run.
+let shown_input : bytes -> bytes -> u32 -> u32 :=
+  | g b value -> match true with
+    | _ when node_kind b value = tree_clauses -> clause_shape g b value
+    | _ -> match declared_head g b value with
+      | 0    -> evident_type g b value
+      | code -> match declared_kind g (code - 1) = kind_function with
+        | true  -> named_function g code (node_start b value)
+        | false -> evident_type g b value
