@@ -87,6 +87,11 @@ dependent functions form a set. The index type can be arbitrary. If it
 too is a set, `pairs_set b` shows that the dependent pairs
 `total b = (x : a, b x)` form a set.
 
+[functions.lyr](functions.lyr) exports `functions_set` on its own.
+Use this import for proofs about maps that do not need dependent pairs.
+It keeps the pair proofs out of large type ledgers such as the one for
+[addition on differences](../../../tests/dependent/library/differences.lyr).
+
 For `s t : total b`, `unpack b s t` turns a path into `components b s t`.
 The first component is a path between the indices. The second compares
 the values after transporting the first value to the second fiber.
@@ -307,6 +312,14 @@ The [circle construction](../../compiler/dependent/cubical.md#quotients) makes
 the quotient a set using sums with paths. It needs no new kernel rule.
 The relation need not be an equivalence, so a path between classes gives
 no general way to recover a witness of `r`.
+
+[binary.lyr](binary.lyr) lifts an operation to two quotients with
+`lift_two`. The operation must respect each relation in its own argument.
+The first quotient maps into a set of functions on the second quotient,
+so the two inputs and the result can have independent universe levels.
+With `ext_two`, operations that agree on all pairs of representatives
+are equal. See [addition of balances](../../../tests/dependent/library/differences.lyr)
+and [why a credit alone fails](../../../tests/dependent/library/bad_difference.lyr).
 
 ## Pushouts
 
