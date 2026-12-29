@@ -21,10 +21,10 @@ lyr run lyren/std/examples/photos.lyr
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
 
 [feed](feed.lyr) reads the simple channel and item elements of the
-[original feed](s0/feed.lyr). A field contains a single CDATA section or text
-with the five predefined XML entities and decimal or hexadecimal character
-references. The example escapes titles for text
-and links for quoted attributes. A malformed link or a scheme other than
+[original feed](s0/feed.lyr). A field can mix text and CDATA sections.
+Only ordinary text uses the five predefined XML entities and decimal or
+hexadecimal character references. The example escapes titles for text and
+links for quoted attributes. A malformed link or a scheme other than
 HTTP or HTTPS gives `#`. The S0 example uses the general
 [XML reader](../encoding/README.md#xml).
 
@@ -32,6 +32,9 @@ Try `Tea &#38; Caf&#xE9; &#x1F375;` as the channel title. Both programs print
 `<h1>Tea &amp; Café 🍵</h1>`. Each reference is read once, so `&#38;lt;`
 prints as `&amp;lt;`. The full example leaves an unknown or invalid reference
 as text. The S0 reader reports an XML error.
+
+Try `<![CDATA[&lt;]]>&lt;` as a title. The first `&lt;` is literal and the
+second means `<`, so the HTML contains `&amp;lt;&lt;`.
 
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
