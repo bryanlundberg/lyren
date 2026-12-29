@@ -220,6 +220,16 @@ the ownership check. Assigning a fresh owner to the hole allows the
 whole pair to escape. Its left field now holds 7 and the log still shows
 just one initialization.
 
+The `parcel` pins exercise [recursive cleanup](../../../lyren/.x/spec/26-destruction.md)
+when the third argument is itself a constructed book. The book finishes
+before the parcel's size initializer fails. Its position relative to the
+mark depends on whether the mark was supplied or initialized. In both
+orders, the [destruction trace](probes/probes.lyr) must show the complete
+book followed by its seal and page. Failure inside the book instead
+releases just the seal and page before either outer default runs.
+Overriding both failures returns the parcel and drops its fields in
+reverse declaration order.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -364,3 +374,7 @@ just one initialization.
 | [residual_whole](pins/residual_whole.lyr) | owned | Refuse the incomplete pair. |
 | [residual_repair](pins/residual_repair.lyr) | owned | Replace the moved field. |
 | [residual_fail](pins/residual_fail.lyr) | failure | Drop the local before the pair. |
+| [parcel_fill](pins/parcel_fill.lyr) | failure | Drop the later mark before the book. |
+| [parcel_both](pins/parcel_both.lyr) | failure | Drop the book before the earlier mark. |
+| [parcel_arg](pins/parcel_arg.lyr) | failure | Release only the incomplete book's fields. |
+| [parcel_done](pins/parcel_done.lyr) | override | Deliver the book in a complete parcel. |
