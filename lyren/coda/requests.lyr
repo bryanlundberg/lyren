@@ -40,11 +40,14 @@ let req_rt_free            := 28
 
 let req_rt_class           := 29
 
-let req_bit_alloc          := 67108864
+// Behind the parts of vec_turns.lyr.
+let req_rt_grow   := 58
 
-let req_bit_free           := 134217728
+let req_bit_alloc := 67108864
 
-let req_bit_class          := 268435456
+let req_bit_free  := 134217728
+
+let req_bit_class := 268435456
 
 // Return `(class_k, align)` for a `box inner` request.
 let req_box_class_align : bytes -> u32 -> u32 -> (u32, u32) :=
@@ -123,6 +126,24 @@ let req_emit_alloc_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := ir_end_jump f join_b (ir_vlist_push e f ptr at) 1;
     let _ := ir_enter_block f join_b;
     ir_blk_args_vstart f join_b
+  )
+
+// Whether a vec asks first if its buffer can grow where it is. A command of WebAssembly
+// does not, as a short module counts more there.
+let req_grows : bytes -> u32 -> bool :=
+  | f al -> match 8 < al with
+    | true  -> false
+    | false -> match is_command f with
+      | true  -> false
+      | false -> fr_is_prog f
+
+let req_emit_grow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f buf cap new_cap stride at -> (
+    let vl := ir_vlist_push e f buf     at;
+    let _  := ir_vlist_push e f cap     at;
+    let _  := ir_vlist_push e f new_cap at;
+    let _  := ir_vlist_push e f (emit_const32 e f stride at) at;
+    emit_rt_call_n e f req_rt_grow vl 4 1 at
   )
 
 // Emit a dynamic vec buffer free for `(buf, cap, stride, al)` when `buf != 0`.
@@ -370,4 +391,69 @@ let coda_emit_rt_req_class : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _ := ir_end_return f (ir_vlist_push e f
       (emit_const32 e f req_class_count 0) 0) 1;
     ir_add_rt_func b e o f "rt_req_class"
+  )
+
+// rt_req_grow(addr: i32, count: i32, more: i32, stride: i32) -> i32: 1 if the block of
+// `count` items has room for `more` of them now. Only the last block in front of the
+// cursor can grow, and the cursor moves on then. A block that is not there is no last one.
+// A block has less than twice the bytes of its items or 8, so one that is further away from
+// the cursor needs no class, which takes a loop.
+// A free block of the new size comes first. Else a program that makes one vec after the
+// other would take new memory for each, and those that it gave back would serve nobody.
+let coda_emit_rt_req_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let addr   := ir_begin_words e f 4 1;
+    let count  := addr + 1;
+    let more   := addr + 2;
+    let stride := addr + 3;
+    let near_b := ir_new_block e f 0 0 0;
+    let last_b := ir_new_block e f 0 0 0;
+    let size_b := ir_new_block e f 0 0 0;
+    let fit_b  := ir_new_block e f 0 0 0;
+    let take_b := ir_new_block e f 0 0 0;
+    let no_b   := ir_new_block e f 0 0 0;
+    let base   := fr_base_addr f - req_hdr_size;
+    let cur_p  := emit_const32 e f base  0;
+    let cur    := emit_load32  e f cur_p 0;
+    let whole  := emit_binary e f op_mul count stride 0;
+    let far    := emit_binary e f op_add (emit_binary e f op_add whole whole 0)
+      (emit_const32 e f 8 0) 0;
+    let away  := emit_binary e f op_sub cur addr 0;
+    let _     := host_when e f (emit_binary e f op_lt_u far away 0) no_b near_b;
+    let _     := ir_enter_block f near_b;
+    let old_k := req_emit_class     e f count stride;
+    let end   := req_emit_block_end e f addr  old_k;
+    let last  := emit_binary e f op_eq cur end 0;
+    let _     := host_when e f last last_b no_b;
+    let _     := ir_enter_block f last_b;
+    let most  := emit_binary e f op_div_u (emit_const32 e f req_max_bytes 0) stride 0;
+    let _     := host_when e f (emit_binary e f op_lt_u most more 0) no_b size_b;
+    let _     := ir_enter_block f size_b;
+    let k     := req_emit_class e f more stride;
+    let off   := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
+    let slot  := emit_binary e f op_add (emit_const32 e f (base + 4) 0) off 0;
+    let _     := host_when e f (emit_load32 e f slot 0) no_b fit_b;
+    let _     := ir_enter_block f fit_b;
+    let next  := req_emit_block_end e f addr k;
+    let limit := emit_const32 e f (load_word o out_hend_off) 0;
+    let _     := host_when e f (emit_binary e f op_lt_u limit next 0) no_b take_b;
+    let _     := ir_enter_block f take_b;
+    let _     := emit_store32 e f cur_p next 0;
+    let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f 1 0) 0) 1;
+    let _     := ir_enter_block f no_b;
+    let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
+    host_print b e o f req_rt_grow
+  )
+
+// The class of a block that has room for so many items.
+let req_emit_class : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f count stride -> (
+    let whole := emit_binary e f op_mul count stride 0;
+    emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0
+  )
+
+let req_emit_block_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr k -> (
+    let size := emit_binary e f op_shl (emit_const32 e f 8 0) k 0;
+    emit_binary e f op_add addr size 0
   )

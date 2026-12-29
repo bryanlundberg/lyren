@@ -329,6 +329,8 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    [vec_programs.txt](vec_programs.txt) holds `vec.append` and `vec.truncate`.
    `turned_parts` has `vec.turn` and `vec.pour`, also where the other vec has no room.
    `turned_sizes` has parts of one byte and more for each way that a turn takes.
+   In `grown_in_place` one vec is the last block of the heap and two others grow in turn.
+   Its 20,000 turns in one page notice a block that grows though a free one would do.
    `parts_append` shows by the capacity which slots a part asks for, and `parts_refused`
    that a refusal adds no item and costs no slot. `parts_kinds` has items with a gap
    behind them and items without a size, `parts_order` logs which input runs first,

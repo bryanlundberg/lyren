@@ -388,7 +388,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    default of its `switch`, so no block with a `trap` stands behind it.
 9. [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
    (`rt_req_alloc`, `rt_req_free`, `rt_req_class`), blocks of a wider alignment, and
-   the pages of the module.
+   the pages of the module. In a program for a processor `rt_req_grow` lets the last block
+   of a vec grow where it is, unless a free one has the new size.
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
    the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
    and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, and

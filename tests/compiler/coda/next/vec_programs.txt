@@ -400,3 +400,60 @@ let main : () -> (u32, u32, u32, u32) / alloc, state, diverge :=
     rows 0 40 ys;
     (turn_octets 0 1 xs, octet_sum 0 0 xs, turn_rows 0 1 ys, row_sum 0 0 ys)
   )
+
+=== grown_in_place
+// The last block of the heap grows where it is, and any other one moves. In a turn one
+// vec does the first, and two others take the last place from each other. All items stay
+// as they were, and one page has room for the blocks of all turns.
+let trio := (a : u32, b : u32, c : u8)
+
+let alone : u32 -> mut (vec u32) -> () / alloc, state, fail oom, diverge :=
+  | n xs -> match n with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push (n * 7) xs;
+      alone (n - 1) xs
+    )
+
+let in_turn :
+  u32 -> mut (vec u8) -> mut (vec trio) -> () / alloc, state, fail oom, diverge :=
+  | n xs ys -> match n with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push (u8 (mod n 251)) xs;
+      let _ := vec.push (u8 (mod (n * 3) 251)) xs;
+      let _ := vec.push (trio (a := n, b := n * n, c := u8 (mod n 13))) ys;
+      in_turn (n - 1) xs ys
+    )
+
+let words : ref (vec u32) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> words xs (i + 1) (sum * 31 + xs[i])
+
+let octets : ref (vec u8) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> octets xs (i + 1) (sum * 31 + u32 xs[i])
+
+let trios : ref (vec trio) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> trios xs (i + 1) ((sum * 31 + xs[i].a) * 31 + xs[i].b + u32 xs[i].c)
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let r := arena 1000;
+      let count := mod (n * 5) 13 + 3;
+      let xs : vec u32 := mut (vec.empty_in r ());
+      alone count xs;
+      let ys : vec u8 := mut (vec.empty_in r ());
+      let zs : vec trio := mut (vec.empty_in r ());
+      in_turn count ys zs;
+      turn (n - 1) (sum + mod (words xs 0 0 + octets ys 0 0 + trios zs 0 0) 1000)
+    )
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> turn 30 0

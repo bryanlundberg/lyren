@@ -341,21 +341,38 @@ let coda_vec_regrow :
     let no_room  := emit_binary e f op_lt_u left new_cap at;
     let _        := ir_end_test e f no_room ref_blk 0 0 alc_blk 0 0;
     let _        := ir_enter_block f alc_blk;
-    let new_buf  := req_emit_alloc_dyn e f new_cap stride al at;
-    let _        := ir_end_test e f new_buf move_blk 0 0 ref_blk 0 0;
-    let _        := ir_enter_block f move_blk;
-    let _        := emit_store32 e f prov_p (emit_binary e f op_sub left new_cap at) at;
-    let old_buf  := emit_load32 e f vptr at;
-    let _        := ir_end_test e f cap copy_blk 0 0 upd_blk 0 0;
-    let _        := ir_enter_block f copy_blk;
-    let cpy_len  := emit_binary e f op_mul len (emit_const32 e f stride at) at;
-    let _        := emit_copy e f new_buf old_buf cpy_len at;
-    let _        := req_emit_free_dyn e f old_buf cap stride al at;
-    let _        := ir_end_jump f upd_blk 0 0;
-    let _        := ir_enter_block f upd_blk;
-    let _        := emit_store32 e f vptr new_buf at;
-    let _        := emit_store32 e f (heap_addr_at e f vptr 8 at) new_cap at;
-    new_buf
+    let end_blk  := ir_new_i32_block e f 1;
+    let pay      := emit_binary e f op_sub left new_cap at;
+    let _        := match req_grows f al with
+      | false -> 0
+      | true  -> (
+        let stay_blk := ir_new_block e f 0 0 at;
+        let ask_blk  := ir_new_block e f 0 0 at;
+        let buf      := emit_load32 e f vptr at;
+        let grown    := req_emit_grow e f buf cap new_cap stride at;
+        let _        := ir_end_test e f grown stay_blk 0 0 ask_blk 0 0;
+        let _        := ir_enter_block f stay_blk;
+        let _        := emit_store32 e f prov_p pay at;
+        let _        := ir_end_jump f end_blk (ir_vlist_push e f buf at) 1;
+        ir_enter_block f ask_blk
+      );
+    let new_buf := req_emit_alloc_dyn e f new_cap stride al at;
+    let _       := ir_end_test e f new_buf move_blk 0 0 ref_blk 0 0;
+    let _       := ir_enter_block f move_blk;
+    let _       := emit_store32 e f prov_p pay at;
+    let old_buf := emit_load32 e f vptr at;
+    let _       := ir_end_test e f cap copy_blk 0 0 upd_blk 0 0;
+    let _       := ir_enter_block f copy_blk;
+    let cpy_len := emit_binary e f op_mul len (emit_const32 e f stride at) at;
+    let _       := emit_copy e f new_buf old_buf cpy_len at;
+    let _       := req_emit_free_dyn e f old_buf cap stride al at;
+    let _       := ir_end_jump f upd_blk 0 0;
+    let _       := ir_enter_block f upd_blk;
+    let _       := emit_store32 e f vptr new_buf at;
+    let _       := ir_end_jump f end_blk (ir_vlist_push e f new_buf at) 1;
+    let _       := ir_enter_block f end_blk;
+    let _       := emit_store32 e f (heap_addr_at e f vptr 8 at) new_cap at;
+    ir_blk_args_vstart f end_blk
   )
 
 let lower_vec_store_slot :
