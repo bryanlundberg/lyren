@@ -4,17 +4,58 @@ let env.core.(
   mem.(mut),
   num.(u8),
   option.(none, some),
+  text.(str),
 )
 let env.std.host.(exit, failure, success)
 let env.x.(
-  bench.core.buffers.(prepare_row),
+  bench.core.buffers.(prepare_row, requested_layout),
   bench.core.samples.(awfy_report, library_report, oversized_table, row_size),
 )
 
 let main : () -> exit / state, diverge :=
-  | () -> match separate () ∧ shared () ∧ reuse () with
+  | () -> match arguments () ∧ separate () ∧ shared () ∧ reuse () with
     | true  -> success
     | false -> failure 1
+
+// Test the argument buffer without allocating the resulting table.
+let arguments : () -> bool :=
+  | () -> (
+    let one := str.bytes "0001\u{0}";
+    let a   := requested_layout library_report one;
+    let b   := requested_layout awfy_report    one;
+    let c   := requested_layout library_report (str.bytes "268435455\u{0}");
+    let d   := requested_layout awfy_report    (str.bytes "153391689\u{0}");
+    match (a, b, c, d) with
+      | (
+        some (row_size (8, 32)),
+        some (row_size (8, 56)),
+        some oversized_table,
+        some oversized_table
+      ) -> malformed ()
+      | _ -> false
+  )
+
+let malformed : () -> bool :=
+  | () ->
+    refused "000\u{0}"
+      ∧ refused "\u{0}"
+      ∧ refused "1"
+      ∧ refused "1\u{0}2\u{0}"
+      ∧ refused "1junk\u{0}"
+      ∧ refused "1 "
+      ∧ refused "1 \u{0}"
+      ∧ refused " 1\u{0}"
+      ∧ refused "-1\u{0}"
+      ∧ refused "+1\u{0}"
+      ∧ refused "4294967297\u{0}"
+
+let refused : str -> bool :=
+  | arg -> (
+    let text := str.bytes arg;
+    match (requested_layout library_report text, requested_layout awfy_report text) with
+      | (none, none) -> true
+      | _            -> false
+  )
 
 // Four measured rounds plus a program word take 20 bytes per column.
 // The output must still fit four or seven full-width 24-byte cells.

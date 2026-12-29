@@ -35,6 +35,11 @@ from the root. The [check](core/check.lyr) exits silently with status zero.
 It covers decimal prefixes, the second colon in an upstream timing line,
 a tick across a second boundary and the one-hour limit.
 
+Both reports [check the whole run count](core/buffers.lyr) before
+building a program. RUNS must be a positive decimal u32. Leading zeros
+are fine. Signs, whitespace, extra bytes and overflow fail. A valid count
+too large for the table still fails when the first row needs its storage.
+
 The [sample table](core/samples.lyr) reserves each row's first word for
 the executable and keeps measured times in ascending order after it.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_samples.lyr`
