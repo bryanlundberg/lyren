@@ -88,6 +88,19 @@ open only if every fact in scope holds and the goal fails under the
 client's own arithmetic. No derivation within the bounded search is
 open. Exhausted fuel is open only when the operation removed the fuel.
 A fixture countermodel must refute its row before any other check.
+The [fixture reader](assignments/assignments.lyr) accepts JSON integers. Each
+name can have only one assignment. Values must fit u64 for `nat`, i64 for
+`int` and a byte for `u8_wrapping`. Wrapping applies to byte operations
+after the assignment. A duplicate name or a value outside its range
+gives `bad-fixture`. Phase W checks the endpoints and a duplicate name
+before writing the wire sessions.
+
+For a solver reply, the [assignment checks](assignments/assignments.lyr)
+derive the width from the version in the request. Arithmetic models
+have one value word per slot before version 9, then two. Each slot
+must be declared and occur at most once. Byte values fit in 0 through
+255. A Kripke model must use a known frame and upward-closed sets of
+its worlds. Only then does the client evaluate the facts and goal.
 
 [report.txt](report.txt) is the exact report for solver.jsonl followed
 by [adjacent.jsonl](adjacent.jsonl), whose valid and open neighbours this

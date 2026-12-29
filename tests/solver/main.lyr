@@ -9,6 +9,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.solver.assignments.(fixture_value, model_width, possible)
 let env.package.solver.forged
 let env.package.solver.formula.(load_word, same_span, store_word, unsupported_row)
 let env.package.solver.json.(array_item, member, same_text, skip_spacing, string_span)
@@ -40,6 +41,7 @@ let main : u32 -> u32 :=
       | 70 -> forged.frames ctx commands
       | 87 -> (
         let _ := check_reader 0;
+        let _ := check_fixtures ctx commands;
         wire.cases ctx (alloc 0)
       )
       | _  -> (
@@ -78,6 +80,63 @@ let check_reader : u32 -> u32 :=
     let _ := require_span (array_item array 0 (size array) 0 = 1);
     let _ := require_span (array_item array 0 (size array) 1 = 0);
     require_span (member empty 0 (size empty) "id" = 0)
+  )
+
+// Keep one assignment per name. Exercise the decimal endpoints before
+// producing any session frames, including the carry beyond the high word.
+let check_fixtures : bytes -> bytes -> u32 :=
+  | ctx commands -> (
+    let a := "{\"sort\":\"nat\",\"goal\":\"n<1\",\"counterexample\":{\"n\":1}}";
+    let b := "{\"sort\":\"nat\",\"goal\":\"n<1\",\"counterexample\":{\"n\":0,\"n\":1}}";
+    let _ := require_span (fixture_ok a ctx commands 0 (size a));
+    let _ := match fixture_ok b ctx commands 0 (size b) with
+      | true  -> write 256
+      | false -> 0;
+    let _ := assigned 1 "18446744073709551615" 4294967295 4294967295;
+    let _ := assigned 7 "-9223372036854775808" 0 2147483648;
+    let _ := assigned 7 "-4294967297" 4294967295 4294967294;
+    let _ := assigned 2 "255" 255 0;
+    let _ := rejected 1 "18446744073709551744";
+    let _ := rejected 1 "18446744073709551620";
+    let _ := rejected 1 "20000000000000000000";
+    let _ := rejected 7 "-9223372036854775809";
+    let _ := rejected 7 "9223372036854775808";
+    let _ := rejected 1 "-1";
+    let _ := rejected 1 "01";
+    let _ := rejected 2 "256";
+    let _ := rejected 2 "1.0";
+    let _ := rejected 7 "-";
+    let _ := require_span (model_width 2 1 8 0 1 3 = 2);
+    let _ := require_span (model_width 2 1 9 0 1 3 = 0);
+    let _ := require_span (model_width 2 1 9 0 1 4 = 3);
+    let _ := require_span (model_width 2 1 9 0 1 5 = 0);
+    let _ := require_span (model_width 4 3 2 4 1 4 = 0);
+    let _ := require_span (model_width 4 3 2 3 1 4 = 2);
+    let _ := require_span (possible 3 3 2);
+    let _ := impossible 3 2 2;
+    let _ := impossible 3 1 6;
+    impossible 2 0 511
+  )
+
+let impossible : u32 -> u32 -> u32 -> u32 :=
+  | sort frame n -> match possible sort frame n with
+    | false -> 0
+    | true  -> write 256
+
+let assigned : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | sort text a b -> (
+    let (valid, low, high) := fixture_value text 0 (size text) sort;
+    let _ := require_span valid;
+    let _ := require_span (low = a);
+    require_span (high = b)
+  )
+
+let rejected : u32 -> bytes -> u32 :=
+  | sort text -> (
+    let (valid, _, _) := fixture_value text 0 (size text) sort;
+    match valid with
+      | false -> 0
+      | true  -> write 256
   )
 
 let require_span : bool -> u32 :=

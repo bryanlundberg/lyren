@@ -5,6 +5,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get, size)
+let env.package.solver.assignments.(fixture_value, model_width, possible)
 let env.package.solver.formula.(
   clear_value, declared, emit, find_name, load_word, no_word, parse_comparisons,
   read_decimal, row_sort, set_value, store_word, undeclared, undefined, unsupported,
@@ -299,6 +300,25 @@ let copy_payload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       copy_payload results saved (from + 1) (i + 1) (count - 1)
     )
 
+// Arithmetic models start with the count. Kripke models put the frame
+// before it. A slot denotes the corresponding name in declaration order.
+let {super} load_model : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ctx results at version -> (
+    let status := load_word results (at + 1);
+    let detail := load_word results (at + 2);
+    let (frame, first) := match status with
+      | 4 -> (load_word results (at + 4), at + 5)
+      | _ -> (0, at + 4);
+    let count := load_word results first;
+    let width := model_width status (row_sort ctx) version frame count detail;
+    let _     := clear_values ctx 0;
+    let _     := store_word ctx 8 0;
+    let _     := store_word ctx 9 frame;
+    match width with
+      | 0 -> undefined ctx
+      | _ -> load_slots ctx results (first + 1) count width
+  )
+
 let {super} clear_values : bytes -> u32 -> u32 :=
   | ctx i -> match i with
     | _ when i = load_word ctx 3 -> 0
@@ -307,23 +327,27 @@ let {super} clear_values : bytes -> u32 -> u32 :=
       clear_values ctx (i + 1)
     )
 
-// The payload of a countermodel lists each slot with the one or two words of its
-// value, so an entry is two or three words wide. Slot k is the k-th declared name,
-// because names are declared in that order.
-let {super} load_model : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let load_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | ctx results at count width -> match count with
     | 0 -> 0
     | _ -> (
       let slot := load_word results at;
+      let low  := load_word results (at + 1);
       let high := match width with
         | 3 -> load_word results (at + 2)
         | _ -> 0;
-      let _ := match slot with
-        | _ when slot < (load_word ctx 3) ->
-          set_value ctx slot (load_word results (at + 1)) high
-        | _                               -> undefined ctx;
-      load_model ctx results (at + width) (count - 1) width
+      let _ := match possible (row_sort ctx) (load_word ctx 9) low with
+        | false -> undefined ctx
+        | true  -> assign_once ctx slot low high;
+      load_slots ctx results (at + width) (count - 1) width
     )
+
+let assign_once : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ctx i low high -> match i with
+    | _ when i < load_word ctx 3 -> match load_word ctx (80 + i) with
+      | 0 -> set_value ctx i low high
+      | _ -> undefined ctx
+    | _                          -> undefined ctx
 
 // Load a fixture object such as {"n":-128}. Unknown names are undefined.
 let {super} load_fixture : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -345,33 +369,14 @@ let model_member : bytes -> bytes -> u32 -> u32 -> u32 :=
     let key_stop    := json.string_end text (p + 1) end;
     let value       := json.member_value text p     end;
     let digits_stop := json.scalar_end   text value end;
-    let _           := match find_name text ctx (p + 1) ((key_stop - p) - 2) 0 with
-      | declared i -> match get (text, value) with
-        | 45 -> (
-          let (low, high) := long_decimal text (value + 1) digits_stop 0 0;
-          let borrow := match low with
-            | 0 -> 0
-            | _ -> 1;
-          set_value ctx i (0 - low) ((0 - high) - borrow)
-        )
-        | _  -> (
-          let (low, high) := long_decimal text value digits_stop 0 0;
-          set_value ctx i low high
-        )
-      | undeclared -> undefined ctx;
+    let (valid, low, high) := fixture_value text value digits_stop (row_sort ctx);
+    let _ := match valid with
+      | false -> undefined ctx
+      | true  -> match find_name text ctx (p + 1) (key_stop - p - 2) 0 with
+        | declared i -> assign_once ctx i low high
+        | undeclared -> undefined ctx;
     value
   )
-
-// The two words of a number below 2^64 in a fixture.
-let long_decimal : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | text p stop low high -> match p with
-    | _ when p = stop -> (low, high)
-    | _ -> (
-      let units := ((low % 65536) * 10) + (get (text, p) - 48);
-      let next  := ((low / 65536) * 10) + (units / 65536);
-      let lower := ((next % 65536) * 65536) + (units % 65536);
-      long_decimal text (p + 1) stop lower ((high * 10) + (next / 65536))
-    )
 
 // A model refutes the row when every fact in scope holds, the goal fails
 // and no value was undefined.
