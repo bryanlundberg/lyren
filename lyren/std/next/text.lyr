@@ -54,7 +54,7 @@ let {pub} has : str -> str -> bool :=
 // stands at 0. Long needles use a critical factorization in either direction.
 let {pub} find : str -> str -> option u32 :=
   | part text when str.len text < str.len part -> none
-  | part text -> seek 0 (search.prepare false (str.bytes part)) (str.bytes text)
+  | part text -> short 0 (str.bytes part) (str.bytes text)
 
 // The offset at which it stands for the last time. An empty one stands at the end.
 let {pub} find_last : str -> str -> option u32 :=
@@ -154,11 +154,15 @@ let {pub} trim_end : str -> str :=
 // before made. n gaps make n + 1 parts, some of them empty. So a text without a gap is
 // one part, and "" too. An empty gap cuts nothing.
 let {pub} split : str -> (b -> str -> b / e) -> b -> str -> b / e :=
-  | gap step made text when str.len text < str.len gap -> step made text
   | gap step made text -> match str.len gap with
     | 0 -> step made text
-    | _ ->
-      parts_from (str.len text) 0 (search.prepare false (str.bytes gap)) step made text
+    | n when str.len text < n -> step made text
+    | _ -> parts_from (str.len text) 0 (key_for gap) step made text
+
+// Keep preparation outside the effect-polymorphic call. The staged
+// checker also sees split in the record update of http.reader.told.
+let key_for : str -> search.needle :=
+  | gap -> search.prepare false (str.bytes gap)
 
 // Give the lines to step in the same way. A line ends at a line feed, and a carriage
 // return at its end does not belong to it. What follows the last line feed is a line
@@ -212,7 +216,7 @@ let {pub} replace : str -> str -> str -> string :=
   | gap _ text when str.len text < str.len gap -> "${text}"
   | gap _ text when str.len gap = 0            -> "${text}"
   | gap other text -> (
-    let key := search.prepare false (str.bytes gap);
+    let key := key_for gap;
     match seek 0 key (str.bytes text) with
       | none    -> "${text}"
       | some at ->
@@ -253,6 +257,8 @@ let short : u32 -> bytes -> bytes -> option u32 :=
   | at part data when 0 < slice.len part -> seek_byte part[0] at data
   | at _ _ -> some at
 
+// Probe a bounded number of candidates before factoring a long needle.
+// Early hits and absent first bytes then need no preparation.
 // Only where the first byte of part stands is the rest of it compared. at is not behind
 // stop, the last offset at which all of part has room. Each candidate takes a byte at
 // least, so left, which counts the bytes down, is not 0 before the last one. The first
@@ -266,7 +272,12 @@ let seek_on : u32 -> u8 -> u32 -> u32 -> bytes -> bytes -> option u32 :=
     match found ≤ stop with
       | false -> none
       | true  -> match fits 1 found part data with
-        | true                -> some found
+        | true -> some found
+        | _
+          when found < stop
+            ∧ search.short_limit < slice.len part
+            ∧ 3 ≤ slice.len data - left ->
+              search.locate (found + 1) (search.prepare false part) data
         | _ when found < stop -> seek_on (left - 1) first (found + 1) stop part data
         | _                   -> none
   )
