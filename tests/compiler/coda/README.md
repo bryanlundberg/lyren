@@ -95,6 +95,11 @@ assembler gives a module one literal for each use, see [the way
 back](../../../coda/graph/wire.md#the-way-back). So a line about a limit counts them as Wire
 v2 does.
 
+[turns.lyr](turns.lyr) compares the program made in one run with the one made
+in several. Within that comparison it writes the module once, then overwrites
+the request after it with each new rest. A shorter rest needs a fresh file.
+Cases that change the module build the entire input again.
+
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)
 does, edits its text. `\n` in the edit is a line break.
 

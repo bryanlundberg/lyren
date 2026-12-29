@@ -6,28 +6,61 @@
 // each run. Those that are large on purpose do so with many of them.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
+let env.deps.compiler.backends.native.report_process.(host_seek)
 let env.s0.mem.(alloc, bytes, get, size)
 
 let must_come_in_turns : bytes -> bytes -> bytes -> u32 :=
   | dir module code -> (
-    let buf  := alloc 4096;
-    let turn := match size_of module buf < 131072 with
+    let buf   := alloc 4096;
+    let base  := module_length module;
+    let input := append_bytes dir "turn";
+    let fd    := checked (open_file input 577 384) input;
+    let _     := source_part fd buf module;
+    let turn  := match base < 131072 with
       | true  -> "[1]"
       | false -> "[9000000]";
+    let _    := write_part fd turn 0 (size turn);
+    let _    := checked (host_close fd) input;
     let rest := append_bytes dir "rest";
-    let _    := save rest turn;
     let tool := append_bytes dir "program";
-    let _    := one_turn dir module rest buf tool;
-    let _    := finish dir module rest buf tool;
+    let _    := run_turns dir module rest buf tool input base;
     identical code rest
   )
 
-let size_of : bytes -> bytes -> u32 :=
-  | path buf -> (
+let module_length : bytes -> u32 :=
+  | path -> (
     let fd := checked (open_file path 0 0) path;
-    let n  := measure fd buf 0;
+    let n  := checked (host_seek (fd, 0, 2)) path;
     let _  := checked (host_close fd) path;
+    let _  := require (n < 16777217) "oversized ELF";
     n
+  )
+
+// Only these runs start with a fresh input and keep the module fixed. The cases
+// that edit a module or its rest still build each input from scratch.
+let run_turns : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir module rest buf tool input base -> (
+    let _ := make_program dir tool input rest;
+    match first_byte rest with
+      | 91 -> (
+        let _ := replace_rest dir module rest buf input base;
+        run_turns dir module rest buf tool input base
+      )
+      | _  -> 0
+  )
+
+// A shorter rest must leave no bytes of its predecessor behind.
+let replace_rest : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> bytes :=
+  | dir module rest buf input base -> (
+    let fd  := checked (open_file input 1 0) input;
+    let old := checked (host_seek (fd, 0,    2)) input;
+    let _   := checked (host_seek (fd, base, 0)) input;
+    let _   := source_part fd buf rest;
+    let end := checked (host_seek (fd, 0, 1)) input;
+    let _   := checked (host_close fd) input;
+    match end < old with
+      | true  -> with_rest dir module rest buf
+      | false -> input
   )
 
 // Make a program with a lowerer. A large module takes several runs also if nobody asks
@@ -99,6 +132,7 @@ let rest_line : bytes -> bytes -> u32 :=
 // other one, and it is still its own.
 let other_data : bytes -> u32 :=
   | dir -> (
+    let _      := changing_rests dir;
     let module := run_as_program dir "scattered" "1 show 0 1";
     let tool   := append_bytes dir "program";
     let rest   := append_bytes dir "rest";
@@ -111,6 +145,25 @@ let other_data : bytes -> u32 :=
     let input  := with_rest dir other rest buf;
     let _      := observe_file dir tool input 1 "unsupported rest\n";
     one_turn dir module rest buf tool
+  )
+
+let changing_rests : bytes -> u32 :=
+  | dir -> (
+    let module := append_bytes dir "short";
+    let rest   := append_bytes dir "rest";
+    let buf    := alloc 2;
+    let _      := save module "abc";
+    let _      := save rest   "[1]";
+    let input  := with_rest dir module rest buf;
+    let _      := save rest "[20]";
+    let _      := replace_rest dir module rest buf input 3;
+    let _      := expect "longer rest" input "abc[20]";
+    let _      := save rest "[31]";
+    let _      := replace_rest dir module rest buf input 3;
+    let _      := expect "same length" input "abc[31]";
+    let _      := save rest "[4]";
+    let _      := replace_rest dir module rest buf input 3;
+    expect "shorter rest" input "abc[4]"
   )
 
 let with_bytes : bytes -> bytes -> bytes :=
