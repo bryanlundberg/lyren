@@ -500,12 +500,18 @@ own texts. What the task built on its way stays with the thread, so the caller h
 room left than with one worker. If the octets have no room there, a private task
 runs again as below. For a task that shares counts the program reports the limit.
 
-Some private tasks cannot end on their worker. One asks an enclosing arena for room,
-and another finds a table full and has to say so. Then the worker ends,
-and the task runs once more on the worker of the scope, which kept the captures. It does
-so in a scope that fails too, so the arena has granted the same as with one worker. Such a
-scope asks for one worker less from then on. A worker has fuel of its own. If that ends,
-the program ends with status 1.
+A private task that names a declared arena, directly or through a call,
+stays on the worker of the scope. The arena counts what it grants. If a
+thread came back for room, another thread could finish first or a later
+task could already be running at home. Either could take the room of
+the earlier task. An arena opened inside the task belongs to it alone.
+See [the grant order test](../../tests/compiler/program/arena_grants.lyr).
+
+A private task can still find a table full or ask for room in an enclosing
+arena at run time. Then the worker ends and the task runs once more on
+the worker of the scope, which kept the captures. It does so in a scope
+that fails too. Such a scope asks for one worker less from then on.
+A worker has fuel of its own. If that ends, the program ends with status 1.
 
 ### Tasks with connections
 

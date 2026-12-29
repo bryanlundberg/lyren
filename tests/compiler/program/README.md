@@ -171,8 +171,12 @@ Each of these changes makes the suite fail:
   so, too. One that asks for four words less: overfull ends with a value.
 - A table that takes no space: constants gives another prime.
 - Built texts that start where the tables lie: constants gives another prime.
-- A worker that serves requests for the arena of its caller: spread gives another count
-  for the next vec.
+- A task that leaves despite naming a declared arena through a call:
+  [arena_grants](arena_grants.lyr) lets the second vec grow to 64 before
+  the first one can. The first must get 64 and the second 32 with one,
+  two and three workers. Only the separate task with its own arena can
+  leave. In [spread](spread.lyr), the calls of `shared` and `parts` stay
+  on the worker of the scope too. See [worker selection](../../../lyren/generate/turns.md#tasks-on-other-workers).
 - A text of a worker that keeps its key, or octets that the caller does not take: spread_texts
   prints another text. If it leaves a file open, `again` runs out of descriptors.
 - A worker with a loop that keeps its queue, or a caller that keeps a pipe for it:

@@ -1,0 +1,52 @@
+// The first task gets room first, even when a later one could reach
+// the same arena sooner. Each scope has fresh capacity for the pair.
+let single := arena 200
+
+let pair   := arena 200
+
+let team   := arena 200
+
+let push : mut (vec u32) -> u32 -> u32 / alloc, state, diverge :=
+  | xs 0 -> vec.len xs
+  | xs n -> (
+    vec.push n xs;
+    push xs (n - 1)
+  )
+
+let grow : u32 -> u32 -> u32 / alloc, state, diverge :=
+  | workers n -> (
+    let xs := mut (
+      match workers with
+        | 1 -> vec.empty_in single ()
+        | 2 -> vec.empty_in pair   ()
+        | _ -> vec.empty_in team   ()
+    );
+    push xs n
+  )
+
+let wait : u32 -> u32 -> u32 / diverge :=
+  | 0 n -> n
+  | i n -> wait (i - 1) (n + i)
+
+let run : u32 -> (u32, u32) / async, alloc, state, diverge :=
+  | workers -> with scope workers
+    let first  := spawn (future (grow workers (100 + (wait 2000 0 & 1))))
+    let second := spawn (future (grow workers 100))
+    let a      := first.await
+    (a, second.await)
+
+// An arena created within the task still belongs to that worker.
+let private :=
+  | () -> (
+    let local := arena 200;
+    let xs    := mut (vec.empty_in local ());
+    push xs 100
+  )
+
+let alone :=
+  | () -> with scope 2
+    let result := spawn (future (private ()))
+    result.await
+
+let main :=
+  | () -> (run 1, run 2, run 3, alone ())
