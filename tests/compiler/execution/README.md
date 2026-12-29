@@ -334,10 +334,10 @@ Each case changes one thing next to a row or another case.
 | [fast_exported](cases/fast_exported.lyr) | foreign_export | A C signature of a `fast f32` is unsupported, since chapter 35 names `f32` alone. |
 | [float_quadruple](cases/float_quadruple.lyr) | float_quotients | 16 drawn sums, differences, products and quotients at `float 128`, the last four subnormal, give what Python's rationals do. |
 | [float_fused](cases/float_fused.lyr) | float_quotients | 20 drawn `fma x y z` at all four formats, for which one rounding and two differ, the last four subnormal or zero, give what Python's rationals do. |
-| [float_fused_word](cases/float_fused_word.lyr) | float_fused | On integers `fma` is unsupported. |
+| [float_fused_word](cases/float_fused_word.lyr) | float_fused | `fma` rejects integer operands. |
 | [float_equality](cases/float_equality.lyr) | float_quotients | 16 pairs at `float 16`, `f32` and `f64`, among them signed zeros, NaNs, infinities and subnormal numbers, compare by `ieee.equal` and `bits.equal` as Python's `struct` and `float` do. |
-| [float_equality_word](cases/float_equality_word.lyr) | float_equality | On integers `bits.equal` is unsupported. |
-| [float_equality_partial](cases/float_equality_partial.lyr) | float_equality | So is `ieee.equal` with one operand. |
+| [float_equality_word](cases/float_equality_word.lyr) | float_equality | `bits.equal` rejects integer operands. |
+| [float_equality_partial](cases/float_equality_partial.lyr) | float_equality | `ieee.equal` with one operand remains unsupported. |
 | [less_unshown](cases/less_unshown.lyr) | less_shown_right | Neither operand shows a width, so the checker tells the evaluator that both are `u32`: `value true`. Before: `unsupported 1`. |
 | [future_skipped](cases/future_skipped.lyr) | future_own | An awaited future whose `∧` skips the operand that consumes its captured handle drops the handle as its run ends. |
 | [bits_widths](cases/bits_widths.lyr) | add_wide | `&`, `\|`, `^`, `~`, `<<` and, unsigned, `>>` at every width with a name up to 64 bits, against Python's integers. |
