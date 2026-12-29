@@ -11,9 +11,10 @@
 // place where the rest of the path starts in a region, its number of bytes and the region.
 // Each function that asks for something by a path gives 0, or 1 for a failure, whose reason
 // stands in the page then.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, get, put)
 
 let {pub} host_arg : (u32, bytes) -> u32 :=
   | _ -> write 256
@@ -128,7 +129,41 @@ let {pub} wasi_wait : (u32, u32) -> u32 :=
 let {pub} wasi3_desk : bytes -> bytes :=
   | _ -> alloc (write 256)
 
-// A component still refuses an environment request until it can lower
-// get-environment alongside get-arguments.
+// LRPK adds a reader for get-environment. The last word as an index asks
+// how many pairs there are, and as an offset asks the length of a string.
+// The strings of pair k are its name at 2*k and its value at 2*k+1.
+let {pub} wasi_variable : (u32, u32) -> u32 :=
+  | _ -> write 256
+
 let read_environment : bytes -> u32 -> u32 -> (u32, u32) :=
-  | _ _ _ -> (host_fork 0, 0)
+  | m start length ->
+    find_pair m start length 0 (2 * wasi_variable (4294967295, 0))
+
+let find_pair : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m start length k stop -> match k with
+    | _ when k = stop -> (1, 200)
+    | _ when wasi_variable (k, 4294967295) = length ->
+      match same_key m start k 0 length with
+        | false -> find_pair m start length (k + 2) stop
+        | true  -> (
+          let count := wasi_variable (k + 1, 4294967295);
+          let to    := built_room m count;
+          let _     := copy_value m to (k + 1) 0 count;
+          text_answer m to count
+        )
+    | _ -> find_pair m start length (k + 2) stop
+
+let same_key : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m start k i length -> match i = length with
+    | true  -> true
+    | false -> match get (m, start + i) = wasi_variable (k, i) with
+      | false -> false
+      | true  -> same_key m start k (i + 1) length
+
+let copy_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m to k i count -> match i = count with
+    | true  -> 0
+    | false -> (
+      let _ := put (m, to + i, wasi_variable (k, i));
+      copy_value m to k (i + 1) count
+    )
