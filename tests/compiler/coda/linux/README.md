@@ -305,6 +305,12 @@ of it.
 NAME | OLD => NEW | MODULE | REQUEST | END
 ```
 
+In [debts](../graph/modules/debts.coda), `fifteen` leaves 15 units for `many`.
+Check 15 can pay. Check 16 cannot, and on x86-64 its stub still reaches the first
+jump with a short displacement. Landing six bytes earlier reloads the first debt,
+so the trap loses the message about the exhausted budget. Check 17 needs a new
+direct jump.
+
 On x86-64, [checks_swap](../graph/modules/longer.coda) trades two i64 arguments
 at a tail call with an i32 counter. The high halves are different and nonzero.
 Saving only half a word in the temporary register traps on the first swap.

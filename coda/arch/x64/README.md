@@ -405,8 +405,10 @@ target, so it takes at most two jumps to leave the program.
 
 Nobody can see the difference. Output waits for the payment. A trap with an open
 debt goes over a stub that pays first, and if the units are not there, the run had
-ended before the trap. A function has room for the stubs of 64 debts behind its code. A
-trap with a further one has its stub right behind the check, and the branch of a check
+ended before the trap. A function has room for the stubs of 64 debts behind its code.
+Each stub loads its debt into r11d. Where a short jump can reach the jump of an earlier
+stub that goes straight to the handler, it skips the earlier load and uses that jump.
+A trap with a further debt has its stub right behind the check, and the branch of a check
 that holds leads over it. An access has no branch, so a table behind the code says
 which debt holds from which address on, and the handler looks it up.
 

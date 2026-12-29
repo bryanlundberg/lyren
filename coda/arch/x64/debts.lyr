@@ -462,7 +462,10 @@ let trap_here : bytes -> u32 -> u32 -> u32 :=
 
 let leave_owing : bytes -> u32 -> u32 -> u32 :=
   | b n to ->
-    encoder.literal b bank.spare n 0 to |> jumps.to_known b branches.jump tables.owing
+    encoder.literal b bank.spare n 0 to |> jump_owing b
+
+let jump_owing : bytes -> u32 -> u32 :=
+  | b to -> jumps.to_known b branches.jump tables.owing to
 
 let find : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n count k -> match k with
@@ -476,18 +479,23 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when cells.load4 b (traps + 8 * k) = n -> k
     | _                                        -> find b n count (k + 1)
 
-// The code where those branches arrive, behind the function.
+// The code where those branches arrive, behind the function. Each stub
+// loads its own debt. A short jump can then reach the jump of an earlier
+// stub, skipping its load. Remember only a jump straight to the handler.
 let {pub} close : bytes -> u32 -> u32 :=
-  | b to -> close_from b (cells.load4 b trap_count) 0 to
+  | b to -> close_from b (cells.load4 b trap_count) 0 (cells.load4 b tables.owing) to
 
-let close_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b count k to -> match k with
+let close_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count k direct to -> match k with
     | _ when k = count -> to
     | _ -> (
-      let n := cells.load4 b (traps + 8 * k);
-      jumps.settle b (traps + 8 * k + 4) to
-        |> leave_owing b n
-        |> close_from b count (k + 1)
+      let n  := cells.load4 b (traps + 8 * k);
+      let at := jumps.settle b (traps + 8 * k + 4) to
+        |> encoder.literal b bank.spare n 0;
+      match branches.near direct at with
+        | true  -> branches.back b branches.jump direct at
+          |> close_from b count (k + 1) direct
+        | false -> jump_owing b at |> close_from b count (k + 1) at
     )
 
 // An access that can fault comes next.
@@ -524,4 +532,4 @@ let {pub} trap_at : bytes -> u32 -> u32 -> u32 :=
     encoder.literal b encoder.rcx (addresses.address_of rows - 8) 0 to
       |> relocations.address b
       |> texts.raw b "\x48\x83\xc1\x08\x3b\x01\x72\xf8\x44\x8b\x59\x04"
-      |> jumps.to_known b branches.jump tables.owing
+      |> jump_owing b
