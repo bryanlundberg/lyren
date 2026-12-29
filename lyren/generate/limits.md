@@ -109,7 +109,9 @@ function that is out. A round for each link of a chain of 300 functions ran out 
 [recursion.lyr](recursion.lyr) ranks the functions from the last callee up, and its rounds
 go through them from the first one and from the last one in turns. So a chain takes a few
 of them in whichever direction it goes. When all rounds went one way, a chain of 870
-functions took one for each link and ended without fuel.
+functions took one for each link and ended without fuel. Reachability from `main` walks
+callees through an explicit queue in `group_caller`, so a chain of 1,002 calls runs in
+constant host stack space instead of overflowing the filter's 64,512-byte frame stack.
 
 ## Local names
 

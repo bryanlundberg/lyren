@@ -21,6 +21,10 @@ and adds one through each of 97 distinct records. The totals after 96 and 97
 records must be 104 and 105. The checker gives each tuple its own declaration.
 Both generator passes used to stop at limit 15 before executing the read.
 
+`expect_call_chain` in [replay.lyr](replay.lyr) generates a chain of 1,002
+functions plus one unreachable declaration, checks that both draft modes agree
+and drop the unreachable function, and runs the native binary for `value 1002`.
+
 [arguments.lyr](arguments.lyr) receives a 144-byte word, `x`, an empty word and
 `end`. Repeated reads used to fill the name area after 2,218 copies of that
 first argument. Both native backends receive the same words.

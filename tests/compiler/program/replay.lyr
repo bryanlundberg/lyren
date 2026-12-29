@@ -38,6 +38,7 @@ let main :=
     let bits  := generated tools (file (program_path (literal "bits.lyr"))) "\x18";
     let _     := expect_dns tools runtime (arg 2) bits;
     let _     := expect_joined tools runtime bits;
+    let _     := expect_call_chain tools runtime (arg 2);
     let _     := all_leaving tools;
     let start := (0, 0, 0);
     let (failed, twice) :=
@@ -183,6 +184,44 @@ let expect_joined :=
       | true  -> 0
       | false -> fail "The linker does not know the function that joins bits.\n"
   )
+
+// A chain of 1,002 calls must pass reachability without exhausting the generator's
+// call stack, while still leaving an unreachable declaration out of the output.
+let expect_call_chain :=
+  | (tools runtime work : u32) : u32 -> (
+    let head := append (literal "let env.core.num.(u32)\n\n")
+      (literal "let dead : u32 -> u32 :=\n  | n -> n + 99\n\n");
+    let body := chain_links 0 1001;
+    let tail := append (literal "let f1001 : u32 -> u32 :=\n  | n -> n\n\n")
+      (literal "let main :=\n  | () -> f0 1\n");
+    let source := cat head body tail;
+    let text   := generated tools source "\x18";
+    let _      := match holds (buffer text) (buffer (literal "lr_dead")) 0 with
+      | true  -> fail "Unreachable declaration stayed in the generated call chain.\n"
+      | false -> 0;
+    let code := linked tools (append runtime text);
+    let (output, errors, status) := ended_program work (literal "call_chain") code;
+    let actual := told output errors status;
+    match same actual (literal "value 1002\n[0]\n") with
+      | true  -> 0
+      | false -> (
+        let _ := log actual;
+        fail "Unexpected result from the 1,002-function call chain.\n"
+      )
+  )
+
+let chain_links :=
+  | (lo hi : u32) : u32 -> match hi - lo with
+    | 0 -> literal ""
+    | 1 -> (
+      let sig := literal " : u32 -> u32 :=\n  | n -> n + f";
+      let a   := cat (literal "let f") (digits lo) sig;
+      cat a (digits (lo + 1)) (literal " n\n\n")
+    )
+    | _ -> (
+      let mid := lo + (hi - lo) / 2;
+      append (chain_links lo mid) (chain_links mid hi)
+    )
 
 // How many tasks of a program may go to another worker. Its output does not tell.
 let expect_leaving :=

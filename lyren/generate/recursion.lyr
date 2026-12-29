@@ -437,13 +437,17 @@ let type_rank : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // The functions that main never reaches are typed like any other, but the program
 // leaves them out. So a library costs a program what it calls of it. A unit without
-// main has no program, and its functions still get their verdicts.
+// main has no program, and its functions still get their verdicts. The queue reuses
+// group_caller, whose entries are only read while typing functions, so a chain of
+// up to generate_declaration_limit functions stays in constant stack space.
 let reach_functions : bytes -> u32 -> u32 :=
   | g found -> match found with
     | 0 -> reach_all g 0
     | _ -> (
-      let _ := put (g, call_mark (found - 1) (found - 1), 1);
-      reach_callees g (found - 1) 0
+      let root := found - 1;
+      let _    := put (g, call_mark root root, 1);
+      let _    := store_word g (group_caller 0) root;
+      reach_callees g 0 1 0
     )
 
 let reach_all : bytes -> u32 -> u32 :=
@@ -454,18 +458,24 @@ let reach_all : bytes -> u32 -> u32 :=
       reach_all g (index + 1)
     )
 
-let reach_callees : bytes -> u32 -> u32 -> u32 :=
-  | g caller start -> match skip_empty_marks g caller start with
-    | index when index = declared_count g -> 0
-    | index -> (
-      let _ := match get (g, call_mark caller index) % called_read with
-        | 0 -> 0
-        | _ when 0 < get (g, call_mark index index) % called_read -> 0
-        | _ -> (
-          let _ := put (g, call_mark index index, 1);
-          reach_callees g index 0
-        );
-      reach_callees g caller (index + 1)
+let reach_callees : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g head tail start -> match head < tail with
+    | false -> 0
+    | true  -> (
+      let caller := load_word g (group_caller head);
+      match skip_empty_marks g caller start with
+        | index when index = declared_count g -> reach_callees g (head + 1) tail 0
+        | index -> (
+          let next := match get (g, call_mark caller index) % called_read with
+            | 0 -> tail
+            | _ when 0 < get (g, call_mark index index) % called_read -> tail
+            | _ -> (
+              let _ := put (g, call_mark index index, 1);
+              let _ := store_word g (group_caller tail) index;
+              tail + 1
+            );
+          reach_callees g head next (index + 1)
+        )
     )
 
 let main_reaches : bytes -> u32 -> bool :=
