@@ -6,11 +6,16 @@
 //   state 1   all leaves are there
 //   state 2   a flag in the frame has the mask, and row + 28 the leaves that some branch takes
 //   state 3   row + 24 is the mask
+//
+// In state 2, row + 28 also has part_gone if no leaf was there before the branch.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let part_limit := 31
+
+// The bit behind those of the leaves.
+let part_gone := 2147483648
 
 // Take the node of a field whose value owns something. The entry that has it keeps the rest.
 // An element of an array has no entry of its own.
@@ -103,12 +108,15 @@ let part_is_open : bytes -> bytes -> bytes -> u32 -> bool :=
   | b e f target -> match part_entry b e f target with
     | 0    -> false
     | slot -> (
-      let row := dr_entry_row (slot - 1);
+      let row   := dr_entry_row (slot - 1);
+      let field := node_kind b target = tree_select;
+      let taken := load_word f (row + 28);
       match load_word f (row + 20) with
-        | 0 -> node_kind b target = tree_select
-        | 2 -> 0 < load_word f (row + 28)
-        | 3 -> true
-        | _ -> false
+        | 0            -> field
+        | 2 when field -> 0 < taken
+        | 2            -> 0 < taken % part_gone
+        | 3            -> true
+        | _            -> false
     )
 
 let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -134,7 +142,7 @@ let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The mask with which an entry goes into a branch, and the leaves that are gone.
 let part_begin : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | e f row at -> match load_word f (row + 20) with
-    | 0     -> (0, 0)
+    | 0     -> (0, part_gone)
     | state -> (
       let whole := part_whole e f row at;
       match state with

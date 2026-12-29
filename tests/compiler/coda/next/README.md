@@ -351,8 +351,12 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `whole_after_last_field` refills the whole place after both boxes move.
    For a field write after the last move, `last_field_back` in
    [program_refusals.txt](program_refusals.txt) checks the fallback at the
-   assignment. The [CLI replay](../../../next/transcript.txt) checks the value
-   after filling two fields separately.
+   assignment. `last_field_back_in_arm` and `last_field_back_behind_arm` check it in
+   and after a branch that begins without an owner, where the entry has only a flag.
+   `whole_in_arm_after_last_field` fills the whole place in one such arm and stays direct.
+   The [CLI replay](../../../next/transcript.txt) checks the value after filling two
+   fields separately, and [that of units](../../../next/units/transcript.txt) in the arms
+   of a match.
    [partial_programs.txt](partial_programs.txt) hands on functions that can fail and have
    only their first inputs, numbers or a text. A handler catches the failure in
    `failing_partials`, and in `failing_partials_end` it ends the program.
