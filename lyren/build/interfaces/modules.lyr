@@ -30,7 +30,9 @@ let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put, size)
 let env.deps.compiler.steps
 let env.package.interfaces.directories
-let env.package.interfaces.input.(at_names, emit, load, number, require, stop, store)
+let env.package.interfaces.input.(
+  at_code, at_names, emit, load, number, require, stop, store
+)
 let env.package.interfaces.scan
 let env.package.interfaces.scan.(common_prefix, equal, finish, hash, initial, part)
 let env.package.interfaces.scan.(nested, quoted, skip, starts)
@@ -175,7 +177,7 @@ let enter_imports : bytes -> u32 -> u32 -> u32 :=
       | 0 -> i
       | _ -> (
         let end   := path_end b path;
-        let from  := file_at b p path end 12;
+        let from  := file_at b p path end;
         let list  := names_at b end;
         let scope := scope_at b p (skip b i);
         let _     := match list with
@@ -303,7 +305,7 @@ let check_imports : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 0 -> (i, open)
       | _ -> (
         let end  := path_end b path;
-        let from := file_at b p path end 12;
+        let from := file_at b p path end;
         let list := names_at b end;
         let _    := match from with
           | _ when depends b p from -> 0
@@ -413,23 +415,43 @@ let has_edge : bytes -> u32 -> u32 -> bool :=
 // The file whose module the path from i to end names in the file p. The word package
 // stands for the package of p. A literal takes memory each time it is evaluated, so none
 // is evaluated for each file of the unit.
-let {super} file_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p i end q -> match i with
+let {super} file_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p i end -> match i with
     | _ when is_word b i "package" -> (
       let own := load b (p + 15);
-      file_inside b own (package_length b own) (i + 7) end q
+      file_inside b own (package_length b own) (i + 7) end
     )
-    | _                            -> file_inside b 0 0 i end q
+    | _                            -> file_inside b 0 0 i end
 
 // The file whose path is the first n bytes at own and then the text from i to end.
-let file_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// Until the files are ordered the report buffer is unused. Keep the first
+// match for a path there across imports and passes. A last name selects a
+// slot, never a file. Check the whole path, including the package, on a hit.
+// The single-file driver may append records, so only remember matches.
+let file_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b own n i end -> (
+    let slot := at_code + hash b (last_name b end) 0 % ((at_names - at_code) / 3) * 3;
+    let p    := load b slot;
+    let hit  := match p with
+      | 0 -> false
+      | _ -> names_file b own (load b (p + 15)) n i end;
+    match hit with
+      | true  -> p
+      | false -> (
+        let found := seek_file b own n i end 12;
+        let _     := store b slot found;
+        found
+      )
+  )
+
+let seek_file : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b own n i end q -> match q with
     | 0 -> 0
     | _ -> (
       let path := load b (q + 15);
       match n with
         | _ when names_file b own path n i end -> q
-        | _                                    -> file_inside b own n i end (load b q)
+        | _                                    -> seek_file b own n i end (load b q)
     )
 
 let names_file : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -560,7 +582,7 @@ let place_imports : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> last
       | _ -> (
         let end  := path_end b path;
-        let from := file_at b p path end 12;
+        let from := file_at b p path end;
         place_imports b (place_file b last from) p (import_end b end)
       )
   )

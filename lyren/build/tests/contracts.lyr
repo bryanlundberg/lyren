@@ -31,6 +31,7 @@ let link_suite : u32 -> u32 :=
     let _         := reject_link tools 2 lib  twice "2\tE15@68\n";
     let _         := reject_link tools 1 both 0     "2\tE22@0\n";
     let _         := root_imports tools;
+    let _         := same_tail tools;
     let _         := late_imports tools;
     many_files tools
   )
@@ -64,13 +65,37 @@ let ends_with_unit : u32 -> bytes -> u32 :=
     ensure (is (slice text (n - size tail) n) tail) "Wrong end of the unit.\n"
   )
 
-// The last file imports the one before it 2,304 times. Looking up every
-// import again to choose the last header used up the budget of interfaces.
+// An import by package and one with the full path end in the same name.
+// Only the first module has x. Looking there again would accept the last case.
+let same_tail : u32 -> u32 :=
+  | tools -> (
+    let left  := literal "B1\t1\t%kit:left/value.lyr\n";
+    let right := literal "2\t1\t%kit:right/value.lyr\n";
+    let a     := append left  (counted (literal "let {pub} x := 1\n"));
+    let b     := append right (counted (literal "let {pub} y := 2\n"));
+    let start := append a b;
+    let first := literal "let env.package.left.value.(x)\n";
+    let good  := append first (literal "let env.deps.kit.right.value.(y)\n");
+    let _     := filter_case tools "interfaces" (append start (numbered 2 good)) 0;
+    let bad   := append first (literal "let env.package.right.value.(x)\n");
+    let unit  := append start (numbered 2 bad);
+    refused_link (filter_case tools "interfaces" unit 1) "3\tE26@60\n"
+  )
+
+// The last file imports the one before it many times. Another pass to choose
+// the last header exhausted the budget at 2,304 imports. Walking the whole
+// list even in the remaining passes exhausted it at 4,096.
 let late_imports : u32 -> u32 :=
   | tools -> (
-    let rows    := rows_between 0 (literal "let {pub} x := 1\n");
-    let one     := literal "let env.package.p158\n";
-    let imports := append (doubled one 11) (doubled one 8);
+    let rows := rows_between 0 (literal "let {pub} x := 1\n");
+    let one  := literal "let env.package.p158\n";
+    let many := append (doubled one 11) (doubled one 8);
+    let _    := repeat_import tools rows many;
+    repeat_import tools rows (doubled one 12)
+  )
+
+let repeat_import : u32 -> u32 -> u32 -> u32 :=
+  | tools rows imports -> (
     let body    := "let main := | (_ : u32) -> 0\n";
     let root    := number_file (append imports (literal body));
     let request := cat (literal "B") rows (numbered 159 root);

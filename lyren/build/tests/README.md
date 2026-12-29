@@ -20,8 +20,9 @@ with the system linker.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
   version pins and package graph isolation. It checks the closing header
   when another file imports the root and the suite suffix when it stays
-  open. A unit of 160 files repeats an import near the end of the list
-  to catch a second search for the root within the filter's step budget.
+  open. A unit of 160 files imports the penultimate file 2,304 and 4,096
+  times under the same step budget. Two modules with the same last name
+  must still resolve to their own files, including in a rejected import.
 * [records.lyr](records.lyr) checks the [record store](../native/README.md#records) with
   room for small ones: joins, cuts and comparisons of records in memory and in the file.
 * [filter_io.lyr](filter_io.lyr) checks copy boundaries, EOF, exit
