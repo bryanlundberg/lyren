@@ -272,6 +272,9 @@ numerals leave the width open. A field or array element can set the width
 too, as in `1 + p.x`. Index checks still run at the argument. See
 [INF.APP.206–210](../.x/tests/inference/application/constraints.lyr) and
 [INF.APP.229–234](../.x/tests/inference/application/boundaries.lyr).
+Bitwise `&`, `|` and `^` take the width in the same way. For `<<` and `>>` only
+the left operand sets it. The shift count must still fit the width, see
+[INF.APP.235–242](../.x/tests/inference/application/boundaries.lyr).
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see

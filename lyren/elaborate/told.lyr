@@ -397,7 +397,11 @@ let applied_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
       let first := first_child b given;
       let at    := node_start b given;
       match node_kind b given with
-        | 6 when arithmetic_node b given -> told_arithmetic b e given depth
+        | 6 -> match operation_of (node_detail b given) with
+          | arithmetic -> told_arithmetic b e first (depth - 1) false
+          | bitwise    -> told_arithmetic b e first (depth - 1) false
+          | shifting   -> told_arithmetic b e first (depth - 1) true
+          | _          -> 0
         | 9 when node_kind b first = tree_assignment ->
           told_fields b e first 0 0 (depth - 1)
         | 9  -> told_tuple b e first 0 0 (depth - 1) true
@@ -430,32 +434,31 @@ let told_selection : bytes -> bytes -> u32 -> u32 -> u32 :=
         | field -> part_type e field
   )
 
-// A fixed-width sum, difference or product has the width and sign of
-// its left operand, or the right one after a numeral. Follow only that
-// side. Neither the range of a numeral nor a default tells a width.
-let told_arithmetic : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node depth -> match true with
-    | _ when depth = 0 -> 0
-    | _ when opposite (elaborate_step e (node_start b node)) -> 0
-    | _ when arithmetic_node b node -> (
-      let left    := first_child b node;
-      let first   := unwrapped b left;
-      let operand := match true with
-        | _ when is_char b first      -> first
-        | _ when numeral_node b first -> unwrapped b (next_sibling b left)
-        | _                           -> first;
-      told_arithmetic b e operand (depth - 1)
-    )
-    | _ -> match applied_argument b e node depth with
-      | 0     -> 0
-      | given -> (
-        let ty := resolve e (read_number e given);
-        match true with
-          | _ when ty = default_word () -> 0
-          | _ when exact_type e ty      -> 0
-          | _ when integer_type e ty    -> ty
-          | _                           -> 0
-      )
+// Arithmetic and bitwise operations take the width and sign of the left
+// operand, or the right one after a numeral. A shift count never sets the
+// width. Leave the count and the other operand to the ordinary checks.
+let told_arithmetic : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e left depth shift -> (
+    let first   := unwrapped b left;
+    let operand := match true with
+      | _ when shift                -> first
+      | _ when is_char b first      -> first
+      | _ when numeral_node b first -> unwrapped b (next_sibling b left)
+      | _                           -> first;
+    match true with
+      | _ when depth = 0 -> 0
+      | _ when opposite (elaborate_step e (node_start b operand)) -> 0
+      | _ -> match applied_argument b e operand depth with
+        | 0     -> 0
+        | given -> (
+          let ty := resolve e (read_number e given);
+          match true with
+            | _ when ty = default_word () -> 0
+            | _ when exact_type e ty      -> 0
+            | _ when integer_type e ty    -> ty
+            | _                           -> 0
+        )
+  )
 
 // Keep each label with its field type.
 let told_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
