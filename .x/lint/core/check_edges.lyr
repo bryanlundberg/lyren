@@ -1,0 +1,53 @@
+// Run with lyr exec --dialect full .x/lint/core/check_edges.lyr.
+let env.core.(
+  array.(vec),
+  effect.(fail, state),
+  mem.(alloc, arena, mut, ref),
+  num.(u8),
+)
+let env.edges.(finding_range)
+let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
+
+let storage := arena 512
+
+// The third and fourth pairs point backwards, with the larger
+// target first. The fifth closes a cycle through the last row.
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u32 little 1   b;
+    put_u32 little 513 b;
+    put_u32 little 2   b;
+    put_u32 little 513 b;
+    put_u32 little 258 b;
+    put_u32 little 257 b;
+    put_u32 little 513 b;
+    put_u32 little 2   b;
+    put_u32 little 513 b;
+    put_u32 little 1   b;
+    inspect b
+  )
+
+let inspect : ref (vec u8) -> exit :=
+  | b when vec.len b = 40 -> (
+    let empty := finding_range b[0..40] 0   0  0;
+    let one   := finding_range b[0..40] 513 16 1;
+    let back  := finding_range b[0..40] 513 16 2;
+    let both  := finding_range b[0..40] 513 0  5;
+    let short := finding_range b[0..39] 513 16 3;
+    match (empty, one, back, both, short) with
+      | ((0, 0, 0), (1, 512, 0), (2, 257, 0), (1, 257, 5), (1, 512, 3)) -> forward b
+      | _                                                               -> failure 1
+  )
+  | _                     -> failure 2
+
+// A repeated forward reference still cannot yield a later caller.
+let forward : ref (vec u8) -> exit :=
+  | b when vec.len b = 40 -> (
+    let a := finding_range b[0..40] 513 0 2;
+    let z := finding_range b[0..40] 513 4294967295 4;
+    match (a, z) with
+      | ((0, 0, 0), (1, 512, 4)) -> success
+      | _                        -> failure 3
+  )
+  | _                     -> failure 4

@@ -187,7 +187,39 @@ so both fit the default checker budget.
 ```bash
 "$lyr" exec --dialect full .x/lint/core/check_tokens.lyr
 "$lyr" exec --dialect full .x/lint/core/check_rows.lyr
+"$lyr" exec --dialect full .x/lint/core/check_edges.lyr
 "$lyr" exec --dialect full .x/lint/core/check_paths.lyr
+```
+
+## Replay a backward chain beside a cycle
+
+The [finding range](core/edges.lyr) keeps every pair for cycle detection
+when the graph has both forward and backward calls. With only backward
+calls the first caller in each row suffices. Closing the graph separately
+for each helper used to exhaust the default budget after 111 findings in
+this chain. Check all 175, then reuse the rows for a cycle alone and a
+cycle with an outside caller. The first caller still owns the message.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+{
+  printf 'chain.lyr\0let f0 := | a -> a\n'
+  for i in {1..175}; do
+    printf 'let f%d := | a -> f%d a\n' "$i" "$((i - 1))"
+  done
+  printf '\0'
+  for tail in '' 'let h := | a -> f a'; do
+    printf 'pair.lyr\0let f := | a -> g a\nlet g := | a -> f a\n%s\n\0' "$tail"
+  done
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  for i in {1..175}; do
+    printf 'L9@%d:1 Function above its first caller\t' "$i"
+    printf 'Move it below f%d, which calls it first.\n' "$i"
+  done
+  printf '\0\0L9@1:1 Function above its first caller\t'
+  printf 'Move it below g, which calls it first.\n\0'
+)
 ```
 
 ## Replay long caller labels

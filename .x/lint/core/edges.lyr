@@ -1,0 +1,49 @@
+let env.core.(
+  arith.(div),
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+// Only targets of backward calls can produce findings. The last row
+// remains a caller but cannot itself have a later caller. Linked pairs
+// exclude self calls. With just one pair a cycle is impossible.
+let {pub} finding_range : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | _ _ _ 0 -> (0, 0, 0)
+  | _ rows _ _ when rows < 2 -> (0, 0, 0)
+  | _ rows _ 1               -> (1, rows - 1, 0)
+  | data rows pairs calls
+    when pairs ≤ slice.len data ∧ calls ≤ div (slice.len data - pairs) 8 ->
+      bounds calls data pairs rows 0 0 calls
+  | _ rows _ calls -> (1, rows - 1, calls)
+
+// Track the smallest and largest backward targets. Without a forward
+// edge all paths strictly decrease. First callers still live in their
+// rows, so only the cycle search can omit the pairs.
+let bounds :
+  u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | 0 _ _ _ 0 _ _           -> (0, 0, 0)
+  | 0 _ _ low high active _ -> (low, high, active)
+  | left data at low high active calls -> (
+    let from := word data at;
+    let to   := word data (at + 4);
+    match to with
+      | _ when from ≤ to -> bounds (left - 1) data (at + 8) low high calls calls
+      | _ -> (
+        let start := match to with
+          | _ when to < low -> to
+          | _               -> low;
+        let stop := match to with
+          | _ when high < to -> to
+          | _                -> high;
+        bounds (left - 1) data (at + 8) start stop active calls
+      )
+  )
+
+let word : ref (slice u8) -> u32 -> u32 :=
+  | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] + 256 * u32 data[at + 1];
+    let high := u32 data[at + 2] + 256 * u32 data[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
