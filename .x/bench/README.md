@@ -96,6 +96,14 @@ The driver checks the four bytes after every run. A separate checked
 launch under GNU time records peak RSS for each seed. NA means that the
 OS reported zero for every sample. Compilation is outside the timer.
 
+The [probe driver](../probes.lyr) joins the [native imports](native_imports.lyr)
+before the host, outside all measurements. The [sample reader](core/samples.lyr)
+reads a 36-byte slot for each tool. The handle and peak RSS precede seven
+sorted times. The CSV row reports the fourth, first and seventh times,
+in that order. A zero handle skips the slot.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_native.lyr`
+to check sparse slots, zero RSS and a truncated final slot.
+
 See reports/native.md for the table, native.csv for machine-readable
 results and the per-language JSON files for the individual measurements.
 compare.log lists baseline versions and skips. The earlier Rust harness
