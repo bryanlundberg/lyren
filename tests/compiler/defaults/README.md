@@ -329,7 +329,10 @@ An empty second file must preserve the first part, including a NUL byte.
 For `P`, a missing solutions argument also fails before the first byte.
 Two empty files leave the two header bytes and the entire tree.
 Once the controls pass, the program feeds the input file to the comparator.
-It writes the listing to stdout
+In suite mode the [listing verifier](listings.md) compares the result
+with rows.txt before the controls print it. The native driver still checks
+both captured listings independently.
+The program writes the listing to stdout
 on success or sends the partial listing to stderr on failure, so the log
 includes the failing row and reason.
 The inputs distinguish a pending row from a missing verdict and a

@@ -1,0 +1,48 @@
+# Check the listing verifier
+
+[Suite 39](README.md) compares the complete row listing twice. The controls
+run `request --verify PATH` on the comparator's output before printing it.
+The native driver independently compares the captured file. A standalone
+replay can take a subset of the rows, so only `controls --suite` asks for
+this full listing check.
+
+The [filter](request.lyr) reads stdin and the reference file into separate
+8192-byte buffers. A short read can arrive before EOF, especially on a
+pipe. It fills each buffer until full or EOF, then compares lengths and
+bytes. After two equal full chunks it reads again. Two equal short chunks
+finish the comparison, including two empty chunks at an exact boundary.
+
+## Boundary checks
+
+After the [local build](README.md#run-on-apple-silicon), use the same
+`w` and run from the repository root. Compare the exact boundary against
+one extra byte in either direction, then change just the first byte after
+a full chunk. The inputs include NULs. A missing file must report an I/O
+failure separately from a mismatch.
+
+```bash
+set -eo pipefail
+probe=$(mktemp -d "$w/listings.XXXXXXXX")
+head -c 8192 /dev/zero > "$probe/full"
+for byte in a b; do
+  { cat "$probe/full"; printf '%s' "$byte"; } > "$probe/$byte"
+done
+for name in full a b; do
+  "$w/request" --verify "$probe/$name" < "$probe/$name" \
+    > "$probe/out" 2> "$probe/err"
+  test ! -s "$probe/out"
+  test ! -s "$probe/err"
+done
+for pair in full:a a:full a:b a:missing; do
+  expected="$probe/${pair#*:}"
+  status=0
+  "$w/request" --verify "$expected" < "$probe/${pair%:*}" \
+    > "$probe/out" 2> "$probe/err" || status=$?
+  test "$status" = 1
+  test ! -s "$probe/out"
+  case "$pair" in
+    a:missing) echo "cannot compare listing with $expected" ;;
+    *) echo "listing differs from $expected" ;;
+  esac | cmp - "$probe/err"
+done
+```

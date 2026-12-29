@@ -27,7 +27,7 @@ let main : () -> exit / async, diverge, io, process :=
         | none     -> failure 1
         | some dir -> suite (string.view dir)
     )
-    | some path -> run (string.view path) (argument 1) (argument 2)
+    | some path -> run (string.view path) (argument 1) (argument 2) none
 
 // Stage the group's binary output before starting the controls. A failed
 // group may already have written valid rows. Never compare that prefix.
@@ -52,15 +52,17 @@ let check_suite : str -> exit / async, diverge, io, process :=
     let path    := "${dir}defaults-compare";
     let input   := some "${dir}defaults-input";
     let request := some "${dir}defaults-prefix";
-    run (string.view path) input request
+    run (string.view path) input request (some "${dir}defaults-prefix")
   )
 
-let run : str -> option string -> option string -> exit / async, diverge, io, process :=
-  | path input request -> match with attempt (controls path request) with
+let run :
+  str -> option string -> option string -> option string ->
+    exit / async, diverge, io, process :=
+  | path input request verifier -> match with attempt (controls path request) with
     | ok ()   -> (
       match input with
         | none      -> success
-        | some file -> replay path file
+        | some file -> replay path file verifier
     )
     | err why -> (
       let _ := print_error "defaults control failed: ${why}\n";
@@ -69,21 +71,38 @@ let run : str -> option string -> option string -> exit / async, diverge, io, pr
 
 // Run the real listing with the same command as the controls. Send every
 // completed row and the failing id to the error stream on failure.
-let replay : str -> string -> exit / async, io, process :=
-  | path input -> (
+let replay : str -> string -> option string -> exit / async, io, process :=
+  | path input verifier -> (
     let command := program "${path}" |> with_input_from input;
     match process.output command with
       | err _ -> failure 1
-      | ok ended when ended.status = 0 -> (
-        match print ended.text with
-          | ok () -> success
-          | err _ -> failure 1
-      )
+      | ok ended when ended.status = 0 -> listing verifier ended.text
       | ok ended -> (
         let _ := print_error ended.text;
         failure 1
       )
   )
+
+// The standalone comparator can replay a partial input. Only --suite
+// expects the complete listing and has a verifier beside the comparator.
+let listing : option string -> string -> exit / async, io, process :=
+  | none text -> output text
+  | (some path) text -> (
+    let child :=
+      program path
+        |> with_argument "--verify"
+        |> with_argument "tests/compiler/defaults/rows.txt"
+        |> with_input "${text}";
+    match process.run child with
+      | err _   -> failure 1
+      | ok 0    -> output text
+      | ok code -> failure code
+  )
+
+let output : string -> exit / io :=
+  | text -> match print text with
+    | ok () -> success
+    | err _ -> failure 1
 
 let controls : str -> option string -> () / async, diverge, fail str, process :=
   | path request -> (

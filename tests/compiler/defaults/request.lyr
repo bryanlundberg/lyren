@@ -4,14 +4,15 @@
 // E uses the same pair. L takes the tree on stdin and the solutions file.
 // P takes the tree on stdin, then the declarations and solutions files.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 
 let env.std.(
@@ -27,6 +28,7 @@ let room := arena 131072
 let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | () -> match (argument 0, argument 1) with
     | (none, none) -> request "I" none
+    | (some mode, some path) when string.view mode = "--verify" -> verify path
     | (some mode, some name) when string.view mode = "--unit" -> unit (string.view name)
     | (some mode, some path) when string.view mode = "--runtime" -> with_runtime path
     | (some mode, none) when string.view mode = "--copy"         -> request "" none
@@ -39,6 +41,66 @@ let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
     | (some mode, some path) when string.view mode = "L" -> request "L" (some path)
     | (some mode, some _)    when string.view mode = "P" -> program_input ()
     | _                                                  -> failure 1
+
+// Fill both chunks independently. A short pipe read need not be EOF.
+let verify : string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | path -> (
+    let left  := mut (vec.empty_in room ());
+    let right := mut (vec.empty_in room ());
+    match fs.open path (| (file : ref fs.handle) -> identical file left right) with
+      | ok true  -> success
+      | ok false -> (
+        let _ := print_error "listing differs from ${path}\n";
+        failure 1
+      )
+      | err _    -> (
+        let _ := print_error "cannot compare listing with ${path}\n";
+        failure 1
+      )
+  )
+
+let identical :
+  ref fs.handle -> mut (vec u8) -> mut (vec u8) ->
+    result bool io_error / alloc, fail oom, fs.read, io, state, diverge :=
+  | file left right -> match fill none left with
+    | err cause -> err cause
+    | ok n -> match fill (some file) right with
+      | err cause          -> err cause
+      | ok m when ¬(n = m) -> ok false
+      | ok _ -> match same (vec.view left) (vec.view right) 0 with
+        | false              -> ok false
+        | true when n < 8192 -> ok true
+        | true -> (
+          vec.truncate 0 left;
+          vec.truncate 0 right;
+          identical file left right
+        )
+
+let fill :
+  option (ref fs.handle) -> mut (vec u8) ->
+    result u32 io_error / alloc, fail oom, fs.read, io, state, diverge :=
+  | source data -> (
+    let n := vec.len data;
+    match n with
+      | 8192 -> ok n
+      | _    -> (
+        let count := match source with
+          | none      -> read_input_into (8192 - n) data
+          | some file -> fs.read_from file (8192 - n) data;
+        match count with
+          | err cause -> err cause
+          | ok 0      -> ok n
+          | ok _      -> fill source data
+      )
+  )
+
+let same : bytes -> bytes -> u32 -> bool / diverge :=
+  | a b i when i < slice.len a ∧ i < slice.len b -> (
+    match decide_bool (a[i] = b[i]) with
+      | true  -> same a b (i + 1)
+      | false -> false
+  )
+  | a b _ -> decide_bool (slice.len a = slice.len b)
 
 // As in the seed driver's append_files, separate the runtime from
 // the generated program by one LF, even if the runtime ends in LF.
