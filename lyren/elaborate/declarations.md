@@ -41,24 +41,24 @@ overload sets. The [other rules](rules.md) hold inside them.
   ([INF.DOMAIN.029–035](../.x/tests/inference/domains/loans.lyr)). A letter or an unknown,
   which may still be a loan, needs a written type: unsupported `binder`, as is a pattern
   that is no name and no product of names, unless a call passes the clauses, as below.
-- **Clauses by pattern.** Clauses with a common input type form one function, as
-  [chapter 4](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) says. A clause
-  may have a pattern in place of an input: a constructor, a numeral or anything else
-  that the pattern of an arm may be. The set then means one clause that matches its
-  input, so `| 0 -> 1 | n -> n * 2` is `| m -> match m with | 0 -> 1 | n -> n * 2` with
-  a name `m` that no source spells. Guards, coverage, recursion and moves are those of
-  that match. An input that each clause gives the same name, or `_`, stays an input, so
-  the match in `| f none -> none | f (some x) -> some (f x)` is on the second input
-  alone, and `f` drops after what an arm binds. Every other input is part of the
-  subject, also one that only has several names, as the second in `| true x -> x | _ y
-  -> y + 1`, and one with a product of names whose type is written as a loan, as in `ref
-  (box u32, u32)`, since only a
-  [pattern](../.x/spec/26-destruction.md#patterns-through-a-loan) looks through the
-  loan. Several of them are one [product](products.md), which the match tries from left
-  to right, clause by clause. A type that a clause writes beside its pattern has to be
-  the one that the signature gives there, as in `(0 : u32)`. At the top level,
+- **Clauses by pattern.** Clauses with a common input type form
+  [one function](../.x/spec/04-typed-clauses.md#one-lexical-overload-set). Any arm
+  pattern can take an input. For example, `| 0 -> 1 | n -> n * 2` means
+  `| m -> match m with | 0 -> 1 | n -> n * 2` with a fresh `m`. The match governs
+  guards, coverage, recursion and moves. A common name or `_` stays an input.
+  In `| f none -> none | f (some x) -> some (f x)` only the second input takes
+  part in the match. The arm drops its bindings before `f`. Different names, as
+  in `| true x -> x | _ y -> y + 1`, put that input in the subject. So does a
+  product of names typed as a loan such as `ref (box u32, u32)`. Only a
+  [pattern](../.x/spec/26-destruction.md#patterns-through-a-loan) sees through it.
+  The match tries a [product](products.md) of inputs left to right in each clause.
+  A pattern type like `(0 : u32)` must agree with the signature. At the top level,
   constructors of [different families](../.x/tests/types/clauses/overloads.lyr) at
   the sole input give separate matches. Only the selected one takes the signature.
+  A [positional pattern](../.x/tests/types/clauses/matches.lyr) can give an
+  untyped input its product shape. In `| (some x, true) -> some x | _ -> none`,
+  the second position takes a boolean and the first an option. Each position
+  has one type across the arms. The payload can still vary from call to call.
   A clause that only names what an earlier one took without a guard is a coverage
   error at its bar. Other unreachable patterns are unsupported. Clauses of a local
   and of what a clause returns have the same rules where a signature gives them a type,

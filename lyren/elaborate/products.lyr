@@ -43,9 +43,9 @@ let labeled_type : bytes -> u32 -> (u32, u32) :=
   | b element -> (
     let name := first_child b element;
     match true with
-      | _ when opposite (node_kind b element = tree_ascription) -> (0, element)
-      | _ when opposite (node_kind b name = tree_name)          -> (0, element)
-      | _ -> (name, next_sibling b name)
+      | _ when node_is_not b element tree_ascription -> (0, element)
+      | _ when node_is_not b name tree_name          -> (0, element)
+      | _                                            -> (name, next_sibling b name)
   )
 
 // The label of the next component of the product from first to last. No chapter
@@ -351,14 +351,15 @@ let plain_fields : bytes -> u32 -> bool :=
 
 // A pattern (p, q) takes a product apart and a pattern (x := p, y := q) a
 // record, see check_fields. Labels and positions never stand for each other,
-// so each is a type error at what the other matches. A subject still unknown tells
-// no parts. A product with labels asks for each of them, in the order of its type.
+// so each is a type error at what the other matches. A positional pattern can give
+// a clause input its shape. A labeled product needs all labels in type order.
 let tuple_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e tuple subject at -> (
     let element := first_child b tuple;
-    let labeled := node_kind b element = tree_assignment;
+    let labeled := node_is b element tree_assignment;
     let s       := resolve e subject;
-    let whole   := match type_kind e s - type_ref < 2 with
+    let lent    := type_kind e s - type_ref < 2;
+    let whole   := match lent with
       | true  -> shown_type e s
       | false -> s;
     let held := opened_pair e whole at;
@@ -372,8 +373,15 @@ let tuple_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         ascend e (component_patterns b e tuple s held at)
       | 44             -> 0
       | _ when labeled -> check_fields b e tuple subject at
-      | _ when 0 < fields_of e held         -> check_fields b e tuple subject at
-      | _ when type_kind e s - type_ref < 2 -> unsupported e missing_pattern at
+      | _ when 0 < fields_of e held -> check_fields b e tuple subject at
+      | _ when lent                 -> unsupported e missing_pattern at
+      | 11 when in_subject e s -> (
+        let shape := input_components b e element 0 0 false;
+        match shape with
+          | 0 -> unsupported e missing_pattern at
+          | _ when unify e s shape -> tuple_pattern b e tuple shape at
+          | _                      -> reject_rule e rule_type at
+      )
       | 11 -> unsupported e missing_pattern at
       | _  -> reject_rule e rule_type at
   )
@@ -456,14 +464,14 @@ let has_component : bytes -> bytes -> u32 -> u32 -> bool :=
 let bind_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e tuple accepted at -> (
     let element := first_child b tuple;
-    let labeled := node_kind b element = tree_assignment;
+    let labeled := node_is b element tree_assignment;
     let wanted  := resolve e accepted;
     let t       := carrier_of e wanted;
     let mark    := binding_count e;
     let ty      := match type_kind e t with
       | _ when t = 0 -> match descend e at with
         | false -> 0
-        | true  -> ascend e (stated_components b e element 0 0)
+        | true  -> ascend e (input_components b e element 0 0 true)
       | 44 when one_labeled e t labeled ->
         reject_rule e rule_type (node_start b element)
       | 44 when descend e at -> (
@@ -534,12 +542,20 @@ let bind_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       bind_components b e (next_sibling b element) rest start on
     )
 
-let stated_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e element first last -> match element with
+// A parameter binds its positions immediately. A pattern first gives
+// each position an unknown shared by all arms. The usual product check
+// then visits the patterns and binds only the names of the selected arm.
+let input_components : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e element first last stated -> match element with
     | 0 -> first
     | _ when elaborate_failed e -> 0
     | _ -> (
-      let ty := bind_parameter b e element 0;
-      let (start, on) := with_component e first last ty 0 (node_start b element);
-      stated_components b e (next_sibling b element) start on
+      let at := node_start b element;
+      let ty := match stated with
+        | true  -> bind_parameter b e element 0
+        | false -> match elaborate_step e at with
+          | true  -> fresh_meta e at
+          | false -> 0;
+      let (start, on) := with_component e first last ty 0 at;
+      input_components b e (next_sibling b element) start on stated
     )
