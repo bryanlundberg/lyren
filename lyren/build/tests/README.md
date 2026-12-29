@@ -30,6 +30,8 @@ source sees its own version.
   interruption across four WASI lanes, expiry, oversized output and
   the exact stderr limit.
   It rejects changes to the [wait and signal rules](../../../tests/dependent/lease_interrupt.lyr).
+  It also checks the [simulator](../lease_simulation.md) against the
+  dependent lease model, then replays a takeover and a range of schedules.
   See the
   [isolated worker checks](../wasi_worker.md#checks) in the WASI suite.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,

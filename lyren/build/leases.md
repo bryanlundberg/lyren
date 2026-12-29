@@ -369,3 +369,6 @@ report interruption and leave their attempts uncommitted. The final
 marker, products and checkpoint manifest must all be absent.
 These tests leave host clock correctness, the compiler, storage atomicity,
 concurrency and eventual progress outside the proof.
+
+The [lease simulator](lease_simulation.md) checks every transition in a
+bounded model against these rules and replays schedules by number.

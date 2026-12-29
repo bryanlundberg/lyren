@@ -1,0 +1,114 @@
+// After the policy definitions. The second field is a virtual sample in
+// milliseconds, saturated at 2 (the deadline). 3 denotes a lost reply.
+// Only the scheduler reads that sentinel. No foreign clock reaches apply.
+let cell := (ledger store receipt, nat)
+
+let waiting :=
+  | (n t : nat) : cell -> ((pending (running (0, held (n, 2))), 0), t)
+
+let timed_out :=
+  | (n : nat) : cell -> ((pending (running (2, ready (n + 1))), 0), 2)
+
+let installed :=
+  | (n : nat) : cell -> ((committed (n, 8), 1), 0)
+
+// Each row corresponds to a native state in build/tests/lease_sim.lyr.
+let s0  := waiting 1 0
+
+let s1  := waiting 1 1
+
+let s2  := waiting 1 2
+
+let s3  := waiting 1 3
+
+let s4  := timed_out 1
+
+let s5  := installed 1
+
+let s6  := waiting 2 0
+
+let s7  := waiting 2 1
+
+let s8  := waiting 2 2
+
+let s9  := waiting 2 3
+
+let s10 := timed_out 2
+
+let s11 := installed 2
+
+let s12 : cell := (blocked cancelled, 0)
+
+let s13 : cell := (blocked policy_changed, 0)
+
+let while_open :=
+  | (c : cell) (f : state -> cell) : cell ->
+    elim (| (v : change store receipt) -> cell) (
+      | (s : store) -> elim (| (v : store) -> cell) f (| (r : reason) -> c) s
+    ) (| (r : receipt) -> c) c.0.0
+
+let in_flight :=
+  | (c : cell) (f : nat -> cell) : cell ->
+    while_open c (
+      | (x : state) ->
+        elim (| (v : phase) -> cell) (| (n : nat) -> c) (
+          | (a : assignment) -> if_current c.1 3 cell (f a.0) (| (h : c.1 = 3) -> c)
+        ) x.1
+    )
+
+let delay :=
+  | (c : cell) : cell ->
+    in_flight c (
+      | (n : nat) -> if_current c.1 2 cell (waiting n (c.1 + 1)) (| (h : c.1 = 2) -> c)
+    )
+
+let drop_reply :=
+  | (c : cell) : cell -> in_flight c (| (n : nat) -> waiting n 3)
+
+// Only the old lease machine can mint the next attempt. A restart
+// forgets the coordinator's clock, including when the old lease expired.
+let progress := advance state event receipt permit lease
+
+let take_over :=
+  | (c : cell) (x : state) : cell ->
+    elim (| (v : change state receipt) -> cell) (
+      | (y : state) ->
+        elim (| (v : phase) -> cell) (| (n : nat) -> c) (
+          | (a : assignment) ->
+            if_current a.0 2 cell c (| (h : a.0 = 2) -> ((pending (running y), 0), 0))
+        ) y.1
+    ) (
+      | (r : receipt) -> installed r.0
+    ) (progress (progress (pending x, 0) restart) (observe (local 0, claim 2))).0
+
+let crash :=
+  | (c : cell) : cell -> while_open c (take_over c)
+
+// Only a still pending delivery reaches this point. Project the result
+// onto its phase. The generic machine checks the publication count.
+let arrival :=
+  | (c : cell) (seen : nat -> tag) : cell ->
+    in_flight c (
+      | (n : nat) ->
+        elim (| (v : change store receipt) -> cell) (
+          | (s : store) -> ((pending s, 0), c.1)
+        ) (
+          | (r : receipt) -> ((committed r, 1), 0)
+        ) (apply c.0 (reply ((n, 0), (seen n, (local c.1, 8))))).0
+    )
+
+let first_reply :=
+  | (c : cell) : cell -> arrival c (| (n : nat) -> (1, 0))
+
+let second_reply :=
+  | (c : cell) : cell -> arrival c (| (n : nat) -> (2, 0))
+
+let foreign_reply :=
+  | (c : cell) : cell -> arrival c (| (n : nat) -> (n, 1))
+
+let shutdown :=
+  | (why : reason) (c : cell) : cell -> (apply c.0 (stop why), 0)
+
+let abort         := shutdown cancelled
+
+let change_policy := shutdown policy_changed

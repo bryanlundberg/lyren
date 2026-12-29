@@ -2,7 +2,7 @@
 // another workspace. Only this fixture contains the injected exits.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes, get, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -12,8 +12,9 @@ let main : u32 -> u32 :=
     let copy     := under work "handoff-tools";
     let _        := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
     let driver   := under copy "lyr";
-    let _        := check_leases driver work;
-    let _        := check_policy driver work;
+    let _        := check_leases     driver work;
+    let _        := check_policy     driver work;
+    let _        := check_simulation driver work;
     let _        := clock_cases driver work;
     let cut      := cut_driver tools work copy (is (arg 3) "darwin");
     let producer := copy_fixture work "packages" "handoff producer";
@@ -576,4 +577,88 @@ let definitions : u32 -> bytes -> u32 :=
     let n := text_at (buffer src) end 0;
     let _ := ensure (n < length src) "Missing lease proof boundary.\n";
     slice src 0 n
+  )
+
+// Check the very table the standalone simulator walks. The names of the
+// events and the definitions of the rows are independent of the table.
+let check_simulation : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let args  := "\texec\t--dialect\ts0\tlyren/build/tests/lease_sim_main.lyr";
+    let cmd   := append driver (literal args);
+    let input := under work "lease-range";
+    let table := simulate cmd input "?\n" 0;
+    let _     := ensure (length table = 112) "Incomplete lease table.\n";
+    let model := simulation_model 0;
+    let _     := check_edges driver work model table 0;
+    let _     := reject_model driver work (append model (sim_edge table 17))
+      "first_reply s2 = s4" "first_reply s2 = s5" "error[E38]";
+    let _ := reject_model driver work (append model (sim_edge table 49))
+      "first_reply s6 = s6" "first_reply s6 = s11" "error[E38]";
+    let _ := reject_model driver work (append model (sim_edge table 60))
+      "foreign_reply s7 = s7" "foreign_reply s7 = s11" "error[E38]";
+    let _ := reject_model driver work (append model (sim_edge table 7))
+      "change_policy s0 = s13" "change_policy s0 = s0" "error[E38]";
+    let counts := simulate cmd input "0 262144\n" 0;
+    let rows  := "64 192 473 7448 596 50928 4591 2123 891 7883 244 14669 86021 86021\n";
+    let _     := ensure (is counts rows) "Changed lease schedule counts.\n";
+    let part  := simulate cmd input "131072 262144\n" 0;
+    let right := "32 80 131 4566 93 6352 2379 913 266 2346 41 3589 55142 55142\n";
+    let _     := ensure (is part right) "Changed upper lease range.\n";
+    let path  := simulate cmd input "71168 71169\n" 0;
+    let trace := "0 0 0 0 0 0 0 0 0 0 0 1 0 0\n0 6 6 11 11 11 11\n";
+    let _     := ensure (is path trace) "Changed lease takeover replay.\n";
+    let _     := simulate cmd input "0 0\n" 1;
+    let _     := simulate cmd input "0 262145\n" 1;
+    out (literal "Checked 112 lease edges and 262144 schedules.\n")
+  )
+
+let simulate : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | cmd input range expected -> (
+    let _      := save input (literal range);
+    let status := capture_in cmd input 0;
+    let result := stream 1;
+    let err    := stream 2;
+    match status = expected with
+      | true  -> result
+      | false -> (let _ := log err; fail "Unexpected lease simulator status.\n")
+  )
+
+let simulation_model : u32 -> u32 :=
+  | _ -> (
+    let a    := file (literal "tests/dependent/commit_machine.lyr");
+    let b    := file (literal "tests/dependent/cache_lease.lyr");
+    let c    := file (literal "tests/dependent/lease_reply.lyr");
+    let d    := file (literal "tests/dependent/lease_policy.lyr");
+    let e    := file (literal "tests/dependent/lease_simulation.lyr");
+    let core := append (definitions a "let run :=") (definitions b "let initial :");
+    let base := append core (definitions c "let deliver :=");
+    cat base (definitions d "let stop_live :=") e
+  )
+
+// Keep each pair below the dependent checker's normalization limit.
+let check_edges : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work model table i -> match i with
+    | 112 -> 0
+    | _   -> (
+      let pair := cat model (sim_edge table i) (sim_edge table (i + 1));
+      let _    := check_model driver work pair;
+      check_edges driver work model table (i + 2)
+    )
+
+let sim_edge : u32 -> u32 -> u32 :=
+  | table i -> (
+    let name := match i % 8 with
+      | 0 -> "delay"
+      | 1 -> "first_reply"
+      | 2 -> "crash"
+      | 3 -> "second_reply"
+      | 4 -> "foreign_reply"
+      | 5 -> "drop_reply"
+      | 6 -> "abort"
+      | _ -> "change_policy";
+    let head := cat (literal "\nlet edge_") (digits i) (literal " : ");
+    let from := cat (literal name) (literal " s") (digits (i / 8));
+    let next := digits (get (buffer table, i));
+    let dest := cat (literal " = s") next (literal " := refl\n");
+    cat head from dest
   )

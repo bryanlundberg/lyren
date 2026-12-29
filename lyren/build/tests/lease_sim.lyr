@@ -1,0 +1,107 @@
+// One request, one possible takeover, two independent clock origins.
+// Each row has eight successors. See tests/dependent/lease_simulation.lyr
+// for the corresponding values of the policy machine.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4)
+let env.package.lease.(lease_live)
+
+let {package} sim_rows      := 14
+
+let sim_choices             := 8
+
+let {package} sim_schedules := 262144
+
+let {package} sim_table : u32 -> bytes :=
+  | _ -> (
+    let table := alloc (sim_rows * sim_choices);
+    let _     := sim_fill table 0;
+    table
+  )
+
+let sim_fill : bytes -> u32 -> u32 :=
+  | table i -> match i with
+    | _ when i = sim_rows * sim_choices -> 0
+    | _ -> (
+      let row := i / sim_choices;
+      let _   := put (table, i, sim_edge row (i % sim_choices));
+      sim_fill table (i + 1)
+    )
+
+// Two groups of six rows: sampled at 0, 1 or 2 ms, dropped, expired,
+// committed. Rows 12 and 13 are closed stores. A second crash is outside
+// the bound. A reply may be duplicated or delivered out of order.
+let sim_edge : u32 -> u32 -> u32 :=
+  | row event -> (
+    let phase := row % 6;
+    let base  := row - phase;
+    match true with
+      | _ when 11 < row  -> row
+      | _ when phase = 5 -> row
+      | _ when event = 6 -> 12
+      | _ when event = 7 -> 13
+      | _ when event = 2 -> match base with
+        | 0 -> 6
+        | _ -> row
+      | _ when 2 < phase -> row
+      | _ -> match event with
+        | 0 when phase < 2 -> row + 1
+        | 1                -> sim_arrival row 1 0
+        | 3                -> sim_arrival row 2 0
+        | 4                -> sim_arrival row (base / 6 + 1) 1
+        | 5                -> base + 3
+        | _                -> row
+  )
+
+// The reply tag uses nonce equality classes. Both clocks cross a second
+// boundary. The second origin precedes the first. Never compare them.
+let sim_arrival : u32 -> u32 -> u32 -> u32 :=
+  | row attempt nonce -> (
+    let expected := row / 6 + 1;
+    let tick     := row % 6;
+    let origin   := match expected with
+      | 1 -> 101
+      | _ -> 3;
+    let start := (origin, 999000000);
+    let now   := match tick with
+      | 0 -> start
+      | _ -> (origin + 1, (tick - 1) * 1000000);
+    match true with
+      | _ when nonce = 1 -> row
+      | _ when attempt = expected -> match lease_live start now 2 with
+        | true  -> row - tick + 5
+        | false -> row - tick + 4
+      | _                         -> row
+  )
+
+// The six octal digits of a schedule are consumed most significant
+// first. Leading zeros are delays. A range of IDs can run on any host.
+let {package} sim_counts : bytes -> u32 -> u32 -> bytes :=
+  | table first end -> (
+    let counts := alloc (sim_rows * 4);
+    let _      := sim_range table counts (alloc 7) first end;
+    counts
+  )
+
+let sim_range : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | table counts path id end -> match id with
+    | _ when id = end -> 0
+    | _ -> (
+      let at := 4 * sim_replay table path id;
+      let _  := put4 (counts, at, get4 (counts, at) + 1);
+      sim_range table counts path (id + 1) end
+    )
+
+let {package} sim_replay : bytes -> bytes -> u32 -> u32 :=
+  | table path id -> sim_step table path id 32768 0 0
+
+let sim_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table path id place row i -> (
+    let _ := put (path, i, row);
+    match place with
+      | 0 -> row
+      | _ -> (
+        let next := get (table, row * sim_choices + id / place);
+        sim_step table path (id % place) (place / sim_choices) next (i + 1)
+      )
+  )
