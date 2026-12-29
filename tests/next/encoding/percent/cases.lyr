@@ -146,12 +146,17 @@ let encode_chunks : () -> () / missed :=
 
 let decode_chunks_and_oom : () -> () / alloc, missed :=
   | () -> (
-    // Full vec (len = cap = 8) in an exhausted 15-slot arena (1 + 2 + 4 + 8 = 15).
+    // Full vec (len = cap = 8) in a 23-slot arena (1 + 2 + 4 + 8 = 15 used, 8 free):
+    // refuses the 16-slot doubling request while leaving slack that would expose any
+    // unauthorized smaller retry. Cover both push_tail (< 16) and into_runs (>= 16).
     full_oom "%41%42%43%44%45%46%47%48" "finds no room for its bytes at offset 0";
     full_oom "0123456789abcdef0123"     "finds no room for its bytes at offset 0";
     full_oom "a%zz" "finds no room for its bytes at offset 0";
     full_oom "%zz"  "has no hexadecimal digit at offset 1";
-    // Partially full vec (len = 8, cap = 16) in a 31-slot arena (1 + 2 + 4 + 8 + 16 = 31).
+    full_oom "a%zz0123456789abcdef" "finds no room for its bytes at offset 0";
+    full_oom "%zz0123456789abcdef"  "has no hexadecimal digit at offset 1";
+    // Partially full vec (len = 8, cap = 16) in a 46-slot arena (31 used, 15 free):
+    // refuses the 32-slot doubling request while leaving 15 slots of slack.
     partial_oom
       "0123456789abcdef" "finds no room for its bytes at offset 8"
       "61616161616161613031323334353637";
@@ -169,7 +174,7 @@ let decode_chunks_and_oom : () -> () / alloc, missed :=
 
 let full_oom : str -> string -> () / alloc, missed :=
   | source wanted -> (
-    let room := arena 15;
+    let room := arena 23;
     let xs : vec u8 := mut (vec.empty_in room ());
     put xs "aaaaaaaa" "fine";
     put xs source     wanted;
@@ -178,7 +183,7 @@ let full_oom : str -> string -> () / alloc, missed :=
 
 let partial_oom : str -> string -> string -> () / alloc, missed :=
   | source wanted kept_hex -> (
-    let room := arena 31;
+    let room := arena 46;
     let xs : vec u8 := mut (vec.empty_in room ());
     put xs "aaaaaaaa0" "fine";
     let _ := vec.pop xs;

@@ -229,13 +229,13 @@ let part : u32 -> u32 -> str -> str :=
     | ok found -> found
     | err _    -> ""
 
-let next_percent : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data -> (
+let next_percent : u32 -> u32 -> bytes -> u32 :=
+  | at stop data when at < stop ∧ at < slice.len data -> (
     match data[at] with
       | 37 -> at
-      | _  -> next_percent (at + 1) data
+      | _  -> next_percent (at + 1) stop data
   )
-  | at _ -> at
+  | at _ _ -> at
 
 // Append decoded chunks (up to 128 bytes) or direct unescaped runs without altering
 // provider allocation requests: cap to cap - have when partially full (0 allocations),
@@ -256,15 +256,17 @@ let into_runs :
         into_runs values (left - 1) next xs buf data text
       )
       | true  -> (
-        let pct := next_percent at data;
-        let run := pct - at;
+        let rem     := slice.len data - at;
+        let cap_run := match span < rem with
+          | true  -> span
+          | false -> rem;
+        let stop := at + cap_run;
+        let pct  := next_percent at stop data;
+        let run  := pct - at;
         match pct with
-          | n when (16 ≤ run) ∨ ((n = slice.len data) ∧ (0 < run)) -> (
-            let take := match span < run with
-              | true  -> span
-              | false -> run;
-            match append_slice at (at + take) data xs with
-              | true  -> into_runs values (left - 1) (at + take) xs buf data text
+          | n when (16 ≤ run) ∨ ((n = stop) ∧ (0 < run)) -> (
+            match append_slice at n data xs with
+              | true  -> into_runs values (left - 1) n xs buf data text
               | false -> fail (hex.problem (at := at, what := hex.no_room))
           )
           | _ -> (
