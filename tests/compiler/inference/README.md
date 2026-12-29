@@ -80,6 +80,13 @@ resolved call to agree across check and direct execution. Case wide_run
 does so for a u64 candidate: `big` carries the width that its signature
 writes, so the run gives the u64 candidate's 2.
 
+[Suite 70](../../soundness/README.md) compares the native runs of chosen_call,
+dispatch, fallback_run, group_call, numeral_choice, split_run and wide_run with
+the evaluator.
+[INF.APP.250–251](../../../lyren/.x/tests/inference/application/boundaries.lyr)
+also check both nominal choices through a callback and reject their bare
+representation.
+
 ## Readings
 
 A scenario row states its expectation in words, such as
