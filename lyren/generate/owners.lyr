@@ -19,8 +19,9 @@ let emit_owners : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> (
       let part := part_type g ty index;
       let _    := match true with
-        | _ when is_holder part   -> emit_whole g word (words_of part)
-        | _ when holds_owner part -> emit_owners g part 0 word
+        | _ when is_holder part                -> emit_whole g word (words_of part)
+        | _ when 0 < nominal_drop_index g part -> emit_whole g word (words_of part)
+        | _ when holds_owner part              -> emit_owners g part 0 word
         | _ when owned part -> (
           let _ := emit_byte g 32;
           emit_variable g word
@@ -37,15 +38,21 @@ let count_owners : bytes -> u32 -> u32 -> u32 :=
 
 let owners_of : bytes -> u32 -> u32 :=
   | g ty -> match true with
-    | _ when is_holder ty   -> words_of ty
-    | _ when holds_owner ty -> count_owners g ty 0
-    | _                     -> owned_count ty
+    | _ when is_holder ty                -> words_of ty
+    | _ when 0 < nominal_drop_index g ty -> words_of ty
+    | _ when holds_owner ty              -> count_owners g ty 0
+    | _                                  -> owned_count ty
 
 // The call that drops what a product owns. One owner goes as it does alone, and more of
 // them take a helper, so that each entry of the unwind stack is one call.
 let emit_product_drop : bytes -> u32 -> u32 -> u32 :=
-  | g ty word -> match owners_of g ty with
-    | 1 -> (
+  | g ty word -> match true with
+    | _ when 0 < nominal_drop_index g ty -> (
+      let _ := call_helper g helper_drop (dropped_form ty);
+      let _ := emit_text g " m";
+      emit_whole g word (words_of ty)
+    )
+    | _ when owners_of g ty = 1 -> (
       let (part, first) := sole_owner g ty 0 word;
       emit_undoing g (drop_action g part) first
     )
@@ -63,9 +70,10 @@ let sole_owner : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let part := part_type g ty index;
     match owners_of g part with
       | 0 -> sole_owner g ty (index + 1) (word + words_of part)
-      | _ -> match holds_owner part with
-        | true  -> sole_owner g part 0 word
-        | false -> (part, word)
+      | _ -> match true with
+        | _ when 0 < nominal_drop_index g part -> (part, word)
+        | _ when holds_owner part              -> sole_owner g part 0 word
+        | _                                    -> (part, word)
   )
 
 // What the helper of a type is for: the place of a product in its table, or 65,536 and
@@ -81,20 +89,47 @@ let dropped_type : bytes -> u32 -> u32 :=
     | false -> type_function_base + owned_function_step + (form - 65536) * 64
 
 // The helper takes the owners in their order and drops them from the last to the first.
-let emit_dropper : bytes -> u32 -> u32 :=
-  | g form -> (
+let emit_dropper : bytes -> bytes -> u32 -> u32 :=
+  | g b form -> (
     let ty    := dropped_type g form;
     let count := owners_of g ty;
-    let _     := emit_text g "m : bytes) (";
-    let _     := emit_letters g " " 118 count 0;
-    let _     := emit_text g " : u32) : u32 -> ";
-    match is_holder ty with
-      | true  -> emit_cases g ty
-      | false -> (
+    let drop  := nominal_drop_index g ty;
+    let _     := match count with
+      | 0 -> emit_text g "m : bytes) : u32 -> "
+      | _ -> (
+        let _ := emit_text g "m : bytes) (";
+        let _ := emit_letters g " " 118 count 0;
+        emit_text g " : u32) : u32 -> "
+      );
+    match true with
+      | _ when 0 < drop     -> emit_nominal_dropper g b (drop - 1) count
+      | _ when is_holder ty -> emit_cases g ty
+      | _ -> (
         let _ := emit_byte g 40;
         let _ := emit_drops g ty 0 0;
         emit_text g "\n    0\n  )\n"
       )
+  )
+
+let emit_nominal_dropper : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b index count -> (
+    let _ := emit_text g "(\n    let reason := word_at m 52;";
+    let _ := emit_text g "\n    let saved  := block_new m 39;";
+    let _ := emit_text g "\n    let start  := block_start m saved;";
+    let _ := emit_text g "\n    let _      := copy_words m machine_kept_base start 39;";
+    let _ := emit_text g "\n    let (_, _) := ";
+    let _ := emit_callee g b index;
+    let _ := match count with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_byte g 32;
+        emit_letters g " " 118 count 0
+      );
+    let _ := emit_padding g b index count;
+    let _ := emit_text g ";\n    let _      := copy_words m start ";
+    let _ := emit_text g "machine_kept_base 39;";
+    let _ := emit_text g "\n    let _      := set_word m 52 reason;";
+    emit_text g "\n    block_drop m saved\n  )\n"
   )
 
 let emit_drops : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -104,10 +139,11 @@ let emit_drops : bytes -> u32 -> u32 -> u32 -> u32 :=
       let part := part_type g ty index;
       let _    := emit_drops g ty (index + 1) (number + owners_of g part);
       match true with
-        | _ when is_holder part        -> emit_part_drop g part number
-        | _ when holds_owner part      -> emit_drops g part 0 number
-        | _ when opposite (owned part) -> 0
-        | _                            -> emit_part_drop g part number
+        | _ when is_holder part                -> emit_part_drop g part number
+        | _ when 0 < nominal_drop_index g part -> emit_part_drop g part number
+        | _ when holds_owner part              -> emit_drops g part 0 number
+        | _ when opposite (owned part)         -> 0
+        | _                                    -> emit_part_drop g part number
     )
 
 let emit_part_drop : bytes -> u32 -> u32 -> u32 :=
@@ -386,10 +422,11 @@ let note_ignored : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Whether the action drops one slot alone, as that of box u32 or of new (box u32) does.
 let drops_slot : bytes -> u32 -> bool :=
   | g action -> match true with
-    | _ when action = unwind_drop         -> true
-    | _ when opposite (is_product action) -> false
-    | _ when shows_product action         -> false
-    | _ when is_holder action             -> false
+    | _ when action = unwind_drop            -> true
+    | _ when 0 < nominal_drop_index g action -> false
+    | _ when opposite (is_product action)    -> false
+    | _ when shows_product action            -> false
+    | _ when is_holder action                -> false
     | _ when opposite (owners_of g action = 1) -> false
     | _ -> (
       let (part, _) := sole_owner g action 0 0;

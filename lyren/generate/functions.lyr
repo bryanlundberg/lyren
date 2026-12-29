@@ -312,9 +312,20 @@ let admit_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g ty number words at -> match generate_frame_words < number + words with
     | true  -> exceeded g exceeded_variables at
     | false -> (
-      let entry := match owned ty with
-        | true  -> push_unwind g (drop_action g ty) number at
-        | false -> 0;
+      let drop  := nominal_drop_index g ty;
+      let self  := match 0 < drop with
+        | true  -> load_word g 92 = drop
+        | false -> false;
+      let entry := match true with
+        | _ when self -> (
+          let part := part_type g ty 0;
+          match owned part with
+            | true  -> push_unwind g (drop_action g part) number at
+            | false -> push_unwind g 0 number at
+        )
+        | _ when 0 < drop -> push_unwind g (drop_action g ty) number at
+        | _ when owned ty -> push_unwind g (drop_action g ty) number at
+        | _               -> 0;
       let last := region_record g (number + words);
       let _    := clear_registers g (region_record g number) last;
       let _    := clear_origins g number (number + words);
@@ -635,7 +646,10 @@ let lower_loaded : bytes -> bytes -> ending -> u32 :=
       | false -> (
         let _ := match generation_failed g with
           | true  -> 0
-          | false -> reach_functions g (find_main g b 0);
+          | false -> (
+            let _ := reach_functions g (find_main g b 0);
+            reach_nominal_drops g 0
+          );
         let _ := rest_scopes g b;
         // Spread names_arena to callers even when no explicit pauses exist.
         let _ := settle_leaving g 0;
@@ -664,3 +678,17 @@ let lower_loaded : bytes -> bytes -> ending -> u32 :=
         emit_cell_helpers g
       )
   )
+
+let reach_nominal_drops : bytes -> u32 -> u32 :=
+  | g index -> match index < unit_count g with
+    | false -> 0
+    | true  -> (
+      let drop := match declared_kind g index = kind_nominal with
+        | true  -> declared_meaning g index
+        | false -> 0;
+      let _ := match true with
+        | _ when drop = 0 -> 0
+        | _ when find_record g index 0 0 = 0 -> 0
+        | _                                  -> reach_functions g drop;
+      reach_nominal_drops g (index + 1)
+    )
