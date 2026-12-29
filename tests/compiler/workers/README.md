@@ -21,7 +21,7 @@ can exit 0 as well. [Below](#teams) are the checks of the module for workers.
 | `join` | EINVAL for a second join and for the handles 0, 2, 17 and 4,294,967,295 |
 | `refuse` | EPERM for thirteen requests of a worker and for `host_finish` in the caller. A worker has no arguments |
 | `private` | Neither side sees what the other writes after the spawn. The worker finds the slice of `host_scratch` and what was on the operand stack |
-| `memory LENGTH` | Two arrays that take all of the memory reach the worker and come back |
+| `memory LENGTH` | Two arrays that take all of the memory reach the worker and come back. Reject a non-digit or an overflowing decimal length before the copy. |
 | `truncate` | Joining 100 bytes into 10 copies the exact ten-byte prefix, reports 100 and leaves the next byte alone |
 | `fork` | A forked child gets EINVAL for the handle of its caller, starts workers of its own and ends without waiting. The caller still joins its worker |
 | `exec` | A program that does not exist leaves the workers alone. The next one does not wait for a worker that is blocked |
