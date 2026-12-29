@@ -23,9 +23,21 @@ bytes as UTF-8 before passing them to a text operation.
   final form when no cased letter follows it. Both searches skip ignorable
   marks and punctuation unless they are themselves cased.
 - `case.fold "Straße"` and `case.fold "STRASSE"` both give `"strasse"`.
-  Folding preserves differences in normalization. The [label
-  search](../../../tests/next/text/case/labels.lyr) compares folded keys with
-  `text.canonical_equal` and returns the original label.
+  Default folding can preserve differences in normalization.
+
+## Canonical caseless keys
+
+`case.canonical_fold` takes a `str` and returns an owned `string` with effects
+`alloc, fail oom`. It applies [NFD](text.md#canonical-decomposition), full
+default folding and NFD again, as specified for
+[canonical caseless comparison](../../.x/spec/49-unicode.md#transformations-and-equivalence).
+Compare the resulting keys with `text.equal`.
+
+The first decomposition matters. For a Greek alpha followed by U+0345 and
+U+0301, it moves the acute accent before U+0345. Folding U+0345 first would
+turn it into a separate iota and leave the accent on that letter.
+The [label search](../../../tests/next/text/case/labels.lyr) finds the original
+display spelling for either input order.
 
 ## Rebuilding the tables
 
