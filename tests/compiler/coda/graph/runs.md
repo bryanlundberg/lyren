@@ -296,5 +296,9 @@ Changing 40 to 41 in `outside` can set another bit. In `larger`,
 128 exceeds 85 but the two values have no set bit in common.
 Equal masks do not make two independent values equal.
 
+In `sides` the left operand covers the right. In `merge` the right
+operand covers the left. With inputs 170 and 3 the values are 0 and
+87, so returning the wrong operand changes the answer.
+
 Compare the [result](modules/covering_masks_less.coda), [calls](arithmetic.txt),
 [edits](forwarding.txt) and [counts](steps.txt).
