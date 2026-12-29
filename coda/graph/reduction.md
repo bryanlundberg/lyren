@@ -196,8 +196,8 @@ other readers. [The step test](remaining.lyr) strips at most one addition with
 old counter, as in `remaining_two_adds` in [the pass cases](../../tests/compiler/coda/graph/remaining.txt).
 [rewrite.lyr](rewrite.lyr) writes a new literal at the entry jump
 and changes just that argument. It writes the subtraction with the block input on
-the left. The countdown tests stay inside `shift`, `rewrite` and `ahead` so the
-bound optimizer needs no function slot that it did not have before. See the
+the left. Both jumps must be direct. The key of a switch can stand where a
+jump would have a value number, as in `remaining_large_case`. See the
 [examples](../../tests/compiler/coda/graph/modules/remaining.coda).
 
 ## A value that few ways read

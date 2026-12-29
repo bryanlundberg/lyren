@@ -5,8 +5,6 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 let env.package.graph.cells
 
-let env.package.graph.code
-
 let env.package.graph.flow
 
 let env.package.graph.stand
@@ -17,6 +15,8 @@ let env.package.graph.rings
 
 let env.package.graph.number.(misses)
 
+let env.package.graph.affine
+
 let env.package.graph.even
 
 let env.package.graph.ahead
@@ -25,50 +25,65 @@ let env.package.graph.ahead
 // Only the nonzero way of the test may lead back to h.
 let {pub} shift : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b p h stamp -> (
-    let last   := flow.ending b h;
-    let test   := cells.load b (last + 2);
-    let d      := stand.definition b test;
-    let i      := cells.load b (d + 2);
-    let limit  := cells.load b (d + 4);
-    let slot   := i - flow.first_value b h;
-    let offset := slot * 2 + 6;
-    let a      := rings.first_way b h;
-    let e      := rings.next_way  b a;
-    let third  := rings.next_way  b e;
+    let last := flow.ending b h;
     match true with
       | _ when misses (ahead.asks b last) -> 0
       | _ when rings.is_member b (cells.load b (last + 10)) stamp -> 0
-      | _ when misses (stand.is_operation b d 16)                 -> 0
-      | _ when misses (slot < cells.load b (flow.start b h))      -> 0
-      | _ when misses (stand.is_i32_literal b limit)              -> 0
-      | _ when e = 0              -> 0
-      | _ when misses (third = 0) -> 0
       | _ -> (
-        let u := rings.way_from b a;
-        let v := match u with
-          | _ when u = p -> rings.way_from b e
-          | _            -> u;
-        let first := flow.ending b p;
-        let edge  := flow.ending b v;
-        let start := cells.load b (first + offset);
-        let back  := cells.load b (edge  + offset);
-        let (base, step) := even.without b back 0 1;
-        match true with
-          | _ when misses (code.operation b edge = 23) -> 0
-          | _ when misses (step = 1) -> 0
-          | _ when misses (base = i) -> 0
-          | _ when misses (stand.is_i32_literal b start) -> 0
-          | _ when misses (stand.word_of b start < stand.word_of b limit) -> 0
-          | _ when misses (regroup.read_count b back = 1)                 -> 0
-          | _ when misses (regroup.read_count b test = 1)                 -> 0
-          | _ when misses (regroup.read_count b i = 2) -> 0
-          | _ -> (
-            let _  := stand.mark_hoists b;
-            let _  := stand.set b test i;
-            let dd := stand.definition b back;
-            let _  := put (b, stand.settled_at b dd, regroup.with_counter);
-            let _  := put (b, stand.settled_at b (first + 2), regroup.with_counter);
-            1
-          )
+        let test := cells.load b (last + 2);
+        let d    := stand.definition b test;
+        match stand.is_operation b d 16 with
+          | false -> 0
+          | true  -> counter b p h test d
       )
+  )
+
+let counter : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p h test d -> (
+    let i     := cells.load b (d + 2);
+    let limit := cells.load b (d + 4);
+    let slot  := i - flow.first_value b h;
+    match true with
+      | _ when misses (slot < cells.load b (flow.start b h)) -> 0
+      | _ when misses (stand.is_i32_literal b limit)         -> 0
+      | _ when misses (regroup.read_count b test = 1)        -> 0
+      | _ when misses (regroup.read_count b i = 2)           -> 0
+      | _ -> match back_edge b p h with
+        | 0    -> 0
+        | edge -> (
+          let first  := flow.ending b p + 2;
+          let offset := 4 + 2 * slot;
+          let start  := cells.load b (first + offset);
+          let back   := cells.load b (edge  + offset);
+          let (base, step) := even.without b back 0 1;
+          match true with
+            | _ when misses (step = 1) -> 0
+            | _ when misses (base = i) -> 0
+            | _ when misses (stand.is_i32_literal b start) -> 0
+            | _ when misses (stand.word_of b start < stand.word_of b limit) -> 0
+            | _ when misses (regroup.read_count b back = 1)                 -> 0
+            | _ -> (
+              let _  := stand.mark_hoists b;
+              let _  := stand.set b test i;
+              let dd := stand.definition b back;
+              let _  := put (b, stand.settled_at b dd,    regroup.with_counter);
+              let _  := put (b, stand.settled_at b first, regroup.with_counter);
+              1
+            )
+        )
+  )
+
+// Only a single jump back gives one argument for the next round.
+let back_edge : bytes -> u32 -> u32 -> u32 :=
+  | b p h -> (
+    let a := rings.first_way b h;
+    match rings.next_way b a with
+      | 0 -> 0
+      | e when rings.next_way b e = 0 -> (
+        let v := match rings.way_from b a with
+          | u when u = p -> rings.way_from b e
+          | u            -> u;
+        affine.entry b h (v + 1)
+      )
+      | _                             -> 0
   )
