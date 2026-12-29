@@ -98,29 +98,29 @@ pending, since they expect the type `index` where the checker says `u32`, as for
 ## Signatures and laws
 
 For the full profile see [exact search](../../.x/spec/49-unicode.md#searching-the-original-text).
-The stage uses a callback for `split` and returns its counts at `u32`.
-The full profile uses the shared pull protocol and exact counts.
+The stage has callback `split` and `u32` counts. The target uses pulls and exact counts.
 
-These are the operations of env.std.text. x and t are any texts, "" is the empty one
-and + puts one text behind another. An offset counts bytes. A blank is the byte 32 or
-one from 9 to 13.
+Here x and t are texts, "" is empty and + joins texts. Offsets count bytes.
+Blanks are 32 and 9 through 13. `cut_ascii` and `split_ascii` take a single
+ASCII delimiter. A byte above 127 never matches, even inside a character.
 
 | Path | Inputs | Result |
 | --- | --- | --- |
 | text.byte_len | str | u32 |
 | text.equal, canonical_equal, starts, ends, has, matches | str, str | bool |
-| text.is_nfc | str | bool |
+| text.is_nfc, is_nfd | str | bool |
 | text.nfc | str | normalized |
 | text.as_str | ref normalized | str |
-| text.is_nfd | str | bool |
 | text.nfd | str | decomposed |
 | text.nfd_view | ref decomposed | str |
 | text.find, find_last | str, str | option u32 |
 | text.count | str, str | u32 |
 | text.cut, cut_last | str, str | option (str, str) |
+| text.cut_ascii | u8, str | option (str, str) |
 | text.drop_start, drop_end | str, str | option str |
 | text.trim, trim_start, trim_end | str | str |
 | text.split | str, b -> str -> b / e, b, str | b / e |
+| text.split_ascii | u8, b -> str -> b / e, b, str | b / e |
 | text.lines, words | b -> str -> b / e, b, str | b / e |
 | text.parts | str, str | list string |
 | text.join | str, ref (list string) | string |

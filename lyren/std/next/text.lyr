@@ -101,6 +101,33 @@ let count_from : u32 -> u32 -> search.needle -> bytes -> u32 :=
     | none    -> slice.len data - left
     | some at -> count_from (left - 1) (at + slice.len key.part) key data
 
+// Fixed ASCII delimiters cannot start inside an encoded character.
+// File names and directory listings need no general search machinery.
+// A byte outside ASCII cannot be a one-byte text.
+let {pub} cut_ascii : u8 -> str -> option (str, str) :=
+  | byte text when byte < 128 ∧ 0 < str.len text -> (
+    match seek_byte byte 0 (str.bytes text) with
+      | none    -> none
+      | some at -> some (between 0 at text, between (at + 1) (str.len text) text)
+  )
+  | _ _ -> none
+
+let {pub} split_ascii : u8 -> (b -> str -> b / e) -> b -> str -> b / e :=
+  | byte step made text when byte < 128 ->
+    fields_from (str.len text) 0 byte step made text
+  | _ step made text -> step made text
+
+let fields_from : u32 -> u32 -> u8 -> (b -> str -> b / e) -> b -> str -> b / e :=
+  | left from byte step made text when 0 < left ∧ from < str.len text -> (
+    match search.next_first byte from (str.len text - 1) (str.bytes text) with
+      | at when from ≤ at ∧ at < str.len text ->
+        fields_from (left - 1) (at + 1) byte step (
+          step made (between from at text)
+        ) text
+      | _ -> step made (between from (str.len text) text)
+  )
+  | _ _ _ step made _ -> step made ""
+
 // What stands before and after the first gap, or none without a gap.
 let {pub} cut : str -> str -> option (str, str) :=
   | gap text -> match find gap text with
