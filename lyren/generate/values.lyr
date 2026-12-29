@@ -220,6 +220,10 @@ let call_narrow := 1
 
 let call_spills := 2
 
+// A checked call returning unit needs no names beyond the subject of the
+// match. Zero for both names tells the resume point to do the same.
+let call_unit := 3
+
 let call_form : bytes -> bool -> u32 -> u32 :=
   | g direct ty -> match true with
     | _ when direct               -> call_whole
@@ -233,6 +237,11 @@ let call_form : bytes -> bool -> u32 -> u32 :=
 let open_call : bytes -> bool -> u32 -> u32 -> (u32, u32) :=
   | g direct form at -> match true with
     | _ when form = call_whole -> open_group g direct at
+    | _ when form = call_unit  -> (
+      let _ := note_waiting g;
+      let _ := emit_on_line g 0 "match (let (x, y, z) := ";
+      (0, 0)
+    )
     | _ -> (
       let _ := note_waiting g;
       let (status, value) := begin_pair g at;
@@ -247,6 +256,11 @@ let close_call_form : bytes -> u32 -> u32 :=
   | g form -> match true with
     | _ when form = call_whole  -> 0
     | _ when form = call_narrow -> emit_text g "; (x, y))"
+    // Only a pause has a child. Word zero is free until the very next
+    // arm takes it for frame_new. A failure may carry its own words.
+    | _ when form = call_unit   -> match pause_register g 24 with
+      | 1 -> emit_text g "; match x with | 3 -> 3 + keep m 0 y | _ -> x)"
+      | _ -> emit_text g "; x)"
     | _                         -> emit_text g "; (x, y + keep_second m x z))"
 
 let close_narrow : bytes -> bool -> u32 :=
@@ -257,6 +271,7 @@ let close_narrow : bytes -> bool -> u32 :=
 // What a call in one of these forms gives, see landed_value.
 let landed_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | g ty status value form direct at -> match true with
+    | _ when form = call_unit   -> (type_unit, 0)
     | _ when form = call_spills -> (
       let first := spilled_result g value (further_words ty) at;
       (ty, first)

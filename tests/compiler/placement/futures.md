@@ -39,6 +39,7 @@ and the evaluator say of them.
 | turn_provider | Each task keeps the provider that it installed over a pause. | `low+1 heap+5 log a low-1 heap+6 heap-6 heap-5`, then `value 3` |
 | turn_refused | A request that fails after a pause ends the other task at its own. | `low+1 heap+5 log a low!7 low-1 heap-5`, then `fail oom` |
 | turn_operand | A pause while an operand waits. | `log a`, `log b`, `log c`, then `value (5, 2)` |
+| turn_sequence | A peer runs before the first of 32 checked unit calls resumes its child. | `log peer`, `log inner`, then `value (6, 7)` |
 | turn_table | Tasks that read a constant table between pauses. | `value 97152` |
 | turn_times | Tasks and children that wait for times. | `log d`, `log b`, `log c`, `log fast`, `log body`, `log a`, then `value 670`, and no live block |
 | turn_arena | A pause while a local provider is open. | `low+1 heap+5 log a low-1 heap+6 heap-6 heap-5`, then `value 3` |
@@ -72,6 +73,6 @@ task_outlives, task_wrapped and task_component at the same offsets and leaves
 task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
-turn_words, turn_scopes, turn_table, turn_times, turn_race, turn_join,
+turn_words, turn_scopes, turn_sequence, turn_table, turn_times, turn_race, turn_join,
 turn_joins_failed, turn_join_nested, turn_race_tasks, turn_nested and turn_loop. A provider
 and an operand around a pause are unsupported there, and so is turn_arena.

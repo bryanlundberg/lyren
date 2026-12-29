@@ -41,6 +41,20 @@ and two levels, its binding and the group behind its failure arm. A call whose v
 more than one word, a match, a part and an `attempt` take a third word. A call that
 [cannot fail](lowering.md) takes two words and one level. So a sum of 14 calls that can
 fail fits, and one of 19 that cannot.
+A checked call returning unit can instead take just the level of its
+success arm. The three words of the call stay inside the match subject.
+When those temporary names would exceed the variable budget, the call
+keeps its usual pair. At a [pause](turns.md#functions-that-pause), the
+child waits in result word zero only until the failure check selects
+the arm that saves the frame. Success and failure leave that word alone.
+The resumed function omits the indentation of checks it has already passed.
+
+In the [pause sweep](https://github.com/ubugeeei-prod/lyren/issues/6847),
+the input of `step` is the only word saved even at the 32nd call.
+[turn_sequence](../../tests/compiler/placement/values/turn_sequence.lyr)
+also checks the first call with a child frame and a peer on the queue.
+Each point still lowers the entire function.
+
 A value takes the names of its words once, also where they lie apart. A record of 30
 words that is made and boxed fits one function, but two of them that calls gave do not
 live in one at a time.
