@@ -300,3 +300,250 @@ let second_type := (
     message := "The second input is a bool.",
   ),
 )
+
+// Without a signature the clauses are one function too, since their patterns admit one
+// common type: none and some tell an option for the second input, and f, which each
+// clause names, stays an input. The body leaves the rest open, so lift takes
+// (a -> b) -> option a -> option b, and each call chooses a and b.
+let lift_beside := (
+  id := "TYP.CLAUSE.180",
+  source := raw """
+    let lift :=
+      | f none     -> none
+      | f (some x) -> some (f x)
+
+    let flip : bool -> bool :=
+      | true  -> false
+      | false -> true
+
+    let main : () -> (option u32, option bool) :=
+      | () -> (
+        let bonus := u32 10;
+        (lift (| n -> n + bonus) (some (u32 2)), lift flip (some true))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(some 12, some false)", native := pass),
+)
+
+// or_else takes a -> option a -> a, here at u32 and at bool. The generator does not
+// write the untyped function for two types yet, though it does with the type written.
+let default_beside := (
+  id := "TYP.CLAUSE.181",
+  source := raw """
+    let or_else :=
+      | d none     -> d
+      | d (some x) -> x
+
+    let main : () -> (u32, bool) :=
+      | () -> (or_else (u32 7) (some (u32 2)), or_else false none)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, false)", native := pending),
+)
+
+// A map over records with a clause value that captures bonus and calls both: 2 + 10
+// for the level of R001 and bonus for the missing one.
+let map_beside := (
+  id := "TYP.CLAUSE.182",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : option u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let or_else :=
+      | d none     -> d
+      | d (some x) -> x
+
+    let lift :=
+      | f none     -> none
+      | f (some x) -> some (f x)
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus := u32 10;
+        let rules := cons (
+          rule (id := "R001", level := some 2),
+          cons (rule (id := "R002", level := none), nil)
+        );
+        let levels := map (
+          | r -> or_else bonus (lift (| l -> l + bonus) r.level)
+        ) rules;
+        sum levels
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "22", native := pass),
+)
+
+// Both columns are patterns, so both inputs are parts of the subject, and zip takes
+// option a -> option b -> option (a, b). The generator does not write it yet.
+let both_columns := (
+  id := "TYP.CLAUSE.183",
+  source := raw """
+    let zip :=
+      | none _            -> none
+      | _ none            -> none
+      | (some x) (some y) -> some (x, y)
+
+    let main : () -> (option (u32, bool), option (bool, u32)) :=
+      | () -> (zip (some (u32 1)) (some true), zip none (some (u32 3)))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(some (1, true), none)", native := pending),
+)
+
+// d moves out in one arm and drops in the other, as with or_else : a -> option a -> a
+// written, which gives the same drops.
+let owner_beside := (
+  id := "TYP.CLAUSE.184",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let or_else :=
+      | d none     -> d
+      | d (some x) -> x
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let given := or_else (first (box 1)) (some (first (box 2)));
+        let kept  := or_else (first (box 3)) none;
+        end given + end kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "10",
+    drops := ("or_else", "or_else", "end", "end", "end", "end"),
+    destroys := ("first", "box", "first", "box", "first", "box"),
+    native := pending,
+  ),
+)
+
+// The result u32 tells a, and true is no u32.
+let beside_mismatch := (
+  id := "TYP.CLAUSE.185",
+  source := raw """
+    let or_else :=
+      | d none     -> d
+      | d (some x) -> x
+
+    let main : () -> u32 :=
+      | () -> or_else true (some (u32 2))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 6, text := "true"),
+    message := "Expected u32, found bool.",
+  ),
+)
+
+let beside_missing := (
+  id := "TYP.CLAUSE.186",
+  source := raw """
+    let or_else :=
+      | d (some x) -> x
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "|"),
+    message := "No clause takes none.",
+  ),
+)
+
+// both copies d, and a first owns a box.
+let beside_copied := (
+  id := "TYP.CLAUSE.187",
+  source := raw """
+    let first := new (box u32)
+
+    let both :=
+      | d none     -> (d, d)
+      | d (some x) -> (x, d)
+
+    let main : () -> (first, first) / alloc :=
+      | () -> both (first (box 1)) none
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 8, text := "both"),
+    message := "both copies its first input, and a first owns a box.",
+  ),
+)
+
+let beside_moved := (
+  id := "TYP.CLAUSE.188",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let or_else :=
+      | d none     -> d
+      | d (some x) -> x
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let kept  := first (box 1);
+        let given := or_else kept none;
+        end kept + end given
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 14, text := "kept"),
+    message := "An earlier use moved kept, and a first does not copy.",
+  ),
+)
