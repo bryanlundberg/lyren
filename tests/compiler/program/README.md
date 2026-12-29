@@ -16,6 +16,10 @@ workers gets [15 MiB](../../../lyren/generate/room.lyr). To reproduce
 shows. To add one, write both files. A program without its `.out` and an `.out` without
 its program stop the replay, and it prints how many runs passed.
 
+[arguments.lyr](arguments.lyr) receives a 144-byte word, `x`, an empty word and
+`end`. Repeated reads used to fill the name area after 2,218 copies of that
+first argument. Both native backends receive the same words.
+
 [dns.txt](dns.txt) is an S0 test of the packed runtime itself. Two sockets on
 ephemeral UDP ports exchange DNS packets on loopback. The replay checks server families,
 port and address widths, both question types, interrupted storage, a short record,

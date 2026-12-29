@@ -15,11 +15,19 @@ let host_argument : bytes -> u32 -> (u32, u32) :=
   | m index -> match index < argc 0 - 1 with
     | false -> (0, 0)
     | true  -> (
-      let length := host_arg (index + 1, alloc 0);
-      let copy   := name_bytes m length;
-      let _      := host_arg (index + 1, copy);
+      // host_arg returns the full length even when only a prefix fits.
+      // Copy just that length. Bytes after a shorter argument can be stale.
+      let room   := waiting_records 1;
+      let length := host_arg (index + 1, room);
       let start  := built_room m length;
-      let _      := copy_label m copy 0 (size copy) start;
+      let copy   := match size room < length with
+        | false -> room
+        | true  -> (
+          let full := waiting_records ((length + 7) / 8);
+          let _    := host_arg (index + 1, full);
+          full
+        );
+      let _ := copy_label m copy 0 length start;
       match utf8_end m start (start + length) = start + length with
         | true  -> (2, text_over m (built_octets m length) length)
         | false -> machine_stop_pair m "An argument is not text" 1
