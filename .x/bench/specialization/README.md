@@ -22,6 +22,12 @@ Use distinct filename prefixes such as `mono-r3` and `R3` on macOS.
 The [verifier](verify.lyr) counts fixed fragments of the input and output
 printers. Update those checks when deliberately changing printer syntax.
 It also runs the emitted function on all byte values, 2^31 and 2^32 − 1.
+The [full Lyren contract](core/contract.lyr) predicts the counts and values
+independently of the generator. From the root after boot, run its
+[eight-leaf check](core/check.lyr) with
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/specialization/core/check.lyr`.
+It exits with status zero and writes nothing on success.
+
 For a leaf with key k the value is 17x + k. Each join triples the left
 operand and adds the right one. Total weight is n². Each bit of a zero-based
 index is set on one quarter of the weight, so consecutive one-based keys
@@ -38,7 +44,7 @@ of benchmark sources except for the pass, which uses repository paths.
 | generate | [generate.lyr](generate.lyr) alone in full Lyren |
 | pass | Dependent checker, specializer and function entry as shown below |
 | program | `operations.lyr`, `body.lyr`, `entry.lyr` |
-| checked | `case.lyr`, `operations.lyr`, `body.lyr`, `verify.lyr` |
+| checked | Joined `case.lyr` and `operations.lyr`, then `body.lyr`, `verify.lyr` |
 
 On Darwin arm64 run `./x boot` once, then these commands from the repository
 root. The checker needs the
@@ -54,6 +60,7 @@ tools=$(dirname "$lyr")/workspace-tools
 b=.x/bench/specialization
 d=lyren/compiler/dependent
 "$lyr" build --dialect full "$b/generate.lyr" --out "$w/generate"
+bash .x/join.sh -- "$b"/{case,operations}.lyr > "$w/verifier-head.lyr"
 bash .x/join.sh "$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr \
   "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums}}.lyr \
   "$d"/{higher,kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence}.lyr \
@@ -86,7 +93,7 @@ time "$w/generate" < "$w/case.in" > "$w/source.lyr"
 time "$w/pass" < "$w/source.lyr" > "$w/sample"
 cmp "$w/body.lyr" "$w/sample"
 cat "$b/operations.lyr" "$w/body.lyr" "$b/entry.lyr" > "$w/program.lyr"
-cat "$b"/{case,operations}.lyr "$w/body.lyr" "$b/verify.lyr" > "$w/checked.lyr"
+cat "$w/verifier-head.lyr" "$w/body.lyr" "$b/verify.lyr" > "$w/checked.lyr"
 ```
 
 After compiling both units, give the tiny program one zero byte. Feed the
@@ -107,7 +114,8 @@ du -k "$w"/{source.lyr,body.lyr,program}
 
 The [probe driver](../../probes.lyr) links [report.lyr](report.lyr) as a separate
 LRP7 process. It builds the standalone compiler once and shares it between
-the native comparison and specialization cases.
+the native comparison and specialization cases. It joins the verifier
+prefix once before the rejection cases and reuses it for every body.
 
 Run the integrated probes’ `native` command with a fresh absolute
 scratch directory containing the current `bind`, `link`, packed `lyr` and
