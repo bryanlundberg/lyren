@@ -46,11 +46,15 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Each call to `run` creates an independent group. `maxWorkers` limits the
-number of outstanding children across scopes, from 0 to 16, default 16.
-A scope of size n can use at most n − 1 children. Use `maxWorkers: 0` to
-run locally, including on a page without `SharedArrayBuffer`. The generated
-host rejects a positive limit there. A failed Worker rejects the run and
+Each call to `run` creates its own pool. The host starts Workers on demand
+and reuses them across scopes once the parent has read the last result word.
+The pool keeps idle Workers until the run finishes, fails or is cancelled.
+`maxWorkers` limits the number of outstanding children across scopes, from
+0 to 16, default 16. A scope of size n can use at most n − 1 children.
+Use `maxWorkers: 0` to run locally, including on a page without
+`SharedArrayBuffer`. The generated host rejects a positive limit there.
+
+A failed Worker rejects the run and
 the host terminates the remaining children. [Aborting a run](promises.md#stop-a-run)
 also interrupts pending joins and stops the children. A guest cancellation joins
 already started tasks before releasing their shared records.
@@ -67,12 +71,13 @@ handles also stay local. The parent handles timers through the same
 also handles all [Promise imports](promises.md), including [file
 reads](files.md). An import can use the same callback with or without workers.
 
-Each child gets a fresh Worker and a private 17-page memory snapshot
-including both stacks. The host shares the compiled module and a separate
-table of lock records. No Wasm heap pointer is shared. Startup and copying
-cost time, so use coarse tasks. A CPU-intensive local task can occupy the
-calling thread until its next suspension. This path uses neither JSPI nor
-WASI component futures.
+Each task sent to a Worker gets a fresh Wasm instance and a private 17-page
+memory snapshot including both stacks. The host shares the compiled module
+and a separate table of lock records. No Wasm heap pointer is shared.
+Reusing a Worker saves startup time. Copying still costs time, so use
+coarse tasks. A CPU-intensive local task can occupy the calling thread
+until its next suspension. This path uses neither JSPI nor WASI component
+futures.
 
 ## Supply a host
 
@@ -138,8 +143,9 @@ module and shared table. Instantiate the same module in the child, restore
 the four fields, then call `poll(0)`. The PC already points past operation 3.
 A fresh instance reads a zero reply and follows the child
 branch. The parent receives the job ID and can start more tasks before
-joining. Discard the group on a trap or worker failure. Replaying a launch
-could duplicate a write.
+joining. A custom host can reuse a Worker after operation 5 reads word 2.
+Give the next job a new ID, snapshot and instance. Discard the group on a
+trap or worker failure. Replaying a launch could duplicate a write.
 
 Allocate an `Int32Array` over a zeroed `SharedArrayBuffer(512 * 176)` per
 run. The parent [pins the records](../../generate/program_mutexes.lyr)

@@ -495,6 +495,64 @@ test('scope and host bound real workers, with independent runs and shared writes
   await assert.rejects(run({ wasm, maxWorkers: 17 }), RangeError)
 })
 
+function workerScopes(name, expression, extra = '') {
+  const source = readFileSync(workers, 'utf8').replace('(run 1, run 4)', expression)
+  writeFileSync(file(name + '.lyr'), source + extra)
+  build(file(name + '.lyr'), name, '--js', null, true)
+  return import(pathToFileURL(file(name + '.js')))
+}
+
+test('successive scopes reuse workers within one run', async t => {
+  const { run } = await workerScopes('reuse', '(run 4, run 3, run 4)')
+  const wasm = bytes('reuse')
+  const sends = new Map()
+  const send = Worker.prototype.postMessage
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot) sends.set(this, (sends.get(this) ?? 0) + 1)
+    return send.call(this, message, ...rest)
+  })
+  const value = 'value ((31, 5, 6), (31, 4, 5), (31, 5, 6))\n'
+  const start = () => run({ wasm, maxWorkers: 2 })
+  assert.deepEqual(await Promise.all([start(), start()]), [value, value])
+  assert.deepEqual([...sends.values()], [3, 3, 3, 3])
+})
+
+test('an exit on reuse rejects the join', { timeout: 10000 }, async t => {
+  const { run } = await workerScopes('lost', '(run 2, run 2)')
+  const send = Worker.prototype.postMessage
+  const sent = []
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot) {
+      sent.push(this)
+      if (sent.length === 2) {
+        this.terminate()
+        return
+      }
+    }
+    return send.call(this, message, ...rest)
+  })
+  await assert.rejects(run({ wasm: bytes('lost') }), /Worker exited early/)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1], sent[0])
+})
+
+test('aborting a parent wait stops idle workers', { timeout: 10000 }, async t => {
+  const { run } = await workerScopes('idle', '(run 3, pass_time 1 0)',
+    '\nlet pass_time : u32 -> u32 -> () / async\n')
+  const exits = []
+  function track(worker) {
+    exits.push(new Promise(resolve => worker.once('exit', resolve)))
+  }
+  process.on('worker', track)
+  t.after(() => process.off('worker', track))
+  const stop = new AbortController()
+  const wait = () => stop.abort(new Error('cancelled during wait'))
+  await assert.rejects(run({ wasm: bytes('idle'), wait, signal: stop.signal }),
+    error => error === stop.signal.reason)
+  assert.equal(exits.length, 2)
+  await Promise.all(exits)
+})
+
 test('a contended parent parks, wakes and retries without blocking JS', async t => {
   build(workers, 'busy', '--js', null, true)
   const { run } = await import(pathToFileURL(file('busy.js')))

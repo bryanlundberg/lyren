@@ -19,7 +19,9 @@ for (const name of ['stream', 'parallel', 'byte_stream', 'write']) {
   const program = parallel ? source
     .replace('async, future', 'async, future, scope, spawn')
     .replace('-> receive 0', `-> with (scope 2) (
-    let a := spawn (future (u32 42));
+    let first := spawn (future (u32 40));
+    let x := first.await;
+    let a := spawn (future (x + 2));
     let b := receive 0;
     (a.await, b)
   )`) : source

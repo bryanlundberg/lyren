@@ -17,6 +17,7 @@ export async function run({
   const node = typeof process !== 'undefined' && process.versions?.node
   const Worker = node && maxWorkers
     ? (await import('node:worker_threads')).Worker : globalThis.Worker
+  const pool = []
   const jobs = new Map()
   let next = 0
   // Do not accumulate a Promise.race reaction on a pending worker failure
@@ -25,6 +26,30 @@ export async function run({
   const fail = error => failure.abort(error)
   const signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
   const requests = promiseHost(readFile ? { ...imports, readFile } : imports, wait, signal)
+
+  function startWorker() {
+    const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })
+    const slot = { worker, job: null }
+    pool.push(slot)
+    const done = data => {
+      if (data.error) return fail(new Error(data.error))
+      slot.job.result = data
+      slot.job.resolve()
+    }
+    if (node) {
+      worker.on('message', done)
+      worker.once('error', fail)
+      worker.once('exit', code => {
+        if (pool.includes(slot)) fail(new Error('Worker exited early (' + code + ')'))
+      })
+    } else {
+      worker.onmessage = e => done(e.data)
+      worker.onerror = e => fail(e.error ?? new Error(e.message))
+      worker.onmessageerror = () => fail(new Error('Invalid worker message'))
+    }
+    return slot
+  }
+
   const host = {
     signal,
     wait: requests.suspend,
@@ -33,37 +58,26 @@ export async function run({
     available: () => Number(jobs.size < maxWorkers),
     spawn({ memory, pc, sp, rp }) {
       const id = ++next
-      const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })
+      const slot = pool.find(s => s.job === null) ?? startWorker()
       const { promise, resolve } = Promise.withResolvers()
-      const job = { worker, promise }
-      jobs.set(id, job)
-      const done = data => {
-        if (data.error) return fail(new Error(data.error))
-        job.result = data
-        resolve()
-        worker.terminate()
-      }
-      if (node) {
-        worker.once('message', done)
-        worker.once('error', fail)
-        worker.once('exit', code => {
-          if (!job.result) fail(new Error('Worker exited early (' + code + ')'))
-        })
-      } else {
-        worker.onmessage = e => done(e.data)
-        worker.onerror = e => fail(e.error ?? new Error(e.message))
-        worker.onmessageerror = () => fail(new Error('Invalid worker message'))
-      }
+      slot.job = { promise, resolve, result: null }
+      jobs.set(id, slot)
       const snapshot = {
         memory: memory.buffer.slice(0), pc: pc.value, sp: sp.value, rp: rp.value,
       }
-      worker.postMessage({ module, words, snapshot }, [snapshot.memory])
+      slot.worker.postMessage({ module, words, snapshot }, [snapshot.memory])
       return id
     },
-    join: id => jobs.get(id).promise,
+    join: id => jobs.get(id).job.promise,
     word(id, index) {
-      const { result } = jobs.get(id)
-      if (index === 2) jobs.delete(id)
+      const slot = jobs.get(id)
+      const { result } = slot.job
+      // Only the last read retires the job. Until then it counts against
+      // maxWorkers and its result belongs to this join.
+      if (index === 2) {
+        jobs.delete(id)
+        slot.job = null
+      }
       return result[index]
     },
   }
@@ -71,6 +85,6 @@ export async function run({
     return await drive(module, words, host)
   } finally {
     requests.close()
-    for (const job of jobs.values()) job.worker.terminate()
+    while (pool.length) pool.pop().worker.terminate()
   }
 }

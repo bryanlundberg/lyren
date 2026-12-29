@@ -8,7 +8,7 @@ type Options = {
   /** Explicit file capability. Return a positive errno for a guest I/O error. */
   readFile?: (path: string, options: { signal: AbortSignal, lifetime: AbortSignal }) =>
     Uint8Array | { errno: number } | PromiseLike<Uint8Array | { errno: number }>
-  /** Concurrent children per run, 0..16. Zero runs every task locally. */
+  /** Workers per run, 0..16. Reused across scopes. Zero runs every task locally. */
   maxWorkers?: number
 }
 
