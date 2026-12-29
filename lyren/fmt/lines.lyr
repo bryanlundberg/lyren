@@ -165,22 +165,31 @@ let declares_block : bytes -> u32 -> u32 -> bool :=
 // than it opened, so an input list that wraps has no labels here.
 let read_line : (bytes, bytes, u32, u32, u32) -> u32 :=
   | (text, rows, i, row, depth) -> (
-    let x     := get (text, i);
-    let start := cell rows row table.depth;
-    let _     := match depth < cell rows row table.lowest with
+    let _ := match depth < cell rows row table.lowest with
       | true  -> set_cell rows row table.lowest depth
       | false -> 0;
+    read_level (text, rows, i, row, depth)
+  )
+
+// Only a bracket can change the depth. Return to read_line at each one, even
+// when a later bracket on this line brings the depth back to its start.
+let read_level : (bytes, bytes, u32, u32, u32) -> u32 :=
+  | (text, rows, i, row, depth) -> (
+    let x := get (text, i);
     match x with
       | 0   -> end_line (rows, i, row, depth)
+      | 9   -> read_level (text, rows, i + 1, row, depth)
       | 10  -> end_line (rows, i + 1, row, depth)
+      | 13  -> read_level (text, rows, i + 1, row, depth)
+      | 32  -> read_level (text, rows, i + 1, row, depth)
       | 34  -> (
         let end := code_end rows row (scan.past_quoted text (i + 1));
-        read_line (text, rows, end, row, depth)
+        read_level (text, rows, end, row, depth)
       )
       | 255 -> (
         let stop := literal_stop text (i + 1);
         match get (text, stop) with
-          | 255 -> read_line (text, rows, code_end rows row (stop + 1), row, depth)
+          | 255 -> read_level (text, rows, code_end rows row (stop + 1), row, depth)
           | _   -> (
             let _ := code_end rows row stop;
             let _ := table.set_kind rows (row + 1) literal_row;
@@ -193,14 +202,15 @@ let read_line : (bytes, bytes, u32, u32, u32) -> u32 :=
       | 93  -> read_line (text, rows, code_end rows row (i + 1), row, depth - 1)
       | 123 -> read_line (text, rows, labels.past_open text rows row i, row, depth + 1)
       | 125 -> read_line (text, rows, code_end rows row (i + 1), row, depth - 1)
-      | _ when layout x -> read_line (text, rows, i + 1, row, depth)
       | _ when x * 256 + get (text, i + 1) = 12079 ->
-        read_line (text, rows, line_feed text i, row, depth)
+        read_level (text, rows, line_feed text i, row, depth)
       | _ -> (
-        let _ := match depth = start with
+        let _ := match depth = cell rows row table.depth with
           | true  -> read_sign text rows i row
           | false -> 0;
-        read_line (text, rows, code_end rows row (i + 1), row, depth)
+        // No byte that after_name consumes can start a sign, comment or quote.
+        let end := after_name text (i + 1);
+        read_level (text, rows, code_end rows row end, row, depth)
       )
   )
 

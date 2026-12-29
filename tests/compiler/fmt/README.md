@@ -59,6 +59,11 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | S0 output page | The indentation case with two more comments | The first comment ends the 262,144-byte page. The next four bytes follow it in order |
 | S0 write at the fuel limit | A match indented by 230 spaces with 890 inline arms, formatted with `--write` | A complete layout and the path on success. If the filter runs out of fuel, the file stays unchanged, stdout stays empty and stderr names the file |
 
+In the last example of [bodies.in](bodies.in), one line closes a group and
+opens another. It ends at its starting depth, but the labels belong to
+different groups. Only `x` and `wide` align. The comma after `seed` in the
+last row leaves two labels on one line, which stays out of the column.
+
 A limit or a refused argument exits with status 1, prints nothing on
 stdout and one line on stderr, and the next run succeeds.
 
