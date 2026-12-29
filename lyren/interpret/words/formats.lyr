@@ -1,0 +1,77 @@
+// f32 and f64 have prelude words. The evaluator assigns two more codes
+// to float 16 and float 128. Fast values use the same bits and operations.
+let env.core.(
+  arith.(mod),
+  bool.(bool, false, true),
+  num.(u32),
+)
+
+let {pub} word_float : u32 := 57
+
+let {pub} word_f32 : u32 := 58
+
+let {pub} word_f64 : u32 := 59
+
+let {pub} word_f16 : u32 := 256
+
+let {pub} word_f128 : u32 := 257
+
+let {pub} fast_format : u32 := 512
+
+// Exponent bits and significand bits including the leading one.
+// Only one fast marker is valid. Wider integer codes must not alias
+// a format even when the low bits coincide.
+let {pub} float_shape : u32 -> (u32, u32) :=
+  | word -> match word < fast_format * 2 with
+    | false -> (0, 0)
+    | true  -> match mod word fast_format with
+      | 58  -> (8, 24)
+      | 59  -> (11, 53)
+      | 256 -> (5, 11)
+      | 257 -> (15, 113)
+      | _   -> (0, 0)
+
+// Exact fractions use floating value records but have no binary format.
+let {pub} word_rational : u32 := 74
+
+let {pub} float_word : u32 -> bool :=
+  | word -> match word with
+    | _ when word = word_rational -> true
+    | _ -> (
+      let (_, kept) := float_shape word;
+      0 < kept
+    )
+
+let {pub} quad_word : u32 -> bool :=
+  | word -> (
+    let (_, kept) := float_shape word;
+    match kept with
+      | 113 -> true
+      | _   -> false
+  )
+
+// The exponent field of one for each supported binary format.
+let {pub} exponent_bias : u32 -> u32 :=
+  | word -> (
+    let (bits, _) := float_shape word;
+    match bits with
+      | 5  -> 15
+      | 8  -> 127
+      | 11 -> 1023
+      | 15 -> 16383
+      | _  -> 0
+  )
+
+// Only binary16 leaves room above the sign in the most significant word.
+let {pub} float_sign : u32 -> u32 :=
+  | word -> match mod word fast_format with
+    | 256 -> 32768
+    | _   -> 2147483648
+
+// The sign lives in the high word of a double and the low word of a
+// single or half. A quadruple keeps its lower words in another record.
+let {pub} narrow_magnitude : u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | word high low -> match mod word fast_format with
+    | 59  -> (2147483647 < high, mod high 2147483648, low)
+    | 256 -> (32767 < low, high, mod low 32768)
+    | _   -> (2147483647 < low, high, mod low 2147483648)

@@ -5,6 +5,12 @@ How the [reference evaluator](README.md) runs `float 16`, `f32`, `f64` and
 [chapter 14](../.x/spec/14-data.md#approximation-and-mathematical-evidence)
 and [numeric profile 1](../.x/spec/15-numeric.md#floating-semantics).
 
+The evaluator and the trace printer share the [format table](words/formats.lyr)
+in the full dialect. It gives exponent and significand widths for the four binary
+formats, with or without one fast marker. A rational uses the same record kind
+but has no exponent field. The evaluator also uses this module for the exponent
+bias and for separating a sign from the magnitude of a half, single or double.
+
 ## Literals
 
 A numeral is an exact rational. It rounds once, straight to its type, to

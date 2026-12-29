@@ -14,7 +14,8 @@ it observed as a trace, and the observer filter `observe` prints that trace in o
 The lists [run.files](run.files) and [observe.files](observe.files) name their files.
 Both start with [memory.lyr](memory.lyr). Follow [shared.files](shared.files)
 for the common inputs in order. The [module writer](../modules/README.md)
-lowers [scalar widths](words/widths.lyr) before either filter is built.
+lowers [floating formats](words/formats.lyr) and [scalar widths](words/widths.lyr)
+before either filter is built.
 [arena.lyr](arena.lyr) holds the registers, tables, limits, outcomes and value
 records. [numbers.lyr](numbers.lyr) reads integer words from those records.
 [trace.lyr](trace.lyr) records events and lays out what the run leaves for
