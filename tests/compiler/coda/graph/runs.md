@@ -230,3 +230,26 @@ of the module. The lines `wasi_send` send bytes from the end of the memory, from
 that the call borrows itself, and from places behind the end, where a sum of 32 bits would
 wrap. The engine has only the stream 1 and ends a run at `proc_exit` whatever the status is.
 Wasmtime has the rest in the [checks of the full dialect](../../../../.x/command_tests.lyr).
+
+## Covered bytes
+
+In [covered_bytes](modules/covered_bytes.coda), a successful check of
+`4*x < 65536` implies that the last possible address of the first byte
+is 65532. Checking `4*x + 3` also covers the four bytes. Checking
+`4*x + 4` can let the sum wrap to zero when the first byte is at
+0xfffffffc. The [gather pass](../../../../coda/graph/gather.lyr) uses
+the [same implication](../../../../coda/graph/affine_gaps.lyr) as
+the pass that removes [checks](../../../../coda/graph/checks.md#scaled-fields).
+The check still has to dominate the access.
+
+For `triple`, the checked word `6*x` can be any even number below
+21846. Tripling the largest, 21844, leaves room for four bytes. In
+`further`, the limit admits 21846 as well, so the first store can
+already trap. In `half`, changing x by 2^30 leaves `4*x` unchanged
+but can move `2*x` by half a word's range.
+
+In `read` the four loads can go even across a charge. In `before`
+the first can trap before that charge. With only one unit left, the
+run must trap on input -1 and exhaust its budget on input zero. See
+the [result](modules/covered_bytes_less.coda), [calls](data.txt),
+[edits](remaining.txt) and [instruction counts](steps.txt).

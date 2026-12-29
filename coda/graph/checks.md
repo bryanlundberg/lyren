@@ -272,6 +272,9 @@ too few units would [end there](../.x/spec/semantics.md) and no longer trap at t
 A later load of the whole word also gets it from one store, and a processor has to wait
 longer for a word that two stores have written.
 
+The check may [cover every byte](../../tests/compiler/coda/graph/runs.md#covered-bytes)
+even when the scales differ or the checked word can wrap.
+
 ### Tagged byte addresses
 
 For each check, load and store, [project](affine.lyr) the address at
