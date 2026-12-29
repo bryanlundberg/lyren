@@ -38,6 +38,7 @@ let main : u32 -> u32 :=
     let _      := module_limit driver dir;
     let _      := parse_limits driver dir;
     let _      := many_findings driver dir;
+    let _      := many_repairs  driver dir;
     let _      := wide_source driver dir;
     let tool   := under (arg 1) "diagnostics";
     let _      := diagnostic_packet tool;
@@ -436,9 +437,7 @@ let missing_files : u32 -> u32 -> u32 -> u32 :=
     | 97 -> args
     | _  -> (
       let path := cat (literal "part") (digits i) (literal ".lyr");
-      let head := literal "let a : u32 := mod 42 3\nlet b := some true\n";
-      let tail := literal "let c := ok \"hello\"\nlet d : string := \"d\"\n";
-      let _    := save (join dir path) (append head tail);
+      let _    := save (join dir path) (missing_body 0);
       missing_files dir (cat args (literal "\t") path) (i + 1)
     )
 
@@ -492,3 +491,35 @@ let long_excerpt : u32 -> u32 :=
     let caret  := cat (literal "\n  | ") indent (literal help);
     ensure (same text (cat header span caret)) "Unexpected long excerpt.\n"
   )
+
+let missing_body : u32 -> u32 :=
+  | _ -> (
+    let head := literal "let a : u32 := mod 42 3\nlet b := some true\n";
+    let tail := literal "let c := ok \"hello\"\nlet d : string := \"d\"\n";
+    append head tail
+  )
+
+// Copying the whole file and all rows into fresh buffers for each repair
+// exhausted the driver before the first module could get its imports.
+let many_repairs : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let path := under dir "repairs.lyr";
+    let _    := save path (repair_parts (missing_body 0) 0 0);
+    let args := "\tfix\t--dialect\tfull\trepairs.lyr";
+    let (fixed, _) := answered driver dir args 0;
+    let a    := literal "let env.core.arith.(mod)\nlet env.core.bool.(true)\n";
+    let b    := literal "let env.core.num.(u32)\nlet env.core.option.(some)\n";
+    let c    := literal "let env.core.result.(ok)\nlet env.core.text.(string)\n\n";
+    let body := append (cat a b c) (missing_body 0);
+    let _    := ensure (same fixed (repair_parts body 0 0)) "Lost an import.\n";
+    let _    := save path fixed;
+    prints driver dir "\tfix\t--dialect\tfull\t--check\trepairs.lyr" ""
+  )
+
+let repair_parts : u32 -> u32 -> u32 -> u32 :=
+  | body text i -> match i with
+    | 64 -> text
+    | _  -> (
+      let header := cat (literal "let env.module := env.part") (digits i) (lf 0);
+      repair_parts body (cat text body header) (i + 1)
+    )

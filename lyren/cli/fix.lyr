@@ -8,7 +8,7 @@
 // changes files in place, and --check exits with 1 if one would change. Both name it.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, get, put)
 
 let fix_command : u32 -> u32 :=
   | _ -> match matches (option 2) "--dependent" with
@@ -107,7 +107,17 @@ let repaired : fix_kind -> u32 -> u32 -> u32 :=
       | finished lines -> lines
       | stopped _      -> explain files (framed "v" 0 image);
     let (texts, start) := root_texts files (joined_parts files) 0 0;
-    repair_rows source texts start rows (length rows)
+    match length rows with
+      | 0   -> source
+      | end -> (
+        // A new line adds at most eight bytes around the path. A list
+        // grows by at most twice the names plus two, see longer_list.
+        // Each row includes the full path and two positions.
+        let n := length source;
+        let b := alloc (n + end * 2 + 1);
+        let _ := read_store (source + 4) b 0 n;
+        repair_rows b texts start (buffer rows) end n
+      )
   )
 
 // The text of the last file and where it starts in the unit.
@@ -119,29 +129,47 @@ let root_texts : bytes -> bytes -> u32 -> u32 -> (file_texts, u32) :=
 // The rows from the last one to the first, so that the places of the rows that are left
 // stand in front of each change. A row for a place in front of the file belongs to a module
 // that the file imports.
-let repair_rows : u32 -> file_texts -> u32 -> u32 -> u32 -> u32 :=
-  | source texts start rows end -> match end with
-    | 0 -> source
+let repair_rows : bytes -> file_texts -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b texts start rows end n -> match end with
+    | 0 -> record_bytes b 0 n
     | _ -> (
       let (from, place, top, row) := last_import texts start rows end;
       match place < start with
-        | true  -> source
+        | true  -> record_bytes b 0 n
         | false -> (
-          let edit := edit_import (buffer source) top (length source) row;
-          repair_rows (edited source edit) texts start rows from
+          let import_edit (at, to, text, count) := edit_import b top n row;
+          let next := at + count;
+          let _    := match to < next with
+            | true  -> shift_tail b to n (next - to)
+            | false -> copy_run b to b next (n - to + 1);
+          let _ := copy_run text 0 b at count;
+          repair_rows b texts start rows from (n - to + next)
         )
+    )
+
+// Move the tail with its trailing zero, starting at the end where a
+// forward copy would overwrite bytes that it had yet to read.
+let shift_tail : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at i gap -> match i - at with
+    | 0 -> put (b, i + gap, get (b, i))
+    | n when n < 4 -> (
+      let _ := put (b, i + gap, get (b, i));
+      shift_tail b at (i - 1) gap
+    )
+    | _ -> (
+      let _ := store_word b (i + gap - 3) (load_word b (i - 3));
+      shift_tail b at (i - 4) gap
     )
 
 // The last row, the use that needs it and the start of its module in the file.
 // Both fix and expand read the places before changing the source.
-let last_import : file_texts -> u32 -> u32 -> u32 -> (u32, u32, u32, import_row) :=
-  | texts start rows end -> (
-    let b     := buffer rows;
+let last_import : file_texts -> u32 -> bytes -> u32 -> (u32, u32, u32, import_row) :=
+  | texts start b end -> (
     let from  := line_begin b (end - 1);
     let used  := byte_after b from 64;
     let begun := byte_after b used 64;
-    let place := read_count (slice rows used  (begun - 1)) 0 0;
-    let begin := read_count (slice rows begun (end   - 1)) 0 0;
+    let place := decimal_at b used  0;
+    let begin := decimal_at b begun 0;
     let top   := match start < begin with
       | false -> 0
       | true  -> (
@@ -152,7 +180,3 @@ let last_import : file_texts -> u32 -> u32 -> u32 -> (u32, u32, u32, import_row)
     let row := import_row (b, from, byte_after b from 40 - 2, used - 1);
     (from, place, top, row)
   )
-
-let edited : u32 -> import_edit -> u32 :=
-  | source (import_edit (from, to, text, n)) ->
-    cat (slice source 0 from) (record_bytes text 0 n) (slice source to (length source))
