@@ -106,6 +106,8 @@ value ok "[3973/1200, 4433/1200]"
 | `at x` | The one number `x` |
 | `around d x` | All numbers at most `d` away from `x` |
 | `plus y x`, `less y x`, `times y x` | `x + y`, `x - y` and `x * y` |
+| `square x` | Tight bounds for one value of `x` multiplied by itself |
+| `sqrt p x` | Tight bounds for square roots on the grid of multiples of 2^-p |
 | `over y x` | The least and greatest values of `x / y` when `y` excludes zero |
 | `has n x` | Whether `n` lies in `x` |
 | `width x` | How far the ends are from each other |
@@ -114,6 +116,17 @@ value ok "[3973/1200, 4433/1200]"
 
 - A product looks at all four products of the ends. `[-2, 3]` times `[-4, 1]` is
   `[-12, 8]`, and no pair of equal ends gives both numbers.
+- `square` uses the same input twice. When zero is in the interval the
+  lower end is zero and only the farther end needs squaring. For a
+  [distance](../../../tests/next/rational/distance.lyr) with horizontal
+  displacement in `[-2, 3]` and height 4, the squared distance lies in
+  `[16, 25]`. Applying `sqrt 0` gives `[4, 5]`.
+- For `sqrt p`, round the lower root down and the upper root up to the
+  requested grid. For example, `sqrt 8` on the point 2 gives
+  `[181/128, 363/256]` since 362² < 2 × 256² < 363². Reject negative
+  inputs and precision outside 0 through 63 with `out_of_range`.
+  Both operations accept either order of ends, reject a zero denominator
+  first with `by_zero` and report `out_of_range` if a reduced end cannot fit.
 - For division, either end of either interval can come first. A divisor
   containing zero, even at an end, or a ratio with a zero denominator gives
   `by_zero`. Only a bound that cannot fit after reduction gives `out_of_range`.

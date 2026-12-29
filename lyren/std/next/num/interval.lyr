@@ -2,14 +2,14 @@
 // exact.md. A step gives the narrowest interval that has each answer for numbers of its
 // inputs, so what one computes with bounds stays between bounds.
 //
-// The ends are ratios of env.std.num.rational, and nothing is rounded. A step fails
-// where an end has no ratio, and allocates nothing.
+// The ends are ratios of env.std.num.rational, and sqrt rounds outward to
+// the requested grid. A step fails where an end has no ratio, and allocates nothing.
 let env.core.(
   arith.(checked, div),
   bool.(bool, false, true),
   effect.(attempt, fail),
   mem.(ref),
-  num.(i64, u32, u64),
+  num.(i64, u32, u64, u128),
   option.(none, option, some),
   result.(err, ok, result),
   text.(string),
@@ -17,7 +17,7 @@ let env.core.(
 let env.std.(
   cmp, num.rational,
   num.rational.(cause, ratio),
-  num.u128.(negative, positive, side, sign, size, turned),
+  num.u128.(low, negative, positive, side, sign, size, turned),
   num.u64,
 )
 
@@ -121,6 +121,101 @@ let quotients : ref ratio -> ref ratio -> ref interval -> interval / fail cause 
     interval (least := low, greatest := high)
   )
 
+// The same number twice. Across zero the smaller square can be interior,
+// so only square the more distant end. The other product may not fit.
+let {pub} square : ref interval -> result interval cause :=
+  | x -> with attempt
+    let ends := ordered x
+    let a    := ends.least
+    let b    := ends.greatest
+    match a.top with
+      | n when 0 ≤ n     -> squares a b
+      | _ when b.top ≤ 0 -> squares b a
+      | _ -> (
+        let left := rational.absolute a?;
+        squares (rational.whole 0) (larger left b)
+      )
+
+let squares : ref ratio -> ref ratio -> interval / fail cause :=
+  | a b -> (
+    let lo := square_end a;
+    let hi := square_end b;
+    interval (least := lo, greatest := hi)
+  )
+
+// ordered already removed common factors. The squares remain coprime.
+let square_end : ref ratio -> ratio / fail cause :=
+  | x -> match (checked.mul x.top x.top, checked.mul x.low x.low) with
+    | (some a, some b) -> ratio (top := a, low := b)
+    | _                -> fail rational.out_of_range
+
+// The tight enclosure of the nonnegative square roots on a grid of
+// multiples of 2^-p. Reject a negative input even at just one end.
+let {pub} sqrt : u32 -> ref interval -> result interval cause :=
+  | _ x when (x.least.low = 0) ∨ (x.greatest.low = 0)      -> err rational.by_zero
+  | p x when 63 < p ∨ x.least.top < 0 ∨ x.greatest.top < 0 -> err rational.out_of_range
+  | p x -> with attempt
+    let a := root_parts p x.least
+    match rational.order x.least x.greatest with
+      | cmp.equal   -> roots p a a
+      | cmp.less    -> roots p a (root_parts p x.greatest)
+      | cmp.greater -> roots p (root_parts p x.greatest) a
+
+let roots : u32 -> (u128, u128) -> (u128, u128) -> interval / fail cause :=
+  | p lower upper -> (
+    let (a, _) := lower;
+    let (b, rest) := upper;
+    let lo := dyadic p a;
+    let hi := match rest with
+      | 0 -> dyadic p b
+      | _ -> dyadic p (b + 1);
+    interval (least := lo, greatest := hi)
+  )
+
+let root_parts : u32 -> ref ratio -> (u128, u128) :=
+  | p x -> match x.low with
+    | 0 -> (0, 0)
+    | b -> (
+      let a     := size x.top;
+      let twice := p + p;
+      match twice with
+        | k when k < 64 ∧ k ≤ u64.leading_zeros a -> (
+          let n := a << (k & 63);
+          let s := u64.root (div n b);
+          (u128 s, u128 (n - s * s * b))
+        )
+        | _ -> (
+          let s := u64.root (div a b);
+          let d := u128 b;
+          root_bits p d ((d + 3) >> 2) (u128 s) (u128 s * d) (u128 (a - s * s * b))
+        )
+    )
+
+// After j bits, s = floor(sqrt(a/b) * 2^j), m = s*b and
+// r = a * 4^j - s*m < 2*m + b. The next bit is 1 if 4*r ≥ 4*m + b.
+// Subtract m before shifting. For j ≤ 62, m ≤ 2^j * sqrt(a*b) < 2^125.5,
+// so even 4*(m+b) fits. The last step needs no further shift.
+let root_bits : u32 -> u128 -> u128 -> u128 -> u128 -> u128 -> (u128, u128) :=
+  | 0 _ _ s _ r -> (s, r)
+  | p _ _ s _ 0 -> (s << (p & 63), 0)
+  | p b quarter s m r when r < m + quarter ->
+    root_bits (p - 1) b quarter (s << 1) (m << 1) (r << 2)
+  | p b quarter s m r ->
+    root_bits (p - 1) b quarter ((s << 1) + 1) ((m << 1) + b) (((r - m) << 2) - b)
+
+// Remove all common twos before checking that the numerator fits.
+let dyadic : u32 -> u128 -> ratio / fail cause :=
+  | _ 0 -> rational.whole 0
+  | p n -> (
+    let shift := match u64.trailing_zeros (low n) with
+      | k when k < p -> k
+      | _            -> p;
+    match n >> (shift & 63) with
+      | a when a < 0x8000000000000000 ->
+        ratio (top := i64 (a & 0x7fffffffffffffff), low := u64 1 << ((p - shift) & 63))
+      | _                             -> fail rational.out_of_range
+  )
+
 // Whether x lies in the interval.
 let {pub} has : ref ratio -> ref interval -> bool :=
   | x bounds -> match rational.order x bounds.least with
@@ -154,9 +249,9 @@ let {pub} sin : ratio -> ratio -> result interval cause :=
 let squared : ref ratio -> result (ratio, u64) cause :=
   | x -> match u64.gcd (size x.top) x.low with
     | 0 -> err rational.by_zero
-    | g -> square (div (size x.top) g) (div x.low g) g
+    | g -> unit_square (div (size x.top) g) (div x.low g) g
 
-let square : u64 -> u64 -> u64 -> result (ratio, u64) cause :=
+let unit_square : u64 -> u64 -> u64 -> result (ratio, u64) cause :=
   | _ 0 _            -> err rational.by_zero
   | a b _ when b < a -> err rational.out_of_range
   | a b g -> match (a * a, checked.mul b b) with

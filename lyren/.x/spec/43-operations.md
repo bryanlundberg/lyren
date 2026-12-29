@@ -430,17 +430,17 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects, folding left from the given identity. Reordering needs a checked law and effect independence |
 | [num.decimal.of_f64, near](../../std/next/exact.md#binary-readings) | rounding, u32 p, f64 x or ref decimal | result decimal cause for x rounded once at p places, or result f64 cause for the nearest binary value with ties to even. Reject nonfinite inputs, scales above 18 and rounded units outside i64 with out_of_range |
 | [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
+| [num.interval.square, sqrt](../../std/next/exact.md#intervals) | ref interval x, with u32 p first for sqrt | result interval cause, tight bounds for the square of one value or outward multiples of 2^-p for square roots. Zero denominators give by_zero. Negative root inputs, p above 63 and unrepresentable ends give out_of_range |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |
 | [stats.repeated](../../std/next/stats.md#frequency-counts) | u64 n, f64 x | sample, empty for zero, otherwise n copies of x with zero spread in range or NaN for nonfinite x |
 | [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
 | proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
 
-Insert retains the resident key on replacement and returns the previous value. Release
-the redundant input key. On capacity failure return both inputs, leaving the container
-unchanged. Require lawful equality and equal-key hash consistency for hashed
-collections. No implicit IEEE NaN key policy. A fixed-capacity small vec never spills
-unless its chosen provider contract permits growth. No implicit entropy or allocator.
+Keep the resident key on replacement, release the spare and return the old value.
+On capacity failure return both inputs unchanged and preserve the container.
+Equal keys must hash alike under lawful equality. No implicit IEEE NaN key policy,
+entropy or allocator. A fixed-capacity small vec spills only if its provider allows.
 See [text operations](14-data.md#text-operations) for boundary evidence, error priority,
 normalization, comparison and borrowed traversal. A failed send transfers nothing.
 Release needs the original allocation identity, even for providers of the same type. A
