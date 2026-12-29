@@ -277,6 +277,18 @@ override removes one log. The four successful runs all return 15.
 Omitting one limit still needs the log effect, and a saved anonymous
 record cannot acquire the missing limit at the call.
 
+The `carry` pins add a ticket to the record in the `bind` calls.
+The [partial application](../../../lyren/interpret/calls.md) now owns
+the first argument, including its default ticket. An uncalled function
+drops the record and ticket in `main`. Calling it directly or after a
+move transfers both drops to `add`. All three log `fill,bound` and
+return 7, so compare the frames and declaration names too.
+
+The capture consumes the record, moving the function consumes the old
+binding, and the first call consumes the function. Putting the record
+in the second position lets both calls supply fresh owners. The two
+limits are 5 and 6, and adding 2 to each gives a total of 15.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -447,6 +459,13 @@ record cannot acquire the missing limit at the call.
 | [bind_none](pins/bind_none.lyr) | override | Suppress both effects. |
 | [bind_effect](pins/bind_effect.lyr) | effects | Require the remaining effect. |
 | [bind_plain](pins/bind_plain.lyr) | direct | Reject a saved anonymous argument. |
+| [carry_idle](pins/carry_idle.lyr) | owned | Drop an unused capture. |
+| [carry_call](pins/carry_call.lyr) | owned | Transfer the owner on call. |
+| [carry_move](pins/carry_move.lyr) | owned | Call after transfer. |
+| [carry_old](pins/carry_old.lyr) | owned | Reject the moved function. |
+| [carry_again](pins/carry_again.lyr) | owned | Reject a second call. |
+| [carry_item](pins/carry_item.lyr) | owned | Reject a moved field read. |
+| [carry_fresh](pins/carry_fresh.lyr) | owned | Supply a fresh owner per call. |
 
 ## Checking destruction
 
