@@ -36,8 +36,8 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
-  b0_files, below, by_name, by_spelling, by_use, count_start, deep, delimiter,
-  direction, file_lines, flatten_package, foreign, graph_end, graph_row, kept,
+  b0_files, below, by_name, by_spelling, by_use, count_start, deep, direction,
+  file_lines, flatten_package, foreign, graph_end, graph_row, header_span, kept,
   left_first, mark_note, may_go, may_stop_early, named, native_files, needs_order,
   note_marked, note_parts, notes_end, oldest_first, opposite, owner_span, path_note,
   place_in, previous_note, product_note, products, products_of, raw_span, right_first,
@@ -50,7 +50,7 @@ let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
 let env.std.text.copy.(append, concat, slice, take)
-let env.std.text.rules.substrings.(after, found, is_at, is_slice, missing)
+let env.std.text.rules.substrings.(is_at, is_slice)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -62,7 +62,7 @@ let main : u32 -> u32 :=
 
 let answer : bytes -> u32 :=
   | input -> (
-    let (_, rows) := raw_span input 0;
+    let (root, width, rows) := header_span input;
     let (valid, end) := graph_end input rows;
     let _ := match valid with
       | true  -> 0
@@ -71,9 +71,8 @@ let answer : bytes -> u32 :=
     let used    := read_notes input (end + 1) last [];
     let files   := last + 1;
     let budget  := decimal_at input 0;
-    let root    := slice (delimiter 9 input 0 + 1) (rows - 1) input;
     let entries := file_lines input files |> table_for input;
-    let _       := add_files entries root files;
+    let _       := add_files entries root width files;
     let limit   := add_notes entries used 1;
     let seen    := add_graph entries rows end [] "" root_rows;
     let (open, sum, rank) := weighed entries budget seen 0 [] 0 false;
@@ -90,7 +89,7 @@ let answer : bytes -> u32 :=
       | 0 -> 0
       | _ -> alloc limit |> marked entries 0 |> print_notes used 1;
     let _ := write 10;
-    print_files entries [] root files
+    print_files entries [] root width files
   )
 
 // Build the notes in use order without a second list for reversal.
@@ -128,27 +127,30 @@ let line := (
   | other_line
 )
 
-let add_files : table -> bytes -> u32 -> u32 :=
-  | entries root at -> (
+let add_files : table -> u32 -> u32 -> u32 -> u32 :=
+  | entries root width at -> (
     let table (input := input, ..) := entries;
     match at with
       | _ when at < size input -> (
         let (stop, next) := raw_span input at;
-        let _ := match line_at input root at with
+        let _ := match line_at input root width at with
           | other_line -> 0
           | file (start := start, kib := kib) ->
             slice start stop input |> add_file entries start kib;
-        add_files entries root next
+        add_files entries root width next
       )
       | _                      -> 0
   )
 
-let line_at : bytes -> bytes -> u32 -> line :=
-  | input root at -> (
+let line_at : bytes -> u32 -> u32 -> u32 -> line :=
+  | input root width at -> (
     let (count, end) := decimal_span input (count_start input at);
-    match after root input (end + 1) with
-      | found start -> file (start := start, kib := (count + 1023) / 1024)
-      | missing     -> other_line
+    let path := end + 1;
+    match path with
+      | _ when size input < path -> other_line
+      | _ when same_run width input root input path ->
+        file (start := path + width, kib := (count + 1023) / 1024)
+      | _                                           -> other_line
   )
 
 // Where the input has the name.
@@ -485,22 +487,22 @@ let print_notes : [bytes] -> u32 -> bytes -> u32 :=
 
 // Print the paths of the files that go. Keys are the last ones: as long as one
 // is there, the next run still knows its product.
-let print_files : table -> [bytes] -> bytes -> u32 -> u32 :=
-  | entries keys root at -> (
+let print_files : table -> [bytes] -> u32 -> u32 -> u32 -> u32 :=
+  | entries keys root width at -> (
     let table (input := input, ..) := entries;
     match at with
       | _ when at < size input -> (
         let (stop, next) := raw_span input at;
-        let left := match line_at input root at with
+        let left := match line_at input root width at with
           | other_line -> keys
           | file (start := start, ..) -> (
             let name := slice start stop input;
             let (whole, key) := owner name;
             match cell entries (row_of entries whole) is_gone with
               | 0 -> keys
-              | _ -> slice (start - size root) stop input |> print_unless_key keys key
+              | _ -> slice (start - width) stop input |> print_unless_key keys key
           );
-        print_files entries left root next
+        print_files entries left root width next
       )
       | _                      -> print_paths keys
   )
