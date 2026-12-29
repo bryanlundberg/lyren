@@ -100,6 +100,11 @@ of 128 nonempty rows and reads the decimal numbers in each source of links.
 The collector supplies the final zero byte and reports the reason for an
 invalid number.
 
+The [span searches](parse/spans.lyr) stop at the end of the current field
+or line. A handoff column needs a space on each side of the pipe. An escaped
+pipe inside a cell stays in the text, and a partial separator at the end of
+a row cannot supply a missing column.
+
 The [field scanner](parse/fields.lyr) leaves ordinary UTF-8 runs intact.
 It distinguishes quotes, backslashes, tabs and carriage returns from the
 other control bytes below 32, which fail collection.
