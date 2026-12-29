@@ -48,16 +48,15 @@ let step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b at v scale offset left -> match at with
     | 0 -> (v + 1, scale, offset)
     | _ -> match cells.load b at with
-      | 1  -> pair b at v scale offset left 1
-      | 2  -> pair b at v scale offset left 2
-      | 3  -> pair b at v scale offset left 3
-      | 9  -> pair b at v scale offset left 9
-      | 10 -> pair b at v scale offset left 10
-      | 11 -> pair b at v scale offset left 11
-      | _  -> (v + 1, scale, offset)
+      | op when op - 1 < 3 -> pair b at v scale offset left op 1
+      | op when op - 9 < 3 -> pair b at v scale offset left op 1
+      | _                  -> (v + 1, scale, offset)
 
-let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b at v scale offset left op -> (
+// Normally a tag must give a fixed offset even at unit scale. Only
+// project asks whether it becomes fixed under the enclosing product.
+let pair :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v scale offset left op factor -> (
     let x := cells.load b (at + 2);
     let y := cells.load b (at + 4);
     let r := stand.resolve b y;
@@ -69,7 +68,7 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
           | 2  -> walk b x scale (offset - scale * k) left
           | 3  -> walk b x (scale * k) offset left
           | 11 -> walk b x (scale * number.power (k % 32)) offset left
-          | _  -> tagged b v scale offset left op x k
+          | _  -> tagged b v scale offset left factor op x k
       )
       | stand.other_value -> (
         let l := stand.resolve b x;
@@ -81,7 +80,7 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
               | 2  -> walk b y (0 - scale) (offset + scale * k) left
               | 3  -> walk b y (scale * k) offset left
               | 11 -> (v + 1, scale, offset)
-              | _  -> tagged b v scale offset left op r k
+              | _  -> tagged b v scale offset left factor op r k
           )
           | stand.other_value -> match op with
             | 1 when l = r -> walk b l (scale * 2) offset left
@@ -89,19 +88,23 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       )
   )
 
-// For OR with k the change is k - (x & k). XOR subtracts the
-// intersection twice, so even a varying top bit cancels out.
-// The masks depend only on the definition, never on a single path.
+// AND subtracts x & ~k. OR and XOR add k and subtract x & k once
+// or twice. Only consult path-independent definitions.
 let tagged :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b v scale offset left op x k -> (
-    let (lo, hi) := expression_bits.of_value b x |> bit_facts.and_bits (k, k);
-    let copies := match op with
-      | 9 -> 1
-      | _ -> 2;
-    match copies * lo = copies * hi with
-      | true  -> walk b x scale (offset + scale * (k - copies * lo)) left
-      | false -> (v + 1, scale, offset)
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) :=
+  | b v scale offset left factor op x k -> (
+    let (add, mask, copies) := match op with
+      | 8 -> (0, bounds.most - k, 1)
+      | 9 -> (k, k, 1)
+      | _ -> (k, k, 2);
+    let bits := expression_bits.of_value b x;
+    let (lo, hi) := bit_facts.and_bits (mask, mask) bits;
+    // hi - lo contains exactly the free bits. Their sum vanishes
+    // modulo 2^32 precisely when every one of them does.
+    match factor * copies * (hi - lo) with
+      | 0 -> walk b x scale (offset + scale * (add - copies * lo)) left
+      | _ -> (v + 1, scale, offset)
   )
 
 // Substitute a second form for the base of scale * base + offset.
@@ -202,15 +205,38 @@ let {pub} distance := (
   | unknown
 )
 
+// Keep the original base when combining unequal scales. Otherwise
+// one product may lose its tag while the other keeps it, hiding
+// their common factor. Only project one definition at comparison time.
+let project : bytes -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b form -> (
+    let (base, m, p) := form;
+    match base with
+      | 0                -> form
+      | _ when m % 2 = 1 -> form
+      | _ -> match stand.definition b (base - 1) with
+        | 0  -> form
+        | at -> match cells.load b at with
+          | op when op - 8 < 3 -> pair b at (base - 1) m p 0 op m
+          | _                  -> form
+  )
+
 // A difference of two words is constant if their variable terms cancel.
 // This says nothing about their unsigned order.
-let {pub} difference : (u32, u32, u32) -> (u32, u32, u32) -> distance :=
-  | x y -> (
+let {pub} difference : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> distance :=
+  | b x y -> (
     let (a, m, p) := x;
     let (c, n, q) := y;
     match m - n with
       | 0 when a = c -> fixed (p - q)
-      | _            -> unknown
+      | 0 -> (
+        let (u, s, i) := project b x;
+        let (v, t, j) := project b y;
+        match s - t with
+          | 0 when u = v -> fixed (i - j)
+          | _            -> unknown
+      )
+      | _ -> unknown
   )
 
 // For a common base keep the unsigned order at each end and wrap.
@@ -295,11 +321,11 @@ let {pub} residues : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> (u32,
   )
 
 // Compare fields using the index j in base = r + step*j. Keep the
-// original value number as the key. Only compare terms expressed in
+// projected value number as the key. Only compare terms expressed in
 // the same index, even when the scale vanishes modulo 2^32.
 let {pub} field : bytes -> u32 -> (u32, u32, u32) :=
   | b v -> (
-    let (base, m, p) := address b v;
+    let (base, m, p) := address b v |> project b;
     let (scale, offset) := suffix b base m p;
     (base, scale, offset)
   )

@@ -115,3 +115,32 @@ from the first stream to the second, then writes it back to the first.
 
 Compare the [edits](remaining.txt), [scalar calls](access_actions.txt)
 and [vector calls](vector_loops.txt).
+
+## Scaled tags
+
+The [affine walk](../../../../coda/graph/affine.lyr) carries a scale m.
+A word d vanishes under m modulo 2^32 exactly when every bit set in d
+does. For nonzero m with t trailing zero bits, d must be a multiple
+of 2^(32−t). For zero m every word vanishes.
+
+For AND with k, subtract the intersection with the complement of k.
+For OR add k and subtract the intersection with k. For XOR add k and
+subtract that intersection twice. In each intersection take d to be
+the upper mask less the lower mask. If `m*d` vanishes (`2*m*d` for XOR),
+only the lower mask contributes to the offset. In `cleared`, the two
+high bits drop out and clearing the two fixed low bits subtracts 12.
+
+Keep the shared base while combining products at different scales.
+In `common` they differ by one copy of `x | -8`. Dropping the tag in
+only the even product would obscure that relation. The same holds
+for `x & 7` in [large](modules/path_differences.coda). Try one more
+definition when comparing equal scales or indexing memory facts.
+
+In [scaled_tags](modules/scaled_tags.coda), `load` checks a byte address
+made from the low 30 bits of a word times four. The read uses the whole
+word times four. The addresses agree, including at wraps, so the unused
+read can go. In `other` only 29 bits remain. For 536870912 the check sees
+zero while the read sees 2147483648 and traps. In `flip` toggling bit 30
+before doubling adds 2^31 either way. In `lower` toggling bit 29 adds
+or subtracts 2^30. Compare the [result](modules/scaled_tags_less.coda),
+[edits](remaining.txt) and [calls](access_actions.txt).
