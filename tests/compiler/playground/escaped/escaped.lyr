@@ -39,14 +39,52 @@ let {pub} editor_end :
   bytes -> u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes -> (bytes, bytes, bytes) ->
     option u32 / diverge :=
   | html start program input close actions -> (
-    match textarea_end html start program close with
-      | none    -> none
-      | some at -> match textarea_end html at input close with
-        | none      -> none
-        | some next -> action_end html next actions
+    match pair_end html start program input close with
+      | none      -> none
+      | some next -> action_end html next actions
   )
 
-let textarea_end : bytes -> u32 -> (bytes, bytes) -> bytes -> option u32 / diverge :=
+// The page script asks for example-N-program and example-N-input by id.
+// Only the catalog may introduce these ids in generated tags. A mention
+// in ordinary text, including the initial program, is harmless.
+let {pub} templates_start : bytes -> u32 -> bytes -> bytes -> bool / diverge :=
+  | html start tag reserved when is_at tag html start ->
+    before_templates html start tag reserved 0 false
+  | _ _ _ _ -> false
+
+let before_templates :
+  bytes -> u32 -> bytes -> bytes -> u32 -> bool -> bool / diverge :=
+  | html stop tag reserved i inside when i < stop ∧ i < slice.len html -> (
+    match html[i] with
+      | 60 when is_at tag html i -> false
+      | 60 -> before_templates html stop tag reserved (i + 1) true
+      | 62 -> before_templates html stop tag reserved (i + 1) false
+      | c when inside ∧ u32 c ≤ 32 ∧ example_id html (i + 1) reserved -> false
+      | _ -> before_templates html stop tag reserved (i + 1) inside
+  )
+  | _ _ _ _ _ false -> true
+  | _ _ _ _ _ true  -> false
+
+// The renderer spells attributes as name=value with no spaces around
+// the equals sign. Check the id attribute, not a class or data-id.
+let example_id : bytes -> u32 -> bytes -> bool :=
+  | html i reserved when at html i 105 ∧ at html (i + 1) 100 ∧ at html (i + 2) 61 -> (
+    match at html (i + 3) 34 with
+      | true -> is_at reserved html (i + 4)
+      | false when at html (i + 3) 39 -> is_at reserved html (i + 4)
+      | false -> is_at reserved html (i + 3)
+  )
+  | _ _ _ -> false
+
+// Both the initial textareas and each pair of example templates occupy
+// consecutive elements. Never search ahead for a later copy of a field.
+let {pub} pair_end :
+  bytes -> u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes -> option u32 / diverge :=
+  | html start program input close -> match element_end html start program close with
+    | none    -> none
+    | some at -> element_end html at input close
+
+let element_end : bytes -> u32 -> (bytes, bytes) -> bytes -> option u32 / diverge :=
   | html at (opening, text) close when is_at opening html at -> (
     let start := at + slice.len opening;
     match next_span close html start with

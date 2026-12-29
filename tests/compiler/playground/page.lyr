@@ -11,7 +11,7 @@ let env.package.compiler.playground.blocks.(
   compare_block, different, matched, truncated
 )
 let env.package.compiler.playground.escaped.(
-  editor_end, escaped_matches, menu_start, reference_matches
+  editor_end, menu_start, pair_end, reference_matches, templates_start
 )
 let env.package.compiler.playground.locate.(concat)
 let env.package.compiler.playground.programs
@@ -48,6 +48,7 @@ let {super} check_markup : bytes -> bytes -> bytes -> u32 :=
     let layout    := "\n<li>Formatted program: 262144 bytes</li>\n</ul>\n";
     let stated    := find_text head (append_bytes limits layout) offered;
     let examples  := check_reference head table stated;
+    let _         := check_catalog head examples;
     let modules   := check_templates head chunk 0 examples;
     let block     := "<script type=\"application/octet-stream\" id=\"wasm-compiler\">";
     require (prefix_at head block modules 0) "first module"
@@ -154,30 +155,42 @@ let check_reference : bytes -> bytes -> u32 -> u32 :=
     end
   )
 
+// An earlier template or another element with the example id would
+// take the place of the real program in getElementById.
+let check_catalog : bytes -> u32 -> u32 :=
+  | html start -> (
+    let tag    := "<template";
+    let name   := "example-";
+    let _      := require (templates_start html start tag name) "first example";
+    let stray  := "<div id=\"example-1-input\"></div>";
+    let shadow := append_bytes stray tag;
+    let _      := match templates_start shadow (size stray) tag name with
+      | true  -> fail "Accepted an earlier example id"
+      | false -> 0;
+    let source := "<template id=\"example-0-program\">";
+    let input  := "<template id=\"example-0-input\">";
+    let close  := "</template>\n";
+    let cut    := append_bytes source close;
+    let extra  := concat cut cut (append_bytes input close);
+    let (ok, _) := pair_end extra 0 (source, "") (input, "") close;
+    match ok with
+      | true  -> fail "Accepted a duplicate example program"
+      | false -> 0
+  )
+
 // Every example keeps its program and input as written.
 let check_templates : bytes -> bytes -> u32 -> u32 -> u32 :=
   | html chunk i from -> match i with
     | _ when i = programs.count -> from
     | _ -> (
       let id      := append_bytes "<template id=\"example-" (digits i);
-      let closing := "</template>\n";
       let source  := programs.load (programs.file i) chunk;
-      let opening := append_bytes id "-program\">";
-      let program := element_text html opening closing source from;
-      let stdin   := append_bytes id "-input\">";
-      let input   := element_text html stdin closing (programs.stdin i) program;
-      check_templates html chunk (i + 1) input
+      let program := (append_bytes id "-program\">", source);
+      let input   := (append_bytes id "-input\">", programs.stdin i);
+      let (ok, next) := pair_end html from program input "</template>\n";
+      let _ := require ok id;
+      check_templates html chunk (i + 1) next
     )
-
-// Check the text between the next opening tag and its closing tag.
-// Return the offset after the closing tag.
-let element_text : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | html opening closing text from -> (
-    let first := find_text html opening from + size opening;
-    let last  := find_text html closing first;
-    let _     := require (escaped_matches html text first last) opening;
-    last + size closing
-  )
 
 // Every block of a page built around one small module decodes to it.
 let {super} check_small_page : bytes -> bytes -> u32 :=
