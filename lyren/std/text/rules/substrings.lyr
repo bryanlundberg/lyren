@@ -1,0 +1,76 @@
+// Byte offsets in arbitrary input, including malformed UTF-8 and zero bytes.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} place := (
+  | found u32
+  | missing
+)
+
+// Even an empty part needs an offset in the text or at its end.
+let {pub} is_at : ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
+  | part text at when at ≤ slice.len text -> same_from part text 0 at
+  | _ _ _ -> false
+
+let same_from : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> bool :=
+  | part _ done _ when done = slice.len part -> true
+  | part text done at when done < slice.len part ∧ at < slice.len text -> (
+    match part[done] with
+      | c when c = text[at] -> same_from part text (done + 1) (at + 1)
+      | _                   -> false
+  )
+  | _ _ _ _ -> false
+
+let {pub} is_slice : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> bool :=
+  | part text start stop when stop - start = slice.len part -> is_at part text start
+  | _ _ _ _ -> false
+
+let {pub} after : ref (slice u8) -> ref (slice u8) -> u32 -> place :=
+  | part text at when is_at part text at -> found (at + slice.len part)
+  | _ _ _ -> missing
+
+let {pub} first : ref (slice u8) -> ref (slice u8) -> place :=
+  | part text -> next part text 0
+
+let {pub} next : ref (slice u8) -> ref (slice u8) -> u32 -> place :=
+  | part text at when 0 < slice.len part -> seek part text part[0] at
+  | _ text at when at ≤ slice.len text   -> found at
+  | _ _ _ -> missing
+
+// Only compare the tail at positions with a matching first byte.
+let seek : ref (slice u8) -> ref (slice u8) -> u8 -> u32 -> place :=
+  | part text lead at when at < slice.len text -> (
+    match text[at] with
+      | c when c = lead -> (
+        match same_from part text 1 (at + 1) with
+          | true  -> found at
+          | false -> seek part text lead (at + 1)
+      )
+      | _               -> seek part text lead (at + 1)
+  )
+  | _ _ _ _ -> missing
+
+let {pub} last : ref (slice u8) -> ref (slice u8) -> place :=
+  | part text when slice.len part ≤ slice.len text ->
+    last_from part text (slice.len text - slice.len part)
+  | _ _ -> missing
+
+let last_from : ref (slice u8) -> ref (slice u8) -> u32 -> place :=
+  | part text at when is_at part text at -> found at
+  | _ _ 0        -> missing
+  | part text at -> last_from part text (at - 1)
+
+// Each nonoverlapping match consumes at least one byte.
+let {pub} count : ref (slice u8) -> ref (slice u8) -> u32 :=
+  | part _ when slice.len part = 0 -> 0
+  | part text -> count_from part text (slice.len text) 0 0
+
+let count_from : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ 0 _ sum -> sum
+  | part text left at sum -> match next part text at with
+    | found start -> count_from part text (left - 1) (start + slice.len part) (sum + 1)
+    | missing     -> sum
