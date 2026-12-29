@@ -8,6 +8,59 @@ let env.core.(
   text.(bytes),
 )
 
+// A missing list and an empty list introduce no facts. A present list
+// must be an array of formula strings. Never treat a malformed member as
+// an omitted one, even when all required fields came before it.
+let {package} facts_at : bytes -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | text row end key -> (
+    let pos := member text row end key;
+    match at_byte text pos end with
+      | 91 when 0 < pos -> pos
+      | _ when pos = 0  -> (
+        let first := skip_spacing text (row + 1) end;
+        match sequence_end text first end 125 with
+          | 0 -> end
+          | _ -> 0
+      )
+      | _               -> end
+  )
+
+let {package} fact_step := (
+  | no_facts
+  | invalid_facts
+  | next_formula (u32, u32, u32)
+)
+
+// The report compares the last incremental solve with the direct one.
+// Only a problem already accepted by the reader reaches that comparison.
+let {package} fact_count : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | text pos end n -> match read_fact text pos end with
+    | no_facts      -> n
+    | invalid_facts -> 0
+    | next_formula (_, _, next) -> fact_count text next end (n + 1)
+
+// Each cursor names the opening bracket or the comma before a formula.
+// Return its raw span and the next cursor, zero after the last string.
+let {package} read_fact : bytes -> u32 -> u32 -> fact_step / diverge :=
+  | _ 0 _ -> no_facts
+  | text pos end -> (
+    let start := skip_spacing text (pos + 1) end;
+    match at_byte text pos end with
+      | 91 when at_byte text start end = 93 -> no_facts
+      | c when (c = 91) ∨ (c = 44) -> (
+        match string_span text start end with
+          | (0, _) -> invalid_facts
+          | (first, last) -> (
+            let after := skip_spacing text (last + 1) end;
+            match at_byte text after end with
+              | 44 -> next_formula (first, last, after)
+              | 93 -> next_formula (first, last, 0)
+              | _  -> invalid_facts
+          )
+      )
+      | _                          -> invalid_facts
+  )
+
 let {package} member : bytes -> u32 -> u32 -> bytes -> u32 / diverge :=
   | text p end key -> match at_byte text p end with
     | 123 -> find_member text (skip_spacing text (p + 1) end) end key

@@ -81,6 +81,14 @@ nested key cannot mask a later top-level key, that an unfinished array
 string has no position and that an absent value cannot be skipped to reach
 a later key. These checks emit no frames.
 
+The optional `facts` member holds an array of formula strings. An absent
+member or `[]` supplies no facts. A scalar, a non-string item or a broken
+array makes the problem unsupported, even if the goal alone would pass.
+The reader advances from each formula to the next separator. Declaration,
+one-shot search, incremental search and model checking all read the same
+spans in order. Phase W checks a closed goal with empty, valid and malformed
+lists before writing any sessions.
+
 ## Observations
 
 A row with `base` reuses the problem of the named row. Its `operation`

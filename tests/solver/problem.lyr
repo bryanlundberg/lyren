@@ -12,7 +12,8 @@ let env.package.solver.formula.(
   unsupported_row, word,
 )
 let env.package.solver.json
-let env.package.solver.json.(member, string_span)
+let env.package.solver.json.(facts_at, invalid_facts, member, next_formula, no_facts)
+let env.package.solver.json.(read_fact, string_span)
 let env.package.solver.logic.(parse_proposition)
 let env.package.solver.paths
 
@@ -29,31 +30,24 @@ let {super} taken_away := (
   | its_facts
 )
 
-let {super} generous_budget : u32 -> u32 :=
-  | _ -> 100000
-
-let {super} all_rules : u32 -> u32 :=
-  | _ -> 16382
-
 // The preamble, then after an optional push every fact.
 let {super} emit_problem : bytes -> bytes -> bytes -> u32 -> u32 -> fact_scope -> u32 :=
   | text ctx commands row end scope -> (
-    let goal_term := emit_preamble text ctx commands row end;
-    let facts     := member text row end "facts";
-    let _         := match scope with
+    let (goal_term, facts) := emit_preamble text ctx commands row end;
+    let _ := match scope with
       | in_session -> 0
       | in_scope   -> emit ctx commands 9;
-    let _ := assume_facts text ctx commands facts end 0 (fact_count text facts end 0);
+    let _ := visit_facts text ctx commands facts end 1 assuming;
     goal_term
   )
 
 // The signature, every variable and the goal, which stay outside any
-// scope the caller opens next. Return the goal term.
-let {super} emit_preamble : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+// scope the caller opens next. Return the goal term and the fact cursor.
+let {super} emit_preamble : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | text ctx commands row end -> (
     let (sort_start, sort_stop) := string_span text (member text row end "sort") end;
     let sort_id  := sort_code text sort_start sort_stop;
-    let facts    := member text row end "facts";
+    let facts    := facts_at text row end "facts";
     let goal     := member text row end "goal";
     let symbols  := member text row end "symbols";
     let builders := member text row end "constructors";
@@ -71,10 +65,10 @@ let {super} emit_preamble : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> emit ctx commands 1;
     let _ := paths.declare_symbol_items text ctx commands symbols  end 0;
     let _ := paths.declare_constructors text ctx commands builders end 0;
-    let _ := declare_facts text ctx commands facts end 0 (fact_count text facts end 0);
+    let _ := visit_facts text ctx commands facts end 1 declaring;
     let _ := formula_at text ctx commands goal end;
     let _ := store_word ctx 4 1;
-    formula_at text ctx commands goal end
+    (formula_at text ctx commands goal end, facts)
   )
 
 let {super} sort_code : bytes -> u32 -> u32 -> u32 :=
@@ -124,17 +118,40 @@ let abstract_version : u32 -> u32 -> u32 :=
       | _ -> 4
     | _ -> 5
 
-let declare_facts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | text ctx commands facts end i count -> match i with
-    | _ when i = count -> 0
-    | _ -> (
-      let _ := fact_formula text ctx commands facts end i;
-      declare_facts text ctx commands facts end (i + 1) count
+// Both sessions declare variables in the same order and assign the
+// same fact identities. Only the incremental one solves after each fact.
+let {super} fact_pass := (
+  | declaring
+  | assuming
+  | solving_after u32
+)
+
+let {super} visit_facts :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> fact_pass -> u32 :=
+  | text ctx commands pos end id pass -> match read_fact text pos end with
+    | no_facts      -> 0
+    | invalid_facts -> unsupported ctx
+    | next_formula (start, stop, next) -> (
+      let t := formula text ctx commands start stop;
+      let _ := match pass with
+        | declaring -> 0
+        | _ -> (
+          let _ := emit ctx commands 8;
+          let _ := emit ctx commands id;
+          let _ := emit ctx commands t;
+          match pass with
+            | solving_after goal ->
+              emit_solve ctx commands goal (all_rules 0) (generous_budget 0) 0
+            | _                  -> 0
+        );
+      visit_facts text ctx commands next end (id + 1) pass
     )
 
-let {super} fact_formula : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | text ctx commands facts end i ->
-    formula_at text ctx commands (json.array_item text facts end i) end
+let {super} generous_budget : u32 -> u32 :=
+  | _ -> 100000
+
+let {super} all_rules : u32 -> u32 :=
+  | _ -> 16382
 
 // Parse the string at a value position in the current mode.
 let formula_at : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -153,24 +170,6 @@ let {super} formula : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 3 -> parse_proposition text ctx commands start stop
       | 4 -> paths.parse_abstract text ctx commands start stop
       | _ -> parse_comparisons text ctx commands start stop
-
-let {super} fact_count : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | text facts end i -> match facts with
-    | 0 -> 0
-    | _ -> match json.array_item text facts end i with
-      | 0 -> i
-      | _ -> fact_count text facts end (i + 1)
-
-let assume_facts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | text ctx commands facts end i count -> match i with
-    | _ when i = count -> 0
-    | _ -> (
-      let t := fact_formula text ctx commands facts end i;
-      let _ := emit ctx commands 8;
-      let _ := emit ctx commands (i + 1);
-      let _ := emit ctx commands t;
-      assume_facts text ctx commands facts end (i + 1) count
-    )
 
 let {super} emit_solve : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | ctx commands goal rules budget order -> (
@@ -375,23 +374,22 @@ let model_member : bytes -> bytes -> u32 -> u32 -> u32 :=
 // and no value was undefined.
 let {super} refutes : bytes -> bytes -> bytes -> u32 -> u32 -> taken_away -> bool :=
   | text ctx commands row end taken -> (
-    let facts := member text row end "facts";
-    let count := match taken with
-      | nothing   -> fact_count text facts end 0
-      | its_fuel  -> fact_count text facts end 0
-      | its_facts -> 0;
     let _        := store_word ctx 4 2;
-    let premises := facts_true text ctx commands facts end 0 count;
-    let goal     := formula_at text ctx commands (member text row end "goal") end;
+    let premises := match taken with
+      | its_facts -> true
+      | _         -> facts_true text ctx commands (facts_at text row end "facts") end;
+    let goal := formula_at text ctx commands (member text row end "goal") end;
     match load_word ctx 6 with
       | 1               -> false
       | _ when premises -> goal = 0
       | _               -> false
   )
 
-let facts_true : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | text ctx commands facts end i count -> match i with
-    | _ when i = count -> true
-    | _ -> match fact_formula text ctx commands facts end i with
-      | 1 -> facts_true text ctx commands facts end (i + 1) count
-      | _ -> false
+let facts_true : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | text ctx commands pos end -> match read_fact text pos end with
+    | no_facts      -> true
+    | invalid_facts -> false
+    | next_formula (start, stop, next) ->
+      match formula text ctx commands start stop with
+        | 1 -> facts_true text ctx commands next end
+        | _ -> false
