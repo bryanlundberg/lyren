@@ -12,7 +12,7 @@ let env.deps.coda.graph.bit_facts
 
 let env.deps.coda.graph.bounds
 
-let env.deps.coda.graph.number.(misses, truth)
+let env.deps.coda.graph.number.(misses, power, truth)
 
 let env.deps.coda.graph.text
 
@@ -25,11 +25,56 @@ let main : u32 -> u32 :=
   | _ -> (
     let faults := match read 0 with
       | 4294967295 -> pairs 0 0 0 0 0 + strides 0 0 1 0
-      | 97         -> peaks 0 0 0 + exits 1 1 0 0 + wraps 0 0 0 + bands 0 0
+      | 97         -> peaks 0 0 0 + exits 1 1 0 0 + wraps 0 0 0 + bands 0 0 + sparse 0 0
       | _          -> 1;
     match faults with
       | 0 -> 0
       | _ -> write 256
+  )
+
+// The coefficient 2^32 / unit - 1 takes one negative step of
+// size unit for each allowed change of the input. Compare the arc
+// and both unsigned extrema with direct walks at either end.
+let sparse : u32 -> u32 -> u32 :=
+  | i faults -> match i with
+    | 8192 -> faults + retained 0
+    | _    -> (
+      let unit  := power (1 + i / 1024);
+      let width := i / 32 % 32;
+      let first := match i % 32 with
+        | j when j < 16 -> j
+        | j             -> bounds.most - width * unit - (j - 16);
+      let r   := first % unit;
+      let run := bit_facts.steps first (first + width * unit) (r, r - unit);
+      let m   := bounds.most / unit;
+      let x   := first * m;
+      let y   := first * 2 + 7;
+      let (lo, hi) := repeated width (0 - unit) x (2 * unit) y bounds.most 0;
+      let (a, z) := affine_gaps.span_on run m 0 2 7;
+      let (l, h) := affine_gaps.arc_on run (2 - m) 7;
+      let bad := match true with
+        | _ when misses (lo = a)    -> 1
+        | _ when misses (hi = z)    -> 1
+        | _ when misses (l = y - x) -> 1
+        | _                         -> truth (misses (h - l = 3 * width * unit));
+      let more := match bad with
+        | 0 -> 0
+        | _ -> report first width unit a z;
+      sparse (i + 1) (faults + more)
+    )
+
+// Retaining an interval with a mismatched start must not drop words.
+let retained : u32 -> u32 :=
+  | _ -> (
+    let (a, b, c) := bit_facts.steps 3 35 (1, 0 - 15);
+    let (d, e, f) := bit_facts.steps 2 10 (1, 1);
+    match true with
+      | _ when misses (a = 32) -> 1
+      | _ when misses (b = 1)  -> 1
+      | _ when misses (c = 3)  -> 1
+      | _ when misses (d = 8)  -> 1
+      | _ when misses (e = 1)  -> 1
+      | _                      -> truth (misses (f = 2))
   )
 
 // One dense interval and four separated terms. For this pair

@@ -512,19 +512,19 @@ possible unsigned value is at least `unit`. Use the lowest set bit of
 Negating 11 would give a false lower bound. Keep the masks unchanged.
 Both 4 and 8 are positive multiples of 4, but only one has bit 2 set.
 
-For trip counts a switch tests an i32 comparison. Its sole case
-must be 0 or 1. Either arm can enter the only block that jumps back.
-That block must have no other way in. Record which arm enters it so the
-body and the exit keep their own turn intervals. For unsigned order take
-the limit from a literal or a value available before the header. A second input
-of the header could change on every visit. Report such a limit separately
-from the literal 0.
+For trip counts a switch on an i32 comparison has one case, 0 or 1.
+Record which arm enters the sole block that jumps back. It must have
+no other way in. Keep separate body and exit intervals. An unsigned
+limit must be a literal or available before the header. Report a
+varying header input separately from a literal limit of zero.
 
-The entry edges already rounded each seed to its allowed words. Round
-an outer limit on the path to the header as well, before choosing the
-direction. A limit of `x & 1027` below 1024 gives at most three turns
-from 0 with step 1. Above 3 it gives at most three turns from 1027
-with step -1. Both loops can still take zero turns.
+Round seeds on entry and the outer limit on the path to the header.
+A limit of `x & 1027` below 1024 allows at most three turns from 0
+with step 1. Above 3 it allows at most three from 1027 with step −1.
+If a common base has k fixed low bits, [walk](value_facts.lyr) from
+its rounded minimum in steps of 2^k. Substitute this progression in
+both forms for the [gap and unsigned order](affine_gaps.lyr) on that
+path. See [stepped inputs](../../tests/compiler/coda/graph/loops.md#stepped-inputs).
 
 When false enters the body, swap the unsigned operands and include the
 endpoint. When `limit <u i` is false, `i` may equal the upper limit.

@@ -52,7 +52,10 @@ let {pub} bits : bytes -> u32 -> (u32, u32) :=
       let (low, high) := notes.endpoints b v;
       bit_facts.between low high
     )
-    | i -> (cells.load4 b (rows + 8 * i), cells.load4 b (rows + 8 * i + 4))
+    | i -> read_masks b i
+
+let read_masks : bytes -> u32 -> (u32, u32) :=
+  | b i -> (cells.load4 b (rows + 8 * i), cells.load4 b (rows + 8 * i + 4))
 
 let {pub} save : bytes -> u32 -> (u32, u32) -> u32 :=
   | b v masks -> (
@@ -102,8 +105,7 @@ let {pub} interval : bytes -> u32 -> (u32, u32) :=
       | _ -> match cells.load b (tag x) with
         | 0 -> (low, high)
         | i -> (
-          let must  := cells.load4 b (rows + 8 * i);
-          let may   := cells.load4 b (rows + 8 * i + 4);
+          let (must, may) := read_masks b i;
           let first := bit_facts.ceiling low must may;
           let top   := bounds.most;
           let last  := top - bit_facts.ceiling (top - high) (top - may) (top - must);
@@ -111,6 +113,20 @@ let {pub} interval : bytes -> u32 -> (u32, u32) :=
             | _ when last < first -> (low, high)
             | _                   -> (first, last)
         )
+  )
+
+// Query the interval on this path and the bits at the definition.
+// A nontrivial fixed suffix makes any two reachable endpoints differ
+// by an even amount. A literal or a missing row needs no mask read.
+let {pub} steps : bytes -> u32 -> (u32, u32, u32) :=
+  | b x -> (
+    let (low, high) := interval b x;
+    match high - low with
+      | 0 -> (0,     0, low)
+      | width when width % 2 = 1 -> (width, 1, low)
+      | width -> match cells.load b (tag x) with
+        | 0 -> (width, 1, low)
+        | i -> bit_facts.steps low high (read_masks b i)
   )
 
 // A constant on this edge may be more precise than the masks at definition.
@@ -130,8 +146,7 @@ let {pub} keys : bytes -> u32 -> u32 -> u32 :=
     let last := match row b v with
       | 0 -> high - low
       | i -> (
-        let must := cells.load4 b (rows + 8 * i);
-        let may  := cells.load4 b (rows + 8 * i + 4);
+        let (must, may) := read_masks b i;
         bit_facts.capacity low high must may 1 0 0
       );
     bounds.lesser count last + 1

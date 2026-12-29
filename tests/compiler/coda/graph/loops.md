@@ -587,3 +587,38 @@ and [rewritten](vectors.txt) runs including traps.
 from a dense interval of width 0..15 and four addresses starting in
 −40..23 with a spacing of 1..40. A separate check makes the enlarged
 window exactly 2^32 bytes wide.
+
+## Stepped inputs
+
+Let K be 2^30. In [short](modules/stepped_turns.coda) the input x is
+masked with 60. Its values are 0, 4, …, 60, so K times x is zero
+modulo 2^32. The counter starts at `(K - 1)*x` and stops at
+`(K + 2)*x + 7`. At x = 0 it runs seven times. Otherwise the seed
+is already above the limit. The [result](modules/stepped_turns_less.coda)
+drops the check for fewer than seven earlier visits. In `loose`,
+mask 62 admits x = 2, where thirteen turns would be needed. The
+eighth visit must trap.
+
+- In `down` exchange seed and limit and count down. In `high` the
+  input is −61, −57, …, −1. The offsets compensate for the first
+  value so the same two expressions apply.
+- In `join` the two inputs are multiples of eight and those same values
+  plus four. Both keep the low two bits clear. Adding two instead
+  leaves only one bit clear in `either`. Keep its check.
+- In `path` use the limit of 64 only on the entering arm. Above
+  that limit the function returns −1.
+- In `rise` the two expressions reduce to `7*x - 112` and `8*x - 110`.
+  They both wrap between 12 and 16, so the difference x + 2 is
+  positive on every allowed input. Check the inclusive variant in
+  `closed`, and the comparison alone in `always`. In `miss` only the
+  upper expression has wrapped at 12. The loop skips and the check
+  after the loop traps.
+- In `gap` the modular difference reduces to x + 7. The largest
+  possible value is 67. [Change](remaining.txt) the strict bound
+  from 68 to 67 and the comparison must stay.
+
+Compare [calls](remaining_actions.txt) and [instruction counts](steps.txt).
+[distances.lyr](distances.lyr) compares the arc and both unsigned
+extrema for 8,192 progressions with steps from 2 to 256, starting
+near zero or ending near the greatest word. It also checks that a
+mismatched lower bound cannot justify dropping intervening words.
