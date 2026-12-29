@@ -1,11 +1,11 @@
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
-let env.deps.driver.native.host.(append_bytes, read_file)
-let env.package.compiler.book.content.(find_text)
+let env.deps.driver.native.host.(append_bytes, copy_into, read_file)
 let env.package.compiler.book.lab
-let env.package.compiler.book.scan.(prefix_at)
-let env.package.compiler.native.checks.(checked, require, save)
+let env.package.compiler.native.checks.(checked, fail, require, save)
 let env.package.compiler.native.run.(run)
+let env.package.compiler.queue.oracle.fallback.(fallback)
 
 let {super} check : bytes -> u32 :=
   | dir -> (
@@ -20,28 +20,32 @@ let {super} check : bytes -> u32 :=
     let trace   := alloc 551;
     let _       := require (read_file text trace = size trace) text;
     let html    := alloc 262144;
-    let _       := checked (read_file page html) page;
-    let _       := check_fallback html trace;
-    0
+    let n       := checked (read_file page html) page;
+    let _       := require (check_fallback html n trace) "Queue controls and fallback";
+    // A second module after the output must not hide an earlier startup.
+    let _ := copy_into html 0 "<script type=\"module\"></script>" 0;
+    match check_fallback html n trace with
+      | true  -> fail "Accepted queue startup before the controls"
+      | false -> 0
   )
 
-// The disabled controls and complete initial trace must precede startup.
-// Compare the fallback with the separately compiled command line example.
-let check_fallback : bytes -> bytes -> u32 :=
-  | html trace -> (
-    let anchor := find_text html "<main id=\"partF1\">" 0;
-    let start  := find_text html "<fieldset id=\"controls\" disabled>" anchor;
-    let label  := find_text html "<label for=\"srcF\">" start;
-    let area   := "<textarea id=\"srcF\" rows=\"2\" maxlength=\"1024\"";
-    let field  := find_text html area label;
-    let sample := find_text html ">abcdefghijk\n10</textarea>" field;
-    let button := find_text html "<button id=\"runF\""         sample;
-    let reset  := find_text html "<button id=\"resetF\""       button;
-    let panel  := find_text html "<output id=\"outF\" class=\"valid\"" reset;
-    let live   := find_text html "aria-live=\"polite\"" panel;
-    let first  := find_text html ">" live + 1;
-    let _      := require (prefix_at html trace first 0) "Queue fallback";
-    let end    := first + size trace;
-    let _      := require (prefix_at html "</output>" end 0) "Queue trace length";
-    find_text html "<script type=\"module\">" end
+// Compare the disabled controls and their initial output with the
+// separately compiled command line example before the module can run.
+let check_fallback : bytes -> u32 -> bytes -> bool :=
+  | html n trace -> (
+    let anchor  := "<main id=\"partF1\">";
+    let bounds  := (anchor, "<fieldset", "<script", "<script type=\"module\">");
+    let start   := "<fieldset id=\"controls\" disabled>\n<label for=\"srcF\">";
+    let limits  := "</label>\n<p id=\"limits\">";
+    let area    := "</p>\n<textarea id=\"srcF\" rows=\"2\" maxlength=\"1024\"";
+    let edit    := " autocapitalize=\"off\" spellcheck=\"false\"";
+    let sample  := " aria-describedby=\"limits\">abcdefghijk\n10</textarea>\n";
+    let run     := "<button id=\"runF\" type=\"button\">";
+    let reset   := "</button>\n<button id=\"resetF\" type=\"button\">";
+    let end     := "</button>\n</fieldset>\n<output id=\"outF\" class=\"valid\"";
+    let live    := " aria-live=\"polite\" tabindex=\"0\">";
+    let fields  := (start, limits, area);
+    let actions := (append_bytes edit sample, run, reset);
+    let output  := ("<", append_bytes end live, "</output>\n</main>\n");
+    fallback html n trace bounds fields actions output
   )

@@ -1,0 +1,70 @@
+// The fallback must be complete before the first script starts. Its
+// contents come from the command line program, independently of the page.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let env.std.text.rules.substrings.(first, found, is_at, next)
+
+let {pub} fallback :
+  bytes -> u32 -> bytes -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes) ->
+    (bytes, bytes, bytes) -> (bytes, bytes, bytes) -> bool :=
+  | html n trace bounds fields actions output when n ≤ slice.len html -> (
+    let (main, fieldset, script, module_tag) := bounds;
+    match (first main html, first fieldset html, first script html) with
+      | (found anchor, found start, found stop)
+        when anchor < start
+          ∧ start < stop
+          ∧ stop + slice.len module_tag ≤ n
+          ∧ is_at module_tag html stop
+          ∧ last_script html script (stop + slice.len module_tag) n ->
+            controls html start fields actions output trace stop
+      | _ -> false
+  )
+  | _ _ _ _ _ _ _ -> false
+
+// Ignore unused capacity beyond the actual page length.
+let last_script : bytes -> bytes -> u32 -> u32 -> bool :=
+  | html script i n when i < n ∧ i < slice.len html -> (
+    match html[i] with
+      | 60 when slice.len script ≤ n - i ∧ is_at script html i -> false
+      | _ -> last_script html script (i + 1) n
+  )
+  | _ _ _ _ -> true
+
+let controls :
+  bytes -> u32 -> (bytes, bytes, bytes) -> (bytes, bytes, bytes) ->
+    (bytes, bytes, bytes) -> bytes -> u32 -> bool :=
+  | html start fields actions output trace stop -> (
+    let (label, limits, area) := fields;
+    let (sample, run, reset) := actions;
+    let (tag, panel, close) := output;
+    let caption     := consume html label (some start);
+    let description := text_then html tag limits caption;
+    let editor      := text_then html tag area   description;
+    let buttons     := consume html sample editor;
+    let run_text    := consume html run    buttons;
+    let reset_text  := text_then html tag reset run_text;
+    let result      := text_then html tag panel reset_text;
+    match consume html trace result with
+      | some end -> decide_bool (end + slice.len close = stop) ∧ is_at close html end
+      | none     -> false
+  )
+
+let consume : bytes -> bytes -> option u32 -> option u32 :=
+  | html part (some i) when is_at part html i -> some (i + slice.len part)
+  | _ _ _ -> none
+
+// The label, limits and button captions are prose. Each must end at
+// the next tag, without skipping an intervening control or fieldset end.
+let text_then : bytes -> bytes -> bytes -> option u32 -> option u32 :=
+  | html tag following (some start) -> (
+    match next tag html start with
+      | found i when start < i -> consume html following (some i)
+      | _                      -> none
+  )
+  | _ _ _ _ -> none
