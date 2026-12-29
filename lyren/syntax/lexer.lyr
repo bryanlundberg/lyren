@@ -220,21 +220,21 @@ let text_end := (
 let lex_quote : bytes -> u32 -> u32 -> text_spelling -> (u32, u32) :=
   | b i n text -> (
     let opening := lex_quotes_end b i;
-    let first   := lex_next_line  b opening;
     match true with
       | _ when opening - i < 3 -> lex_text b (i + 1) n text to_quote
-      | _ when first = opening -> lex_unopened b i opening n text
-      | _                      -> lex_run b i first n (opening - i) text
-  )
-
-// What no source may hold between a run and its line break splits the literal behind
-// it, as anywhere else, and lex_block reads that line on, so the run still opens.
-let lex_unopened : bytes -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32) :=
-  | b i opening n text -> (
-    let end := lex_past_refused b opening;
-    match end with
-      | _ when end < lex_next_line b end -> lex_run b i opening n (opening - i) text
-      | _                                -> (token_error, opening)
+      | _ -> (
+        let end   := lex_past_refused b opening;
+        let first := lex_next_line    b end;
+        match first with
+          | _ when first = end -> (token_error, opening)
+          | _ -> (
+            // The first line must read any refused bytes again to split them off.
+            let line := match end with
+              | _ when end = opening -> first
+              | _                    -> opening;
+            lex_run b i line n (opening - i) text
+          )
+      )
   )
 
 // The end of the characters from at on that no source may hold.
@@ -461,14 +461,15 @@ let lex_block : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32)
     let run    := lex_quotes_end b indent;
     match run with
       | _ when lex_closes b indent run n width -> match run with
-        | _ when lex_dedented b first line indent n -> (token_string, run)
-        | _                                         -> (token_error,  run)
+        | _ when lex_dedented b first line (indent - line) -> (token_string, run)
+        | _                                                -> (token_error,  run)
       | _ when lex_refused b indent -> (
         let after := lex_scalar_end b indent;
         lex_block b after after n width text
       )
       | _ -> (
-        let (kind, stop) := lex_text b line n text to_line_feed;
+        // Neither indentation nor quotes can open a hole or end the line.
+        let (kind, stop) := lex_text b run n text to_line_feed;
         match kind with
           | 4               -> (token_error, stop)
           | _ when stop = n -> (token_error, n)
@@ -512,16 +513,21 @@ let lex_space : u32 -> bool :=
 
 // Every nonblank line from at to the closing line starts with the closing
 // line's indentation, byte for byte. A blank line may be shorter.
-let lex_dedented : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at close indent n -> match at with
+// A matched part of the prefix contains only spaces and tabs. Start both
+// the line scan and any check for a blank line behind that part.
+let lex_dedented : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at close width -> match width with
+    | 0                 -> true
     | _ when at = close -> true
     | _ -> (
-      let stop := lex_line_end b at n;
-      match stop with
-        | _ when lex_blank b at stop -> lex_dedented b (stop + 1) close indent n
-        | _ when lex_prefixed b at close (indent - close) ->
-          lex_dedented b (stop + 1) close indent n
-        | _                                               -> false
+      let after := lex_prefix_end b at close width;
+      let stop  := lex_line_end b after close;
+      let fits  := match after with
+        | _ when after = at + width -> true
+        | _                         -> lex_blank b after stop;
+      match fits with
+        | true  -> lex_dedented b (stop + 1) close width
+        | false -> false
     )
 
 let lex_line_end : bytes -> u32 -> u32 -> u32 :=
@@ -537,12 +543,12 @@ let lex_blank : bytes -> u32 -> u32 -> bool :=
     | _ when lex_space (source_byte b i) -> lex_blank b (i + 1) stop
     | _                                  -> false
 
-let lex_prefixed : bytes -> u32 -> u32 -> u32 -> bool :=
+let lex_prefix_end : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at prefix width -> match width with
-    | 0 -> true
+    | 0 -> at
     | _ when source_byte b at = source_byte b prefix ->
-      lex_prefixed b (at + 1) (prefix + 1) (width - 1)
-    | _                                              -> false
+      lex_prefix_end b (at + 1) (prefix + 1) (width - 1)
+    | _                                              -> at
 
 // Whether what stands at i is something that no source may hold.
 let lex_refused : bytes -> u32 -> bool :=

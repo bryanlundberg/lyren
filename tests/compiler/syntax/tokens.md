@@ -6,7 +6,7 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) lists the token table, each kind with its byte
-span, for 161 sources written from the
+span, for 166 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
@@ -37,6 +37,11 @@ indentation than the closing line, `syntax_indent`, or with a tab where
 the closing line has spaces makes the literal one error token. An
 unclosed literal is one error token up to the end of input, including a
 declaration after it, and a run of three on one line is one error token.
+After two matching spaces, a tab before CRLF in place of the third space
+still leaves a blank line in `blank_tail`. A letter behind that tab in
+`tab_tail` makes the prefix compulsory. A short run of two quotes can
+stand just before a hole, the same two opening bytes in raw text or a
+malformed byte that splits the token.
 A blank behind the opening run is no line break, so in `open_blank` that
 run and the one that would close it stay an error token each. The run that
 closes such a run before a line break opens nothing either: in `inline_line`,
@@ -248,6 +253,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 161 cases, 1 edit, 2000 random
+tokens: 166 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```
