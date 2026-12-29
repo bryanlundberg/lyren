@@ -121,8 +121,41 @@ let {pub} select_lines :
   | data used part when used < slice.len data -> some (lines data used part 0 0)
   | _ _ _ -> none
 
-// Inspect each prefix before moving the line. The write cursor never
-// passes the next unread byte.
+// Reserve room for the input and the notes. Each span has one extra
+// byte for the LF of an unterminated final line.
+let {pub} log_room : u32 -> option u32 :=
+  | used when used < 2147483647 -> some (2 * (used + 1))
+  | _                           -> none
+
+// Read each line once. CSV rows compact toward the front while notes
+// go after the input. Return the CSV end and the two note offsets.
+let {pub} split_log :
+  mut (slice u8) -> u32 -> option (u32, u32, u32) / state, diverge :=
+  | data used -> match log_room used with
+    | some room when room ≤ slice.len data -> (
+      let start := used + 1;
+      let (end, last) := split_at data used 0 0 start;
+      some (end, start, last)
+    )
+    | _                                    -> none
+
+let split_at :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) / state, diverge :=
+  | data used i rows notes when i < used -> (
+    match selected data used i skip_notes with
+      | true  -> (
+        let (next, end) := copy_line data used i notes true;
+        split_at data used next rows end
+      )
+      | false -> (
+        let keep := selected data used i csv_rows;
+        let (next, end) := copy_line data used i rows keep;
+        split_at data used next end notes
+      )
+  )
+  | _ _ _ rows notes -> (rows, notes)
+
+// Inspect the prefix before moving a line over already consumed bytes.
 let lines :
   mut (slice u8) -> u32 -> log_section -> u32 -> u32 -> u32 / state, diverge :=
   | data used part i out when i < used -> (
@@ -163,20 +196,25 @@ let log_byte : ref (slice u8) -> u32 -> u32 -> u32 -> u8 :=
   | data end i n when i < end ∧ n < end - i ∧ i + n < slice.len data -> data[i + n]
   | _ _ _ _ -> 0
 
+// A destination must trail the reader or start beyond the input.
 let copy_line :
   mut (slice u8) -> u32 -> u32 -> u32 -> bool -> (u32, u32) / state, diverge :=
-  | data used i out keep when i < used ∧ i < slice.len data ∧ out ≤ i -> (
-    let c    := data[i];
-    let next := match keep with
-      | false -> out
-      | true  -> (
-        data[out] := c;
-        out + 1
-      );
-    match c with
-      | 10 -> (i + 1, next)
-      | _  -> copy_line data used (i + 1) next keep
-  )
+  | data used i out keep
+    when i < used
+      ∧ i < slice.len data
+      ∧ out < slice.len data
+      ∧ (out ≤ i ∨ used < out) -> (
+        let c    := data[i];
+        let next := match keep with
+          | false -> out
+          | true  -> (
+            data[out] := c;
+            out + 1
+          );
+        match c with
+          | 10 -> (i + 1, next)
+          | _  -> copy_line data used (i + 1) next keep
+      )
   | data used _ out true when out < slice.len data -> (
     data[out] := 10;
     (used, out + 1)

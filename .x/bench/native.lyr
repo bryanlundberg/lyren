@@ -1,36 +1,38 @@
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, put, size)
 
 let native : u32 -> u32 -> u32 :=
   | lyr tmp -> (
     let report := compare_native lyr tmp;
-    let rows   := buffer report;
+    let used   := length_only report;
+    let (fits, room) := log_room used;
+    let _    := ensure fits "Could not inspect comparison log.\n";
+    let rows := alloc room;
+    let _    := read_store (report + 4) rows 0 used;
+    let (ok, (end, notes_at, last)) := split_log rows used;
     let filter := "grep\t-E\t^(language|lyr|rust|go|zig),\treports/compare.log\n";
-    let end    := required_rows rows (length report) csv_rows filter;
+    let _      := required_rows ok end filter;
     let _      := record ("native.csv", record_bytes rows 0 end);
     let _      := match is (command "uname\t-s") "Linux\n" with
       | true  -> (
         let saved := file (probe_path "native.csv");
         let check := "grep\t-E\t^lyr,\treports/native.csv\n";
-        required_rows (buffer saved) (length saved) lyren_rows check
+        let (readable, found) := select_lines (buffer saved) (length saved) lyren_rows;
+        required_rows readable found check
       )
       | false -> 0;
     let (valid, first) := markdown_rows rows end;
     let _      := ensure valid "Missing native CSV header.\n";
     let values := record_bytes rows first end;
-    let skips  := buffer report;
-    let (readable, last) := select_lines skips (length report) skip_notes;
-    let _     := ensure readable "Could not inspect comparison log.\n";
-    let notes := append (lf 0) (record_bytes skips 0 last);
+    let notes  := append (lf 0) (record_bytes rows notes_at last);
     record ("native.md", cat (native_header 0) values notes)
   )
 
 // Keep the original filter diagnostics for the two required selections.
 // The optional skip notes may legitimately have no matching lines.
-let required_rows : bytes -> u32 -> log_section -> bytes -> u32 :=
-  | rows used part filter -> (
-    let (ok, end) := select_lines rows used part;
+let required_rows : bool -> u32 -> bytes -> u32 :=
+  | ok end filter -> (
     let _ := ensure ok "Could not inspect comparison log.\n";
     match end with
       | 0 -> (
