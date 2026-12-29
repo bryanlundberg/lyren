@@ -72,7 +72,10 @@ let main :=
       counts "01g2" "has no hexadecimal digit at offset 2"
     with it "handles chunk boundaries, stray fallback, and exact arena doubling"
       chunk_boundaries ()
-      chunk_stray_and_oom ()
+      chunk_stray ()
+      chunk_oom_full ()
+      chunk_oom_partial ()
+      fold_checks ()
       byte_at_edges ()
 
 let writes : bytes -> str -> str -> () / missed :=
@@ -171,18 +174,22 @@ let chunk_boundaries : () -> () / alloc, missed :=
 
 let round_trip : u32 -> () / alloc, missed :=
   | count -> (
-    let room := arena 4096;
+    let room := arena 2048;
     let src  := mut (vec.empty_in room ());
     fill_bytes count 0 src;
     let low  := hex.encode hex.lower (vec.view src);
     let high := hex.encode hex.upper (vec.view src);
+    decode_check count (string.view low)  hex.upper (string.view high);
+    decode_check count (string.view high) hex.lower (string.view low)
+  )
+
+let decode_check : u32 -> str -> hex.letters -> str -> () / alloc, missed :=
+  | count digits case wanted -> (
+    let room := arena 2048;
     let dst  := mut (vec.empty_in room ());
-    put dst (string.view low) "fine";
+    put dst digits "fine";
     expect "${vec.len dst}" "${count}";
-    let back := mut (vec.empty_in room ());
-    put back (string.view high) "fine";
-    expect (hex.encode hex.upper (vec.view dst))  high;
-    expect (hex.encode hex.lower (vec.view back)) low
+    expect (hex.encode case (vec.view dst)) "${wanted}"
   )
 
 let fill_bytes : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, state r :=
@@ -192,7 +199,7 @@ let fill_bytes : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, state r :=
   )
   | _ _ _ -> ()
 
-let chunk_stray_and_oom : () -> () / alloc, missed :=
+let chunk_stray : () -> () / alloc, missed :=
   | () -> (
     let wide := arena 256;
     let xs   := mut (vec.empty_in wide ());
@@ -204,24 +211,81 @@ let chunk_stray_and_oom : () -> () / alloc, missed :=
     put xs2 "0001020304050607" "fine";
     put xs2 "08090a0bg00d0e0f" "has no hexadecimal digit at offset 8";
     expect "${vec.len xs2}" "12";
-    // Arena 15 fits 1 + 2 + 4 + 8 = 15 bytes (cap 8). A chunk starting at len 8 with
-    // a later stray must fail with no_room at offset 0 before reaching the stray.
+    // Odd trailing digit behind a fast-path chunk keeps all prior bytes.
+    let ys_odd := mut (vec.empty_in wide ());
+    put ys_odd "000102030405060708090a0b0c0d0e0f1" "ends within a byte at offset 33";
+    expect "${vec.len ys_odd}" "16"
+  )
+
+let chunk_oom_full : () -> () / alloc, missed :=
+  | () -> (
+    // Arena 15 fits 1 + 2 + 4 + 8 = 15 bytes (cap 8). Both a valid fast-path chunk and
+    // a chunk with a later stray fail with no_room at offset 0 without growing xs.
     let tight15 := arena 15;
     let ys15    := mut (vec.empty_in tight15 ());
     put ys15 "0001020304050607" "fine";
+    put ys15 "08090a0b0c0d0e0f" "finds no room for its bytes at offset 0";
+    expect "${vec.len ys15}" "8";
     put ys15 "08090a0b0c0d0e0g" "finds no room for its bytes at offset 0";
     expect "${vec.len ys15}" "8";
-    // Arena 31 fits 1 + 2 + 4 + 8 + 16 = 31 bytes (cap 16), refusing the 17th byte.
+    // Arena 31 full-pass check from empty refuses the 17th byte at offset 32.
     let tight31 := arena 31;
     let ys31    := mut (vec.empty_in tight31 ());
     put
       ys31 "000102030405060708090a0b0c0d0e0f1011"
       "finds no room for its bytes at offset 32";
-    expect "${vec.len ys31}" "16";
-    // Odd trailing digit behind a fast-path chunk keeps all prior bytes.
-    let ys_odd := mut (vec.empty_in wide ());
-    put ys_odd "000102030405060708090a0b0c0d0e0f1" "ends within a byte at offset 33";
-    expect "${vec.len ys_odd}" "16"
+    expect "${vec.len ys31}" "16"
+  )
+
+let chunk_oom_partial : () -> () / alloc, missed :=
+  | () -> (
+    // Arena 31 fits 1 + 2 + 4 + 8 + 16 = 31 bytes (cap 16). Starting partially full
+    // (len 10, cap 16, free 6 < 8) fills the remaining 6 slots before refusing at 12.
+    let tight31_part := arena 31;
+    let ys31_part    := mut (vec.empty_in tight31_part ());
+    put ys31_part "00010203040506070809" "fine";
+    put ys31_part "0a0b0c0d0e0f10111213" "finds no room for its bytes at offset 12";
+    expect "${vec.len ys31_part}" "16";
+    expect (
+      hex.encode hex.lower (vec.view ys31_part)
+    ) "000102030405060708090a0b0c0d0e0f";
+    // Arena 63 fits cap 32 (1 + 2 + 4 + 8 + 16 + 32 = 63). Starting at len 18 (free
+    // 14 >= 8) fills the 14 spare slots via fast-path append (0 allocs), then refuses
+    // the full-vec fast-path append at offset 28 without retry.
+    let tight63 := arena 63;
+    let ys63    := mut (vec.empty_in tight63 ());
+    put ys63 "000102030405060708090a0b0c0d0e0f1011" "fine";
+    put
+      ys63 "12131415161718191a1b1c1d1e1f20212223242526272829"
+      "finds no room for its bytes at offset 28";
+    expect "${vec.len ys63}" "32"
+  )
+
+let fold_checks : () -> () / alloc, state, missed :=
+  | () -> (
+    // Stateful fold runs step on every valid byte before a high or low stray nibble.
+    fold_order "0102g3" "has no hexadecimal digit at offset 4" "2" "0102";
+    fold_order "01023g" "has no hexadecimal digit at offset 5" "2" "0102";
+    fold_order "0102a"  "ends within a byte at offset 5"       "2" "0102"
+  )
+
+let fold_order : str -> string -> string -> string -> () / alloc, state, missed :=
+  | source wanted count_want bytes_want -> (
+    let room := arena 64;
+    let seen := mut (vec.empty_in room ());
+    let res  := with attempt hex.problem
+      hex.fold (| (n : u32) (b : u8) -> push_seen n b seen) 0 source;
+    match res with
+      | ok _    -> expect "ok" wanted
+      | err why -> expect (hex.message why) wanted;
+    expect "${vec.len seen}" count_want;
+    expect (hex.encode hex.lower (vec.view seen)) bytes_want
+  )
+
+let push_seen : u32 -> u8 -> mut {r} (vec u8) -> u32 / alloc, state r :=
+  | n b xs -> (
+    let _ := vec.push b xs;
+    n + 1
   )
 
 let byte_at_edges : () -> () / missed :=
@@ -231,7 +295,8 @@ let byte_at_edges : () -> () / missed :=
     check_byte 0 "Ag" "has no hexadecimal digit at offset 1";
     check_byte 1 "aF" "ends within a byte at offset 2";
     check_byte 2 "aF" "ends within a byte at offset 2";
-    check_byte 9 "aF" "ends within a byte at offset 9"
+    check_byte 9 "aF" "ends within a byte at offset 9";
+    check_byte 4294967295 "aF" "ends within a byte at offset 4294967295"
   )
 
 let check_byte : u32 -> str -> string -> () / missed :=

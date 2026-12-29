@@ -189,40 +189,48 @@ let read_fold :
           read_fold values (left - 1) (at + 2) step (step made ((hi << 4) | lo)) data
         | false -> fail_pair at hi
     )
-  | values left at step made data when 0 < left ∧ at < slice.len data ->
-    read_fold values (left - 1) (at + 2) step (step made (byte_in values at data)) data
+  | values left at _ made data when 0 < left ∧ at < slice.len data -> (
+    let _ := byte_in values at data;
+    made
+  )
   | _ _ _ _ made _ -> made
 
-// Append at most min(128, vec.len xs) valid bytes at a time once xs has at least 8
-// bytes. Because take <= vec.len xs <= cap, every append triggers at most one doubling
-// and makes the exact same allocation request as byte-by-byte vec.push. Any invalid
-// digit or refused append falls back to byte-by-byte from the start of the chunk.
+// Append up to 128 valid bytes at a time without altering provider requests. When xs
+// has spare capacity, cap the chunk to cap - have so vec.append never allocates. When
+// xs is full and has at least 8 bytes, cap the chunk to min(128, have) so vec.append
+// issues the exact single 2 * cap growth request as vec.push, and report no_room
+// immediately on refusal without retrying. Only an invalid digit falls back to
+// byte-by-byte decoding from the start of the chunk.
 let into_runs :
   ref (array u8 256) -> u32 -> u32 -> mut {r} (vec u8) -> mut {s} (slice u8) -> bytes ->
     () / alloc, state r, state s, fail problem :=
   | values left at xs buf data when 0 < left ∧ at < slice.len data -> (
     let have := vec.len xs;
+    let cap  := vec.capacity xs;
     let rem  := slice.len data - at;
-    match 8 ≤ have ∧ 16 ≤ rem with
+    let span := match have < cap with
+      | true  -> cap - have
+      | false -> have;
+    match 8 ≤ span ∧ 16 ≤ rem with
       | false -> (
         kept at (byte_in values at data) xs;
         into_runs values (left - 1) (at + 2) xs buf data
       )
       | true  -> (
-        let cap_take := match 128 < have with
+        let cap_take := match 128 < span with
           | true  -> 128
-          | false -> have;
+          | false -> span;
         let rem_half := rem >> 1;
         let take     := match cap_take < rem_half with
           | true  -> cap_take
           | false -> rem_half;
-        let ok_chunk := match decode_chunk values take data at buf 0 with
-          | true  -> append_part take buf xs
-          | false -> false;
-        match ok_chunk with
-          | true  -> ()
-          | false -> push_tail values take at (at + take * 2) xs data;
-        into_runs values (left - 1) (at + take * 2) xs buf data
+        match decode_chunk values take data at buf 0 with
+          | false -> push_tail values take at (at + take * 2) xs data
+          | true  -> (
+            match append_part take buf xs with
+              | true  -> into_runs values (left - 1) (at + take * 2) xs buf data
+              | false -> wrong no_room at
+          )
       )
   )
   | _ _ _ _ _ _ -> ()

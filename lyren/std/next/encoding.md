@@ -139,10 +139,10 @@ encode lower data = ascii.lower (encode upper data)
 
 [cases.lyr](../../../tests/next/encoding/hex/cases.lyr) has the texts of the standard
 and the damaged ones, and [long.lyr](../../../tests/next/encoding/hex/long.lyr) takes
-300,000 bytes there and back as a native program. `encode` formats bytes in 256-byte
-chunks so a long input grows its string in place rather than taking one text per digit.
-The [transcript](../../../tests/next/encoding/hex/transcript.txt) ends with the error
-for a text in the place of the bytes.
+300,000 bytes there and back as a native program. `encode` formats 128 input bytes (256
+ASCII digits) per chunk so a long input grows its string in place rather than taking one
+text per digit. The [transcript](../../../tests/next/encoding/hex/transcript.txt) ends
+with the error for a text in the place of the bytes.
 
 ## Quoted bytes
 
