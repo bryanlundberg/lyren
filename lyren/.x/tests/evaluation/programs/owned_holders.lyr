@@ -1,0 +1,588 @@
+// RUN.PROG - 26, Destruction and 21, Resources. Nominal owners carried in
+// prelude holders (result, option and binary sums) end once on owning paths,
+// propagate their destructor's effects on every drop or unwind, and reject
+// double moves.
+
+// Moving the opened owner into a consuming call or out of a match arm ends
+// it once without a double drop.
+let moved_out_of_ok := (
+  id := "RUN.PROG.752",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let consume : file -> u32 / log :=
+      | f -> (
+        log "consume";
+        u32 2
+      )
+
+    let open_or : u32 -> file :=
+      | n -> match open n with
+        | err _ -> file 9
+        | ok f  -> f
+
+    let main :=
+      | () -> (
+        let a := match open 5 with
+          | err cause -> cause
+          | ok f      -> consume f;
+        let b := open_or 4;
+        let c := open_or 0;
+        log "after";
+        a
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("consume", "closed 5", "after", "closed 9", "closed 4"),
+    drops := ("drop", "drop", "drop"),
+    destroys := ("file", "file", "file"),
+    native := pass,
+  ),
+)
+
+// Explicit drop or rebinding inside an ok arm ends the owner once.
+let explicit_drop_and_rebind := (
+  id := "RUN.PROG.799",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let a := match open 5 with
+          | err cause -> cause
+          | ok f -> (
+            drop f;
+            log "after_drop";
+            u32 1
+          );
+        let b := match open 6 with
+          | err cause -> cause
+          | ok f -> (
+            let g := f;
+            log "after_bind";
+            u32 2
+          );
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 5", "after_drop", "after_bind", "closed 6"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+  ),
+)
+
+// A tail call in an ok arm runs before the arm drops its live owner.
+let tail_call_keeps_arm_owner := (
+  id := "RUN.PROG.800",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let ping : () -> u32 / log :=
+      | () -> (
+        log "ping";
+        u32 1
+      )
+
+    let use :=
+      | (n : u32) -> match open n with
+        | err cause -> cause
+        | ok f      -> ping ()
+
+    let main :=
+      | () -> use 5
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ping", "closed 5"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+  ),
+)
+
+// Discarding a result runs drop on ok and skips it on err.
+let discarded_result_owner := (
+  id := "RUN.PROG.755",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let _ := open 5;
+        log "mid";
+        let _ := open 0;
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 5", "mid"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+  ),
+)
+
+// Failure inside an ok arm or while holding a result local unwinds in LIFO order.
+let unwind_ok_arm_and_local := (
+  id := "RUN.PROG.756",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let fail_arm : () -> u32 / log, fail u32 :=
+      | () -> (
+        let a := file 1;
+        match open 5 with
+          | err cause -> cause
+          | ok f -> (
+            log "before_arm";
+            fail 9
+          )
+      )
+
+    let fail_local : () -> u32 / log, fail u32 :=
+      | () -> (
+        let r := open 4;
+        log "before_loc";
+        fail 8
+      )
+
+    let main :=
+      | () -> (
+        let x := match with attempt (fail_arm ()) with
+          | err e -> (
+            log "caught_arm";
+            e
+          )
+          | ok v  -> v;
+        let y := match with attempt (fail_local ()) with
+          | err e -> (
+            log "caught_loc";
+            e
+          )
+          | ok v  -> v;
+        x + y
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "before_arm",
+      "closed 5",
+      "closed 1",
+      "caught_arm",
+      "before_loc",
+      "closed 4",
+      "caught_loc",
+    ),
+    drops := ("drop", "drop", "drop"),
+    destroys := ("file", "file", "file"),
+    native := pass,
+  ),
+)
+
+// Both ok and err payloads may carry a nominal owner, matched or discarded.
+let both_result_arms_own := (
+  id := "RUN.PROG.757",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open2 : u32 -> result file file :=
+      | 0 -> err (file 9)
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let _ := match open2 5 with
+          | ok f  -> log "ok"
+          | err f -> log "err";
+        let _ := match open2 0 with
+          | ok f  -> log "ok"
+          | err f -> log "err";
+        let _ := open2 3;
+        let _ := open2 0;
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ok", "closed 5", "err", "closed 9", "closed 3", "closed 9"),
+    drops := ("drop", "drop", "drop", "drop"),
+    destroys := ("file", "file", "file", "file"),
+    native := pass,
+  ),
+)
+
+// Option and binary sum holders drop their owner on the owning arm only.
+let option_and_either_owners := (
+  id := "RUN.PROG.758",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let maybe : u32 -> option file :=
+      | 0 -> none
+      | n -> some (file n)
+
+    let pick : u32 -> (file | u32) :=
+      | 0 -> inr 7
+      | n -> inl (file n)
+
+    let main :=
+      | () -> (
+        let a := match maybe 5 with
+          | none   -> u32 0
+          | some f -> (
+            log "some";
+            u32 1
+          );
+        let _ := maybe 4;
+        let _ := maybe 0;
+        let b := match pick 3 with
+          | inr v -> v
+          | inl f -> (
+            log "inl";
+            u32 2
+          );
+        let _ := pick 2;
+        let _ := pick 0;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("some", "closed 5", "closed 4", "inl", "closed 3", "closed 2"),
+    drops := ("drop", "drop", "drop", "drop"),
+    destroys := ("file", "file", "file", "file"),
+    native := pass,
+  ),
+)
+
+// Error propagation and conditional consumption drop each live owner once.
+let question_mark_and_branch := (
+  id := "RUN.PROG.759",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let work : u32 -> u32 / log, fail u32 :=
+      | n -> (
+        let f := open n?;
+        log "work";
+        u32 1
+      )
+
+    let choose :=
+      | (flag : bool) -> (
+        let r := open 6;
+        let a := match flag with
+          | true  -> (
+            match r with
+              | err c -> c
+              | ok f  -> (
+                log "used";
+                u32 1
+              )
+          )
+          | false -> (
+            log "skip";
+            u32 2
+          );
+        log "after";
+        a
+      )
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          work 5;
+        let _ := with attempt
+          work 0;
+        choose true + choose false
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "work",
+      "closed 5",
+      "used",
+      "closed 6",
+      "after",
+      "skip",
+      "after",
+      "closed 6",
+    ),
+    drops := ("drop", "drop", "drop"),
+    destroys := ("file", "file", "file"),
+    native := pass,
+  ),
+)
+
+// Pure movement of a holder or its nominal owner requires no destructor effect.
+let pure_move_through_holder := (
+  id := "RUN.PROG.760",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let pass : result file u32 -> result file u32 :=
+      | r -> r
+
+    let unwrap_move : result file u32 -> file :=
+      | r -> match r with
+        | ok f  -> f
+        | err _ -> file 9
+
+    let main :=
+      | () -> (
+        let f := unwrap_move (pass (open 5));
+        log "use";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("use", "closed 5"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+  ),
+)
+
+// Dropping a nominal owner at match arm exit requires the destructor's effect.
+let arm_drop_requires_effect := (
+  id := "RUN.PROG.761",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let bad : u32 -> u32 :=
+      | n -> match open n with
+        | err c -> c
+        | ok f  -> u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ":"),
+    message := "Dropping f at arm exit requires log.",
+  ),
+)
+
+// Discarding an owning result requires the destructor's effect.
+let discard_requires_effect := (
+  id := "RUN.PROG.762",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let bad : () -> u32 :=
+      | () -> (
+        let _ := open 5;
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ":"),
+    message := "Discarding open 5 requires log.",
+  ),
+)
+
+// Unwinding an owning arm on failure requires the destructor's effect even if the
+// normal path would return the owner.
+let fail_unwind_requires_effect := (
+  id := "RUN.PROG.763",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let bad : u32 -> result file u32 / fail u32 :=
+      | n -> match open n with
+        | err c -> err c
+        | ok f  -> (
+          fail 9;
+          ok f
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ":"),
+    message := "Unwinding f on fail requires log.",
+  ),
+)
+
+// Moving the owner bound by an ok pattern twice is rejected as use-after-move.
+let double_move_in_ok_arm := (
+  id := "RUN.PROG.764",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let consume : file -> u32 / log :=
+      | f -> u32 1
+
+    let main :=
+      | () -> match open 5 with
+        | err c -> c
+        | ok f  -> (
+          let a := consume f;
+          a + consume f
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 18, text := "f"),
+    message := "The first consume already took f.",
+  ),
+)
