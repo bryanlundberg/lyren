@@ -12,6 +12,7 @@ let env.core.(
   num.(u8, u32),
   option.(none, option, some),
 )
+
 let env.std.io.(println)
 
 let days : array u8 12 := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
