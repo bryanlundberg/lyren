@@ -9,6 +9,8 @@ let env.package.graph.words
 
 let env.package.graph.code
 
+let env.package.machine.constants
+
 let env.package.arch.bank
 
 let env.package.arch.forms
@@ -23,11 +25,39 @@ let env.package.arch.quotients
 
 let {pub} convert : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at d x to -> match code.operation b at |> words.conversion_of with
-      | words.wrap     -> encoder.lower_half b d x to
+      | words.wrap     -> match d with
+        | _ when d = x -> match fits_half b (cells.load b (at + 2)) with
+          | true  -> to
+          | false -> encoder.lower_half b d x to
+        | _            -> encoder.lower_half b d x to
       | words.extend_u -> match d with
         | _ when d = x -> to
         | _            -> encoder.move b d x to
       | words.extend_s -> encoder.with_sign b d x to
+
+// A wrap must clear the upper half even when the register stays the
+// same. Omit it only if the defining i64 instruction already did so.
+// Match the entire cell to exclude operations with a folded shift.
+// The type byte is 1 for i64. The low byte is 12 for shr_u or 8 for and.
+let fits_half : bytes -> u32 -> bool :=
+  | b v -> match constants.definition b v with
+    | 0    -> false
+    | from -> match cells.load b from with
+      | 268 -> (
+        let amount := cells.load b (from + 4);
+        match constants.is_known b amount with
+          | true  -> 31 < constants.count b from amount
+          | false -> false
+      )
+      | 264 -> match short_literal b (cells.load b (from + 2)) with
+        | true  -> true
+        | false -> short_literal b (cells.load b (from + 4))
+      | _   -> false
+
+let short_literal : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> constants.high b v = 0
+    | false -> false
 
 // What an operation takes on this processor.
 let kind := (
