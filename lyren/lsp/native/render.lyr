@@ -306,29 +306,48 @@ let clear_diagnostics : u32 -> bytes -> u32 :=
     fd
   )
 
-// Operation 17 formats a next-dialect source with fmt_next, as lyr fmt
-// does. Its failure names the limit and the byte itself.
+// Operations 25 and 26 project the complete layout onto a selection.
+// The same filter must give the same layout after applying only that edit.
 let formatting : u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
   | op id snapshot server label tools -> (
     let analyzers (_, _, fmt, _, prefix, _, _) := tools;
-    match op with
-      | 17 -> (
-        let laid := next_on_text server label next_layout_tool 0 snapshot;
-        format_reply (alloc 0) label laid id snapshot
-      )
-      | _  -> (
-        let laid := analyze_source fmt label snapshot;
-        format_reply prefix label laid id snapshot
-      )
+    let full := match op with
+      | 17 -> true
+      | 25 -> true
+      | _  -> false;
+    let explain := match full with
+      | true  -> alloc 0
+      | false -> prefix;
+    match layout_text full fmt server label snapshot with
+      | rejected why  -> format_packet label 11 id snapshot (diagnostic explain why)
+      | accepted laid -> match op with
+        | _ when op < 25 -> format_packet label 10 id snapshot laid
+        | _ -> (
+          let fd   := format_packet label 13 id snapshot laid;
+          let part := output_of (invoke (server, label, fd));
+          let text := match verified_layout full fmt server label part laid with
+            | true  -> part
+            | false -> snapshot;
+          format_packet label 10 id snapshot (slice text 4 (length text))
+        )
   )
 
-// The formatter's text or its failure goes back to the router, which
-// replies with an edit, no edit or the failure.
-let format_reply : bytes -> bytes -> outcome -> u32 -> u32 -> u32 :=
-  | prefix label laid id snapshot -> (
-    let (op, result) := match laid with
-      | accepted text   -> (10, text)
-      | rejected reason -> (11, diagnostic prefix reason);
+let layout_text : bool -> bytes -> bytes -> bytes -> u32 -> outcome :=
+  | full fmt server label snapshot -> match full with
+    | true  -> next_on_text server label next_layout_tool 0 snapshot
+    | false -> analyze_source fmt label snapshot
+
+// An empty reply means the router could not isolate this selection.
+// The proposed snapshot, like the original, starts with a version stamp.
+let verified_layout : bool -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | full fmt server label part laid -> match true with
+    | _ when length part < 4 -> false
+    | _ -> match layout_text full fmt server label part with
+      | rejected _     -> false
+      | accepted again -> same laid again
+
+let format_packet : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | label op id snapshot result -> (
     let fd := io_result (host_memfd label);
     let _  := send_byte fd op;
     let _  := packet fd id;

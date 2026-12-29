@@ -10,6 +10,7 @@ let main : u32 -> u32 :=
     let _      := io_ensure (get (root, 0) = 47) "Expected an absolute directory.\n";
     let path   := tool (dir, "lsp");
     let _      := wire_protocol (tool (dir, "lyr\x00lsp"));
+    let _      := range_layouts path;
     let _      := latest_snapshot path;
     let _      := line_rule path;
     let _      := recovered_facts path;
@@ -105,3 +106,55 @@ let rewrite : client -> u32 -> u32 -> u32 :=
       let _ := contains (receive c) "\"severity\":1";
       rewrite c text (version + 1)
     )
+
+// Keep a neighboring declaration unformatted. Apply the offered edit and
+// ask again, then check that formatting the entire snapshot still has work.
+let range_layouts : bytes -> u32 :=
+  | path -> (
+    let c    := launch path;
+    let init := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"";
+    let opt  := literal ",\"params\":{\"initializationOptions\":";
+    let opts := append opt (literal "{\"dialect\":\"full\"}}}");
+    let _    := submit c (append init opts);
+    let _    := contains (receive c) "\"documentRangeFormattingProvider\":true";
+    let text := "let s:=\\\"\\ud83d\\ude42\\\"\\r\\nlet b:=2\\r\\n";
+    let _    := open_document c "x" "1" (literal text);
+    let _    := receive c;
+    let top  := point (0, 0);
+    let mid  := point (0, 9);
+    let from := point (1, 0);
+    let end  := point (1, 8);
+    let _    := contains (range_edit c mid from) "-32602";
+    let _    := contains (range_edit c end from) "-32602";
+    let none := literal "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":[]}";
+    let _    := exact (range_edit c from from) none;
+    let _    := expect_range c from end "let b := 2";
+    let _    := change c "x" 2 (patch from end "let b := 2");
+    let _    := receive c;
+    let _    := exact (range_edit c from (point (1, 10))) none;
+    let _    := contains (format_document c "x") "let s := ";
+    let _    := contains (range_edit c top (point (2, 0))) "let s := ";
+    let _    := finish c 0;
+
+    let s0 := initialized path;
+    let _  := open_document s0 "x" "1" (literal "let f:=| x y ->x+y\\n");
+    let _  := receive s0;
+    let _  := expect_range s0 top (point (0, 18)) "let f:=\\n  | x y ->x+y";
+    finish s0 0
+  )
+
+let range_edit : client -> u32 -> u32 -> u32 :=
+  | c start end -> (
+    let head := document ("rangeFormatting", "x", "\"id\":7,");
+    let opts := "},\"options\":{\"insertSpaces\":true,\"tabSize\":2},\"range\":";
+    let args := literal opts;
+    let _    := submit c (cat (append head args) (span (start, end)) (literal "}}"));
+    receive c
+  )
+
+let expect_range : client -> u32 -> u32 -> bytes -> u32 :=
+  | c start end text -> (
+    let head := literal "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":[{\"range\":";
+    let body := cat (literal ",\"newText\":\"") (literal text) (literal "\"}]}");
+    exact (range_edit c start end) (cat head (span (start, end)) body)
+  )

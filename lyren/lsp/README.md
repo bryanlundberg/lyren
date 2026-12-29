@@ -27,7 +27,7 @@ a root sits in the module. Ordinary source uses the
 [same grammar selection as the CLI](../compiler/dependent/#selecting-a-grammar).
 Standalone S0 env.test files are linted only. The server never executes
 tasks, tests, user programs or [repository lint rules](../lint/README.md).
-Whole-document formatting returns edits without writing files. A source in the
+[Formatting](range_format.md) edits a document or a selection in memory. A source in the
 [full dialect](#sources-in-the-full-dialect) has tools of its own.
 
 The server decides for each document as [`lyr check`](../build/next.md#dialects)
@@ -629,9 +629,8 @@ The seven next-dialect filters lie beside `lsp_server`. Only the child builds a
 filter path, so the long-lived host allocates no path per request.
 Operation 9 drops the snapshot.
 Operation 22 follows a saved configuration and drops what the host knows about dialects.
-Operation 10 requests formatting and carries a JSON-encoded request ID.
-Operation 17 does the same for a next-dialect source, which `fmt_next`
-lays out, and the router replies to both alike.
+Operations 10 (S0) and 17 (full) request formatting with a JSON-encoded ID.
+[Operations 26 and 25](range_format.md) add a selection for those dialects.
 Operations 12 and 13 ask about the name under the cursor in S0 and
 dependent source respectively. Both carry a little-endian u32 followed by
 the JSON-encoded request ID. Its low 18 bits are the zero-based cursor

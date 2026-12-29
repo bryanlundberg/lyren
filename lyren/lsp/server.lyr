@@ -19,6 +19,7 @@ let env.package.message.(
 let env.package.next
 let env.package.packet
 let env.package.position
+let env.package.range_format
 let env.package.response
 let env.package.snapshots
 let env.package.snapshots.(text_limit)
@@ -41,6 +42,7 @@ let main : u32 -> u32 :=
       | 10 -> tool_reply (alloc 830000) tag
       | 11 -> tool_reply (alloc 830000) tag
       | 12 -> tool_reply (alloc 830000) tag
+      | 13 -> tool_reply (alloc 830000) tag
       | _ when tag - 16 < 32 -> client_message running (tag - 16)
       | _                    -> client_message running 0
   )
@@ -70,9 +72,15 @@ let tool_reply : bytes -> u32 -> u32 :=
           | _ -> hover_rows b cursor n left id
       )
       | _  -> (
-        let m := common.packet b 540000 262144;
-        let _ := response.start b id;
-        format_result b op n m
+        let m   := common.packet b 540000 262144;
+        let tab := response.find b 1 (1 + id) 9;
+        let (first, past) := range_format.bounds b tab (1 + id) n;
+        match op with
+          | 13 -> range_format.project b n m first past
+          | _  -> (
+            let _ := response.start b (tab - 1);
+            format_result b op n m first past
+          )
       )
   )
 
@@ -259,8 +267,9 @@ let asked : message -> next.reader -> u32 -> bytes -> u32 :=
       | _ when unanswered request dialect  -> success request "null"
       | _ when query_kind_of request < 4   ->
         query request text uri (query_kind_of request)
-      | _ when hint_request request -> hint_query request dialect text
-      | _                           -> format_request request dialect
+      | _ when hint_request request            -> hint_query request dialect text
+      | _ when about "rangeFormatting" request -> selected_layout request dialect text
+      | _                                      -> format_request request dialect
 
 let completion_reply : message -> next.reader -> bytes -> u32 :=
   | request dialect text -> match value_at "/params/position" request with
@@ -480,6 +489,28 @@ let line_at : bytes -> message -> number :=
 let invalid_range : message -> u32 :=
   | request -> failure request 32602 "Invalid range"
 
+// A tab cannot occur verbatim in the encoded ID. Follow it with the two
+// byte offsets. A selection of the complete source needs no projection.
+let selected_layout : message -> next.reader -> bytes -> u32 :=
+  | request dialect text -> match position.locate_range request text with
+    | position.invalid -> invalid_range request
+    | position.offsets points -> (
+      let first := common.word points 0;
+      let past  := common.word points 4;
+      match past - first with
+        | 0 -> success request "[]"
+        | n when n = size text -> format_request request dialect
+        | _ -> (
+          let _ := match dialect with
+            | next.next_dialect  -> write 25
+            | next.configuration -> write 26
+            | next.first_dialect -> write 26;
+          let _ := identifier request;
+          let _ := write 9;
+          common.send (points, 0, 8)
+        )
+    )
+
 // Each dialect has its formatter: operation 10 runs fmt, and operation 17
 // runs fmt_next, the filter of lyr fmt for the full dialect.
 let format_request : message -> next.reader -> u32 :=
@@ -508,11 +539,12 @@ let answer : u32 -> message -> u32 :=
 
 let is_offered : message -> bool :=
   | request -> match true with
-    | _ when about "formatting" request -> true
-    | _ when about "completion" request -> true
-    | _ when query_kind_of request < 4  -> true
-    | _ when hint_request request       -> true
-    | _                                 -> next.offers_outline request
+    | _ when about "formatting" request      -> true
+    | _ when about "rangeFormatting" request -> true
+    | _ when about "completion" request      -> true
+    | _ when query_kind_of request < 4       -> true
+    | _ when hint_request request            -> true
+    | _                                      -> next.offers_outline request
 
 // A client can choose one dialect for all of its documents, as --dialect does on the
 // command line. Any other word is no choice that the server could honor, so the session
@@ -554,6 +586,7 @@ let capabilities : message -> u32 -> u32 :=
     let _ := print.text ",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"";
     let _ := print.text ",\"refactor.rewrite\"]}";
     let _ := print.text ",\"documentFormattingProvider\":true";
+    let _ := print.text ",\"documentRangeFormattingProvider\":true";
     print.text ",\"hoverProvider\":true}}}"
   )
 
