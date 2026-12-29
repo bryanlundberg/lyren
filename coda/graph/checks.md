@@ -473,16 +473,15 @@ removes the comparison.
 
 When both ends depend on the same base, [maximize the distance](affine_gaps.lyr)
 over a [progression](bit_facts.lyr) covering its entry values.
-For an AND, OR or XOR at the root, ask for [bits](expression_bits.lyr)
-of the expression. This is the same query as in [fold](bounds.md#bits-of-a-word).
-It visits at most seven definitions, following both operands through
-three levels. A literal gives its exact bits. A block input or an
-unsupported definition leaves every bit free. It needs no path facts.
+Use the same [bits](expression_bits.lyr) as [fold](bounds.md#bits-of-a-word).
+The query visits up to seven definitions through three levels, without
+path facts. It sees the high zeros of a byte or halfword read and
+can follow them through arithmetic and shifts.
 
-Starting at the least base, take steps of 2^k for k fixed low bits.
-For other nonconstant roots take unit steps. The endpoints of a
-quotient, for instance, need not describe its bits. See
-[masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases).
+Intersect the interval with the masks. Round each end inward as in
+[ranges](bit_facts.lyr), then take steps of 2^k for k fixed low bits.
+Two endpoints alone cannot prove a stride. See [masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases)
+and [expression trips](../../tests/compiler/coda/graph/dependences.md#expression-trips).
 
 Substitute this progression before comparing the two unsigned words.
 Multiply both scales by the step and use the number of steps as the

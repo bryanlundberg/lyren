@@ -151,22 +151,47 @@ let inputs : bytes -> u32 -> (u32, u32, u32) :=
     | at -> match cells.load b at with
       // A literal can retain a value number when the literal table is full.
       | 0 -> (0, 0, cells.load4 b (at + 2))
-      | op when op - 8 < 3 -> (
-        let bits := expression_bits.of_definition b at;
-        let (lo, hi) := bits;
-        match hi - lo with
-          | 0 -> (0, 0, lo)
-          | _ -> bit_facts.steps lo hi bits
-      )
+      | op when op - 8 < 3 -> from_masks b at
       | op when op < 18    -> (
         let (xl, xh) := operand b (at + 2);
         let (yl, yh) := operand b (at + 4);
         let (lo, hi) := bounds.result op xl xh yl yh;
         match hi - lo with
-          | 0     -> (0,     0, lo)
-          | width -> (width, 1, lo)
+          | 0 -> (0,     0, lo)
+          | width when 13 < op -> (width, 1, lo)
+          | _                  -> intersect b at lo hi
       )
-      | _                  -> (bounds.most, 1, 0)
+      // Narrow loads and comparisons of wide operands also return i32.
+      // The mask query leaves other definitions unconstrained.
+      | _                  -> from_masks b at
+
+let from_masks : bytes -> u32 -> (u32, u32, u32) :=
+  | b at -> (
+    let bits := expression_bits.of_definition b at;
+    let (lo, hi) := bits;
+    from_ends lo hi bits
+  )
+
+// Neither an interval alone nor its two endpoint values establish
+// a stride. Round the interval to the mask before counting steps.
+let intersect : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at low high -> (
+    let bits := expression_bits.of_definition b at;
+    let (must, may) := bits;
+    // With all 32 bits free only the interval can help.
+    match must - may with
+      | 1 -> (high - low, 1, low)
+      | _ -> (
+        let (lo, hi) := bit_facts.clipped low high bits;
+        from_ends lo hi bits
+      )
+  )
+
+let from_ends : u32 -> u32 -> (u32, u32) -> (u32, u32, u32) :=
+  | lo hi bits -> match hi - lo with
+    | 0 -> (0,     0, lo)
+    | width when width % 2 = 1 -> (width, 1, lo)
+    | _                        -> bit_facts.steps lo hi bits
 
 // Express the address as offset + scale*i for i in 0..width.
 // Keep the original base number to identify the index. Two inputs

@@ -167,3 +167,29 @@ jump and before narrowing the index to its progression. As in
 
 Compare the [copies](modules/scaled_streams_less.coda), [edits](remaining.txt),
 [scalar calls](access_actions.txt) and [vector calls](vector_loops.txt).
+
+## Expression trips
+
+[Expression trips](modules/expression_trips.coda) uses the same
+[entry progression](../../../../coda/graph/affine.lyr) to bound the number
+of rounds and to check the distance between two memory streams.
+
+In `seven`, shifting the low byte right by five leaves at most seven
+rounds. In `eight`, adding one can reach the threshold for a vector
+copy. A byte and a halfword read give upper bounds of 255 and 65535.
+Subtract the starting counters of 248 and 65528 to get at most seven
+rounds again. A smaller upper end skips the loop. In `checked` dividing
+the low byte by 32 leaves too few rounds for a copy without checks.
+Dividing by 31 can reach eight.
+
+In `apart` the common input is `(x & 56) >> 1`. It ranges from 0 to 28
+in steps of four. The streams start at eight and thirteen times this
+input plus sixteen. Their gap is zero or a multiple of twenty. No gap
+from one through fifteen is possible. In `near` the mask is 60, so
+the step is two. At x = 4 the gap is ten bytes. A store can then feed
+a later read in the same group. Keep the scalar path for that gap.
+Apply the input step only once when forming the difference.
+
+Compare the [copies](modules/expression_trips_less.coda), [edits](forwarding.txt),
+[scalar calls](loop_actions.txt), [vector calls](vector_loops.txt) and
+[instruction counts](steps.txt).
