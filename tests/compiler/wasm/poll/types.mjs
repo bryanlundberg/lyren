@@ -30,6 +30,8 @@ test('generated and custom hosts type-check against fresh declarations', t => {
   build('frames', 'frames', 'bareFrames')
   build('stream', 'stream')
   build('byte_stream', 'byteStream', 'byteOnly')
+  execFileSync(lyr, ['build', '--dialect', 'full', '--wasm-jspi', '--js',
+    fixtures + 'frames.lyr', '--out', dir + '/jspi.wasm'])
 
   const inputs = ['types.mts', 'join_host.mts'].map(name => {
     const path = dir + '/' + name

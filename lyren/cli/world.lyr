@@ -107,20 +107,40 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
         let _    := check_place path files;
         path
       );
-    let unit := accepted_unit files (joined_source files) for_program;
+    let (declarations, wasm) := wasm_library files core_exports;
+    let _ := match types with
+      | 0 -> 0
+      | _ -> publish_binding types declarations;
+    publish_wasm place wasm
+  )
+
+// Both library requests prefix the Wire module with the binding information
+// for the driver and a zero. Pass only the module to the core writer.
+let library_kind := (
+  | core_exports
+  | jspi_entry
+)
+
+let wasm_library : bytes -> library_kind -> (u32, u32) :=
+  | files kind -> (
+    let (parser, request) := match kind with
+      | core_exports -> ("I", "B")
+      | jspi_entry   -> ("J", "J");
+    let unit := accepted_image files (joined_source files) for_program parser;
     let accepted (_, _, _, marks) := unit;
     let marked := for_wasm files "lsp_check" (end_of marks);
     let image  := valued_image files unit;
-    let answer := ask "next_coda" "B" [marked, image] |> for_wasm files "next_coda";
+    let answer := match ask "next_coda" request [marked, image] with
+      | finished output -> output
+      | stopped verdict -> match kind with
+        | jspi_entry   -> jspi_refusal files verdict
+        | core_exports -> for_wasm files "next_coda" (stopped verdict);
     let start  := byte_after (buffer answer) 0 0;
     let module := slice answer start (length answer);
     let wasm   := match ask "compile_core" "" [improved_or_plain module] with
       | finished output -> output
       | stopped verdict -> verdict_line "compile_core" verdict |> fatal 0 0;
-    let _ := match types with
-      | 0 -> 0
-      | _ -> publish_binding types (slice answer 0 (start - 1));
-    publish_wasm place wasm
+    (slice answer 0 (start - 1), wasm)
   )
 
 let publish_wasm : u32 -> u32 -> u32 :=

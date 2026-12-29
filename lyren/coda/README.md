@@ -6,8 +6,8 @@ passing through S0 or B0.
 
 Like [`next_module`](../modules/README.md), it reads the marked image produced by
 request `M` of [`lsp_check`](../elaborate/README.md) followed by the tree image
-from request `I` of `lsp_parse`. Settle the unit with `lsp_settle` first so all
-deferred type, coverage and proof checks have succeeded.
+from `lsp_parse` (request `I`, or `J` for [JSPI](../build/web/jspi.md#coda)).
+Settle type, coverage and proof checks with `lsp_settle` first.
 
 For a unit with `comptime`, the native driver uses the same marks from `M`
 and the [valued tree](../interpret/stages.md) from request `K` of `next_run`.

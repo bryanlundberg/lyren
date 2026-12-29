@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const dir = mkdtempSync('.work/test-jspi-')
+after(() => rmSync(dir, { recursive: true, force: true }))
+const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
+const source = name => 'tests/compiler/wasm/poll/' + name + '.lyr'
+const file = name => dir + '/' + name
+writeFileSync(file('package.json'), '{"type":"module"}\n')
+
+function compile(...args) {
+  return spawnSync(lyr, ['build', '--dialect', 'full', '--wasm-jspi', ...args],
+    { encoding: 'utf8' })
+}
+
+function build(name, ...flags) {
+  const result = compile(...flags, source(name), '--out', file(name + '.wasm'))
+  assert.equal(result.status, 0, result.stderr)
+  return readFileSync(file(name + '.wasm'))
+}
+
+test('one promising main keeps a counter across 100,000 suspensions', async () => {
+  const wasm = build('heartbeat', '--js')
+  assert.deepEqual(build('heartbeat'), wasm)
+  const module = new WebAssembly.Module(wasm)
+  assert.deepEqual(WebAssembly.Module.imports(module), [
+    { module: 'lyren:jspi', name: 'next_frame', kind: 'function' },
+  ])
+  assert.deepEqual(WebAssembly.Module.exports(module), [{ name: 'main', kind: 'function' }])
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  let calls = 0
+  const imports = { async next_frame(n) {
+    assert.equal(n, calls++)
+    return Number(n < 100000)
+  } }
+  assert.equal(await run({ wasm, imports }), 100000)
+  assert.equal(calls, 100001)
+})
+
+test('the Lyren clock agrees with synchronous stepping for 20,000 frames', async () => {
+  const wasm = build('clock', '--js')
+  const { run } = await import(pathToFileURL(file('clock.js')))
+  let calls = 0
+  const step = i => i % 2 ? 16.75 : 16.625
+  const imports = { async delta({ signal }) {
+    assert.equal(signal.aborted, false)
+    return step(calls++)
+  } }
+  let expected = 0.125
+  for (let i = 0; i < 20000; i++) expected += step(i)
+  assert.equal(await run({ wasm, imports }), expected)
+  assert.equal(calls, 20000)
+})
+
+test('fractional inputs and locals survive a wait, including a final import', async () => {
+  const wasm = build('frames', '--js')
+  const { run } = await import(pathToFileURL(file('frames.js')))
+  let frame = 0
+  const seen = []
+  const imports = {
+    async elapsed(delta) {
+      assert.equal(delta, 0.5)
+      return ++frame + 0.125
+    },
+    blend(ms, weight) {
+      seen.push([ms, weight])
+      return ms + weight
+    },
+  }
+  assert.equal(await run({ wasm, imports }), 3.75)
+  assert.deepEqual(seen, [[1.125, 0.5], [2.125, 1.625]])
+})
+
+test('u32 reaches a named host unsigned in both directions', async () => {
+  writeFileSync(file('words.lyr'), `let env.core.(num.(u32), task.(async, future))
+
+let main := | () -> (future (exchange 4294967295)).await
+
+let exchange : u32 -> u32 / async, net
+`)
+  const result = compile('--js', file('words.lyr'), '--out', file('words.wasm'))
+  assert.equal(result.status, 0, result.stderr)
+  const { run } = await import(pathToFileURL(file('words.js')))
+  const wasm = readFileSync(file('words.wasm'))
+  const call = exchange => run({ wasm, imports: { exchange } })
+  assert.equal(await call(async n => n), 0xffffffff)
+  await assert.rejects(call(() => -1), RangeError)
+  await assert.rejects(call(async () => '1'), TypeError)
+  await assert.rejects(run({ wasm, imports: {} }), /Missing JSPI import exchange/)
+})
+
+test('rejection ends one stack and leaves another instance runnable', async () => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  const problem = new Error('lost frame')
+  let lifetime
+  const failed = run({ wasm, imports: {
+    async next_frame(n, options) {
+      lifetime = options.lifetime
+      if (n === 2) throw problem
+      return 1
+    },
+  } })
+  const other = run({ wasm, imports: { next_frame: n => Number(n < 3) } })
+  await assert.rejects(failed, reason => reason === problem)
+  assert.equal(lifetime.aborted, true)
+  assert.equal(await other, 3)
+})
+
+test('abort interrupts an uncooperative callback and discards a late reply',
+  { timeout: 5000 }, async () => {
+    const wasm = build('heartbeat', '--js')
+    const { run } = await import(pathToFileURL(file('heartbeat.js')))
+    const stop = new AbortController()
+    const started = Promise.withResolvers()
+    const reply = Promise.withResolvers()
+    let calls = 0
+    const imports = { next_frame(n, options) {
+      calls++
+      started.resolve(options.signal)
+      return reply.promise
+    } }
+    const task = run({ wasm, imports, signal: stop.signal })
+    const active = await started.promise
+    stop.abort(new Error('stop'))
+    await assert.rejects(task, reason => reason === stop.signal.reason)
+    assert.equal(active.reason, stop.signal.reason)
+    reply.resolve(1)
+    await new Promise(resolve => setImmediate(resolve))
+    await assert.rejects(run({ wasm, imports, signal: stop.signal }),
+      reason => reason === stop.signal.reason)
+    assert.equal(calls, 1)
+  })
+
+test('ready imports still let a timer cancel the loop', { timeout: 5000 }, async () => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  const stop = new AbortController()
+  const imports = { next_frame(n) {
+    if (n === 0) setTimeout(() => stop.abort(), 0)
+    return Number(n < 10000)
+  } }
+  await assert.rejects(run({ wasm, imports, signal: stop.signal }),
+    reason => reason === stop.signal.reason)
+})
+
+test('a host without JSPI gets a diagnostic before any callback', async () => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  const original = WebAssembly.promising
+  try {
+    WebAssembly.promising = undefined
+    await assert.rejects(run({ wasm, imports: { next_frame: assert.fail } }), /--wasm-poll/)
+  } finally {
+    WebAssembly.promising = original
+  }
+})
+
+test('a refused unit or flag leaves all three outputs intact', () => {
+  const paths = ['.wasm', '.d.ts', '.js'].map(ext => file('saved' + ext))
+  for (const path of paths) writeFileSync(path, 'unchanged')
+  for (const args of [
+    [source('timer')], [source('imports')], ['--workers', source('heartbeat')],
+  ]) {
+    const result = compile('--js', ...args, '--out', paths[0])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /unsupported|Unexpected argument/)
+    if (args.length === 1) assert.match(result.stderr, /--wasm-poll/)
+    for (const path of paths) assert.equal(readFileSync(path, 'utf8'), 'unchanged')
+  }
+})

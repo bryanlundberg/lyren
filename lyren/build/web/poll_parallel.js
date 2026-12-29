@@ -58,7 +58,7 @@ export async function run({
     renew,
     wait: requests.suspend,
     control: requests.control,
-    suspend: pollSuspender(signal),
+    suspend: suspender(signal),
     available: () => Number(jobs.size < maxWorkers),
     spawn({ memory, pc, sp, rp }) {
       const id = ++next

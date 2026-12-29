@@ -36,9 +36,19 @@ run({ now: async () => 0 })
 const wrong: Promise<number> = run()
 
 import { run as parallel } from './parallel.js'
+import { run as jspi, type HostImports as JspiImports } from './jspi.js'
 import type { PollImports as WorkerImports, PollExports as WorkerExports } from './typed.d.ts'
 
 const answer: Promise<string> = parallel({ ...options, now: () => 0, maxWorkers: 2 })
+const clock: JspiImports = {
+  elapsed: async (delta, { signal }) => signal.aborted ? 0 : delta,
+  blend: (ms, weight) => ms + weight,
+}
+const tick: Promise<number> = jspi({ imports: clock, signal: options.signal })
+// @ts-expect-error The JSPI host must supply both callbacks.
+jspi({ imports: { elapsed: clock.elapsed } })
+// @ts-expect-error No poll fuel is available on the native Wasm stack.
+jspi({ imports: clock, fuel: 'total' })
 parallel({ ...options, fuel: 'per-poll' })
 const local: WorkerImports = {
   env: {

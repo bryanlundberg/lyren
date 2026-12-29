@@ -151,7 +151,8 @@ system. The commands of [WASI](../build/wasm.md) refuse a program with this oper
 
 ## Poll imports
 
-[Poll builds](../build/web/promises.md) use request `J` of the parse filter.
+[Poll builds](../build/web/promises.md) and [JSPI builds](../build/web/jspi.md)
+use request `J` of the parse filter.
 An otherwise unknown operation with `async` and one host effect can then
 name a callback supplied by the host. [operations.lyr](operations.lyr)
 supplies `word_promise` (239) with a copy of the declared name below it.
@@ -159,7 +160,8 @@ supplies `word_promise` (239) with a copy of the declared name below it.
 word. A final `mut (vec u8)` takes the same loan, effects and result
 as `pour_file` with the host effect of the declaration. See
 [byte replies](../build/web/promises.md#exchange-bytes).
-The [generator](../generate/promises.lyr) checks the transport types.
+The [poll generator](../generate/promises.lyr) or the
+[JSPI filter](../coda/jspi.lyr) checks the transport types.
 Built-in operations and operations whose row names themselves take
 precedence. Ordinary request `I` keeps the original rules. These poll
 bindings do not enter the native operation table or recorded runs.

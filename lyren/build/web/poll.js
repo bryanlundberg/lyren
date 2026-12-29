@@ -21,7 +21,7 @@ export async function run({
     },
   })
   const { poll } = instance.exports
-  const suspend = pollSuspender(signal)
+  const suspend = suspender(signal)
   try {
     signal?.throwIfAborted()
     if (renew && !WebAssembly.Module.imports(module).some(

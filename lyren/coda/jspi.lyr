@@ -1,0 +1,165 @@
+// Request J lowers a single computation. WebAssembly keeps the stack of
+// this library when an imported function suspends. No task can run beside it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, put)
+
+// Only (future work).await can run work directly. Keep the checked meaning
+// of the constructor, so an ordinary function named future stays ordinary.
+let jspi_awaited : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match jspi_asked f with
+    | false -> 0
+    | true  -> (
+      let receiver := first_child b node;
+      let call     := unwrapped b receiver;
+      let head     := first_child b call;
+      match true with
+        | _ when opposite (word_code b (next_sibling b receiver) = 21) -> 0
+        | _ when opposite (node_kind b call = tree_apply)              -> 0
+        | _ when coda_prelude_code b e head = word_future -> next_sibling b head
+        | _                                               -> 0
+    )
+
+let jspi_asked : bytes -> bool :=
+  | f -> load_word f fr_mode_off = mode_jspi
+
+// The parser supplies a single forwarding clause for each named import.
+let jspi_import : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f id -> match true with
+    | _ when opposite (jspi_asked f) -> false
+    | _ when opposite (id < elaborate_declaration_limit) -> false
+    | _ -> match only_clause b (declaration_value e id) with
+      | 0      -> false
+      | clause -> word_code b (first_child b (clause_body b clause)) = word_promise
+
+let jspi_run : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let (id, ty, row) := coda_find_program_entry b e f first own;
+      let at := node_start b (declaration_name e id);
+      match true with
+        | _ when elaborate_failed e      -> 0
+        | _ when row_has row effect_fail -> unsupported e missing_entry at
+        | _ -> (
+          let _     := store_word o jspi_result (jspi_tag e ty at);
+          let _     := coda_run_library b e o f first;
+          let count := load_word o jspi_count;
+          match true with
+            | _ when elaborate_failed e      -> 0
+            | _ when 0 < host_first_import o -> unsupported e missing_import at
+            | _ when w2_func_limit < count + load_word o w2_func_count_off ->
+              exhausted e limit_bindings at
+            | _                                                            -> 0
+        )
+    )
+
+let jspi_tag : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match type_kind e (resolve e ty) with
+    | k when k = type_u32 -> 49
+    | k when k = type_f32 -> 55
+    | k when k = type_f64 -> 56
+    | _                   -> unsupported e missing_type_form at
+
+let jspi_keep : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o id ty at -> (
+    let count := load_word o jspi_count;
+    let row   := jspi_row count;
+    match true with
+      | _ when count = jspi_limit                -> exhausted e limit_bindings at
+      | _ when opposite (out_decl_mode o id = 1) -> unsupported e missing_import at
+      | _ -> (
+        let _ := store_word o jspi_count (count + 1);
+        let _ := store_word o row id;
+        jspi_signature e o row ty 0 at
+      )
+  )
+
+let jspi_row : u32 -> u32 :=
+  | n -> jspi_result + 4 + 140 * n
+
+let jspi_signature : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o row ty n at -> match type_kind e ty = type_arrow with
+    | false -> (
+      let _ := store_word o (row + 4) n;
+      put (o, row + 8, jspi_tag e ty at)
+    )
+    | true  -> (
+      let input := resolve e (type_first  e ty);
+      let next  := resolve e (type_second e ty);
+      match true with
+        | _ when type_kind e input = type_unit -> jspi_signature e o row next n at
+        | _ when n = 128 -> exhausted e limit_bindings at
+        | _ -> (
+          let _ := put (o, row + 9 + n, jspi_tag e input at);
+          jspi_signature e o row next (n + 1) at
+        )
+    )
+
+let jspi_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o first i n -> match i = n with
+    | true  -> 0
+    | false -> (
+      let _ := w2_name_func b e o (first + i) (load_word o (jspi_row i));
+      jspi_names b e o first (i + 1) n
+    )
+
+// One symbol for the module. The declaration name doubles as the field
+// name. Each import has one result and reaches only its scalar arguments.
+let jspi_imports : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o first i n -> match i = n with
+    | true  -> 0
+    | false -> (
+      let name := w2_func o (first + i) 12;
+      let row  := jspi_row i;
+      let args := load_word o (row + 4);
+      let _    := w2_number o name;
+      let _    := w2_put    o 2;
+      let _    := w2_number o (w2_func o (first + n) 12);
+      let _    := w2_number o name;
+      let _    := w2_number o args;
+      let _    := jspi_words o (row + 9) args;
+      let _    := w2_put    o 0;
+      let _    := w2_number o 1;
+      let _    := jspi_words o (row + 8) 1;
+      let _    := w2_put o 0;
+      let _    := w2_put o 0;
+      jspi_imports o first (i + 1) n
+    )
+
+let jspi_words : bytes -> u32 -> u32 -> u32 :=
+  | o start count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let ty := match get (o, start) with
+        | 49 -> coda_i32
+        | 55 -> coda_f32
+        | _  -> coda_f64;
+      let _ := w2_foreign_word o ty;
+      jspi_words o (start + 1) (count - 1)
+    )
+
+// The driver takes the result tag and the same //+ rows as --wasm-poll.
+// The zero and all that precedes it stay outside the Wire module.
+let jspi_flush : bytes -> bytes -> u32 :=
+  | o f -> (
+    let _ := write (load_word o jspi_result);
+    let _ := jspi_rows o (load_word o w2_func_count_off) 0 (load_word o jspi_count);
+    let _ := write 0;
+    w2_write_module o f
+  )
+
+let jspi_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o first i n -> match i = n with
+    | true  -> 0
+    | false -> (
+      let row := jspi_row i;
+      let k   := first + i;
+      let _   := coda_write_text "//+" 0;
+      let _   := write_arena_bytes o (w2_func o k 0) (w2_func o k 1);
+      let _   := coda_write_text " 1" 0;
+      let _   := write_arena_bytes o (row + 8) (row + 9 + load_word o (row + 4));
+      let _   := write 10;
+      jspi_rows o first (i + 1) n
+    )

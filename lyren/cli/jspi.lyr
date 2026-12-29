@@ -1,0 +1,74 @@
+// lyr build --wasm-jspi [--js] FILE... [--out NAME.wasm].
+// Like a world, a JSPI library needs the signatures of the checked module.
+// There is no fallback to a program with a scheduler.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let build_jspi : dialect_choice -> native_room -> u32 -> u32 :=
+  | choice (native_room (memory, stack)) at -> (
+    let _ := match memory with
+      | usual_memory   -> 0
+      | asked_memory _ -> fail "--wasm-jspi has fixed memory. Omit --memory.";
+    let _     := ensure (stack = 0) "--wasm-jspi uses the host stack. Omit --stack.";
+    let js    := matches (option at) "--js";
+    let first := match js with
+      | true  -> at + 1
+      | false -> at;
+    let _ := match unit_dialect choice first with
+      | in_full -> 0
+      | in_s0   -> s0_unit first " is in S0. --wasm-jspi needs the full dialect.";
+    let files := unit_files first;
+    let place := wasm_path first;
+    let _     := check_place place files;
+    let stem  := wasm_stem place;
+    let code  := append stem (literal ".js");
+    let types := append stem (literal ".d.ts");
+    let _     := match js with
+      | false -> 0
+      | true  -> (
+        let _ := check_place code files;
+        check_place types files
+      );
+    let (header, wasm) := wasm_library files jspi_entry;
+    let _ := match js with
+      | false -> 0
+      | true  -> jspi_bindings header code types;
+    publish_wasm place wasm
+  )
+
+let jspi_refusal : bytes -> u32 -> u32 :=
+  | files verdict -> match is_refusal verdict with
+    | true  -> (
+      let hint := "\tAwait numeric callbacks directly or use --wasm-poll.\n";
+      explain files (refusal_with verdict hint)
+    )
+    | false -> broken_compiler "next_coda" verdict
+
+// Only Coda names and numeric tags can occur in these rows. HostImports
+// describes the JS callbacks before the driver wraps them in Suspending.
+let jspi_bindings : u32 -> u32 -> u32 -> u32 :=
+  | answer code types -> (
+    let result := slice answer 0 1;
+    let rows   := slice answer 1 (length answer);
+    let tag    := cat (literal "const resultTag = '") result (literal "'\n");
+    let table  := cat (literal "const signatures = [\n")
+      (jspi_entries rows (buffer rows) 0) (literal "]\n");
+    let glue := file (sibling_path (literal "jspi.js"));
+    let api  := file (sibling_path (literal "jspi.d.ts"));
+    let defs := cat (host_types rows) (lf 0) api;
+    let _    := publish_binding code (cat tag table glue);
+    publish_binding types defs
+  )
+
+let jspi_entries : u32 -> bytes -> u32 -> u32 :=
+  | rows b i -> match i = length rows with
+    | true  -> literal ""
+    | false -> (
+      let at   := byte_after b (i + 3) 32;
+      let end  := line_end b at;
+      let name := slice rows (i + 3) (at - 1);
+      let row  := cat (literal "  ['") name (literal "', '");
+      let line := cat row (slice rows (at + 1) end) (literal "'],\n");
+      append line (jspi_entries rows b (end + 1))
+    )

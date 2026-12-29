@@ -11,9 +11,10 @@ const dir = mkdtempSync('.work/browser-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
-for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames']) {
+for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jspi']) {
   const parallel = name === 'parallel'
-  const input = parallel ? 'stream' : name
+  const target = name === 'jspi' ? '--wasm-jspi' : '--wasm-poll'
+  const input = parallel ? 'stream' : name === 'jspi' ? 'frames' : name
   const source = readFileSync('tests/compiler/wasm/poll/' + input + '.lyr', 'utf8')
   const path = dir + '/' + name
   const program = parallel ? source
@@ -27,7 +28,7 @@ for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames']) {
   )`) : source
   writeFileSync(path + '.lyr', program)
   execFileSync(lyr, [
-    'build', '--dialect', 'full', '--wasm-poll', '--js', ...(parallel ? ['--workers'] : []),
+    'build', '--dialect', 'full', target, '--js', ...(parallel ? ['--workers'] : []),
     path + '.lyr', '--out', path + '.wasm',
   ])
   for (const suffix of parallel ? ['.js', '.wasm', '.worker.js'] : ['.js', '.wasm']) {
@@ -86,6 +87,21 @@ for (const engine of [chromium, firefox, webkit]) {
     })
     assert.deepEqual(frames.calls, [[frames.times[0] + 0.5, 0.5], [frames.times[1] + 0.5, 1]])
     assert.equal(frames.output, 'value 0x1.8p+0\n')
+    const jspi = await page.evaluate(async () => {
+      const { run } = await import('/jspi.js')
+      if (!WebAssembly.Suspending || !WebAssembly.promising) {
+        return run().catch(error => error.message.includes('--wasm-poll') && 'unsupported')
+      }
+      const imports = {
+        async elapsed(delta) {
+          await new Promise(requestAnimationFrame)
+          return delta + 0.125
+        },
+        blend: (ms, weight) => ms + weight,
+      }
+      return run({ imports })
+    })
+    if (engine === chromium || jspi !== 'unsupported') assert.equal(jspi, 1.75)
     const results = await page.evaluate(async () => {
       const stream = await import('/stream.js')
       const parallel = await import('/parallel.js')

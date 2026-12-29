@@ -15,6 +15,9 @@ Use Wasm alone when your host owns the event loop and can resume `poll`.
 Add `--types` for a custom TypeScript host. Both hosts can handle several
 pending operations on one thread.
 
+For a single loop awaiting numeric callbacks on a host with JavaScript
+Promise Integration, [`--wasm-jspi`](jspi.md) keeps the stack across waits.
+
 ## Choose a host
 
 Start with [setup](#prepare-the-example). Each row links a Lyren program
@@ -219,7 +222,7 @@ can advance it part of the way. A late callback cannot advance it past
 the deadline. Several futures can become ready together.
 
 An already resolved Promise can resume the guest before the event loop
-handles a timer or input. The [generated host](poll_common.js) gives the
+handles a timer or input. The [generated host](async.js) gives the
 event loop a turn every 16 suspensions per run, including on a Worker
 group's parent. This does not call your `wait` hook or advance the guest
 clock. A custom host chooses when to yield between calls to `poll`.

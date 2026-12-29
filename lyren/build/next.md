@@ -545,6 +545,11 @@ In an S0 workspace put `--dialect full` before `--wasm-core`.
 
 ## Asynchronous Wasm
 
+For a single computation with numeric host calls, use
+[`lyr build --wasm-jspi --js`](web/jspi.md) on a host with WebAssembly
+JavaScript Promise Integration. Its `run` returns a Promise for the number
+that `main` returns.
+
 `lyr build --wasm-poll [--workers] [--js|--types] FILE... [--out NAME.wasm]` builds the
 full-dialect unit with a `poll` export. The default output is
 `.work/next/NAME.wasm`, named after the last source. Add `--js` for

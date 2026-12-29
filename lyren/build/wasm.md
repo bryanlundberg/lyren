@@ -10,6 +10,8 @@ Use [`lyr build --wasm-poll`](web/poll.md) for async programs
 in the full dialect. It emits a core module, optionally with JavaScript and
 TypeScript declarations. Add [`--workers`](web/workers.md) for parallel
 tasks and Atomics-backed locks.
+For a single loop that waits for numeric callbacks on the Wasm stack,
+see [`--wasm-jspi`](web/jspi.md).
 
 ## WebAssembly profiles
 
