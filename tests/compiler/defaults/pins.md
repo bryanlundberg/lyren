@@ -238,6 +238,19 @@ releases just the seal and page before either outer default runs.
 Overriding both failures returns the parcel and drops its fields in
 reverse declaration order.
 
+The `replace` pins construct a new book on the right side of a
+[field assignment](../../../lyren/.x/spec/26-destruction.md). The old book
+already has both fields. Only its replacement logs `page`, and only a
+failing initializer logs `seal`. The enclosing box never repeats `tag`.
+
+The ordinary [listing](pins.txt) agrees on both successful returns.
+The [destruction checks](groups.lyr) place a marker between any move
+and the assignment. Replacing a live field releases the old book and
+both fields before the marker. Repairing a hole has nothing to release
+at the store. The marker then drops before the saved book. A failed
+initializer drops just the new page before unwinding the caller. The
+original book still belongs either to the box or to the saved binding.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -386,3 +399,8 @@ reverse declaration order.
 | [parcel_both](pins/parcel_both.lyr) | failure | Drop the book before the earlier mark. |
 | [parcel_arg](pins/parcel_arg.lyr) | failure | Release only the incomplete book's fields. |
 | [parcel_done](pins/parcel_done.lyr) | override | Deliver the book in a complete parcel. |
+| [replace_live](pins/replace_live.lyr) | owned | Drop the old book at the store. |
+| [replace_gap](pins/replace_gap.lyr) | owned | Repair a hole after a move. |
+| [replace_fail](pins/replace_fail.lyr) | failure | Preserve the old field. |
+| [replace_hole](pins/replace_hole.lyr) | failure | Leave the moved field absent. |
+| [replace_fixed](pins/replace_fixed.lyr) | owned | Require a writable field. |
