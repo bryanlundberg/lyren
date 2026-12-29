@@ -1,0 +1,85 @@
+// A capital sigma takes its final form only after a cased neighbor
+// and without one following it. Look to the right first, as a letter
+// there decides the result without a search to the left.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+
+let env.std.(
+  text.rules.case_rules.(neighbor),
+  text.rules.code_units.(previous, read_scalar),
+)
+
+// The caller has decoded U+03A3 at the given offset, using two bytes.
+let {pub} sigma : ref (slice u8) -> ref (slice u8) -> u32 -> option u32 :=
+  | table text at when at < slice.len text ∧ at + 1 < slice.len text -> (
+    match seek (slice.len text - at - 2) table text (at + 2) false with
+      | none      -> none
+      | some true -> some 963
+      | some false -> (
+        match seek at table text at true with
+          | none       -> none
+          | some true  -> some 962
+          | some false -> some 963
+      )
+  )
+  | _ _ _ -> none
+
+// Every step consumes at least one byte, including a damaged sequence.
+// Only a purely ignorable neighbor lets the search continue.
+let seek : u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> bool -> option bool :=
+  | left table text at back when 0 < left -> (
+    let start := match back with
+      | true  -> previous text at
+      | false -> some at;
+    match start with
+      | none   -> some false
+      | some i -> (
+        match read_scalar text i with
+          | none -> some false
+          | some (code, next) -> (
+            let more := match back with
+              | true  -> i
+              | false -> next;
+            match classify table code with
+              | ignored  -> seek (left - 1) table text more back
+              | letter   -> some true
+              | boundary -> some false
+              | missing  -> none
+          )
+      )
+  )
+  | _ _ _ _ _ -> some false
+
+let kind := (
+  | ignored
+  | letter
+  | boundary
+  | missing
+)
+
+// The Unicode page index selects a page of 256 numbers. Fact row 4
+// after the 17 index pages holds case hints. Use the supplied table
+// even for ASCII and report an incomplete lookup to the caller.
+let classify : ref (slice u8) -> u32 -> kind :=
+  | table code when div code 256 < slice.len table -> (
+    let at := u32 table[div code 256] * 256 + mod code 256;
+    match at with
+      | i when i < slice.len table -> hint table ((17 + 4) * 256 + u32 table[i])
+      | _                          -> missing
+  )
+  | _ _ -> missing
+
+let hint : ref (slice u8) -> u32 -> kind :=
+  | table i when i < slice.len table -> (
+    match neighbor (u32 table[i]) with
+      | none       -> ignored
+      | some true  -> letter
+      | some false -> boundary
+  )
+  | _ _ -> missing
