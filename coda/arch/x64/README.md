@@ -363,14 +363,20 @@ bits and compares the ends with that of the memory. A range that is not inside i
 before the first byte changes. A handler could not do this, since the fault would come in
 the middle. `copy` moves the last bytes first if the target starts inside of the source, so
 the result is that of a snapshot. Either way 32 bytes or more go in lines of 32, through the
-two registers of 128 bits that the lowerer keeps for itself, 8 or more in words, and fewer
-in one or two pieces that may overlap. The last bytes are read before the first ones are
-written.
+two registers of 128 bits that the lowerer keeps for itself. A store across two lines of the
+cache takes the time of two, so from the second one on each stands at a multiple of 16. What
+is left at the end goes like a short range.
+
+A short range is in registers before its first byte changes: 8 to 31 bytes as four words, two
+from each end, and fewer in one or two pieces. These may overlap. A text or a record has
+another length each time, and a loop over its words would make the processor guess where it
+ends. With lengths of 8 to 31 bytes drawn at random a `copy` takes 2.4 ns, and with such a
+loop it took 7.2.
 
 The string instructions of the processor take long to start, so `copy` leaves only 1,024
 bytes or more to them. It does not where the target stands less than 64 bytes in front of
 the source, as when an item goes out of a vector and the others move up. The processor
-moves one byte after another there: 8,192 bytes took 2,061 ns, and lines take 155. `fill`
+moves one byte after another there: 8,192 bytes took 2,061 ns, and lines take 101. `fill`
 always uses them.
 
 ## Units

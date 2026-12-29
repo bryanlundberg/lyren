@@ -228,7 +228,8 @@ module [workers](../graph/modules/workers.coda) or
 [worker_pages](../graph/modules/worker_pages.coda):
 
 - `ends` starts one worker, joins it and writes its status, the length of its result and five
-  bytes of that. `leaves` joins nobody, and the worker writes later than the program ends.
+  bytes of that. With 18 the result has been through a copy of each kind of length. `leaves`
+  joins nobody, and the worker writes later than the program ends.
 - `many` starts workers until there is no number for one, twice. `counts` starts one after the
   other. `refuses` asks for what the first thread cannot have, and `forks` for a second process.
 - `copies` says how many bytes of the memory are in use, and both threads change one of them.

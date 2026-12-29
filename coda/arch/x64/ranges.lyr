@@ -53,40 +53,54 @@ let stray : bytes -> u32 -> u32 :=
 // starts inside of the source, the last bytes go first, and otherwise the first ones.
 let copy : bytes -> u32 -> u32 -> u32 :=
   | b outside to -> (
-    let one_down := copies.near b to |> finish b;
-    // One byte, and then the question whether there is another one.
-    let rest := down b 1 one_down
-      |> encoder.load_byte b rax (encoder.at (rsi, 0))
-      |> encoder.store_byte b rax (encoder.at (rdi, 0))
-      |> number b words.sub rcx 1;
-    let eight_down := encoder.compare_zero b 1 rcx rest
-      |> branches.back b (branches.jump_if encoder.different) one_down
-      |> branches.back b branches.jump to;
-    let words_down := down b 8 eight_down
-      |> encoder.load b 1 rax (encoder.at (rsi, 0))
-      |> encoder.store b 1 rax (encoder.at (rdi, 0));
-    let line_down := number b words.sub rcx 8 words_down
-      |> branches.back b (branches.jump_if encoder.not_below) eight_down
-      |> number b words.add rcx 8
-      |> branches.back b branches.jump rest;
-    let lines_down := down b 32 line_down |> line b;
-    let backward   := number b words.sub rcx 32 lines_down
-      |> branches.back b (branches.jump_if encoder.not_below) line_down
-      |> number b words.add rcx 32
-      |> branches.back b branches.jump words_down;
-    let start := add b rsi rcx backward
-      |> add b rdi rcx
-      |> branches.back b branches.jump lines_down;
-    let (few, forward, behind) := short b start;
-    let lines := line b behind
+    let start := copies.near b to;
+    let (few, middle) := short b start;
+    let rest := four_words b middle;
+    // What the lines leave are less than 32 bytes, and nothing has changed those yet.
+    let turn := number b words.eq rcx 8 rest
+      |> branches.back b (branches.jump_if encoder.below) few
+      |> branches.back b branches.jump middle;
+    let onward := line b turn
       |> number b words.add rsi 32
       |> number b words.add rdi 32
       |> number b words.sub rcx 32;
-    let entry := number b words.eq rcx 32 lines
-      |> branches.back b (branches.jump_if encoder.not_below) behind
-      |> branches.back b branches.jump forward;
+    let lines := number b words.eq rcx 32 onward
+      |> branches.back b (branches.jump_if encoder.not_below) turn
+      |> branches.back b branches.jump rest;
+    let turn_down := first_line b lines
+      |> branches.back b branches.jump onward;
+    let onward_down := number b words.sub rsi 32 turn_down
+      |> number b words.sub rdi 32
+      |> line b
+      |> number b words.sub rcx 32;
+    let backward := number b words.eq rcx 32 onward_down
+      |> branches.back b (branches.jump_if encoder.not_below) turn_down
+      |> down b rcx
+      |> branches.back b branches.jump rest;
+    let entry := last_line b backward
+      |> branches.back b branches.jump onward_down;
     let _ := cells.store4 b tables.copy entry;
-    save b entry
+    take_ranges b outside entry
+      |> number b words.eq rcx 8
+      |> branches.back b (branches.jump_if encoder.below) few
+      |> number b words.eq rcx 32
+      |> branches.back b (branches.jump_if encoder.below) middle
+      |> encoder.move b 1 rax rdi
+      |> encoder.operation b words.sub 1 rax rsi
+      |> encoder.compare b 1 rax rcx
+      |> branches.back b (branches.jump_if encoder.below) backward
+      |> number b words.eq rcx few_lines
+      |> branches.back b (branches.jump_if encoder.below) lines
+      |> number b words.eq rax (0 - 64)
+      |> branches.back b (branches.jump_if encoder.above) lines
+      |> encoder.repeat_move b
+      |> finish b
+      |> copies.far b
+  )
+
+let take_ranges : bytes -> u32 -> u32 -> u32 :=
+  | b outside to ->
+    save b to
       |> copies.far b
       |> operand b rdi 0
       |> operand b rsi 4
@@ -98,24 +112,6 @@ let copy : bytes -> u32 -> u32 -> u32 :=
       |> copies.outward b rdi
       |> copies.outward b rsi
       |> copies.near b
-      |> number b words.eq rcx 8
-      |> branches.back b (branches.jump_if encoder.below) few
-      |> encoder.sum b 1 rax rsi rcx
-      |> encoder.load b 1 bank.spare (last rax 8)
-      |> encoder.move b 1 rax rdi
-      |> encoder.operation b words.sub 1 rax rsi
-      |> encoder.compare b 1 rax rcx
-      |> branches.back b (branches.jump_if encoder.below) backward
-      |> number b words.eq rcx 32
-      |> branches.back b (branches.jump_if encoder.below) forward
-      |> number b words.eq rcx few_lines
-      |> branches.back b (branches.jump_if encoder.below) lines
-      |> number b words.eq rax (0 - 64)
-      |> branches.back b (branches.jump_if encoder.above) lines
-      |> encoder.repeat_move b
-      |> finish b
-      |> copies.far b
-  )
 
 // The processor needs longer to start `rep movsb` than to copy so many bytes in lines of
 // 32. It also moves one byte after another if the target starts less than 64 bytes in
@@ -129,15 +125,55 @@ let line : bytes -> u32 -> u32 :=
       |> encoder.packed b store_line 14 (encoder.at (rdi, 0))
       |> encoder.packed b store_line 15 (encoder.at (rdi, 16))
 
+// A store across two lines of the cache takes the time of two, so each one after the first
+// stands at a multiple of 16. The first 16 bytes and those from the next multiple on are in
+// registers before one of them changes, since the target can lie less than 16 bytes in front
+// of the source. What comes behind these two pieces is as it was.
+let first_line : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.move b 0 rax rdi to
+      |> encoder.negate b 0 rax
+      |> encoder.operation_number b words.and 0 rax 15
+      |> encoder.packed b load_line 14 (encoder.at (rsi, 0))
+      |> add b rsi rax
+      |> encoder.packed b load_line  15 (encoder.at (rsi, 0))
+      |> encoder.packed b store_line 14 (encoder.at (rdi, 0))
+      |> add b rdi rax
+      |> encoder.packed b store_line 15 (encoder.at (rdi, 0))
+      |> number b words.add rsi 16
+      |> number b words.add rdi 16
+      |> less b rax
+
+// The same from the end on.
+let last_line : bytes -> u32 -> u32 :=
+  | b to ->
+    add b rsi rcx to
+      |> add b rdi rcx
+      |> encoder.move b 0 rax rdi
+      |> encoder.operation_number b words.and 0 rax 15
+      |> encoder.packed b load_line 14 (last rsi 16)
+      |> encoder.operation b words.sub 1 rsi rax
+      |> encoder.packed b load_line  15 (last rsi 16)
+      |> encoder.packed b store_line 14 (last rdi 16)
+      |> encoder.operation b words.sub 1 rdi rax
+      |> encoder.packed b store_line 15 (last rdi 16)
+      |> number b words.sub rsi 16
+      |> number b words.sub rdi 16
+      |> less b rax
+
+// The bytes that are left after 16 of them and as many as a register says.
+let less : bytes -> u32 -> u32 -> u32 :=
+  | b x to ->
+    encoder.operation b words.sub 1 rcx x to |> number b words.sub rcx 16
+
 // `movups x, [place]` and `movups [place], x` need no aligned address.
 let load_line  := 16
 
 let store_line := 17
 
-// The parts for short ranges, which are most of them: one for less than 8 bytes, the
-// one that goes forward in words, and the place behind them. Each reads its last bytes
+// The parts for less than 8 bytes, and the place behind them. Each reads its last bytes
 // before it writes anything. These can overlap with those in front of them.
-let short : bytes -> u32 -> (u32, u32, u32) :=
+let short : bytes -> u32 -> (u32, u32) :=
   | b to -> (
     let single := finish b to;
     let couple := encoder.compare_zero b 1 rcx single
@@ -154,7 +190,7 @@ let short : bytes -> u32 -> (u32, u32, u32) :=
       |> add b rdi rcx
       |> encoder.store_byte b bank.spare (last rdi 1)
       |> finish b;
-    let turn := number b words.eq rcx 4 four
+    let behind := number b words.eq rcx 4 four
       |> branches.back b (branches.jump_if encoder.below) couple
       |> encoder.load b 0 rax (encoder.at (rsi, 0))
       |> add b rsi rcx
@@ -163,18 +199,42 @@ let short : bytes -> u32 -> (u32, u32, u32) :=
       |> add b rdi rcx
       |> encoder.store b 0 bank.spare (last rdi 4)
       |> finish b;
-    let forward := encoder.load b 1 rax (encoder.at (rsi, 0)) turn
-      |> encoder.store b 1 rax (encoder.at (rdi, 0))
-      |> number b words.add rsi 8
-      |> number b words.add rdi 8
-      |> number b words.sub rcx 8;
-    let behind := number b words.eq rcx 8 forward
-      |> branches.back b (branches.jump_if encoder.above) turn
-      |> add b rdi rcx
-      |> encoder.store b 1 bank.spare (last rdi 8)
-      |> finish b;
-    (four, forward, behind)
+    (four, behind)
   )
+
+// From 8 to 31 bytes. Texts and records have so many, and each time another number, so no
+// processor could guess how often a loop turns. These are always four words: one at each
+// end, and one beside each of them on the inner side. With less than 16 bytes the two at
+// one end are the same. All four are in registers before a byte changes, so the two ranges
+// can overlap too.
+let four_words : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.move b 0 bank.spare rcx to
+      |> encoder.operation_number b words.and 0 bank.spare 16
+      |> encoder.shift_number b encoder.right 0 bank.spare 1
+      |> read_four b
+      |> write_four b
+      |> finish b
+
+let read_four : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.sum b 1 rax rsi rcx to
+      |> encoder.load_float b 1 14 (encoder.at (rsi, 0))
+      |> add b rsi bank.spare
+      |> encoder.load_float b 1 15 (encoder.at (rsi, 0))
+      |> encoder.load b 1 rsi (last rax 8)
+      |> encoder.operation b words.sub 1 rax bank.spare
+      |> encoder.load b 1 rax (last rax 8)
+
+let write_four : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.store_float b 1 14 (encoder.at (rdi, 0)) to
+      |> add b rcx rdi
+      |> add b rdi bank.spare
+      |> encoder.store_float b 1 15 (encoder.at (rdi, 0))
+      |> encoder.store b 1 rsi (last rcx 8)
+      |> encoder.operation b words.sub 1 rcx bank.spare
+      |> encoder.store b 1 rax (last rcx 8)
 
 // So many bytes in front of an address.
 let last : u32 -> u32 -> encoder.place :=
@@ -218,9 +278,11 @@ let number : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
 let add : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b x y to -> encoder.operation b words.add 1 x y to
 
-// Both addresses go down by so many bytes.
+// Both addresses go down by the number in a register.
 let down : bytes -> u32 -> u32 -> u32 :=
-  | b n to -> number b words.sub rsi n to |> number b words.sub rdi n
+  | b x to ->
+    encoder.operation b words.sub 1 rsi x to
+      |> encoder.operation b words.sub 1 rdi x
 
 // Leave if the rcx bytes from this address on are not all in the memory.
 let inside : bytes -> u32 -> u32 -> u32 -> u32 :=
