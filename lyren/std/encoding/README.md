@@ -86,9 +86,10 @@ form there. [quote.lyr](quote.lyr) has the quotes and escapes of Lyren sources,
 The [full-dialect writer](quoted/quoted.lyr) uses the same spelling to count
 and write each byte. Of the 256 possible bytes, 93 stand for themselves,
 five take a backslash and a letter or punctuation, and 158 take `\x` and two
-lowercase digits. With both quotes that takes 737 bytes. The S0 adapter
-allocates the result or writes at the given offset and stops if it runs out
-of room.
+lowercase digits. With both quotes that takes 737 bytes. The [suite](texts_spec.lyr)
+compares the spelling of [all 256 bytes](quoted/octets.lyr) with a fixed line.
+The S0 adapter allocates the result or writes at the given offset and stops
+if it runs out of room.
 
 The [reader](quoted/quoted.lyr) counts decoded bytes and checks the closing
 quote before allocation. It advances by the spelling it read, so a bad digit
