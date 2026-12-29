@@ -191,12 +191,9 @@ from the boot tools. Each compiler writes separate files. Every worker must
 succeed before any filter goes through those compilers. The compiler and
 crew phases each start at most one worker per case, even on a larger machine.
 
-Each object worker saves the joined source of a filter beside its image in
-the private work directory. The comparisons read that same input after the
-workers finish. Both builds of `c0_wide` must reproduce the saved image byte
-for byte. The refusal list needs only the names in table order. Neither step
-joins the units again. The files last for one run, so a new run always reads
-the current sources.
+Each object worker saves the joined source of a filter and its B0 image
+in the private work directory for this run. Both builds of `c0_wide`
+must reproduce that image byte for byte from the saved source.
 
 If Coda refuses a filter, it stops with the name
 and the reason. Put that line into
@@ -208,11 +205,15 @@ the lines that it left out.
 [wide turn](../../../coda/machine/README.md#a-wide-turn), which has to write the same program
 in one run.
 
-On Linux each worker keeps the module that `lift` returned for the tests
-without passes. All six Linux targets still take both versions. Each time
-a lowerer asks for another turn, the worker writes the module and the
-continuation to the same input file in order. It needs no extra record
-holding a copy of both.
+On Linux the object workers also save the lifted module (`.plain`) and
+the optimized one (`.cw`). Once all writers succeed, the same number of
+workers share the twelve checks per filter. Each target takes both versions.
+Only the optimized x64 worker installs the two programs for comparison.
+Each retry sends the module and continuation in order to the same input
+file without constructing a combined record.
+The parent reads one required result per check in the old order, regardless
+of completion order. A refusal before the handoff stands for that filter.
+See [CI](../../../.x/ci/README.md#keep-a-run-short) for the measurement.
 
 The list is empty again. A [split move](../../../coda/graph/tails.md#repeated-literals)
 in `next_generate` used to fill the graph within six bytes of its limit. Reading the

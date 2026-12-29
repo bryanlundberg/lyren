@@ -32,13 +32,13 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `components` | Browser installation beside the build, the watcher in its own checkout and the Wasm command and poll tests beside the site build |
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
-The five groups of [the workspace tests](../../lyren/build/tests/workspace.lyr)
+The six groups of [the workspace tests](../../lyren/build/tests/workspace.lyr)
 use the same tools with tracing enabled. Run `fixtures WORK prepare` once
 on the fresh checkout. Copy the whole directory with `cp -a` so the names
 `check` and `lyr-check` still share a file inside each copy. Wait for every
 copy to finish before starting any group with `fixtures WORK GROUP --prepared`.
 A group can then replace a tool or its identity without changing another
-group's inputs. Keep the five checkouts separate too. Without `--prepared`
+group's inputs. Keep the six checkouts separate too. Without `--prepared`
 a group builds its own tools as before. No files carry over from a previous job.
 
 On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
@@ -77,6 +77,32 @@ Keep the package builds in `programs`. Run the smaller
 in `commands` after the fuzz runner exits. Each has its own work directory.
 Without a group the driver runs both once, after the document and shared
 cache tests.
+
+After #6382, `documents` finished last in eight successful runs through
+[52560389841](https://github.com/ubugeeei-prod/lyren/actions/runs/52560389841).
+Its two children had to finish before the handoff and shared cache checks.
+Now the `reuse` group runs those checks together in its own checkout.
+The [first run](https://github.com/ubugeeei-prod/lyren/actions/runs/52563827657/job/162637744331)
+finished `documents` at 38 seconds and `reuse` at 28. Check the log for
+both `Build handoff passed` and `Shared cache passed` exactly once. Running
+all groups in one checkout still waits for both document children.
+
+In `check`, the [Coda suite](../../lyren/build/tests/README.md) hands off
+two modules per filter to the Linux target workers. Each of the twelve
+checks writes a separate result. A missing or empty result fails the run.
+To compare timings on the 32-vCPU runner, use the `Passed  coda_tools`
+line, the duration of `check` and the last job to finish. The task took
+[35.96 s](https://github.com/ubugeeei-prod/lyren/actions/runs/52562470546/job/162633018632)
+before the split and
+[30.68 s](https://github.com/ubugeeei-prod/lyren/actions/runs/52563358073/job/162636113425)
+after it. These are individual observations on shared infrastructure.
+
+With [Sticky Disk](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith)
+the job counts hits and misses in the two private [build traces](../../lyren/build/distributed.md#trace-a-local-build)
+for `ci ci_checks` and `build`. Both runs above had 128 B0 hits, 16 module
+hits and 11 report misses. A module hit can save a compilation even when a
+test runs again. Missing traces mean unknown counts. Only the command exit
+statuses decide success. Without a mount, the job still runs `lyr ci`.
 
 In ten successful pull requests through
 [52510441848](https://github.com/ubugeeei-prod/lyren/actions/runs/52510441848),
