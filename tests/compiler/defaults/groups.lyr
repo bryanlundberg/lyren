@@ -9,12 +9,12 @@ let env.core.(
   text.(str, string),
 )
 
-let env.probes.(copies, expect_output, sample)
+let env.probes.(copies, double, expect_output, sample)
 
 let env.std.(
   host.(
-    argument, command, exit, failure, print_error, program, success, with_argument,
-    with_input_from
+    argument, command, exit, failure, finished, print_error, program, success,
+    with_argument, with_input_from
   ),
   process,
 )
@@ -44,6 +44,7 @@ let main : () -> exit / async, diverge, io, process :=
 let check_copies : str -> () / async, diverge, fail str, process :=
   | dir -> (
     copies dir;
+    group_limits ();
     let base := "${dir}defaults-batch-";
     sample "${dir}defaults-prefix" "${base}a.lyr" "a";
     sample "${dir}defaults-prefix" "${base}b.lyr" "b";
@@ -83,14 +84,38 @@ let group : str -> str -> string / async, fail (u8, string), process :=
   | dir name -> (
     let command := program "${dir}defaults-compare" |> with_argument "${name}";
     match process.output command with
-      | err _ -> fail (1, "${name}")
-      | ok ended when ended.status = 0 -> (
-        match str.len (string.view ended.text) with
-          | 0                -> fail (1, "empty fixture group")
-          | n when 65536 < n -> fail (1, "fixture group exceeds 65536 bytes")
-          | _                -> ended.text
-      )
-      | ok ended -> fail (ended.status, "${name}")
+      | err _    -> fail (1, "${name}")
+      | ok ended -> group_text name ended
+  )
+
+// A failed child can leave a plausible fixture list on stdout. Its
+// exit status takes precedence over the size and contents of the list.
+let group_text : str -> finished -> string / fail (u8, string) :=
+  | name ended when ¬(ended.status = 0) -> fail (ended.status, "${name}")
+  | _ ended -> match str.len (string.view ended.text) with
+    | 0                -> fail (1, "empty fixture group")
+    | n when 65536 < n -> fail (1, "fixture group exceeds 65536 bytes")
+    | _                -> ended.text
+
+let group_limits : () -> () / fail str :=
+  | () -> (
+    let full   := double 16 "x";
+    let result := finished (status := 0, text := "${full}");
+    match with attempt (group_text "rows" result) with
+      | ok text when string.view text = string.view full -> ()
+      | _ -> fail "exact fixture group limit";
+    refused_group 0   ""         1   "empty fixture group";
+    refused_group 0   "${full}x" 1   "fixture group exceeds 65536 bytes";
+    refused_group 37  "x"        37  "pins";
+    refused_group 143 ""         143 "pins"
+  )
+
+let refused_group : u8 -> string -> u8 -> str -> () / fail str :=
+  | code text expected why -> (
+    let child := finished (status := code, text := text);
+    match with attempt (group_text "pins" child) with
+      | err (status, reason) when (status = expected) ∧ (string.view reason = why) -> ()
+      | _ -> fail "fixture group refusal"
   )
 
 // The verdicts precede both row files. Use each group's original list

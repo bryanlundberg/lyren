@@ -116,7 +116,10 @@ next single path separately, with spaces and line breaks between ids.
 
 `groups DIR/` reads `pins` and checks the pinned fixtures in order.
 Spaces and line breaks separate names. An empty list or one longer
-than 65536 bytes fails. The program waits for each child before starting
+than 65536 bytes fails. The group controls pass completed process
+results to the same reader at 0, 65536 and 65537 bytes. A failed child
+must keep its status even with a usable list (37) or no output (143).
+The program waits for each child before starting
 the next one because the filters share image files.
 [`controls --pins DIR/`](listings.md#pin-collection) stages the result in
 `DIR/defaults-pins.out` and verifies it against `pins.txt`. The driver checks
