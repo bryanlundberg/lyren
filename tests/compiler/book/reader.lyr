@@ -1,14 +1,16 @@
 let env.memory := 4
 
-let env.core.bool.(bool, false)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.process.(select_output)
 let env.deps.driver.native.host.(append_bytes)
+let env.package.compiler.book.comparison.(compare_sections, different_byte, equal_pages)
+let env.package.compiler.book.comparison.(
+  incomplete_pages, trailing_data, wrong_article
+)
 let env.package.compiler.book.content.(find_text, reject_change, retained_pages)
-let env.package.compiler.book.scan.(prefix_at)
 let env.package.compiler.book.search
-let env.package.compiler.native.checks.(fail, identical, path_arg, require, unexpected)
+let env.package.compiler.native.checks.(fail, identical, path_arg, unexpected)
 let env.package.compiler.native.run.(compile, run)
 let env.package.compiler.native.units.(join)
 
@@ -22,7 +24,7 @@ let main : u32 -> u32 :=
     let output := append_bytes dir "reader.html";
     let _      := run dir reader book output 0;
     let result := retained_pages dir pages output;
-    let _      := compare_pages draft result 0 0;
+    let _      := compare_pages draft result;
     let second := append_bytes dir "repeat.html";
     let _      := run dir reader book second 0;
     let _      := identical output second;
@@ -58,30 +60,14 @@ let reader_tools : bytes -> (bytes, bytes) :=
     (pages, compile dir source "rule-reader")
   )
 
-// Compare every byte including whitespace in code and multiline outcomes.
-// The renderer drops an empty article class and adds LF between block tags.
-let compare_pages : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | draft result i j -> match i with
-    | _ when i = size draft     -> require (j = size result) "Trailing data"
-    | _ when j = size result    -> fail "Incomplete pages"
-    | _ when tag_break result j ->
-      compare_pages draft result i (j + 1)
-    | _ when empty_class draft i -> (
-      let _    := require (prefix_at result "<article>" j 0) "Article tag";
-      let next := i + size "<article class=\"\">";
-      compare_pages draft result next (j + size "<article>")
-    )
-    | _ when get (draft, i) = get (result, j) ->
-      compare_pages draft result (i + 1) (j + 1)
-    | _ -> unexpected "Rule reader" " differs from draft at " i
-
-let tag_break : bytes -> u32 -> bool :=
-  | buf pos -> match pos with
-    | 0 -> false
-    | _ when get (buf, pos) = 10 -> prefix_at buf ">\n<" (pos - 1) 0
-    | _                          -> false
-
-let empty_class : bytes -> u32 -> bool :=
-  | buf pos -> match get (buf, pos) with
-    | 60 -> prefix_at buf "<article class=\"\">" pos 0
-    | _  -> false
+// Supply the two literal tags here because next_module takes byte slices.
+let compare_pages : bytes -> bytes -> u32 :=
+  | draft result -> (
+    let original := "<article class=\"\">";
+    match compare_sections draft result original "<article>" with
+      | equal_pages      -> 0
+      | trailing_data    -> fail "Trailing data"
+      | incomplete_pages -> fail "Incomplete pages"
+      | wrong_article    -> fail "Article tag"
+      | different_byte i -> unexpected "Rule reader" " differs from draft at " i
+  )

@@ -1,0 +1,73 @@
+// Compare the retained sections byte for byte, including whitespace in
+// code and multiline outcomes. Keep the first difference in draft bytes.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} comparison := (
+  | equal_pages
+  | trailing_data
+  | incomplete_pages
+  | wrong_article
+  | different_byte u32
+)
+
+// The renderer omits an empty article class and inserts LF between
+// block tags. The entry supplies the two spellings of the opening tag.
+let {pub} compare_sections : bytes -> bytes -> bytes -> bytes -> comparison / diverge :=
+  | draft result original rendered -> walk draft result original rendered 0 0
+
+let walk : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> comparison / diverge :=
+  | draft result _ _ i j when i = slice.len draft -> (
+    match decide_bool (j = slice.len result) with
+      | true  -> equal_pages
+      | false -> trailing_data
+  )
+  | _ result _ _ _ j when j = slice.len result    -> incomplete_pages
+  | draft result original rendered i j when tag_break result j ->
+    walk draft result original rendered i (j + 1)
+  | draft result original rendered i j
+    when i < slice.len draft ∧ j < slice.len result -> (
+      match is_article draft original i with
+        | true  -> (
+          match prefix result rendered j 0 with
+            | true  -> (
+              let next := i + slice.len original;
+              walk draft result original rendered next (j + slice.len rendered)
+            )
+            | false -> wrong_article
+        )
+        | false -> (
+          match decide_bool (draft[i] = result[j]) with
+            | true  -> walk draft result original rendered (i + 1) (j + 1)
+            | false -> different_byte i
+        )
+    )
+  | _ _ _ _ i _ -> different_byte i
+
+let tag_break : bytes -> u32 -> bool :=
+  | text j when 0 < j ∧ j < slice.len text ∧ j + 1 < slice.len text ->
+    decide_bool (text[j] = 10)
+      ∧ decide_bool (text[j - 1] = 62)
+      ∧ decide_bool (text[j + 1] = 60)
+  | _ _ -> false
+
+let is_article : bytes -> bytes -> u32 -> bool / diverge :=
+  | text tag i when i < slice.len text ∧ 0 < slice.len tag -> (
+    match text[i] with
+      | 60 -> prefix text tag i 0
+      | _  -> false
+  )
+  | _ _ _ -> false
+
+let prefix : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | text tag i j when i < slice.len text ∧ j < slice.len tag -> (
+    match decide_bool (text[i] = tag[j]) with
+      | true  -> prefix text tag (i + 1) (j + 1)
+      | false -> false
+  )
+  | _ tag _ j -> decide_bool (j = slice.len tag)
