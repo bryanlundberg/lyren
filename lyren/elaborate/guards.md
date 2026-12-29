@@ -128,8 +128,16 @@ What follows from that:
   with `some` or `none`. So the name of a type, as `pair` in `pair (left := m, right := _)`,
   still says which record the pattern reads.
 - A constructor or a word of the prelude with the same name goes first. An extractor
-  inside another pattern, in a clause of a function and of another module is an
-  unsupported pattern.
+  inside another pattern or from another module is unsupported.
+
+A [function with a signature](declarations.md) can use a grouped extractor
+as its one tested input. In `| extra (half n) when n < 10 -> n + extra`,
+the other clauses also name `extra` in the first column. The parser makes a
+match on the second input, then opens the extractor as above. If the guard
+fails, the next clause gets the original input. The
+[example](../../tests/next/rules/evaluation/clause_extractors.lyr) logs each
+call. The [negative case](../../tests/next/rules/evaluation/extracted_name.lyr)
+checks that the next clause cannot see `n`.
 
 [number_or.lyr](../../tests/next/rules/evaluation/number_or.lyr) and
 [taken_apart.lyr](../../tests/next/rules/evaluation/taken_apart.lyr) show them.
