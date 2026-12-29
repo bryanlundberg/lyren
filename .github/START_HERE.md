@@ -486,7 +486,7 @@ borrow that space for four stable passes over large tables.
 [`byte_keys`](../tests/compiler/coda/lift/programs/byte_keys.lyr) has all
 octets in its constants, and the verifier refuses a wrong order.
 
-The [lowering probe](../.x/bench/retries.md) distinguishes retry and product limits.
+The [probe](../.x/bench/retries.md) checks call marks and the retry and product limits.
 [Profile Lyren, Coda and Tono by function](../.x/profile/README.md). [Most build time](../.x/bench/functions.md) goes to `optimize` and `lift`.
 Compare every filter after a change to a pass. A `main` with
 more than 20 blocks costs each function of a tool the place of its memory.

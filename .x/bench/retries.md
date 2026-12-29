@@ -42,8 +42,11 @@ with explicit imports.
 Run both blocks in the same Bash session from the repository root. The
 first adds six words to the saved header in a copy of the boot unit.
 It saves the request before `note_taken` consumes it and calls
-[retries.lyr](retries.lyr) after the retry decision. The installed tools
-and the programs they normally emit keep their original formats.
+[retries.lyr](retries.lyr) after the retry decision. It counts the bytes
+passed to `clear_registers` in `run_again` and checks that every call mark
+is zero before restoring the tables, including in rows the reset skipped.
+The installed tools and the programs they normally emit keep their original
+formats.
 
 ```bash
 set -euo pipefail
@@ -56,6 +59,9 @@ grep -Fqx 'let first_kept := 28' "$b/units/next_generate"
 sed '
   /^let first_kept := 28$/s/28$/52/
   /^let run_again :/,/^  )$/ {
+    s/clear_registers g /retry_clear g kept /
+    /:= move_tables g kept true;/i\
+        let _ := retry_check_calls g generate_call_base;
     /:= lower_loaded g b last;/a\
     let count := load_word g generate_taken_base;\
     let owner := load_word g (generate_taken_base + 4);\
@@ -67,6 +73,7 @@ sed '
 ' "$b/units/next_generate" > "$u/probe.lyr"
 grep -Fqx 'let first_kept := 52' "$u/probe.lyr"
 test "$(grep -c ':= retry_pass ' "$u/probe.lyr")" = 1
+test "$(grep -c ':= retry_check_calls ' "$u/probe.lyr")" = 1
 cat .x/bench/retries.lyr >> "$u/probe.lyr"
 "$b/bind" < "$u/probe.lyr" | "$b/link" > "$u/linked"
 case $(uname -s) in
@@ -134,6 +141,7 @@ for mode in drafts plain; do
     grep -q '^retry pass=.* done$' "$u/$name.$mode"
   done
   grep -q '^retry total passes=1 peak=0 ' "$u/17x3.$mode"
+  grep -q '^retry total passes=17 peak=16 .* cleared=4322432 ' "$u/16x4.$mode"
   grep -q '^retry total passes=18 peak=17 ' "$u/17x4.$mode"
   grep -q '^limit 2@' "$u/25x4.$mode"
   grep -q '^retry pass=.* retry-limit .*at=5672\.\.5710$' "$u/33x4.$mode"
@@ -162,13 +170,20 @@ restart without drafts. A terminal `stopped` leaves the reason to the
 ordinary verdict.
 
 For `16x4.drafts`, the 16 retries restored 978,944 table bytes and 19,712
-mark bytes, cleared 20,216,960 bytes and discarded 90,640 draft bytes.
+mark bytes, cleared 4,322,432 bytes and discarded 90,640 draft bytes.
 With `v` only the last figure changed, to zero. These are logical byte
 counts. The initial snapshot is excluded. `peak` includes the count
 before a fallback clears the retry table.
 
-The totals use the lengths in the saved header, the ranges cleared by
-`run_again`, [forget_drafts and gives_up_drafts](../../lyren/generate/drafts.lyr)
+At 32f22cec97 the same retries cleared 20,216,960 bytes. Each retry
+cleared all 1,024 rows of [call marks](../../lyren/generate/recursion.lyr).
+The input starts with 17 declarations, but lowering adds functions.
+The 16 retries now clear between 22 and 84 rows each. The count includes
+all declarations at the end of that pass, before restoring the original 17.
+
+The totals use the lengths in the saved header, the ranges measured in
+`run_again`, the ranges cleared by
+[forget_drafts and gives_up_drafts](../../lyren/generate/drafts.lyr)
 and [keep_home](../../lyren/generate/away.lyr), and the length of the kept
 drafts before each reset. Check those ranges again when changing the reset
 code. The probe walks syntax nodes to show spans, so time ordinary builds
