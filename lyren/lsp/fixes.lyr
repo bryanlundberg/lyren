@@ -10,10 +10,11 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The first pass only checks every link, so the second can write fixes
-// without stopping halfway through a reply.
+// without stopping halfway through a reply. The second carries the next node
+// after the current list, or zero at the end of the tree.
 let fix_pass := (
   | checking
-  | writing
+  | writing u32
 )
 
 let fix_children :
@@ -35,11 +36,17 @@ let fix_walk :
       | _ when syntax_height_limit < depth           -> broken_walk
       | _ when syntax_node_limit < count_visit state -> broken_walk
       | _ -> (
-        let _ := match pass with
-          | checking -> 0
-          | writing  -> offer b uri state cursor node parent;
+        let children := match pass with
+          | checking -> checking
+          | writing after -> (
+            let next := match next_sibling b node with
+              | 0       -> after
+              | sibling -> sibling;
+            let _ := offer b uri state cursor node parent next;
+            writing next
+          );
         let first := first_child b node;
-        fix_children b uri state cursor first node (depth + 1) pass
+        fix_children b uri state cursor first node (depth + 1) children
       )
 
 let count_visit : bytes -> u32 :=
@@ -51,8 +58,8 @@ let fix_limit := 64
 // start before the range and still hold a backslash or an open hole in it. A char has
 // the kind of a number once lyren/elaborate/leaves.lyr has read it, so its quote tells
 // it apart.
-let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b uri state cursor node parent -> (
+let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent next -> (
     let at := node_start b node;
     match node_kind b node with
       | 3  -> backslash_fixes b uri state cursor node
@@ -62,7 +69,7 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when at < load_word state 0         -> 0
       | _ when load_word state 4 < at         -> 0
       | _ when fix_limit = load_word state 12 -> 0
-      | 5 -> missing_fix b uri state cursor node parent at
+      | 5 -> missing_fix b uri state cursor node parent at next
       | 4 when defines b node parent -> (
         let _ := fix_opening state;
         let _ := say_text "Replace = with :=" 0;
@@ -246,13 +253,36 @@ let quote_between : bytes -> u32 -> u32 -> bool :=
     | _ when source_byte b i = 34 -> true
     | _                           -> quote_between b (i + 1) stop
 
-let missing_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b uri state cursor node parent at -> (
+let missing_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent at next -> (
     let text := fix_text b node parent;
     match size text with
       | 0 -> 0
-      | _ -> say_fix b uri state cursor at text
+      | _ when node_detail b node = 5 -> match stray_closer b next at with
+        | 0    -> say_fix b uri state cursor at text
+        | sign -> (
+          let _ := fix_opening state;
+          let _ := say_text "Replace " 0;
+          let _ := write sign;
+          let _ := say_text " with " 0;
+          let _ := say_text text     0;
+          fix_edit b uri state cursor at (at + 1) text
+        )
+      | _                             -> say_fix b uri state cursor at text
   )
+
+// In (1] the ] is an error at the missing close. In ([1) the ) belongs
+// to the outer group and has no error node, so it must stay.
+let stray_closer : bytes -> u32 -> u32 -> u32 :=
+  | b next at -> match next with
+    | 0 -> 0
+    | _ when opposite (node_kind b next = 4)   -> 0
+    | _ when opposite (node_start b next = at) -> 0
+    | _ -> match node_detail b next with
+      | 41  -> 41
+      | 93  -> 93
+      | 125 -> 125
+      | _   -> 0
 
 // The token each missing node takes when only one spelling fits: the arrow after a
 // header, the closer of its group, the brace of its hole, := after a name, the comma of
@@ -426,7 +456,7 @@ let fix_reply : bytes -> u32 -> u32 :=
         | _ -> (
           let _ := store_word state 16 0;
           let _ := write 91;
-          let _ := fix_walk b uri state (alloc 12) root 0 0 writing;
+          let _ := fix_walk b uri state (alloc 12) root 0 0 (writing 0);
           write 93
         )
   )
