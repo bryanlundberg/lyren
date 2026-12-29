@@ -56,7 +56,11 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   later use reaches breaks nothing.
 - **Addresses.** The address of a number or a truth value is where the run keeps its
   storage. It is never zero, a place ends before the next one starts, and no later place
-  gets the same address. It is no constant of the program. `ptr.with_address`,
+  gets the same address. It is no constant of the program. For a
+  [binary floating format](words/formats.lyr), one element spans 2, 4,
+  8 or 16 bytes at 16, 32, 64 or 128 bits respectively. An exact rational
+  has no such size, and only the integer widths 8, 16, 32, 64 and 128
+  have a size here. `ptr.with_address`,
   `ptr.offset` and `ptr.map_address` accept the addresses from the start of the place to
   its end, and any other one is the failure `bounds`, also where the arithmetic would wrap.
   The new pointer has the origin of the old one, so a write through either leaves the

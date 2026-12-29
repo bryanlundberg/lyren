@@ -517,6 +517,7 @@ Each case changes one thing next to a row or another case.
 | [ptr_past_read](cases/ptr_past_read.lyr) | ptr_past_back | The end of the place is an address with nothing to read: `invalid 10`. |
 | [ptr_past_back](cases/ptr_past_back.lyr) | ptr_past_read | One step back from the end reads 42. |
 | [ptr_past_write](cases/ptr_past_write.lyr) | ptr_past_back | A write one byte into the place would pass its end: `invalid 10`. |
+| [ptr_half_end](cases/ptr_half_end.lyr) | ptr_past_read | Two bytes reach the end of a binary16 place. Reading there is `invalid 10`. |
 | [ptr_narrowed](cases/ptr_narrowed.lyr) | ptr_narrowed_after | A write through `p` ends what `ptr.as_const p` gave before: `invalid 9`. |
 | [ptr_narrowed_after](cases/ptr_narrowed_after.lyr) | ptr_narrowed | With the conversion after the write, the read gives 7. |
 | [ptr_narrowed_ended](cases/ptr_narrowed_ended.lyr) | ptr_narrowed_dead | `ptr.as_const` of a pointer whose place ended is safe and touches nothing. |
