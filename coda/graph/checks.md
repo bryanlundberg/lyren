@@ -78,13 +78,35 @@ lie in the same group of 16 bytes, at offsets 2 and 8. The first check lets thro
 groups 0 to 3, so the second address is at most 56. A limit of 56 would keep the
 second check. The write between them stays where it was.
 
-For a common base and scale, take the largest power of two that divides the nonzero
-scale. It divides 2^32 too, so even after wrapping, multiplying the base starts a
-group of that size. If the two added constants lie in one group, the two sums still
-lie in one group. Count how many groups each limit admits for its field, including
-the last partial group if the field fits. The later check goes only if the earlier
-one dominates it and admits at most as many groups. The pass remembers just the last
-such comparison for each base.
+Keep the last comparison for each base. Require dominance and the same
+scale. Fields can lie in different groups, even when their addresses wrap.
+
+### Shifted fields
+
+Suppose the earlier check gives `m*i + p < limit`. For nonzero m let s be
+the greatest power of two dividing m. As i varies over all words, the
+first address takes every value congruent to p modulo s. Its least value
+is `low = p % s`. If low reaches the limit, no index passes. Otherwise
+the surviving addresses are low plus multiples of s up to `limit - 1`.
+
+For the second address `m*i + q`, [translate this progression](affine_gaps.lyr)
+by `q - p` modulo 2^32. Its width is less than 2^32. If the last word
+is below the first, the progression wrapped once. Its greatest member
+is then `2^32 - s + q % s`, the last word with that suffix before zero.
+Otherwise the last word is greatest. Compare that maximum with the second
+exclusive limit. This also works for an odd scale, with s = 1.
+
+In [shifted_fields](../../tests/compiler/coda/graph/modules/shifted_fields.coda),
+`next` starts at 2, 18, 34 or 50. Adding 22 gives at most 72. Only
+one arm needs that field. The [result](../../tests/compiler/coda/graph/modules/shifted_fields_less.coda)
+keeps the branch and drops the second check. In `upper`, subtracting
+10 gives −8, 8, 24 or 40. The unsigned maximum is −8. A limit of −7
+admits it while −8 does not. See [calls](../../tests/compiler/coda/graph/remaining_actions.txt)
+and [instruction counts](../../tests/compiler/coda/graph/steps.txt).
+
+Suite 52 runs [distances](../../tests/compiler/coda/graph/distances.lyr)
+with input `f` to compare 65,536 implications with direct enumeration.
+Every scale is a multiple of 2^28, so sixteen indices cover a full period.
 
 ### Masked fields
 
@@ -103,7 +125,7 @@ The [second check](../../tests/compiler/coda/graph/modules/masked_fields_less.co
 can go there too. Compare the [instruction counts](../../tests/compiler/coda/graph/steps.txt).
 
 Include the fixed bits in the offset before assigning groups.
-In `cross`, q ends in 14 modulo 16. At q = 62, q + 1 is below 64
+In `cross`, q equals 14 modulo 16. At q = 62, q + 1 is below 64
 but q + 2 is not. In `wrap`, q + 2 and q + 10 move together into
 the next group, even when the first sum wraps to zero. In `blocked`,
 the scaled address plus six is exactly the limit. Its check must

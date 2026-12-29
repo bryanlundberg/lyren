@@ -37,6 +37,8 @@ let env.package.graph.use_counts
 
 let env.package.graph.affine
 
+let env.package.graph.affine_gaps
+
 let env.package.graph.dead
 
 let env.package.graph.accesses
@@ -169,7 +171,6 @@ let covered : bytes -> u32 -> u32 -> u32 -> bool :=
       match base with
         | 0                -> false
         | _ when scale = 0 -> offset < constant_low b (cells.load b (at + 4))
-        | _ when scale % 2 = 1 -> false
         | _ -> (
           let slot   := stand.spare + 2 * (base - 1);
           let before := cells.load b slot;
@@ -183,34 +184,19 @@ let covered : bytes -> u32 -> u32 -> u32 -> bool :=
     )
     | _                    -> false
 
-// The largest power of two dividing the scale divides 2^32 too. Offsets
-// in the same group share the high bits even after a product or sum wraps.
+// Both addresses have the same base. Equal scales make the second
+// a fixed translation of the first, even across a word boundary.
 let covers : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b prior at scale offset -> (
     let (_, times, far) := affine.field b (operand b (prior + 2));
-    let size := alignment scale 1;
-    match true with
-      | _ when times = scale -> match far / size = offset / size with
-        | false -> false
-        | true  -> (
-          let limit := cells.load b (prior + 4) |> constant_low b;
-          let first := groups_below size far limit;
-          let next := groups_below size offset (constant_low b (cells.load b (at + 4)));
-          first < next + 1
-        )
-      | _                    -> false
+    match times = scale with
+      | false -> false
+      | true  -> (
+        let limit := cells.load b (prior + 4) |> constant_low b;
+        let next  := cells.load b (at    + 4) |> constant_low b;
+        affine_gaps.covers scale far limit offset next
+      )
   )
-
-// How many groups have this field below the exclusive limit.
-let groups_below : u32 -> u32 -> u32 -> u32 :=
-  | size field limit -> match field % size < limit % size with
-    | true  -> limit / size + 1
-    | false -> limit / size
-
-let alignment : u32 -> u32 -> u32 :=
-  | scale size -> match scale % 2 with
-    | 0 -> alignment (scale / 2) (size * 2)
-    | _ -> size
 
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found -> match k with
