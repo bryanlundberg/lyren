@@ -118,13 +118,13 @@ Build one LRP7 unit from [`records.lyr`](../lyren/build/native/records.lyr),
 | [corpus.lyr](corpus.lyr) | Audit fixtures, run models and check adapter responses |
 | [replay.lyr](replay.lyr) | Check the pinned Mac seed and the languages of the tree, then compare the UTC and Tokyo runs in separate trees |
 | [standalone.lyr](standalone.lyr) | Rebuild native tools and check specialization |
-| [compare.lyr](compare.lyr) | Verify native samples and report timings and RSS |
+| [bench/native.lyr](bench/native.lyr) | Verify native samples and report timings and RSS |
 | [resources.lyr](resources.lyr) | Check builds, storage, smoke tests and timing limits |
 | [probes.lyr](probes.lyr) | Dispatch commands and stage packages |
 
 ```bash
 bash .x/join.sh lyren/build/native/records.lyr \
-  .x/{native_host,report,evidence,corpus,replay,standalone,compare,resources,probes}.lyr |
+  .x/{native_host,report,evidence,corpus,replay,standalone,resources,probes}.lyr |
   "$work/bind" > "$work/probes.lrp"
 "$work/link" < "$work/probes.lrp" > "$work/probes"
 chmod 700 "$work/probes"

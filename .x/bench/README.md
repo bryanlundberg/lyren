@@ -189,7 +189,7 @@ bash .x/join.sh --raw -- .x/bench/core/check_runs.lyr > .work/check-runs.lyr
 
 ## Native process probe
 
-The [native report](native.lyr) uses the [comparison driver](../compare.lyr)
+The [native report](native.lyr) uses the [baseline recipes](core/compare.lyr)
 in the same child process as the specialization benchmarks. That process first
 [builds and checks a standalone Linux lyr](../standalone.lyr).
 That compiler builds [mix.lyr](mix.lyr) and its independent
@@ -197,6 +197,12 @@ That compiler builds [mix.lyr](mix.lyr) and its independent
 probe are three short [comparison inputs](../../tests/bench/).
 An unavailable tool is listed as skipped. A present tool that fails
 to compile or produces the wrong bytes fails the probe.
+
+The plain probes driver does not need the baseline recipes. The native
+child imports the version and build arguments in full Lyren and inserts
+the destination path from the record store only for an available tool.
+Check the flags, argument boundaries and destination positions with
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_compare.lyr`.
 
 Run from the workspace root on Linux x86-64 with GNU time, Hyperfine
 1.18 or later, jq and the existing CI transport. Use a fresh absolute

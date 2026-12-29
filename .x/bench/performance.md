@@ -97,7 +97,7 @@ The [workflow](../../.github/workflows/resources.yml) archives `index.md` and ra
 30 days in `lyren-resources-<run>-<attempt>` and, of the corpus, `lyren-coverage-…`.
 [Resource guards](../resources.lyr) cover compiler RSS, tool and example
 sizes and allocated storage including four example profiles. The
-[comparison driver](../compare.lyr) records verified native timings and RSS.
+[comparison driver](native.lyr) records verified native timings and RSS.
 Only scheduled and manual runs add Hyperfine compiler
 miss/hit timings and [synthetic graphs](scale.md).
 

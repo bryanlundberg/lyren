@@ -1,0 +1,59 @@
+// Check the commands as the host sees them, including spaces that belong
+// inside an argument. The first two fragments may split anywhere.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  mem.(ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.compare.(baseline_kind, baseline_recipe, go_mix, rust_mix, zig_mix)
+let env.std.host.(exit, failure, success)
+
+let go_prefix :=
+  "env\tGOTOOLCHAIN=local\tGOPROXY=off\tgo\tbuild\t-trimpath\t-ldflags=-s -w\t-o\t"
+
+let zig_prefix :=
+  "zig\tbuild-exe\t-O\tReleaseFast\t-fstrip\t-lc\ttests/bench/mix.zig\t-femit-bin="
+
+let main : () -> exit / diverge :=
+  | () -> (
+    let rust :=
+      recipe
+        rust_mix "rust" "env\trustc\t-Vv"
+        "rustc\t--edition=2021\t-O\t-Cstrip=symbols\ttests/bench/mix.rs\t-o\t" "";
+    let go :=
+      recipe
+        go_mix "go" "env\tGOTOOLCHAIN=local\tgo\tversion" go_prefix
+        "\ttests/bench/mix.go";
+    let zig := recipe zig_mix "zig" "env\tzig\tversion" zig_prefix "";
+    match (rust, go, zig) with
+      | (true, true, true) -> success
+      | _                  -> failure 1
+  )
+
+let recipe : baseline_kind -> str -> str -> str -> str -> bool / diverge :=
+  | tool name version prefix suffix -> (
+    let (id, probe, (first, second, last)) := baseline_recipe tool;
+    let before := str.bytes prefix;
+    let cut    := slice.len first;
+    let end    := slice.len before;
+    match cut with
+      | _ when cut ≤ end ->
+        same id (str.bytes name) 0
+          ∧ same probe (str.bytes version) 0
+          ∧ same first before[0..cut] 0
+          ∧ same second before[cut..end] 0
+          ∧ same last (str.bytes suffix) 0
+      | _                -> false
+  )
+
+let same : ref (slice u8) -> ref (slice u8) -> u32 -> bool / diverge :=
+  | one two i when i < slice.len one ∧ i < slice.len two -> (
+    match one[i] with
+      | c when c = two[i] -> same one two (i + 1)
+      | _                 -> false
+  )
+  | one two _ when slice.len one = slice.len two -> true
+  | _ _ _ -> false
