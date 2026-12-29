@@ -276,3 +276,119 @@ let loan_param_shadow_address := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "5", native := pending),
 )
+
+let escaping_closure_ref_product := (
+  id := "MEM.ADDR.099",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let shifted : u32 -> u32 -> (u32 -> u32) :=
+      | a b -> (
+        let origin := point (x := a, y := b);
+        let seen   := ref origin;
+        | n -> n + seen.x + seen.y
+      )
+
+    let main :=
+      | () -> (
+        let k  := u32 1;
+        let p  := ptr.from_ref k;
+        let f1 := shifted 10  20;
+        let f2 := shifted 500 20;
+        (f1 1, f2 1, ptr.address p - ptr.address p)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(31, 521, 0)", native := pass),
+)
+
+let generic_ref_address_isolation := (
+  id := "MEM.ADDR.100",
+  source := raw """
+    let pass_ref : ref a -> ref a :=
+      | x -> x
+
+    let main :=
+      | () -> (
+        let x := u32 42;
+        let y := u64 4294967299;
+        let p := ptr.from_ref x;
+        (pass_ref x + x, pass_ref y + 0, ptr.address p - ptr.address p)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(84, 4294967299, 0)", native := pass),
+)
+
+let generic_ref_from_ref_address := (
+  id := "MEM.ADDR.101",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let main :=
+      | () -> (
+        let x := u32 42;
+        let p := ptr.from_ref x;
+        let v := peek x + x;
+        (v, ptr.address p - ptr.address p)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(84, 0)", native := pending),
+)
+
+let fork_race_ref_with_address := (
+  id := "MEM.ADDR.102",
+  source := raw """
+    let handle := new u32
+
+    let size : ref handle -> u32 :=
+      | h -> 3
+
+    let close : handle -> u32 -> u32 :=
+      | h n -> n
+
+    let main :=
+      | () -> with scope
+        let k := u32 1
+        let p := ptr.from_ref k
+        let d := ptr.address p - ptr.address p
+        let h := handle 1
+        let t := fork (future (size h))
+        let n := (race (future (u32 1), t)).await
+        (close h n, d)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(1, 0)", native := pass),
+)
+
+let unrelated_ref_pair_and_tail_with_address := (
+  id := "MEM.ADDR.103",
+  source := raw """
+    let unused_addr : ptr u32 -> u64 / address_observation :=
+      | p -> ptr.address p
+
+    let sum_pair : ref (u32, u32) -> u32 :=
+      | (a, b) -> a + b
+
+    let step : ref u32 -> u32 -> u32 :=
+      | r n -> match n with
+        | 0 -> r + 0
+        | _ -> step (r + 1) (n - 1)
+
+    let main :=
+      | () -> (
+        let pair := (u32 1, u32 2);
+        let k    := u32 1;
+        let p    := ptr.from_ref k;
+        (sum_pair pair, step (u32 0) 32, ptr.address p - ptr.address p)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(3, 32, 0)", native := pass),
+)
