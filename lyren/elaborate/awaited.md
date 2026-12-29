@@ -177,7 +177,7 @@ The first input can also take a computed argument, as in
 The first step of a sequence can make this call and bind its result.
 The check uses the actual head of the first call in the sole clause,
 so an inner function or an unrelated name cannot supply the row.
-See [INF.NAME.243–262](../.x/tests/inference/names/callbacks.lyr).
+See [INF.NAME.243–264](../.x/tests/inference/names/callbacks.lyr).
 Other inferred callbacks still need a written row to admit effects.
 
 A local function takes
