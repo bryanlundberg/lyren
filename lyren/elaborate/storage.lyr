@@ -203,13 +203,15 @@ let whole_inputs : bytes -> u32 -> bool -> u32 -> u32 :=
 // Whether this clause and those after it, so many at most, each have no guard and a
 // body that is a scope, 28, of alloc q and nothing else, where q is a declaration of
 // the top level whose value is arena n and no pattern of the clause, nor one of around,
-// names alloc or q. A body may also be a match on a name whose arms all are such
-// clauses, as the clauses of a function with patterns become, see arms.lyr. around
-// holds the patterns of the clause whose match they are arms of, or zero. Chapter 25
-// has nested calls inherit the nearest provider unless they select another, so such a
-// callee serves every request of its body from q, whose arena outlives each call, and
-// none from the scope around the call. What runs before the scope, a guard, a binding
-// or a subject that computes, would request from that one.
+// names alloc or q. The handler may also be a name of the top level whose value is
+// alloc q, as local in let local := alloc r of chapter 28, which no pattern names
+// either. A body may also be a match on a name whose arms all are such clauses, as the
+// clauses of a function with patterns become, see arms.lyr. around holds the patterns
+// of the clause whose match they are arms of, or zero. Chapter 25 has nested calls
+// inherit the nearest provider unless they select another, so such a callee serves
+// every request of its body from q, whose arena outlives each call, and none from the
+// scope around the call. What runs before the scope, a guard, a binding or a subject
+// that computes, would request from that one.
 let clauses_select : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e around clause left -> match true with
     | _ when clause = 0 -> true
@@ -222,7 +224,13 @@ let clauses_select : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       let body     := unwrapped b (clause_body b clause);
       let first    := unwrapped b (first_child b body);
       let arms     := next_sibling b (first_child b body);
-      let alloc    := first_child b first;
+      let named    := match node_kind b first = tree_name with
+        | true  -> find_declaration b e first
+        | false -> 0;
+      let handler := match named with
+        | 0 -> first
+        | _ -> unwrapped b (declaration_value e (named - 1));
+      let alloc    := first_child b handler;
       let provider := next_sibling b alloc;
       let declared := match node_kind b provider = tree_name with
         | true  -> find_declaration b e provider
@@ -235,10 +243,12 @@ let clauses_select : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
           | _ -> clauses_select b e patterns (first_child b arms) left
         | _ when opposite (node_kind b body = 28) -> false
         | _ when runs_kept b body -> false
-        | _ when opposite (node_kind b first = tree_apply)    -> false
+        | _ when opposite (node_kind b handler = tree_apply)  -> false
         | _ when opposite (prelude_head b e alloc word_alloc) -> false
         | _ when 0 < next_sibling b provider -> false
         | _ when declared = 0                -> false
+        | _ when hides b patterns first      -> false
+        | _ when hides b around first        -> false
         | _ when hides b patterns alloc      -> false
         | _ when hides b patterns provider   -> false
         | _ when hides b around alloc        -> false

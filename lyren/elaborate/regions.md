@@ -470,6 +470,10 @@ calls a builder that inherits `r`, see
 - `r` names a declaration whose value is `arena n`, and no pattern of the clause, or of
   the clause whose match it is an arm of, names `r` or `alloc`. An input `r` serves
   from its argument instead, so MEM.ALLOC.845 is rejected.
+- The handler may also be a name of the top level whose value is `alloc r`, as
+  `let local := alloc r` of chapter 28 (MEM.ALLOC.848, 849), which no such pattern names
+  either: an arm that binds `local` installs what the caller gave, see the attack
+  [selected_value_hidden](../../tests/soundness/ownership/selected_value_hidden.lyr).
 - The scope is the whole body. A guard, a binding before the scope as in MEM.ALLOC.846,
   a subject of a match other than a name, and a clause without such a scope as in
   MEM.ALLOC.847 run under the provider around the call, which the checker keeps.
