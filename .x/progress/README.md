@@ -120,6 +120,10 @@ a row cannot supply a missing column. The area list and its issue links
 use the same [three cell spans](parse/check_cells.lyr), including empty
 cells. A missing separator fails before a missing closing pipe.
 
+The [decision queue check](parse/check_queue.lyr) distinguishes a level-two
+heading, a `Scope ` line and an issue table row. A heading starts a new
+scope even when it has no issue link. A deeper heading leaves it unchanged.
+
 In a decision queue scope, both `R001-R003` and `R001–R003` include
 all three rules. Validate the first rule before checking that the second
 has all three digits. For example, `R000–R02` fails on zero first, while
