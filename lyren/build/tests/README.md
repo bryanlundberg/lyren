@@ -138,7 +138,10 @@ files are named and changed from the root and from below it, that a changed file
 looked at again, and that another dialect or another `verbatim` starts anew. A second
 workspace names labels in `embedded`. [given.txt](layouts/given.txt) has a text for each
 reason to keep its bytes, and [one.txt](layouts/one.txt) and [two.txt](layouts/two.txt)
-are its layouts where all labels and where two of them are named.
+are its layouts where all labels and where two of them are named. A Markdown
+page alternates long and short S0 blocks, keeps a verbatim block and needs
+one change in its last full-dialect block. Both commands must name the page,
+only the write may change it and a second check must succeed silently.
 
 [join.lyr](join.lyr) joins [one file](join/comments.in) with
 [join.sh](../../../.x/join.sh). Each line that holds only a comment must come out

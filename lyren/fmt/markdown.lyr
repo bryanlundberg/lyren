@@ -18,13 +18,16 @@ let markdown_page := new (formatters, source_dialect, u32, bytes, pieces)
 let laid_page : formatters -> source_dialect -> u32 -> u32 -> u32 :=
   | forms dialect path source -> (
     let found := open_pieces "page\x00";
-    let _ := page_lines (markdown_page (forms, dialect, path, buffer source, found)) 0;
+    let page  := markdown_page (forms, dialect, path, buffer source, found);
+    let _     := page_lines page 0 "";
     close_pieces found
   )
 
 // Copy the lines from byte i on. A block ends at the twin of its fence or with the file.
-let page_lines : markdown_page -> u32 -> u32 :=
-  | page i -> (
+// Only the first formatted fence needs a new window. The output of the
+// page stays live while its blocks are laid out one at a time.
+let page_lines : markdown_page -> u32 -> bytes -> u32 :=
+  | page i window -> (
     let markdown_page (_, _, _, text, found) := page;
     let first := page_line_end text i;
     let _     := add_piece found text i first;
@@ -33,13 +36,13 @@ let page_lines : markdown_page -> u32 -> u32 :=
       | _ -> (
         let (quote, count, tail) := page_fence text i;
         match count with
-          | _ when count < 3 -> page_lines page first
+          | _ when count < 3 -> page_lines page first window
           | _ -> (
             let close := fence_twin text quote count first;
             let end   := page_line_end text close;
-            let _     := page_block page (tail - count - i) tail first close;
+            let next  := page_block page (tail - count - i) tail first close window;
             let _     := add_piece found text close end;
-            page_lines page end
+            page_lines page end next
           )
       )
   )
@@ -87,16 +90,28 @@ let blank_from : bytes -> u32 -> bool :=
     | 32 -> blank_from text (i + 1)
     | _  -> get (text, i) < 14
 
-let page_block : markdown_page -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | page indent word i end -> (
+let page_block : markdown_page -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes :=
+  | page indent word i end window -> (
     let markdown_page (_, dialect, _, text, found) := page;
     let said := after_word text word "lyren";
-    match true with
-      | _ when said = 0 -> add_piece found text i end
-      | _ when 0 < after_word text said "verbatim" -> add_piece found text i end
-      | _ when 0 < after_word text said "full" -> laid_block page in_full indent i end
-      | _ when 0 < after_word text said "s0"   -> laid_block page in_s0   indent i end
-      | _                                      -> laid_block page dialect indent i end
+    let keep := match said with
+      | 0 -> true
+      | _ -> 0 < after_word text said "verbatim";
+    match keep with
+      | true  -> (
+        let _ := add_piece found text i end;
+        window
+      )
+      | false -> (
+        let choice := match true with
+          | _ when 0 < after_word text said "full" -> in_full
+          | _ when 0 < after_word text said "s0"   -> in_s0
+          | _                                      -> dialect;
+        let block := reopen_pieces "block\x00" window;
+        let _     := laid_block page choice indent i end block;
+        let pieces (_, next) := block;
+        next
+      )
   )
 
 // The byte behind the word that comes next on the line, or 0 if it is another one.
@@ -115,12 +130,12 @@ let rest_of_word : bytes -> u32 -> bytes -> u32 -> u32 :=
 // The formatter gets the block with one empty line for each line above, so what it says
 // about a line is right for the file. The lines of a body stand below two more, and a
 // body that it cannot put back stays as it is.
-let laid_block : markdown_page -> source_dialect -> u32 -> u32 -> u32 -> u32 :=
-  | page dialect indent i end -> (
+let laid_block :
+  markdown_page -> source_dialect -> u32 -> u32 -> u32 -> pieces -> u32 :=
+  | page dialect indent i end lonely -> (
     let markdown_page (forms, _, path, text, found) := page;
-    let depth  := past_spaces text i 4294967295 - i;
-    let lonely := open_pieces "block\x00";
-    let above  := page_line_end text (page_line_end text 0);
+    let depth := past_spaces text i 4294967295 - i;
+    let above := page_line_end text (page_line_end text 0);
     let (head, foot) := match true with
       | _ when ends_steps text depth i end -> ("let body :=\n  | () -> (\n", "  )\n")
       | _ when indent < depth              -> ("let body :=\n  | () ->\n", "")
