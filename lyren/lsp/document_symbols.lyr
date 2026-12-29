@@ -1,0 +1,160 @@
+// S reads the encoded ID, optionally a tab and 1 for a nested outline,
+// then the tree image. A recovered tree still has useful declarations.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes)
+
+let document_symbols : bytes -> u32 -> u32 :=
+  | b left -> (
+    let (nested, _) := read_number left 0;
+    let root := load_tree b;
+    match root with
+      | 0 -> say_text "null" 0
+      | _ -> (
+        let first := first_declaration b root;
+        match walk_nodes b first with
+          | broken_walk   -> say_text "null" 0
+          | complete_walk -> (
+            let room := match nested with
+              | 1 -> child_budget b first outline_limit
+              | _ -> 0;
+            let _ := write 91;
+            let _ := say_symbols b (alloc 12) (alloc 12) first 0 room;
+            write 93
+          )
+      )
+  )
+
+// Reserve a slot for every top-level symbol before spending any of
+// the shared limit on children. A large sum cannot hide later bindings.
+let child_budget : bytes -> u32 -> u32 -> u32 :=
+  | b node room -> match node with
+    | 0               -> room
+    | _ when room = 0 -> 0
+    | _ -> (
+      let left := match symbol_name b node with
+        | 0 -> room
+        | _ -> room - 1;
+      child_budget b (next_sibling b node) left
+    )
+
+// Separate cursors let both walks advance in source order even though
+// the parent range ends after the last child.
+let say_symbols : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b cursor inner node count room -> match node with
+    | 0 -> count
+    | _ when count = outline_limit -> count
+    | _ -> (
+      let next := next_sibling b node;
+      match symbol_name b node with
+        | 0    -> say_symbols b cursor inner next count room
+        | name -> (
+          let _ := match count with
+            | 0 -> 0
+            | _ -> write 44;
+          let _    := start_symbol b cursor node name (symbol_kind b name);
+          let left := match room with
+            | 0 -> 0
+            | _ -> symbol_children b inner name room;
+          let _ := write 125;
+          say_symbols b cursor inner next (count + 1) left
+        )
+    )
+
+// A symbol of a declaration: its whole span and the span of its name.
+let start_symbol : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b cursor declaration name kind -> (
+    let (start_line, start_column) := position_of b cursor (node_start b declaration);
+    let (name_line, name_column) := position_of b cursor (node_start b name);
+    let (after_line, after_column) := position_of b cursor (node_end b name);
+    let (end_line, end_column) := position_of b cursor (node_end b declaration);
+    let _ := say_text "{\"name\":\"" 0;
+    let _ := symbol_text b (node_start b name) (node_end b name) 0;
+    let _ := say_text "\",\"kind\":" 0;
+    let _ := say_decimal kind;
+    let _ := say_text ",\"range\":" 0;
+    let _ := say_range start_line start_column end_line end_column;
+    let _ := say_text ",\"selectionRange\":" 0;
+    say_range name_line name_column after_line after_column
+  )
+
+// A selection spans more than a name. Quote it as JSON, turn line breaks
+// into spaces and cut it after 128 bytes, never inside a scalar.
+let symbol_text : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end written -> match i with
+    | _ when i < end -> (
+      let c := source_byte b i;
+      match c with
+        | _ when name_full written c -> say_text "\\u2026" 0
+        | _ -> (
+          let _ := match c with
+            | 34            -> say_text "\\\"" 0
+            | 92            -> say_text "\\\\" 0
+            | _ when c < 32 -> write 32
+            | _             -> write c;
+          symbol_text b (i + 1) end (written + 1)
+        )
+    )
+    | _              -> 0
+
+// Whether a name of this many bytes is full where byte c starts a scalar.
+let name_full : u32 -> u32 -> bool :=
+  | written c -> match written with
+    | _ when written < 128 -> false
+    | _                    -> 63 < c - 128
+
+// The kind a client shows reads the syntax only: clauses make a function,
+// new makes a nominal type, a group of constructors a sum, and a
+// selection imports or renames. Any other value is a constant binding.
+let symbol_kind : bytes -> u32 -> u32 :=
+  | b name -> (
+    let value := declared_value b (next_sibling b name);
+    let head  := first_child b value;
+    match node_kind b value with
+      | _ when node_kind b name = 26 -> 2
+      | _ when value = 0             -> 14
+      | 12 -> 12
+      | 7 when spelled_as b head "new" -> 23
+      | 8 when node_kind b head = 24   -> 10
+      | _                              -> 14
+  )
+
+// Follow the declaration forms of the group filter, including a
+// single clause from type parameters to a sum or a record.
+let symbol_children : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b cursor name room -> (
+    let value := declared_value b (next_sibling b name);
+    let body  := match nominal_form b value with
+      | true  -> next_sibling b (first_child b value)
+      | false -> value;
+    let (first, kind) := match declared_sum b body with
+      | 0   -> (record_first b body, 8)
+      | sum -> (first_child  b sum,  22);
+    let left := say_members b cursor first kind room room;
+    let _    := match left = room with
+      | true  -> 0
+      | false -> write 93;
+    left
+  )
+
+let say_members : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b cursor node kind room left -> match node with
+    | 0               -> left
+    | _ when left = 0 -> 0
+    | _ -> (
+      let name := match kind with
+        | 22 -> first_child b (first_child b node)
+        | _  -> field_name b node;
+      let after := match node_kind b name with
+        | 1 when node_start b name < node_end b name -> (
+          let _ := match left = room with
+            | true  -> say_text ",\"children\":[" 0
+            | false -> write 44;
+          let _ := start_symbol b cursor node name kind;
+          let _ := write 125;
+          left - 1
+        )
+        | _                                          -> left;
+      say_members b cursor (next_sibling b node) kind room after
+    )

@@ -1,0 +1,59 @@
+// A client that accepts hierarchical symbols gets constructor and field
+// selection ranges. An astral scalar in a default counts as two columns.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let nested_symbols : bytes -> u32 :=
+  | path -> (
+    let c      := launch path;
+    let head   := literal "{\"textDocument\":{\"documentSymbol\":{";
+    let nested := literal "\"hierarchicalDocumentSymbolSupport\":true}}}";
+    let caps   := next_bytes (append head nested);
+    let _      := next_session_with c caps "{\"dialect\":\"full\"}";
+    let sum    := literal "let opt := | a -> (| none | some a)\\r\\n";
+    let fields := literal "let t := (aa := \\\"\\ud83d\\ude00\\\", bb := 1)";
+    let _      := open_document c "x" "1" (append sum fields);
+    let _      := receive c;
+    let opt    := next_symbol "opt"  "12" (line_span 0 0  35) (line_span 0 4  7);
+    let none   := next_symbol "none" "22" (line_span 0 19 25) (line_span 0 21 25);
+    let some   := next_symbol "some" "22" (line_span 0 26 34) (line_span 0 28 32);
+    let t      := next_symbol "t"    "14" (line_span 1 0  30) (line_span 1 4  5);
+    let aa     := next_symbol "aa"   "8"  (line_span 1 10 20) (line_span 1 10 12);
+    let bb     := next_symbol "bb"   "8"  (line_span 1 22 29) (line_span 1 22 24);
+    let first  := with_members opt none some;
+    let second := with_members t   aa   bb;
+    let both   := cat first (literal ",") second;
+    let items  := cat (literal "[") both (literal "]");
+    let _      := expect_outline c "documentSymbol" "7" items;
+    let _      := changed_symbols c;
+    let _      := finish c 0;
+    let s0     := launch path;
+    let _      := next_session_with s0 caps "{\"dialect\":\"s0\"}";
+    let _      := open_document s0 "x" "1" sum;
+    let _      := receive s0;
+    let _      := expect_outline s0 "documentSymbol" "9" (literal "null");
+    finish s0 0
+  )
+
+let with_members : u32 -> u32 -> u32 -> u32 :=
+  | symbol a b -> (
+    let head  := slice symbol 0 (length symbol - 1);
+    let inner := cat a (literal ",") b;
+    cat head (literal ",\"children\":[") (append inner (literal "]}"))
+  )
+
+// A recovered declaration should neither erase the fields of a preceding
+// nominal record nor acquire its own list of children.
+let changed_symbols : client -> u32 :=
+  | c -> (
+    let code       := "let point := new (x : u32, y : u32)\\r\\nlet bad := (";
+    let _          := change c "x" 2 (replacement code);
+    let _          := receive c;
+    let point_name := next_symbol "point" "23" (line_span 0 0  35) (line_span 0 4  9);
+    let x          := next_symbol "x"     "8"  (line_span 0 18 25) (line_span 0 18 19);
+    let y          := next_symbol "y"     "8"  (line_span 0 27 34) (line_span 0 27 28);
+    let bad        := next_symbol "bad"   "14" (line_span 1 0  12) (line_span 1 4  7);
+    let pair       := cat (with_members point_name x y) (literal ",") bad;
+    let items      := cat (literal "[") pair (literal "]");
+    expect_outline c "documentSymbol" "8" items
+  )

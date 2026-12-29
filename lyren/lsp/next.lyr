@@ -38,7 +38,7 @@ let is_config : bytes -> bool :=
 
 // The flags are 1 for Markdown hover, 2 for inlay hints, 4 for a source in the full
 // dialect, 8 for related information in diagnostics and 16 for a client that chose
-// the dialect itself.
+// the dialect itself. Flag 32 requests child symbols.
 let session : message -> bool :=
   | (message (flags := flags, ..)) -> flags / 4 % 2 = 1
 
@@ -115,13 +115,13 @@ let places_of : outline_form -> message -> bytes -> position.locations :=
     | fixes -> position.locate_range request text
     | _     -> position.offsets (alloc 0)
 
-// Operation 16 asks the host for an outline reply, which lsp_syntax writes
+// Operation 16 asks the host for an outline reply, which a filter writes
 // whole from the request byte and the encoded ID. A selection request
 // adds the offsets of its positions and a quick fix request those of its
 // range and the URI. A .config.lyr has no tree.
 let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
   | request form points uri text -> match form with
-    | symbols      -> tree_head 83 request
+    | symbols      -> symbol_request request
     | folds        -> tree_head 82 request
     | tokens       -> tree_head 84 request
     | local_rename -> rename request text uri
@@ -144,6 +144,19 @@ let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
         json.print_source (doc_of request) uri
       )
     | no_outline -> 0
+
+// S keeps the old packet for a flat outline. A tab and 1 ask for children.
+let symbol_request : message -> u32 :=
+  | request -> (
+    let message (flags := flags, ..) := request;
+    let _ := tree_head 83 request;
+    match flags / 32 % 2 with
+      | 0 -> 0
+      | _ -> (
+        let _ := write 9;
+        write 49
+      )
+  )
 
 // A asks for all actions, Q for quick fixes alone, E for type edits alone.
 // The host can skip the type probe on Q. If neither kind is wanted there

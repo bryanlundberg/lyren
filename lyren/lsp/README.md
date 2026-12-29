@@ -462,14 +462,11 @@ reorders text, as the formatter never writes one.
 
 The same tree, even a recovered one, answers `textDocument/documentSymbol`,
 `textDocument/foldingRange`, `textDocument/selectionRange` and
-`textDocument/codeAction`. For a source in S0 they answer `null`. Each top-level
-declaration is a symbol over its whole span that selects its name, after a scope such as
-`{pub}`. Its kind reads the syntax alone: clauses make a Function,
-`new` a Struct, a group of constructors an Enum, a selection such as
-`let env.std.default.(default)` a Module, and any other value a
-Constant. A module header and an import from a module of the same source
-have left the [linked tree](../elaborate/modules.md), so they are
-no symbols. A declaration over several lines folds after its first line, as do
+`textDocument/codeAction`. For a source in S0 they answer `null`. The [document
+outline](native/README.md#document-symbols) selects declaration names and can
+include children for constructors and fields.
+
+A declaration over several lines folds after its first line, as do
 multiline strings and groups in matching parentheses, brackets or braces inside
 it. Identical line ranges fold once. A reply lists at most 4,096 entries.
 
@@ -580,7 +577,8 @@ Empty replies require no action. Replies starting with 0, 1 or 2 set
 the lifecycle state and carry a response. Initialize may instead start
 its reply with 16 plus the session flags: 1 for Markdown hover, 2 for
 inlay hints, 8 for related information in diagnostics and 16 for a client
-that chose the dialect, with 4 for the full one. The host keeps that state
+that chose the dialect, with 4 for the full one. Flag 32 requests children
+in document symbols. The host keeps that state
 across replies that start with 1 and passes it back as the state byte.
 Without flag 16 it sets flag 4 itself for each replay, as the document needs it.
 Operations 3 and 4 exit after
@@ -608,7 +606,8 @@ stands for the document URI, which it writes there as a JSON string.
 Operation 18 runs like 15 for a session without flag 8, and the
 renderer then drops all related information.
 Operation 16 carries a request byte and the JSON-encoded request ID.
-S asks for symbols, R for folding ranges, P for selection ranges, A for quick
+S asks for symbols, with a tab and 1 after the ID for a nested outline.
+R asks for folding ranges, P for selection ranges, A for quick
 fixes, N for inlay hints, H for hover, D for a definition, L for highlights,
 U for references, W for these with the declaration, C for a completion and T for
 semantic tokens. [B and Y](rename.md) prepare and perform a local rename.
@@ -617,7 +616,7 @@ U, W and Y that of the cursor, each after a tab. For C the number of names to
 look at follows that. For A and for T with a range, the offsets of both
 ends follow the ID, each after a tab. For N the first and last requested
 lines follow it. For A, D, L, U and W the JSON-encoded URI comes last, after a tab.
-The host sends H to `lsp_hover`, B, C, D, L, T, U, W and Y to `lsp_names`
+The host sends H to `lsp_hover`, B, C, D, L, S, T, U, W and Y to `lsp_names`
 and the other syntax requests to `lsp_syntax`. Each receives the request byte,
 the remaining packet and a tree image on success. Each writes a complete reply.
 Y checks a new parse. Other queries reuse the image kept for diagnostics when

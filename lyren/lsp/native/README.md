@@ -89,7 +89,8 @@ instructions of the host. It prints `LSP transport tests passed.`
 For `lsp_next_tests`, append `client.lyr`, `documents.lyr`, the session
 helpers in [next_client.lyr](../../../tests/compiler/lsp/next_client.lyr),
 the checker cases in [next_checks.lyr](../../../tests/compiler/lsp/next_checks.lyr),
-the quick fixes in [next_fixes.lyr](../../../tests/compiler/lsp/next_fixes.lyr)
+the quick fixes in [next_fixes.lyr](../../../tests/compiler/lsp/next_fixes.lyr),
+[document_symbols.lyr](../../../tests/compiler/lsp/document_symbols.lyr)
 and [next.lyr](../../../tests/compiler/lsp/next.lyr) from the same directory
 to another copy of the prefix. It opens next-dialect sessions over the same
 pipes: the recovery rows of the bars scenarios, a deleted and restored
@@ -265,6 +266,26 @@ Pass the absolute tool directory as the only argument. The client
 checks the default and opt-in sessions over pipes, including diagnostics
 and recovery after incremental edits.
 
+## Document symbols
+
+Each top-level
+declaration is a symbol over its whole span that selects its name, after a scope such as
+`{pub}`. Its kind reads the syntax alone: clauses make a Function,
+`new` a Struct, a group of constructors an Enum, a selection such as
+`let env.std.default.(default)` a Module, and any other value a
+Constant. A module header and an import from a module of the same source
+have left the [linked tree](../../elaborate/modules.md), so they are
+no symbols.
+
+When the client sets
+[`textDocument.documentSymbol.hierarchicalDocumentSymbolSupport`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol)
+in its capabilities, a sum lists its constructors as children of kind
+`EnumMember` and a record lists its fields as `Field`. This includes
+parameterized declarations and records introduced by `new`. Each range
+covers the member, including its type or default, and selects its name.
+The [outline](../document_symbols.lyr) reserves room for top-level bindings
+before filling the rest of the 4,096 symbols with children in source order.
+
 ## Signature help
 
 Invoke `textDocument/signatureHelp` at an argument of a direct call in the
@@ -343,9 +364,9 @@ phase-one edit discards the whole batch.
 The [record store](../../build/native/records.lyr) holds packets in an anonymous
 file. The dense index retains four offsets per open document: its URI, its
 snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialect
-that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Outline, selection and quick fix
+that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Folding, selection and quick fix
 requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
-those about a name to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
+symbols and other name requests to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
 and only a snapshot without one, as after a parse limit, parses per request.
 A full-dialect edit that leaves every source byte unchanged keeps the image
 and replaces the versioned snapshot. This includes a batch whose later edits
