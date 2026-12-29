@@ -114,6 +114,11 @@ the depth workers. The [unit plans](core/budget.lyr) put each emitted body
 between the two records for its executable. Only the measured program
 counts toward the native byte limit.
 
+The same module checks the verifier input size before the driver reserves
+one record. It holds the three-byte request, one result byte, the source,
+a NUL and the emitted body. The driver copies the source once, including
+for the deliberate wrong-key rejection.
+
 On Darwin arm64 run `./x boot` once, then these commands from the repository
 root. The checker needs the
 [wide C0](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens),
