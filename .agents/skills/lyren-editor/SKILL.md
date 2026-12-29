@@ -12,13 +12,27 @@ and [formatters](../../../lyren/fmt/). The one-declaration line model is a
 separate fragment. Trace which parser and packed filter actually runs.
 Rebuild the CLI after editing a packed tool. Check both formatting passes.
 
+After [bootstrapping the workspace](../lyren-workspace/SKILL.md), run this
+in Bash on macOS or Linux. The [sample](../../../tests/compiler/fmt/) uses
+S0 by default. Select the full dialect on both passes for `sample.out`.
+Each comparison should succeed silently. If one fails, inspect the first
+difference against the fixture for that dialect.
+
 ```bash
+(
+set -eu
 lyr=$(cat .work/boot-path)
-work=$(mktemp -d)
-"$lyr" fmt tests/compiler/fmt/sample.in > "$work/once.lyr"
+work=$(mktemp -d .work/fmt.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+"$lyr" fmt tests/compiler/fmt/sample.in > "$work/default.lyr"
+cmp "$work/default.lyr" tests/compiler/fmt/sample.s0
+"$lyr" fmt --dialect s0 "$work/default.lyr" > "$work/again.lyr"
+cmp "$work/default.lyr" "$work/again.lyr"
+"$lyr" fmt --dialect full tests/compiler/fmt/sample.in > "$work/once.lyr"
 cmp "$work/once.lyr" tests/compiler/fmt/sample.out
-"$lyr" fmt "$work/once.lyr" > "$work/twice.lyr"
+"$lyr" fmt --dialect full "$work/once.lyr" > "$work/twice.lyr"
 cmp "$work/once.lyr" "$work/twice.lyr"
+)
 ```
 
 - The package of a file names its dialect. `--dialect full` or `--dialect s0`
