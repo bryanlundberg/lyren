@@ -284,19 +284,47 @@ let prefix_quantity : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _                             -> binder_group out b parent (depth - 1)
   )
 
-// The group around the annotation must itself be a clause input or
-// the domain to the left of an arrow. Both ( ) and { } bind names.
+// TYP.USAGE.014. The group keeps the first usage, an error on the
+// second @ with its quantity as a child, then an error on the colon
+// with the type as a child. Only that last error is a consequence.
+let repeated_quantity : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | out b node group depth -> match depth with
+    | _ when depth < 2 -> false
+    | _ when opposite (input_group out b group (depth - 1)) -> false
+    | _ -> (
+      let usage := first_child b group;
+      let extra := next_sibling b usage;
+      match true with
+        | _ when opposite (node_with b usage 21 64)             -> false
+        | _ when opposite (tree_record b extra)                 -> false
+        | _ when opposite (node_with b extra 4 64)              -> false
+        | _ when opposite (tree_record b (first_child b extra)) -> false
+        | _ when node = extra -> true
+        | _ when opposite (node_detail b node = 58) -> false
+        | _ when node = next_sibling b extra        -> 0 < first_child b node
+        | _                                         -> false
+    )
+
+// A prefix quantity leaves an ascription alone in the group.
 let binder_group : bytes -> bytes -> u32 -> u32 -> bool :=
   | out b annotation depth -> (
     let group := load_word out (editor_path + (depth - 1) * 4);
-    let outer := load_word out (editor_path + (depth - 2) * 4);
-    match true with
-      | _ when opposite (node_kind b group = tree_group)   -> false
-      | _ when opposite (first_child b group = annotation) -> false
-      | _ when 0 < next_sibling b annotation               -> false
-      | _ when node_kind b outer = tree_patterns           -> true
-      | _ when node_with b outer tree_infix 10 -> first_child b outer = group
-      | _                                      -> false
+    match first_child b group = annotation with
+      | false -> false
+      | _ when 0 < next_sibling b annotation -> false
+      | _                                    -> input_group out b group (depth - 1)
+  )
+
+// The group must itself be a clause input or the domain to the left
+// of an arrow. Both ( ) and { } bind names.
+let input_group : bytes -> bytes -> u32 -> u32 -> bool :=
+  | out b group depth -> (
+    let outer := load_word out (editor_path + (depth - 1) * 4);
+    match node_kind b group = tree_group with
+      | false -> false
+      | _ when node_kind b outer = tree_patterns -> true
+      | _ when node_with b outer tree_infix 10   -> first_child b outer = group
+      | _                                        -> false
   )
 
 let anonymous_input : bytes -> u32 -> bool :=
@@ -317,4 +345,10 @@ let report_quantity : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := put_text out " @ " 0;
     let _ := put_byte out (source_byte b start);
     item_end out
+  )
+
+let report_repeated : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out b node start -> (
+    let end := node_end b (first_child b node);
+    item out b 14 start end "A binder takes one quantity"
   )
