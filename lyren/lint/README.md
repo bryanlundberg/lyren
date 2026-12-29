@@ -117,6 +117,12 @@ including the [line scan for L3](bars.lyr). Compile the result with C0 and pass
 one source on stdin. An empty output means no warnings. Diagnostics use L followed
 by a rule number, an at sign, a one-based line and a one-based byte column.
 
+L1 counts parentheses around the current expression. Only a token at the start
+of a line can open a block. The [block reader](../compiler/steps.lyr) counts
+spaces back to LF or the start of the source. A tab or a bare CR breaks that
+indentation. A comma inside a line can still end a block and restore the depth
+of the surrounding expression.
+
 For several bars on a line, L3 continues from the last bar it checked. Each open
 parenthesis saves one byte to tell a case from a value. A group restores the
 surrounding expression only if its closing parenthesis leaves at least one byte
