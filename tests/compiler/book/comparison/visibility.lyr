@@ -8,7 +8,7 @@ let env.core.(
   option.(none, option, some),
   text.(bytes),
 )
-let env.std.text.rules.substrings.(is_at)
+let env.std.text.rules.substrings.(is_at, next_span)
 
 // Pass the decoded index by value. The writer takes only one buffer,
 // so the input text cannot alias the mask at the S0 boundary.
@@ -71,3 +71,61 @@ let reveal_from : mut (slice u8) -> u32 -> u32 -> bool / state, diverge :=
       | false -> false
   )
   | _ _ _ -> false
+
+// Look for either half of the pair. A heading without its wrapper is
+// an error even after the last expected rule.
+let {pub} next_rule : bytes -> (bytes, bytes) -> u32 -> u32 :=
+  | pages tags i when i < slice.len pages -> (
+    let (wrapper, heading) := tags;
+    match pages[i] with
+      | 60 when is_at wrapper pages i -> i
+      | 60 when is_at heading pages i -> i
+      | _                             -> next_rule pages tags (i + 1)
+  )
+  | pages _ _ -> slice.len pages
+
+// The renderer prints the same rule ID in the anchor and the heading.
+// Return the visible ID, title range and end of the inner div.
+let {pub} label_span :
+  bytes -> (bytes, bytes) -> (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 ->
+    option (u32, u32, u32, u32) / diverge :=
+  | pages (wrapper, heading) (between, close, finish, pair) i expected count
+    when is_at wrapper pages i -> (
+      let at := i + slice.len wrapper;
+      match title_start pages between at expected count with
+        | some h when is_at heading pages h -> (
+          let id := h + slice.len heading;
+          match title_start pages close id expected count with
+            | some title -> label_end pages (wrapper, heading) finish pair id title
+            | none       -> none
+        )
+        | _                                 -> none
+    )
+  | _ _ _ _ _ _ -> none
+
+let label_end :
+  bytes -> (bytes, bytes) -> bytes -> bytes -> u32 -> u32 ->
+    option (u32, u32, u32, u32) / diverge :=
+  | pages tags finish pair id title when 6 ≤ slice.len pair -> (
+    match plain_title pages finish title title with
+      | some end -> (
+        let start := end + slice.len finish;
+        match next_span pair pages start with
+          | some (card, _) when card < next_rule pages tags start ->
+            some (id, title, end, card + 6)
+          | _                                                     -> none
+      )
+      | none     -> none
+  )
+  | _ _ _ _ _ _ -> none
+
+// The label is copied verbatim, so neither tags nor entities are text.
+let plain_title : bytes -> bytes -> u32 -> u32 -> option u32 :=
+  | pages finish start i when i < slice.len pages -> (
+    match pages[i] with
+      | 60 when start < i ∧ is_at finish pages i -> some i
+      | 60 -> none
+      | 38 -> none
+      | _  -> plain_title pages finish start (i + 1)
+  )
+  | _ _ _ _ -> none

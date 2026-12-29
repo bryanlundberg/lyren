@@ -7,9 +7,8 @@ let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.driver.native.host.(append_bytes, open_file)
 let env.package.compiler.book.comparison.frames.(text_length)
 let env.package.compiler.book.comparison.visibility.(
-  reveal, reveal_rules, rule_index, title_start
+  label_span, next_rule, reveal, reveal_rules, rule_index, title_start
 )
-let env.package.compiler.book.content.(find_text)
 let env.package.compiler.book.hooks.(coda_wasm, link_handler)
 let env.package.compiler.book.link
 let env.package.compiler.native.checks.(checked, fail, identical, require)
@@ -143,6 +142,7 @@ let check_cards : bytes -> bytes -> u32 :=
 let check_titles : bytes -> bytes -> bytes -> u32 :=
   | dir program pages -> (
     let _ := check_width (alloc 2);
+    let _ := check_anchor ();
     let _ := check_visibility "0010010030";
     let _ := check_visibility "00100100300";
     let _ := check_visibility "001001003000";
@@ -170,6 +170,19 @@ let check_titles : bytes -> bytes -> bytes -> u32 :=
     search_chapter dir program pages owner (only_rules ids "12")
   )
 
+// The expected ID in the heading cannot correct a different link target.
+let check_anchor : () -> u32 :=
+  | () -> (
+    let tags := ("<div class=\"rule\" id=\"", "<h3><em>");
+    let ends := ("\">\n", "</em>", "</h3>", "</div>\n</div>");
+    let open := "<div class=\"rule\" id=\"R002\">\n";
+    let body := "<h3><em>R001</em>Title</h3></div>\n</div>";
+    let (valid, _) := label_span (append_bytes open body) tags ends 0 0 269;
+    match valid with
+      | true  -> fail "Accepted a mismatched rule anchor"
+      | false -> 0
+  )
+
 let search_chapter : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir program pages query expected -> (
     let input := append_bytes dir "query";
@@ -186,22 +199,26 @@ let search_chapter : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
 // entities or inline tags. The queries below never span a tag or entity,
 // so the markup matches exactly where the card text would.
 let write_labels : u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | fd pages width pos left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let id := find_text pages "<h3><em>" pos + 8;
-      let (valid, title) := title_start pages "</em>" id (269 - left) 269;
-      let _       := require valid "Unexpected visible rule ID";
-      let end     := find_text pages "</h3>" title;
-      let _       := write_length fd width (4 + (end - title));
-      let _       := write_part fd pages id (id + 4);
-      let _       := write_part fd pages title end;
-      let heading := id - 8;
-      let card    := find_text pages "</div>\n</div>" id + 6;
-      let _       := write_length fd width (card - heading);
-      let _       := write_part fd pages heading card;
-      write_labels fd pages width card (left - 1)
-    )
+  | fd pages width pos left -> (
+    let head := "<h3><em>";
+    let tags := ("<div class=\"rule\" id=\"", head);
+    let at   := next_rule pages tags pos;
+    match left with
+      | 0 -> require (at = size pages) "Unexpected extra rule"
+      | _ -> (
+        let end_tags := ("\">\n", "</em>", "</h3>", "</div>\n</div>");
+        let (valid, span) := label_span pages tags end_tags at (269 - left) 269;
+        let _ := require valid "Invalid search rule";
+        let (id, title, end, card) := span;
+        let _       := write_length fd width (4 + (end - title));
+        let _       := write_part fd pages id (id + 4);
+        let _       := write_part fd pages title end;
+        let heading := id - size head;
+        let _       := write_length fd width (card - heading);
+        let _       := write_part fd pages heading card;
+        write_labels fd pages width card (left - 1)
+      )
+  )
 
 let write_length : u32 -> bytes -> u32 -> u32 :=
   | fd width n -> (
