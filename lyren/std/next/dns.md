@@ -23,6 +23,8 @@ none.example
   there is no such host
 ```
 
+[`tcp.connect`](tcp.md) looks up a name and tries its addresses in order.
+
 ## Where an address comes from
 
 A [command of WASI 0.3](../../build/wasm.md#connections) answers addresses of IPv4 and
@@ -55,4 +57,3 @@ another host.
   addresses that it has. One without any is `failed`, since nothing asks again over TCP.
 - **Other sources.** `/etc/nsswitch.conf`, mDNS and the settings that macOS keeps outside
   `/etc/resolv.conf` have no part in it. Letters outside ASCII need their `xn--` form.
-- [`tcp.connect`](tcp.md) takes an address. Look the host up first.

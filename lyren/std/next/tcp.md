@@ -42,8 +42,11 @@ zeros. Give the address without brackets, a zone or a port. See
 [ipv6.lyr](../../../tests/next/commands/ipv6.lyr) for two listeners at once.
 
 Both also accept `localhost` and names below it, such as `Shop.LocalHost.`, for
-`127.0.0.1`. This needs no name server. [`dns.lookup`](dns.md) finds the addresses
-of a host by its name. If nobody listens at a port, `connect` says `refused`.
+`127.0.0.1`. This needs no name server. For other names, `connect` uses the same
+[lookup](dns.md) as `dns.lookup`. It tries the addresses in order up to the first
+connection. It runs the callback only once, even if the callback fails. If no connection
+stands, the last error wins. A host without addresses gives `unknown`. An invalid port
+does not start a lookup. See [the recorded calls](../../../tests/next/tcp/hosts.run).
 A `wasip3` profile builds
 these programs for [WebAssembly](../../build/wasm.md#connections), too.
 
