@@ -1,0 +1,64 @@
+// Request B writes the TypeScript shape of the raw Wasm exports, a zero
+// byte and a normal library module. Take the flattened signatures from
+// the same rows as Wire. A slice already has two inputs here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+
+let core_flush : bytes -> bytes -> u32 :=
+  | o f -> (
+    let _ := coda_write_text "export type CoreExports = {\n" 0;
+    let _ := coda_write_text "  readonly memory: WebAssembly.Memory\n" 0;
+    let _ := core_exports o f 0 (load_word o w2_exp_count_off);
+    let _ := coda_write_text "}\n" 0;
+    let _ := write 0;
+    w2_write_module o f
+  )
+
+let core_exports : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | o f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let row := load_word o (w2_exp_base + 4 * k) |> w2_row_of o;
+      let (start, inputs, results) := p2_signature f (w2_func o row 3);
+      let _ := coda_write_text "  readonly '" 0;
+      let _ := write_arena_bytes o (w2_func o row 0) (w2_func o row 1);
+      let _ := coda_write_text "': (" 0;
+      let _ := core_words f start inputs 0 true;
+      let _ := coda_write_text ") => " 0;
+      let _ := match results with
+        | 0 -> coda_write_text "void" 0
+        | 1 -> core_word f (start + inputs)
+        | _ -> (
+          let _ := write 91;
+          let _ := core_words f (start + inputs) results 0 false;
+          write 93
+        );
+      let _ := write 10;
+      core_exports o f (k + 1) count
+    )
+
+let core_words : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | f start count i input -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := match i with
+        | 0 -> 0
+        | _ -> coda_write_text ", " 0;
+      let _ := match input with
+        | false -> 0
+        | true  -> (
+          let _ := coda_write_text "arg" 0;
+          let _ := print_decimal i;
+          coda_write_text ": " 0
+        );
+      let _ := core_word f (start + i);
+      core_words f start count (i + 1) input
+    )
+
+let core_word : bytes -> u32 -> u32 :=
+  | f at -> match p2_sig_type_get f at with
+    | t when t = coda_i64  -> coda_write_text "bigint" 0
+    | t when t < coda_v128 -> coda_write_text "number" 0
+    | _                    -> coda_write_text "never"  0

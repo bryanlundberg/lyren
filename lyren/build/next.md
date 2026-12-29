@@ -534,6 +534,15 @@ and status 2. The evaluator supports this call. Compare the
 [its programs](../generate/program.md) have a page with the memory that they
 take and [how fast they are](../generate/program.md#speed).
 
+## Core Wasm libraries
+
+`lyr build --wasm-core [--types] FILE... [--out NAME.wasm]` exports the
+`{pub}` functions of the last file and a fixed memory. No `main` is needed.
+Use this target for synchronous calls from a host loop. The [frame
+example](web/core.md) calls two functions on the same instance, reads
+a slice from host storage and shows the optional TypeScript declarations.
+In an S0 workspace put `--dialect full` before `--wasm-core`.
+
 ## Asynchronous Wasm
 
 `lyr build --wasm-poll [--workers] [--js|--types] FILE... [--out NAME.wasm]` builds the

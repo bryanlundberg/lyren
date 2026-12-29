@@ -1,9 +1,9 @@
 // Lower checked next-dialect terms to a module of Coda in Wire v2 (next_coda).
 // Reads either the marked image from lsp_check (request M) followed by the tree
-// image from lsp_parse (I) or next_run (K) for Library mode, or a leading 'P' byte
-// followed by marked + tree for Program mode (exporting only `main : () -> ()`
-// that prints `value <result>\n`), or a leading 'W' byte for World mode, see
-// world.lyr. Writes the module on stdout, see wire2.lyr, or one refusal line
+// image from lsp_parse (I) or next_run (K) for Library mode. Prefix the request
+// with 'B' for a host buffer and declarations, 'P' for Program mode (exporting
+// only `main : () -> ()` that prints `value <result>\n`) or 'W' for World mode.
+// Writes the module on stdout, see wire2.lyr, or one refusal line
 // (`unsupported <reason>@<offset>`) and traps with exit 1.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -47,7 +47,8 @@ let main : u32 -> u32 :=
       | 0 -> w2_prepare b e o f
       | _ -> 0;
     match verdict e with
-      | 0 when world_asked o -> world_flush o f
+      | 0 when world_asked  o -> world_flush o f
+      | 0 when core_library o -> core_flush o f
       | 0 -> w2_write_module o f
       | _ -> (
         let _ := coda_print_verdict e;
@@ -57,8 +58,10 @@ let main : u32 -> u32 :=
 
 let coda_run_library : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f first -> match true with
-    | _ when elaborate_failed e             -> 0
-    | _ when load_word o out_export_off = 0 -> unsupported e missing_expression 0
+    | _ when elaborate_failed e -> 0
+    | _ when load_word o out_export_off = 0 -> match core_library o with
+      | true  -> unsupported e missing_export     0
+      | false -> unsupported e missing_expression 0
     | _                                     -> coda_emit_module b e o f first
 
 let coda_run_program : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -116,7 +119,7 @@ let coda_last_module : bytes -> u32 -> u32 -> u32 :=
     )
 
 // Assign names for top-level declarations and enqueue reachable roots.
-// In Library mode, `{pub}` and `main` declarations in `own_mod` are roots
+// In Library mode, `{pub}` and (except for a core library) `main` are roots
 // (and `{pub}` polymorphic exports refuse with `unsupported generic`).
 // Unreachable private or imported declarations are never refused.
 let coda_plan_decls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
@@ -146,9 +149,10 @@ let coda_plan_one :
       | true  -> world_way_of b e o node index
       | false -> world_hidden;
     let exp := match true with
-      | _ when prog          -> false
-      | _ when opposite own  -> false
-      | _ when world_asked o -> way = world_plain
+      | _ when prog           -> false
+      | _ when opposite own   -> false
+      | _ when world_asked o  -> way = world_plain
+      | _ when core_library o -> coda_is_public b node
       | _ -> match coda_is_public b node with
         | true  -> true
         | false -> coda_is_main b name;
@@ -161,8 +165,14 @@ let coda_plan_one :
     match true with
       | _ when opposite exp  -> coda_plan_nonroot b e o name index kind ty exp force at
       | _ when world_asked o -> coda_plan_nonroot b e o name index kind ty exp force at
-      | _                    -> coda_plan_root b e o f name index kind ty force at
+      | _ when core_reserved b o name -> unsupported e reserved_memory at
+      | _ -> coda_plan_root b e o f name index kind ty force at
   )
+
+let core_reserved : bytes -> bytes -> u32 -> bool :=
+  | b o name -> match core_library o with
+    | false -> false
+    | true  -> host_spells b name "memory"
 
 let coda_plan_root :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
