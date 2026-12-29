@@ -70,6 +70,10 @@ let main :=
       means "123g"  "has no hexadecimal digit at offset 3"
       means "41ff"  "stands for bytes that are no text at offset 2"
       counts "01g2" "has no hexadecimal digit at offset 2"
+    with it "handles chunk boundaries, stray fallback, and exact arena doubling"
+      chunk_boundaries ()
+      chunk_stray_and_oom ()
+      byte_at_edges ()
 
 let writes : bytes -> str -> str -> () / missed :=
   | data small capitals -> (
@@ -149,3 +153,88 @@ let there_and_back : str -> str -> () / alloc, missed :=
     put xs capitals "fine";
     writes (vec.view xs) small capitals
   )
+
+let chunk_boundaries : () -> () / alloc, missed :=
+  | () -> (
+    round_trip 7;
+    round_trip 8;
+    round_trip 9;
+    round_trip 15;
+    round_trip 16;
+    round_trip 17;
+    round_trip 127;
+    round_trip 128;
+    round_trip 129;
+    round_trip 256;
+    round_trip 257
+  )
+
+let round_trip : u32 -> () / alloc, missed :=
+  | count -> (
+    let room := arena 4096;
+    let src  := mut (vec.empty_in room ());
+    fill_bytes count 0 src;
+    let low  := hex.encode hex.lower (vec.view src);
+    let high := hex.encode hex.upper (vec.view src);
+    let dst  := mut (vec.empty_in room ());
+    put dst (string.view low) "fine";
+    expect "${vec.len dst}" "${count}";
+    let back := mut (vec.empty_in room ());
+    put back (string.view high) "fine";
+    expect (hex.encode hex.upper (vec.view dst))  high;
+    expect (hex.encode hex.lower (vec.view back)) low
+  )
+
+let fill_bytes : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, state r :=
+  | left i xs when 0 < left -> (
+    let _ := vec.push (u8 ((i * 37 + 13) & 255)) xs;
+    fill_bytes (left - 1) (i + 1) xs
+  )
+  | _ _ _ -> ()
+
+let chunk_stray_and_oom : () -> () / alloc, missed :=
+  | () -> (
+    let wide := arena 256;
+    let xs   := mut (vec.empty_in wide ());
+    put xs "0001020304050607" "fine";
+    put xs "08090a0b0c0d0e0g" "has no hexadecimal digit at offset 15";
+    expect "${vec.len xs}" "15";
+    expect (hex.encode hex.lower (vec.view xs)) "000102030405060708090a0b0c0d0e";
+    let xs2 := mut (vec.empty_in wide ());
+    put xs2 "0001020304050607" "fine";
+    put xs2 "08090a0bg00d0e0f" "has no hexadecimal digit at offset 8";
+    expect "${vec.len xs2}" "12";
+    // Arena 15 fits 1 + 2 + 4 + 8 = 15 bytes (cap 8). A chunk starting at len 8 with
+    // a later stray must fail with no_room at offset 0 before reaching the stray.
+    let tight15 := arena 15;
+    let ys15    := mut (vec.empty_in tight15 ());
+    put ys15 "0001020304050607" "fine";
+    put ys15 "08090a0b0c0d0e0g" "finds no room for its bytes at offset 0";
+    expect "${vec.len ys15}" "8";
+    // Arena 31 fits 1 + 2 + 4 + 8 + 16 = 31 bytes (cap 16), refusing the 17th byte.
+    let tight31 := arena 31;
+    let ys31    := mut (vec.empty_in tight31 ());
+    put
+      ys31 "000102030405060708090a0b0c0d0e0f1011"
+      "finds no room for its bytes at offset 32";
+    expect "${vec.len ys31}" "16";
+    // Odd trailing digit behind a fast-path chunk keeps all prior bytes.
+    let ys_odd := mut (vec.empty_in wide ());
+    put ys_odd "000102030405060708090a0b0c0d0e0f1" "ends within a byte at offset 33";
+    expect "${vec.len ys_odd}" "16"
+  )
+
+let byte_at_edges : () -> () / missed :=
+  | () -> (
+    check_byte 0 "aF" "175";
+    check_byte 0 "gF" "has no hexadecimal digit at offset 0";
+    check_byte 0 "Ag" "has no hexadecimal digit at offset 1";
+    check_byte 1 "aF" "ends within a byte at offset 2";
+    check_byte 2 "aF" "ends within a byte at offset 2";
+    check_byte 9 "aF" "ends within a byte at offset 9"
+  )
+
+let check_byte : u32 -> str -> string -> () / missed :=
+  | at source wanted -> match with (attempt hex.problem) (hex.byte_at at source) with
+    | ok b    -> expect "${b}" wanted
+    | err why -> expect (hex.message why) wanted
