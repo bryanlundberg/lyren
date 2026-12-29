@@ -100,6 +100,39 @@ let {pub} retry_name : ref (slice u8) -> u32 -> option u32 :=
 let {pub} component_end : ref (slice u8) -> u32 -> u32 :=
   | text at -> until 47 text at
 
+// After a recursive wildcard a literal can start only at the next
+// name or just after a slash. Return one past the end on a miss, as
+// the end itself still denotes an empty name.
+let {pub} component_start : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text _ 47 -> slice.len text + 1
+  | text at code when code < 128 -> ascii_name (slice.len text) text at code
+  | text at code                 -> other_name (slice.len text) text at code
+
+// An ASCII match cannot fall within a multibyte character. Skip the
+// rest of the name if the first hit is inside it.
+let ascii_name : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | left text at code when 0 < left ∧ at < slice.len text -> (
+    match until code text at with
+      | i when i < slice.len text ∧ (i = at) -> i
+      | i when 0 < i ∧ i < slice.len text ∧ i - 1 < slice.len text -> (
+        match text[i - 1] with
+          | 47 -> i
+          | _  -> ascii_name (left - 1) text (component_end text i + 1) code
+      )
+      | _                                                          -> slice.len text + 1
+  )
+  | _ text _ _ -> slice.len text + 1
+
+// Decode at component boundaries only. A damaged byte has its own
+// character code, distinct from a real replacement character.
+let other_name : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | left text at code when 0 < left ∧ at < slice.len text -> (
+    match read_character text at with
+      | some (c, _) when c = code -> at
+      | _ -> other_name (left - 1) text (component_end text at + 1) code
+  )
+  | _ text _ _ -> slice.len text + 1
+
 // A recursive wildcard must fill a complete path component.
 let {pub} recursive_name : ref (slice u8) -> u32 -> u32 -> bool :=
   | text at stop when at < stop ∧ stop ≤ slice.len text ∧ (stop - at = 2) -> (
