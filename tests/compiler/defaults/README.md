@@ -366,7 +366,10 @@ leave the row pending. Adding a newline must fail before any row prints.
 
 A quoted word such as `"status"` used as a value before the key does not
 select the field. A key needs a following colon, with optional spaces.
-A missing key gives the empty span. A number in place of the string,
+A missing key gives the empty span. An empty verdict word cannot match
+a missing or empty status, even if the rule agrees. An empty header id
+also cannot claim a row with a missing or empty id.
+A number in place of the string,
 a backslash or a missing closing quote fails the replay on that row.
 The escape controls put a pending row first. An escaped id leaves only
 that row before the diagnostic. An escaped status or rule also leaves
