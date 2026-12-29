@@ -321,8 +321,15 @@ syntax library, then judges the first result without the layout pass:
   ASCII code in a complete layout that has them must end at column 88 or before.
 
 The checker keeps the parse arena, its input, both trees, the kept bytes
-of the source and the broken declarations in one 2 MiB arena, so sources over 24 KiB
-only take the second pass. It once read strings and comments with the
+of the source and the broken declarations in one 4 MiB arena. Sources over
+24 KiB take only the second pass. A short source can still have a large
+tree. The 20,992 bytes of nested brackets in [runner.lyr](runner.lyr)
+produce 70,150 bytes of tree text. Each buffer reserves the size of the
+source and layout together plus room for tree tags. The pair fits within
+the 96 KiB input limit. An overflow still fails the comparison, and changing
+just the last group after the dense prefix must report a changed tree.
+
+The checker once read strings and comments with the
 scanner of [rewrite.lyr](../syntax/rewrite.lyr), which ends a string at
 its line break: the closing quotes of R215, a multiline string at the
 end of its file, then opened a string that took the layout's final line
