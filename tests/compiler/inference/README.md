@@ -10,9 +10,17 @@ of [deterministic inference and exported overloads](../../../lyren/.x/spec/42-in
 as a user would. [replay.lyr](replay.lyr) builds the parse filter, the
 [group filter](../../../lyren/elaborate/README.md#recursive-groups), the
 next-dialect checker's two filters and a comparator made of the parser, the
-shared row reading of [rows.lyr](../guards/rows.lyr) and
+shared row reading of [rows.lyr](../guards/rows.lyr), the
+[observation reader](../guards/observations/observations.lyr) and
 [check.lyr](check.lyr). Each unit goes through `trim_main.lyr`, which drops
 comments and needless blanks.
+
+Suites 45 and 49 require one verdict line per fixture. Rows cannot reuse
+a verdict. Each non-accepting part must give a canonical decimal byte
+offset from the start of its fixture through EOF. Check that bound before
+adding the fixture position in the combined input. A dependent diagnostic
+can include a message after the offset. The [shared controls](../native/checker.lyr)
+exercise the actual comparators with malformed offsets and duplicate lines.
 
 For every [scenario program](../../../lyren/.x/tests/inference/) and
 [adjacent program](cases/), the suite writes its tree image with request

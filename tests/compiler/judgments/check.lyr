@@ -15,14 +15,6 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get)
 
-// The first line that starts with a brace, or n.
-let first_row :=
-  | (input : bytes) (i n : u32) : u32 -> match i with
-    | _ when i < n -> match get (input, i) with
-      | 123 -> i
-      | _   -> first_row input (line_end input i n + 1) n
-    | _            -> n
-
 // The verdict that follows the id in its line, or an empty span at stop.
 let verdict_of :=
   | (input : bytes) (i stop id id_stop : u32) : (u32, u32) -> match i with
@@ -107,50 +99,26 @@ let compare_run :=
     | _ when spells input word i 0 -> 0
     | _                            -> fail_replay "run" why
 
-let name_byte :=
-  | (c : u32) : bool -> match true with
-    | _ when c = 95      -> true
-    | _ when c - 97 < 26 -> true
-    | _ when c - 65 < 26 -> true
-    | _                  -> c - 48 < 10
-
-let name_after :=
-  | (input : bytes) (i stop : u32) : u32 -> match i with
-    | _ when stop < i + 1               -> stop
-    | _ when name_byte (get (input, i)) -> name_after input (i + 1) stop
-    | _                                 -> i
-
-let decimal_at :=
-  | (input : bytes) (i stop n : u32) : u32 -> match i with
-    | _ when i < stop -> (
-      let digit := get (input, i) - 48;
-      decimal_at input (i + 1) stop (n * 10 + digit)
-    )
-    | _               -> n
-
-let sign_at :=
-  | (input : bytes) (i stop : u32) : u32 -> match i with
-    | _ when i = stop            -> stop
-    | _ when get (input, i) = 64 -> i
-    | _                          -> sign_at input (i + 1) stop
-
-// A verdict without its offset, followed by the name at the offset when
-// the offset points at one. A run follows an accepted verdict whole.
-let print_verdict :=
-  | (input : bytes) (said said_end fixture fixture_stop : u32) : u32 -> (
-    let sign  := sign_at input said said_end;
-    let at    := fixture + decimal_at input (sign + 1) said_end 0;
-    let named := match at with
-      | _ when at < fixture_stop -> name_after input at fixture_stop
-      | _                        -> at;
-    let _ := print_span input said sign;
-    match true with
-      | _ when sign = said_end -> 0
-      | _ when named = at      -> 0
-      | _ -> (
-        let _ := print_text " at " 0;
-        print_span input at named
-      )
+// An accepted run is listed whole, even if a log contains an @ sign.
+let print_verdict : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | input i stop fixture last -> (
+    let verb := word_end input i stop;
+    match same_text input i verb "accepted" with
+      | true  -> print_span input i stop
+      | false -> match diagnostic_span input i stop fixture last with
+        | bad_offset -> fail_replay "verdict" "invalid source offset"
+        | source_span (sign, end, at, named) -> (
+          let _ := print_span input i sign;
+          let _ := match named - at with
+            | 0 -> 0
+            | _ -> (
+              let _ := print_text " at " 0;
+              print_span input at named
+            );
+          match stop - end with
+            | 0 -> 0
+            | _ -> fail_replay "verdict" "unexpected message"
+        )
   )
 
 // The expectation of a row: an adjacent case states its own, and a
@@ -179,7 +147,7 @@ let stated_reading :=
 // One fixture or none that the row matched, and the fixture where the search
 // for the next row starts.
 let check_row :=
-  | (input : bytes) (start stop rows fixtures n from : u32) : (u32, u32) -> (
+  | (input claims : bytes) (start stop rows fixtures n from : u32) : (u32, u32) -> (
     let (id, id_stop) := text_field input "\"id\"" start stop;
     let found := fixture_from input from fixtures n id id_stop;
     let (said, said_end) := verdict_of input 0 rows id id_stop;
@@ -196,6 +164,9 @@ let check_row :=
       | _ when found = n    -> (fail_replay "fixture" "missing for a reading", n)
       | _ when said = said_end -> (fail_replay "verdict" "missing for a fixture", n)
       | _ -> (
+        let _ := match claim_verdict claims said with
+          | true  -> 0
+          | false -> fail_replay "verdict" "already used by another row";
         let _            := compare_verdict input expected expected_end said said_end;
         let fixture_stop := fixture_end input found n;
         let _            := print_verdict input said said_end found fixture_stop;
@@ -207,25 +178,27 @@ let check_row :=
 // Every line with an id is a scenario row or an adjacent case. A reading
 // has none.
 let check_rows :=
-  | (input : bytes) (i rows fixtures n matched from : u32) : u32 -> match i with
+  | (input claims : bytes) (i rows fixtures n matched from : u32) : u32 -> match i with
     | _ when i < fixtures -> (
       let stop := line_end input i fixtures;
       let (id, id_stop) := text_field input "\"id\"" i stop;
       let (used, next) := match id_stop - id with
         | 0 -> (0, from)
-        | _ -> check_row input i stop rows fixtures n from;
-      check_rows input (stop + 1) rows fixtures n (matched + used) next
+        | _ -> check_row input claims i stop rows fixtures n from;
+      check_rows input claims (stop + 1) rows fixtures n (matched + used) next
     )
     | _                   -> matched
 
 let main :=
   | (_ : u32) -> (
-    let input    := alloc replay_input_limit;
-    let n        := read_input input 0;
-    let rows     := first_row     input 0    n;
+    let input := alloc replay_input_limit;
+    let n     := read_input input 0;
+    let (rows, verdicts) := verdict_rows input n;
     let fixtures := first_fixture input rows n;
-    let matched  := check_rows input rows rows fixtures n 0 fixtures;
+    let matched  := check_rows input (alloc rows) rows rows fixtures n 0 fixtures;
     match count_fixtures input fixtures n 0 - matched with
+      | 0 when opposite (verdicts = matched) ->
+        fail_replay "verdict" "expected one line per fixture"
       | 0 -> print_text "judgments: every fixture checked against its row\n" 0
       | _ -> fail_replay "fixtures" "a fixture has no row or two rows"
   )

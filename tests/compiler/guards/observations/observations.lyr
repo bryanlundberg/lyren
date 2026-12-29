@@ -20,6 +20,11 @@ let {pub} location := (
   | missing_offset
 )
 
+let {pub} diagnostic := (
+  | source_span (u32, u32, u32, u32)
+  | bad_offset
+)
+
 // Every fixture needs a verdict. Counting all lines also exposes a second
 // verdict hidden behind the first matching id, or a line with no fixture.
 let {pub} verdict_rows : bytes -> u32 -> (u32, u32) / diverge :=
@@ -109,6 +114,46 @@ let {pub} read_location : bytes -> u32 -> u32 -> location / diverge :=
       | _                                  -> missing_offset
   )
   | _ _ _ -> missing_offset
+
+// A non-accepting verdict ends in @offset, optionally followed by
+// the dependent checker's message. Check the relative offset before
+// adding the fixture base. EOF is a position with no source name.
+let {pub} diagnostic_span : bytes -> u32 -> u32 -> u32 -> u32 -> diagnostic / diverge :=
+  | line i stop first last
+    when i < stop ∧ stop ≤ first ∧ first ≤ last ∧ last ≤ slice.len line -> (
+      match line[i] with
+        | 64 -> (
+          match decimal line (i + 1) stop with
+            | some (n, end) when n ≤ last - first -> (
+              match message_boundary line end stop with
+                | true  -> (
+                  let pos := first + n;
+                  source_span (i, end, pos, source_end line pos last)
+                )
+                | false -> bad_offset
+            )
+            | _                                   -> bad_offset
+        )
+        | _  -> diagnostic_span line (i + 1) stop first last
+    )
+  | _ _ _ _ _ -> bad_offset
+
+let message_boundary : bytes -> u32 -> u32 -> bool :=
+  | _ i stop when i = stop -> true
+  | line i stop when i < stop ∧ i + 1 < stop ∧ i < slice.len line ∧ (line[i] = 32) ->
+    true
+  | _ _ _ -> false
+
+let source_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match u32 line[i] with
+      | 95 -> source_end line (i + 1) stop
+      | c when 97 ≤ c ∧ c ≤ 122 -> source_end line (i + 1) stop
+      | c when 65 ≤ c ∧ c ≤ 90  -> source_end line (i + 1) stop
+      | c when 48 ≤ c ∧ c ≤ 57  -> source_end line (i + 1) stop
+      | _                       -> i
+  )
+  | _ i _ -> i
 
 // A count in a row ends at a JSON member separator or closing brace.
 let {pub} count_matches : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
