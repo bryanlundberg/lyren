@@ -42,7 +42,7 @@
 //   20   the leader of the last group whose width was asked for, plus one, what the
 //        register 16 was then, and the width, see group_width
 //
-// Then come what the functions around wait with, see keep_writing, the uses and two words
+// Then come what the functions around wait with, see move_writing, the uses and two words
 // for each declaration: where its draft starts in the room behind them, plus one, and how
 // long the text is. A draft has the number of its uses, what the register 16 was when it
 // began, the uses and the text.
@@ -148,7 +148,7 @@ let lower_drafted : bytes -> bytes -> u32 -> u32 :=
       let uses  := draft_word g 8;
       let joins := draft_word g 16;
       let laid  := part_word g 12;
-      let kept  := keep_writing g;
+      let _     := move_writing g false;
       let _     := store_word g (draft_record index) 0;
       let _     := set_draft g 12 laid;
       let ty    := lower_function g b index;
@@ -157,15 +157,15 @@ let lower_drafted : bytes -> bytes -> u32 -> u32 :=
         | _ when opposite (load_word g 44 = 2)    -> 0
         | _ when opposite (part_word g 12 = laid) -> 0
         | _ -> keep_draft g index start uses joins;
-      let _ := restore_writing g kept;
+      let _ := move_writing g true;
       ty
     )
     // Even without output, typing the callee can replace the caller's
     // pending reads before the call gets to its arguments.
     | _ when still_late g -> (
-      let kept := keep_writing g;
-      let ty   := lower_function g b index;
-      let _    := restore_writing g kept;
+      let _  := move_writing g false;
+      let ty := lower_function g b index;
+      let _  := move_writing g true;
       ty
     )
     | _                   -> lower_function g b index
@@ -174,28 +174,16 @@ let draft_record : u32 -> u32 :=
   | index -> generate_draft_records + index * 8
 
 // The words of a call that are written late, the registers of the parts, the room for the
-// calls, the size of the output and the registers 8 and 12. Return where they are kept,
-// which is one place for each level of the functions typed on their first call.
-let keep_writing : bytes -> u32 :=
-  | g -> (
+// calls, the size of the output and the registers 8 and 12. Each level of calls
+// typed on demand has its own place, restored at that same level.
+let move_writing : bytes -> bool -> u32 :=
+  | g back -> (
     let kept := generate_draft_kept + load_word g 60 * generate_writing_size;
-    let _    := copy_between g g generate_late_base kept 48;
-    let _    := copy_between g g generate_part_base (kept + 48) 24;
-    let _    := store_word g (kept + 72) (load_word g generate_call_rooms);
-    let _    := store_word g (kept + 76) (output_size g);
-    let _    := store_word g (kept + 80) (draft_word g 8);
-    let _    := store_word g (kept + 84) (draft_word g 12);
-    kept
-  )
-
-let restore_writing : bytes -> u32 -> u32 :=
-  | g kept -> (
-    let _ := copy_between g g kept generate_late_base 48;
-    let _ := copy_between g g (kept + 48) generate_part_base 24;
-    let _ := store_word g generate_call_rooms (load_word g (kept + 72));
-    let _ := store_word g 12 (load_word g (kept + 76));
-    let _ := set_draft g 8 (load_word g (kept + 80));
-    set_draft g 12 (load_word g (kept + 84))
+    let _    := move_part g g generate_late_base kept 48 back;
+    let _    := move_part g g generate_part_base  (kept + 48) 24 back;
+    let _    := move_part g g generate_call_rooms (kept + 72) 4  back;
+    let _    := move_part g g 12 (kept + 76) 4 back;
+    move_part g g (generate_draft_base + 8) (kept + 80) 8 back
   )
 
 // Without room for it the function has no draft.
