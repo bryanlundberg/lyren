@@ -31,7 +31,7 @@ let selection_reply : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b offsets root count -> match root with
     | 0 -> say_text "null" 0
     | _ -> (
-      let cursor := alloc 12;
+      let cursor := selection_cursor b count;
       let chain  := alloc (syntax_height_limit * 4);
       let points := alloc (syntax_height_limit * 16);
       let _      := write 91;
@@ -39,8 +39,31 @@ let selection_reply : bytes -> bytes -> u32 -> u32 -> u32 :=
       write 93
     )
 
-// Each position starts the cursor afresh, since positions come in any
-// order.
+// Selection ranges may arrive in any order. For several positions, save
+// the UTF-16 position every selection_step bytes. Keep the byte actually
+// reached, since a step can split a scalar or a CRLF.
+let selection_step := 64
+
+let selection_cursor : bytes -> u32 -> bytes :=
+  | b count -> match count with
+    | _ when count < 2 -> alloc 12
+    | _ -> (
+      let cursor := alloc (12 * (source_length b / selection_step + 1));
+      let _      := index_positions b cursor 1 0 0 0;
+      cursor
+    )
+
+let index_positions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b cursor i from line column -> match 12 * i = size cursor with
+    | true  -> 0
+    | false -> (
+      let (at, row, col) := advance b from (i * selection_step) line column;
+      let _ := store_word cursor (12 * i) at;
+      let _ := store_word cursor (12 * i + 4) row;
+      let _ := store_word cursor (12 * i + 8) col;
+      index_positions b cursor (i + 1) at row col
+    )
+
 let say_selections :
   bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b cursor chain points offsets root i count -> match i with
@@ -50,9 +73,6 @@ let say_selections :
           | 0 -> 0
           | _ -> write 44;
         let depth := selection_chain b chain root (load_word offsets (i * 4)) 0;
-        let _     := store_word cursor 0 0;
-        let _     := store_word cursor 4 0;
-        let _     := store_word cursor 8 0;
         let _     := chain_starts b cursor chain points 0 depth;
         let _     := chain_ends b cursor chain points depth;
         let _     := say_closing (say_selection b chain points depth depth 0);
@@ -99,10 +119,23 @@ let chain_starts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when i = count -> 0
     | _ -> (
       let node := load_word chain (i * 4);
-      let (line, column) := position_of b cursor (node_start b node);
+      let (line, column) := selection_position b cursor (node_start b node);
       let _ := store_word points (i * 16) line;
       let _ := store_word points (i * 16 + 4) column;
       chain_starts b cursor chain points (i + 1) count
+    )
+
+let selection_position : bytes -> bytes -> u32 -> (u32, u32) :=
+  | b cursor offset -> match size cursor with
+    | 12 -> position_of b cursor offset
+    | _  -> (
+      let target := within_source b offset;
+      let at     := 12 * (target / selection_step);
+      let from   := load_word cursor at;
+      let row    := load_word cursor (at + 4);
+      let col    := load_word cursor (at + 8);
+      let (_, line, column) := advance b from target row col;
+      (line, column)
     )
 
 let chain_ends : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -111,7 +144,7 @@ let chain_ends : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     | _ -> (
       let row  := (i - 1) * 16;
       let node := load_word chain ((i - 1) * 4);
-      let (line, column) := position_of b cursor (shown_end b node);
+      let (line, column) := selection_position b cursor (shown_end b node);
       let _ := store_word points (row + 8)  line;
       let _ := store_word points (row + 12) column;
       chain_ends b cursor chain points (i - 1)
