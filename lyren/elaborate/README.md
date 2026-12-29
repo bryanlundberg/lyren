@@ -38,6 +38,9 @@ Both [direct calls](../.x/tests/inference/patterns/projections.lyr) such as
 such as `p |> apply .age` pass `| x -> x.age`. The signature of `apply` and
 the other arguments determine the receiver type.
 For `p |> .age`, [chains.lyr](chains.lyr) binds `p` once and reads its field.
+Parentheses may surround a whole path in either position, as in
+`apply (.user.name) p` or `p |> (.user.name)`. In `(.user).name` the path
+ends at `user`, so `name` selects from the function itself.
 
 The list [check.files](check.files) names the files of the first and
 [settle.files](settle.files) those of the second, see [Add a file](#add-a-file). Both
