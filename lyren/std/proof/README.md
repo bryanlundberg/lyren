@@ -327,6 +327,20 @@ the quotient a set using sums with paths. It needs no new kernel rule.
 The relation need not be an equivalence, so a path between classes gives
 no general way to recover a witness of `r`.
 
+[propositions.lyr](propositions.lyr) proves `proposition_set u`, the
+sethood of `hprop u`. This allows lifting a predicate without importing
+the subset library. The same theorem remains available as
+`power.propositions u`.
+
+For a proposition-valued equivalence relation the converse holds.
+In [effective.lyr](effective.lyr), `equivalence r` packages propositionality,
+reflexivity, symmetry and transitivity. Given these laws `w`, the function
+`reflect r w x y` takes a path between the classes back to a proof of `r x y`.
+It lifts the predicate `r x` to classes and transports reflexivity along the
+path. The theorem `effective r w x y` identifies the two propositions as types.
+See [repacking by weight](../../../tests/dependent/library/effective.lyr)
+and [why order fails](../../../tests/dependent/library/asymmetric.lyr).
+
 [binary.lyr](binary.lyr) lifts an operation to two quotients with
 `lift_two`. The operation must respect each relation in its own argument.
 The first quotient maps into a set of functions on the second quotient,
