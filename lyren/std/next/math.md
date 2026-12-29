@@ -167,9 +167,15 @@ value (0x1.921fb54442d18p+0, some (vector (x 0, y -1, z 0)))
 | `unit a` | The vector of size 1 in that direction, or `none` for the zero vector |
 | `between a b` | The angle between two vectors, from 0 to pi |
 
-An inner product, a size and each part of `cross` and `unit` round once, also where
-their terms nearly cancel. This holds while the parts are zero or between 2^-400 and
-2^400. `between` rounds more than once: it was off by up to 2.3 units in the last place
+For finite parts, `size` and each part of `unit` round once. A length beyond
+the range can round to infinity and still give a finite direction. For example,
+[scaling a triangle](../../../tests/next/vector/range.lyr) with sides 3, 4 and 5
+by the smallest positive number gives the same direction as scaling it by
+7 * 2^1019. In the second case the two legs fit and the length overflows.
+
+For parts zero or between 2^-400 and 2^400, an inner product and each part of
+`cross` round once, also where their terms nearly cancel. Within this range
+`between` rounds more than once. It was off by up to 2.3 units in the last place
 in 21,000 answers, a quarter of them for nearly parallel vectors.
 
 Vectors of other lengths are not here. A type of an array has no name yet, and a native

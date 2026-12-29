@@ -1,18 +1,19 @@
 // env.std.num.vector: arrows in space with three parts, each an f64.
 //
-// Inner and outer products and sizes work on the pairs of env.std.num.wide and round
-// once, so parts that nearly cancel keep their digits. This holds while the parts are
-// zero or between 2^-400 and 2^400. Beyond that an answer can be infinite or a NaN, as
-// with f64. Nothing owns, allocates or fails, and only a zero vector has no direction.
+// Sizes and directions accept all finite parts. Inner and outer products round
+// once for parts zero or between 2^-400 and 2^400. Beyond that a product can be
+// infinite or a NaN, as with f64. Nothing owns, allocates or fails, and only a
+// zero vector has no direction.
 // Vectors of any other length are not here, since a type of an array has no name yet.
 let env.core.(
   arith.(bits, ieee),
+  bool.(bool, true, false),
   mem.(ref),
-  num.(f64, u32),
+  num.(f64, i32, i64, u32, u64),
   option.(none, option, some),
   simd.(simd),
 )
-let env.std.(math.angle, num.wide)
+let env.std.(math.angle, num.f64, num.wide)
 
 let {pub} vector := (
   x : f64,
@@ -173,16 +174,82 @@ let zero := simd.splat 3 (f64 0)
 // ends of the rounding interval agree. With three positive squares the
 // two pair sums and the root cost far less than 2^-96 of the length.
 let {pub} size : ref vector -> f64 :=
-  | a -> (
-    let terms := squares (lanes a);
-    let (h, l) := wide.root (total terms);
+  | a when ordinary a -> measured (lanes a)
+  | a -> match f64.split (largest a) with
+    | some (_, n) -> scaled_length n (squares (scaled n a))
+    | none        -> measured (lanes a)
+
+let ordinary : ref vector -> bool :=
+  | a -> fits a.x ∧ fits a.y ∧ fits a.z
+
+// Unsigned distance from the bits of 2^-400, through 2^400 inclusive.
+let fits : f64 -> bool :=
+  | x -> (
+    let word := bits.u64 x & 0x7fffffffffffffff;
+    match word with
+      | 0 -> true
+      | _ when word - 0x26f0000000000000 ≤ 0x3200000000000000 -> true
+      | _                                                     -> false
+  )
+
+let largest : ref vector -> f64 :=
+  | a
+    when (magnitude a.x < 1e999) ∧ (magnitude a.y < 1e999) ∧ (magnitude a.z < 1e999) ->
+      greater (magnitude a.x) (greater (magnitude a.y) (magnitude a.z))
+  | _ -> 0
+
+let greater : f64 -> f64 -> f64 :=
+  | x y when x < y -> y
+  | x _            -> x
+
+// Bring the longest coordinate into [1,2). Keep every nonzero square,
+// even when all it can do is move a tie. With a leg below 2^-400,
+// the other two squares either include one below 2^-60 (both too small
+// to move the longest leg) or are multiples of 2^-224. A squared
+// midpoint is then on that same grid.
+let scaled : i32 -> ref vector -> parts :=
+  | n a -> lanes (of (leg n a.x) (leg n a.y) (leg n a.z))
+
+let leg : i32 -> f64 -> f64 :=
+  | _ x when ieee.equal x 0 -> 0
+  | n x -> greater 0x1p-400 (f64.scale (0 - n) (magnitude x))
+
+let scaled_length : i32 -> (parts, parts) -> f64 :=
+  | n terms when -1022 ≤ n -> f64.scale n (measured_terms terms)
+  | n terms -> (
+    let (h, l) := root (total terms);
+    let error := h * 0x1p-96;
+    let low   := wide.rounded n (h, l - error);
+    let high  := wide.rounded n (h, l + error);
+    match low with
+      | _ when ieee.equal low high -> low
+      | _ ->
+        f64.scale n (nearest terms (f64.scale (0 - n) low) (f64.scale (0 - n) high))
+  )
+
+// All legs are now small enough to square exactly in a pair. The square
+// of the first root agrees with the sum to within a few units, so the
+// subtraction of the high parts is exact. Correct once from the residue.
+let root : (f64, f64) -> (f64, f64) :=
+  | (h, l) when ieee.equal h 0 -> (0, 0)
+  | (h, l) -> (
+    let r := simd.lane 0 (simd.sqrt (simd.splat 1 h));
+    let (a, b) := wide.product r r;
+    (r, (h - a + (l - b)) / (2 * r))
+  )
+
+let measured : parts -> f64 :=
+  | x -> measured_terms (squares x)
+
+let measured_terms : (parts, parts) -> f64 :=
+  | terms -> (
+    let (h, l) := root (total terms);
     let error := h * 0x1p-96;
     let low   := h + (l - error);
     let high  := h + (l + error);
     match low with
-      | _ when ieee.equal low high             -> low
-      | _ when 0x1p-400 ≤ low ∧ high ≤ 0x1p401 -> nearest terms low high
-      | _                                      -> h + l
+      | _ when ieee.equal low high -> low
+      | _                          -> nearest terms low high
   )
 
 // Compare the sum of squares with the exact square of low + half.
@@ -203,7 +270,7 @@ let nearest : (parts, parts) -> f64 -> f64 -> f64 :=
 // At each step round the ten terms to multiples of scale * 2^-52.
 // Each has magnitude below scale / 8, so their sum and the carry fit
 // exactly. The ten tails can change it by at most five such units.
-// Each turn removes 43 places. In the documented range the highest bit
+// Each turn removes 43 places. After scaling the highest bit
 // is at most 802 and no product has a bit below -906.
 let compare : u32 -> f64 -> f64 -> f64 -> parts -> parts -> parts -> f64 :=
   | 0 _ carry _ _ _ _ -> carry
@@ -254,11 +321,168 @@ let joined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
 
 // The vector of size 1 in the same direction, or none for the zero vector.
 let {pub} unit : ref vector -> option vector :=
+  | a when ordinary a -> direction a
+  | a -> match f64.split (largest a) with
+    | some (_, n) -> some (scaled_unit a n (length (scaled n a)))
+    | none        -> direction a
+
+let scaled_unit : ref vector -> i32 -> (f64, f64) -> vector :=
+  | a n r -> of (part a a.x n r) (part a a.y n r) (part a a.z n r)
+
+// Scale each component independently. A tiny dividend can lose a bit
+// if scaled down to the range of the largest one before division.
+let part : ref vector -> f64 -> i32 -> (f64, f64) -> f64 :=
+  | a x n r -> match f64.split (magnitude x) with
+    | some (m, k) -> (
+      let q := (m, 0) |> wide.over r;
+      let h := component a m k (k - n - 1) (wide.by 2 q);
+      match x with
+        | _ when x < 0 -> f64.signed f64.minus h
+        | _            -> h
+    )
+    | none -> 0
+
+// Here 1/2 < 2m / length < 4. Keep both ends of a conservative
+// error interval until after rounding at the actual output spacing.
+let component : ref vector -> f64 -> i32 -> i32 -> (f64, f64) -> f64 :=
+  | a m k n (h, l) -> (
+    let low  := wide.rounded n (h, l - 0x1p-94);
+    let high := wide.rounded n (h, l + 0x1p-94);
+    match low with
+      | _ when ieee.equal low high -> low
+      | _ when above a m k low     -> high
+      | _                          -> low
+  )
+
+// Test x^2 > midpoint^2 * (a.x^2 + a.y^2 + a.z^2) in units of
+// 2^(2k-104). Equality is impossible. In a primitive integer triple,
+// a rational length is an integer, and an even length would require
+// all three squares to be even modulo four. So the reduced denominator
+// of a rational component is odd, unlike a midpoint in (0,1).
+let above : ref vector -> f64 -> i32 -> f64 -> bool :=
+  | a m k low -> (
+    let (d, e) := midpoint low;
+    let i := term a.x d (e - k);
+    let j := term a.y d (e - k);
+    let l := term a.z d (e - k);
+    let x := significand m;
+    larger 122 54 0 (squared x 1 0) i j l
+  )
+
+let midpoint : f64 -> (u64, i32) :=
+  | low when low < 0x1p-1022 -> (2 * bits.u64 low + 1, -1075)
+  | low -> (2 * significand low + 1, i32 (bits.u64 low >> 52 & 2047) - 1076)
+
+let significand : f64 -> u64 :=
+  | x -> (bits.u64 x & 0xfffffffffffff) + 0x10000000000000
+
+// The square of a 53 by 54 bit product takes up to 214 bits.
+// Keep four limbs and the position of the last bit.
+let square := (
+  first  : u64,
+  second : u64,
+  third  : u64,
+  fourth : u64,
+  power  : i32,
+)
+
+let term : f64 -> u64 -> i32 -> square :=
+  | x d e -> match f64.split x with
+    | none        -> squared 0 0 0
+    | some (m, k) -> squared (significand m) d (2 * (k + e))
+
+// Work in base 2^27. Even four products and a carry fit a word.
+let squared : u64 -> u64 -> i32 -> square :=
+  | x y n -> (
+    let a := x & mask;
+    let b := x >> 27;
+    let c := y & mask;
+    let d := y >> 27;
+    let p := a * c;
+    let q := a * d + b * c + (p >> 27);
+    let r := b * d + (q >> 27);
+    expanded (p & mask) (q & mask) (r & mask) (r >> 27) n
+  )
+
+let mask : u64 := 0x7ffffff
+
+let expanded : u64 -> u64 -> u64 -> u64 -> i32 -> square :=
+  | a b c d n -> (
+    let p := a * a;
+    let q := 2 * a * b + (p >> 27);
+    let r := 2 * a * c + b * b + (q >> 27);
+    let s := 2 * (a * d + b * c) + (r >> 27);
+    let t := 2 * b * d + c * c + (s >> 27);
+    let u := 2 * c * d + (t >> 27);
+    square (
+      first  := d * d + (u >> 27),
+      second := pair t u,
+      third  := pair r s,
+      fourth := pair p q,
+      power  := n,
+    )
+  )
+
+let pair : u64 -> u64 -> u64 :=
+  | a b -> (a & mask) + ((b & mask) << 27)
+
+// The two sides agree to about 94 bits. Both fit in 108 places
+// before the point. Compare 54 at a time. Three positive tails
+// can make up less than three units. The left side ends at bit zero.
+// The lowest possible right bit is at 2 * (-1074 - 1075 - 1023).
+// From bit 107 through that bit takes at most 122 blocks.
+let larger :
+  u32 -> i32 -> i64 -> ref square -> ref square -> ref square -> ref square -> bool :=
+  | 0 _ carry _ _ _ _    -> 0 < carry
+  | left n carry x a b c -> (
+    let y     := block n x;
+    let delta := carry * 0x40000000000000 + y - block n a - block n b - block n c;
+    match delta with
+      | _ when delta < 0 -> false
+      | _ when 3 ≤ delta -> true
+      | 0 when n ≤ 0     -> false
+      | _                -> larger (left - 1) (n - 54) delta x a b c
+  )
+
+let block : i32 -> ref square -> i64 :=
+  | n x -> (
+    let k := n - x.power;
+    chunk k x.fourth
+      + chunk (k - 54) x.third
+      + chunk (k - 108) x.second
+      + chunk (k - 162) x.first
+  )
+
+let chunk : i32 -> u64 -> i64 :=
+  | n _ when n ≤ -54 ∨ 54 ≤ n -> 0
+  | n x when n < 0 -> (
+    let k := u32 ((0 - n) & 63);
+    i64 ((x << (k & 63)) & 0x3fffffffffffff)
+  )
+  | n x -> (
+    let k := u32 (n & 63);
+    i64 ((x >> (k & 63)) & 0x3fffffffffffff)
+  )
+
+let direction : ref vector -> option vector :=
   | a -> (
     let x := lanes a;
-    match length x with
+    match root (total (squares x)) with
       | (r, _) when r ≤ 0 -> none
-      | r                 -> some (unpack (divide x r))
+      | r                 -> some (checked_unit a (divide x r))
+  )
+
+// Only repeat the scaled calculation when the estimates straddle a
+// midpoint. There each lane can ask for an exact integer comparison.
+let checked_unit : ref vector -> (parts, parts) -> vector :=
+  | a (p, q) -> (
+    let lo := unpack p;
+    let hi := unpack q;
+    match lo with
+      | _ when ieee.equal lo.x hi.x ∧ ieee.equal lo.y hi.y ∧ ieee.equal lo.z hi.z -> lo
+      | _ -> match f64.split (largest a) with
+        | some (_, n) -> scaled_unit a n (length (scaled n a))
+        | none        -> lo
   )
 
 let length : parts -> (f64, f64) :=
@@ -269,17 +493,19 @@ let unpack : parts -> vector :=
 
 // Correct all three quotients as in wide.over. Adding zero to the dividend
 // still matters for a negative zero.
-let divide : parts -> (f64, f64) -> parts :=
+let divide : parts -> (f64, f64) -> (parts, parts) :=
   | x (a, b) -> (
     let d := simd.splat 3 (a + b);
     let y := divisor a;
     let q := (x + zero) / d;
     let (p, e) := product (halves q) y;
-    let t := e + (q * simd.splat 3 b + zero * y.value);
-    let h := p + t;
-    let r := difference (h, t - (h - p)) (x, zero) / d;
-    let s := q + r;
-    s + (r - (s - q))
+    let t     := e + (q * simd.splat 3 b + zero * y.value);
+    let h     := p + t;
+    let r     := difference (h, t - (h - p)) (x, zero) / d;
+    let s     := q + r;
+    let l     := r - (s - q);
+    let error := s * simd.splat 3 (f64 0x1p-94);
+    (s + (l - error), s + (l + error))
   )
 
 // Follow wide.less and wide.near independently in each lane.
