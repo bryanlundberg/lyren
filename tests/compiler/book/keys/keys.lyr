@@ -11,58 +11,83 @@ let env.core.(
 
 let env.std.text.rules.substrings.(next_span)
 
-// The four markers surround the three copies of the key. Inspect only
-// the list, never the following script or the unused page capacity.
+// Each marker for a checkbox or the end of a label belongs to one
+// complete row. Stop at the script, well before the unused page capacity.
 let {pub} row_count :
-  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> option u32 / diverge :=
-  | html row input code label start end
+  bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 -> option u32 / diverge :=
+  | html (row, input, code, label) start end
     when start ≤ end ∧ end ≤ slice.len html ∧ 0 < slice.len row ->
-      rows html row input code label start end 0
-  | _ _ _ _ _ _ _ -> none
+      rows html (row, input, code, label) start end 0 0
+  | _ _ _ _ -> none
 
 let rows :
-  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 ->
+  bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 ->
     option u32 / diverge :=
-  | html row input code label i end n when i < end ∧ i < slice.len html -> (
-    match u32 html[i] with
-      | 60 when marker html row i end -> (
+  | html tags i end previous n when i < end ∧ i < slice.len html -> (
+    let (row, input, code, label) := tags;
+    match html[i] with
+      | 60 when marker html row i end   -> (
         let key  := i + slice.len row;
         let stop := quote html key end;
         match entry html input code label key stop end with
-          | some next -> rows html row input code label next end (n + 1)
-          | none      -> none
+          | some next when ordered html previous key stop ->
+            rows html tags next end key (n + 1)
+          | _                                             -> none
       )
-      | _                             -> rows html row input code label (i + 1) end n
+      | 60 when marker html input i end -> none
+      | 60 when marker html label i end -> none
+      | _                               -> rows html tags (i + 1) end previous n
   )
-  | _ _ _ _ _ _ _ n -> some n
+  | _ _ _ _ _ n -> some n
+
+// Keys start after the row marker, so zero means the first row.
+// A shorter prefix sorts first. Two identical keys never do.
+let ordered : bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ 0 _ _ -> true
+  | html i j stop when i < slice.len html ∧ j < stop ∧ j < slice.len html -> (
+    match html[i] with
+      | 34                 -> true
+      | c when c = html[j] -> ordered html (i + 1) (j + 1) stop
+      | c when u32 c < u32 html[j] -> true
+      | _                          -> false
+  )
+  | _ _ _ _ -> false
 
 let quote : bytes -> u32 -> u32 -> u32 / diverge :=
   | html i end when i < end ∧ i < slice.len html -> (
     match u32 html[i] with
       | 34 -> i
+      | 60 -> end
       | _  -> quote html (i + 1) end
   )
   | _ _ end -> end
 
 let entry : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> option u32 :=
   | html input code label key stop end
-    when key < stop ∧ stop < end ∧ marker html input stop end -> (
-      let width := stop - key;
-      let value := stop + slice.len input;
-      match width with
-        | _ when width ≤ end - value ∧ marker html code (value + width) end -> (
-          let text := value + width + slice.len code;
-          match width with
-            | _
-              when width ≤ end - text
-                ∧ marker html label (text + width) end
-                ∧ same html key value text width ->
-                  some (text + width + slice.len label)
-            | _ -> none
-        )
-        | _                                                                 -> none
-    )
+    when key < stop
+      ∧ stop + 1 < end
+      ∧ closes_tag html (stop + 1)
+      ∧ marker html input (stop + 2) end -> (
+        let width := stop - key;
+        let value := stop + 2 + slice.len input;
+        match width with
+          | _ when width ≤ end - value ∧ marker html code (value + width) end -> (
+            let text := value + width + slice.len code;
+            match width with
+              | _
+                when width ≤ end - text
+                  ∧ marker html label (text + width) end
+                  ∧ same html key value text width ->
+                    some (text + width + slice.len label)
+              | _ -> none
+          )
+          | _                                                                 -> none
+      )
   | _ _ _ _ _ _ _ -> none
+
+let closes_tag : bytes -> u32 -> bool :=
+  | html i when i < slice.len html -> decide_bool (html[i] = 62)
+  | _ _ -> false
 
 let same : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | _ _ _ _ 0 -> true
