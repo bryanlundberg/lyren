@@ -17,9 +17,10 @@ let env.core.(
 
 let env.std.(
   fs,
+  fs.path.(join),
   host.(
     argument, exit, failure, io_error, print, print_error, read_input_into, success,
-    write_output
+    taken, write_output
   ),
 )
 
@@ -31,7 +32,7 @@ let suffix := (
   | batch
 )
 
-let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+let main : () -> exit / alloc, fail oom, fs.read, fs.write, io, state, diverge :=
   | () -> match (argument 0, argument 1) with
     | (none, none) -> request "I" done
     | (some mode, some _) when string.view mode = "P"    -> (
@@ -44,6 +45,11 @@ let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
     | (some mode, some _) when string.view mode = "--copy" -> (
       let data := mut (vec.empty_in room ());
       files data 1
+    )
+    | (some mode, some dir) when string.view mode = "--seed-trial" -> (
+      match argument 2 with
+        | none -> seed_trial (string.view dir) 0
+        | _    -> failure 1
     )
     | (some mode, tail) -> (
       match argument 2 with
@@ -63,6 +69,25 @@ let single :
   | "L" (some path)         -> request "L" (one path)
   | "D" (some path)         -> request "D" (one path)
   | _ _ -> failure 1
+
+// Only the seed controls need a writable directory. Reserve it before
+// sharing the request filter, leaving every earlier trial alone.
+let seed_trial : str -> u32 -> exit / diverge, fs.write, io :=
+  | "" _  -> failure 1
+  | dir n -> (
+    let name := "defaults-seed-${n}";
+    let path := join (string.view name) dir;
+    match fs.create_dir path with
+      | err taken -> seed_trial dir (n + 1)
+      | err _     -> failure 1
+      | ok ()     -> (
+        match fs.symlink_to "../defaults-prefix" "${path}/defaults-prefix" with
+          | err _ -> failure 1
+          | ok () -> match print "${path}/" with
+            | ok () -> success
+            | err _ -> failure 1
+      )
+  )
 
 // Fill both chunks independently. A short pipe read need not be EOF.
 let verify : string -> exit / alloc, fail oom, fs.read, io, state, diverge :=

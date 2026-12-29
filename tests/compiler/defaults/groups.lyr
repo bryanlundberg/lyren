@@ -56,7 +56,6 @@ let suite_controls : str -> () / async, diverge, fail str, process :=
     catalog_roles     dir;
     catalog_scenarios dir;
     field_cases dir 0;
-    seed_refusals dir;
     dense_input dir;
     dense_rows  dir
   )
@@ -65,8 +64,11 @@ let suite_controls : str -> () / async, diverge, fail str, process :=
 // a settler could read just the checked image and exit successfully.
 let seed_refusals : str -> () / async, diverge, fail str, process :=
   | dir -> (
+    let first := seed_directory dir;
     let trial := seed_directory dir;
-    seed_samples dir trial 0
+    match string.view trial with
+      | name when name = string.view first -> fail "reused seed directory"
+      | _                                  -> seed_samples dir trial 0
   )
 
 let seed_samples : str -> string -> u32 -> () / async, diverge, fail str, process :=
@@ -95,16 +97,14 @@ let seed_sample : u32 -> (str, str) / fail str :=
 // is shared with the original build, through a relative link.
 let seed_directory : str -> string / async, fail str, process :=
   | dir -> (
-    let make  := "d=$(mktemp -d \"$0seed.XXXXXXXX\") && ";
-    let link  := "ln -s ../defaults-prefix \"$d/defaults-prefix\" && printf %s \"$d/\"";
     let child :=
-      program "/bin/sh"
-        |> with_argument "-c"
-        |> with_argument "${make}${link}"
+      program "${dir}defaults-prefix"
+        |> with_argument "--seed-trial"
         |> with_argument "${dir}";
     match process.output child with
-      | ok made when made.status = 0 -> made.text
-      | _                            -> fail "seed directory"
+      | ok made when (made.status = 0) ∧ (0 < str.len (string.view made.text)) ->
+        made.text
+      | _ -> fail "seed directory"
   )
 
 let refused_seed : str -> string -> str -> () / async, fail str, process :=
@@ -572,7 +572,8 @@ let destruction : str -> () / async, diverge, fail str, process :=
   | dir -> (
     trace_controls ();
     traces dir 0;
-    check_staging dir
+    check_staging dir;
+    seed_refusals dir
   )
 
 // Share the process steps across all cases. Keep the expected frames,

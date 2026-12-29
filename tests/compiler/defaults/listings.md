@@ -66,9 +66,14 @@ must name the reference on stderr and leave stdout empty. The runtime
 control ends a 65538-byte sample in NUL and LF, then checks the
 separator and all following bytes.
 
-The [group controls](groups.lyr) run the observer in a fresh directory
-under the suite directory. They use `mktemp -d` and `ln -s` to share only
-the request filter. First truncate the checker request just before NUL.
+The [observer controls](groups.lyr) run in `groups DIR/ --destruction`
+after the saved image checks. The request filter has one mode that writes
+to disk. `--seed-trial DIR/` makes a new `defaults-seed-N` directory under
+DIR and links only `defaults-prefix` from its parent. On an occupied name
+it tries the next number. The controls request two paths and require them
+to differ. The test runner owns both directories.
+
+In the second directory, truncate the checker request just before NUL.
 Repair it, then truncate the settle request after the checked image.
 Repair that too and give the solve request a C instead of E. At each
 step the next file is absent. Require exit 1, empty stdout and exactly
@@ -257,7 +262,7 @@ A missing closing quote still has its own diagnostic.
 
 Run `groups DIR/ --controls` after building the comparator and the
 request filter. This includes `groups DIR/ --copies`, which can also run
-on its own without the comparator.
+on its own without the comparator. Neither mode needs the observer.
 
 ## Indexing the input
 
