@@ -466,7 +466,7 @@ next `let`. Each missing node has zero width at the end of the last token before
 | `\| x ->`, six spaces and `a`, four spaces and `b` on three lines | the line at the column of no step keeps `(error b)` behind `a` |
 | `let f :=` and `let g := 1` on two lines | the first declaration keeps `(missing value)` |
 | `let f : u32 -> u32` | the declaration keeps `(missing define)` and `(missing value)` |
-| `let x = 1`, `let a<U+202E>b := 1` | `(error =)` stands for the `:=`, and `(error <U+202E> b)` is junk up to it, so the value stays |
+| `let x = 1`, `let a<U+202E>b := 1`, `let a<U+202E>.b := 1` | `(error =)` stands for the `:=`, and `(error <U+202E> b)` or `(error <U+202E> (. b))` is junk up to it, so the value stays. In a pattern, as in `\| a<U+202E>.b ->`, the error token selects `b` like a name |
 | `\| x -> a; b` | a group [holds `(missing open)`](ungrouped.md) and both steps |
 | `(match x with \| 0 -> a; b` above `\| _ -> 1 +)` with the bars at one column | the steps keep [`(missing group)`](ungrouped.md#arms-of-several-steps) between `b` and `\| _` |
 
