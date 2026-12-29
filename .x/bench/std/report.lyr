@@ -77,7 +77,7 @@ let print_row :
       );
     let slots   := library_slots table stride (path, go, rust, other);
     let _       := ensure slots "Missing program slot.\n";
-    let want    := buffer (answer path);
+    let want    := expected_line (answer path) 0;
     let start   := begin_rounds table stride;
     let capture := rounds table stride want start previous;
     let row     := library_cells table stride output;
@@ -164,7 +164,27 @@ let answer : u32 -> u32 :=
     stream 1
   )
 
-let rounds : bytes -> u32 -> bytes -> report_action -> bytes -> bytes :=
+// Copy the expected line once into its own zero-terminated buffer.
+// Later samples overwrite both the transfer window and the capture.
+let expected_line : u32 -> u32 -> (bytes, u32) :=
+  | text offset -> (
+    let total := length_only text;
+    let count := chunk (total - offset, 32768);
+    let start := window_at (text + 4 + offset) 16 count;
+    match record_line (scratch 0) (start, count) offset total with
+      | bad_window     -> (
+        let _ := fail "Report driver I/O failed.\n";
+        (alloc 0, 0)
+      )
+      | more_line next -> expected_line text next
+      | line_length end -> (
+        let want := alloc (end + 1);
+        let _    := read_store (text + 4) want 0 end;
+        (want, end)
+      )
+  )
+
+let rounds : bytes -> u32 -> (bytes, u32) -> report_action -> bytes -> bytes :=
   | table stride answer action previous -> match action with
     | timing_complete -> previous
     | missing_slot    -> (
@@ -178,13 +198,13 @@ let rounds : bytes -> u32 -> bytes -> report_action -> bytes -> bytes :=
       rounds table stride answer next data
     )
 
-let timed : u32 -> bytes -> bytes -> (u32, bytes) :=
-  | path want previous -> (
+let timed : u32 -> (bytes, u32) -> bytes -> (u32, bytes) :=
+  | path (want, limit) previous -> (
     let (start, ns) := host_monotonic 0;
     let output := answer path;
     let (stop, end) := host_monotonic 0;
     let clocks := (start, ns, stop, end);
-    let used   := length_only output;
+    let used   := answer_bytes limit (length_only output);
     let data   := match next_capture previous used with
       | keep_capture       -> previous
       | grow_capture space -> alloc space

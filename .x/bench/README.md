@@ -112,6 +112,14 @@ mean an extra program.
 Both reports [compare the first line](core/answers.lyr) after stopping
 the timer. The comparison ends at LF, NUL or the end of the buffer.
 Later lines can contain timing output. A CR before LF still counts.
+The library keeps only its reference answer's first line in a separate
+buffer across rounds. The AWFY manifest already supplies one line.
+For a three-byte answer like `abc`, the reports need at most four bytes
+from a local capture to tell `abc` from `abcd`. All library columns use
+this comparison. External AWFY harnesses can report a time on a later
+line, so their captures still need every byte. This limits the transfer
+from the record store after timing, leaving the process capture unchanged.
+
 Warmup and measured launches share a capture buffer across all rows.
 The [reader](core/answers.lyr) asks for at least 32 bytes on first use
 so a longer short answer can fit too. It includes one byte for the

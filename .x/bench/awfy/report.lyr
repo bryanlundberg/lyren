@@ -68,17 +68,17 @@ let print_version : bytes -> u32 -> u32 :=
 // Scan the record in the shared transfer window. An unterminated
 // line is already the whole record and needs no second copy.
 let version_prefix : u32 -> u32 -> u32 -> u32 :=
-  | text offset left -> match left with
+  | text offset total -> match total with
     | 0 -> text
     | _ -> (
-      let count := chunk (left, 32768);
+      let count := chunk (total - offset, 32768);
       let start := window_at (text + 4 + offset) 16 count;
-      let (valid, used) := version_window (scratch 0) start count;
-      match valid with
-        | false -> fail "Missing version buffer.\n"
-        | true  -> match used with
-          | _ when used < count -> slice text 0 (offset + used)
-          | _                   -> version_prefix text (offset + count) (left - count)
+      match record_line (scratch 0) (start, count) offset total with
+        | bad_window     -> fail "Missing version buffer.\n"
+        | more_line next -> version_prefix text next total
+        | line_length end -> match end with
+          | _ when end = total -> text
+          | _                  -> slice text 0 end
     )
 
 // Prepare both commands even when the version probe fails. The harness
@@ -168,7 +168,9 @@ let print_row :
     let _       := ensure (set_program table stride 0 path) "Missing program slot.\n";
     let _       := store_calls table stride (call, original, ports, records) 1;
     let start   := begin_rounds table stride;
-    let capture := rounds table stride (request, buffer answer) start previous;
+    let want    := buffer answer;
+    let inputs  := (request, want, answer_end want);
+    let capture := rounds table stride inputs start previous;
     let _       := out (cat (literal "| `") name (literal "` |"));
     let _       := print_cells table stride output;
     let _       := out (lf 0);
@@ -210,7 +212,7 @@ let store_calls : bytes -> u32 -> (u32, u32, u32, bytes) -> u32 -> u32 :=
       )
   )
 
-let rounds : bytes -> u32 -> (bytes, bytes) -> report_action -> bytes -> bytes :=
+let rounds : bytes -> u32 -> (bytes, bytes, u32) -> report_action -> bytes -> bytes :=
   | table stride inputs action previous -> match action with
     | timing_complete -> previous
     | missing_slot    -> (
@@ -227,8 +229,8 @@ let rounds : bytes -> u32 -> (bytes, bytes) -> report_action -> bytes -> bytes :
 // The microseconds of one run. Those of a program in Lyren go from the start of its
 // process to its end, and the original tells how long its benchmark took without the
 // start.
-let timed : u32 -> u32 -> (bytes, bytes) -> bytes -> (u32, bytes) :=
-  | argv column (request, answer) previous -> (
+let timed : u32 -> u32 -> (bytes, bytes, u32) -> bytes -> (u32, bytes) :=
+  | argv column (request, answer, limit) previous -> (
     let (start, ns) := host_monotonic 0;
     let src    := io_result (host_open (0, 0, request));
     let status := capture_fd argv src 0;
@@ -238,7 +240,7 @@ let timed : u32 -> u32 -> (bytes, bytes) -> bytes -> (u32, bytes) :=
       | wall_limit          -> fail "A program took an hour.\n"
       | inspect_output wall -> wall;
     let text := stream 1;
-    let used := length_only text;
+    let used := awfy_bytes column limit (length_only text);
     let data := match next_capture previous used with
       | keep_capture       -> previous
       | grow_capture space -> alloc space

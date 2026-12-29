@@ -9,13 +9,13 @@ let env.core.(
 let env.std.host.(exit, failure, success)
 let env.x.(
   bench.core.answers.(
-    capture_space, grow_capture, invalid_capture, keep_capture, next_capture,
-    reuse_capture
+    answer_end, capture_space, grow_capture, invalid_capture, keep_capture,
+    next_capture, reuse_capture
   ),
   bench.core.runs.(
-    captured_time, awfy_time, check_capture, different_answer, hour_limit,
-    inspect_output, library_time, library_us, no_runtime, program_failed, sample_us,
-    wall_limit, wrong_answer
+    answer_bytes, awfy_bytes, captured_time, awfy_time, check_capture, different_answer,
+    hour_limit, inspect_output, library_time, library_us, no_runtime, program_failed,
+    sample_us, wall_limit, wrong_answer
   ),
 )
 
@@ -143,7 +143,7 @@ let answers : () -> exit / state, diverge :=
 
 // The next program can start with a shorter answer or no output.
 // A full capture needs a new buffer so its NUL stays in bounds.
-let space : () -> exit / state :=
+let space : () -> exit / state, diverge :=
   | () -> (
     let data  := mut [u8 65, 66, 67, 68, 69];
     let short := capture_space (mut data[0..4]) 3;
@@ -165,7 +165,7 @@ let space : () -> exit / state :=
 
 // Filling a 32-byte buffer leaves no room for the NUL. A larger
 // jump should fit immediately. Only reuse writes to the old buffer.
-let growth : () -> exit / state :=
+let growth : () -> exit / state, diverge :=
   | () -> (
     let data := mut [
       u8 1,
@@ -219,6 +219,35 @@ let growth : () -> exit / state :=
         grow_capture 2147483648,
         invalid_capture,
         (32, keep_capture, keep_capture, 0, 31, 0, 33)
-      ) -> success
+      ) -> prefixes ()
       | _ -> failure 1
+  )
+
+// With "AB" expected, two bytes are enough only for an exact record.
+// A third byte can be a delimiter or the start of a wrong suffix.
+let prefixes : () -> exit / diverge :=
+  | () -> (
+    let want  := str.bytes "AB\nnotes";
+    let end   := answer_end want;
+    let short := answer_bytes end 1;
+    let exact := answer_bytes end 2;
+    let extra := answer_bytes end 3;
+    let huge  := answer_bytes end 2147483647;
+    let bad   := answer_bytes end 2147483648;
+    let empty := answer_bytes 0   32;
+    let full  := answer_bytes 4294967295 4294967295;
+    match (short, exact, extra, huge, bad, empty, full) with
+      | (1, 2, 3, 3, 2147483648, 1, 4294967295) -> columns ()
+      | _                                       -> failure 1
+  )
+
+let columns : () -> exit :=
+  | () -> (
+    let local   := awfy_bytes 0 2 70003;
+    let first   := awfy_bytes 1 2 70003;
+    let last    := awfy_bytes 6 2 70003;
+    let invalid := awfy_bytes 0 2 4294967295;
+    match (local, first, last, invalid) with
+      | (3, 70003, 70003, 4294967295) -> success
+      | _                             -> failure 1
   )
