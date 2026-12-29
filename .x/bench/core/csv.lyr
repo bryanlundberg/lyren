@@ -121,6 +121,41 @@ let {pub} select_lines :
   | data used part when used < slice.len data -> some (lines data used part 0 0)
   | _ _ _ -> none
 
+// Both native filters require a match. Keep a bad record distinct
+// from a readable one that contains no required rows.
+let {pub} row_selection := (
+  | unreadable_log
+  | missing_rows
+  | rows_present
+)
+
+let {pub} required_csv : bool -> u32 -> row_selection :=
+  | false _ -> unreadable_log
+  | true 0  -> missing_rows
+  | true _  -> rows_present
+
+// The host appends a byte outside the saved CSV. Linux needs only the
+// first matching line, so do not compact the file or inspect later rows.
+let {pub} saved_lyren : ref (slice u8) -> u32 -> row_selection / diverge :=
+  | data used when used < slice.len data -> find_lyren data used 0
+  | _ _ -> unreadable_log
+
+let find_lyren : ref (slice u8) -> u32 -> u32 -> row_selection / diverge :=
+  | data used i when i < used -> (
+    match selected data used i lyren_rows with
+      | true  -> rows_present
+      | false -> find_lyren data used (after_line data used i)
+  )
+  | _ _ _ -> missing_rows
+
+let after_line : ref (slice u8) -> u32 -> u32 -> u32 / diverge :=
+  | data used i when i < used ∧ i < slice.len data -> (
+    match data[i] with
+      | 10 -> i + 1
+      | _  -> after_line data used (i + 1)
+  )
+  | _ used _ -> used
+
 // Reserve room for the input and the notes. Each span has one extra
 // byte for the LF of an unterminated final line.
 let {pub} log_room : u32 -> option u32 :=
