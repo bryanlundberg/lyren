@@ -8,7 +8,7 @@ of HOL Light for the word "sound". Of the paper about Isabelle only the title wa
 hand, and the abstract of [a later one](https://arxiv.org/abs/2101.03807). No list was
 found for Candle and Nuprl, and none for the verifiers of Metamath. Of the tests of the
 [kernel arena](https://github.com/leanprover/lean-kernel-arena) all names were read, and
-of twelve the description.
+of twelve the description. [Another page](lean_kernel_arena.md) has all of them.
 
 The programs stand in the [area kernel](../kernel).
 
