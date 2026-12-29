@@ -138,8 +138,8 @@ A character that reorders text, such as U+202E, is refused as a malformed byte i
 as a whole. `lex_source_end` in [names.lyr](names.lyr) alone decides what a comment or a
 literal may hold, and no name holds such a character. An error token of a comment joins
 no value where an element of a list starts, or only error tokens part it from a let,
-a bar, a `;` or the end. It is junk of that list, of the binding that the `;` ends, and
-of a binding or declaration behind `:=`, see [comment_errors.lyr](comment_errors.lyr).
+a bar, a `;` or the end. It is junk of that list, of the binding that the `;` ends, of
+a binding or clause behind `:=` or `->`, see [comment_errors.lyr](comment_errors.lyr).
 
 A hole opens at `${` in a string and closes at its matching brace. Braces inside it
 nest, and a quote opens an embedded string with holes of its own, so `"a${"b${1}"}"`
