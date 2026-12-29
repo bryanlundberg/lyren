@@ -492,6 +492,11 @@ calls a builder that inherits `r`, see
   the scope as in MEM.ALLOC.846 and 851, a subject of a match other than a name, and a
   clause without such a scope as in MEM.ALLOC.847 run under the provider around the
   call, which the checker keeps.
+- The call gives every explicit input of each clause of the callee and no more. A call
+  with extra arguments also applies the function returned from the scope under the
+  provider around the call; see
+  [selected_overapplied](../../tests/soundness/ownership/selected_overapplied.lyr) and
+  its piped, match and handler-value siblings.
 - The call of a callee whose row asks the host or a handler of the program keeps what
   serves it, since a handler around the call could answer with storage of it.
 - The walk has the bounds of `clauses_most` clauses and of `hides` for each pattern.
