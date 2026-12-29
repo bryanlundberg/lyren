@@ -222,3 +222,206 @@ let turns : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
 
 let main : () -> u32 / alloc, fail oom, state, diverge :=
   | () -> turns 64 0
+
+=== whole_after_moved_addresses
+// The slot of the place holds the headers of the vecs, the array and the cell. What
+// moved out has to stay as it was when the whole place gets new ones. The two boxes
+// behind them read the same number if a block went back twice.
+let parts := (
+  ns : vec u32,
+  bs : vec (box u32),
+)
+
+let row := (
+  held  : parts,
+  pair  : array (box u32) 2,
+  maybe : option (vec u32),
+  one   : cell (box u32),
+)
+
+let take : box u32 -> u32 :=
+  | (box n) -> n
+
+let look : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let first : ref (option (vec u32)) -> u32 / fail bounds :=
+  | some xs -> xs[0]
+  | none    -> 0
+
+let step : () -> (u32, u32) / alloc, fail bounds, fail oom, state :=
+  | () -> (
+    let r := arena 64;
+    let ns1 : vec u32 := mut (vec.empty_in r ());
+    let bs1 : vec (box u32) := mut (vec.empty_in r ());
+    let us1 : vec u32 := mut (vec.empty_in r ());
+    vec.push 1 ns1;
+    vec.push (box 2) bs1;
+    vec.push 3 us1;
+    let p := mut (
+      row (
+        held  := parts (ns := ns1, bs := bs1),
+        pair  := [box 4, box 5],
+        maybe := some us1,
+        one   := cell (box 6),
+      )
+    );
+    let ns := p.held.ns;
+    let bs := p.held.bs;
+    let xs := p.pair;
+    let us := p.maybe;
+    let c  := p.one;
+    let ns3 : vec u32 := mut (vec.empty_in r ());
+    let bs3 : vec (box u32) := mut (vec.empty_in r ());
+    let us3 : vec u32 := mut (vec.empty_in r ());
+    vec.push 3 ns3;
+    vec.push (box 4) bs3;
+    vec.push 5 us3;
+    p := row (
+      held  := parts (ns := ns3, bs := bs3),
+      pair  := [box 6, box 7],
+      maybe := some us3,
+      one   := cell (box 8),
+    );
+    let old := ns[0] * 100000 + look bs[0] * 10000 + first (ref us) * 1000 +
+      look xs[0] * 100 + look xs[1] * 10 + take (cell.replace c (box 0));
+    let y := box 3;
+    let z := box 4;
+    let q := p;
+    let new := q.held.ns[0] * 100000 + look q.held.bs[0] * 10000 +
+      first (ref q.maybe) * 1000 + look q.pair[0] * 100 + look q.pair[1] * 10 +
+      take (cell.replace q.one (box 0));
+    (old, new + take y * 10000000 + take z * 1000000)
+  )
+
+let turns : u32 -> u32 -> u32 / alloc, fail bounds, fail oom, state, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let (old, new) := step ();
+    turns (n - 1) (sum + (old - 123456) + (new - 34345678))
+  )
+
+let main : () -> (u32, u32, u32) / alloc, fail bounds, fail oom, state, diverge :=
+  | () -> (
+    let (old, new) := step ();
+    (old, new, turns 64 0)
+  )
+
+=== whole_in_arm_after_moved_addresses
+// The same in one arm and behind the match, where the entry has only a flag.
+let row := (
+  bs   : vec (box u32),
+  pair : array (box u32) 2,
+)
+
+let take : box u32 -> u32 :=
+  | (box n) -> n
+
+let look : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let in_arm : u32 -> u32 / alloc, fail bounds, fail oom, state :=
+  | n -> (
+    let r  := arena 64;
+    let bs1 : vec (box u32) := mut (vec.empty_in r ());
+    vec.push (box 1) bs1;
+    let p  := mut (row (bs := bs1, pair := [box 2, box 3]));
+    let bs := p.bs;
+    let xs := p.pair;
+    let _  := match rem n 2 with
+      | 0 -> ()
+      | _ -> (
+        let bs6 : vec (box u32) := mut (vec.empty_in r ());
+        vec.push (box 6) bs6;
+        p := row (bs := bs6, pair := [box 7, box 8]);
+      );
+    let y := box 4;
+    let z := box 5;
+    look bs[0] * 10000 + look xs[0] * 1000 + look xs[1] * 100 + take y * 10 + take z
+  )
+
+let behind : u32 -> u32 / alloc, fail bounds, fail oom, state :=
+  | n -> (
+    let r  := arena 64;
+    let bs1 : vec (box u32) := mut (vec.empty_in r ());
+    vec.push (box 1) bs1;
+    let p  := mut (row (bs := bs1, pair := [box 2, box 3]));
+    let bs := p.bs;
+    let xs := p.pair;
+    let _  := match rem n 2 with
+      | 0 -> ()
+      | _ -> (
+        let bs6 : vec (box u32) := mut (vec.empty_in r ());
+        vec.push (box 6) bs6;
+        p := row (bs := bs6, pair := [box 7, box 8]);
+      );
+    let bs4 : vec (box u32) := mut (vec.empty_in r ());
+    vec.push (box 4) bs4;
+    p := row (bs := bs4, pair := [box 5, box 6]);
+    let q := p;
+    let old := look bs[0] * 100 + look xs[0] * 10 + look xs[1];
+    old * 1000 + look q.bs[0] * 100 + look q.pair[0] * 10 + look q.pair[1]
+  )
+
+let turns : u32 -> u32 -> u32 / alloc, fail bounds, fail oom, state, diverge :=
+  | 0 sum -> sum
+  | n sum -> turns (n - 1) (sum + (in_arm n - 12345) + (behind n - 123456))
+
+let main :
+  () -> (u32, u32, u32, u32, u32) / alloc, fail bounds, fail oom, state, diverge :=
+  | () -> (in_arm 0, in_arm 1, behind 0, behind 1, turns 64 0)
+
+=== grouped_places
+// Parentheses around a place change nothing: the same part moves, the rest goes with
+// the place, and a write drops what is still there.
+let pair := (
+  a : box u32,
+  b : box u32,
+)
+
+let row := (
+  n    : u32,
+  both : pair,
+  c    : box u32,
+)
+
+let take : box u32 -> u32 :=
+  | (box n) -> n
+
+let made : u32 -> row / alloc, fail oom :=
+  | n -> row (n := n, both := pair (a := box n, b := box (n + 1)), c := box (n + 2))
+
+let step : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let p := mut (made 1);
+    (p.both).a := box 5;
+    ((p).n) := 6;
+    let b := (p.both).b;
+    let r := match rem n 2 with
+      | 0 -> 7
+      | _ -> (
+        let c := (p).c;
+        take c
+      );
+    let a := ((p).both).a;
+    let y := box 8;
+    let z := box 9;
+    (take a * 1000 + take b * 100 + r * 10 + p.n) * 100 + take y * 10 + take z
+  )
+
+let whole : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let p := mut (pair (a := box 1, b := box 2));
+    let a := (p).a;
+    let b := (p).b;
+    (p) := pair (a := box 3, b := box 4);
+    let q := p;
+    take a * 1000 + take b * 100 + take q.a * 10 + take q.b
+  )
+
+let turns : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | 0 sum -> sum
+  | n sum -> turns (n - 1) (sum + step n - 525689 + whole () - 1234)
+
+let main : () -> (u32, u32, u32, u32) / alloc, fail oom, state, diverge :=
+  | () -> (step 0, step 1, whole (), turns 64 0)

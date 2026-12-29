@@ -28,7 +28,10 @@ let lower_taken_part : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u3
         | _ when opposite (ir_goes_on e f) -> (0, 0)
         | _ when part_take e f vs vc (load_word f dr_count_off) at ->
           finish_tail e f (vs, vc) tail
-        | _ when part_take_placed b e f node vc at -> finish_tail e f (vs, vc) tail
+        | _ when part_take_placed b e f node vc at -> (
+          let own := lower_own_room e f (coda_node_type b e node) vs vc at;
+          finish_tail e f own tail
+        )
         | _ -> (unsupported e missing_memory at, 0)
     )
 
@@ -59,8 +62,9 @@ let part_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         )
     )
 
-// The same for a `mut` local, whose entry has the address of its place. A part that is an
-// address stays there, so nobody may assign to the place behind this, see part_is_open.
+// The same for a `mut` local, whose entry has the address of its place. A later write to
+// the whole place goes over what a part that is an address stands for, so
+// lower_taken_part gives such a part memory of its own.
 let part_take_placed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e f node count at -> match part_entry b e f node with
     | 0    -> false
@@ -79,27 +83,34 @@ let part_take_placed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         )
     )
 
-// The entry of the local that a field, or a field of a field, is in, or 0.
+// The entry of the local that a field, or a field of a field, is in, or 0. Parentheses
+// can stand around each of them, as in lower_place_addr.
 let part_entry : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e f node -> match node_kind b node with
-    | 1  -> dr_place_slot b e f node
-    | 26 -> part_entry b e f (first_child b node)
-    | _  -> 0
+  | b e f node -> (
+    let place := unwrapped b node;
+    match node_kind b place with
+      | 1  -> dr_place_slot b e f place
+      | 26 -> part_entry b e f (first_child b place)
+      | _  -> 0
+  )
 
 // How many words of the local are in front of the field.
 let part_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e f node at -> match node_kind b node = tree_select with
-    | false -> 0
-    | true  -> (
-      let base   := first_child b node;
-      let label  := next_sibling b base;
-      let before := part_words b e f base at;
-      let ty     := coda_labeled_type e (coda_unloan e (coda_node_type b e base));
-      let (from, _) := match coda_fields_of e ty with
-        | 0      -> coda_project_comp  b e f ty     label before 0 at
-        | fields -> coda_project_field b e f fields label before 0 at;
-      from
-    )
+  | b e f node at -> (
+    let place := unwrapped b node;
+    match node_kind b place = tree_select with
+      | false -> 0
+      | true  -> (
+        let base   := first_child b place;
+        let label  := next_sibling b base;
+        let before := part_words b e f base at;
+        let ty     := coda_labeled_type e (coda_unloan e (coda_node_type b e base));
+        let (from, _) := match coda_fields_of e ty with
+          | 0      -> coda_project_comp  b e f ty     label before 0 at
+          | fields -> coda_project_field b e f fields label before 0 at;
+        from
+      )
+  )
 
 // Whether a part of the local that a target is in has moved out, or may have.
 // After the last owner moves, a field still has nothing to drop. Only a
@@ -109,7 +120,7 @@ let part_is_open : bytes -> bytes -> bytes -> u32 -> bool :=
     | 0    -> false
     | slot -> (
       let row   := dr_entry_row (slot - 1);
-      let field := node_kind b target = tree_select;
+      let field := node_kind b (unwrapped b target) = tree_select;
       let taken := load_word f (row + 28);
       match load_word f (row + 20) with
         | 0            -> field

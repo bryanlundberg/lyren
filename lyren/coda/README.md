@@ -646,9 +646,9 @@ still get a new rule: the checker lets its values copy, an element takes no stor
 constant names one place. So each such property has a list there, and a form that is not on
 it is refused. `lower_expr` takes a value and asks `coda_hands_on`. Only a loan may use
 `lower_lent`, which reads an address without a second owner. A value of type `ref` or `mut`
-hands on the place that it lends, since a copy would end with its frame. One that moves has one
-owner too, but its place can get a new value, and arrays and cells are written where they
-are. So `lower_moves_array` gives what moves out of such a place memory of its own.
+hands on the place that it lends, since a copy would end with its frame. One that moves has
+one owner too, but its place can get a new value, and arrays and cells are written where they
+are. So what moves out of it, also as a [part](parts.lyr), gets memory from `lower_own_room`.
 
 For a [cell](../.x/spec/21-resources.md), the two reads differ. When the checked
 result of `cell.replace` is an array, [lower_cell_write](heap.lyr) saves it in a
