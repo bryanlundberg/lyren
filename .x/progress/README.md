@@ -103,6 +103,13 @@ The [header check](parse/check_headers.lyr) bounds each label to its line.
 A missing count label stops before `caseCount`. A missing phase label stops
 after the count and the opening of `phases`. Neither failure publishes the
 partial snapshot.
+
+The [decimal check](parse/check_decimal.lyr) covers both summary and
+coverage counts. Like [the report reader](../report.lyr), the collector
+accepts a digit after 429496728 but rejects one after 429496729. A space
+or control byte ends the count. A nondecimal byte above space reports a
+bad digit before the size check.
+
 The [phase check](parse/check_phases.lyr) covers both entries in
 `syntax 86 pass and 0 pending, run 1 pass and 20 pending` and distinguishes
 a truncated field from a wrong pass or pending label.
