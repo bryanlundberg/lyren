@@ -392,3 +392,26 @@ the tested index is one item too far ahead. All three must still trap.
 
 Compare the [result](modules/earlier_less.coda), [calls](field_actions.txt)
 and [instruction counts](remaining_steps.txt).
+
+## Mixed orders
+
+In [mixed_order](modules/mixed_order.coda) the three arguments are an
+index, an intermediate limit and the length. A scan such as
+[skipped](../../../../lyren/std/next/vec/stable.lyr) visits an item only
+when the index is below the limit and the limit fits in the vector.
+In `upper 4 5 5` the item at 4 is safe but the next one falls outside.
+`lower` allows a tie at the other end. `first` and `last` reverse the
+order of the guards. `checked` gets the strict comparison from a check.
+
+Keep the final check when both comparisons allow ties, when the second
+uses signed order or when a path bypasses it. For example, `signed 0 -1 0`
+passes both guards and then traps. Compare the
+[result](modules/mixed_order_less.coda), [edits](forwarding.txt),
+[calls](field_actions.txt) and [instruction counts](remaining_steps.txt).
+
+In [inclusive_span](modules/inclusive_span.coda), `four 7 11` tests the
+last position for a four-byte read, as in
+[u32_at](../../../../lyren/std/next/encoding/binary.lyr). The length guard
+excludes wrap in the subtraction. Both the first and last byte fit, but
+the next index equals the length. Keep its comparison. Without that guard
+`short 0 3` traps and `short -1 3` wraps the index to 2 and returns it.

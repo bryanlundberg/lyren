@@ -638,9 +638,9 @@ the body and 11 on exit. Only the body may drop a check for less than 10.
 
 [window.lyr](window.lyr) uses switches and successful checks to prove x < n for
 [division and remainder](../../tests/compiler/coda/graph/runs.md#guarded-parts).
-If `x < n - c` holds and n is at least c, then `x + d < n` holds for each d
-from 0 to c. For example, `3 < n` and `x < n - 3` give all four comparisons
-from `x < n` through `x + 3 < n`. Without the first test `n - 3` can wrap.
+For `n ≥ c`, knowing `x < n - c` proves `x + d < n` for d from zero through c.
+With `x ≤ n - c` only d below c is safe. For example, `x ≤ n - 4` covers four
+bytes if `n ≥ 4`. Without the length test the subtraction can wrap.
 
 In the other direction, `x + 3 < n` proves `x < n` if x is at most 2^32 − 4,
 or if the sum is at least 3. Either bound excludes wrap. Without both,
@@ -653,13 +653,14 @@ on this path.
 
 ## A word between two others
 
-The same walk can put two strict comparisons of unsigned words together. If
-`a < m` and `m < n` hold, both `a` and `a + 1` are below `n`. In fact `a + 1`
-is at most `m`, so this last addition cannot wrap. With `a = 4`, `m = 5` and
-`n = 6`, the next sum `a + 2` already reaches the limit.
+The walk remembers one possible middle word m. Both uses must resolve to
+the same value. Either comparison can come first. An unsigned test known
+false gives the reverse order with ties. Thus `a < m ≤ n` and `a ≤ m < n`
+both imply `a < n`. Two ties give no such guarantee. See
+[mixed orders](../../tests/compiler/coda/graph/runs.md#mixed-orders).
 
-The pass remembers one possible middle word. It can meet either comparison
-first and still asks each switch whether it suffices on its own. Both uses of
-`m` must resolve to the same value. Sums on the way to `a` can wrap. For
-instance, `i + 1 < m` and `m < n` tell us that `i + 2 < n`, but `i` itself
+Each strict comparison contributes one to the minimum gap. Only two strict
+ones prove `a + 1 < n`, since `a + 1 ≤ m < n` then rules out wrap. With
+`a = 4`, `m = 5` and `n = 6`, the next sum reaches the limit. Earlier sums
+can wrap. For instance, `i + 1 < m < n` implies `i + 2 < n`, but i itself
 could be the greatest word. See [between](../../tests/compiler/coda/graph/modules/between.coda).

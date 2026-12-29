@@ -16,23 +16,40 @@ let env.package.graph.affine
 // Follow at most one intermediate word during the walk up the tree of dominators.
 let {pub} search := (
   | seeking
-  | need_left  u32
-  | need_right u32
+  | need_left  (u32, u32)
+  | need_right (u32, u32)
   | proved
 )
 
-// The comparison at this place holds. Can it decide x < y, alone or with another one?
-let {pub} ask : bytes -> u32 -> u32 -> u32 -> search -> search :=
-  | b at x y seen -> match stand.is_operation b at 16 with
+// A false unsigned comparison gives the reverse order with ties.
+// An unknown result tells us nothing, even behind a switch.
+let {pub} switched : bytes -> u32 -> u32 -> u32 -> search -> search :=
+  | b key x y seen -> match stand.meaning_of key with
+    | stand.known -> seen
+    | stand.other_value -> (
+      let at := stand.definition b key;
+      match notes.least b key with
+        | 0 when notes.greatest b key = 0 -> ask b at x y 0 seen
+        | 0 -> seen
+        | _ -> ask b at x y 1 seen
+    )
+
+// The gap from a to c is at least one on the true edge of a < c
+// and at least zero on the false edge of c < a.
+let ask : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
+  | b at x y gap seen -> match stand.is_operation b at 16 with
     | false -> seen
     | true  -> (
-      let a := cells.load b (at + 2) |> stand.resolve b;
-      let c := cells.load b (at + 4) |> stand.resolve b;
+      let left  := cells.load b (at + 2) |> stand.resolve b;
+      let right := cells.load b (at + 4) |> stand.resolve b;
+      let (a, c) := match gap with
+        | 0 -> (right, left)
+        | _ -> (left, right);
       match affine.difference b (affine.address b x) (affine.address b a) with
-        | affine.unknown    -> join a c y false seen
-        | affine.fixed step -> match reaches b a c x y step with
+        | affine.unknown    -> join a c y 2 gap seen
+        | affine.fixed step -> match reaches b a c x y step gap with
           | true  -> proved
-          | false -> join a c y (step < 2) seen
+          | false -> join a c y step gap seen
     )
 
 // Try at most the last two checked comparisons on the current path.
@@ -42,38 +59,43 @@ let {pub} checked : bytes -> u32 -> u32 -> search -> bool :=
     let (first, second) := notes.checks b;
     match first with
       | 0 -> false
-      | _ -> match ask b first x y seen |> ask b second x y with
+      | _ -> match ask b first x y 1 seen |> ask b second x y 1 with
         | proved -> true
         | _      -> false
   )
 
-// We have a < c, x = a + step and y = c + back modulo 2^32.
-// First prove that c + back did not wrap. If step fits in back,
-// x is below y. Otherwise x is still below a when a + step wrapped.
+// We have a + gap ≤ c, x = a + step and y = c + back modulo 2^32.
+// First prove that c + back did not wrap. If step is smaller,
+// x is below y. Equal offsets need a strict comparison. A larger step
+// still works if a + step wrapped and therefore x is below a.
 // Either endpoint can show the wrap, even if the other was computed
 // before the guard that supplies its bound.
-let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b a c x y step ->
+let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b a c x y step gap ->
     match affine.difference b (affine.address b y) (affine.address b c) with
       | affine.unknown    -> false
       | affine.fixed back -> match true with
         | _ when notes.least b y < back -> false
+        | _ when step = back            -> gap = 1
         | _ when back < step -> match notes.greatest b x < step with
           | true  -> true
           | false -> 4294967295 - step < notes.least b a
         | _                  -> true
 
-// From a < m and m < y both a and a + 1 are below y. Even when a sum on the
-// way to a wrapped, a itself is too small for this last addition to wrap.
-let join : u32 -> u32 -> u32 -> bool -> search -> search :=
-  | a c y starts seen -> match seen with
+// A strict comparison contributes a gap of one, a weak one zero.
+// With x = a + step we need a total gap greater than step.
+// Two stands for an unknown step too. No pair can cover it.
+let join : u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
+  | a c y step gap seen -> match seen with
     | seeking -> match true with
-      | _ when c = y  -> need_left a
-      | _ when starts -> need_right c
-      | _             -> seeking
-    | need_left  m -> finish seen starts (m = c)
-    | need_right m -> finish seen (c = y) (m = a)
-    | proved       -> proved
+      | _ when c = y          -> need_left (a, gap)
+      | _ when step < gap + 1 -> need_right (c, gap - step)
+      | _                     -> seeking
+    | need_left  (m, right) -> finish seen (m = c) (step < gap + right)
+    | need_right (m, left)  -> match m = a with
+      | true  -> finish seen (c = y) (0 < left + gap)
+      | false -> seen
+    | proved -> proved
 
 let finish : search -> bool -> bool -> search :=
   | seen fits same -> match fits with
