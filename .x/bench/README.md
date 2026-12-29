@@ -67,6 +67,18 @@ write return zero before any timing cells are published.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_cells.lyr`
 to check the exact text, sample selection and short buffers.
 
+Both reports keep the [same buffers](core/buffers.lyr) across programs.
+For one through four measured rounds the table is too short to hold
+the widest row, so the first program reserves a separate output buffer.
+From five rounds on, the writer can overwrite the completed table.
+Each report copies the text before the next program clears the handles.
+Check both sides of that boundary and reuse with a short table.
+
+```bash
+bash .x/join.sh --raw -- .x/bench/core/check_buffers.lyr > .work/check-buffers.lyr
+"$(cat .work/boot-path)" exec --dialect full --interpret .work/check-buffers.lyr
+```
+
 The AWFY report reads [one row per program](awfy/programs.tsv) in run order.
 The [reader](core/programs.lyr) takes the source stem, three tab-separated
 harness arguments and the expected first line. Keep the answer independent

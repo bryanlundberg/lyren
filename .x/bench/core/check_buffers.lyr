@@ -1,0 +1,88 @@
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8),
+  option.(none, some),
+)
+let env.std.host.(exit, failure, success)
+let env.x.(
+  bench.core.buffers.(prepare_row),
+  bench.core.samples.(awfy_report, library_report, oversized_table, row_size),
+)
+
+let main : () -> exit / state, diverge :=
+  | () -> match separate () ∧ shared () ∧ reuse () with
+    | true  -> success
+    | false -> failure 1
+
+// Four measured rounds plus a program word take 20 bytes per column.
+// The output must still fit four or seven full-width 24-byte cells.
+let separate : () -> bool / state, diverge :=
+  | () -> (
+    let data := mut [u8 0];
+    let a    := prepare_row library_report (row_size (20, 80))  (mut data[0..0]);
+    let b    := prepare_row awfy_report    (row_size (20, 140)) (mut data[0..0]);
+    match (a, b) with
+      | (some (20, 80, 96), some (20, 140, 168)) -> true
+      | _                                        -> false
+  )
+
+let shared : () -> bool / state, diverge :=
+  | () -> (
+    let data := mut [u8 0];
+    let a    := prepare_row library_report (row_size (24, 96))  (mut data[0..0]);
+    let b    := prepare_row awfy_report    (row_size (24, 168)) (mut data[0..0]);
+    let c    := prepare_row awfy_report oversized_table (mut data[0..0]);
+    match (a, b, c) with
+      | (some (24, 96, 0), some (24, 168, 0), none) -> true
+      | _                                           -> false
+  )
+
+// A new program must clear all four old handles. It can reuse even
+// the small table and needs no second allocation for its output.
+let reuse : () -> bool / state, diverge :=
+  | () -> (
+    let data := mut [
+      u8 1,
+      0,
+      0,
+      0,
+      9,
+      0,
+      0,
+      0,
+      2,
+      0,
+      0,
+      0,
+      9,
+      0,
+      0,
+      0,
+      3,
+      0,
+      0,
+      0,
+      9,
+      0,
+      0,
+      0,
+      4,
+      0,
+      0,
+      0,
+      9,
+      0,
+      0,
+      0
+    ];
+    let layout  := row_size (8, 32);
+    let short   := prepare_row library_report layout (mut data[0..31]);
+    let old     := data[0];
+    let next    := prepare_row library_report layout (mut data[0..32]);
+    let handles := (data[0], data[8], data[16], data[24]);
+    match (short, old, next, handles) with
+      | (some (8, 32, 96), 1, some (8, 0, 0), (0, 0, 0, 0)) -> true
+      | _                                                   -> false
+  )

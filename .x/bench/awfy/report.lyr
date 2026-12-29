@@ -7,7 +7,7 @@
 // does not count.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -24,7 +24,7 @@ let main : u32 -> u32 :=
     let _        := out (literal "MoonBit | Node |\n");
     let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let table := file (literal ".x/bench/awfy/programs.tsv");
-    all_rows (lyr, dir, original, ports) layout (buffer table) (0, 0) (alloc 0)
+    all_rows (lyr, dir, original, ports) layout (buffer table) (0, 0) (alloc 0, alloc 0)
   )
 
 // A line for each column that has times, and one for each checkout.
@@ -114,7 +114,7 @@ let language : harness_kind -> bytes :=
 
 // A record buffer includes one trailing NUL after the last LF.
 let all_rows :
-  (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> bytes -> u32 :=
+  (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> (bytes, bytes) -> u32 :=
   | tools layout data cursor previous -> (
     let (status, next, (a, b), (c, d), (e, f)) := next_benchmark data cursor;
     match status with
@@ -122,30 +122,35 @@ let all_rows :
       | extra_program   -> fail "Extra program.\n"
       | invalid_program -> fail "Invalid benchmark row.\n"
       | program_ready   -> (
-        let name   := record_bytes data a b;
-        let call   := record_bytes data c d;
-        let answer := record_bytes data e f;
-        let table  := print_row tools layout (name, call, answer) previous;
-        all_rows tools layout data next table
+        let name    := record_bytes data a b;
+        let call    := record_bytes data c d;
+        let answer  := record_bytes data e f;
+        let buffers := print_row tools layout (name, call, answer) previous;
+        all_rows tools layout data next buffers
       )
   )
 
 let print_row :
-  (u32, u32, u32, u32) -> row_layout -> (u32, u32, u32) -> bytes -> bytes :=
-  | (lyr, dir, original, ports) layout (name, call, answer) previous -> (
-    let (valid, (stride, room)) := prepare_table layout previous;
+  (u32, u32, u32, u32) -> row_layout -> (u32, u32, u32) ->
+    (bytes, bytes) -> (bytes, bytes) :=
+  | (lyr, dir, original, ports) layout (name, call, answer) (old, text) -> (
+    let (valid, (stride, room, extra)) := prepare_row awfy_report layout old;
     let _     := ensure valid "Timing table too large.\n";
     let table := match room with
-      | 0 -> previous
+      | 0 -> old
       | _ -> alloc room;
+    let output := match room with
+      | 0                -> text
+      | _ when extra = 0 -> table
+      | _                -> alloc extra;
     let path := build_lyren lyr dir name;
     let _    := ensure (set_program table stride 0 path) "Missing program slot.\n";
     let _    := store_calls table stride (call, original, ports) 1;
     let _    := rounds table stride (buffer answer) (begin_rounds table stride);
     let _    := out (cat (literal "| `") name (literal "` |"));
-    let _    := print_cells table stride;
+    let _    := print_cells table stride output;
     let _    := out (lf 0);
-    table
+    (table, output)
   )
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
@@ -212,13 +217,10 @@ let timed : u32 -> u32 -> bytes -> u32 :=
   )
 
 // Seven cells of at most 24 bytes each.
-let print_cells : bytes -> u32 -> u32 :=
-  | table stride -> (
+let print_cells : bytes -> u32 -> bytes -> u32 :=
+  | table stride data -> (
     let values := awfy_readings table stride;
-    let data   := match awfy_space (size table) with
-      | 0 -> table
-      | n -> alloc n;
-    let end := awfy_cells_into values data;
-    let _   := ensure (0 < end) "Invalid timing row.\n";
+    let end    := awfy_cells_into values data;
+    let _      := ensure (0 < end) "Invalid timing row.\n";
     out (record_bytes data 0 end)
   )
