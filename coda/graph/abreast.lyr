@@ -464,9 +464,9 @@ let each_pair : bytes -> u32 -> u32 -> bool :=
         | false -> false
         | true  -> at_risk b k i;
       let fine := match true with
-        | _ when both there back -> asks b i k both_orders low high
-        | _ when there           -> asks b i k 0 low high
-        | _ when back            -> asks b k i 0 (0 - high) (0 - low)
+        | _ when both there back -> asks b i k both_orders low high width
+        | _ when there           -> asks b i k 0 low high width
+        | _ when back            -> asks b k i 0 (0 - high) (0 - low) width
         | _                      -> true;
       match fine with
         | false -> false
@@ -480,13 +480,16 @@ let each_pair : bytes -> u32 -> u32 -> bool :=
 let at_risk : bytes -> u32 -> u32 -> bool :=
   | b i k -> match is_before b (stream i) (stream k) with
     | false -> false
-    | true  -> (
-      let x := starts + 8 * i;
-      let y := starts + 8 * k;
-      affine_gaps.follows
-        (cells.load4 b x) (cells.load4 b (x + 4)) (cells.load4 b (stream i + 16))
-        (cells.load4 b y) (cells.load4 b (y + 4)) (cells.load4 b (stream k + 16))
-    )
+    | true  -> allows b i k affine_gaps.follows
+
+let allows : bytes -> u32 -> u32 -> affine_gaps.question -> bool :=
+  | b i k query -> (
+    let x := starts + 8 * i;
+    let y := starts + 8 * k;
+    affine_gaps.allows query
+      (cells.load4 b x) (cells.load4 b (x + 4)) (cells.load4 b (stream i + 16))
+      (cells.load4 b y) (cells.load4 b (y + 4)) (cells.load4 b (stream k + 16))
+  )
 
 // Whether an access of one stream comes before one of another, and one of the two writes.
 let is_before : bytes -> u32 -> u32 -> bool :=
@@ -502,18 +505,26 @@ let {pub} window : u32 -> (u32, u32) :=
     | true  -> (4294967295, 14)
     | false -> (15, 30)
 
-let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b i k ways first last -> (
+let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i k ways first last width -> (
     let (bias, most) := window ways;
     // Both scales already include the fixed low bits of their bases.
     let gap := distance b i k;
     let (_, m, n, p) := gap;
     let (low, high) := bit_facts.residue (p + bias) m n;
-    // Equal starts shift to all ones for a single order. With both
-    // orders they shift to 15, reachable from a lower minimum exactly
-    // when all fixed bits are ones. Remember this for a later pair.
+    // A residue can rule out equality but cannot establish it.
+    // Keep this bit for one-way tests too. Sharing can add the
+    // other order later, except when there is just one pair.
     let key := match high with
-      | 4294967295 -> ways + 1
+      | 4294967295 -> (
+        let equal := match true with
+          | _ when both (ways = 0) (cells.load b stream_count = 2) -> false
+          | _ when n = 0 -> affine_gaps.zero width m p
+          | _            -> allows b i k affine_gaps.coincides;
+        match equal with
+          | true  -> ways + 1
+          | false -> ways
+      )
       | _          -> ways;
     match true with
       | _ when most < low      -> true
@@ -529,7 +540,7 @@ let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // Either bound alone can force every distance into the unsafe window.
 // With both orders, equal starts are a hole in that window. Keep the
-// copy if the residue still allows equality.
+// copy if the starts can still be equal.
 let forced : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b i k key first last -> match key with
     | _ when key = allow_equal -> false

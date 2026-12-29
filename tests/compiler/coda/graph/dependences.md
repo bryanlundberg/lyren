@@ -43,3 +43,27 @@ enumeration for 24,576 pairs of four-term progressions. In the
 first 8,192 one stride is one to four times the other. The rest
 combine 16 independently chosen strides on each side with 64 offsets.
 The largest strides give arcs that leave only a few words uncovered.
+
+## Equal starts
+
+The [input](modules/equal_steps.coda) needs both orders in all nine
+functions. Where equality is impossible the [result](modules/equal_steps_less.coda)
+can use one unsigned comparison for both orders. If every pair
+overlaps across rounds, leave the loop scalar.
+
+- In `apart` the gap is 4 plus a multiple of 19. It reaches 4 and
+  −15 but never zero. In `equal` the starts coincide at (0, 0).
+- In `tight` the only gaps are −3, 2 and 7. A vector copy could
+  never run. In `touch` the gaps are −5, 0 and 5. Keep the copy
+  and the equality test.
+- With one input in 0..3 the gap in `shared` is `5*i - 7`, always
+  in −7..8 and never zero. In `alias` it is `5*i - 5`, zero at 1.
+  In `far` the gap is `19*i - 4`. Use the copy at 2 and 3.
+- In `wrap` and `hit` the scale of the gap is 5 − 2^31. At even
+  indices only the 5 contributes. From −7 no index in 0..7 lands
+  at zero. From −10 the first such index is 2.
+
+Compare [edits](bounds.txt), [original calls](remaining_actions.txt)
+and [vector calls](vectors.txt). In [distances.lyr](distances.lyr)
+also check equality by walking the 24,576 pairs above and 36,864
+single progressions with scales near fractions of a word.

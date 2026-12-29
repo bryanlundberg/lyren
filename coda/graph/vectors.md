@@ -261,15 +261,22 @@ the loop.
   generated test only if 15 is possible. All the fixed low bits must
   be ones, so the maximum must be 2^32 - 1. Conversely, a minimum
   below 15 with all those bits set fixes at most three bits, and 15
-  has all three set. Thus a multiple of 8 needs the extra comparison.
-  A gap of `17 + 32*(x-y)` can give -15 but cannot give zero.
-  Keeping only undecided pairs leaves room for more streams within
-  the limits of 40 tests and 16 addresses.
+  has all three set. Thus a multiple of 8 passes the residue test
+  for equality. A gap of `17 + 32*(x-y)` can give -15 but cannot
+  give zero.
+
+  If the residue admits equality, test the actual range of indices.
+  For one term `p + m*i`, zero is possible at i = 0 when p is zero.
+  Otherwise find the first [landing](bounds.lyr) of m·i at −p and
+  compare the index with the upper bound. For independent terms
+  [use both strides](affine_gaps.lyr) again, adding one to the gap
+  and testing just 1. Each target now has length one. A full arc
+  still admits equality here. See [equal starts](../../tests/compiler/coda/graph/dependences.md#equal-starts).
 
   A test can also fail on every entry. Check the arc of the difference
   and the two individual arcs separately. If either proof puts every
   shifted gap in 0..cap, keep the scalar loop alone. For two orders
-  require the residue to rule out zero first. To test containment,
+  rule out zero first. To test containment,
   subtract cap from the shifted gaps. The complement becomes
   1..(2^32 - 1 - cap). Here [confined](bounds.lyr) allows every byte
   in both arcs. Start with the largest reverse distance and subtract
@@ -289,7 +296,8 @@ the loop.
   The unsafe distances for the two single tests on `d` and `-d` are
   exactly 1 through 15 and -15 through -1. Both allow zero. Remember
   whether zero is possible even for a single test, where it shifts to
-  2^32 - 1, so a later pair can use that fact.
+  2^32 - 1, so a later pair can use that fact. With only two streams
+  a single order cannot acquire another one. Skip the equality query.
 
   A [hash table](abreast.lyr) in the last 64 bytes of the shared
   scratch space narrows the search. A linear combination of the two
