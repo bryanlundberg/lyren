@@ -43,12 +43,14 @@ line at all.
 
 ### Lanes
 
-The suites that start whole programs, 64, 69, 74, 76 to 79, 81, 87 and 88, answer up to
-3,100 rows each. [lanes.lyr](lanes.lyr) divides these among four processes, or eight in suite 81: the suite builds
-its tools once, copies its directory for each lane and starts itself again. Every lane goes
-over all tables and answers each fourth or eighth row, so the counts in the output of the lanes
-add up to those of the tables. The lines of a lane stand together, and the last ones before
-`exit` name the case that failed.
+The suites that start whole programs, 64, 69, 74, 76 to 79, 81, 87 and 88,
+and the component suite, 83, answer thousands of rows each.
+[lanes.lyr](lanes.lyr) divides these among four processes, or eight in suite 81.
+The suite builds its tools once, copies its directory for each lane and starts
+itself again. Every lane goes over all tables and answers each fourth or eighth
+row. The same division applies to generated cases by seed. The counts in the
+output of the lanes add up to the totals. The lines of a lane stand together,
+and the last ones before `exit` name the case that failed.
 
 A case outside a table goes through `once` of [suite.lyr](suite.lyr) with a number, or every
 lane answers it.
