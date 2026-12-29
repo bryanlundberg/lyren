@@ -84,25 +84,45 @@ let {pub} mapping_step := (
 )
 
 let {pub} mapping : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> mapping_step :=
+  | text at code first second -> (
+    let (kind, value, next) := mapping_fields text at code first second;
+    match kind with
+      | new_group   -> group (value, next)
+      | distance_to -> skip (value, next)
+      | new_member  -> member (value, next)
+      | truncated   -> incomplete
+  )
+
+// The loader needs the tag, the updated value and the following offset.
+// Keep them inline so preparing a table retains no per-word records.
+let {pub} field_kind := (
+  | new_group
+  | distance_to
+  | new_member
+  | truncated
+)
+
+let {pub} mapping_fields :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> (field_kind, u32, u32) :=
   | text at code first second when at < slice.len text -> (
     match text[at] with
       | 91 -> (
         match read_word text (at + 1) with
-          | some (delta, next) -> group (moved second delta, next)
-          | none               -> incomplete
+          | some (delta, next) -> (new_group, moved second delta, next)
+          | none               -> (truncated, 0, 0)
       )
       | 33 -> (
         match read_word text (at + 1) with
-          | some (distance, next) -> skip (code + distance, next)
-          | none -> incomplete
+          | some (distance, next) -> (distance_to, code + distance, next)
+          | none -> (truncated, 0, 0)
       )
       | _  -> (
         match read_word text at with
-          | some (delta, next) -> member (moved first delta, next)
-          | none               -> incomplete
+          | some (delta, next) -> (new_member, moved first delta, next)
+          | none               -> (truncated, 0, 0)
       )
   )
-  | _ _ _ _ _ -> incomplete
+  | _ _ _ _ _ -> (truncated, 0, 0)
 
 // Each of 8192 slots stores one big-endian entry number. Zero means
 // unoccupied. Insertion and lookup follow the same circular order.
