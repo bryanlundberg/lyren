@@ -77,10 +77,10 @@ itself, see [zeros.lyr](zeros.lyr). If something else reads the result, `extend_
 needs a move, and none if both values share a register. A literal that comes to an
 operation on 64 bits this way is never below zero.
 
-`add x (mul y 4)` is one `add` that shifts y, if nothing else reads the product and it
-stands in the same block. The factor can be 2, 4 or 8, also as a shift, and the sum has
-the width of the product. [scales.lyr](scales.lyr) finds these sums behind zeros.lyr, so
-an index of 32 bits in an address of 64 needs no instruction of its own.
+`add`, `and`, `orr` and `eor` can shift one operand left. [scales.lyr](scales.lyr)
+takes a shift by a literal or a product by a power of two from either side when
+it has the same width, stands in this block and has no other reader. For example,
+`or (mul y 4) x` becomes `orr x, y, lsl #2`. A shift before widening stays separate.
 
 The [generator](../../../lyren/generate/lowering.md) adds 2^31 to both sides of
 a signed comparison of 32 bits so S0 can compare them as unsigned words. This

@@ -1,5 +1,7 @@
 // `add d, x, y, lsl #k` does two operations at once. An element of an array is there
-// where this sum says, so programs have many of them.
+// where this sum says, so programs have many of them. The bitwise operations
+// and, or and xor take the same shift. All four operations commute, so the
+// product can come first or second.
 //
 //   mul y 4 / add x that      add x y, with k in the type of the operation
 //
@@ -35,8 +37,8 @@ let env.package.machine.constants
 let reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
 
-// Change the sums of a function that has one for `asks`. The definitions of literals,
-// sums and products are known, see zeros.lyr.
+// Look for shifted operands and signed comparisons in a function that passed
+// the first test in zeros.lyr. That walk recorded the relevant definitions.
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let count := cells.load b places.value_count;
@@ -105,25 +107,30 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let n    := flow.nth b reached k;
       let from := flow.start b n |> code.after_list b;
-      let _    := sums b from from (flow.ending b n);
+      let _    := combine b from from (flow.ending b n);
       blocks b reached (k + 1)
     )
 
-let sums : bytes -> u32 -> u32 -> u32 -> u32 :=
+// add, and, or and xor can shift their second operand.
+let {pub} can_scale : u32 -> bool :=
+  | 1  -> true
+  | op -> op - 8 < 3
+
+let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start at stop -> match at with
     | _ when at = stop -> 0
     | _ -> match code.operation b at with
-      | 1 -> (
-        let _ := sum b start at;
-        sums b start (at + 6) stop
+      | op when can_scale op -> (
+        let _ := scale_operand b start at;
+        combine b start (at + 6) stop
       )
       | 16 when code.type b at = 0 -> (
         let _ := compare b start at;
-        sums b start (at + 6) stop
+        combine b start (at + 6) stop
       )
-      | _                          -> sums b start (code.after b at) stop
+      | _                          -> combine b start (code.after b at) stop
 
-let sum : bytes -> u32 -> u32 -> u32 :=
+let scale_operand : bytes -> u32 -> u32 -> u32 :=
   | b start at -> match own b start at (at + 4) with
     | 0 -> match own b start at (at + 2) with
       | 0 -> 0
@@ -142,7 +149,7 @@ let own : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                       -> shift b at place
   )
 
-// Whether a sum could lose a product or the addition of the sign bit.
+// Whether an operand could lose a product, or a sum could lose the sign bit.
 let {pub} asks : bytes -> u32 -> u32 :=
   | b at -> match bias b at with
     | 0 -> match shift b at (at + 4) with
