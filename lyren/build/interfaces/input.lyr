@@ -3,7 +3,7 @@
 //
 // The places of the arena come first. The input ends below source_limit, which
 // leaves C0 room for what the driver adds to a unit. Behind the input, a table finds the
-// record of each unit. After ingest, directories.lyr can reuse that table.
+// record of each unit. After ingest, directories.lyr reuses the table, then has_edge.
 // The words of both forms of a unit follow, then the code of
 // a report that places.lyr reads and the table of names.
 let env.core.bool.(bool, false, true)
@@ -20,6 +20,10 @@ let {super} at_memory := 1796608
 let {super} at_entry  := 1796611
 
 let {super} at_count  := 1796614
+
+let edge_owner        := at_count + 3
+
+let edge_next         := at_count + 6
 
 let {super} at_code   := 1797000
 
@@ -196,3 +200,37 @@ let {super} dependency : bytes -> u32 -> u32 :=
     let _      := require (0 < record);
     record
   )
+
+// Both forms of the linker check uses one file at a time. Scan its
+// validated edges only as far as needed and remember each one by id.
+// Ingest and the module path check left record offsets below source_limit
+// in unit_rows. A mark above it identifies exactly one importing file.
+let {super} has_edge : bytes -> u32 -> u32 -> bool :=
+  | b p id -> (
+    let mark := source_limit + p;
+    match load b edge_owner with
+      | _ when load b (unit_rows + id * 3) = mark -> true
+      | owner when owner = p -> seek_edge b mark id (load b edge_next)
+      | _ -> (
+        let _ := store b edge_owner p;
+        seek_edge b mark id (load b (p + 6))
+      )
+  )
+
+let seek_edge : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b mark id i -> match get (b, i) with
+    | 10 -> (
+      let _ := store b edge_next i;
+      false
+    )
+    | _  -> (
+      let found := number b (i + 2) 0;
+      let next  := stop b (i + 1);
+      let _     := store b (unit_rows + found * 3) mark;
+      match found with
+        | _ when found = id -> (
+          let _ := store b edge_next next;
+          true
+        )
+        | _                 -> seek_edge b mark id next
+    )

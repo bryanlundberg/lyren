@@ -263,6 +263,12 @@ let env.deps.shared.facade.(answer)
 It cannot import `answer` from `env.deps.shared.constant` without a direct
 dependency on that library.
 
+The [S0 linker](interfaces/input.lyr) scans a file's direct dependencies
+up to the one it needs. It marks each dependency it passes with the importing
+file's record offset plus the source limit. The offset identifies the file,
+and the added limit keeps these marks distinct from the record offsets left
+in the same table by earlier passes.
+
 ### Names that a file cannot use
 
 A use of a name that no scope or dependency makes visible stops the build with
