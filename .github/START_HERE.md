@@ -486,9 +486,9 @@ borrow that space for four stable passes over large tables.
 [`byte_keys`](../tests/compiler/coda/lift/programs/byte_keys.lyr) has all
 octets in its constants, and the verifier refuses a wrong order.
 
-[Profiles by function](../.x/profile/README.md) work for the programs of Lyren, Coda and
-Tono. [Their first results](../.x/bench/functions.md) say what is left: `optimize` and
-`lift` take most of a build. Compare every filter after a change to a pass. A `main` with
+The [lowering probe](../.x/bench/retries.md) distinguishes retry and product limits.
+[Profile Lyren, Coda and Tono by function](../.x/profile/README.md). [Most build time](../.x/bench/functions.md) goes to `optimize` and `lift`.
+Compare every filter after a change to a pass. A `main` with
 more than 20 blocks costs each function of a tool the place of its memory.
 
 Before verification, [work.lyr](../coda/graph/work.lyr) uses the reader's

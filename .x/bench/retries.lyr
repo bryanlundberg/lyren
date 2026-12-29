@@ -1,0 +1,108 @@
+// Join only in the private generator of retries.md. The six words after
+// the header of taken.lyr count passes, peak records, table copies, mark
+// copies, cleared bytes and discarded draft bytes. The first snapshot
+// belongs to lower_unit, so only count the work of retries here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get)
+
+let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b kept count owner name plain again -> (
+    let after  := load_word g generate_taken_base;
+    let peak   := larger_of (load_word kept 32) (larger_of count after);
+    let pass   := load_word kept 28 + 1;
+    let _      := store_word kept 28 pass;
+    let _      := store_word kept 32 peak;
+    let _      := retry_field "retry pass=" pass;
+    let _      := retry_field " records="   after;
+    let layout := match owner with
+      | 0 -> false
+      | _ -> name - keeps_choice < row_words + 1;
+    let fallback := plain < draft_word g 0;
+    let overflow := match again with
+      | true  -> 0
+      | false -> retry_overflow g count;
+    let _ := match true with
+      | _ when again -> match true with
+        | _ when fallback      -> write_text " no-drafts"
+        | _ when after = count -> write_text " home"
+        | _ when load_word g (taken_record count) = 0 ->
+          retry_field " parts=" (load_word g (taken_record count + 4))
+        | _ when opposite layout     -> write_text " move"
+        | _ when name = keeps_choice -> write_text " tag"
+        | _                          -> retry_field " width=" (name - keeps_choice)
+      | _ when opposite (generation_failed g) -> write_text " done"
+      | _ when 0 < overflow -> retry_field " product-limit words=" overflow
+      | _ when layout -> match count = generate_taken_limit with
+        | true  -> write_text " retry-limit"
+        | false -> write_text " stopped"
+      | _             -> write_text " stopped";
+    let _ := match layout with
+      | true  -> retry_field " first=" (node_start b owner)
+      | false -> 0;
+    let _ := match generation_failed g with
+      | false -> 0
+      | true  -> (
+        let at := place_in_source b g (load_word g 8);
+        let _  := retry_field " at=" at;
+        retry_field ".." (retry_end b at syntax_node_base at)
+      );
+    let _ := write 10;
+    match again with
+      | true  -> (
+        let tables := load_word kept 24 - first_kept;
+        let marks  := (load_word kept 20 - syntax_node_base) / 20;
+        let behind := declaration_record (load_word kept 16 / 28);
+        let pause  := match true with
+          | _ when fallback      -> wasm_workers_register
+          | _ when count = after -> generate_pause_size
+          | _                    -> 0;
+        let cleared := generate_taken_base - load_word kept 0 +
+          generate_filler_base + 4 - behind +
+          generate_draft_uses - (generate_draft_base + 4) +
+          generate_draft_text - generate_draft_records + pause;
+        let _ := store_word kept 36 (load_word kept 36 + tables);
+        let _ := store_word kept 40 (load_word kept 40 + marks);
+        let _ := store_word kept 44 (load_word kept 44 + cleared);
+        store_word kept 48 (load_word kept 48 + draft_word g 4)
+      )
+      | false -> (
+        let _ := retry_field "retry total passes=" pass;
+        let _ := retry_field " peak=" peak;
+        let _ := retry_field " tables="    (load_word kept 36);
+        let _ := retry_field " marks="     (load_word kept 40);
+        let _ := retry_field " cleared="   (load_word kept 44);
+        let _ := retry_field " discarded=" (load_word kept 48);
+        write 10
+      )
+  )
+
+let retry_field : bytes -> u32 -> u32 :=
+  | text n -> (
+    let _ := write_text text;
+    write_decimal n
+  )
+
+// A match can fail before it asks for a retry. Only the first request
+// owns the width row. Look for an overflowing sum in those rows.
+let retry_overflow : bytes -> u32 -> u32 :=
+  | g count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row := count - 1;
+      let sum := generate_shown_end + row * choice_stride + row_words;
+      match true with
+        | _ when opposite (load_word g (taken_record row + 4) = keeps_choice) ->
+          retry_overflow g row
+        | _ when row_words < get (g, sum) -> get (g, sum)
+        | _                               -> retry_overflow g row
+    )
+
+// Include the whole expression, even when a shorter node starts there.
+let retry_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at node stop -> match node < load_word b 20 with
+    | false -> stop
+    | true  -> match node_start b node = at with
+      | true  -> retry_end b at (node + 20) (larger_of stop (node_end b node))
+      | false -> retry_end b at (node + 20) stop
