@@ -9,7 +9,7 @@ let env.package.encoding.big
 
 let env.package.encoding.hex
 
-let env.package.encoding.leb.(incomplete, is_number, too_big)
+let env.package.encoding.leb.(incomplete, is_number, read_both, too_big)
 
 let env.package.encoding.leb.guards
 
@@ -140,6 +140,19 @@ let min_signed     := "\x80\x80\x80\x80\x78"
 let max_signed     := "\xff\xff\xff\xff\x07"
 
 let long_minus_one := "\xff\xff\xff\xff\x7f"
+
+let padded         := "\x11\x80\x80\x80\x80\x00\x22"
+
+let max_positive   := leb128.number (word := 2147483647, stop := 5)
+
+let high_bit       := leb128.number (word := 2147483648, stop := 5)
+
+let all_ones       := leb128.number (word := 4294967295, stop := 5)
+
+let padded_zero    := leb128.number (word := 0,          stop := 6)
+
+let both_too_large : bytes -> u32 :=
+  | row -> read_both row 0 leb128.too_large leb128.too_large
 
 env.test (
   let env.test.(expect, to_be);
@@ -305,13 +318,20 @@ env.test (
     | expect (leb128.too_large |> is_number 91 1) to_be 0
 
   | it "checks the high bits of the fifth byte before reading any further"
-    | expect (leb128.load "\x80\x80\x80\x80\x08" 0 |> is_number 2147483648 5) to_be 1
-    | expect (leb128.load_signed max_signed 0 |> is_number 2147483647 5) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x77" 0 |> too_big) to_be 1
-    | expect (leb128.load_signed "\xff\xff\xff\xff\xff" 0 |> too_big) to_be 1
-    | expect (leb128.load_signed long_minus_one 0 |> is_number 4294967295 5) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80" 0 |> incomplete) to_be 1
-    | expect (leb128.load "\x11\x80\x80\x80\x80\x00\x22" 1 |> is_number 0 6) to_be 1
+    | expect (read_both max_signed 0 max_positive max_positive) to_be 1
+    | expect (read_both "\x80\x80\x80\x80\x08" 0 high_bit leb128.too_large) to_be 1
+    | expect (read_both min_signed     0 leb128.too_large high_bit) to_be 1
+    | expect (read_both long_minus_one 0 leb128.too_large all_ones) to_be 1
+    | expect (read_both "\xff\xff\xff\xff\x0f" 0 all_ones leb128.too_large) to_be 1
+    | expect (read_both "\x80\x80\x80\x80" 0 leb128.cut leb128.cut) to_be 1
+    | expect (read_both padded 1 padded_zero padded_zero) to_be 1
+
+  | it "refuses the fifth byte in both forms even with another byte available"
+    | expect (both_too_large "\x80\x80\x80\x80\x10")     to_be 1
+    | expect (both_too_large "\x80\x80\x80\x80\x70")     to_be 1
+    | expect (both_too_large "\x80\x80\x80\x80\x77")     to_be 1
+    | expect (both_too_large "\xff\xff\xff\xff\xff")     to_be 1
+    | expect (both_too_large "\x80\x80\x80\x80\x80\x00") to_be 1
 
   | it "refuses a number that ends early or has too many bits"
     | expect (leb128.load signed_stream 4294967295 |> incomplete) to_be 1
