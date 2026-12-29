@@ -396,9 +396,104 @@ test('invalid host sizes leave both outputs alone', () => {
   assert.equal(readFileSync(types, 'utf8'), 'old types')
 })
 
+// Decode only the section boundaries and the function name subsection.
+// The build ID also changes because it covers the requested module.
+function profileSections(bytes) {
+  let at = 8
+  function number() {
+    let n = 0
+    for (let scale = 1; scale <= 2 ** 28; scale *= 128) {
+      const byte = bytes[at++]
+      n += (byte & 127) * scale
+      if (byte < 128) return n
+    }
+    assert.fail('invalid section length')
+  }
+  function text() {
+    const size = number()
+    const start = at
+    at += size
+    return bytes.toString('utf8', start, at)
+  }
+  const code = [bytes.subarray(0, at)]
+  const functions = new Map()
+  const exports = new Map()
+  while (at < bytes.length) {
+    const start = at
+    const tag = bytes[at++]
+    const size = number()
+    const end = at + size
+    const custom = tag === 0 && text()
+    if (custom === 'name') {
+      assert.equal(bytes[at++], 1)
+      const length = number()
+      assert.equal(at + length, end)
+      for (let n = number(); n > 0; --n) {
+        const index = number()
+        assert.equal(index, functions.size)
+        functions.set(index, text())
+      }
+      assert.equal(at, end)
+    } else if (custom !== 'lyren.build') {
+      code.push(bytes.subarray(start, end))
+      if (tag === 7) {
+        for (let n = number(); n > 0; --n) {
+          const name = text()
+          const kind = bytes[at++]
+          const index = number()
+          if (kind === 0) exports.set(index, name)
+        }
+      }
+    }
+    at = end
+  }
+  return { code: Buffer.concat(code), functions, exports }
+}
+
+test('opt-in profiling names identify a private loop without changing code', () => {
+  const src = dir + '/profile.lyr'
+  writeFileSync(src, `
+let env.core.(effect.(diverge), num.(u32))
+
+let mix : u32 -> u32 -> u32 / diverge :=
+  | 0 x -> x
+  | n x -> mix (n - 1) ((x ^ n) * 1664525 + 1013904223)
+
+let {pub} run : u32 -> u32 / diverge :=
+  | n -> mix n 42 + mix n 43
+`)
+  function compile(...flags) {
+    const path = dir + '/profile.wasm'
+    const result = build('--wasm-core', ...flags, src, '--out', path)
+    assert.equal(result.status, 0, result.stderr)
+    const bytes = readFileSync(path)
+    const module = new WebAssembly.Module(bytes)
+    const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
+    const initial = layout && new DataView(layout).getUint32(0, true)
+    const env = layout ? { memory: new WebAssembly.Memory({ initial }) } : {}
+    const instance = new WebAssembly.Instance(module, { env })
+    const names = WebAssembly.Module.customSections(module, 'name')
+    assert.equal(names.length, Number(flags.includes('--names')))
+    return { ...profileSections(bytes), value: instance.exports.run(1024) }
+  }
+  for (const mode of [[], ['--import-memory']]) {
+    const plain = compile(...mode)
+    const named = compile('--names', ...mode, '--abi')
+    assert.deepEqual(named.code, plain.code)
+    assert.equal(named.value, plain.value)
+    assert.equal(plain.functions.size, 0)
+    assert.deepEqual([...named.functions.values()].sort(), ['host_buffer', 'mix', 'run'])
+    for (const [index, name] of plain.exports) {
+      assert.equal(named.functions.get(index), name)
+    }
+    assert.equal(plain.exports.size, 2)
+  }
+})
+
 test('a core build rejects incompatible options and protects its outputs', () => {
   const path = dir + '/invalid.wasm'
   for (const flags of [['--wasm-core', '--workers'],
+    ['--wasm-core', '--names', '--names'],
     ['--wasm-core', '--import-memory', '--import-memory'],
     ['--wasm-core', '--import-memory', '--js'],
     ['--memory', '16', '--wasm-core'], ['--stack', '64', '--wasm-core']]) {

@@ -90,8 +90,8 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
       | usual_memory   -> 0
       | asked_memory _ -> fail "Omit --memory. Use --host-buffer or --import-memory.";
     let _ := ensure (stack = 0) "--wasm-core uses the host stack. Omit --stack.";
-    let (behind, host, count, imported, mapped) :=
-      core_options at bare_wasm 0 false false;
+    let (behind, host, count, imported, mapped, named) :=
+      core_options at bare_wasm 0 false false false;
     let (typed, js) := match host with
       | bare_wasm  -> (false, false)
       | typed_host -> (true,  false)
@@ -111,7 +111,7 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
     let types := core_path files place typed  ".d.ts";
     let abi   := core_path files place mapped ".abi.json";
     let glue  := core_path files place js     ".js";
-    let kind  := core_exports (count, imported, js);
+    let kind  := core_exports (count, imported, js, named);
     let (declarations, fields, module) := wasm_library files kind;
     // Two builds can have identical code but different source field order.
     // Use the same inputs for every host. This key detects accidental mixups.
@@ -159,20 +159,20 @@ let core_path : bytes -> u32 -> bool -> bytes -> u32 :=
 // A and G put a zero-terminated JSON map before the declarations. Only
 // G uses source types. Pass only the Wire module to the core writer.
 let library_kind := (
-  | core_exports (u32, bool, bool)
+  | core_exports (u32, bool, bool, bool)
   | jspi_entry
 )
 
 let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
   | files kind -> (
-    let (parser, request, imported, mapped) := match kind with
-      | core_exports (count, host, js) -> (
+    let (parser, request, imported, mapped, named) := match kind with
+      | core_exports (count, host, js, named) -> (
         let prefix := match js with
           | false -> "A"
           | true  -> "G";
-        ("I", core_request count prefix, host, true)
+        ("I", core_request count prefix, host, true, named)
       )
-      | jspi_entry -> ("J", "J", false, false);
+      | jspi_entry -> ("J", "J", false, false, false);
     let unit := accepted_image files (joined_source files) for_program parser;
     let accepted (_, _, _, marks) := unit;
     let marked := for_wasm files "lsp_check" (end_of marks);
@@ -192,8 +192,12 @@ let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
     let module := slice answer start (length answer);
     // Match the optimizer's memory assumptions to the writer's.
     let (prefix, passes) := match imported with
-      | true  -> ("M", "growing\n")
-      | false -> ("", "small\n");
+      | true  -> ((match named with
+        | true  -> "NM"
+        | false -> "M"), "growing\n")
+      | false -> ((match named with
+        | true  -> "N"
+        | false -> ""), "small\n");
     let code := improved_or_plain module passes;
     let wasm := match ask "compile_core" prefix [code] with
       | finished output -> output
@@ -202,41 +206,48 @@ let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
   )
 
 let core_options :
-  u32 -> wasm_host -> u32 -> bool -> bool -> (u32, wasm_host, u32, bool, bool) :=
-  | at host count imported mapped -> match option at with
+  u32 -> wasm_host -> u32 -> bool -> bool -> bool ->
+  (u32, wasm_host, u32, bool, bool, bool) :=
+  | at host count imported mapped named -> match option at with
     | flag when matches flag "--types" -> (
       let _ := match host with
         | typed_host -> fail "Give --types only once."
         | js_host    -> fail "Choose either --js or --types."
         | bare_wasm  -> 0;
-      core_options (at + 1) typed_host count imported mapped
+      core_options (at + 1) typed_host count imported mapped named
     )
     | flag when matches flag "--js"    -> (
       let _ := match host with
         | js_host    -> fail "Give --js only once."
         | typed_host -> fail "Choose either --js or --types."
         | bare_wasm  -> 0;
-      core_options (at + 1) js_host count imported mapped
+      core_options (at + 1) js_host count imported mapped named
     )
     | flag when matches flag "--abi"   -> (
       let _ := match mapped with
         | true  -> fail "Give --abi only once."
         | false -> 0;
-      core_options (at + 1) host count imported true
+      core_options (at + 1) host count imported true named
+    )
+    | flag when matches flag "--names" -> (
+      let _ := match named with
+        | true  -> fail "Give --names only once."
+        | false -> 0;
+      core_options (at + 1) host count imported mapped true
     )
     | flag when matches flag "--host-buffer"   -> (
       let _ := ensure (count = 0) "Give --host-buffer only once.";
       let n := core_length (option (at + 1)) 0 0;
       let _ := ensure (0 < n) "Expected --host-buffer BYTES from 1 to 4294967295.";
-      core_options (at + 2) host n imported mapped
+      core_options (at + 2) host n imported mapped named
     )
     | flag when matches flag "--import-memory" -> (
       let _ := match imported with
         | true  -> fail "Give --import-memory only once."
         | false -> 0;
-      core_options (at + 1) host count true mapped
+      core_options (at + 1) host count true mapped named
     )
-    | _                                        -> (at, host, count, imported, mapped)
+    | _ -> (at, host, count, imported, mapped, named)
 
 // The byte length must fit one unsigned Wasm word. Check before multiplying.
 let core_length : u32 -> u32 -> u32 -> u32 :=

@@ -55,6 +55,26 @@ generates a JS loader. Without `--out` the output is
 `.work/next/NAME.wasm`, named after the last input. A full-dialect project
 can omit `--dialect full`.
 
+## Profile internal functions
+
+Add `--names` to put a WebAssembly `name` section in the core module.
+For example, to profile a library that takes its memory from the host:
+
+```sh
+src=tests/compiler/wasm/core/step.lyr
+lyr build --dialect full --wasm-core --names --import-memory "$src" --out step.wasm
+```
+
+A profiler that reads this section can show a private loop as `mix` even if
+its function index changes on the next build. The names belong to the
+[lowered functions](../../coda/README.md) that survive
+optimization. A function that was inlined away has no entry. Some names are
+generated, for example for a specialization or to avoid a collision.
+
+Omit `--names` to keep internal names out of the binary. It is off by default.
+It adds no exports and changes no instructions. The section contributes to
+the build ID, so use any generated host files from the same build.
+
 ## Use the generated module
 
 Continue in the [same shell](#build-the-library). The third build adds
@@ -447,4 +467,6 @@ The CLI asks the optimizer for `small` with fixed memory and
 `--import-memory`. Both can inline calls and turn tail calls into loops.
 If optimization is unavailable, the CLI keeps the original module.
 It sends the result to the [Wasm compiler](../../../coda/graph/README.md#compile-a-module),
-installed as `compile_core`, with the prefix `M` only for imported memory.
+installed as `compile_core`. The prefix is `M` only for imported memory.
+With `--names`, [an initial `N`](../../../coda/graph/webassembly.md#function-names)
+precedes that prefix or the module itself.

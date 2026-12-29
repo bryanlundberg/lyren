@@ -168,6 +168,21 @@ instructions once more.
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.
 
+## Function names
+
+For [profiling](../../lyren/build/web/core.md#profile-internal-functions),
+prefix the input to `compile` with `N` (78), before the optional `M`.
+The default has no `name` section. With `N`, [the writer](core_module.lyr)
+appends one with a function name subsection. It names the definitions in
+the input graph, after any optimization and ranking. Imports and wrappers
+that the Wasm backend adds take no entries.
+
+The size table still holds the addresses of the definitions after
+[`setting.scan`](setting.lyr). Save their names in order before the bodies
+replace the addresses with lengths. [`function_types`](room_inputs.lyr)
+marks each name with its final index, starting after any imported functions.
+Emit the map in that same order after writing the module.
+
 ## Imported memory
 
 For [a core library with host memory](../../lyren/build/web/core.md#supply-memory-at-instantiation),

@@ -542,7 +542,7 @@ take and [how fast they are](../generate/program.md#speed).
 
 ## Core Wasm libraries
 
-`lyr build --wasm-core [--host-buffer BYTES] [--import-memory] [--js|--types] [--abi] FILE...`
+`lyr build --wasm-core [--host-buffer BYTES] [--import-memory] [--js|--types] [--abi] [--names] FILE...`
 accepts `--out NAME.wasm` and exports the last file's `{pub}` functions,
 `memory` and `host_buffer()`. No `main` is needed. Add [`--js`](web/core.md#use-the-generated-module)
 for `NAME.js` and `NAME.d.ts`. Await `instantiate()` once, then call the functions
@@ -551,8 +551,8 @@ omits `--js` and can reuse the buffer (1 MiB by default). Memory is fixed unless
 the host supplies [`env.memory`](web/core.md#supply-memory-at-instantiation) with `--import-memory`.
 Add [`--abi`](web/core.md#read-the-source-field-map) for the source fields,
 their Wasm columns and the layout of slice elements in `NAME.abi.json`.
-The raw ABI is experimental. Keep the map, `--types` declarations and
-Wasm from one build together. See [Choose an interface](wasm.md#choose-an-interface).
+Use [`--names`](web/core.md#profile-internal-functions) for profiling.
+Keep [experimental bindings](wasm.md#choose-an-interface) and Wasm from one build together.
 In an S0 workspace put `--dialect full` before `--wasm-core`.
 
 ## Asynchronous Wasm

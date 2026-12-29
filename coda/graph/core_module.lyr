@@ -4,7 +4,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, size)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -498,4 +498,46 @@ let emit_bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _      := sections.number amount;
       let _      := sections.range b at (at + amount);
       emit_bodies b (n + 1) count (at + amount)
+    )
+
+// Before plan overwrites the addresses with body lengths, save the names in
+// the same order in which room_inputs.function_types assigns Wasm indices.
+let {pub} save_names : bytes -> u32 -> bytes :=
+  | b count -> (
+    let order := alloc (4 * count);
+    let _     := save_name b order 0 count;
+    order
+  )
+
+let save_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b order k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let at := cells.load4 b (sizes + 4 * k);
+      let _  := cells.store4 order (4 * k) (cells.load b at);
+      save_name b order (k + 1) count
+    )
+
+// The module has gone to the output. Reuse the code buffer for the function
+// name map. At most 4096 indices and 64 KiB of spellings fit in the reader.
+let {pub} emit_names : bytes -> bytes -> u32 -> u32 :=
+  | b order count -> (
+    let start := places.other_code;
+    let stop  := binary.number b count start |> name_map b order 0 count;
+    let bytes := stop - start;
+    let _     := sections.number 0;
+    let _     := sections.number (6 + binary.width bytes + bytes);
+    let _     := sections.text   "\x04name\x01";
+    let _     := sections.number bytes;
+    sections.range b start stop
+  )
+
+let name_map : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b order k count to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let name := cells.load4 order (4 * k);
+      let at   := binary.number b (names.mark b name) to;
+      export_name b false k (names.spelling b name) at
+        |> name_map b order (k + 1) count
     )
