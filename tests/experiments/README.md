@@ -122,14 +122,17 @@ executions per graph, including wrap boundaries. At `x = n = 0` and flag 1, both
 proposals change 0 to 1. An inconclusive run stops the experiment.
 The byte sweep alone cannot establish a theorem for 32 bits.
 [Suite 52](../compiler/coda/graph/README.md#passes) compiles the standalone
-[S0 generator](window.lyr) with C0 in a copy containing only the suite inputs.
-It checks the expected results of all eight runs in both wire formats.
-Keep the two generators in agreement for each shape (`G`, `M`, `J`) and
+[writer](window.lyr) with C0. Its [model](window/model.lyr) uses full Lyren
+and compares wrapping bytes directly. The [suite inputs](../compiler/inputs.lyr)
+include the model and its configuration so that the suite can reuse the S0
+written by `next_module`. Suite 52 also checks W, where the flag replaces
+the window test and the lower bound still holds.
+Keep the two generators in agreement for each shape (`G`, `M`, `J`, `W`) and
 request (`I` for input, `P` for proposal, `V` for validation).
 
 Assembly can hide changes in spacing. After editing either generator,
 run the [separate comparison](run/window_cases.lyr) from the root after
-boot. It compares the nine texts before assembly, including final
+boot. It compares the twelve texts before assembly, including final
 newlines. A mismatch names the first request that differs. The regular
 4072 runner continues to use only the full generator.
 
