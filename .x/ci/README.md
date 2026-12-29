@@ -29,7 +29,7 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `bootstrap` | The groups of [workspace.lyr](../../lyren/build/tests/workspace.lyr), each in a checkout of its own, and in `documents` eight [shards](../../tests/compiler/document/README.md) |
 | `native`, `processors` | The suites, and in the longest ones several [lanes](../../tests/compiler/coda/README.md#lanes) of rows |
 | `check` | The tasks of `ci`, including two for the command line, and the [inline cache replay](../../lyren/build/tests/cache_inline.md) in its own directory |
-| `components` | The test of the watcher, which waits most of its time, beside the other steps |
+| `components` | The watcher in its own checkout, and the Wasm poll tests beside the site build |
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
 On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
@@ -60,9 +60,22 @@ and test what happens when a tool changes.
 After that change, eight successful pull requests through
 [52501170505](https://github.com/ubugeeei-prod/lyren/actions/runs/52501170505)
 had median times of 41 seconds for `programs`, 40 for `documents` and 27 for
-`commands`. The [Coda package builds](../../lyren/build/tests/coda.lyr)
-from `programs` and the Mac units from `documents` now run in `commands`
-after the fuzz runner exits. Without a group the driver runs both once,
+`commands`. Moving the [Coda package builds](../../lyren/build/tests/coda.lyr)
+and the Mac units to `commands` took [49 seconds for that group and 24 for
+`programs`](https://github.com/ubugeeei-prod/lyren/actions/runs/52510717987/job/162455516528).
+Keep the package builds in `programs`. Run the smaller
+[division suite](../../lyren/build/tests/division.lyr) and the Mac units
+in `commands` after the fuzz runner exits. Each has its own work directory.
+Without a group the driver runs both once, after the document and shared
+cache tests.
+
+In ten successful pull requests through
+[52510441848](https://github.com/ubugeeei-prod/lyren/actions/runs/52510441848),
+the median time for `components` was 48.5 seconds, including 14 for the
+[site build](../../site/build.sh) and 8 for the
+[poll tests](../../tests/compiler/wasm/poll/). The site builds its tools
+in a private directory. Poll uses the boot and runs one file at a time.
+Wait for both results before testing the site.
 
 ## Renew the history
 
