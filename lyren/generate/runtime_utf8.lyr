@@ -6,7 +6,7 @@ let env.s0.mem.(bytes, get, get4, size)
 
 // The place of the first octet from i on that starts no scalar in its shortest form,
 // or stop. A scalar that stop cuts off is none. Four octets below 128 are four scalars,
-// so a text of letters takes a step for each word of it, or for four of them.
+// so a text of letters takes a step for one, four or eight words.
 let utf8_end : bytes -> u32 -> u32 -> u32 :=
   | m i stop -> match stop - i with
     | 0 -> stop
@@ -21,10 +21,34 @@ let utf8_end : bytes -> u32 -> u32 -> u32 :=
 // Otherwise start again at i so an incomplete scalar reports its lead byte.
 let ascii_end : bytes -> u32 -> u32 -> u32 :=
   | m i stop -> match high_words m i with
-    | 0 -> match 31 < stop - i with
-      | true  -> ascii_end m (i + 16) stop
+    | 0 -> match 47 < stop - i with
+      | true  -> ascii_pairs m (i + 16) stop
       | false -> utf8_end m (i + 16) stop
     | _ -> word_end m i stop
+
+// After an ASCII prefix, check two groups per step. All eight reads
+// fit in the slice. Keep them together for one address check, but test
+// each mask separately so a scalar can straddle the two groups.
+let ascii_pairs : bytes -> u32 -> u32 -> u32 :=
+  | m i stop -> (
+    let a     := get4 (m, i);
+    let b     := get4 (m, i + 4);
+    let c     := get4 (m, i + 8);
+    let d     := get4 (m, i + 12);
+    let e     := get4 (m, i + 16);
+    let f     := get4 (m, i + 20);
+    let g     := get4 (m, i + 24);
+    let h     := get4 (m, i + 28);
+    let left  := high_group a b c d;
+    let right := high_group e f g h;
+    match left with
+      | 0 -> match right with
+        | 0 -> match 63 < stop - i with
+          | true  -> ascii_pairs m (i + 32) stop
+          | false -> utf8_end m (i + 32) stop
+        | _ -> word_end m (i + 16) stop
+      | _ -> word_end m i stop
+  )
 
 // Check one word at a time while at least four octets remain.
 let word_end : bytes -> u32 -> u32 -> u32 :=
@@ -35,14 +59,19 @@ let word_end : bytes -> u32 -> u32 -> u32 :=
     | _ -> scalar_end m i stop
 
 // Keep the four reads together so Coda can check their addresses once.
-// In unsigned words x + y - (x AND y) is x OR y even when the sum wraps.
-// A single mask then tests the high bits of all sixteen octets.
 let high_words : bytes -> u32 -> u32 :=
   | m i -> (
-    let a     := get4 (m, i);
-    let b     := get4 (m, i + 4);
-    let c     := get4 (m, i + 8);
-    let d     := get4 (m, i + 12);
+    let a := get4 (m, i);
+    let b := get4 (m, i + 4);
+    let c := get4 (m, i + 8);
+    let d := get4 (m, i + 12);
+    high_group a b c d
+  )
+
+// In unsigned words x + y - (x AND y) is x OR y even when the sum wraps.
+// A single mask then tests the high bits of all sixteen octets.
+let high_group : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d -> (
     let left  := a + b - high_octets a b;
     let right := c + d - high_octets c d;
     high_octets (left + right - high_octets left right) 2155905152
