@@ -13,7 +13,7 @@
 | 7 | 43 levels per generated function: its bindings and open groups, with the places that a decision tests |
 | 8 | 524,288 bytes of output |
 | 9 | 15 providers |
-| 10 | 24 functions typed within one another, which only a cycle, what stands above it and a chain of generic functions need |
+| 10 | 24 functions typed within one another, including cycles and their callers, generic instances and [selected overloads](../../tests/compiler/placement/cycles.md) |
 | 11 | 16 local providers per function |
 | 12 | 2,048 decoded text literals with 32,768 bytes of text |
 | 13 | 256 arms of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |

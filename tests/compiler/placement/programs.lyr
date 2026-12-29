@@ -132,3 +132,39 @@ let put_line : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
       let _ := put (room, at, get (text, i));
       put_line text (i + 1) stop room (at + 1)
     )
+
+// The leaf is typed first. Starting at f5 needs main and 23 selected
+// clauses, exactly 24 nested functions. One more hits the limit at f27.
+// Keep the original 28-set execution case as the longer control.
+let check_set_depth : bytes -> bytes -> bytes -> u32 :=
+  | dir generator buffer -> (
+    let original := "tests/compiler/execution/cases/set_depth.lyr";
+    let text     := read_text original 4096;
+    let end      := key_end text "let main :=" 0 (size text);
+    let prefix   := span_bytes text 0 end;
+    let path     := append_bytes dir "set-depth.lyr";
+    let output   := append_bytes dir "set-depth.s0";
+    let _        := save path (append_bytes prefix " | () -> f5 7\n");
+    let _        := match generated_by dir generator buffer "V" path output with
+      | verdict_written -> fail (verdict_text path output)
+      | result_written  -> (
+        let unit := append_bytes dir "set-depth-unit.lyr";
+        let _    := join_program unit output;
+        let exe  := compile_wide dir unit "set-depth";
+        observe_file dir exe path 0 "heap 0\nsuccess\nvalue 7\n"
+      );
+    let _ := save path (append_bytes prefix " | () -> f4 7\n");
+    let _ := expect_nesting dir generator buffer path "limit 10 at f27";
+    expect_nesting dir generator buffer original "limit 10 at f23"
+  )
+
+let expect_nesting : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir generator buffer path expected -> (
+    let output := append_bytes dir "set-depth.s0";
+    match generated_by dir generator buffer "V" path output with
+      | result_written  -> fail "generated an overload chain beyond the nesting limit"
+      | verdict_written -> (
+        let got := verdict_text path output;
+        require (same_span expected got 0 (size got)) got
+      )
+  )

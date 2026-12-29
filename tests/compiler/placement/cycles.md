@@ -18,6 +18,7 @@ of them.
 | cycle_five | Five functions in a ring, one typed within another. | `value 5` |
 | cycle_nine | Nine of them. | `value 5` |
 | cycle_many | Twenty-five of them. | limit 10 at `z` |
+| [set_depth](../execution/cases/set_depth.lyr) | Start at `f5`, `f4` and `f0` in the same chain. Each selected overload is typed inside its first caller. | `value 7`, then limit 10 at `f27` and at `f23` |
 | call_chain | Eight functions, each above the one that it calls, which the generator types from the last one up. | `value 512` |
 | call_template | A function that calls one for any type, above a chain that is typed first. | `value 40` |
 | call_unreached | Functions that main never reaches: a cycle that names a function in use and chooses an instance of its own. | `log 7 0`, then `value 10` |
