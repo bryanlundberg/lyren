@@ -99,8 +99,8 @@ its result. [TYP.TERM.122 and 168 to 171](../.x/tests/types/terms/) show it.
   number among the declarations. It matches the first word and calls the function with
   the words that this one holds, so S0 needs no indirect call.
   [dispatch.lyr](dispatch.lyr) writes it.
-- When a field of a local or an indexed function is called in two groups,
-  as in `(p.f x) y`, [closures.lyr](closures.lyr) passes both arguments to
+- When a field of a local or an indexed function is called in groups,
+  as in `((p.f x) y) z`, [closures.lyr](closures.lyr) passes all arguments to
   the dispatcher in order. The prefix is used immediately. No intermediate
   function needs a place. See [the grouped calls](../.x/tests/inference/application/selections.lyr).
 - What a call may request, fail with and reach is what any function of the dispatcher

@@ -483,30 +483,44 @@ let bind_held_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // runs before it.
 let apply_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
-    let head   := first_child b node;
-    let prefix := unwrapped b head;
-    let callee := first_child b prefix;
-    let join   := match true with
-      | _ when opposite (node_with b prefix tree_apply 0) -> false
-      | _ when 0 < node_detail b node -> false
-      | _ when 0 < node_fact b prefix -> false
-      | _ -> match node_kind b (unwrapped b callee) with
-        // A prelude member has its own calling convention.
-        | 26 -> 0 < find_local g b (first_child b (unwrapped b callee))
+    let head := first_child b node;
+    match true with
+      | _ when 0 < node_detail b node -> apply_head   g b node head
+      | _ when grouped_dispatch g b (unwrapped b head) -> apply_groups g b node head
+      | _                                              -> apply_head   g b node head
+  )
+
+// A stored function needs all inputs at dispatch. Only join ordinary calls.
+// A pipeline keeps its evaluation order and a prelude member its own calling
+// convention. Inspect the entire prefix before changing any links.
+let grouped_dispatch : bytes -> bytes -> u32 -> bool :=
+  | g b prefix -> match true with
+    | _ when opposite (node_with b prefix tree_apply 0) -> false
+    | _ when 0 < node_fact b prefix -> false
+    | _ -> (
+      let callee := unwrapped b (first_child b prefix);
+      match node_kind b callee with
+        | 26 -> 0 < find_local g b (first_child b callee)
         | 30 -> true
-        | _  -> false;
-    match join with
-      | false -> apply_head g b node head
-      | true  -> (
-        // A stored function needs all inputs at dispatch. Read (p.f x) y
-        // as p.f x y, then restore the prefix even on failure. A pipeline
-        // keeps its own order of evaluation.
+        | _  -> grouped_dispatch g b callee
+    )
+
+// Read ((p.f x) y) z as p.f x y z. Restore each link even on failure.
+let apply_groups : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node head -> (
+    let prefix := unwrapped b head;
+    match true with
+      | _ when opposite (node_kind b prefix = tree_apply) -> apply_head g b node head
+      | _ when generation_descend g (node_start b prefix) -> (
+        let callee := first_child b prefix;
         let last   := last_sibling b callee;
         let _      := store_word b (last + 16) (next_sibling b head);
-        let result := apply_head g b node callee;
+        let result := apply_groups g b node callee;
         let _      := store_word b (last + 16) 0;
+        let _      := generation_ascend g 0;
         result
       )
+      | _                                                 -> (0, 0)
   )
 
 let apply_head : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
