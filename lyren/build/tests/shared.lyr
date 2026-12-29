@@ -1,7 +1,7 @@
 // Check the proofs and compare cache writes and reads across workspaces.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put)
+let env.s0.mem.(bytes, get, put, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -84,20 +84,33 @@ let check_body_proof : u32 -> u32 -> u32 -> u32 :=
 
 let check_resume_proof : u32 -> u32 -> u32 :=
   | driver work -> (
-    let base  := file (literal "tests/dependent/shared_cache.lyr");
-    let stop  := text_at (buffer base) "// End of the common prefix" 0;
-    let _     := ensure (stop < length base) "Missing proof boundary.\n";
-    let proof := file (literal "tests/dependent/cache_resume.lyr");
-    let model := append (slice base 0 stop) proof;
-    let leaf  := "resume.lyr";
-    let args  := "\tcheck\t--dependent\tresume.lyr";
-    let _     := save (under work leaf) model;
-    let _     := prints driver work args "";
+    let base   := file (literal "tests/dependent/shared_cache.lyr");
+    let stop   := text_at (buffer base) "// End of the common prefix" 0;
+    let _      := ensure (stop < length base) "Missing proof boundary.\n";
+    let prefix := slice base 0 stop;
+    let _      := check_checkpoint_proof driver work prefix;
+    let proof  := file (literal "tests/dependent/cache_resume.lyr");
+    let model  := append prefix proof;
+    let leaf   := "resume.lyr";
+    let args   := "\tcheck\t--dependent\tresume.lyr";
+    let _      := save (under work leaf) model;
+    let _      := prints driver work args "";
     let _ := edit work leaf "pipeline.0 client = built 5" "pipeline.0 client = built 4";
     let _ := refuses driver work args "error[E38]";
     let _ := save (under work leaf) model;
     let _ := edit work leaf "same_ids x.1 y.1" "same_ids x.1 x.1";
     wrong_proof driver work args "Expected decision x.1 = y.1, found decision x.1 = x.1"
+  )
+
+let check_checkpoint_proof : u32 -> u32 -> u32 -> u32 :=
+  | driver work prefix -> (
+    let proof := file (literal "tests/dependent/cache_checkpoint.lyr");
+    let leaf  := "checkpoint.lyr";
+    let args  := "\tcheck\t--dependent\tcheckpoint.lyr";
+    let _     := save (under work leaf) (append prefix proof);
+    let _     := prints driver work args "";
+    let _     := edit work leaf "delivered 5) = (ask client" "delivered 5) = (skip";
+    refuses driver work args "error[E38]"
   )
 
 let check_batch_proof : u32 -> u32 -> u32 :=
@@ -284,6 +297,7 @@ let batch_actions : u32 -> u32 -> u32 :=
     let _     := check_action store keys 0   (under reader ".work/dev/app/direct.b0");
     let _     := check_action store keys 64  (under reader ".work/dev/app/through.b0");
     let _     := check_action store keys 128 (under reader ".work/dev/app/other.b0");
+    let _     := checkpoint_replay driver work writer keys;
     let _     := prints driver reader args "";
     let _     := parallel_trace driver reader work;
     let _     := ensure (same keys (file (under reader "queries"))) "Warm query.\n";
@@ -380,6 +394,111 @@ let parallel_trace : u32 -> u32 -> u32 -> u32 :=
     let _ := ensure (same err messages) "Unavailable trace changed stderr.\n";
     refuses driver dir "\t--build-trace\tlocal.jsonl\tbuild" "Expected an absolute"
   )
+
+// The keys came from the independent batch request above. The producer
+// already has warm local results. Each reader starts with no products.
+let checkpoint_replay : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work producer keys -> (
+    let dir      := under work "build checkpoint";
+    let writer   := cat driver (literal "\t--save-checkpoint\t")   dir;
+    let reader   := cat driver (literal "\t--resume-checkpoint\t") dir;
+    let args     := "\tbuild\t--jobs\t3";
+    let _        := prints writer producer args "";
+    let manifest := under dir "manifest";
+    let sealed   := file manifest;
+    let _        := refuses writer producer args "fresh checkpoint directory";
+    let _        := ensure (same sealed (file manifest)) "Replaced the checkpoint.\n";
+    let fresh    := checkpoint_fixture work "first restart";
+    let (_, restored) := answered reader fresh args 0;
+    let _ := expect_count restored "Restored  " 3;
+    let _ := compare_restart producer fresh;
+    let (_, warm) := answered reader fresh args 0;
+    let _       := expect_count warm "Reused  " 3;
+    let changed := checkpoint_fixture work "changed restart";
+    let _       := edit changed "app/direct.lyr" "answer 0" "answer 0 + 1";
+    let (_, partial) := answered reader changed args 0;
+    let _          := expect_count partial "Restored  " 2;
+    let _          := expect_count partial "Built  "    1;
+    let clean      := checkpoint_fixture work "clean restart";
+    let _          := edit clean "app/direct.lyr" "answer 0" "answer 0 + 1";
+    let _          := prints driver clean args "";
+    let _          := compare_restart clean changed;
+    let first      := cat dir (literal "/") (slice keys 0  64);
+    let second     := cat dir (literal "/") (slice keys 64 128);
+    let _          := save first (literal "damaged");
+    let _          := io_result (remove_file second);
+    let broken     := checkpoint_fixture work "missing objects";
+    let _          := checkpoint_delta driver work dir broken keys;
+    let _          := compare_restart producer broken;
+    let _          := save manifest (slice sealed 0 (length sealed - 1));
+    let incomplete := checkpoint_fixture work "torn manifest";
+    let (_, ignored) := answered reader incomplete args 0;
+    let _           := expect_count ignored "Built  " 3;
+    let _           := compare_restart producer incomplete;
+    let interrupted := under work "failed checkpoint";
+    let bad         := cat driver (literal "\t--save-checkpoint\t") interrupted;
+    let _           := edit incomplete "app/direct.lyr" "answer 0" "missing 0";
+    let _           := refuses bad incomplete args "E19";
+    match file_exists (under interrupted "manifest") with
+      | true  -> fail "A failed build sealed its checkpoint.\n"
+      | false -> 0
+  )
+
+let checkpoint_delta : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work dir broken keys -> (
+    let args := "\tbuild\t--jobs\t3";
+    // Only the two unusable objects may reach the recording index.
+    let batch         := literal "\t--batch-shared-cache\thttp://127.0.0.1:18764";
+    let traced_reader := trace_to (append driver batch) work "restart.jsonl";
+    let fallback      := cat traced_reader (literal "\t--resume-checkpoint\t") dir;
+    let (_, recovered) := answered fallback broken args 0;
+    let requests := file (under broken "queries");
+    let _      := ensure (same requests (slice keys 0 128)) "Wrong checkpoint delta.\n";
+    let events := file (under work "restart.jsonl");
+    let _      := expect_count events    "checkpoint.hit"  1;
+    let _      := expect_count events    "checkpoint.miss" 2;
+    let _      := expect_count recovered "Restored  "      1;
+    expect_count recovered "Built  " 2
+  )
+
+let checkpoint_fixture : u32 -> bytes -> u32 :=
+  | work name -> (
+    let dir   := copy_fixture work "packages" name;
+    let files := "/bin/cp\t-R\tlyren/build/tests/writes/.\t";
+    let _     := system_call files (under dir "app");
+    dir
+  )
+
+let expect_count : u32 -> bytes -> u32 -> u32 :=
+  | messages word expected -> (
+    let b      := buffer messages;
+    let actual := count_decisions b word 0 0;
+    match actual = expected with
+      | true  -> 0
+      | false -> (
+        let _ := log messages;
+        fail "Unexpected checkpoint decisions.\n"
+      )
+  )
+
+let count_decisions : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b word i n -> (
+    let at := text_at b word i;
+    match at < size b with
+      | true  -> count_decisions b word (at + size word) (n + 1)
+      | false -> n
+  )
+
+let compare_restart : u32 -> u32 -> u32 :=
+  | a b -> (
+    let _ := same_product a b ".work/dev/app/direct.b0";
+    let _ := same_product a b ".work/dev/app/through.b0";
+    same_product a b ".work/dev/app/other.b0"
+  )
+
+let same_product : u32 -> u32 -> bytes -> u32 :=
+  | a b leaf -> ensure (same (file (under a leaf)) (file (under b leaf)))
+    "Resumed product differs from a clean build.\n"
 
 let trace_local : u32 -> bytes -> bytes -> u32 :=
   | work leaf decision -> (

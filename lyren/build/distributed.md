@@ -6,10 +6,90 @@ can finish a build from any set of complete, independently checked outputs.
 A worker can produce one missing output. A trace can explain why it ran.
 All three operations refer to the same action graph.
 
-The driver runs actions locally. Try the [two-workspace build](#two-workspaces),
-[local trace](#trace-a-local-build) and [Lyren model](#check-the-model) below.
-The coordinator, worker protocol, checkpoints and trace exporter are proposals.
-The local trace preserves the current key format, endpoints and trust policy.
+The driver runs actions locally. Try the [B0 handoff](#save-and-resume-b0),
+[local trace](#trace-a-local-build) and [Lyren model](#check-the-model).
+The coordinator, worker protocol, distributed checkpoints and trace exporter
+are proposals. The directory handoff preserves existing cache protocols.
+
+## Save and resume B0
+
+One job can now build a binary and another can run a task that needs it.
+Use the same packed tools, stable inputs and a **trusted producer**. A digest
+detects damage. Anyone who can replace the manifest and files can supply
+executable code. Keep both private, including every parent directory, and
+give consumers read-only access. Use a fresh absolute directory name
+outside the workspace inputs and outputs, with an existing parent.
+
+After `./x boot`, run this example in Bash at the repository root.
+
+```bash
+lyr=$(cat .work/boot-path)
+trial=$(mktemp -d "$PWD/.work/handoff.XXXXXXXX")
+for job in producer consumer; do
+  cp -R lyren/build/tests/packages "$trial/$job"
+done
+(cd "$trial/producer" && "$lyr" --save-checkpoint "$trial/b0" build //app:run)
+(cd "$trial/consumer" && "$lyr" --build-trace "$trial/resume.jsonl" \
+  --resume-checkpoint "$trial/b0" task check)
+cmp "$trial"/{producer,consumer}/.work/dev/app/run.b0
+cat "$trial/resume.jsonl"
+```
+
+Expect `Built`, then `Restored` and the program's `A`. The trace shows
+`checkpoint.hit`, `action.restored` and `step.passed`. Repeat the consumer
+command with a fresh trace path. Expect `action.exact` and no checkpoint
+object read. To pass a checkpoint between jobs, transfer the entire sealed
+directory through a trusted channel after the producer exits successfully.
+Each job keeps its own checkout and `.work`.
+
+The [driver](checkpoint.lyr) accepts ordinary cache options first, then
+`--build-trace FILE` if desired, then one checkpoint option.
+
+- `--save-checkpoint DIR build` can select a label or build the workspace
+  in parallel. It exports only complete S0 binary and suite images (B and T).
+  It bypasses local product reuse for these actions to capture their full
+  inputs. A separately enabled trusted shared cache can still supply an
+  exact match. A local comparison that ignored unused bodies cannot issue
+  a result for the new key. An existing destination, no eligible images
+  or an export error fails the command. Local outputs can survive a failed
+  export. Retry with a fresh directory.
+- `--resume-checkpoint DIR` accepts `build`, `test`, `task` and `ci`. It
+  checks the inventory once, then follows the ordinary local checks. Only
+  an unresolved B0 action can read a checkpoint object. A valid hit follows
+  the normal locked product installation path. A miss keeps the ordinary
+  shared lookup, if enabled, and local compilation. A resumed build does
+  not populate the shared cache from a checkpoint hit. A test still runs
+  under the ordinary [report policy](shared_results.md).
+
+### Local directory format
+
+The writer creates a new directory with mode 0700. For each eligible action,
+it writes the raw image to a new 0600 file named by the [B0 action digest](shared_cache.md#action-key-and-directory-format).
+Only after closing the file does the worker append one fixed-size row to
+the parent's private descriptor. The parent waits for a successful build,
+writes `pending` and renames it to `manifest` on the same filesystem.
+Partial directories without a valid manifest supply no results.
+
+The manifest has three consecutive parts.
+
+1. The ASCII bytes `lyren-b0-checkpoint-v1` followed by LF.
+2. SHA-256 of that header including LF followed by all rows.
+3. From 1 to 4,096 rows in completion order. A row is the action digest
+   followed by SHA-256 of that action digest's ASCII bytes and the raw image.
+   Every digest uses 64 lowercase hexadecimal bytes. Rows have no separators.
+
+The reader bounds the length and checks the version, framing and checksum.
+For each unresolved action, it requires exactly one matching row, derives
+the path from its own computed key, and checks the captured image against
+the row before installation. A missing, empty, oversized (over 16 MiB) or
+damaged image affects only that action. The [native test](tests/shared.lyr)
+damages one object and removes another, then checks the two keys actually
+sent to a recording index and compares all three outputs with clean builds.
+
+This version assumes a stable local filesystem with atomic rename. It
+does not promise persistence across power loss or implement remote leases,
+retention, task completion records or a full graph checkpoint. Replan in
+the consumer and satisfy all ordering dependencies again.
 
 ## One build across two jobs
 
@@ -267,8 +347,8 @@ and never interpret a manifest string as a command or destination path.
 
 ## Trace a local build
 
-Place `--build-trace FILE` after the cache options and immediately before
-`build`, `test`, `task` or `ci`. Pick a fresh absolute path in a private
+Place `--build-trace FILE` after the cache options and before any checkpoint
+option and `build`, `test`, `task` or `ci`. Pick a fresh absolute path in a private
 local directory outside the inputs and outputs of the build. For example,
 after boot, from the repository root in Bash, run
 
@@ -310,6 +390,9 @@ when none is reported. Avoid summing nested events as network transfers.
 | `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
 | `action.built`, `action.restored` | The driver compiled the product or installed a shared B0 image. |
 | `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
+| `checkpoint.saved`, `checkpoint.sealed` | One object was written or the manifest was published. |
+| `checkpoint.opened`, `checkpoint.invalid` | The reader accepted the inventory or ignored it. Inventory events count row bytes. |
+| `checkpoint.hit`, `checkpoint.miss` | A local miss found a verified checkpoint image or continued to the normal lookup. |
 | `module.hit`, `module.miss` | A directory lookup for a complete optimized Coda module. |
 | `suite.compiled`, `report.hit`, `report.miss` | The driver compiled a label suite or checked for a saved report. An audit can still execute a suite after a hit. |
 
@@ -404,6 +487,12 @@ require E37 if the generation and attempt are compared to themselves.
   The examples change the run, node, generation, attempt and payload
   independently. `trace_irrelevant` proves that changing only the trace
   field of a packet cannot change `answer`.
+- Check [cache_checkpoint.lyr](../../tests/dependent/cache_checkpoint.lyr)
+  separately by substituting its filename for `cache_resume.lyr` above.
+  `handoff_exact` proves the output and logical shared request together.
+  Given checked evidence for this action, either a local or checkpoint
+  hit suppresses the request. Two misses request exactly that key. The
+  native test also requires E38 when a damaged object is said to skip it.
 
 These are conditional laws for a sequential cut and a single admission.
 They assume sound stage checks and a current lease supplied by the caller.
@@ -448,10 +537,9 @@ nor a speedup.
    and [product decisions](workspace.lyr). Keep checking requested keys
    and committed bytes independently as coverage grows. Use those observations
    as the oracle when tracing is sampled or unavailable.
-2. Implement a local checkpoint writer and reader for trusted B0 actions
-   in separate workspaces. Restart after every publication boundary. Drop,
-   truncate and reorder entries. A missing sibling must trigger only the
-   corresponding work. Compare with isolated clean successes and failures.
+2. The [local B0 checkpoint](#save-and-resume-b0) works across workspaces.
+   Extend the fault tests to stop a process at every publication boundary.
+   Compare with isolated clean successes and failures.
 3. Use a deterministic coordinator simulation, then one isolated worker
    with no checkout. Expire leases, duplicate results, lose acknowledgments,
    restart the coordinator and change policy during upload. Require at most

@@ -1,0 +1,173 @@
+// A trusted local handoff of complete B0 actions. The parent owns the
+// manifest. Children inherit three words in the driver scratch: directory,
+// output descriptor (save only) and checked manifest rows (resume only).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let checkpoint_version := "lyren-b0-checkpoint-v1\n"
+
+let checkpoint_limit   := 4096 * 128
+
+let checkpoint_command : u32 -> bool -> u32 :=
+  | dir saving -> (
+    let _   := ensure (0 < dir) "Expected an absolute checkpoint directory.";
+    let _   := ensure (record_byte dir 0 = 47) "Expected an absolute checkpoint path.";
+    let cmd := option 3;
+    let b   := scratch 0;
+    let _   := store_word b command_cell (load_word b command_cell + 2);
+    let _   := store_word b checkpoint_base dir;
+    match saving with
+      | true  -> (
+        let _ := ensure (matches cmd "build") "Only build can save a checkpoint.";
+        let _ := ensure (host_make_folder (448, buffer dir) = 0)
+          "Expected a fresh checkpoint directory with an existing parent.";
+        let fd     := io_result (host_memfd "checkpoint\x00");
+        let _      := store_word b (checkpoint_base + 4) fd;
+        let result := cli_main 0;
+        let _      := seal_checkpoint dir fd;
+        result
+      )
+      | false -> (
+        let _    := ensure (build_request cmd) "Expected build, test, task or ci.";
+        let rows := checkpoint_rows dir;
+        let _    := store_word b (checkpoint_base + 8) rows;
+        cli_main 0
+      )
+  )
+
+let build_request : u32 -> bool :=
+  | cmd -> match cmd with
+    | _ when matches cmd "build" -> true
+    | _ when matches cmd "test"  -> true
+    | _ when matches cmd "task"  -> true
+    | _                          -> matches cmd "ci"
+
+// Every writer has finished before cli_main returns. A failed build or
+// interrupted export may leave objects but cannot expose a partial index.
+let seal_checkpoint : u32 -> u32 -> u32 :=
+  | dir fd -> (
+    let start   := trace_time 0;
+    let n       := extent fd;
+    let _       := ensure (0 < n) "No B0 actions to checkpoint.";
+    let _       := ensure (n < checkpoint_limit + 1) "Too many checkpoint actions.";
+    let _       := ensure (n % 128 = 0) "Incomplete checkpoint.";
+    let rows    := read_fd fd;
+    let header  := literal checkpoint_version;
+    let stamp   := checkpoint_digest header rows;
+    let pending := append dir (literal "/pending");
+    let _       := checkpoint_file pending (cat header stamp rows);
+    let _       := ensure (replace_file pending (append dir (literal "/manifest")) = 0)
+      "Could not publish the checkpoint.";
+    trace_event "checkpoint.sealed" start n
+  )
+
+let checkpoint_rows : u32 -> u32 :=
+  | dir -> (
+    let start          := trace_time 0;
+    let path           := append dir (literal "/manifest");
+    let size_of_header := size checkpoint_version;
+    let data := read_slot (buffer path) (size_of_header + 64 + checkpoint_limit);
+    let n    := length data;
+    let rows := match n with
+      | _ when n < size_of_header + 192 -> 0
+      | _ when (n - size_of_header - 64) % 128 = 0 ->
+        match starts data checkpoint_version with
+          | false -> 0
+          | true  -> verified_image (literal checkpoint_version)
+            (slice data size_of_header n)
+      | _                                          -> 0;
+    let _ := match rows with
+      | 0 -> trace_event "checkpoint.invalid" start 0
+      | _ -> trace_event "checkpoint.opened" start (length rows);
+    rows
+  )
+
+// Force a full capture on export. Neither the short local image stamp
+// nor a comparison of reachable bodies licenses a new exact action.
+let saving_b0 : u32 -> bool :=
+  | mode -> match load_word (scratch 0) (checkpoint_base + 4) with
+    | 0 -> false
+    | _ -> match mode with
+      | 66 -> true
+      | _  -> mode = 84
+
+// The producer and its key share one snapshot. Append the fixed-width row
+// in one write to the inherited descriptor only after the object is closed.
+let checkpoint_product : u32 -> [u32] -> u32 -> u32 :=
+  | target input image -> (
+    let start := trace_time 0;
+    let b     := scratch 0;
+    let dir   := load_word b checkpoint_base;
+    let fd    := load_word b (checkpoint_base + 4);
+    let _ := ensure (length image - 1 < image_limit) "Invalid checkpoint image size.";
+    let action := shared_digest (action_fields target input);
+    let _     := ensure (length action = 64) "Could not compute the checkpoint action.";
+    let stamp := checkpoint_digest action image;
+    let _     := checkpoint_file (cat dir (literal "/") action) image;
+    let row   := buffer (append action stamp);
+    let _ := ensure (host_write (fd, 0, 128, row) = 128) "Incomplete checkpoint row.";
+    trace_event "checkpoint.saved" start (length image)
+  )
+
+let checkpoint_digest : u32 -> u32 -> u32 :=
+  | prefix data -> (
+    let stamp := shared_digest (append prefix data);
+    let _     := ensure (length stamp = 64) "Could not compute the checkpoint digest.";
+    stamp
+  )
+
+let checkpoint_file : u32 -> u32 -> u32 :=
+  | path data -> (
+    let fd      := host_open (193, 384, buffer path);
+    let _       := ensure (fd < 2147483648) "Could not create the checkpoint file.";
+    let written := write_chunks fd (data + 4) (length_only data);
+    let closed  := host_close fd;
+    let _       := ensure (written = 0) "Could not write the checkpoint file.";
+    ensure (closed = 0) "Could not close the checkpoint file."
+  )
+
+// Query only actions still missing locally. A miss leaves the ordinary
+// shared lookup and its batching and publication permissions intact.
+let resume_b0 : u32 -> [u32] -> u32 -> product_use -> shared_result :=
+  | target input path use -> match load_word (scratch 0) (checkpoint_base + 8) with
+    | 0    -> lookup_b0 target input path use
+    | rows -> (
+      let start  := trace_time 0;
+      let action := shared_digest (action_fields target input);
+      match checkpoint_image rows action with
+        | 0     -> (
+          let _ := trace_event "checkpoint.miss" start 0;
+          lookup_b0 target input path use
+        )
+        | image -> (
+          let _ := trace_event "checkpoint.hit" start (length image);
+          fetched image
+        )
+    )
+
+// Only the locally computed key may select a file. Check the bytes that
+// will be installed, without reopening the object after verification.
+let checkpoint_image : u32 -> u32 -> u32 :=
+  | rows action -> match action with
+    | 0 -> 0
+    | _ -> match unique_stamp rows action (length rows) 0 with
+      | 0     -> 0
+      | stamp -> (
+        let dir   := load_word (scratch 0) checkpoint_base;
+        let path  := cat dir (literal "/") action;
+        let image := read_slot (buffer path) image_limit;
+        match length image with
+          | 0 -> 0
+          | _ -> match same stamp (shared_digest (append action image)) with
+            | true  -> image
+            | false -> 0
+      )
+
+let unique_stamp : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | rows action end found -> match end with
+    | 0 -> found
+    | _ when equal_data (rows + 4 + end - 128) (action + 4) 64 -> match found with
+      | 0 -> unique_stamp rows action (end - 128) (slice rows (end - 64) end)
+      | _ -> 0
+    | _ -> unique_stamp rows action (end - 128) found
