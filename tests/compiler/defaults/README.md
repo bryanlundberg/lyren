@@ -341,3 +341,26 @@ printf 'a\000b' > "$dir/binary"
 "$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" > "$dir/joined"
 cat "$dir/binary" "$dir/binary" | cmp - "$dir/joined"
 ```
+
+Check the copy filter at the last path of a full batch and the first
+path beyond it. Each preceding file contributes three bytes, including
+a NUL. The missing path must stop the copy before the final file.
+
+```bash
+set -eo pipefail
+(
+  set --
+  : > "$dir/before"
+  for ((i = 1; i <= 16; i++)); do
+    set -- "$@" "$dir/binary"
+    cat "$dir/binary" >> "$dir/before"
+    if ((i < 15)); then continue; fi
+    status=0
+    "$w/request" --copy "$@" "$dir/absent" "$dir/binary" \
+      > "$dir/partial" 2> "$dir/error" || status=$?
+    test "$status" = 1
+    cmp "$dir/before" "$dir/partial"
+    printf 'cannot copy %s\n' "$dir/absent" | cmp - "$dir/error"
+  done
+)
+```
