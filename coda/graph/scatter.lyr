@@ -5,10 +5,11 @@
 // is `store32 a x`, since a word has its lowest byte first. Each byte can be shifted down
 // or divided, and cut to its lowest eight bits, which a store of a byte does anyway.
 //
-// The word is written where its last byte was. All four stores stand in one block, and
-// nothing between them reads or changes the memory. A check or a charge may stand there,
-// since what the memory holds after a trap is no part of a run. Checks say of all four
-// bytes that they are inside of the memory, so none of the stores could have trapped.
+// Hold the first two bytes for a possible word of four. If the run ends
+// early, write those two with a store16. Put the store at the last byte it
+// replaces. No instruction between them sees or changes the memory. A
+// check can trap, since what the memory holds after a trap is no part of a
+// run. Only bytes proved inside memory can wait across a charge.
 //
 // The two halves of a word of 64 bits become one store in the same way:
 //
@@ -47,17 +48,20 @@ let {pub} room := places.notes + 442376
 let found      := room
 
 // Stands there in place of a count while the last store was one of 32 bits.
-let half       := 8
+let half     := 8
 
-let root       := room + 4
+let root     := room + 4
 
-let there      := room + 8
+let there    := room + 8
 
-let whole      := room + 12
+let whole    := room + 12
 
-let address    := room + 14
+let address  := room + 14
 
-let bytes_at   := room + 16
+let bytes_at := room + 16
+
+// After the first three places, whether any waiting byte can trap.
+let may_trap   := room + 28
 
 let word_count := room + 32
 
@@ -68,18 +72,33 @@ let word_room  := 2400
 let {pub} open_function : bytes -> u32 :=
   | b -> (
     let _ := cells.store b word_count 0;
-    forget b
+    clear b
   )
+
+let clear : bytes -> u32 :=
+  | b -> cells.store b found 0
 
 // A word ends with its block, and where something reads or changes the memory.
 let {pub} forget : bytes -> u32 :=
-  | b -> cells.store b found 0
+  | b -> (
+    let _ := match cells.load b found with
+      | 2 -> short b
+      | 3 -> short b
+      | _ -> 0;
+    clear b
+  )
 
-// Units are paid here. Bytes can wait, as they are inside of the memory.
+let short : bytes -> u32 :=
+  | b -> end_word b (cells.load4 b (bytes_at + 4)) (cells.load b word_count)
+    regroup.with_short
+
+// Units are paid here. Do not move a possible trap past this point.
 let {pub} pay : bytes -> u32 :=
   | b -> match cells.load b found with
+    | 0 -> 0
     | 8 -> forget b
-    | _ -> 0
+    | _ when cells.load b may_trap = 1 -> forget b
+    | _                                -> 0
 
 // Whether the bytes before an instruction can wait until the one behind it.
 let {pub} lets_wait : bytes -> u32 -> bool :=
@@ -100,10 +119,9 @@ let {pub} lets_wait : bytes -> u32 -> bool :=
     | words.joining     -> false
     | words.formless    -> false
 
-// A byte is stored at `key + sum`, surely inside of the memory. Return 1 if that is the
-// last one of a word.
-let {pub} store : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at key sum -> (
+// A byte is stored at `key + sum`. Track the unproved bytes of this run.
+let {pub} store : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at key sum inside -> (
     let (x, place) := byte_of b (operand b (at + 4));
     let count   := cells.load b found;
     let follows := match count with
@@ -112,6 +130,14 @@ let {pub} store : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < (cells.load b whole - x)   -> false
       | _ when 0 < (cells.load4 b root - key) -> false
       | _                                     -> cells.load4 b there + count = sum;
+    let _ := match follows with
+      | true  -> 0
+      | false -> forget b;
+    let _ := match true with
+      | _ when inside -> match follows with
+        | true  -> 0
+        | false -> cells.store b may_trap 0
+      | _             -> cells.store b may_trap 1;
     match follows with
       | true  -> next_byte b at count
       | false -> first_byte b at key sum x place
@@ -128,16 +154,17 @@ let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := cells.store  b found    1;
       0
     )
-    | _ -> (
-      let _ := forget b;
-      0
-    )
+    | _ -> 0
 
 let next_byte : bytes -> u32 -> u32 -> u32 :=
   | b at count -> match count with
     | 3 -> (
-      let _ := forget b;
-      end_word b at (cells.load b word_count)
+      // Keep the existing proof requirement for a complete store32.
+      // Only a short run uses the fault of a store16 for the pair.
+      let _ := clear b;
+      match cells.load b may_trap with
+        | 0 -> end_word b at (cells.load b word_count) regroup.with_word
+        | _ -> 0
     )
     | _ -> (
       let _ := cells.store4 b (bytes_at + 4 * count) at;
@@ -145,8 +172,8 @@ let next_byte : bytes -> u32 -> u32 -> u32 :=
       0
     )
 
-let end_word : bytes -> u32 -> u32 -> u32 :=
-  | b at n -> match n < word_room with
+let end_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at n mark -> match n < word_room with
     | false -> 0
     | true  -> (
       let row := written + 8 * n;
@@ -156,12 +183,12 @@ let end_word : bytes -> u32 -> u32 -> u32 :=
       let _   := cells.store b word_count (n + 1);
       let _   := cells.load4 b bytes_at |> stand.settle b;
       let _   := match code.operation b at with
-        | 33 -> (
+        | 33 when mark = regroup.with_word -> (
           let _ := cells.load4 b (bytes_at + 4) |> stand.settle b;
           cells.load4 b (bytes_at + 8) |> stand.settle b
         )
-        | _  -> 0;
-      let _ := regroup.move_to b at regroup.with_word;
+        | _                                -> 0;
+      let _ := regroup.move_to b at mark;
       stand.shape b
     )
 
@@ -170,6 +197,7 @@ let end_word : bytes -> u32 -> u32 -> u32 :=
 let {pub} store_half : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at key sum -> match upper_of b at key sum with
     | 65535 -> (
+      let _ := forget b;
       let _ := cells.store4 b root  key;
       let _ := cells.store4 b there sum;
       let _ := cells.store b address (operand b (at + 2));
@@ -179,8 +207,8 @@ let {pub} store_half : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | x     -> (
       let _ := cells.store b whole x;
-      let _ := forget b;
-      end_word b at (cells.load b word_count)
+      let _ := clear b;
+      end_word b at (cells.load b word_count) regroup.with_word
     )
 
 // The word of 64 bits that a store completes, or `packed.nothing`.
@@ -195,7 +223,10 @@ let upper_of : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Note the address and the word of each store that becomes a wider one. The notes
 // stand where gather.lyr had its facts, so this comes behind them. Return how many.
 let {pub} apply : bytes -> u32 :=
-  | b -> apply_from b (cells.load b word_count) 0
+  | b -> (
+    let _ := forget b;
+    apply_from b (cells.load b word_count) 0
+  )
 
 let apply_from : bytes -> u32 -> u32 -> u32 :=
   | b count n -> match n with
