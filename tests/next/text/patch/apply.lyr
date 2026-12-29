@@ -1,0 +1,98 @@
+// These diffs are hand written. In particular the zero on a line
+// with no changes on one side names the line before the insertion.
+let env.core.(
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, missed, suite), text.patch)
+
+let head := "--- a\n+++ b\n"
+
+let end  := "\\ No newline at end of file\n"
+
+let main :=
+  | () -> with suite
+    with it "applies and reverts changes with disjoint and adjacent ranges"
+      let first  := "@@ -2 +2,2 @@\n-b\n+B\n+c\n"
+      let last   := "@@ -4 +5,0 @@\n+wrong\n"
+      let del    := "@@ -4 +4,0 @@\n-d\n"
+      let insert := "@@ -4,0 +5 @@\n+X\n"
+      let all    := "${head}${first}${del}${insert}"
+      pair (string.view all) "a\nb\nc\nd\ne\n" "a\nB\nc\nc\nX\ne\n"
+      let bad := "${head}${first}${last}"
+      expect (reject (string.view bad) "a\nb\nc\nd\ne\n") (at 35 patch.misplaced)
+      pair "" "as is\r\n" "as is\r\n"
+    with it "keeps CRLF and non-ASCII context byte for byte"
+      let page := "${head}@@ -1,3 +1,3 @@\n 茶\r\n-x\r\n+🍵\r\n z\r\n"
+      pair (string.view page) "茶\r\nx\r\nz\r\n" "茶\r\n🍵\r\nz\r\n"
+      let data := "${head}@@ -1 +1 @@\n-\0\n+é\n"
+      pair (string.view data) "\0\n" "é\n"
+    with it "creates and removes a file and distinguishes the last line break"
+      let made := "${head}@@ -0,0 +1,2 @@\n+tea\n+milk\n${end}"
+      pair (string.view made) "" "tea\nmilk"
+      let del := "${head}@@ -1 +0,0 @@\n-a\n${end}"
+      pair (string.view del) "a" ""
+      let added := "${head}@@ -1 +1 @@\n-a\n${end}+a\n"
+      pair (string.view added) "a" "a\n"
+      let ctx := "${head}@@ -1,2 +1,2 @@\n-a\n+b\n z\n${end}"
+      pair (string.view ctx) "a\nz" "b\nz"
+      let both := "${head}@@ -1 +1 @@\n-old\n${end}+new\n${end}"
+      pair (string.view both) "old" "new"
+    with it "reports a stale deletion or context at its patch byte"
+      let page := "${head}@@ -1,2 +1,2 @@\n é\n-old\n+new\n"
+      expect (reject (string.view page) "x\nold\n") (at 28 patch.mismatch)
+      expect (reject (string.view page) "é\nOLD\n") (at 32 patch.mismatch)
+      expect (reject (string.view page) "é\nold")   (at 32 patch.mismatch)
+      match with (attempt patch.problem) (patch.revert (string.view page) "é\nx\n") with
+        | err why -> expect (at why.at why.what) (at 37 patch.mismatch)
+        | ok _    -> expect "accepted stale target" "mismatch"
+    with it "rejects truncated and overflowing ranges before reading their bodies"
+      expect (reject "x"       "") (at 0  patch.bad_header)
+      expect (reject "--- a\n" "") (at 6  patch.bad_header)
+      expect (reject head      "") (at 12 patch.bad_header)
+      fails "@@ -0 +1 @@\n" 16 patch.bad_range
+      fails "@@ -4294967296 +0,0 @@\n"   25 patch.bad_range
+      fails "@@ -4294967295,2 +0,0 @@\n" 16 patch.bad_range
+      fails "@@ -1, +0,0 @@\n"    18 patch.bad_range
+      fails "@@ -1,0 +1 @@\n+x\n" 12 patch.misplaced
+      fails "@@ -4294967295,0 +1 @@\n+x\n" 12 patch.misplaced
+    with it "refuses short, excess and context-only bodies"
+      fails "@@ -0,0 +1 @@\n+"        26 patch.bad_body
+      fails "@@ -0,0 +1,2 @@\n+x\n"   31 patch.bad_body
+      fails "@@ -0,0 +1 @@\n-a\n"     26 patch.bad_body
+      fails "@@ -0,0 +1 @@\n+x\n+y\n" 29 patch.bad_range
+      let unchanged := "${head}@@ -1 +1 @@\n a\n"
+      expect (reject (string.view unchanged) "a\n") (at 27 patch.bad_body)
+    with it "refuses misplaced end markers and edits beyond the last line"
+      let empty := "@@ -0,0 +1 @@\n+\n${end}"
+      fails (string.view empty) 26 patch.bad_end
+      let early := "@@ -0,0 +1,2 @@\n+x\n${end}+y\n"
+      fails (string.view early) 59 patch.bad_end
+      let stray := "${head}@@ -0,0 +1 @@\n+x\n${end}"
+      expect (reject (string.view stray) "tail\n") (at 57 patch.bad_end)
+      let past := "${head}@@ -1,0 +2 @@\n+x\n"
+      expect (reject (string.view past) "a") (at 12 patch.misplaced)
+
+let pair : str -> str -> str -> () / alloc, fail oom, fail patch.problem, missed :=
+  | diff source target -> (
+    expect (patch.apply  diff source) "${target}";
+    expect (patch.revert diff target) "${source}"
+  )
+
+let reject : str -> str -> string / alloc, fail oom :=
+  | diff source -> match with (attempt patch.problem) (patch.apply diff source) with
+    | ok _    -> "accepted"
+    | err why -> at why.at why.what
+
+let at : u32 -> patch.flaw -> string :=
+  | pos what -> "${pos} ${patch.explain what}"
+
+let fails : str -> u32 -> patch.flaw -> () / alloc, fail oom, missed :=
+  | hunk pos what -> (
+    let diff := "${head}${hunk}";
+    expect (reject (string.view diff) "") (at pos what)
+  )

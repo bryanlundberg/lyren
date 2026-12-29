@@ -76,6 +76,40 @@ diff.unified 3 ("a.txt", "x\ny") ("b.txt", "x\ny\n")
 - A name stands in one line of the head, so it must not hold a break. The function
   writes a name as it is.
 
+## Applying a unified diff
+
+Use `env.std.text.patch` to apply the output to one text. Both operations
+take the diff first. For example, with the diff above as `delta`,
+`patch.apply delta "x\ny"` gives `"x\ny\n"` and
+`patch.revert delta "x\ny\n"` gives `"x\ny"`. An empty diff returns a
+copy of the input. The [settings test](../examples/setting_spec.lyr)
+checks both directions against the complete files.
+
+The reader takes one pair of file labels and one or more hunks in the
+format above. It ignores the names and never opens a file. It expects LF
+on the labels, range lines and body records. A CR in the body belongs to
+the data. A line marked `\ No newline at end of file` must be the last
+line on the side or sides that include it. Git metadata, binary diffs,
+multiple files and function names after the final `@@` are outside
+this format.
+
+A hunk must fit at the stated line. Gaps on the two sides must be equal,
+and every context line and every removed line must match the input,
+including its line break. Unmentioned lines pass through unchanged. A
+diff with zero context cannot check the lines around an insertion.
+
+Catch `patch.problem` for a failed application. Its `at` counts bytes from
+zero in the diff, in either direction. Use `patch.explain why.what` to
+describe a malformed header, a missing or overflowing range, an inconsistent
+position, an invalid body or final line, or a mismatch with the input.
+Allocation may also fail with `oom`. The result appears only after all
+hunks have been checked.
+
+The [replay](../../../tests/next/text/patch/transcript.txt) checks hand-written
+examples and a 40,000-line hunk. The [pair test](../../../tests/next/text/patch/pairs.lyr)
+checks all ordered pairs of 128 small texts in both directions, with zero,
+one and the maximum number of lines of context.
+
 ## How it searches
 
 The search of Myers goes from both ends of a box of lines, one change more in each

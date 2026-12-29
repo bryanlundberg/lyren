@@ -1,0 +1,272 @@
+// One unified diff as written by text.diff.unified. The file labels
+// are informational. Only the two texts supplied by the caller are used.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  text.normal,
+  text.rules.byte_runs.(line_end, next_line),
+  text.rules.substrings.(is_at),
+)
+
+let {pub} flaw := (
+  | bad_header
+  | bad_range
+  | misplaced
+  | bad_body
+  | bad_end
+  | mismatch
+)
+
+let {pub} problem := (
+  at   : u32,
+  what : flaw
+)
+
+let {pub} explain : flaw -> str :=
+  | bad_header -> "expected the two file labels and a hunk"
+  | bad_range  -> "expected a pair of line ranges"
+  | misplaced  -> "the ranges do not follow the preceding lines"
+  | bad_body   -> "the lines do not match the hunk counts"
+  | bad_end    -> "only a nonempty final line can lack its break"
+  | mismatch   -> "the original text differs at this line"
+
+let {pub} apply : str -> str -> string / alloc, fail oom, fail problem :=
+  | patch source -> run false patch source
+
+let {pub} revert : str -> str -> string / alloc, fail oom, fail problem :=
+  | patch source -> run true patch source
+
+let span := (
+  start : u32,
+  end   : u32
+)
+
+// at and byte count bytes of the patch and the input respectively.
+// seen and made count whole lines, including a final one without LF.
+let cursor := (
+  at     : u32,
+  byte   : u32,
+  seen   : u32,
+  made   : u32,
+  closed : bool
+)
+
+let run : bool -> str -> str -> string / alloc, fail oom, fail problem :=
+  | _ "" source -> "${source}"
+  | back patch source -> (
+    let second := header "--- " 0 patch;
+    let first  := header "+++ " second patch;
+    match decide_bool (first = str.len patch) with
+      | true  -> wrong first bad_header
+      | false -> ();
+    let room  := arena 4294967295;
+    let out   := mut (vec.empty_in room ());
+    let start := cursor (at := first, byte := 0, seen := 0, made := 0, closed := false);
+    hunks (str.len patch) back patch source start out;
+    normal.text_of out
+  )
+
+let header : str -> u32 -> str -> u32 / fail problem :=
+  | label at patch when starts label at patch -> (
+    let stop := line_end (str.bytes patch) at;
+    match stop < str.len patch with
+      | true  -> stop + 1
+      | false -> wrong at bad_header
+  )
+  | _ at _ -> wrong at bad_header
+
+let hunks :
+  u32 -> bool -> str -> str -> cursor -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | _ _ patch source pos out when pos.at = str.len patch -> (
+    match pos.closed ∧ pos.byte < str.len source with
+      | true  -> wrong pos.at bad_end
+      | false -> add (part pos.byte (str.len source) source) out
+  )
+  | left back patch source pos out when 0 < left -> (
+    let (before, after, at) := ranges back pos.at patch;
+    let next := gap before.start after.start pos source;
+    add (part pos.byte next source) out;
+    let here := cursor (
+      at     := at,
+      byte   := next,
+      seen   := before.start,
+      made   := after.start,
+      closed := pos.closed
+    );
+    let end := body left back patch source here (before.end, after.end) false out;
+    hunks (left - 1) back patch source end out
+  )
+  | _ _ _ _ pos _ -> wrong pos.at bad_body
+
+let ranges : bool -> u32 -> str -> (span, span, u32) / fail problem :=
+  | back at patch when starts "@@ -" at patch -> (
+    let (old, middle) := range (at + 4) patch;
+    match starts " +" middle patch with
+      | false -> wrong middle bad_range
+      | true  -> ();
+    let (new, stop) := range (middle + 2) patch;
+    match starts " @@\n" stop patch with
+      | false -> wrong stop bad_range
+      | true  -> match back with
+        | true  -> (new, old, stop + 4)
+        | false -> (old, new, stop + 4)
+  )
+  | _ at _ -> wrong at bad_range
+
+// Zero-length spans name the preceding line. Every other span starts
+// at a one-based line number. Reject overflow before adding the count.
+let range : u32 -> str -> (span, u32) / fail problem :=
+  | at patch -> (
+    let (line, stop) := decimal at patch;
+    let (count, next) := match octet stop patch with
+      | 44 -> decimal (stop + 1) patch
+      | _  -> (1, stop);
+    match count with
+      | 0 -> (span (start := line, end := line), next)
+      | _ when 0 < line ∧ count ≤ 4294967295 - (line - 1) -> (
+        span (start := line - 1, end := line - 1 + count),
+        next
+      )
+      | _                                                 -> wrong at bad_range
+  )
+
+let decimal : u32 -> str -> (u32, u32) / fail problem :=
+  | at patch when octet at patch - 48 < 10 -> digits at 0 patch
+  | at _ -> wrong at bad_range
+
+let digits : u32 -> u32 -> str -> (u32, u32) / fail problem :=
+  | at value patch when at < str.len patch -> (
+    match octet at patch - 48 with
+      | n when 9 < n -> (value, at)
+      | n when value < 429496729 ∨ (value = 429496729) ∧ n ≤ 5 ->
+        digits (at + 1) (value * 10 + n) patch
+      | _                                                      -> wrong at bad_range
+  )
+  | at value _ -> (value, at)
+
+let gap : u32 -> u32 -> cursor -> str -> u32 / fail problem :=
+  | old new pos source when pos.seen ≤ old ∧ pos.made ≤ new -> (
+    let n := old - pos.seen;
+    match true with
+      | _ when n = new - pos.made -> (
+        match pos.closed ∧ 0 < n with
+          | true  -> wrong pos.at bad_end
+          | false -> past n pos.byte pos.at source
+      )
+      | _                         -> wrong pos.at misplaced
+  )
+  | _ _ pos _ -> wrong pos.at misplaced
+
+let past : u32 -> u32 -> u32 -> str -> u32 / fail problem :=
+  | 0 byte _ _ -> byte
+  | n byte at source -> (
+    let stop := line_end (str.bytes source) byte;
+    match stop < str.len source with
+      | true  -> past (n - 1) (stop + 1) at source
+      | false -> wrong at misplaced
+  )
+
+let body :
+  u32 -> bool -> str -> str -> cursor -> (u32, u32) -> bool -> mut {r} (vec u8) ->
+    cursor / alloc, fail oom, fail problem, state r :=
+  | _ _ _ _ pos (old, new) changed _ when (pos.seen = old) ∧ (pos.made = new) -> (
+    match changed with
+      | true  -> pos
+      | false -> wrong pos.at bad_body
+  )
+  | left back patch source pos ends changed out when 0 < left -> (
+    let (seen, made) := operation back pos.at patch;
+    let (old, new) := ends;
+    match (seen ∧ old ≤ pos.seen) ∨ (made ∧ new ≤ pos.made) with
+      | true  -> wrong pos.at bad_body
+      | false -> ();
+    let (text, after, final) := content pos.at patch;
+    let next := match seen with
+      | true  -> matching pos text source
+      | false -> pos.byte;
+    match made with
+      | true when pos.closed -> wrong pos.at bad_end
+      | true                 -> add text out
+      | false                -> ();
+    let more := cursor (
+      at     := after,
+      byte   := next,
+      seen   := pos.seen + bit seen,
+      made   := pos.made + bit made,
+      closed := pos.closed ∨ (made ∧ final)
+    );
+    let edited := changed ∨ flip (seen ∧ made);
+    body (left - 1) back patch source more ends edited out
+  )
+  | _ _ _ _ pos _ _ _ -> wrong pos.at bad_body
+
+let operation : bool -> u32 -> str -> (bool, bool) / fail problem :=
+  | back at patch -> match octet at patch with
+    | 32 -> (true, true)
+    | 43 -> (back, flip back)
+    | 45 -> (flip back, back)
+    | _  -> wrong at bad_body
+
+let mark : str := "\\ No newline at end of file\n"
+
+let content : u32 -> str -> (str, u32, bool) / fail problem :=
+  | at patch -> (
+    let stop := line_end (str.bytes patch) (at + 1);
+    match true with
+      | _ when stop = str.len patch -> wrong at bad_body
+      | _ when starts mark (stop + 1) patch -> (
+        match decide_bool (at + 1 = stop) with
+          | true  -> wrong at bad_end
+          | false -> (part (at + 1) stop patch, stop + 1 + str.len mark, true)
+      )
+      | _ -> (part (at + 1) (stop + 1) patch, stop + 1, false)
+  )
+
+let matching : cursor -> str -> str -> u32 / fail problem :=
+  | pos text source -> (
+    let next := next_line (str.bytes source) pos.byte;
+    match decide_bool (part pos.byte next source = text) with
+      | true  -> next
+      | false -> wrong pos.at mismatch
+  )
+
+let flip : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+let bit : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+let octet : u32 -> str -> u32 :=
+  | at patch -> match str.get at patch with
+    | some byte -> u32 byte
+    | none      -> 256
+
+let starts : str -> u32 -> str -> bool :=
+  | token at patch -> is_at (str.bytes token) (str.bytes patch) at
+
+let part : u32 -> u32 -> str -> str :=
+  | start stop text -> match str.slice start stop text with
+    | ok line -> line
+    | err _   -> ""
+
+let add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | text out -> match vec.append (str.bytes text) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let wrong : u32 -> flaw -> a / fail problem :=
+  | at what -> fail (problem (at := at, what := what))
+
+let env.module := env.std.text.patch
