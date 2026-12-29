@@ -278,13 +278,21 @@ and the complete reply has 336,012 bytes. Copying each path before
 printing it stopped partway through this reply. Only key offsets need
 to wait for the last pass.
 
+Finally use 22,000 notes and files ending at `linked/21999`. Expect
+`21999` in both fields and 352,012 bytes in all. Copying file names for
+table lookups left the reply incomplete. Each use note still has to find
+its entry when the file name is a span of the listing.
+
 ### Rebuild the eviction filter after edits
 
 The packed driver could build `//driver:evict` from scratch and reuse it, yet
 exit 1 without a diagnostic on the next edit when the filter imported separate
 full modules for rows and entries. It now reads both from
-[entries.lyr](../capacity/entries.lyr). Check the following in a disposable
-checkout with a packed `lyr` and an empty build directory.
+[entries.lyr](../capacity/entries.lyr). Importing
+[fnv](../../std/checksum/fnv.lyr) from that module also broke the first
+edit on a packed driver. The bounded hash in the module uses the same
+FNV-1a step for file names and assembled names. Check the following in
+a disposable checkout with a packed `lyr` and an empty build directory.
 
 1. Run `lyr build //driver:evict` twice. Expect a build and then reuse.
    Save a copy of `.work/dev/driver/evict.b0` for comparison.

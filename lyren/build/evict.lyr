@@ -37,16 +37,15 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
   active_target, b0_files, below, columns, count_start, deep, delimiter, direction,
-  entry_mark, entry_word, file_action, file_lines, find_row, flatten_package, foreign,
-  graph_end, graph_row, has_key, header_span, in_graph, keep_file, kept, key_last,
-  kib_sum, mark_note, mark_present, may_go, may_stop_early, name_size, name_start,
-  named, native_files, needs_order, next_entry, note_marked, note_parts, notes_end,
-  oldest_first, opposite, owner_in, path_note, place_in, precedes, previous_note,
-  print_now, product_note, products, products_of, raw_span, record_file, release_entry,
-  retained_note, root_rows, settled, standing, stays, top, use_number, view, wasm_files,
-  whole_graph,
+  entry_mark, entry_word, file_action, file_lines, flatten_package, foreign, graph_end,
+  graph_row, has_key, header_span, in_graph, keep_file, kept, key_last, kib_sum,
+  listed_row, lookup, mark_note, mark_present, may_go, may_stop_early, name_size,
+  name_start, named, native_files, needs_order, next_entry, note_marked, note_parts,
+  notes_end, oldest_first, opposite, owner_in, path_note, place_in, precedes,
+  previous_note, print_now, product_note, products, products_of, raw_span, record_file,
+  release_entry, retained_note, root_rows, settled, standing, stays, top, use_number,
+  view, wasm_files, whole_graph,
 )
-let env.std.checksum.fnv
 let env.std.cmp.(same_run)
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
@@ -148,29 +147,26 @@ let line_at : bytes -> u32 -> u32 -> u32 -> line :=
 
 let add_file : table -> u32 -> u32 -> u32 -> u32 :=
   | entries start stop kib -> (
-    let table (input := input, cells := cells, ..) := entries;
-    let (whole, key) := owner input start stop;
-    let row := row_of entries whole;
-    match record_file cells row start (size whole) kib key with
+    let table (cells := cells, ..) := entries;
+    let (row, length, key) := file_row entries start stop;
+    match record_file cells row start length kib key with
       | true  -> 0
       | false -> write 256
   )
 
-let owner : bytes -> u32 -> u32 -> (bytes, bool) :=
-  | input start stop -> (
+let file_row : table -> u32 -> u32 -> (u32, u32, bool) :=
+  | entries start stop -> (
+    let table (input := input, cells := cells, rows := rows) := entries;
     let linked := prefix_in "linked/" input start stop;
     let (end, key) := owner_in input start stop linked;
-    (slice start end input, key)
-  )
-
-// The row of a name, or the free one that it can have.
-let row_of : table -> bytes -> u32 :=
-  | entries name -> (
-    let table (input := input, cells := cells, rows := rows) := entries;
-    let (found, row) := find_row cells input name rows (fnv.of name);
-    match found with
-      | true  -> row
-      | false -> write 256
+    let length := match start with
+      | _ when end < start -> 0
+      | _                  -> end - start;
+    let (found, row) := listed_row cells input rows start length;
+    let _ := match found with
+      | true  -> 0
+      | false -> write 256;
+    (row, length, key)
   )
 
 // Return the first unused note number for the mark table.
@@ -184,10 +180,13 @@ let add_notes : table -> [bytes] -> u32 -> u32 :=
 
 let mark : table -> entry_mark -> bytes -> u32 :=
   | entries kind name -> (
-    let table (cells := cells, ..) := entries;
-    match mark_present cells (row_of entries name) kind with
-      | true  -> 0
+    let table (input := input, cells := cells, rows := rows) := entries;
+    let (found, row) := lookup cells input name rows;
+    match found with
       | false -> write 256
+      | true  -> match mark_present cells row kind with
+        | true  -> 0
+        | false -> write 256
   )
 
 // A suite note is already a path. A product note gives
@@ -435,9 +434,9 @@ let print_files : table -> [u32] -> u32 -> u32 -> u32 -> u32 :=
         let left := match line_at input root width at with
           | other_line -> keys
           | file (start := start, ..) -> (
-            let (whole, key) := owner input start stop;
+            let (row, _, key) := file_row entries start stop;
             let path := start - width;
-            match file_action cells (row_of entries whole) key with
+            match file_action cells row key with
               | keep_file -> keys
               | key_last  -> [path, ..keys]
               | print_now -> (

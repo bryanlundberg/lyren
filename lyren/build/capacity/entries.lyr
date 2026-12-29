@@ -338,27 +338,55 @@ let {pub} kib_sum : u32 := 2
 
 let {pub} columns : u32 := 7
 
+let {pub} lookup :
+  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> option u32 :=
+  | cells input name rows ->
+    find_row cells input name rows (hash_from (slice.len name) name 0 hash_start)
+
 // The table has more rows than files. A probe must find the name or
 // reach a free row within one circuit, including across the last row.
 let {pub} find_row :
   ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> option u32 :=
   | cells input name rows hash
     when 0 < rows ∧ rows ≤ div (slice.len cells) (columns * 4) ->
-      probe rows cells input name rows (rem hash rows)
+      probe rows cells input name 0 (slice.len name) rows (rem hash rows)
   | _ _ _ _ _ -> none
 
+// Use the same probe for a name in the request and a name assembled
+// from a note or graph row. A missing name has the hash of no bytes.
+let {pub} listed_row :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> option u32 :=
+  | cells input rows start length
+    when 0 < rows ∧ rows ≤ div (slice.len cells) (columns * 4) -> (
+      let hash := hash_from length input start hash_start;
+      probe rows cells input input start length rows (rem hash rows)
+    )
+  | _ _ _ _ _ -> none
+
+// Apply std.checksum.fnv's FNV-1a step to a bounded span. A name
+// assembled from a note must start at the same row as its file.
+let hash_start : u32 := 2166136261
+
+let hash_from : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | 0 _ _ hash -> hash
+  | left input at hash when at < slice.len input ->
+    hash_from (left - 1) input (at + 1) ((hash ^ u32 input[at]) * 16777619)
+  | _ _ _ hash -> hash
+
 let probe :
-  u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 ->
-    option u32 :=
-  | left cells input name rows row when 0 < left ∧ 0 < rows -> (
-    let at     := row * columns * 4;
-    let length := word_at cells (at + name_size * 4);
-    match length with
+  u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 ->
+    u32 -> option u32 :=
+  | left cells input name start length rows row when 0 < left ∧ 0 < rows -> (
+    let at := row * columns * 4;
+    match word_at cells (at + name_size * 4) with
       | 0 -> some row
-      | _ when same_entry input name length (word_at cells at) -> some row
-      | _ -> probe (left - 1) cells input name rows (rem (row + 1) rows)
+      | n when same_entry input (word_at cells at) n name start length -> some row
+      | _ -> (
+        let next := rem (row + 1) rows;
+        probe (left - 1) cells input name start length rows next
+      )
   )
-  | _ _ _ _ _ _ -> none
+  | _ _ _ _ _ _ _ _ -> none
 
 let word_at : ref (slice u8) -> u32 -> u32 :=
   | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
@@ -368,18 +396,18 @@ let word_at : ref (slice u8) -> u32 -> u32 :=
   )
   | _ _ -> 0
 
-let same_entry : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> bool :=
-  | input name length at when length = slice.len name -> matches_name input at name 0
-  | _ _ _ _ -> false
+let same_entry : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
+  | input at n name start length when n = length -> matches_name n input at name start
+  | _ _ _ _ _ _ -> false
 
-let matches_name : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
-  | _ _ name done when done = slice.len name -> true
-  | input at name done when at < slice.len input ∧ done < slice.len name -> (
+let matches_name : u32 -> ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | 0 _ _ _ _ -> true
+  | left input at name i when at < slice.len input ∧ i < slice.len name -> (
     match input[at] with
-      | c when c = name[done] -> matches_name input (at + 1) name (done + 1)
-      | _                     -> false
+      | c when c = name[i] -> matches_name (left - 1) input (at + 1) name (i + 1)
+      | _                  -> false
   )
-  | _ _ _ _ -> false
+  | _ _ _ _ _ -> false
 
 // The note numbers start at one. A released entry loses its note,
 // and a row with no recorded use has number zero.
