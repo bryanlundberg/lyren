@@ -7,6 +7,7 @@ say of them. The expected events and values come from the rules of
 
 | Program | Shows | Observed |
 | --- | --- | --- |
+| vec_ambient | Two calls evaluate the unit argument once each. Growth and release use the provider selected at construction, including the heap. | `r+[1]`, `r+[2]`, `r-[1]`, `r-[2]`, `heap+[1]`, `heap-[1]` |
 | vec_words | Two calls push two words each through a loan, which grows it to 1, 2 and 4, a write reads another element and a fifth push gives the capacity 8. | `r+[8]`, `r-[4]`, `log 5 of 8, 9`, `value 250263001` |
 | vec_filled | Octets, halves, words and records of three words, each in an arena of 3 slots, so the third push asks for 4 and gives its value back. | `o![4]`, `h![4]`, `w![4]`, `t![4]`, `value ((202, 2, 200, 201), (60002, 2, 60000, 60001), (4000000002, 2, 4000000000, 4000000001), (9, 2, 3, 6))` |
 | vec_appended | Slices of octet pairs and of records behind a buffer, which grows to what they need or to twice the slots. The third part finds no room, and the vec keeps what it has. | `r+[2]`, `r+[4]`, `r+[8]`, `q![8]`, `value ((60000, 5, 60000, 6), (0, 0, 1), pair (key 4294967299, last false), true)` |

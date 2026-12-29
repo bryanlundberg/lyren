@@ -1,10 +1,57 @@
-// Consumers of an explicit left fold. The source owns traversal and cleanup.
+// Consumers of a slice or an explicit left fold. The source owns traversal and cleanup.
 let env.core.(
+  array.(slice, vec),
   bool.(bool, false, true),
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
   option.(none, option, some),
+  result.(err, ok),
 )
 let env.std.cmp.(larger, ordering, smaller)
+
+// A slice gives its exact extent. Append reserves once before copying any item.
+let {pub} collect_in : provider -> slice a -> vec a / alloc, fail oom :=
+  | room part -> collected (vec.empty_in room ()) part
+
+let {pub} collect : slice a -> vec a / alloc, fail oom :=
+  | part -> collected (vec.empty ()) part
+
+let collected : vec a -> slice a -> vec a / alloc, fail oom :=
+  | empty part -> (
+    let xs := mut empty;
+    match vec.append part xs with
+      | ok _  -> xs
+      | err _ -> fail (oom ())
+  )
+
+// A fold gives no extent. Grow only when its next item needs a slot.
+let {pub} collect_with_in :
+  provider ->
+    (
+      (
+        vec a -> a -> vec a / (alloc, fail oom, e)
+      ) -> vec a -> c -> vec a / (alloc, fail oom, e)
+    ) ->
+    c -> vec a / alloc, fail oom, e :=
+  | room fold items -> fold inserted (vec.empty_in room ()) items
+
+let {pub} collect_with :
+  (
+    (
+      vec a -> a -> vec a / (alloc, fail oom, e)
+    ) -> vec a -> c -> vec a / (alloc, fail oom, e)
+  ) ->
+    c -> vec a / alloc, fail oom, e :=
+  | fold items -> fold inserted (vec.empty ()) items
+
+let inserted : vec a -> a -> vec a / alloc, fail oom :=
+  | prev x -> (
+    let xs := mut prev;
+    match vec.push x xs with
+      | ok _  -> xs
+      | err _ -> fail (oom ())
+  )
 
 // There is no first item for an empty input. A singleton never calls join.
 let {pub} reduce_with :

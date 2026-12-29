@@ -1,4 +1,4 @@
-# Fold consumers
+# Fold and slice consumers
 
 Pass the left fold of the source as an ordinary function. A new collection can
 reuse these consumers as soon as it supplies that fold. No intermediate list
@@ -34,3 +34,20 @@ both values. `equivalent order x y` compares their keys.
 The [laws](../../.x/spec/46-library-laws.md#fold-consumers) specify when a
 consumer can use [monoids](algebra.md). The current implementation takes an
 explicit fold and does not require a pull iterator or automatic instance search.
+
+## Collecting into a vec
+
+Use `collect part` for the current allocation provider or
+`collect_in room part` for an explicit provider. A slice has an exact
+length, so one `vec.append` reserves the whole buffer before copying.
+An empty slice requests nothing. Items must be copyable. The
+[slice example](../../../tests/next/vecs/storage/collected.lyr) collects
+three items with just three slots and retries after a refused request.
+
+For an explicit left fold, use `items |> collect_with fold` or
+`items |> collect_with_in room fold`. The fold owns traversal and supplies
+each item by value. The accumulator grows on demand. For example,
+[three items](../../../tests/next/vecs/storage/folded.lyr) require seven
+arena slots across buffers of one, two and four slots. A refused insertion
+raises `fail oom` in the step, so the fold unwinds before the next item.
+The private vec and any uninserted item are dropped on failure.

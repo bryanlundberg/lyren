@@ -30,6 +30,11 @@ let main :=
   `region`. A provider that a call or a match gives may be any that these were
   given. The type of a vec records its region, as that of a box does, see
   [storage regions](regions.md).
+- **Default provider.** `vec.empty ()` selects the provider of the active
+  `alloc` handler or the heap outside a handler. It has the `alloc` effect
+  because the result keeps that provider, even though construction requests
+  no slots. The same [empty index and lifetime checks](../.x/tests/operations/storage/access.lyr)
+  apply to both constructors.
 - **Places.** `let xs := mut (e);` introduces a place that may change, by
   [chapter 2](../.x/spec/02-language.md#declarations-and-scope). A plain `let`
   does not, so a push into its vec is rejected for `ownership`. No chapter
@@ -400,8 +405,9 @@ and [repeated uses](../.x/tests/operations/storage/guards.lyr).
 `reserve` needs a known element layout in the
 [evaluator](../interpret/storage.md#vecs) and the
 [generator](../generate/vecs.md#fixed-storage-and-tail-guards).
-`collect_in`, `empty` with the default provider and a member with fewer
-arguments or as a value are unsupported. No
+The [collectors](../std/next/iter.md#collecting-into-a-vec) take slices
+or explicit folds. A primitive member with fewer arguments or as a value
+is unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so
 nothing but a name or `_` matches one, and a second use of it is unsupported.
 

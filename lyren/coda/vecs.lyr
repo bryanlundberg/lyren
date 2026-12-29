@@ -32,7 +32,7 @@ let lower_arena_new : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         )
     )
 
-// Lower `vec.empty_in`, `vec.len`, `vec.capacity`, `vec.view`,
+// Lower `vec.empty`, `vec.empty_in`, `vec.len`, `vec.capacity`, `vec.view`,
 // `vec.pop`, `vec.truncate`, `vec.push`, and `vec.append`.
 let lower_vec_op :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -40,6 +40,7 @@ let lower_vec_op :
     let label := next_sibling b (first_child b head);
     match member_of b label with
       | makes_empty    -> lower_vec_empty   b e f node arg at
+      | makes_here     -> lower_vec_empty   b e f node 0   at
       | gives_length   -> lower_vec_measure b e f arg  4   at
       | gives_capacity -> lower_vec_measure b e f arg  8   at
       | gives_view     -> lower_vec_view b e f arg at
@@ -55,18 +56,26 @@ let lower_vec_op :
 let lower_vec_empty : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node prov_arg at -> (
     let unit_arg := match prov_arg with
-      | 0 -> 0
+      | 0 -> next_sibling b (first_child b node)
       | _ -> next_sibling b prov_arg;
     match true with
       | _ when unit_arg = 0                -> (unsupported e missing_expression at, 0)
       | _ when 0 < next_sibling b unit_arg -> (unsupported e missing_expression at, 0)
       | _ -> (
-        let prov := match node_detail b node = call_piped with
-          | true  -> (
+        let prov := match true with
+          | _ when prov_arg = 0 -> (
+            let _ := lower_expr b e f unit_arg false;
+            match true with
+              | _ when elaborate_failed e            -> 0
+              | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+              | _ when fr_has_scopes f -> emit_load32 e f (emit_scope_word e f at) at
+              | _                      -> emit_const32 e f 0 at
+          )
+          | _ when node_detail b node = call_piped -> (
             let _ := lower_expr b e f unit_arg false;
             lower_scalar b e f prov_arg at
           )
-          | false -> (
+          | _ -> (
             let p := lower_scalar b e f prov_arg at;
             let _ := lower_expr   b e f unit_arg false;
             p
@@ -328,7 +337,7 @@ let lower_vec_alloc_copy :
 
 // Give a vec `new_cap` slots, more than it has, and go on behind that with the new
 // buffer. A refusal goes to `ref_blk`: the buffer is requested BEFORE the provider pays
-// or the old buffer goes, so the vec is as it was then.
+// or the old buffer goes, so the vec is as it was then. A null counter is the heap.
 let coda_vec_regrow :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f ref_blk vptr len cap new_cap stride al at -> (
@@ -337,12 +346,14 @@ let coda_vec_regrow :
     let copy_blk := ir_new_block e f 0 0 at;
     let upd_blk  := ir_new_block e f 0 0 at;
     let prov_p   := emit_load32 e f (heap_addr_at e f vptr 12 at) at;
+    let test_blk := ir_new_block e f 0 0 at;
+    let _        := ir_end_test e f prov_p test_blk 0 0 alc_blk 0 0;
+    let _        := ir_enter_block f test_blk;
     let left     := emit_load32 e f prov_p at;
     let no_room  := emit_binary e f op_lt_u left new_cap at;
     let _        := ir_end_test e f no_room ref_blk 0 0 alc_blk 0 0;
     let _        := ir_enter_block f alc_blk;
     let end_blk  := ir_new_i32_block e f 1;
-    let pay      := emit_binary e f op_sub left new_cap at;
     let _        := match req_grows f al with
       | false -> 0
       | true  -> (
@@ -352,14 +363,12 @@ let coda_vec_regrow :
         let grown    := req_emit_grow e f buf cap new_cap stride at;
         let _        := ir_end_test e f grown stay_blk 0 0 ask_blk 0 0;
         let _        := ir_enter_block f stay_blk;
-        let _        := emit_store32 e f prov_p pay at;
         let _        := ir_end_jump f end_blk (ir_vlist_push e f buf at) 1;
         ir_enter_block f ask_blk
       );
     let new_buf := req_emit_alloc_dyn e f new_cap stride al at;
     let _       := ir_end_test e f new_buf move_blk 0 0 ref_blk 0 0;
     let _       := ir_enter_block f move_blk;
-    let _       := emit_store32 e f prov_p pay at;
     let old_buf := emit_load32 e f vptr at;
     let _       := ir_end_test e f cap copy_blk 0 0 upd_blk 0 0;
     let _       := ir_enter_block f copy_blk;
@@ -371,6 +380,14 @@ let coda_vec_regrow :
     let _       := emit_store32 e f vptr new_buf at;
     let _       := ir_end_jump f end_blk (ir_vlist_push e f new_buf at) 1;
     let _       := ir_enter_block f end_blk;
+    let pay_blk := ir_new_block e f 0 0 at;
+    let done    := ir_new_block e f 0 0 at;
+    let _       := ir_end_test e f prov_p pay_blk 0 0 done 0 0;
+    let _       := ir_enter_block f pay_blk;
+    let pay     := emit_binary e f op_sub (emit_load32 e f prov_p at) new_cap at;
+    let _       := emit_store32 e f prov_p pay at;
+    let _       := ir_end_jump f done 0 0;
+    let _       := ir_enter_block f done;
     let _       := emit_store32 e f (heap_addr_at e f vptr 8 at) new_cap at;
     ir_blk_args_vstart f end_blk
   )

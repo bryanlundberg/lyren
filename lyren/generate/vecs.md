@@ -43,8 +43,10 @@ success
 value (2, 2, 7, 11)
 ```
 
-- **Making one.** `vec.empty_in r ()` requests nothing and keeps `r`, which serves
-  each buffer, whatever `alloc p` is around the push. A written type, a call or the
+- **Making one.** `vec.empty_in r ()` keeps `r`. `vec.empty ()` keeps the
+  [current provider](../../tests/next/vecs/storage/ambient.lyr), including
+  the heap. Neither requests slots. The saved provider serves each buffer,
+  whatever `alloc p` is around the push. A written type, a call or the
   first element tells what the elements are. So does a call that takes the place of the
   vec, since its function fills the input again or hands it on. A clause that holds
   the loan of such a vec learns them from a call or a push inside it, if they copy,
@@ -356,6 +358,5 @@ local provider is a fault while a vec that it serves lives, see
 - `main` cannot give a vec.
 - A generic function takes no vec whose elements nothing tells, as
   `count (vec.empty_in r ())`.
-- `collect_in`.
 
 [Programs of vecs](../../tests/compiler/placement/vecs.md) show each point.

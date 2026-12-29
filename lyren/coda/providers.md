@@ -43,8 +43,13 @@ memory is at the start.
 
 `box e` runs `e` first, so a refused request drops the value. `box.init e` asks first
 and skips `e`. The slot stays spent when `e` then fails, and a drop gives no slot back,
-as [chapter 25](../.x/spec/25-placement.md) lets an arena do. A vec asks the provider
-that it was made with and never the word.
+as [chapter 25](../.x/spec/25-placement.md) lets an arena do.
+
+`vec.empty ()` saves the word in the vec header. `vec.empty_in p ()` saves
+the address of the counter of `p`. On growth, [both](vecs.lyr) read the
+saved address. Zero skips the slot check and debit. A nonzero counter
+pays only after a successful extension or replacement of the buffer.
+See [captured_provider](../../tests/compiler/coda/next/vec_programs.txt).
 
 A `box` may be lowered before the scope that serves it. So
 [`fr_find_scopes`](providers.lyr) goes through the node records first, and only in a

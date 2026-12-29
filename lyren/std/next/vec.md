@@ -5,8 +5,13 @@
 `env.std.vec` works on a [vec](../../elaborate/vecs.md) in place: it searches
 one, brings its items in order and throws some of them out. The operations of the
 prelude, `vec.push`, `vec.append`, `vec.pop`, `vec.truncate`, `vec.len`,
-`vec.view` and `vec.empty_in`, keep their names beside these once a program imports
+`vec.view`, `vec.empty` and `vec.empty_in`, keep their names once a program imports
 the module.
+
+`vec.empty ()` keeps the current allocation provider. `vec.empty_in r ()`
+selects `r`. Both start at capacity zero. To copy a slice into a new vec
+use `vec.collect part` or `vec.collect_in r part`, also available from
+[env.std.iter](iter.md#collecting-into-a-vec).
 
 Both execution modes run the named imports of `fixed`, `try_push`, `pop`,
 `view`, `push`, `reserve`, `spare`, `write`, `put` and `finish`. See the

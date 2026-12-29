@@ -1,7 +1,7 @@
 // Growable vecs of chapter 43, whose runtime is runtime_vecs.lyr. The value of
 // a vec is the block that holds its elements' buffer, its length, its capacity and
 // its provider. It is owned as an array is, and the last owner drops it. The members of
-// the prelude's vec that the checker reads are empty_in, len, capacity and push,
+// the prelude's vec that the checker reads are empty, empty_in, len, capacity and push,
 // append, which appends.lyr has, pop, truncate and view, which pops.lyr has, and turn and
 // pour, which vec_turns.lyr has.
 //
@@ -38,6 +38,9 @@ let lower_vec : bytes -> bytes -> u32 -> (u32, u32) :=
       | makes_empty -> match count with
         | 2 -> make_vec g b first second at
         | _ -> failed_pair (lacking g lacking_input at)
+      | makes_here  -> match count with
+        | 1 -> make_vec g b 0 first at
+        | _ -> failed_pair (lacking g lacking_input at)
       | pushes  -> match count with
         | 2 -> push_element g b node first second at
         | _ -> failed_pair (lacking g lacking_input at)
@@ -68,11 +71,12 @@ let lower_vec : bytes -> bytes -> u32 -> (u32, u32) :=
       | no_member -> lower_vec_storage g b node first second count at
   )
 
-// vec.empty_in r () keeps the provider and requests nothing. What it holds is open
-// until a written type, a call or the first element tells it.
+// A missing provider node selects the current handler at construction.
 let make_vec : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b provider unit at -> (
-    let (ty, operand) := lower g b provider;
+    let (ty, operand) := match provider with
+      | 0 -> (type_provider, 0)
+      | _ -> lower g b provider;
     let _ := match true with
       | _ when generation_failed g -> 0
       | _ when ty = type_provider  -> 0
@@ -84,13 +88,15 @@ let make_vec : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when generation_failed g          -> (0, 0)
       | _ when opposite (given = type_unit) -> mistyped g b unit
       | _ -> (
-        let vec := fresh_variable g at;
-        let _   := note_effect g;
-        let _   := emit_binding g vec;
-        let _   := emit_text    g "vec_new m ";
-        let _   := emit_operand g b operand;
-        let _   := emit_byte g 59;
-        let _   := set_region g vec (region_of g operand);
+        let vec    := fresh_variable g at;
+        let _      := note_effect g;
+        let _      := emit_binding g vec;
+        let _      := emit_text    g "vec_new m ";
+        let region := match provider with
+          | 0 -> (let _ := emit_text g "(word_at m 0)"; load_word g 84)
+          | _ -> (let _ := emit_operand g b operand; region_of g operand);
+        let _ := emit_byte g 59;
+        let _ := set_region g vec region;
         (vec_type g 0 at, vec)
       )
   )

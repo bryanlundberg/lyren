@@ -103,9 +103,10 @@ A box is a level of a value, and a value has at most 16, as
   requesting storage. A zero stride needs no provider. For the first growth
   write the element type on the vec or its parameter. An inferred integer
   stride survives a pop. A layout the evaluator cannot determine is unsupported.
-- **Construction.** `vec.empty_in r ()` requests no slot. The vec keeps
-  `r`, and each later request goes there, also inside `with (alloc q) (e)` and
-  in a function that is only lent the vec.
+- **Construction.** `vec.empty_in r ()` keeps `r`. For `vec.empty ()`, `r` is the
+  current provider, or zero for the heap. Neither requests slots. Each later
+  request goes to that same provider, also inside `with (alloc q) (e)` and in
+  a function that is only lent the vec.
 - **Growth.** A push into a full vec of capacity c asks `r` for a new buffer
   of max(1, 2c) slots, so five pushes ask for 1, 2, 4 and 8. The arena counts
   all 15, since it takes no buffer back. The elements then move in order, and a
