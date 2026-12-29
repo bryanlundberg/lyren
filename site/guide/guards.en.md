@@ -1,28 +1,34 @@
 # Ordered guards
 
-Read one byte and decide whether it is an ASCII digit. The order of the guards lets you test one boundary at a time.
+Read the first byte of a string and decide whether it is an ASCII digit. The order of the guards lets you test one boundary at a time.
 
 :::hint Which branch handles empty input?
-The end of the stream is 4294967295. Look for the branch that handles it before comparing byte values.
+Look for the clause that handles `none` before the guards compare any bytes.
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8),
+  option.(none, option, some),
+  text.(str, string),
+)
+
+let env.std.io.(println)
 
 let main :=
   | () -> (
-    let _ := write (classify (read 0));
-                 // ^?
-    write 10
+    let input := str.bytes "7";
+    println (classify (slice.get 0 input))
+          // ^?
   )
 
-let classify : u32 -> u32 :=
-  | b -> match b with
-    | 4294967295    -> 45
-    | _ when b < 48 -> 63
-    | _ when b < 58 -> 68
-    | _             -> 63
+let classify : option (ref u8) -> string :=
+  | none               -> "-"
+  | some b when b < 48 -> "?"
+  | some b when b < 58 -> "D"
+  | some _             -> "?"
 
 ```
 
@@ -32,13 +38,13 @@ Open in Playground
 
 ## Run it {#section-1}
 
-Set standard input to `7`. Expect `D` followed by a line break.
+Run with `"7"` in `main`. Edit this string for each experiment. Expect `D` followed by a line break.
 
 ## Trace the first match {#section-2}
 
-The character `7` is byte 55. It skips the first two arms, satisfies `55 < 58` and produces 68, the code for D. At that point the earlier guard has already ruled out everything below 48.
+`str.bytes` gives a view of the UTF-8 bytes. The first byte of `"7"` is 55. The lookup returns `some b`, with `b` referring to that byte. The pattern `none` fails, as does `55 < 48`. The next guard succeeds because `55 < 58`. The result is `"D"`.
 
-When input ends, `read 0` returns 4294967295. This sentinel lies outside the byte range. The first arm maps it to a hyphen. Never send the sentinel directly to `write`.
+The earlier guard already ruled out everything below 48. Only values from 48 through 57 can reach the digit clause.
 
 ## Try a change {#section-3}
 
@@ -48,43 +54,43 @@ Try `/`, `0`, `9` and `:` separately. Now swap the two guarded lines and try `/`
 The original answers are `?`, `D`, `D` and `?`. The slash has value 47, so the swapped test `47 < 58` accepts it too early. Restore the lower bound first.
 :::
 
-## The zero in `read 0` {#read}
+## Choose a byte by index {#read}
 
-Enter `7A` as standard input. Each `read 0` takes the next byte and advances the input by one. S0 ignores the value of the argument. The zero specifies neither an index nor a byte count.
+Try `"7A"`. The zero in `slice.get 0 input` selects the first byte. Change just the index to 1 to select `A`. You get `?`. Change it to 2 to go past both bytes and you get `-`.
 
-Insert `let _ := read 0;` just before the first write. The extra read consumes `7`, so the next read gets `A`. The output changes from `D` to `?`.
+A lookup leaves the input unchanged. In the [S0 stream example](/learn/streams/), each call to `read 0` advances the stream. There the argument is ignored.
 
-## Tell an empty stream from a blank line {#empty}
+## Tell an empty string from a blank line {#empty}
 
-Remove the extra read and clear the input completely. When no byte remains, `read` returns `4294967295`, the largest `u32`. This is the end-of-file marker, or EOF. The first case prints `-`.
+Restore index 0. The empty string `""` has no byte there, so `slice.get` returns `none` and the first clause gives `-`.
 
-Now enter just a newline. Its value is 10, so `10 < 48` succeeds and you get `?`. This experiment distinguishes two inputs that can look identical in the editor.
+Try `"\n"`. The line feed has value 10, so `10 < 48` succeeds and you get `?`.
 
 ## An upper bound that leaves out 9 {#upper-bound}
 
 Suppose `7` still gives `D` but `9` gives `?`. In the [boundary experiment](#section-3), keep the lines in their original order and change `b < 58` to `b < 57`. Walk through the last two digits.
 
 - `8` is 56. It passes the lower boundary and `56 < 57` succeeds.
-- `9` is 57. It reaches the same guard, but `57 < 57` fails. The final wildcard returns 63.
-- `:` is 58. It also reaches the wildcard, just as it did before.
+- `9` is 57. It reaches the same guard, but `57 < 57` fails. The final clause returns `"?"`.
+- `:` is 58. It also reaches the final clause, just as it did before.
 
 Restore 58, the first value you want to exclude. Test both `9` and `:`. Raising the limit to 59 would fix the digit while accidentally admitting the colon.
 
 ## Read twice and predict both marks {#two-reads}
 
-In the original program, repeat the binding `let _ := write (classify (read 0));` on the next line. Keep just one final `write 10`. Enter `7` without pressing Return. Will the second mark repeat the first?
+Replace the `println` line with `println "${classify (slice.get 0 input)}${classify (slice.get 1 input)}"`. Try `"7"` first. What if you use the same index twice?
 
-The first read takes 55. Both guards inspect that same 55, so reaching the second guard costs no extra byte. The next call to `read` finds EOF and the output is `D-`. Add a newline to the input and it becomes `D?` because the [second byte is now 10](#empty). Empty input gives `--`. Neither read finds a byte.
+The second lookup finds no byte, so you get `D-`. With index 0 in both places you get `DD`. Restore indices 0 and 1. The string `"7\n"` gives `D?` because the [second byte is 10](#empty). Empty input gives `--`.
 
 ## Keep the digit you recognized {#echo-digit}
 
-Go back to one read. Replace only `68` with `b`. Which inputs can now reach `write` unchanged? The EOF arm has already returned 45, and the first guard has handled values below 48. The successful second guard leaves precisely 48 through 57.
+Return to one lookup. Replace `"D"` with `"${u8 b - 48}"`. The guard order guarantees a byte from 48 through 57, so subtracting the [ASCII offset](/learn/hello/#decimal-digits) gives a number from 0 through 9.
 
-With `0` the program writes 48 and you see `0`. With `7` it writes 55 and you see `7`. If you return `b - 48` instead, the latter becomes the number 7. That fits in a byte but loses the [ASCII offset](/learn/hello/#decimal-digits) needed to display the digit. Keep `b` for display and subtract 48 when you need the number for arithmetic.
+For `"7"`, the byte is 55. The subtraction gives the number 7 and interpolation writes that number as the digit `7`. Try `"/"` and `":"` too. Neither reaches the subtraction.
 
 ## Workshop — capitalize parts labels {#guards-labels}
 
-Prepare labels for a shelf. Convert lowercase ASCII letters in part numbers to capitals and keep digits, hyphens and spaces in place. Open [uppercase.lyr](/playground/?example=uppercase) in Playground. Start with the [test input](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr), `hello, playground` followed by a newline. Expect `HELLO, PLAYGROUND` and a newline. Conversion continues on both sides of the comma and the single space survives.
+Prepare labels for a shelf. Convert lowercase ASCII letters in part numbers to capitals and keep digits, hyphens and spaces in place. Open the S0 program [uppercase.lyr](/playground/?example=uppercase) in Playground. Start with the [test input](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr), `hello, playground` followed by a newline. Expect `HELLO, PLAYGROUND` and a newline. Conversion continues on both sides of the comma and the single space survives.
 
 Now try `az-19 B`. Of the values read by `copy`, only the end marker never reaches `upper`. The rest pass through one at a time. Only the first two bytes change. How can one guard check both ends of the lowercase alphabet?
 
@@ -109,6 +115,6 @@ The rule gives `Ax 3x4 3xA`. The target is `AX 3x4 3XA`. The last two items shar
 ## Sources {#section-4}
 
 :::sources
-[S0 · Guards](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#guarded-literals-in-revision-6) ·
+[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
 [S0 · I/O](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#evaluation)
 :::

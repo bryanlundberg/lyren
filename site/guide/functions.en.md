@@ -102,7 +102,7 @@ Keep the new clause and pass `"0"` and `0` to `describe` in turn. Which labels a
 
 The labels are `one byte` and `zero`. The quoted digit is a one-byte body. The number 0 supplies the length directly. Removing the wildcard gives [E53](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/clauses/README.md#diagnostics-and-negative-replay). A length of 2, for instance, has nowhere to go. The checker requires coverage of every possible value of the input type.
 
-[Next](/learn/guards/), use S0 to read a byte and make the choice.
+[Next](/learn/guards/), choose a mark for the first byte with ordered guards.
 
 ## Sources {#section-4}
 

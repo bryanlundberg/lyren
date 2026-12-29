@@ -7,41 +7,42 @@ Give the program just A, without a newline. Which symbol will it print when the 
 :::
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  array.(slice),
+  num.(u8),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
 
-let result := (
-  | complete u32
+let env.std.(encoding.hex, io.(println))
+
+let packet := (
+  | complete u8
   | missing
 )
 
 let main :=
-  | () -> (
-    let _ := match first_two () with
-                // ^?
-      | complete n -> write n
-      | missing    -> write 63;
-    write 10
-  )
+  | () -> match first_two (str.bytes "AZ") with
+             // ^?
+    | missing    -> println "?"
+    | complete n -> (
+      let data := [n];
+      match str.from_utf8 data[0..1] with
+        | ok letter -> println "${letter}"
+        | err _     -> println (hex.encode hex.upper data[0..1])
+    )
 
-let first_two : () -> result :=
-  | () -> (
-    let a := read 0;
-    match a with
-      | 4294967295 -> missing
-      | _ -> (
-        let b := read 0;
-        match b with
-          | 4294967295 -> missing
-          | _          -> complete (larger a b)
-      )
-  )
+let first_two : bytes -> packet :=
+  | input -> match slice.get 0 input with
+    | none   -> missing
+    | some a -> match slice.get 1 input with
+      | none   -> missing
+      | some b -> complete (larger (u8 a) (u8 b))
 
-let larger : u32 -> u32 -> u32 :=
-  | a b -> match a < b with
-    | true  -> b
-    | false -> a
+let larger : u8 -> u8 -> u8 :=
+  | a b when a < b -> b
+  | a _            -> a
 
 ```
 
@@ -51,20 +52,20 @@ Open in Playground
 
 ## Run it {#section-1}
 
-Set standard input to `AZ`. Expect `Z` followed by a line break.
+Run with `"AZ"` in `main`. Change this string for the following experiments. Expect `Z` followed by a line break.
 
 ## Make failure visible in the type {#section-2}
 
-The type `result` has two alternatives. Only `complete` carries a number. When the first byte is missing, the function finishes before requesting a second one.
+The type `packet` has two alternatives. Only `complete` carries a number. When the first byte is missing, the function finishes before requesting a second one.
 
 With `AZ`, the two reads yield 65 and 90. The function returns `complete 90`. Only `main` decides how to display that value or what to print for `missing`. Extra bytes are deliberately ignored.
 
 ## Try a change {#section-3}
 
-Run with just `A` and no trailing newline. Repeat with `A` followed by a newline. Can a single printed letter count as a complete record?
+Try `"A"` and then `"A\n"`. Can a single printed letter count as a complete record?
 
 :::answer Check your answer
-Without a newline the second read sees the end of input and you get `?`. With a newline the second byte is 10. The larger of 65 and 10 is 65, so you get `A`. Try extending `result` with an `empty` case to distinguish zero bytes from one.
+Without a newline the second read sees the end of input and you get `?`. With a newline the second byte is 10. The larger of 65 and 10 is 65, so you get `A`. Try extending `packet` with an `empty` case to distinguish zero bytes from one.
 :::
 
 ## Work backwards from the output {#cases}
@@ -75,19 +76,19 @@ Compare `?` with `??` next. The first input gives `missing` and the second gives
 
 ## Find the read that failed {#short-read}
 
-Trace the [two reads](#section-2) with an empty input. The first call returns `4294967295`. The outer match selects `missing` and skips the entire branch that binds `b`. With just `A`, the first call returns 65 and the inner match sees the end of input. Both paths reach the same arm in `main`. By then it is too late to tell which read failed.
+Trace the [two lookups](#section-2) with `""`. The first returns `none`. The outer match selects `missing` and skips the second lookup. With `"A"`, the first lookup returns a reference to byte 65 and the inner match sees `none`. Both paths reach the same arm in `main`.
 
-To finish the `empty` variation, add `| empty` to `result` and change only the outer end-of-input arm to return `empty`. In `main` add `| empty -> write 48` before the `missing` arm. Empty input now prints `0`, a lone `A` prints `?` and `AA` prints `A`. If both short inputs print `0`, inspect the inner arm first.
+To finish the `empty` variation, add `| empty` to `packet` and change only the outer `none` arm to return `empty`. In `main` add `| empty -> println "0"` before the `missing` arm. Empty input now prints `0`, a lone `A` prints `?` and `AA` prints `A`. If both short inputs print `0`, inspect the inner arm first.
 
-## Catch a byte that slipped through {#sentinel}
+## Keep missing data separate from zero {#sentinel}
 
-Suppose you remove the inner match and always return `complete (larger a b)`. The test with `AZ` still passes. Try `A` alone. The comparison `65 < 4294967295` is true, so `larger` returns the end marker. The call to `write` [traps on values above 255](/learn/reading/#io).
+Change the inner `none` arm to `complete (u8 a)`, as if a missing second byte were zero. The test with `"AZ"` still passes. Try `"A"` alone. It now prints `A`, falsely reporting a complete record. Restore `missing` before going on.
 
-Why did Check allow the comparison? Both numbers fit in `u32`, the input type of `larger`. The two matches establish a narrower fact. On the path to `complete`, both numbers came from successful byte reads. Restore the inner match before comparing them.
+A complete pair of bytes can be just one character. In UTF-8, `"é"` contains `C3 A9`. The larger byte `C3` starts a character but cannot stand alone. The `err` arm displays its hexadecimal digits so you can see which byte was selected.
 
 ## Locate the missing comma {#frame-end}
 
-The [frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/frames.lyr) reads a decimal length, a colon, the data and a comma. Count positions from zero in `2:AZ,`. The payload starts at 2 and the comma belongs at 4. In `payload_at`, the three remaining bytes cover two data bytes and one delimiter. The parser prints `AZ` and resumes at 5.
+The S0 [frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/frames.lyr) reads a decimal length, a colon, the data and a comma. Count positions from zero in `2:AZ,`. The payload starts at 2 and the comma belongs at 4. In `payload_at`, the three remaining bytes cover two data bytes and one delimiter. The parser prints `AZ` and resumes at 5.
 
 Remove the comma. Only two bytes remain, so the parser reports `frame past the input` at byte 2, where the payload starts. Replace the comma with `!` instead. Now three bytes remain and the parser can inspect byte 4. It reports `no comma` there. The different offsets tell you which check ran first.
 
@@ -119,13 +120,13 @@ At 1024 bytes total, the next read in `fill` reaches the end of input. The call 
 
 Keep `first_two` and `larger` intact. Print a leading `+` only on success. Write down the expected output for `A`, `AZ` and `??` before changing the program.
 
-Replace the expression after `complete n` with `(let _ := write 43; write n)`. Expect `?`, `+Z` and `+?` respectively. Leave the final newline outside the match because both cases need it.
+Import `io.(print, println)` and insert `print "+";` before `let data` in the `complete` arm. Expect `?`, `+Z` and `+?` respectively. The following `println` ends the line.
 
 Continue to [Borrowed slices](/learn/native/) to check for two available bytes before reading either one.
 
 ## Sources {#section-4}
 
 :::sources
-[S0 · Patterns](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#source) ·
+[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
 [Frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/frames.lyr)
 :::

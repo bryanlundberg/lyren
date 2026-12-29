@@ -102,7 +102,7 @@ S0 の例 [clauses.lyr](/ja/playground/?example=clauses) を Playground で開�
 
 答えは `one byte` と `zero` です．引用符の中の数字は 1 バイトの本文です．数の 0 は長さそのものです．`_` を消すと [E53](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/clauses/README.md#diagnostics-and-negative-replay) になります．たとえば長さ 2 に一致する節がありません．検査ではその型で受け取れる値をすべて扱う必要があります．
 
-[次の章](/ja/learn/guards/)では S0 で 1 バイトを読み，値を選びます．
+[次の章](/ja/learn/guards/)では ガードを順に調べて，先頭のバイトに対応する記号を選びます．
 
 ## 参照資料 {#section-4}
 

@@ -84,13 +84,39 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
     assert.ok(reply.ok, reply.error)
     assert.equal(reply.output, name === 'hello' ? 'M\n' : '--\n')
   }
-  const legacy = programFragment(lessonDialect('guards'), example('guards'), '7')
+  const legacy = programFragment(lessonDialect('streams'), example('streams'), '7')
   const link = new URLSearchParams(legacy.slice(1))
   assert.equal(link.has('dialect'), false)
   assert.equal(link.get('input'), '7')
   const bad = await full('check', example('functions').replace('signal true', 'signal 1'))
   assert.equal(bad.ok, false)
   assert.equal(bad.diagnostics[0].code, 'N30')
+})
+
+test('indexed lessons distinguish missing bytes from data', async () => {
+  await checkLessons([
+    ['guards', '7', 'D\n', [
+      ['', '-\n'], ['\n', '?\n'], ['/', '?\n'], ['0', 'D\n'], ['9', 'D\n'], [':', '?\n'],
+      ['7A', 'D\n'], ['あ', '?\n'], ['7A', '?\n', ['slice.get 0', 'slice.get 1']],
+      ['9', '?\n', ['b < 58', 'b < 57']], ['7', '7\n', ['"D"', '"${u8 b - 48}"']]
+    ]],
+    ['packets', 'AZ', 'Z\n', [
+      ['', '?\n'], ['A', '?\n'], ['A\n', 'A\n'], ['ZA', 'Z\n'], ['ZZ', 'Z\n'],
+      ['AZ!', 'Z\n'], ['?', '?\n'], ['??', '?\n'], ['é', 'C3\n']
+    ]]
+  ])
+})
+
+test('the packet lesson can distinguish a missing first byte from a short record', async () => {
+  const source = example('packets')
+    .replace('  | missing\n', '  | missing\n  | empty\n')
+    .replace(/none( +)-> missing/, 'none$1-> empty')
+    .replace(/(    \| missing +->)/, '    | empty -> println "0"\n$1')
+  for (const [input, output] of [['', '0\n'], ['A', '?\n'], ['AA', 'A\n']]) {
+    const reply = await full('run', source.replace('"AZ"', JSON.stringify(input)))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, output)
+  }
 })
 
 test('the two wrappers keep equal numbers distinct', async () => {
@@ -162,7 +188,7 @@ test('byte lessons stop at LF and expose invalid UTF-8 in hex', async () => {
 
 // The sample lives in the source. Some exercises also change a guard or argument.
 async function checkLessons(lessons) {
-  const { lessonDialect } = await import('../public/playground/lessons.js')
+  const { lessonDialect, programFragment } = await import('../public/playground/lessons.js')
   for (const [name, sample, expected, edits] of lessons) {
     const dialect = lessonDialect(name)
     assert.equal(dialect, 'full')
@@ -176,7 +202,10 @@ async function checkLessons(lessons) {
         assert.ok(code.includes(edit[0]), name)
         code = code.replace(...edit)
       }
-      const reply = await ask('run', code, '', dialect)
+      const link = new URLSearchParams(programFragment(dialect, code, '').slice(1))
+      assert.equal(link.get('dialect'), 'full')
+      assert.equal(link.get('code'), code)
+      const reply = await ask('run', link.get('code'), '', link.get('dialect'))
       assert.ok(reply.ok, name + ': ' + reply.error)
       assert.equal(reply.output, output, name + ' ' + JSON.stringify(input))
       assert.equal(reply.written, Buffer.byteLength(output), name)
