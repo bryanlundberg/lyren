@@ -1,0 +1,67 @@
+// The model tracks a single place h during evaluation of one call.
+// A direct loan lasts through the call. A read in an argument's own
+// call ends before an exclusive reservation becomes active.
+let env.core.(arith.(div, mod), num.(u32))
+
+let {pub} loan_state := (
+  | loan_clear
+  | loan_shared
+  | loan_reserved
+  | loan_moved
+  | loan_conflict
+)
+
+// An owned argument and close both move the handle. A nested write
+// needs the place free but leaves it free when it returns.
+let {pub} loan_step : loan_state -> u32 -> loan_state :=
+  | loan_clear  0 -> loan_shared
+  | loan_shared 0 -> loan_shared
+  | loan_clear 1  -> loan_reserved
+  | loan_clear 2  -> loan_moved
+  | loan_moved 3  -> loan_conflict
+  | state 3       -> state
+  | loan_clear 4  -> loan_clear
+  | loan_clear 5  -> loan_moved
+  | _ _           -> loan_conflict
+
+// For a u32, both owned forms are temporary reads.
+let {pub} copy_step : loan_state -> u32 -> loan_state :=
+  | state 2    -> loan_step state 3
+  | state 5    -> loan_step state 3
+  | state form -> loan_step state form
+
+// Count the first conflicting argument from one. A one-argument
+// program carries a sentinel in the second position.
+let {pub} arm_break : u32 -> u32 -> u32 -> u32 :=
+  | count first second -> match arm_form_step loan_clear first with
+    | loan_conflict    -> 1
+    | _ when count = 1 -> 0
+    | state -> match arm_form_step state second with
+      | loan_conflict -> 2
+      | _             -> 0
+
+// The six ordinary forms precede the nine ordered pairs of arms.
+// Both alternatives start at the same state. Any conflict rejects,
+// and either arm moving h makes it unavailable after the match.
+let {pub} arm_form_step : loan_state -> u32 -> loan_state :=
+  | state form when form < 6  -> loan_step state form
+  | state form when form < 15 -> (
+    let code := form - 6;
+    let a    := arm_step state (div code 3);
+    let b    := arm_step state (mod code 3);
+    combine state a b
+  )
+  | _ _ -> loan_conflict
+
+let {pub} arm_step : loan_state -> u32 -> loan_state :=
+  | state 0 -> state
+  | state 1 -> loan_step state 3
+  | state 2 -> loan_step state 5
+  | _ _     -> loan_conflict
+
+let combine : loan_state -> loan_state -> loan_state -> loan_state :=
+  | _ loan_conflict _ -> loan_conflict
+  | _ _ loan_conflict -> loan_conflict
+  | _ loan_moved _    -> loan_moved
+  | _ _ loan_moved    -> loan_moved
+  | state _ _         -> state

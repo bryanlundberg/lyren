@@ -250,9 +250,9 @@ The rows and cases are single examples. [loans.lyr](loans.lyr) checks the
 loan rules over every program that lends one handle `h` to a call of one
 or two arguments, each `h` for a `ref`, a `mut` or an owned input, or
 `(peek h)`, `(bump h)` or `(close h)`, whose own call reads, writes or
-takes `h`: 42 programs. A model written from the specification, not from
-the checker, follows `h` through the arguments: a direct argument lends
-it until the call returns, an exclusive loan takes effect as the call
+takes `h`. The [full Lyren model](transitions/transitions.lyr) follows the
+specification independently of the checker in all 42 programs. A direct
+argument lends `h` until the call returns, an exclusive loan takes effect as the call
 starts, and an argument's own call ends before that. It names the first
 argument that breaks a rule. The checker must print `accepted` when
 there is none, and otherwise `rejected ownership` at that argument's `h`.

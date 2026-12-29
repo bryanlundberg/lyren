@@ -19,6 +19,10 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
+let env.package.compiler.destruction.transitions.(
+  arm_break, arm_form_step, arm_step, copy_step, loan_clear, loan_conflict,
+  loan_state, loan_step
+)
 
 let loan_forms := 6
 
@@ -92,13 +96,13 @@ let power : u32 -> u32 -> u32 :=
 // Check one program of count arguments in which h has the type held.
 let check_loan : bytes -> bytes -> lent_place -> u32 -> u32 -> held_place -> u32 :=
   | dir buffer lent index count held -> (
-    let broken := first_break lent index count 0 0;
+    let broken := first_break lent index count 0 loan_clear;
     let (text, place) := loan_program lent index count broken held;
     check_text dir buffer text (loan_expected broken place)
   )
 
 // The first argument, counting from one, whose h breaks a rule, or zero.
-let first_break : lent_place -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let first_break : lent_place -> u32 -> u32 -> u32 -> loan_state -> u32 :=
   | lent index count i state -> match i with
     | _ when i = count -> 0
     | _ -> (
@@ -107,8 +111,8 @@ let first_break : lent_place -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | noncopyable -> loan_step state form
         | copyable    -> copy_step state form;
       match next with
-        | 4 -> i + 1
-        | _ -> first_break lent index count (i + 1) next
+        | loan_conflict -> i + 1
+        | _             -> first_break lent index count (i + 1) next
     )
 
 // The form of argument i, the first one most significant in index.
@@ -117,46 +121,6 @@ let form_at : u32 -> u32 -> u32 -> u32 :=
     let later := count - 1 - i;
     index / power loan_forms later % loan_forms
   )
-
-// What a handle holds before an argument: 0 nothing, 1 a shared loan of
-// the call, 2 its exclusive loan, 3 a move. Return the state after the
-// argument, or 4 when its h breaks a rule.
-let loan_step : u32 -> u32 -> u32 :=
-  | state form -> match form with
-    | 0 -> match state with
-      | 0 -> 1
-      | 1 -> 1
-      | _ -> 4
-    | 1 -> match state with
-      | 0 -> 2
-      | _ -> 4
-    | 2 -> match state with
-      | 0 -> 3
-      | _ -> 4
-    | 3 -> match state with
-      | 3 -> 4
-      | _ -> state
-    | 4 -> match state with
-      | 0 -> 0
-      | _ -> 4
-    | _ -> match state with
-      | 0 -> 3
-      | _ -> 4
-
-// The same for a u32. An owned input and (take h) copy it, which reads it
-// and ends at once, so nothing ever moves it.
-let copy_step : u32 -> u32 -> u32 :=
-  | state form -> match form with
-    | 0 -> match state with
-      | 2 -> 4
-      | _ -> 1
-    | 1 -> match state with
-      | 0 -> 2
-      | _ -> 4
-    | 4 -> match state with
-      | 0 -> 0
-      | _ -> 4
-    | _ -> state
 
 // The program's text and the offset of the h that argument number broken
 // passes, or zero when broken is zero.
@@ -312,7 +276,7 @@ let loan_expected : u32 -> u32 -> bytes :=
 let loan_breaks : lent_place -> u32 -> u32 -> u32 -> u32 :=
   | lent index count rejected -> match index with
     | _ when index = power loan_forms count -> rejected
-    | _ -> match first_break lent index count 0 0 with
+    | _ -> match first_break lent index count 0 loan_clear with
       | 0 -> loan_breaks lent (index + 1) count rejected
       | _ -> loan_breaks lent (index + 1) count (rejected + 1)
 
@@ -342,7 +306,7 @@ let check_reborrows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :
             process_exit 0
           )
           | _ -> expect_exit pid 0 "reborrow program";
-        let broken := match first_break noncopyable index count 0 0 with
+        let broken := match first_break noncopyable index count 0 loan_clear with
           | 0 -> 0
           | _ -> 1;
         check_reborrows dir buffer (index + 1) count (programs + 1) (rejected + broken)
@@ -483,9 +447,9 @@ let arm_program : u32 -> u32 -> u32 -> (bytes, bytes) :=
     let second_start := size opening + size first_text + 1;
     let expected     := match arm_break count first second with
       | 0 -> loan_expected 0 0
-      | 1 -> loan_expected 1 (size opening + arm_break_place 0 first)
+      | 1 -> loan_expected 1 (size opening + arm_break_place loan_clear first)
       | _ -> (
-        let state := arm_form_step 0 first;
+        let state := arm_form_step loan_clear first;
         loan_expected 2 (second_start + arm_break_place state second)
       );
     (text, expected)
@@ -518,45 +482,9 @@ let arm_text : u32 -> bytes :=
     | 1 -> "peek h"
     | _ -> "close h"
 
-// Which of the arguments first breaks a rule, counting from one, or zero.
-let arm_break : u32 -> u32 -> u32 -> u32 :=
-  | count first second -> (
-    let state := arm_form_step 0 first;
-    match state with
-      | 4                -> 1
-      | _ when count = 1 -> 0
-      | _ when arm_form_step state second = 4 -> 2
-      | _                                     -> 0
-  )
-
-let arm_form_step : u32 -> u32 -> u32 :=
-  | state form -> match form with
-    | _ when form < loan_forms -> loan_step state form
-    | _                        -> match_step state (form - loan_forms)
-
-// What h holds after a match whose arms are code / 3 and code % 3, or 4
-// when an arm breaks a rule.
-let match_step : u32 -> u32 -> u32 :=
-  | state code -> (
-    let first  := arm_step state (code / 3);
-    let second := arm_step state (code % 3);
-    match first with
-      | 4                 -> 4
-      | _ when second = 4 -> 4
-      | 3                 -> 3
-      | _ when second = 3 -> 3
-      | _                 -> state
-  )
-
-let arm_step : u32 -> u32 -> u32 :=
-  | state arm -> match arm with
-    | 0 -> state
-    | 1 -> loan_step state 3
-    | _ -> loan_step state 5
-
 // Where the h that breaks a rule starts in an argument, from what h held
 // before it. In a match the first arm that breaks one decides.
-let arm_break_place : u32 -> u32 -> u32 :=
+let arm_break_place : loan_state -> u32 -> u32 :=
   | state form -> match form with
     | _ when form < loan_forms -> form_place noncopyable form
     | _ -> (
@@ -564,8 +492,8 @@ let arm_break_place : u32 -> u32 -> u32 :=
       let opening := size (match_opening 0);
       let skipped := size (arm_text (code / 3)) + size (match_between 0);
       match arm_step state (code / 3) with
-        | 4 -> opening + arm_place (code / 3)
-        | _ -> opening + skipped + arm_place (code % 3)
+        | loan_conflict -> opening + arm_place (code / 3)
+        | _             -> opening + skipped + arm_place (code % 3)
     )
 
 // Where h starts in an arm.
