@@ -275,10 +275,9 @@ longer for a word that two stores have written.
 ## A load that nobody reads
 
 A program that reads one field of a record often reads all words of it. A load whose
-result nobody reads does nothing if it cannot trap. `checks` knows that for an address
-that the last check of the block covers, as above for a load between two checks, and for
-a literal address. It drops the load, and the `dead` behind it drops the sum that was the
-address:
+result nobody reads does nothing if it cannot trap. `checks` knows that
+for a literal address or one covered by a check on every way to the load.
+It drops the load, and `dead` drops the sum that was the address.
 
 ```text
 a = lt_u p 65521; check a
@@ -312,14 +311,35 @@ with more bytes, one behind an access that only some ways pass, and the first on
 In a module with [threads](threads.md) all of them stay, since the interpreter tells of a race at
 such a load.
 
-A load behind a call stays if only a check in front of the call covers its address, since the
-pass does not look back over one for that.
+### Dominating checks
+
+A call can change every byte and still leave the address in bounds.
+Branching to another block also preserves a bound on the same value.
+Either ends the chance to tighten the earlier check. Its implication
+for an access still holds if the check dominates the access.
+
+After counting readers, clear the comparison slots in [checks](checks.lyr)
+and refill them in instruction order. Otherwise a check later in the
+same block could appear to cover an earlier load. Record the block of
+the check, which may differ from the block defining the comparison.
+Read its [updated limit](stand.lyr) if another check has joined it.
+One slot per base can lose an older proof when a sibling writes there.
+Test dominance before using the slot.
+
+In [guarded_loads](../../tests/compiler/coda/graph/modules/guarded_loads.coda),
+the check in `both` covers both paths to the load. In `arm` one path
+skips it and in `after` the load precedes it. In `narrow` only the
+tighter limit covers the last word. In `loop` one proof covers all
+three turns. Compare the
+[result](../../tests/compiler/coda/graph/modules/guarded_loads_less.coda),
+[calls](../../tests/compiler/coda/graph/access_actions.txt) and
+[steps](../../tests/compiler/coda/graph/steps.txt).
 
 ### Scaled accesses
 
 For w bytes at y, the last valid start is memory size minus w. Ask
 [the field test](#scaled-fields) whether every index allowed by the
-open check gives a y below the next byte. With 65,536 pages and w = 1
+dominating check gives a y below the next byte. With 65,536 pages and w = 1
 this exclusive limit is 2^32, so every address fits. An unread load
 can use the bound even if the comparison has another reader. Only a
 check with a private comparison can take on a tighter limit.

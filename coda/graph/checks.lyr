@@ -73,7 +73,13 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values -> counted b reached count values |> blocks b reached 0
+  | b reached count values -> (
+    let same := counted b reached count values;
+    // Replay checks in program order. A comparison seen in the counting
+    // pass might not have run yet, even in this very block.
+    let _ := cells.clear b stand.spare (stand.spare + 2 * values);
+    blocks b reached 0 same
+  )
 
 // Fill the tables. Return how many checks ask again.
 let counted : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -175,24 +181,27 @@ let covered : bytes -> u32 -> u32 -> u32 -> bool :=
           let slot   := stand.spare + 2 * (base - 1);
           let before := cells.load b slot;
           let _      := cells.store b slot (v + 1);
-          match before with
-            | 0 -> false
-            | _ when checked_above b (before - 1) n ->
-              covers b (stand.definition b (before - 1)) at scale offset
-            | _                                     -> false
+          let next   := cells.load b (at + 4) |> constant_low b;
+          covers b n before scale offset next
         )
     )
     | _                    -> false
 
-// Both fields use the same index. The first comparison restricts its
-// possible values, even when one address advances faster than the other.
-let covers : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b prior at scale offset -> (
-    let (_, times, far) := affine.field b (operand b (prior + 2));
-    let limit := cells.load b (prior + 4) |> constant_low b;
-    let next  := cells.load b (at    + 4) |> constant_low b;
-    affine_gaps.covers times far limit scale offset next
-  )
+// Both fields use the same index. The saved comparison must have
+// been checked on every path here. Use the current limit if another
+// check has joined it in this pass.
+let covers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n before scale offset next -> match before with
+    | 0 -> false
+    | _ when checked_above b (before - 1) n -> (
+      let prior := stand.definition b (before - 1);
+      let (_, times, far) := affine.field b (operand b (prior + 2));
+      let limit := match stand.is_compared b prior with
+        | true  -> stand.compared_with b prior
+        | false -> cells.load b (prior + 4) |> constant_low b;
+      affine_gaps.covers times far limit scale offset next
+    )
+    | _                                     -> false
 
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found -> match k with
@@ -201,38 +210,38 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       let n    := flow.nth b reached k;
       let list := flow.start b n;
       let v    := flow.first_value b n + cells.load b list;
-      let more := closed b (code.after_list b list) (flow.ending b n) v found;
+      let more := closed b n (code.after_list b list) (flow.ending b n) v found;
       blocks b reached (k + 1) more
     )
 
 // Go on without a check that a later one can join. The next value is v.
-let closed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at last v found -> instructions b at last v 0 0 0 0 0 found
+let closed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v found -> instructions b n at last v 0 0 0 0 0 found
 
 // The open check bounds times*i + far below limit, where i is the index
 // of base after removing its fixed low bits. Only a nonzero asks names
 // a comparison that may be tightened.
 let instructions :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at last v asks base times far limit found -> match at with
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v asks base times far limit found -> match at with
     | _ when at = last -> found
     | _ -> (
       let (next, w) := code.step b at v;
-      let gone := unread b at v base times far limit;
+      let gone := unread b n at v;
       let kept := match gone with
-        | 0 -> goes_on b at asks base times far limit
+        | 0 -> goes_on b n at
         | _ -> true;
       match kept with
         | true  ->
-          instructions b next last w asks base times far limit (found + gone)
+          instructions b n next last w asks base times far limit (found + gone)
         | false -> match is_open b at with
-          | true  -> join b at last v asks base times far limit found
-          | false -> closed b next last w found
+          | true  -> join b n at last v asks base times far limit found
+          | false -> closed b n next last w found
     )
 
 // Whether a later check can still join the open one behind this instruction.
-let goes_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at asks base times far limit -> match code.form b at with
+let goes_on : bytes -> u32 -> u32 -> bool :=
+  | b n at -> match code.form b at with
     | words.literal     -> true
     | words.single      -> true
     | words.referring   -> true
@@ -247,16 +256,16 @@ let goes_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | words.spawning    -> false
     | words.joining     -> false
     | words.formless    -> false
-    | words.acting      -> acts b at asks base times far limit
+    | words.acting      -> acts b n at
 
 // Let a load go that nobody reads and that is inside of the memory. The last check
 // holds here also if its comparison has to stay as it is. Return how many loads go.
-let unread : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at v base times far limit -> match width_of_load b at with
+let unread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match width_of_load b at with
     | 0 -> 0
     | _ when stand.is_settled b at -> 0
     | _ when 0 < readers_of b v    -> 0
-    | width -> match is_inside b at width 1 base times far limit with
+    | width -> match is_inside b n at width with
       | false -> 0
       | true  -> (
         let _ := stand.settle b at;
@@ -291,19 +300,19 @@ let gives_back : bytes -> u32 -> bool :=
     | words.spend -> false
     | words.enter -> false
 
-let acts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at asks base times far limit -> match code.operation b at |> words.action_of with
+let acts : bytes -> u32 -> u32 -> bool :=
+  | b n at -> match code.operation b at |> words.action_of with
       | words.room_left -> true
-      | words.load8     -> is_inside b at 1  asks base times far limit
-      | words.store8    -> is_inside b at 1  asks base times far limit
-      | words.load16    -> is_inside b at 2  asks base times far limit
-      | words.store16   -> is_inside b at 2  asks base times far limit
-      | words.load32    -> is_inside b at 4  asks base times far limit
-      | words.store32   -> is_inside b at 4  asks base times far limit
-      | words.load64    -> is_inside b at 8  asks base times far limit
-      | words.load128   -> is_inside b at 16 asks base times far limit
-      | words.store64   -> is_inside b at 8  asks base times far limit
-      | words.store128  -> is_inside b at 16 asks base times far limit
+      | words.load8     -> is_inside b n at 1
+      | words.store8    -> is_inside b n at 1
+      | words.load16    -> is_inside b n at 2
+      | words.store16   -> is_inside b n at 2
+      | words.load32    -> is_inside b n at 4
+      | words.store32   -> is_inside b n at 4
+      | words.load64    -> is_inside b n at 8
+      | words.load128   -> is_inside b n at 16
+      | words.store64   -> is_inside b n at 8
+      | words.store128  -> is_inside b n at 16
       | words.check     -> stand.is_settled b at
       | words.input     -> false
       | words.output    -> false
@@ -316,30 +325,31 @@ let acts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 // a later trap ahead of the access can hide the same race.
 // For ordinary memory, the last valid start is memory size minus width.
 // Only a one-byte access to 65536 pages has an exclusive limit of 2^32.
-let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at width asks base times far limit -> match get (b, places.threads) with
+let is_inside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n at width -> match get (b, places.threads) with
     | 0 -> (
       let next := cells.load4 b places.memory * 65536 - width + 1;
-      let (from, scale, there) := affine.field b (operand b (at + 2));
+      let (base, scale, offset) := affine.field b (operand b (at + 2));
       match next with
         | 0                -> true
-        | _ when scale = 0 -> there < next
-        | _ when asks = 0  -> false
-        | _ when from = base -> affine_gaps.covers times far limit scale there next
-        | _                  -> false
+        | _ when scale = 0 -> offset < next
+        | _ -> (
+          let before := cells.load b (stand.spare + 2 * (base - 1));
+          covers b n before scale offset next
+        )
     )
     | _ -> false
 
 // Let the open check ask for this one too, or open this one.
 let join :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at last v asks base times far limit found -> (
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v asks base times far limit found -> (
     let next := code.after b at;
     let this := operand b (at + 2) |> stand.definition b;
     match this with
-      | 0 -> closed b next last v found
+      | 0 -> closed b n next last v found
       | _ -> match is_below b this with
-        | false -> closed b next last v found
+        | false -> closed b n next last v found
         | true  -> (
           let most := cells.load b (this + 4) |> constant_low b;
           let (from, scale, there) := affine.field b (operand b (this + 2));
@@ -349,14 +359,27 @@ let join :
               let new := lesser limit (most - more);
               let _   := tighten b asks limit new;
               let _   := stand.settle b at;
-              instructions b next last v asks base times far new (found + 1)
+              instructions b n next last v asks base times far new (found + 1)
             )
             | false -> (
+              let _    := remember b n at from;
               let open := opened b at this;
-              instructions b next last v open from scale there most found
+              instructions b n next last v open from scale there most found
             )
         )
   )
+
+// A call or branch stops a later check from joining this one. It
+// cannot undo the bound on the same value. Keep the comparison and
+// the block that checked it for the next access to this base.
+let remember : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at base -> match base with
+    | 0 -> 0
+    | _ -> (
+      let v := operand b (at + 2);
+      let _ := cells.store b (checked + 2 * v) (n + 1);
+      cells.store b (stand.spare + 2 * (base - 1)) (v + 1)
+    )
 
 let tighten : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b asks limit new -> match new = limit with
