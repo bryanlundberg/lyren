@@ -315,6 +315,19 @@ from `/w/linked/39999` down to `/w/linked/00000`, each with a zero byte.
 The reply has 640,015 bytes. Ordering these entries exhausted the filter
 even though none of them could fit.
 
+### Check a wrapped total
+
+Use the same 1 KiB budget, root and empty graph. Write `linked/tiny`
+as the oldest note followed in order by `linked/00000` through
+`linked/01023`. After the blank line, list 1,049,600 bytes for
+`/w/.config/use.log`, one byte for `/w/linked/tiny` and 4,294,966,272
+bytes for each numbered path. Write counts without commas.
+
+The 32-bit KiB sum wraps to two. Dropping the oldest entry leaves one.
+Expect one entry and one KiB released, a budget line of `1`, all 1,024
+numbered notes in order and an empty line. The only path is
+`/w/linked/tiny` followed by a zero byte. Repeat with the log at the end.
+
 ### Rebuild the eviction filter after edits
 
 The packed driver could build `//driver:evict` from scratch and reuse it, yet

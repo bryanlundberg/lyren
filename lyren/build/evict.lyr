@@ -45,7 +45,10 @@ let env.package.capacity.entries.(
   products, products_of, record_file, release_entry, retained_note, root_rows, row_span,
   settled, standing, stays, table_space, top, use_number, view, wasm_files, whole_graph,
 )
-let env.package.capacity.weights.(empty, include_size, may_fit, totals)
+let env.package.capacity.weights.(
+  after_release, empty, include_size, may_fit, over_budget, progress, start_release,
+  totals,
+)
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
@@ -80,12 +83,13 @@ let answer : bytes -> u32 :=
     let candidates := match needs_order budget sum rank with
       | true  -> sorted entries oldest_first open
       | false -> open;
-    let (count, kib) := released entries budget sum 0 0 candidates;
+    let result := released entries budget (start_release tally) candidates;
+    let progress (remaining := left, count := count, freed := kib) := result;
     let _ := print.decimal count;
     let _ := write 9;
     let _ := print.decimal kib;
     let _ := write 10;
-    let _ := print_state seen budget (sum - kib);
+    let _ := print_state seen budget left;
     let _ := match budget with
       | 0 -> 0
       | _ -> print_kept entries (end + 1) last (alloc limit);
@@ -341,20 +345,20 @@ let onto : [u32] -> [u32] -> [u32] :=
     | []              -> rows
     | [first, ..rest] -> onto [first, ..rows] rest
 
-// Let entries go until the others fit. The answer is their number and KiB.
-let released : table -> u32 -> u32 -> u32 -> u32 -> [u32] -> (u32, u32) :=
-  | entries budget sum count kib open -> match open with
-      | [] -> (count, kib)
-      | [row, ..rest] -> match sum with
-        | _ when budget < sum -> (
-          let table (cells := cells, ..) := entries;
-          let (valid, freed) := release_entry cells row;
-          let _ := match valid with
-            | true  -> 0
-            | false -> write 256;
-          released entries budget (sum - freed) (count + 1) (kib + freed) rest
-        )
-        | _                   -> (count, kib)
+// Count a release only after the table has marked the row.
+let released : table -> u32 -> progress -> [u32] -> progress :=
+  | entries budget current open -> match open with
+    | [] -> current
+    | [row, ..rest] -> match over_budget current budget with
+      | false -> current
+      | true  -> (
+        let table (cells := cells, ..) := entries;
+        let (valid, freed) := release_entry cells row;
+        let _ := match valid with
+          | true  -> 0
+          | false -> write 256;
+        released entries budget (after_release current freed) rest
+      )
 
 let print_state : view -> u32 -> u32 -> u32 :=
   | seen budget sum -> match settled seen budget sum with
