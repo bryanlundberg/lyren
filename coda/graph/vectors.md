@@ -185,6 +185,11 @@ the loop.
   it directly too. Subtract scales and offsets modulo 2^32 before
   taking bounds. In [these examples](../../tests/compiler/coda/graph/loops.md#relative-gaps)
   the individual ranges overlap even when both orders are safe.
+  Use the [entry progression](checks.md#short-loops) for the remaining
+  base. If the lowest k bits are fixed, multiply the difference of
+  the scales by 2^k and reduce the number of steps accordingly.
+  In the separate per-stream test keep the original arcs and their
+  original strides together. See [masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases).
 
   Keep the stride of the difference while the scaled width fits.
   Both ends of the resulting arc are members of the progression.

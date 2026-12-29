@@ -622,3 +622,26 @@ Compare [calls](remaining_actions.txt) and [instruction counts](steps.txt).
 extrema for 8,192 progressions with steps from 2 to 256, starting
 near zero or ending near the greatest word. It also checks that a
 mismatched lower bound cannot justify dropping intervening words.
+
+## Masked bases
+
+In [apart](modules/indexed_gaps.coda), x is masked with 28. The gap
+between the two starts is `5*x`. Its first positive value is 20, so
+the [copy](modules/indexed_gaps_less.coda) needs no test. With mask
+30 in `near`, x = 2 gives a gap of 10. The quotient in `dense` has
+the same endpoints 0 and 28 as `apart` but can also be 2. Keep both
+of these forward tests.
+
+Reverse the order in `back`, use a constant start in `fixed` and
+add half the modulus to the scale in `wrap`. In `high` the values
+−29, −25, …, −1 give gaps `5*(x + 1)` from −140 to zero, spaced by
+20. In `cross` the gap is `5*x - 32`. It reaches −12 and 8, so test
+both directions.
+
+The last four functions check the length test. As in the
+[stepped inputs](#stepped-inputs), `short` takes zero or seven turns. In
+`flat`, multiplying the masked base by 2^30 always gives zero.
+The limit is seven. Neither loop needs a copy. Keep one for `edge`
+where 2 is possible and for `eight` where the first input admits
+eight turns. See the [edits](bounds.txt), [original calls](remaining_actions.txt)
+and [vector calls](vectors.txt).

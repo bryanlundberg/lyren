@@ -264,10 +264,15 @@ available when [`hoist`](reduction.md#a-counter-that-only-stops-the-loop)
 removes the comparison.
 
 When both ends depend on the same base, [maximize the distance](affine_gaps.lyr)
-over its whole entry interval. Start at the least base and advance
-both expressions by their scales. Compare the two unsigned words at
-each candidate, taking zero rounds when the lower word is at least
-the upper one.
+over a [progression](bit_facts.lyr) covering its entry values.
+An AND or OR with a literal gives both masks. Starting at the least
+base, take steps of 2^k for k fixed low bits. Use unit steps for
+other operations. The endpoints of a quotient, for instance, need
+not describe its bits. See [masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases).
+
+Substitute this progression before comparing the two unsigned words.
+Multiply both scales by the step and use the number of steps as the
+width. Take zero rounds when the lower word is at least the upper one.
 
 Use the shorter direction for each scale. If each step magnitude
 times the interval width fits in a word, each expression can wrap at
@@ -286,9 +291,10 @@ use the interval bounds below.
 
 For either end, [`affine.interval`](affine.lyr) uses the definition
 of the base and its literal operands. It needs no branch facts.
-Apply the [interval rules](bounds.lyr) to the operation. Map its range
-onto the circle of 32-bit words. For a scale m take the smaller of m
-and -m as an unsigned step. Start from the other end if -m is smaller.
+Apply the [interval rules](bounds.lyr) to the operation. Map the same
+progression onto the circle of 32-bit words. For a scale m after
+substitution take the smaller of m and -m as an unsigned step.
+Start from the other end if -m is smaller.
 If the step times the width fits, that product gives the width of an
 arc containing every result. Its first word is the scaled start plus
 the offset, even when that calculation wraps. Otherwise allow all words.

@@ -116,12 +116,34 @@ let {pub} incoming : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
         | _                                  -> outer
     )
 
+// For an AND or OR with a constant the endpoints are also the
+// masks. The other operand is a literal or an unconstrained word.
+// Other instructions can have arbitrary endpoints, so allow every
+// intervening word. No path facts are needed at the loop entry.
+let inputs : bytes -> u32 -> (u32, u32, u32) :=
+  | b base -> (
+    let at := stand.definition b (base - 1);
+    let (lo, hi) := defined b at;
+    match hi - lo with
+      | 0                 -> (0,     0, lo)
+      | width when at = 0 -> (width, 1, lo)
+      | width -> match cells.load b at with
+        | 8 -> bit_facts.steps lo hi (lo, hi)
+        | 9 -> bit_facts.steps lo hi (lo, hi)
+        | _ -> (width, 1, lo)
+  )
+
 // An ordinary interval loses both ends when the arc crosses zero.
 let {pub} interval : bytes -> (u32, u32, u32) -> (u32, u32) :=
-  | b expression -> arc b expression |> bounds.clip bounds.most
+  | b expression -> (
+    let (base, m, p) := expression;
+    match m with
+      | 0 -> (p, p)
+      | _ -> affine_gaps.arc_on (inputs b base) m p |> bounds.clip bounds.most
+  )
 
-// The last word can be below the first. Look through one instruction
-// at the base, even without path facts.
+// Per-stream arcs in abreast use the original scale as their stride.
+// Restrict the input progression only after combining the two streams.
 let {pub} arc : bytes -> (u32, u32, u32) -> (u32, u32) :=
   | b expression -> (
     let (base, m, p) := expression;
@@ -186,8 +208,8 @@ let {pub} peak : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
     match a with
       | 0 -> bounds.most
       | _ when a = c -> (
-        let (lo, hi) := defined b (stand.definition b (a - 1));
-        affine_gaps.peak (hi - lo) m (p + m * lo) n (q + n * lo)
+        let (_, high) := affine_gaps.span_on (inputs b a) m p n q;
+        high
       )
       | _            -> bounds.most
   )
@@ -202,8 +224,8 @@ let {pub} relative_steps :
     match n with
       | 0 when m = 0 -> (0, 0, p)
       | 0 -> (
-        let (lo, hi) := defined b (stand.definition b (base - 1));
-        (hi - lo, m, p + m * lo)
+        let (width, step, lo) := inputs b base;
+        (width, m * step, p + m * lo)
       )
       | _ -> (bounds.most, 1, 0)
   )
