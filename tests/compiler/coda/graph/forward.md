@@ -121,3 +121,28 @@ on just one path prevents reuse. See the [result](modules/equal_fields_less.coda
 In [tagged_bytes](modules/tagged_bytes.coda), `halves` reuses the high
 word after a pair of stores. Computing it from the i64 instead of
 reloading it takes one more Wasm instruction in the full sequence.
+
+## Stored bits
+
+A byte store drops bits 8 and up. A halfword store drops bits 16 and
+up. Ask [expression_bits](../../../../coda/graph/expression_bits.lyr)
+for the bits that may be set in the input. Only when all of them fit
+can a load at the same width return the original value. This proof
+says nothing about whether the store will trap.
+
+In [stored_bits](modules/stored_bits.coda), shifting an i32 right by
+24 with zero fill leaves one byte. A shift by 23 can leave nine bits
+and a signed shift can copy a one into every high bit. In `plus`,
+adding 128 to a seven-bit value gives at most 255. In `carry`, adding
+129 can give 256. Compare `pack` with `spill` and `flag` with `high`
+for shifts of a byte and of an i64 comparison result.
+
+The [address query](../../../../coda/graph/affine.lyr) uses the same
+bits. A byte x has bit 8 clear, so x OR 256 equals x + 256 in `field`.
+Bit 7 can vary in `overlap`. Try 128 in the [calls](loop_actions.txt).
+The first load stays in both. See the [result](modules/stored_bits_less.coda)
+and [edits](forwarding.txt).
+
+In `again` the stored value is already needed later. In `top` Wasm
+must keep it in a local to replace the reload. This takes an extra
+instruction before an out-of-bounds trap. See the [counts](steps.txt).

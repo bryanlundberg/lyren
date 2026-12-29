@@ -68,9 +68,9 @@ values give neither fact. The Wasm [address calculation](spans.lyr) uses interva
 
 For [alignment](#aligned-addresses), [fold](fold.lyr) asks at `(p /u 4) * 4`.
 Its [query](expression_bits.lyr) follows three levels of i32 sums, products,
-masks, XOR and shifts. Even at the depth limit, equal operands have one mask
-to shift or square, and their XOR is zero. When `may % 4 = 0`, p is word
-aligned. This says nothing about the size or contents of memory.
+masks, XOR and shifts. A comparison gives 0 or 1. A successful byte or halfword
+load clears the high bits. Equal operands share one mask even at the depth limit.
+Their XOR is zero. When `may % 4 = 0`, p is word aligned.
 
 [Product bits](../../tests/compiler/coda/graph/modules/product_bits.coda)
 uses two even factors in `round`. With just one even factor in `partial`,

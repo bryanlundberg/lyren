@@ -36,7 +36,7 @@ a round may write. Behind that block the loop knows what it has read.
 
 The earlier access could not have succeeded outside the memory. This works for
 [all five widths](../../tests/compiler/coda/graph/forward.md#five-widths).
-A store of one or two bytes gives its input only if all the high bits are zero.
+The [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be zero.
 
 A plain store leaves [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields)
 as they were. Keep up to four recent facts when the address difference and
