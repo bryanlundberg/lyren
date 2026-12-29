@@ -124,8 +124,8 @@ error token right after it, since a `str` holds only valid UTF-8, and
 the [source profile](../.x/spec/03-syntax.md) consumes one such byte per
 error token. The literal still reads on as if the byte were valid, and the rest of it,
 up to its quote or closing line, is one more error token, so `"a<ff>b" c` is `"a<ff>`,
-`b"` and the name `c`. A closing line with such a byte or a character that reorders text
-in front of or behind its quotes still closes the string and never opens another. A
+`b"` and the name `c`. Such a byte, or a character that reorders text, behind an
+opening run or around closing quotes still lets the run open or close the string. A
 backslash never takes a byte above 127, so the scalar after it is checked whole: `"\é"`
 stays a string, whose escape text.lyr rejects, and `"\<ff>"` ends an error token.
 Whitespace and `//` line comments separate tokens. A byte outside valid
