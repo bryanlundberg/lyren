@@ -88,6 +88,11 @@ lowercase digits. With both quotes that takes 737 bytes. The S0 adapter
 allocates the result or writes at the given offset and stops if it runs out
 of room.
 
+The [reader](quoted/quoted.lyr) counts decoded bytes and checks the closing
+quote before allocation. It advances by the spelling it read, so a bad digit
+after `\x41` still has its offset in the input. For example, the `g` in
+`"\x41\x0g"` is at byte 8. The adapter uses the same reader to fill the result.
+
 ## Tables
 
 [csv.lyr](csv.lyr) reads and writes the comma-separated values of RFC 4180.

@@ -4,10 +4,8 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.encoding.hex
-let env.package.encoding.quoted.(write_byte)
+let env.package.encoding.quoted.(decoded_width, read_byte, write_byte)
 let {pub} env.package.encoding.quoted.(width)
-let env.package.text.ascii.(printable)
 
 let {pub} encode : bytes -> bytes :=
   | text -> (
@@ -44,58 +42,23 @@ let {pub} decoded := (
 )
 
 let {pub} decode : bytes -> decoded :=
-  | quoted -> match size quoted with
-    | 0 -> wrong 0
-    | _ -> match get (quoted, 0) with
-      | 34 -> decode_from quoted (held quoted 1 0 |> alloc) 1 0
-      | _  -> wrong 0
+  | quoted -> (
+    let (valid, count, place) := decoded_width quoted;
+    match valid with
+      | true  -> decode_from quoted (alloc count) 1 0
+      | false -> wrong place
+  )
 
-// How many bytes stand between the quotes. Each escape is one of them.
-let held : bytes -> u32 -> u32 -> u32 :=
-  | quoted at sum -> match at with
-    | _ when at < size quoted -> match get (quoted, at) with
-      | 34 -> sum
-      | 92 -> held quoted (escape_end quoted (at + 1)) (sum + 1)
-      | _  -> held quoted (at + 1) (sum + 1)
-    | _                       -> sum
-
-let escape_end : bytes -> u32 -> u32 :=
-  | quoted at -> match at with
-    | _ when at < size quoted -> match get (quoted, at) with
-      | 120 -> at + 3
-      | _   -> at + 1
-    | _                       -> at
-
+// Only the walk over both buffers stays here. The first pass checked the quotes.
 let decode_from : bytes -> bytes -> u32 -> u32 -> decoded :=
-  | quoted text at count -> match at with
-    | _ when at < size quoted -> (
-      let code := get (quoted, at);
-      match code with
-        | 34 when at + 1 = size quoted -> means text
-        | 34 -> wrong (at + 1)
-        | 92 -> match escape quoted (at + 1) with
-          | hex.fails  place -> wrong place
-          | hex.stands byte  -> (
-            let _ := put (text, count, byte);
-            decode_from quoted text (escape_end quoted (at + 1)) (count + 1)
-          )
-        | _ when printable code -> (
-          let _ := put (text, count, code);
-          decode_from quoted text (at + 1) (count + 1)
+  | quoted text at count -> match count with
+    | _ when count < size text -> (
+      let (valid, (byte, stop), place) := read_byte quoted at;
+      match valid with
+        | true  -> (
+          let _ := put (text, count, byte);
+          decode_from quoted text stop (count + 1)
         )
-        | _                     -> wrong at
+        | false -> wrong place
     )
-    | _                       -> wrong at
-
-// The byte that an escape stands for, from the index after the backslash.
-let escape : bytes -> u32 -> hex.spelled :=
-  | quoted at -> match at with
-    | _ when at < size quoted -> match get (quoted, at) with
-      | 110 -> hex.stands 10
-      | 114 -> hex.stands 13
-      | 116 -> hex.stands 9
-      | 34  -> hex.stands 34
-      | 92  -> hex.stands 92
-      | 120 -> hex.byte_at quoted (at + 1)
-      | _   -> hex.fails at
-    | _                       -> hex.fails at
+    | _                        -> means text
