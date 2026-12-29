@@ -14,6 +14,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
+let env.std.text.utf8
 
 let {pub} spot := (
   line   : u32,
@@ -24,9 +25,13 @@ let {pub} spot := (
 // character of its line.
 let {pub} at : u32 -> str -> spot :=
   | offset whole -> (
-    let data  := str.bytes whole;
-    let front := prefix (stop offset data) data;
-    lines_from (slice.len front) 0 1 front
+    let front := before 3 offset (str.bytes whole);
+    let n     := slice.len front;
+    let (ln, from) := lines_from n 0 1 front;
+    let width := match from < n with
+      | false -> 0
+      | true  -> utf8.count (between from n whole);
+    spot (line := ln, column := width + 1)
   )
 
 // The line around an offset, without its end, which is a line feed or a carriage return
@@ -44,46 +49,34 @@ let {pub} line : u32 -> str -> str :=
 // before the offset stays a tab, so the mark is right at every width of a tab.
 let {pub} mark : u32 -> str -> string :=
   | offset whole -> (
-    let data  := str.bytes whole;
-    let limit := stop offset data;
-    let from  := line_start limit data;
-    mark_from from 0 (prefix limit data) ""
+    let front := before 3 offset (str.bytes whole);
+    let from  := line_start (slice.len front) front;
+    mark_from from 0 front ""
   )
 
-// The start of the character at offset, or the end when offset is not before it.
-let stop : u32 -> bytes -> u32 :=
-  | offset data when offset < slice.len data -> start 3 offset data
-  | _ data -> slice.len data
-
-// The offset at which the character of the byte at an offset starts. It is at most
-// three bytes before. Mirrors start in env.std.text.utf8.
-let start : u32 -> u32 -> bytes -> u32 :=
-  | 0 at _ -> at
-  | n at data when at < slice.len data -> (
+// A character has at most three continuation bytes and none can stand at 0.
+let before : u32 -> u32 -> bytes -> bytes :=
+  | left at data when at < slice.len data -> (
     match data[at] & 192 with
-      | 128 -> start (n - 1) (at - 1) data
-      | _   -> at
+      | 128 when 0 < left -> before (left - 1) (at - 1) data
+      | _                 -> data[0..at]
   )
-  | _ at _ -> at
+  | _ _ data -> data
 
 let clamp : u32 -> u32 -> u32 :=
   | offset len when offset < len -> offset
   | _ len -> len
 
-let prefix : u32 -> bytes -> bytes :=
-  | limit data when limit ≤ slice.len data -> data[0..limit]
-  | _ data -> data
-
-// left counts bytes, which are at least as many as the line feeds.
-let lines_from : u32 -> u32 -> u32 -> bytes -> spot :=
-  | 0 at ln data -> spot (line := ln, column := heads at 0 data + 1)
-  | left at ln data when at < slice.len data -> (
+// The line number and the start of its line. It is safe to cut there because
+// it is 0 or just past a line feed. There are at most left line feeds to go.
+let lines_from : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | 0 at ln _ -> (ln, at)
+  | left at ln data -> (
     let found := next_nl at data;
     match found < slice.len data with
       | true  -> lines_from (left - 1) (found + 1) (ln + 1) data
-      | false -> spot (line := ln, column := heads at 0 data + 1)
+      | false -> (ln, at)
   )
-  | _ at ln data -> spot (line := ln, column := heads at 0 data + 1)
 
 // A loop that looks for a line feed alone stays apart so a native program can read
 // eight bytes at a time.
@@ -94,16 +87,6 @@ let next_nl : u32 -> bytes -> u32 :=
       | _  -> next_nl (at + 1) data
   )
   | _ data -> slice.len data
-
-// Each character has one byte outside of 128 to 191, its first one. Mirrors heads in
-// env.std.text.utf8.
-let heads : u32 -> u32 -> bytes -> u32 :=
-  | at sum data when at < slice.len data -> (
-    match data[at] & 192 with
-      | 128 -> heads (at + 1) sum data
-      | _   -> heads (at + 1) (sum + 1) data
-  )
-  | _ sum _ -> sum
 
 // The offset behind the last line feed before at, or 0.
 let line_start : u32 -> bytes -> u32 :=
