@@ -639,7 +639,8 @@ Build the renderer in this order.
    the message and any type details as text or JSON.
 
 The renderer reads H or J followed by path, source and diagnostic packets. Each
-packet begins with its byte count as a little-endian u32.
+packet begins with its byte count as a little-endian u32. The source packet
+holds 2,359,296 bytes, including the first excess byte for a wide C0 unit.
 
 ## Workspace suites
 
