@@ -9,6 +9,10 @@ let env.s0.mem.(bytes)
 let core_library : bytes -> bool :=
   | o -> 0 < load_word o out_buffer_off
 
+// Ordinary libraries and request B share the library frame layout.
+let fr_is_library : bytes -> bool :=
+  | f -> load_word f fr_mode_off = mode_library
+
 let core_load : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o first -> (
     let (count, header) := match first with
@@ -21,6 +25,133 @@ let core_load : bytes -> bytes -> bytes -> u32 -> u32 :=
   )
 
 let core_buffer_id := 3900002
+
+// Only calls from the host end an allocation scope. Leave all calls and
+// tail calls inside the module pointing to the original declaration.
+let core_finish : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match load_word o out_bump_off with
+      | 0 -> 0
+      | _ -> (
+        // Look up the completed signatures now. w2_settle_names will also
+        // enter the wrappers and imports in the same table.
+        let _ := w2_file_funcs o 0 (load_word o w2_func_count_off);
+        core_wrap_exports b e o f 0 (load_word o w2_exp_count_off)
+      );
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> core_add_buffer b e o f
+  )
+
+let core_wrap_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f k count -> match true with
+    | _ when k = count          -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when 0 < load_word o w2_full_off -> 0
+    | _ -> (
+      let slot := w2_exp_base + 4 * k;
+      let id   := load_word o slot;
+      let _    := match declaration_kind e id with
+        | 2 -> (
+          let arity := cl_decl_arity b e id;
+          match core_local_call e (declaration_type e id) arity with
+            | true  -> core_wrap b e o f slot id
+            | false -> 0
+        )
+        | _ -> 0;
+      core_wrap_exports b e o f (k + 1) count
+    )
+
+// Look through exactly the arguments of this declaration. Another arrow
+// in the result can carry a closure. A host callback can re-enter the
+// instance and retain the result of another export.
+let core_local_call : bytes -> u32 -> u32 -> bool :=
+  | e ty left -> (
+    let t := resolve e ty;
+    match true with
+      | _ when left = 0 -> core_plain e t
+      | _ when opposite (type_kind e t = type_arrow)                -> false
+      | _ when opposite (core_input e (resolve e (type_first e t))) -> false
+      | _ when row_has (type_effects e t) effect_log                -> false
+      | _ when row_has (type_effects e t) effect_unsafe             -> false
+      | _ when opposite (core_failures e (names_of (type_effects e t))) -> false
+      | _ -> core_local_call e (type_second e t) (left - 1)
+  )
+
+let core_input : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | k when k = type_str   -> true
+    | k when k = type_slice -> core_plain e (type_first e t)
+    | _                     -> core_plain e t
+
+let core_failures : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> true
+    | _ -> (
+      let name  := first_name e names;
+      let plain := match is_payload name with
+        | true  -> core_plain e (named_payload name)
+        | false -> true;
+      match plain with
+        | true  -> core_failures e (later_names e names)
+        | false -> false
+    )
+
+// A flattened i32 might be a pointer. Check the source types of every
+// success and failure column before giving any bytes back.
+let core_plain : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | k when k = type_unit    -> true
+      | k when k = type_bool    -> true
+      | k when k = type_f32     -> true
+      | k when k = type_f64     -> true
+      | k when k = type_fin     -> true
+      | k when k = type_failure -> true
+      | k when k = type_option  -> core_plain e (type_first e t)
+      | k when k = type_product -> core_both e t
+      | k when k = type_result  -> core_both e t
+      | _                       -> integer_type e t
+  )
+
+let core_both : bytes -> u32 -> bool :=
+  | e t -> match core_plain e (type_first e t) with
+    | false -> false
+    | true  -> match type_second e t with
+      | 0    -> true
+      | rest -> core_plain e rest
+
+// Save the live cursor, including any earlier result that the host still
+// owns. A typed failure returns through the same columns as a success.
+let core_wrap : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f slot id -> (
+    let row := w2_row_of o id;
+    let (start, inputs, results) := p2_signature f (w2_func o row 3);
+    let _     := out_set_decl_mode o id (coda_alloc_mangled b e o);
+    let _     := w2_name_func b e o row id;
+    let _     := ir_reset f;
+    let _     := p2_push_sig_types e f start (inputs + results);
+    let _     := store_word f ir_fres_start_off inputs;
+    let _     := store_word f ir_fres_count_off results;
+    let entry := ir_new_block e f 0 inputs 0;
+    let _     := ir_enter_block f entry;
+    let zero  := emit_const32 e f 0    0;
+    let kept  := emit_load32  e f zero 0;
+    let args  := ir_vlist_start f;
+    let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f entry) inputs 0;
+    let value := emit_call e f id args inputs results 0;
+    let used  := emit_load32 e f zero 0;
+    let more  := emit_binary e f op_sub used kept 0;
+    let at    := emit_binary e f op_add kept (emit_const32 e f heap_base 0) 0;
+    let _     := emit_fill e f at zero more 0;
+    let _     := emit_store32 e f zero kept 0;
+    let out   := ir_vlist_start f;
+    let _     := ir_vlist_push_seq e f value results 0;
+    let _     := ir_end_return f out results;
+    let _     := store_word o slot (export_lift_base + id);
+    ir_add_one b e o f (export_lift_base + id)
+  )
 
 // Guest allocation bounds are final by now. The Wire function supplies
 // both the Wasm export and the signature for the TypeScript declaration.

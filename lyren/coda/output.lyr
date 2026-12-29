@@ -22,7 +22,7 @@
 //            1     = emitted with source spelling
 //            2 + k = emitted with collision-free mangled name "fn_<k>"
 //   6204   1 byte per declaration (1024 entries): 1 if exported, 0 otherwise
-//   7228   fn_<k> reservations during planning, then names (262144 bytes)
+//   7228   names (262144 bytes)
 //   269372 what world mode keeps, see world.lyr (152 bytes)
 //   269524 1 byte per declaration: 1 for a root, see reach.lyr
 //   270548 target of a program, see host.lyr
@@ -152,26 +152,27 @@ let coda_mask_or : u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let out_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o index -> match true with
-    | _ when work_fn_base - 1 < index    -> (
+    | _ when work_fn_base - 1 < index     -> (
       let _ := out_say o "fn_has_";
       out_fn_name b e o (index - work_fn_base)
     )
-    | _ when dr_fn_base_id 0 - 1 < index -> (
+    | _ when dr_fn_base_id 0 - 1 < index  -> (
       let _ := out_say o "rt_drop_";
       out_decimal o (index - dr_fn_base_id 0)
     )
-    | _ when inst_fn_base - 1 < index    -> (
+    | _ when inst_fn_base - 1 < index     -> (
       let _ := out_say o "gi_";
       out_decimal o (index - inst_fn_base)
     )
-    | _ when world_end_base - 1 < index  -> (
+    | _ when world_end_base - 1 < index   -> (
       let _ := out_say o "cabi_post_";
       out_spelling b e o (index - world_end_base)
     )
-    | _ when world_lift_base - 1 < index -> out_spelling b e o (index - world_lift_base)
-    | _ when index = fr_prog_main_id     -> out_say o "main"
-    | _ when index = core_buffer_id -> out_say o "host_buffer"
-    | _ when rt_fn_base - 1 < index -> out_say o (ir_rt_name (index - rt_fn_base))
+    | _ when export_lift_base - 1 < index ->
+      out_spelling b e o (index - export_lift_base)
+    | _ when index = fr_prog_main_id -> out_say o "main"
+    | _ when index = core_buffer_id  -> out_say o "host_buffer"
+    | _ when rt_fn_base - 1 < index  -> out_say o (ir_rt_name (index - rt_fn_base))
     | _ when cl_trap_fn_base - 1 < index -> (
       let _ := out_say o "cl_trap_";
       out_decimal o (index - cl_trap_fn_base)
@@ -313,9 +314,9 @@ let coda_is_main : bytes -> u32 -> bool :=
 // out_add_ctor reports overflow. Larger numbers cannot be reached.
 let out_mangle_limit := 2 * elaborate_declaration_limit + out_ctor_limit + 1
 
-// Reserve the reachable numbers of fn_<k> once. The fresh arena
-// supplies zero bytes for unreserved numbers. Planning ends before
-// any mode writes output text.
+// Reserve the reachable numbers of fn_<k> once. A core library can still
+// request private names after emitting bodies. Keep the reservations in
+// the name order table until w2_settle_names fills it for sorting.
 let coda_reserve_mangled : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o i -> match i < declaration_count e with
     | false -> 0
@@ -336,12 +337,12 @@ let coda_reserve_suffix : bytes -> bytes -> u32 -> u32 -> u32 :=
       let k := digits_value b start stop 10 0;
       match k < out_mangle_limit with
         | false -> 0
-        | true  -> put (o, out_text_base + k, 1)
+        | true  -> put (o, w2_reservation k, 1)
     )
 
 // The cursor only moves forward. It skips each reserved number at most once.
 let coda_free_mangled : bytes -> u32 -> u32 :=
-  | o k -> match get (o, out_text_base + k) with
+  | o k -> match get (o, w2_reservation k) with
     | 0 -> k
     | _ -> coda_free_mangled o (k + 1)
 

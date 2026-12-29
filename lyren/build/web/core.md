@@ -220,6 +220,26 @@ immediate parent. Packed bit fields also give a `bitOffset` from the low
 bit of that byte and a `bitWidth`. The [tests](../../../tests/compiler/wasm/core/abi.test.mjs)
 use these values to fill a padded record and a two-byte color.
 
+## Temporary storage across calls
+
+The guest uses a 1 MiB bump heap for temporary values such as joined
+text, recursive lists and closures. On entry from the host, an eligible
+export saves the heap cursor. On success or a returned `fail`, it clears
+the bytes it took and restores the cursor. Earlier results, literals and
+the host buffer stay intact. Calls within Lyren share the outer call's
+storage.
+
+The [compiler](../../coda/core_library.lyr) checks the Lyren types.
+Results and failure payloads must be scalars, unit, or tuples, options
+and results of those types. Inputs may also be `str` or a slice of those
+values. Calls with `log` or `unsafe` keep their storage. For example, a
+host callback could call another export and keep its result.
+
+Other exports, including those returning a `string` or failing with one,
+can exhaust the heap across calls. Use a fresh instance when you can
+discard their results. A single call can still exhaust the heap. A Wasm
+trap skips cleanup. Increasing `--host-buffer` does not grow the heap.
+
 ## TypeScript
 
 The generated `CoreExports` type describes the flattened Wasm signatures.
@@ -240,6 +260,12 @@ export function step(instance: WebAssembly.Instance, x: number) {
 A Wasm `i64` uses `bigint`. An `i32`, `f32` or `f64` uses `number`.
 Use `>>> 0` to read an unsigned 32-bit result. Multiple results form
 a tuple and a function with no result returns `void`.
+
+For a function with `fail`, read the first word as a tag. Zero means
+success and a positive tag selects a failure. Use the [map](#map-version-1)
+to find the active columns. In [calls.lyr](../../../tests/compiler/wasm/core/calls.lyr),
+`label(123)` returns `[0, 9]` for the nine bytes of `frame 123`, and
+`stop(123)` returns `[1, 0]` for `oom`.
 
 The target uses the [Coda library subset](../../coda/README.md#supported-fragment).
 If a build reports N38, check the indicated declaration and the supported

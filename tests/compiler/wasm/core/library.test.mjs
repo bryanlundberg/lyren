@@ -113,6 +113,81 @@ test('a core library can borrow a larger memory at instantiation', async () => {
     WebAssembly.RuntimeError)
 })
 
+function calls(importMemory = false) {
+  const path = dir + (importMemory ? '/imported-calls.wasm' : '/calls.wasm')
+  const src = 'tests/compiler/wasm/core/calls.lyr'
+  const flags = importMemory ? ['--import-memory'] : []
+  const result = build('--wasm-core', ...flags, src, '--out', path)
+  assert.equal(result.status, 0, result.stderr)
+  const module = new WebAssembly.Module(readFileSync(path))
+  if (importMemory) {
+    const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
+    const initial = new DataView(layout).getUint32(0, true)
+    const memory = new WebAssembly.Memory({ initial })
+    return new WebAssembly.Instance(module, { env: { memory } }).exports
+  }
+  assert.deepEqual(WebAssembly.Module.imports(module), [])
+  return new WebAssembly.Instance(module).exports
+}
+
+test('one instance reuses temporary text, list and closure storage', () => {
+  const { label, linked, apply, memory, host_buffer, fn_0 } = calls()
+  const [base, length] = host_buffer()
+  const host = new Uint8Array(memory.buffer, base, length)
+  host.fill(0xab)
+  for (let i = 0; i < 300_000; i++) {
+    const [failed, size] = label(i)
+    assert.equal(failed, 0)
+    assert.equal(size, ('frame ' + i).length)
+    const [error, value] = linked(i)
+    assert.equal(error, 0)
+    assert.equal(value, i)
+    assert.equal(apply(i), i + 3)
+  }
+  assert.ok(host.every(byte => byte === 0xab))
+  // The public spelling also looks like a generated private name.
+  assert.deepEqual(fn_0(123), [0, 9, 1.25])
+})
+
+test('aligned allocation alone triggers reuse for 64-bit atomics', () => {
+  const src = dir + '/atomic.lyr'
+  const path = dir + '/atomic.wasm'
+  writeFileSync(src, `let env.core.(num.(u64), sync.(acquire, atomic))
+
+let {pub} peek : u64 -> u64 / sync :=
+  | n -> (
+    let c := atomic.new n;
+    atomic.load c acquire
+  )
+`)
+  const result = build('--wasm-core', src, '--out', path)
+  assert.equal(result.status, 0, result.stderr)
+  const module = new WebAssembly.Module(readFileSync(path))
+  const { peek } = new WebAssembly.Instance(module).exports
+  for (let i = 0; i < 150_000; i++) {
+    const n = BigInt(i)
+    assert.equal(peek(n), n)
+  }
+})
+
+test('success and failure preserve earlier text and errors in imported memory', () => {
+  const { keep, rejected, mixed, stop, length } = calls(true)
+  const [ok, text] = keep(123)
+  const [error, reason] = rejected(4567)
+  assert.equal(ok, 0)
+  assert.equal(error, 2)
+  assert.deepEqual(stop(123), [1, 0])
+  for (let i = 0; i < 100_000; i++) {
+    assert.equal(stop(i)[0], 1)
+    const [status, a, b] = mixed(i)
+    assert.equal(status, 0)
+    assert.equal(a, ('frame ' + i).length)
+    assert.equal(b, ('kept ' + i).length)
+  }
+  assert.equal(length(text), 'kept 123'.length)
+  assert.equal(length(reason), 'kept 4567'.length)
+})
+
 test('a core library sends log bytes to env.write', () => {
   const src = dir + '/logger.lyr'
   const path = dir + '/logger.wasm'

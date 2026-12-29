@@ -54,6 +54,15 @@ test('the map reconstructs pure and fallible tuples and both failure rows', () =
   assert.deepEqual(unpack(map.choice, e.choice(base, 1, 9)), ['u32', 42])
 })
 
+test('the map keeps original names and columns when calls reclaim storage', () => {
+  const src = 'tests/compiler/wasm/core/calls.lyr'
+  const { exports: e, map } = library('calls', src, '--abi')
+  assert.deepEqual(Object.keys(map), Object.keys(e).filter(
+    name => name !== 'memory' && name !== 'host_buffer'))
+  assert.deepEqual(unpack(map.fn_0, e.fn_0(123)), ['tuple', 1.25, 9])
+  assert.deepEqual(unpack(map.stop, e.stop(123)), ['oom'])
+})
+
 test('the map locates the second padded record and its result columns', () => {
   const flags = ['--host-buffer', '48', '--types']
   const { exports: e, map } = library('cells', fields, ...flags, '--abi')

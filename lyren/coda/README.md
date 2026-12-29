@@ -219,14 +219,13 @@ A constant of another type, as a record with an array, is made again at each loa
 Library mode exports the last file’s `{pub}` declarations and any `main`. [Request B](../build/web/core.md#compiler-path) takes public roots and adds `host_buffer() -> (u32, u32)` for the byte offset and length.
 Exported names must satisfy the name rule `^[a-z][a-z_0-9]{0,95}$`. Private
 names outside that rule and declarations from imported modules are mangled to
-`fn_<index>`. On the first request for a generated name, [planning](main.lyr)
+`fn_<index>`. On the first request for a generated name, [the compiler](output.lyr)
 reserves reachable numbers from declarations spelled `fn_` followed by
 one to nine decimal digits, including leading zeros. Each declaration
 can reserve one number and request one name. Constructors use the same
-cursor. Even with a request just past their limit, the first 2,305 bytes
-of the fresh text buffer suffice for [the marks](output.lyr). The cursor
-skips each reserved number at most once. Planning ends before Library,
-Program or World mode starts writing at offset zero.
+cursor. The first 2,305 bytes of the name order table hold these marks
+until [Wire](wire2_tables.lyr) sorts the names. A core library can still
+request private names for wrapped functions after emitting their bodies.
 
 ## Forms for memory
 
@@ -278,8 +277,8 @@ nothing protects those bytes when a program runs. Three rules keep them as they 
 - The checker refuses a write through a slice without `mut`, also by `simd.store`, and it
   takes no `mut` of `str.bytes s`.
 - No helper changes a record after it has filled it.
-- No record goes back while the program can reach it. The start data stays, and the bump heap
-  frees nothing before the end of a call in World mode, whose results hold no slice.
+- Start data stays. World calls and [eligible core exports](../build/web/core.md#temporary-storage-across-calls)
+  return temporary storage only when the host cannot reach it through their results.
 
 A program that [joins texts](data.md#texts-that-a-program-joins) counts such a slice as a loan.
 
