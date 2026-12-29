@@ -1,0 +1,109 @@
+// Two tests with the same way out become one if the first asks whether x lies below y and
+// the second whether y lies below x:
+//
+//   block 0 { c := lt_u x y; switch c { 0 -> block 1; default -> block 2 } }
+//   block 1 { d := lt_u y x; switch d { 0 -> block 3; default -> block 2 } }
+//
+// In block 1 x does not lie below y, so d is the same number as `ne x y` there. That one is
+// also 1 where c is, so with it block 0 can jump to block 1. A program that has only `<` for
+// its items asks in this way whether two of them are the same, and a processor would have
+// to guess two tests where one is enough.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.arms
+
+let not_equal := words.first_comparison + 1
+
+// Without a sign, and behind it with one.
+let below := words.first_comparison + 2
+
+// A switch decides by `key` and has an edge for 0 and one for 1. If the one for 0 leads to
+// such a second test, write that anew where it stands. This is right in any case, so the
+// function may also keep the first one. Return whether that can go.
+let {pub} joins : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b key zero one -> match stand.definition b key with
+    | 0     -> false
+    | first -> (
+      let n := cells.load b zero;
+      match code.operation b first - below < 2 with
+        | true  -> second_at b n |> is_turned b first n one
+        | false -> false
+    )
+
+// The place of the first instruction of a block that is no literal. Return 0 if another
+// edge leads to the block, or if this one brings values.
+let second_at : bytes -> u32 -> u32 :=
+  | b n -> match cells.load b (arms.arrivals n) with
+    | 1 -> match flow.start b n |> cells.load b with
+      | 0 -> behind_literals b (flow.start b n + 2)
+      | _ -> 0
+    | _ -> 0
+
+let behind_literals : bytes -> u32 -> u32 :=
+  | b at -> match code.is_literal b at with
+    | true  -> code.after b at |> behind_literals b
+    | false -> at
+
+let is_turned : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b first n one at -> match at with
+    | _ when at = 0 -> false
+    | _ when cells.load b at = cells.load b first ->
+      match is_other_way b first at with
+        | true  -> takes_over b n one at
+        | false -> false
+    | _                                           -> false
+
+let is_other_way : bytes -> u32 -> u32 -> bool :=
+  | b first at -> match operands_agree b (first + 2) (at + 4) with
+    | true  -> operands_agree b (first + 4) (at + 2)
+    | false -> false
+
+let operands_agree : bytes -> u32 -> u32 -> bool :=
+  | b here there -> stand.same b (cells.load b here) (cells.load b there)
+
+// If the block decides by this comparison, and does the same as the first one for 1.
+let takes_over : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n one at -> match way_for_one b n at with
+    | 0   -> false
+    | way -> match arms.compare b 0 one way with
+      | 0 -> false
+      | _ -> (
+        let cell := cells.load b at;
+        let _    := cells.store b at (cell - cell % 256 + not_equal);
+        true
+      )
+
+let way_for_one : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let end := code.after b at;
+    match code.finish b end with
+      | words.switch   -> only_case b n at end
+      | words.return   -> 0
+      | words.jump     -> 0
+      | words.tail     -> 0
+      | words.trap     -> 0
+      | words.tail_ref -> 0
+      | words.endless  -> 0
+  )
+
+let only_case : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at end -> match cells.load b (end + 4) with
+    | _ when 0 < stand.way b n -> 0
+    | 1 -> match cells.load b (end + 2) |> stand.definition b with
+      | place when place = at -> match cells.load4 b (end + 6) with
+        | 0 -> code.after_edge b (end + 10)
+        | 1 -> end + 10
+        | _ -> 0
+      | _                     -> 0
+    | _ -> 0
