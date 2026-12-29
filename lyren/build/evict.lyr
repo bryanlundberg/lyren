@@ -40,15 +40,15 @@ let env.package.capacity.entries.(
   entry_mark, entry_word, file_action, flatten_package, foreign, graph_end, graph_row,
   has_key, has_output, header_span, in_graph, keep_file, kept, key_last, key_start,
   kib_sum, listed_file, listed_row, lookup, mark_note, mark_present, may_go, name_size,
-  name_start, named, native_files, newest_first, next_entry, next_use, note_in,
+  name_start, named, native_files, next_entry, next_use, note_in,
   notes_end, oldest_first, opposite, owner_in, path_note, place_in, precedes, prefix_in,
   print_now, product_note, products, products_of, record_file,
   retained_note, root_rows, row_span, settled, standing, stays, table_space, top,
   use_number, view, wasm_files, whole_graph,
 )
 let env.package.capacity.weights.(
-  empty, first_only, full_order, include_size, last_only, no_order,
-  order_for, over_budget, progress, release_row, start_release, totals,
+  add_candidate, candidate_at, empty, full_order, include_size, order_for, over_budget,
+  progress, release_pending, release_row, select_row, start_release, totals,
 )
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
@@ -78,13 +78,21 @@ let answer : bytes -> u32 :=
     let _       := add_files entries root width files;
     let limit   := add_notes entries (end + 1) last 1;
     let seen    := add_graph entries rows end [] "" root_rows;
-    let (open, tally) := weighed entries budget seen 0 [] empty;
-    let candidates := match order_for tally budget with
-      | no_order   -> open
-      | full_order -> sorted entries oldest_first open
-      | first_only -> extreme entries newest_first open
-      | last_only  -> extreme entries oldest_first open;
-    let result := released entries budget (start_release tally) candidates;
+    let (pending, tally) := weighed entries budget seen 0 0 empty;
+    let current := start_release tally;
+    let mode    := order_for tally budget;
+    let result  := match mode with
+      | full_order -> released entries budget current
+        (sorted entries oldest_first (candidates entries 0 pending []))
+      | _ -> (
+        let table (cells := cells, ..) := entries;
+        let row := select_row cells input mode pending;
+        let (valid, done) := release_pending pending cells budget current mode row;
+        let _ := match valid with
+          | false -> write 256
+          | true  -> 0;
+        done
+      );
     let progress (remaining := left, count := count, freed := kib) := result;
     let _ := print.decimal count;
     let _ := write 9;
@@ -257,7 +265,7 @@ let target_ending : products -> bool -> bytes :=
 
 // The entries that may go, and what all of them take.
 let weighed :
-  table -> u32 -> view -> u32 -> [u32] -> totals -> ([u32], totals) :=
+  table -> u32 -> view -> u32 -> u32 -> totals -> (u32, totals) :=
   | entries budget seen cursor open tally -> (
     let table (cells := cells, rows := rows, ..) := entries;
     let row := next_entry cells cursor;
@@ -269,8 +277,10 @@ let weighed :
         match standing_of entries budget seen row with
           | foreign -> weighed entries budget seen next open tally
           | stays -> weighed entries budget seen next open (include_size tally kib true)
-          | may_go -> weighed entries budget seen next [row, ..open]
-            (include_size tally kib false)
+          | may_go -> match add_candidate cells open row with
+            | 4294967295 -> (write 256, tally)
+            | count ->
+              weighed entries budget seen next count (include_size tally kib false)
       )
   )
 
@@ -306,6 +316,15 @@ let config_entry : bytes -> u32 -> u32 -> bytes -> u32 -> view -> u32 -> standin
     | _ when budget = 0 -> may_go
     | _                 -> named seen (entry_word cells row in_graph)
 
+// Only ranking still needs a list.
+let candidates : table -> u32 -> u32 -> [u32] -> [u32] :=
+  | entries i count acc -> match i with
+    | _ when i < count -> (
+      let table (cells := cells, ..) := entries;
+      candidates entries (i + 1) count [candidate_at cells i, ..acc]
+    )
+    | _                -> acc
+
 // Prepend rows in reverse order to build the requested order directly.
 let sorted : table -> direction -> [u32] -> [u32] :=
   | entries order open -> match open with
@@ -319,13 +338,6 @@ let sorted : table -> direction -> [u32] -> [u32] :=
         let second := sorted entries input right;
         merged entries input first second []
       )
-
-// Keep the last row in the requested direction. A single release
-// needs only that row. A single survivor needs all other rows first.
-let extreme : table -> direction -> [u32] -> [u32] :=
-  | entries order list -> match list with
-    | []              -> []
-    | [first, ..rest] -> select_row entries order first rest []
 
 let halves : [u32] -> [u32] -> [u32] -> ([u32], [u32]) :=
   | open left right -> match open with
@@ -343,18 +355,6 @@ let merged : table -> direction -> [u32] -> [u32] -> [u32] -> [u32] :=
           | false -> merged entries order left after_other [other, ..acc]
           | true  -> merged entries order after_one right [one, ..acc]
       )
-
-let select_row : table -> direction -> u32 -> [u32] -> [u32] -> [u32] :=
-  | entries order last list acc -> match list with
-    | [] -> match order with
-      | newest_first -> [last]
-      | oldest_first -> onto [last] acc
-    | [row, ..rest] -> (
-      let table (input := input, cells := cells, ..) := entries;
-      match precedes cells input order last row with
-        | true  -> select_row entries order row  rest [last, ..acc]
-        | false -> select_row entries order last rest [row,  ..acc]
-    )
 
 // The rows of a list, the last one first, in front of another list.
 let onto : [u32] -> [u32] -> [u32] :=

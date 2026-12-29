@@ -343,6 +343,11 @@ Now give that newest file 1,025 bytes. Even though an older file could
 fit on its own, the filter must release all 40,000 entries in this case.
 Expect 40,001 KiB released, a budget of one and no retained notes.
 
+With budget zero, root `/w/`, empty graph and no notes, list the one-byte
+files `1 /w/linked/000000` through `1 /w/linked/119999` in order. Expect
+both counts to be 120,000, then zero, an empty line and every path in order.
+Expect 2,040,017 bytes including each path's final zero byte.
+
 ### Check a wrapped total
 
 Use the same 1 KiB budget, root and empty graph. Write `linked/tiny`

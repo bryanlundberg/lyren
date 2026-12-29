@@ -4,7 +4,7 @@ let env.core.(
   array.(slice),
   bool.(bool, false, true),
   effect.(state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
@@ -104,3 +104,54 @@ let {pub} order_for : totals -> u32 -> ranking :=
           | cost when room - cost < cost -> last_only
           | _                            -> full_order
       )
+
+// Weigh occupied rows in increasing order. Once row has been classified,
+// count cannot pass it, so no unread key flag can be overwritten.
+let {pub} add_candidate : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | cells count row when count ≤ row -> entries.save_index cells count row
+  | _ _ _ -> 4294967295
+
+let {pub} candidate_at : ref (slice u8) -> u32 -> u32 :=
+  | cells index -> entries.entry_word cells index entries.has_key
+
+// A single release needs the oldest candidate. A single possible
+// survivor needs the newest. All candidates are distinct occupied rows.
+let {pub} select_row : ref (slice u8) -> ref (slice u8) -> ranking -> u32 -> u32 :=
+  | _ _ _ 0          -> 4294967295
+  | _ _ no_order _   -> 4294967295
+  | _ _ full_order _ -> 4294967295
+  | cells input mode count ->
+    extreme (count - 1) cells input mode (candidate_at cells (count - 1))
+
+let extreme : u32 -> ref (slice u8) -> ref (slice u8) -> ranking -> u32 -> u32 :=
+  | 0 _ _ _ best -> best
+  | left cells input mode best -> (
+    let row     := candidate_at cells (left - 1);
+    let earlier := entries.precedes cells input entries.oldest_first row best;
+    let next    := match mode with
+      | first_only when earlier -> row
+      | first_only              -> best
+      | _ when earlier          -> best
+      | _                       -> row;
+    extreme (left - 1) cells input mode next
+  )
+
+// A possible survivor goes last. Release it too if it cannot fit.
+// Without ranking there is no reserved row.
+let {pub} release_pending :
+  u32 -> mut (slice u8) -> u32 -> progress -> ranking -> u32 ->
+    option progress / state :=
+  | _ cells _ current first_only row  -> release_row cells row current
+  | _ _ _ _ full_order _              -> none
+  | count cells budget current _ last -> drain count cells budget current last
+
+let drain :
+  u32 -> mut (slice u8) -> u32 -> progress -> u32 -> option progress / state :=
+  | _ _ budget current _ when current.remaining ≤ budget -> some current
+  | 0 _     _ current 4294967295 -> some current
+  | 0 cells _ current last       -> release_row cells last current
+  | left cells budget current last -> match candidate_at cells (left - 1) with
+    | row when row = last -> drain (left - 1) cells budget current last
+    | row -> match release_row cells row current with
+      | none      -> none
+      | some next -> drain (left - 1) cells budget next last
