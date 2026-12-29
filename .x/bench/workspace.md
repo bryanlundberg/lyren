@@ -22,6 +22,14 @@ source files are in the build plan. This exercises workspace discovery,
 planning and reuse of one output. The [synthetic DAG](scale.md) measures a
 different workload.
 
+On a cold walk, adjacent cache misses with byte-for-byte identical configuration
+sources can share one compilation in a [worker](../../lyren/build/module_lanes.lyr).
+A worker handles up to eight members and runs the program separately for each
+package name. A failed worker triggers individual evaluations in member order.
+To measure the effect, compare cold builds separately from warm builds and
+source edits. Workspaces with different configuration text for every member
+have no compilation to share.
+
 ## Check the archive bytes
 
 The generator writes complete entries in batches. It fills in the inode,

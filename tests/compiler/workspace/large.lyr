@@ -36,6 +36,7 @@ let full_graph : u32 -> u32 -> u32 :=
     let test     := append driver (literal "\ttest\t//app:main");
     let artifact := under dir ".work/dev/app/main.b0";
     let _        := unrelated_edit dir build test artifact;
+    let _        := repeated_modules dir build;
     let _        := shared_edit dir build test artifact;
     last_member dir driver
   )
@@ -204,6 +205,37 @@ let contains_message : bytes -> u32 -> bytes -> u32 -> bool :=
     | _ when size b < i + j + 1 -> false
     | _ when get (b, i + j) = get (text, j) -> contains_message b i text (j + 1)
     | _                                     -> contains_message b (i + 1) text 0
+
+// Adjacent packages have identical source but distinct requests. A second
+// group with a bad module must report its first path and publish neither group.
+let repeated_modules : u32 -> u32 -> u32 :=
+  | dir build -> (
+    let first   := under dir "a/a00/.config.lyr";
+    let second  := under dir "a/a01/.config.lyr";
+    let third   := under dir "a/a02/.config.lyr";
+    let fourth  := under dir "a/a03/.config.lyr";
+    let slot    := under dir ".work/.config/a+a01";
+    let stamp   := file slot;
+    let source  := file first;
+    let good    := append source (literal "// Updated package.\n");
+    let bad     := append source (literal "let extra := absent\n");
+    let _       := save first  good;
+    let _       := save second good;
+    let _       := save third  bad;
+    let _       := save fourth bad;
+    let _       := run_case dir build 1 "" "a/a02/.config.lyr:";
+    let _       := ensure (same stamp (file slot)) "Failed walk published rows.\n";
+    let _       := save third  source;
+    let _       := save fourth source;
+    let _       := run_case dir build 0 "" "Reused";
+    let fresh   := file slot;
+    let updated := contains_message (buffer fresh) 0 "// Updated package." 0;
+    let _       := ensure updated "Stale member rows.\n";
+    let named   := contains_message (buffer fresh) 0 "package\ta/a01\n" 0;
+    let _       := ensure named "Wrong package request.\n";
+    let _       := save first source;
+    save second source
+  )
 
 let shared_edit : u32 -> u32 -> u32 -> u32 -> u32 :=
   | dir build test artifact -> (
