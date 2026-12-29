@@ -272,6 +272,12 @@ The 20,499 paths run from `/w/linked/20498` down to `/w/linked/00000`,
 each followed by a zero byte. The complete reply has 328,012 bytes.
 Check the exit status and every path even if the first line is right.
 
+Repeat with 21,000 notes and files ending at `linked/20999`. Both counts
+on the first line are now `20999`. The first path is `/w/linked/20998`
+and the complete reply has 336,012 bytes. Copying each path before
+printing it stopped partway through this reply. Only key offsets need
+to wait for the last pass.
+
 ### Rebuild the eviction filter after edits
 
 The packed driver could build `//driver:evict` from scratch and reuse it, yet
