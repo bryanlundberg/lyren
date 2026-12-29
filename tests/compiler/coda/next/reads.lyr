@@ -1,0 +1,58 @@
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
+
+// Programs that read. A section of read_programs.txt states the output and the status as one
+// of host_programs.txt does. `//< ` is a line of its input, which `//* ` repeats so many
+// times. That is the standard input and also a file, whose path stands for the argument `@`.
+// `//= ` is a line of the recorded run from which the evaluator gets the same answers.
+let run_read_program : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let space  := find line 32 0;
+    let name   := slice line 0 space;
+    let src    := section_source dir "read-" line;
+    let source := load src;
+    // The program for the other system passes the verifier.
+    let _      := made_entry dir src other_readers name;
+    let module := made_entry dir src own_readers   name;
+    let _      := optimized dir "optimize" "all" module "entry-opt.cw";
+    let opt    := append_bytes dir "entry-opt.cw";
+    let _      := verified dir opt;
+    let exe    := append_bytes dir "entry-bin";
+    let _      := native_program dir exe opt;
+    let given  := append_bytes dir "read-input";
+    let times  := number_from (stated_lines source 42) 0 0;
+    let _      := repeated (stated_lines source 60) times |> save given;
+    let out    := append_bytes dir "host-stdout";
+    let err    := append_bytes dir "host-stderr";
+    let words  := match has_part line " @" 0 with
+      | true  -> arg (given, no_args)
+      | false -> no_args;
+    let code := run_with exe words given out err;
+    let _    := require (same (load out) (stated_lines source 62))
+      (append_bytes "wrong output of " name);
+    let _ := require (same (load err) (stated_lines source 33))
+      (append_bytes "wrong error output of " name);
+    let _ := require (code = number_from (stated_lines source 63) 0 0)
+      (append_bytes "wrong status of " name);
+    let record := stated_lines source 61;
+    match size record with
+      | 0 -> 0
+      | _ ->
+        compare_entry_outcome dir "" name (evaluated dir (append_bytes "H" record))
+          (load out) (load err) code
+  )
+
+let repeated : bytes -> u32 -> bytes :=
+  | text times -> match times with
+    | 0 -> text
+    | _ -> (
+      let all := alloc (times * size text);
+      let _   := copy_times text all 0;
+      all
+    )
+
+let copy_times : bytes -> bytes -> u32 -> u32 :=
+  | text all at -> match size all - at with
+    | 0 -> 0
+    | _ -> copy_times text all (copy_into all at text 0)

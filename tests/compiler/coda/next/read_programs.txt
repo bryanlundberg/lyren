@@ -1,0 +1,327 @@
+=== read_input
+//? 0
+//< one
+//< two
+//> value (ok 0, 8, 97, 10)
+//= pour_input 65536 = ok (bytes "one\ntwo\n")
+//= pour_input 65536 = ok (bytes "")
+// The bytes go behind the one that the vec has.
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let main : () -> (result u32 u32, u32, u8, u8) / alloc, fail bounds, io, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let _    := vec.push (u8 97) data;
+    let had  := pour_input 65536 data;
+    let end  := pour_input 65536 data;
+    let count := match had with
+      | ok n  -> n
+      | err _ -> 0;
+    (end, count, data[0], data[vec.len data - 1])
+  )
+
+=== read_no_input
+//? 0
+//> value (ok 0, ok 0, 0)
+//= pour_input 100 = ok (bytes "")
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+// The system hears nothing of a read of 0 bytes, but the evaluator needs an answer.
+//= pour_input 0 = ok (bytes "")
+let main : () -> (result u32 u32, result u32 u32, u32) / alloc, io, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let end  := pour_input 100 data;
+    let none := pour_input 0   data;
+    (end, none, vec.len data)
+  )
+
+=== read_pieces
+//? 3
+//< twelve bytes
+//> 5
+//> 5
+//> 3
+//> 0
+//= pour_input 5 = ok (bytes "twelv")
+//= pour_input 5 = ok (bytes "e byt")
+//= pour_input 5 = ok (bytes "es\n")
+//= pour_input 5 = ok (bytes "")
+// The last piece is short, and the end comes after it.
+let exit := (
+  | success
+  | failure u8
+)
+
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let pieces :
+  mut (vec u8) -> u32 -> exit / alloc, diverge, io, log, state :=
+  | data turns -> match pour_input 5 data with
+    | err _ -> failure 99
+    | ok n  -> (
+      log "${n}";
+      match n with
+        | 0 when turns = 3 -> failure 3
+        | 0                -> failure 98
+        | _                -> pieces data (turns + 1)
+    )
+
+let main : () -> exit / alloc, diverge, io, log, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    pieces data 0
+  )
+
+=== read_long_input
+//? 0
+//< a line of sixteen
+//* 20000
+//> value (ok 0, 360000, 20000)
+// 360,000 bytes in pieces of 65,536 at most, while the vec grows. Each line has one x.
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let gather : mut (vec u8) -> result u32 u32 / alloc, diverge, io, state :=
+  | data -> match pour_input 4294967295 data with
+    | ok 0    -> ok 0
+    | ok _    -> gather data
+    | err why -> err why
+
+let lines : ref (vec u8) -> u32 -> u32 -> u32 / diverge, fail bounds :=
+  | data i sum when i < vec.len data -> (
+    match data[i] with
+      | 120 -> lines data (i + 1) (sum + 1)
+      | _   -> lines data (i + 1) sum
+  )
+  | _ _ sum -> sum
+
+let main :
+  () -> (result u32 u32, u32, u32) / alloc, diverge, fail bounds, io, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let how  := gather data;
+    (how, vec.len data, lines data 0 0)
+  )
+
+=== read_file @
+//? 0
+//< é and
+//< more
+//> value (some (ok 12), some (ok 12), 24, 10)
+//= argument 0 = some "@"
+//= pour_file "@" = ok (bytes "\xc3\xa9 and\nmore\n")
+//= argument 0 = some "@"
+//= pour_file "@" = ok (bytes "\xc3\xa9 and\nmore\n")
+let argument : u32 -> option string / io
+
+let pour_file : ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let given : mut (vec u8) -> option (result u32 u32) / alloc, fs.read, io, state :=
+  | data -> match argument 0 with
+    | none      -> none
+    | some path -> some (pour_file path data)
+
+let main :
+  () -> (option (result u32 u32), option (result u32 u32), u32, u8)
+    / alloc, fail bounds, fs.read, io, state :=
+  | () -> (
+    let data  := mut (vec.empty ());
+    let once  := given data;
+    let twice := given data;
+    (once, twice, vec.len data, data[23])
+  )
+
+=== read_long_file @
+//? 0
+//< 0123456789abcde
+//* 20000
+//> value (some (ok 320000), some (ok 320000), 320000, 10)
+// The text and the vec take the file as a whole.
+let argument : u32 -> option string / io
+
+let pour_file : ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let take_text : ref string -> result string u32 / fs.read
+
+let text_size : ref string -> result u32 u32 / fs.read :=
+  | path -> match take_text path with
+    | ok text -> ok (str.len (string.view text))
+    | err why -> err why
+
+let main :
+  () -> (option (result u32 u32), option (result u32 u32), u32, u8)
+    / alloc, fail bounds, fs.read, io, state :=
+  | () -> match argument 0 with
+    | none      -> (none, none, 0, 0)
+    | some path -> (
+      let data := mut (vec.empty ());
+      let a    := pour_file path data;
+      let b    := text_size path;
+      (some a, some b, vec.len data, data[319999])
+    )
+
+=== read_text @
+//? 0
+//< né
+//> né\n
+//> value (ok 4, err 2)
+//= argument 0 = some "@"
+//= take_text "@" = ok "né\n"
+//= take_text "none/such" = err 2
+let argument : u32 -> option string / io
+
+let take_text : ref string -> result string u32 / fs.read
+
+let shown : ref string -> result u32 u32 / fs.read, log :=
+  | path -> match take_text path with
+    | err why -> err why
+    | ok text -> (
+      let seen := string.view text;
+      log "${seen}";
+      ok (str.len seen)
+    )
+
+let main : () -> (result u32 u32, result u32 u32) / fs.read, io, log :=
+  | () -> match argument 0 with
+    | none      -> (err 0, err 0)
+    | some path -> (shown path, shown "none/such")
+
+=== read_wrong_paths
+//? 0
+//> value (err 2, err 21, err 20, err 22, err 2, 1)
+//= pour_file "none/such" = err 2
+//= pour_file "tests" = err 21
+//= pour_file "README.md/x" = err 20
+//= pour_file "README.md\0" = err 22
+//= pour_file "" = err 2
+// No file, a folder, a file in place of a folder, a path that the system would cut, and
+// none at all. The vec keeps what it had.
+let pour_file : ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let main :
+  () ->
+    (result u32 u32, result u32 u32, result u32 u32, result u32 u32, result u32 u32, u32)
+      / alloc, fs.read, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let _    := vec.push (u8 97) data;
+    let a    := pour_file "none/such" data;
+    let b    := pour_file "tests" data;
+    let c    := pour_file "README.md/x" data;
+    let d    := pour_file "README.md\0" data;
+    let e    := pour_file "" data;
+    (a, b, c, d, e, vec.len data)
+  )
+
+=== read_open_file @
+//? 0
+//< abcdefg
+//> value (ok 3, ok 5, ok 0, ok (), err 9, err 9, 8, 104)
+//= argument 0 = some "@"
+//= open_file "@" = ok 5
+//= pour_open 5 3 = ok (bytes "abc")
+//= pour_open 5 65536 = ok (bytes "defg\n")
+//= pour_open 5 65536 = ok (bytes "")
+//= close_file 5 = ok ()
+//= close_file 5 = err 9
+//= pour_open 5 1 = err 9
+// A number that is closed belongs to no file any more.
+let argument : u32 -> option string / io
+
+let open_file : ref string -> result u32 u32 / fs.read
+
+let close_file : u32 -> result () u32 / fs.read
+
+let pour_open : u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let main :
+  () ->
+    (
+      result u32 u32, result u32 u32, result u32 u32, result () u32, result () u32,
+      result u32 u32, u32, u32
+    ) / alloc, fail bounds, fs.read, io, state :=
+  | () -> (
+    let file := match argument 0 with
+      | none      -> 99
+      | some path -> match open_file path with
+        | ok number -> number
+        | err _     -> 98;
+    let data := mut (vec.empty ());
+    let a    := pour_open file 3     data;
+    let b    := pour_open file 65536 data;
+    let c    := pour_open file 65536 data;
+    let d    := close_file file;
+    let e    := close_file file;
+    let f    := pour_open file 1 data;
+    (a, b, c, d, e, f, vec.len data, u32 data[6] + 1)
+  )
+
+=== read_no_room @
+//? 0
+//< 0123456789abcde
+//> value (err 12, err 12, ok 16, 1)
+//= argument 0 = some "@"
+//= pour_file "@" = ok (bytes "0123456789abcde\n")
+//= pour_input 9 = err 12
+//= pour_input 100 = ok (bytes "0123456789abcde\n")
+// The arena has 8 bytes. What did not fit is there for the next read.
+let argument : u32 -> option string / io
+
+let pour_file : ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let desk := arena 8
+
+let main :
+  () -> (result u32 u32, result u32 u32, result u32 u32, u32)
+    / alloc, fs.read, io, state :=
+  | () -> (
+    let few  := mut (vec.empty_in desk ());
+    let _    := vec.push (u8 97) few;
+    let path := match argument 0 with
+      | none      -> ""
+      | some path -> path;
+    let a    := pour_file path few;
+    let b    := pour_input 9 few;
+    let data := mut (vec.empty ());
+    let c    := pour_input 100 data;
+    (a, b, c, vec.len few)
+  )
+
+=== read_then_fails
+//? 1
+//< ab
+//! main failed with bounds
+//= pour_input 9 = ok (bytes "ab\n")
+// A failure of the program is its own end, not one of the read.
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let main : () -> u8 / alloc, fail bounds, io, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let _    := pour_input 9 data;
+    data[3]
+  )
+
+=== read_names
+//? 0
+//> value (err 2, 46)
+//= open_file "none/such" = err 2
+// The names of the calls of the system stay free for a program.
+let open_file : ref string -> result u32 u32 / fs.read
+
+let open  : u32 -> u32 :=
+  | n -> n + 1
+
+let read  : u32 -> u32 :=
+  | n -> n * 2
+
+let close : u32 -> u32 :=
+  | n -> n - 1
+
+let rt_sys_open : u32 -> u32 :=
+  | n -> n + 5
+
+let main : () -> (result u32 u32, u32) / fs.read :=
+  | () -> (open_file "none/such", rt_sys_open (open (read (close 21))))

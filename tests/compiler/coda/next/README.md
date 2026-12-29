@@ -229,9 +229,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    block and the tail, and quotes right outside of the slice. A block that is taken for a hit
    by mistake only costs time in `found`, so the rows of `block` ask the comparison itself.
    Bytes from 128 on are no end, which a comparison with a sign would get wrong.
-3. Selected cases are wrapped with [`wrap.lyr`](../machine/wrap.lyr), lowered
-   to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
-   natively, and compared with `//coda/graph:evaluate`.
+3. The rows of [native_cases.txt](native_cases.txt) are wrapped with
+   [`wrap.lyr`](../machine/wrap.lyr), lowered to standalone Linux x86-64 binaries with
+   `//coda/targets:x64_linux`, executed natively, and compared with
+   `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt),
    [entry_array_programs.txt](entry_array_programs.txt),
    [entry_number_programs.txt](entry_number_programs.txt),
@@ -494,6 +495,17 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    streams in the order of the calls, `host_names` two functions with the names of symbols
    of C, `host_failing` a payload with a text and a float, `host_not_text` an argument that
    is no UTF-8, and `host_beside_memory` arguments beside literals, frames and boxes.
+   [read_programs.txt](read_programs.txt) has programs that
+   [read](../../../../lyren/coda/files.md#a-program-for-a-processor) files and their input.
+   Each states what it reads behind `//<`, and `//*` repeats that. It is the standard input
+   and also the file whose path stands for the argument `@`. Behind `//=` stands a recorded
+   run, from which the evaluator has to come to the same output and status.
+   [reads.lyr](reads.lyr) lowers each program for the other system too.
+   `read_pieces` ends with a short read, `read_long_input` takes 360,000 bytes in
+   pieces, `read_no_room` keeps what did not fit for the next read, and in
+   `read_wrong_paths` each error is a value of a program that ends with status 0.
+   `read_then_fails` ends with a failure of its own. What such a program may not ask for
+   yet stands in [read_refusals.txt](read_refusals.txt).
    [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both ways: with
    `--memory` a program goes through the generator.
    [commands.lyr](commands.lyr) lowers each program of Program mode once more, as a

@@ -21,23 +21,29 @@ let main : u32 -> u32 :=
     ];
     let progs := walk_tables dir "prog-" lowered_program tables loans;
     let _     := report progs " next-dialect programs verified and matched evaluator\n";
-    let cases := every_line dir (next_file "cases.txt") checked_case;
-    let _     := report cases " runs agreed in evaluate, optimize, halves and wasm\n";
-    let fcases := every_line dir (next_file "float_cases.txt") checked_float_case;
-    let _      := report fcases " float runs agreed in evaluate, optimize and wasm\n";
-    let lcases := every_line dir (next_file "lane_cases.txt") checked_lane_case;
-    let _      := report lcases " runs with lanes agreed, also in a program\n";
-    let rcases := every_line dir (next_file "ref_cases.txt") checked_float_case;
-    let _      := report rcases " P2 ref runs agreed in evaluate, optimize and wasm\n";
-    let acases := every_line dir (next_file "atomic_cases.txt") checked_float_case;
-    let _      := report acases " atomic runs agreed in evaluate, optimize and wasm\n";
-    let _      := in_child dir "wide" ran_wide_module;
-    let _      := show "a module with 1017 constants came out whole\n";
-    let _      := in_child dir "native" ran_native;
-    let _      := in_child dir "native_refs" ran_native_refs;
-    let _      := show "native binaries matched evaluate\n";
+    let halves := checked_case true;
+    let whole  := checked_case false;
+    let _      := table_runs dir "cases.txt" halves
+      " runs agreed in evaluate, optimize, halves and wasm\n";
+    let _ := table_runs dir "float_cases.txt" whole
+      " float runs agreed in evaluate, optimize and wasm\n";
+    let _ := table_runs dir "lane_cases.txt" checked_lane_case
+      " runs with lanes agreed, also in a program\n";
+    let _ := table_runs dir "ref_cases.txt" whole
+      " P2 ref runs agreed in evaluate, optimize and wasm\n";
+    let _ := table_runs dir "atomic_cases.txt" whole
+      " atomic runs agreed in evaluate, optimize and wasm\n";
+    let _ := in_child dir "wide" ran_wide_module;
+    let _ := show "a module with 1017 constants came out whole\n";
+    let _ := in_child dir "native" ran_native;
+    let _ := in_child dir "native_refs" ran_native_refs;
+    let _ := table_runs dir "native_cases.txt" ran_native_one
+      " native binaries matched evaluate\n";
     whole_programs dir
   )
+
+let table_runs : bytes -> bytes -> task -> bytes -> u32 :=
+  | dir leaf use said -> report (every_line dir (next_file leaf) use) said
 
 // Programs that next_coda lowers whole, what it refuses, and the negative controls.
 let whole_programs : bytes -> u32 :=
@@ -45,7 +51,10 @@ let whole_programs : bytes -> u32 :=
     let _     := in_child dir "whole_files" ran_whole_files;
     let hosts := walk_sections dir (load (next_file "host_programs.txt"))
       "host-" checked_host 0 0;
-    let _    := report hosts " programs asked the host as they state\n";
+    let _     := report hosts " programs asked the host as they state\n";
+    let reads := walk_sections dir (load (next_file "read_programs.txt"))
+      "read-" checked_reader 0 0;
+    let _    := report reads " programs read files and their input as they state\n";
     let wasm := walk_sections dir (load (next_file "command_programs.txt"))
       "command-" checked_command 0 0;
     let _      := report wasm " programs ran as commands of WebAssembly only\n";
@@ -66,7 +75,8 @@ let whole_programs : bytes -> u32 :=
     let spent  := refused_file dir "counter_refusals.txt" ""  shared;
     let linked := refused_file dir "linked_refusals.txt"  ""  spent;
     let refuse := refused_file dir "program_refusals.txt" "P" linked;
-    let _      := report refuse " unsupported modules refused cleanly\n";
+    let writes := refused_file dir "read_refusals.txt" own_readers refuse;
+    let _      := report writes " unsupported modules refused cleanly\n";
     let _      := in_child dir "semantics_shift" shift_control;
     let _      := in_child dir "leaking_free"    free_control;
     let _      := in_child dir "dropped_end"     end_control;
@@ -76,8 +86,7 @@ let whole_programs : bytes -> u32 :=
 let task := (
   | built
   | lowered_program
-  | checked_case
-  | checked_float_case
+  | checked_case    bool
   | checked_lane_case
   | ran_wide_module
   | ran_native
@@ -85,6 +94,7 @@ let task := (
   | ran_native_one
   | checked_entry
   | checked_host
+  | checked_reader
   | checked_command
   | ran_whole_files
   | ran_frame_graph
@@ -103,31 +113,31 @@ let task := (
 
 let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
-    | built              -> build_tools dir
-    | lowered_program    -> lower_and_compare dir line
-    | checked_case       -> run_case dir line true
-    | checked_float_case -> run_case dir line false
-    | checked_lane_case  -> run_lane_case dir line
-    | ran_wide_module    -> run_wide_module       dir
-    | ran_native         -> run_native_checks     dir
-    | ran_native_refs    -> run_native_ref_checks dir
-    | ran_native_one     -> run_native_one      dir line
-    | checked_entry      -> run_entry_program   dir line
-    | checked_host       -> run_host_program    dir line
-    | checked_command    -> run_command_program dir line
-    | ran_whole_files    -> run_whole_files    dir
-    | ran_frame_graph    -> run_frame_graph    dir
-    | ran_frame_stress   -> run_frame_stress   dir
-    | ran_request_stress -> run_request_stress dir
-    | ran_request_turns  -> run_request_turns  dir
-    | ran_ended_turns    -> run_ended_turns    dir
-    | ran_joined_turns   -> run_joined_turns   dir
-    | traced_texts       -> trace_joined_order dir
-    | checked_entry_refusals -> run_entry_refusals dir
-    | checked_refusal mode   -> run_refusal dir line mode
-    | shift_control          -> test_shift_control dir
-    | free_control           -> test_free_control  dir
-    | end_control            -> test_end_control   dir
+    | built           -> build_tools dir
+    | lowered_program -> lower_and_compare dir line
+    | checked_case with_halves -> run_case dir line with_halves
+    | checked_lane_case        -> run_lane_case dir line
+    | ran_wide_module          -> run_wide_module       dir
+    | ran_native               -> run_native_checks     dir
+    | ran_native_refs          -> run_native_ref_checks dir
+    | ran_native_one           -> run_native_one      dir line
+    | checked_entry            -> run_entry_program   dir line
+    | checked_host             -> run_host_program    dir line
+    | checked_reader           -> run_read_program    dir line
+    | checked_command          -> run_command_program dir line
+    | ran_whole_files          -> run_whole_files    dir
+    | ran_frame_graph          -> run_frame_graph    dir
+    | ran_frame_stress         -> run_frame_stress   dir
+    | ran_request_stress       -> run_request_stress dir
+    | ran_request_turns        -> run_request_turns  dir
+    | ran_ended_turns          -> run_ended_turns    dir
+    | ran_joined_turns         -> run_joined_turns   dir
+    | traced_texts             -> trace_joined_order dir
+    | checked_entry_refusals   -> run_entry_refusals dir
+    | checked_refusal mode     -> run_refusal dir line mode
+    | shift_control            -> test_shift_control dir
+    | free_control             -> test_free_control  dir
+    | end_control              -> test_end_control   dir
 
 // Programs of Program mode agree with the evaluator. A table takes 64 KiB of the arena
 // for good, so a child reads these.
@@ -351,8 +361,7 @@ let without_i64 : bytes -> bytes -> bytes -> bytes -> u32 :=
     observe_file dir (append_bytes dir "run") (with_request dir more narrow) 0 want
   )
 
-// Wrap selected lowered modules into standalone Linux x86-64 programs via
-// wrap.lyr + //coda/targets:x64_linux and verify they agree with //coda/graph:evaluate.
+// The memory that a module asks for.
 let run_native_checks : bytes -> u32 :=
   | dir -> (
     let _ := check_hdr dir "arith"       0 "pure module must omit memory";
@@ -369,68 +378,7 @@ let run_native_checks : bytes -> u32 :=
     let _ := check_hdr dir "unions"      0 "unions omits memory";
     let _ := check_hdr dir "nominal_ctors" 0 "nominal_ctors omits memory";
     let _ := check_hdr dir "array_copies"  1 "array_copies memory header";
-    let _ := has_op dir "fn_slots" "\n  @fn_2(" "fn_2 is the first free name";
-    let _ := native_one dir "arith"       "1000 main";
-    let _ := native_one dir "wide64"      "200 calc64 100000 0 100000 0";
-    let _ := native_one dir "division"    "200 signed_i8 7 -3";
-    let _ := native_one dir "tuples"      "200 pair_calc 100 20 255";
-    let _ := native_one dir "recursion"   "10000 is_even 200";
-    let _ := native_one dir "shift_dyn"   "200 shift_left 1 5";
-    let _ := native_one dir "shift_dyn"   "200 shift_left 1 32";
-    let _ := native_one dir "records"     "1000 main";
-    let _ := native_one dir "options"     "1000 main";
-    let _ := native_one dir "results"     "1000 main";
-    let _ := native_one dir "sums"        "1000 main";
-    let _ := native_one dir "bounded"     "1000 main";
-    let _ := native_one dir "logging"     "1000 main";
-    let _ := native_one dir "multimod"    "1000 main";
-    let _ := native_one dir "cells"       "10000 main";
-    let _ := native_one dir "boxes"       "5000 main";
-    let _ := native_one dir "rec_sums"    "50000 main";
-    let _ := native_one dir "boxed_group" "20000 main";
-    let _ := native_one dir "boxed_sums"  "50000 main";
-    let _ := native_one dir "vec_trees"   "50000 main";
-    run_native_more dir
-  )
-
-let run_native_more : bytes -> u32 :=
-  | dir -> (
-    let _ := native_one dir "arrays"     "20000 main";
-    let _ := native_one dir "arrays"     "500 arr_at_dyn 3";
-    let _ := native_one dir "slices"     "20000 main";
-    let _ := native_one dir "vecs"       "50000 main";
-    let _ := native_one dir "vec_elems"  "50000 main";
-    let _ := native_one dir "vecs"       "1000 vec_at_oob 2";
-    let _ := native_one dir "str_basics" "20000 main";
-    let _ := native_one dir "str_interp" "100000 main";
-    let _ := native_one dir "str_bool"   "20000 main";
-    let _ := native_one dir "str_containers" "50000 main";
-    let _ := native_one dir "str_log"        "20000 main";
-    let _ := native_one dir "copy_sizes"     "20000 main";
-    let _ := native_one dir "str_sizes"      "50000 main";
-    let _ := native_one dir "fail_basic"     "10000 main";
-    let _ := native_one dir "fail_recursion" "50000 main";
-    let _ := native_one dir "fail_types"     "50000 main";
-    let _ := native_one dir "fail_nested"    "50000 main";
-    let _ := native_one dir "fail_prelude"   "50000 main";
-    let _ := native_one dir "fail_multi"     "50000 main";
-    let _ := native_one dir "fail_state"     "20000 main";
-    let _ := native_one dir "fail_multi_basic"     "50000 main";
-    let _ := native_one dir "fail_multi_selective" "50000 main";
-    let _ := native_one dir "fail_multi_compose"   "100000 main";
-    let _ := native_one dir "unions" "5000 main";
-    let _ := native_one dir "nominal_ctors" "5000 main";
-    let _ := native_one dir "nominal_ctor_log" "5000 main";
-    let _ := native_one dir "array_copies"     "50000 main";
-    let _ := native_one dir "cell_snapshot"    "100000 main";
-    let _ := native_one dir "lent_ranges"      "100000 main";
-    let _ := native_one dir "fn_pure"       "10000 main";
-    let _ := native_one dir "fn_captures"   "50000 main";
-    let _ := native_one dir "fn_containers" "20000 main";
-    let _ := native_one dir "fn_recursion"  "100000 main";
-    let _ := native_one dir "fn_effects"    "20000 main";
-    let _ := native_one dir "fill" "3000000 fill 16383 0";
-    native_one dir "fill" "3000000 fill 16384 0"
+    has_op dir "fn_slots" "\n  @fn_2(" "fn_2 is the first free name"
   )
 
 let run_native_ref_checks : bytes -> u32 :=
@@ -478,7 +426,7 @@ let run_native_ref_checks : bytes -> u32 :=
       "ref_registry must reuse three dispatchers";
     let _ := require (count_of placed "+ 1:i32" 0 0 = 0) "arrays behind one byte";
     let _ := require (count_of placed "+ 5:i32" 0 0 = 0) "arrays behind tag and byte";
-    run_native_tail dir
+    check_roots (prog_text dir "lane_orders")
   )
 
 let prog_text : bytes -> bytes -> bytes :=
@@ -486,27 +434,6 @@ let prog_text : bytes -> bytes -> bytes :=
 
 let has_op : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir prog op msg -> require (0 < count_of (prog_text dir prog) op 0 0) msg
-
-let run_native_tail : bytes -> u32 :=
-  | dir -> (
-    let _ := check_roots (prog_text dir "lane_orders");
-    let _ := native_one dir "str_data_dedup"   "20000 main";
-    let _ := native_one dir "str_data_heap"    "50000 main";
-    let _ := native_one dir "float_arith"      "5000 main";
-    let _ := native_one dir "float_cmp_bits"   "5000 main";
-    let _ := native_one dir "float_containers" "50000 main";
-    let _ := native_one dir "float_memory"     "50000 main";
-    let _ := native_one dir "ref_pure"         "10000 main";
-    let _ := native_one dir "ref_captures"     "50000 main";
-    let _ := native_one dir "ref_tail"         "100000 main";
-    let _ := native_one dir "ref_coexist"      "50000 main";
-    let _ := native_one dir "atomic_fence_pure"   "1000 main";
-    let _ := native_one dir "atomic_orders"       "5000 main";
-    let _ := native_one dir "atomic_widths_align" "20000 main";
-    let _ := native_one dir "atomic_rmw_all"      "10000 main";
-    let _ := native_one dir "atomic_minmax"       "50000 main";
-    native_one dir "atomic_containers" "50000 main"
-  )
 
 // The same answers would also pass if a second root served just one reader.
 let check_roots : bytes -> u32 :=
@@ -552,6 +479,9 @@ let native_one : bytes -> bytes -> bytes -> u32 :=
   | dir prog request ->
     in_child dir (append_bytes prog (append_bytes "|" request)) ran_native_one
 
+// Wrap a lowered module into a standalone program via wrap.lyr and the lowerer of this
+// host, and verify that it agrees with //coda/graph:evaluate. A row of native_cases.txt is
+// the program and its request.
 let run_native_one : bytes -> bytes -> u32 :=
   | dir line -> (
     let bar     := find line 124 0;
@@ -581,27 +511,35 @@ let run_native_one : bytes -> bytes -> u32 :=
 // command of WASI has to write the same.
 let run_entry_program : bytes -> bytes -> u32 :=
   | dir name -> (
-    let buf    := alloc 65536;
     let src    := section_source dir "entry-" name;
     let module := made_entry dir src "P" name;
     let exe    := native_entry dir module;
-    let tree   := append_bytes dir "entry.tree";
     let out    := append_bytes dir "entry-stdout";
     let err    := append_bytes dir "entry-stderr";
     let code   := run_exe exe no_args out err;
+    let _      := compare_entry_outcome dir module name
+      (evaluated dir "") (load out) (load err) code;
+    let end := match size (load err) with
+      | 0 -> "return\n"
+      | _ -> "trap\n";
+    command_agrees dir name (load out) end
+  )
+
+// What the evaluator says about the last program of made_entry. The record of a run gives
+// it the answers of the host.
+let evaluated : bytes -> bytes -> bytes :=
+  | dir record -> (
+    let buf    := alloc 65536;
+    let tree   := append_bytes dir "entry.tree";
     let solved := append_bytes dir "entry-solved";
     let _      := settle_image dir buf "coda" "E" tree solved;
+    let _      := save solved (append_bytes (load solved) record);
     let req    := staged_request dir buf "P" tree solved;
     let trace  := append_bytes dir "entry.trace";
     let obs    := append_bytes dir "entry.observed";
     let _      := run dir (append_bytes dir "coda-run")     req   trace 0;
     let _      := run dir (append_bytes dir "coda-observe") trace obs   0;
-    let _      := compare_entry_outcome dir module name
-      (load obs) (load out) (load err) code;
-    let end := match size (load err) with
-      | 0 -> "return\n"
-      | _ -> "trap\n";
-    command_agrees dir name (load out) end
+    load obs
   )
 
 let compare_entry_outcome :
@@ -634,8 +572,11 @@ let compare_entry_outcome :
       )
   )
 
+// A program that reads has imports in front of this one, so it comes without a module.
 let check_exit_hdr : bytes -> bytes -> bytes -> u32 :=
-  | dir module name ->
-    append_bytes "exit entry must emit F0 start exit import: " name
-      |> begins_with (text_of dir module)
-        "coda 2 {\n  imp @rt_exit = start exit (i32) \xE2\x86\x92 () !args\n  export @main\n"
+  | dir module name -> match size module with
+    | 0 -> 0
+    | _ ->
+      append_bytes "exit entry must emit F0 start exit import: " name
+        |> begins_with (text_of dir module)
+          "coda 2 {\n  imp @rt_exit = start exit (i32) \xE2\x86\x92 () !args\n  export @main\n"
