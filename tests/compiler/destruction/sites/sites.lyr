@@ -1,0 +1,190 @@
+// A checker offset or a failure site belongs to one fixture in the
+// replay input. Report one-based line and byte column, then the name
+// beginning at the byte, if any.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} site := (
+  | source_site (u32, u32, u32, u32)
+  | invalid_site
+)
+
+// Request D lists destroyed types immediately after the drops. A result
+// or log can spell a field label without reporting a destruction.
+let {pub} destruction_trace := (
+  | ordered_run (u32, u32, u32)
+  | broken_run
+)
+
+let {pub} trace_order :
+  bytes -> u32 -> u32 -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes) ->
+    destruction_trace / diverge :=
+  | line start stop (entries, body, drops, destroys) endings -> (
+    let count       := after_label line start stop entries;
+    let after_count := next_word line count stop;
+    let arm         := match after_count with
+      | 0 -> stop
+      | _ -> match decimal line count (after_count - 1) with
+        | none   -> stop
+        | some _ -> after_label line after_count stop body;
+    let names := after_label line (next_word line arm stop) stop drops;
+    let next  := next_word line names stop;
+    let first := after_label line next stop destroys;
+    match no_drops line names next with
+      | true when first = stop -> ending line next stop stop stop endings
+      | true -> broken_run
+      | false when first = stop -> broken_run
+      | false -> (
+        let after := next_word line first stop;
+        match after with
+          | _ when first + 1 < after -> ending line after stop first (after - 1) endings
+          | _                        -> broken_run
+      )
+  )
+
+// The observer prints a dash for an empty list of drops. Every actual
+// drop contributes a type to the following destroys field.
+let no_drops : bytes -> u32 -> u32 -> bool :=
+  | line names next when names < slice.len line ∧ (next = names + 2) -> (
+    match line[names] with
+      | 45 -> true
+      | _  -> false
+  )
+  | _ _ _ -> false
+
+let after_label : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | line i stop label
+    when i < stop
+      ∧ stop ≤ slice.len line
+      ∧ slice.len label < stop - i
+      ∧ at_label line i label 0 -> i + slice.len label
+  | _ _ stop _ -> stop
+
+let at_label : bytes -> u32 -> bytes -> u32 -> bool :=
+  | _ _ label j when j = slice.len label -> true
+  | line i label j when i < slice.len line ∧ j < slice.len label -> (
+    match line[i] with
+      | c when c = label[j] -> at_label line (i + 1) label (j + 1)
+      | _                   -> false
+  )
+  | _ _ _ _ -> false
+
+let next_word : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line start stop when start < stop ∧ stop ≤ slice.len line -> (
+    match line[start] with
+      | 32 -> stop
+      | _  -> after_space line start stop
+  )
+  | _ _ stop -> stop
+
+let after_space : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match line[i] with
+      | 32 -> i + 1
+      | _  -> after_space line (i + 1) stop
+  )
+  | _ _ stop -> stop
+
+let ending :
+  bytes -> u32 -> u32 -> u32 -> u32 -> (bytes, bytes, bytes) ->
+    destruction_trace / diverge :=
+  | line start stop first last (logs, value, failure) -> (
+    let log   := after_label line start stop logs;
+    let mark  := final_marker line start stop;
+    let label := match mark with
+      | _ when mark < stop -> failure
+      | _                  -> value;
+    let payload := match log with
+      | _ when log = stop -> after_label line start mark label
+      | _                 -> after_logs  line log   mark label;
+    match payload with
+      | _ when payload < mark -> ordered_run (first, last, mark)
+      | _                     -> broken_run
+  )
+
+// Log text is unquoted and may include spaces. The listing pins its
+// complete contents, and no log text can change the destruction order.
+let after_logs : bytes -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | line i stop label when i < stop -> (
+    let word := after_space line i stop;
+    let data := after_label line word stop label;
+    match data with
+      | _ when data < stop -> data
+      | _                  -> after_logs line word stop label
+  )
+  | _ _ stop _ -> stop
+
+// A returned or failed text can contain @ signs. Only a decimal suffix
+// after the last @ can locate a failure. Keep the rest of the text whole.
+let {pub} final_marker : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line start stop -> suffix line start stop stop
+
+let suffix : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | line start i stop when start < i ∧ i ≤ slice.len line -> (
+    match line[i - 1] with
+      | 64 -> i - 1
+      | c when 48 ≤ c ∧ c ≤ 57 -> suffix line start (i - 1) stop
+      | _                      -> stop
+  )
+  | _ _ _ stop -> stop
+
+let {pub} locate : bytes -> u32 -> u32 -> u32 -> u32 -> site / diverge :=
+  | input digits end start stop
+    when end ≤ start ∧ start < stop ∧ stop ≤ slice.len input -> (
+      match decimal input digits end with
+        | some offset when offset < stop - start ->
+          position input start (start + offset) stop 1 start
+        | _                                      -> invalid_site
+    )
+  | _ _ _ _ _ -> invalid_site
+
+// Entry counts and byte offsets use print_decimal. Check the last
+// possible digit before multiplying and adding.
+let decimal : bytes -> u32 -> u32 -> option u32 / diverge :=
+  | input i end when i < end ∧ end ≤ slice.len input -> (
+    match input[i] with
+      | 48 when i + 1 < end -> none
+      | _                   -> digits_of input i end 0
+  )
+  | _ _ _ -> none
+
+let digits_of : bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | input i end n when i < end ∧ end ≤ slice.len input -> (
+    match u32 input[i] with
+      | c when c < 48 ∨ 57 < c -> none
+      | c when n < 429496729 ∨ ((n = 429496729) ∧ c ≤ 53) ->
+        digits_of input (i + 1) end (n * 10 + (c - 48))
+      | _                                                 -> none
+  )
+  | _ i end n when i = end -> some n
+  | _ _ _ _                -> none
+
+let position : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> site / diverge :=
+  | input i target stop line first when i < target ∧ i < slice.len input -> (
+    match input[i] with
+      | 10 -> position input (i + 1) target stop (line + 1) (i + 1)
+      | _  -> position input (i + 1) target stop line first
+  )
+  | input _ target stop line first ->
+    source_site (line, target - first + 1, target, name_after input target stop)
+
+let name_after : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i stop when i < stop ∧ stop ≤ slice.len input -> (
+    match name_byte (u32 input[i]) with
+      | true  -> name_after input (i + 1) stop
+      | false -> i
+  )
+  | _ i _ -> i
+
+let name_byte : u32 -> bool :=
+  | 95 -> true
+  | c when 97 ≤ c ∧ c ≤ 122 -> true
+  | c when 65 ≤ c ∧ c ≤ 90  -> true
+  | c when 48 ≤ c ∧ c ≤ 57  -> true
+  | _                       -> false

@@ -48,7 +48,8 @@ let destruction_cases : u32 -> bytes :=
     let held    := append_bytes order    (append_bytes joins  taken);
     let locals  := "binding_order binding_shadow binding_moved binding_discarded ";
     let scoped  := "binding_reused binding_reserved binding_unwound binding_captured ";
-    let owner   := "taken_owner taken_twice taken_again ";
+    let texts   := "value_text failure_text no_drop_text ";
+    let owner   := append_bytes "taken_owner taken_twice taken_again " texts;
     let bound   := append_bytes locals (append_bytes scoped owner);
     append_bytes bound (append_bytes lent (append_bytes pending held))
   )
@@ -61,7 +62,8 @@ let comparator_sources : bytes -> bytes -> bytes -> bytes -> bytes :=
     let check := "tests/compiler/destruction/check.lyr";
     let _     := join buffer tests shared rows check;
     let full  := append_bytes dir "destruction-compare-full.lyr";
-    let _     := join buffer full parser "" tests;
+    let sites := "tests/compiler/destruction/sites/sites.lyr";
+    let _     := join buffer full parser sites tests;
     full
   )
 
@@ -226,6 +228,34 @@ let compare_or_report : bytes -> bytes -> bytes -> bytes -> u32 :=
       )
   )
 
+// A value cannot supply an absent destruction event. Quoted punctuation
+// is data even when it looks like another field.
+let refuse_false_order : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let header := "x accepted entries 0 body - drops - value ";
+    let said   := append_bytes header "\"x destroys file_handle y\"\n";
+    let row := "{\"id\":\"x\",\"status\":\"accepted\",\"destroys\":\"file_handle\"}\n";
+    let input := append_bytes said (append_bytes row "// row x: text\n");
+    observe dir compare input 1 "x replay FAIL run: destroyed another order\n"
+  )
+
+// The last byte belongs to this fixture. Its successor does not, and
+// an offset beyond u32 must not wrap to the first byte.
+let check_sites : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let row      := "{\"id\":\"x\",\"status\":\"rejected\",\"rule\":\"type\"}\n";
+    let tail     := append_bytes row "// row x: test\n";
+    let last     := append_bytes "x rejected type@14\n"         tail;
+    let next     := append_bytes "x rejected type@15\n"         tail;
+    let wrap     := append_bytes "x rejected type@4294967296\n" tail;
+    let ok       := "destruction: every fixture checked against its row\n";
+    let error    := "x replay FAIL verdict: invalid fixture offset\n";
+    let expected := append_bytes "x rejected type at 1:15\n" ok;
+    let _        := observe dir compare last 0 expected;
+    let _        := observe dir compare next 1 error;
+    observe dir compare wrap 1 error
+  )
+
 let main : u32 -> u32 :=
   | _ -> (
     let _      := select_output 2;
@@ -242,6 +272,8 @@ let main : u32 -> u32 :=
     let _          := compare_or_report dir compare input rows;
     let _          := identical "tests/compiler/destruction/rows.txt" rows;
     let _          := bare_id_refused dir compare;
+    let _          := refuse_false_order dir compare;
+    let _          := check_sites dir compare;
     let _          := show (loan_matrix dir buffer);
     let source     := "tests/compiler/destruction/origins.lyr";
     let model      := compile dir source "origin-model";

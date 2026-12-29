@@ -7,7 +7,8 @@ as a user would. [replay.lyr](replay.lyr) builds the parse filter, the
 [next-dialect checker](../../../lyren/elaborate/README.md)'s two filters, the
 [reference evaluator](../../../lyren/interpret/)'s two filters and a
 comparator made of the parser, the shared row reading of
-[rows.lyr](../guards/rows.lyr) and [check.lyr](check.lyr). Each unit goes
+[rows.lyr](../guards/rows.lyr), the [full Lyren reader](sites/sites.lyr)
+and [check.lyr](check.lyr). Each unit goes
 through `trim_main.lyr`, which drops comments and needless blanks.
 
 For every [scenario program](../../../lyren/.x/tests/destruction/) and
@@ -56,6 +57,17 @@ program without a row fails the replay.
   line, the column and the name where it arose, as in
   `rejected ownership at 18:51 stream`, so rows.txt pins which use of a
   place each rejection found, even where one call names it twice.
+
+The reader checks the destruction order immediately after the drops.
+[no_drop_text](cases/no_drop_text.lyr) returns text naming a destruction,
+but no value was dropped. An explicit empty order distinguishes that run
+from a case that does not constrain the order.
+
+[value_text](cases/value_text.lyr) and [failure_text](cases/failure_text.lyr)
+both drop a handle. The text in each contains a semicolon and an apparent
+offset. Only the failure has a location, after the closing quote. The
+reader checks the offset against the fixture length before computing a
+line and byte column. A witness separator belongs to a refused verdict.
 
 ## Adjacent cases
 

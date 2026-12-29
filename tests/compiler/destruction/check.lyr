@@ -58,26 +58,24 @@ let expected_detail :=
       | _                            -> text_field input "\"limit\"" start stop
   )
 
-let find_text :=
-  | (input text : bytes) (i stop : u32) : u32 -> match i with
-    | _ when stop < i + size text  -> stop
-    | _ when spells input text i 0 -> i
-    | _                            -> find_text input text (i + 1) stop
+// Return the offset marker for a failure or the line end for a value.
+// An explicit empty order requires a run with no destroyed types.
+let compare_destroyed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | input start stop run end -> (
+    let (expected, last) := text_field input "\"destroys\"" start stop;
+    match read_trace input run end with
+      | broken_run -> fail_replay "run" "did not complete"
+      | ordered_run (first, after, mark) -> match expected with
+        | _ when expected = stop -> mark
+        | _ when same_spans input first after expected last -> mark
+        | _ -> fail_replay "run" "destroyed another order"
+  )
 
-// A case may name what its run destroyed, in order, which must be the
-// word after destroys.
-let compare_destroyed :=
-  | (input : bytes) (start stop said said_end : u32) : u32 -> (
-    let (expected, expected_end) := text_field input "\"destroys\"" start stop;
-    let found     := find_text input " destroys " said said_end;
-    let destroyed := match said_end - found with
-      | 0 -> said_end
-      | _ -> found + 10;
-    let destroyed_end := word_end input destroyed said_end;
-    match true with
-      | _ when expected = expected_end -> 0
-      | _ when same_spans input destroyed destroyed_end expected expected_end -> 0
-      | _ -> fail_replay "run" "destroyed another order"
+let read_trace : bytes -> u32 -> u32 -> destruction_trace :=
+  | input start stop -> (
+    let events  := ("entries ", "body ", "drops ", "destroys ");
+    let endings := ("logs ", "value ", "failed ");
+    trace_order input start stop events endings
   )
 
 let compare_verdict :=
@@ -92,38 +90,15 @@ let compare_verdict :=
       | 0 -> true
       | _ -> same_spans input (verb + 1) noun detail detail_end;
     let accepted := same_text input said verb "accepted";
-    let ran      := match said_end - verb with
-      | 0 -> false
-      | _ -> spells input " entries " verb 0;
     match true with
       | _ when opposite (same_spans input said verb status status_end) ->
         fail_replay "verdict" "differs from the status"
       | _ when opposite same_detail -> fail_replay "verdict" "names another detail"
-      | _ when opposite accepted    -> 0
-      | _ when ran -> compare_destroyed input start stop verb said_end
-      | _          -> fail_replay "run" "did not complete"
+      | _ when accepted        -> compare_destroyed input start stop (verb + 1) said_end
+      | _ when noun = said_end -> fail_replay "verdict" "missing offset"
+      | _ when get (input, noun) = 64 -> noun
+      | _                             -> fail_replay "verdict" "missing offset"
   )
-
-let name_byte :=
-  | (c : u32) : bool -> match true with
-    | _ when c = 95      -> true
-    | _ when c - 97 < 26 -> true
-    | _ when c - 65 < 26 -> true
-    | _                  -> c - 48 < 10
-
-let name_after :=
-  | (input : bytes) (i stop : u32) : u32 -> match i with
-    | _ when stop < i + 1               -> stop
-    | _ when name_byte (get (input, i)) -> name_after input (i + 1) stop
-    | _                                 -> i
-
-let decimal_at :=
-  | (input : bytes) (i stop n : u32) : u32 -> match i with
-    | _ when i < stop -> (
-      let digit := get (input, i) - 48;
-      decimal_at input (i + 1) stop (n * 10 + digit)
-    )
-    | _               -> n
 
 let sign_at :=
   | (input : bytes) (i stop : u32) : u32 -> match i with
@@ -135,8 +110,13 @@ let sign_at :=
 // rejected for ownership as a witness, or with the line.
 let part_end :=
   | (input : bytes) (i stop : u32) : u32 -> match i with
-    | _ when stop < i + 2        -> stop
-    | _ when get (input, i) = 59 -> i
+    | _ when i = stop -> stop
+    | _ when get (input, i) = 59 -> (
+      match i with
+        | _ when stop < i + 3            -> fail_replay "witness" "missing run"
+        | _ when get (input, i + 1) = 32 -> i
+        | _                              -> fail_replay "witness" "missing separator"
+    )
     | _                          -> part_end input (i + 1) stop
 
 // A rejected case may name what the evaluator met when it ran the program
@@ -144,38 +124,38 @@ let part_end :=
 let compare_witness :=
   | (input : bytes) (start stop witness witness_end : u32) : u32 -> (
     let (expected, expected_end) := text_field input "\"witness\"" start stop;
-    let sign := sign_at input witness witness_end;
-    match true with
-      | _ when expected = expected_end -> 0
-      | _ when same_spans input witness sign expected expected_end -> 0
+    let word := word_end input witness witness_end;
+    let sign := match word with
+      | _ when same_text input witness word "entries" -> (
+        match read_trace input witness witness_end with
+          | broken_run               -> fail_replay "witness" "did not complete"
+          | ordered_run (_, _, mark) -> mark
+      )
+      | _ when witness = witness_end -> witness_end
+      | _ -> (
+        let at := sign_at input witness witness_end;
+        match at with
+          | _ when at = witness_end -> fail_replay "witness" "missing offset"
+          | _                       -> at
+      );
+    match expected with
+      | _ when expected = expected_end -> sign
+      | _ when same_spans input witness sign expected expected_end -> sign
       | _ -> fail_replay "witness" "differs from the run"
   )
 
-// The line and the column of target, both from one, in a fixture read
-// from i, where the current line starts at start.
-let position :=
-  | (input : bytes) (i target line start : u32) : (u32, u32) -> match i with
-    | _ when i < target -> match get (input, i) with
-      | 10 -> position input (i + 1) target (line + 1) (i + 1)
-      | _  -> position input (i + 1) target line start
-    | _                 -> (line, target - start + 1)
-
-// A verdict without its offset, then where in the fixture it arose and
-// the name there. An accepted verdict keeps the evaluator's observation.
-let print_verdict :=
-  | (input : bytes) (said said_end fixture fixture_stop : u32) : u32 -> (
-    let sign := sign_at input said said_end;
-    let at   := fixture + decimal_at input (sign + 1) said_end 0;
-    let _    := print_span input said sign;
-    match said_end - sign with
-      | 0 -> 0
-      | _ -> (
-        let (line, column) := position input fixture at 1 fixture;
-        let named := name_after input at fixture_stop;
-        let _     := print_text " at " 0;
-        let _     := print_decimal line;
-        let _     := write 58;
-        let _     := print_decimal column;
+// Only render a location after proving the byte belongs to this fixture.
+let print_verdict : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | input said mark end fixture last -> match mark with
+    | _ when mark = end -> print_span input said end
+    | _ -> match locate input (mark + 1) end fixture last with
+      | invalid_site -> fail_replay "verdict" "invalid fixture offset"
+      | source_site (line, column, at, named) -> (
+        let _ := print_span input said mark;
+        let _ := print_text " at " 0;
+        let _ := print_decimal line;
+        let _ := write 58;
+        let _ := print_decimal column;
         match named - at with
           | 0 -> 0
           | _ -> (
@@ -183,7 +163,6 @@ let print_verdict :=
             print_span input at named
           )
       )
-  )
 
 let check_row :=
   | (input : bytes) (start stop rows fixtures n : u32) : u32 -> (
@@ -199,19 +178,23 @@ let check_row :=
       )
       | _ when said = said_end -> fail_replay "verdict" "missing for a fixture"
       | _ -> (
-        let verdict_end := part_end input said said_end;
-        let witness     := match said_end - verdict_end with
+        let prefix      := "rejected ownership@";
+        let verdict_end := match said with
+          | _ when said_end < said + size prefix -> said_end
+          | _ when spells input prefix said 0    -> part_end input said said_end
+          | _                                    -> said_end;
+        let witness := match said_end - verdict_end with
           | 0 -> said_end
           | _ -> verdict_end + 2;
-        let _            := compare_verdict input start stop said    verdict_end;
-        let _            := compare_witness input start stop witness said_end;
+        let mark         := compare_verdict input start stop said    verdict_end;
+        let other        := compare_witness input start stop witness said_end;
         let fixture_stop := fixture_end input found n;
-        let _            := print_verdict input said verdict_end found fixture_stop;
-        let _            := match said_end - witness with
+        let _ := print_verdict input said mark verdict_end found fixture_stop;
+        let _ := match said_end - witness with
           | 0 -> 0
           | _ -> (
             let _ := print_text "; " 0;
-            print_verdict input witness said_end found fixture_stop
+            print_verdict input witness other said_end found fixture_stop
           );
         let _ := write 10;
         1
