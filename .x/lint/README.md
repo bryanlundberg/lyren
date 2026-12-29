@@ -56,3 +56,27 @@ for i in {1..74}; do
   printf 'let %s := | a ->%s a\n\0' "$caller" "$calls"
 done | "$lyr" exec .x/lint/order.lyr | cmp - <(order_answers)
 ```
+
+## Replay a dense declaration scan
+
+Each input starts with 32,745 pairs of parentheses before the first
+declaration. The order rule must find the helper on line two in all
+seven 65,535-byte files under the normal instruction limit. Returning
+to the adapter for every punctuation token used to stop this batch
+after six files.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v prefix '()%.0s' {1..32745}
+dense_answers() {
+  for i in {1..7}; do
+    printf 'L9@2:1 Function above its first caller\t'
+    printf 'Move it below bar, which calls it first.\n\0'
+  done
+}
+for i in {1..7}; do
+  printf 'lyren/document/full.lyr\0%s\n' "$prefix"
+  printf 'let foo := | x -> x\nlet bar := | x -> foo x\n\0'
+done | "$lyr" exec .x/lint/order.lyr | cmp - <(dense_answers)
+```
