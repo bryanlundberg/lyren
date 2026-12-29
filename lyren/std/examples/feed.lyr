@@ -33,7 +33,8 @@ let feed := """
 
 let main :=
   | () -> (
-    match inside "<channel>" "</channel>" feed with
+    let source := protect feed;
+    match inside "<channel>" "</channel>" (string.view source) with
       | "" -> println "no channel"
       | channel -> (
         let (head, items) := match text.cut "<item>" channel with
@@ -87,28 +88,29 @@ let inside : str -> str -> str -> str :=
       | none           -> ""
       | some (body, _) -> body
 
-// A field may alternate ordinary text and literal sections. Split at ]]>
-// because a literal section can itself contain the opening marker.
+// Escape literal sections before looking for tags. Even </title> or <item>
+// can be text here. The field reader decodes the resulting entities once.
+let protect : str -> string :=
+  | source -> match text.cut_last "]]>" source with
+    | none -> "${source}"
+    | some (sections, rest) -> (
+      let before := text.split "]]>" section "" sections;
+      "${before}${rest}"
+    )
+
+// Split at closing markers first, since an opening marker can be literal.
+let section : string -> str -> string :=
+  | before part -> match text.cut "<![CDATA[" part with
+    | some (plain, literal) -> "${before}${plain}${html.encode literal}"
+    | none -> "${before}${part}]]>"
+
 let value : str -> str -> str -> string / alloc, fail oom :=
   | start stop source -> (
     let body := inside start stop source;
-    match text.cut_last "]]>" body with
-      | none -> tail "" body
-      | some (sections, rest) -> (
-        let before := text.split "]]>" section "" sections;
-        tail before rest
-      )
+    match text.has "<![CDATA[" body with
+      | true  -> ""
+      | false -> decoded body
   )
-
-let section : string -> str -> string / alloc, fail oom :=
-  | before part -> match text.cut "<![CDATA[" part with
-    | some (plain, literal) -> "${before}${decoded plain}${literal}"
-    | none -> "${before}${decoded part}]]>"
-
-let tail : string -> str -> string / alloc, fail oom :=
-  | before rest -> match text.has "<![CDATA[" rest with
-    | true  -> ""
-    | false -> "${before}${decoded rest}"
 
 let decoded : str -> string / alloc, fail oom :=
   | source -> match text.cut "&" source with

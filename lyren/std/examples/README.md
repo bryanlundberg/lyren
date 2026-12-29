@@ -35,6 +35,8 @@ as text. The S0 reader reports an XML error.
 
 Try `<![CDATA[&lt;]]>&lt;` as a title. The first `&lt;` is literal and the
 second means `<`, so the HTML contains `&amp;lt;&lt;`.
+With `<![CDATA[A </title> <item> B]]>`, the tags are part of the title.
+The page still lists three items and shows `A &lt;/title&gt; &lt;item&gt; B`.
 
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
