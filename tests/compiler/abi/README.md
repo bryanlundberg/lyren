@@ -117,13 +117,16 @@ last byte past 2^64 and a misaligned u64.
 
 The adjacent status results take status 0 with a header in the slot,
 statuses 1 and -2^31 with the sentinel, a Boolean payload of 2 and a
-short slot. They hand a success to a sentinel slot, which keeps its
-padding bytes 0xa5, failures 22 and 0, a tag of 256, a (u32,bool)
-payload whose second value is 2, so the valid count is not written
-either, and a slot one byte too long. The adjacent calls add fallible
-signatures: the output pointer after one u32, none without a payload,
-the pointer on the stack after six u32 on x86-64, and 127 parameters
-plus the pointer refused. Last, a span after five u32 shows its address
+short slot. Two successes retain 0xa5 in each padding byte. A tag of 255
+and a count of 0x89cd0aef exercise the maximum tag, little-endian byte
+order and the leading zero in 0a. Other cases hand back failures 22
+and 0, try a tag of 256 and a slot one byte too long, and give a (u32,bool)
+payload whose second value is 2, so the valid count stays unwritten.
+
+The adjacent calls add fallible signatures. The output pointer follows
+one u32, disappears without a payload and goes on the stack after six u32
+on x86-64. The call with 127 parameters plus the pointer is refused.
+Last, a span after five u32 shows its address
 and length as two parameters: in r9 and on the stack on x86-64, where a
 record of the two would go whole to the stack, and on the board's stack
 after the fifth word. A span after 125 u32 makes 127 parameters, and one
