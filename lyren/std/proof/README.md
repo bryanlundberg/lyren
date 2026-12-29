@@ -126,6 +126,21 @@ The [slot example](../../../tests/dependent/library/families.lyr) uses both
 operations. [Equal indices alone](../../../tests/dependent/library/unequal_pair.lyr)
 leave the second equation to prove.
 
+## Homotopy levels
+
+[levels.lyr](levels.lyr) counts from contractible types at zero.
+The argument `u` of `at_level u n a` is the universe of `a`.
+The natural number `n` counts steps up the homotopy hierarchy.
+At each step, every path type must satisfy the previous level.
+
+The paths `proposition_level a` and `set_level a` identify levels one
+and two with `is_prop a` and `is_set a`. Level three is `is_groupoid a`.
+The law `mere` shows that each level is itself a property of a type.
+Use `raise` to pass from a level to its successor. For example,
+[the Booleans](../../../tests/dependent/library/groupoid.lyr) form a set
+and hence a groupoid. The same sethood proof cannot establish
+[level one](../../../tests/dependent/library/not_proposition.lyr).
+
 ## Sets
 
 [set.lyr](set.lyr) proves that a type is a set if its equality can be decided. `decision a`
