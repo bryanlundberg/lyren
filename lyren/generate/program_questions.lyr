@@ -1,0 +1,435 @@
+// The questions that a program of a user sends to its name servers, see program_names.lyr
+// for the words of a request and of its block. /etc/resolv.conf says whom to ask:
+//
+//   nameserver 192.0.2.1       a server, the first three of those with an address of IPv4.
+//                              Without any it is this machine
+//   search example.com lan     what to put behind a name, or domain with one word. The
+//                              last of these lines counts
+//   options ndots:1 timeout:5 attempts:2   a name with so many dots is asked for as it is
+//                              first, and else last. Then the seconds for an answer and how
+//                              often each server is asked
+//
+// The next name of the search has its turn only when a server says that there is no such
+// name or that it has no address of IPv4. As long as no server can tell, a later name could
+// be another host.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let ask_server : bytes -> u32 -> u32 :=
+  | m request -> (
+    let block := block_word m request 9;
+    let w     := answer_place m + find_room;
+    let end   := read_settings m w;
+    let place := waiting_records 8;
+    let tries := block_word m block 1;
+    let count := server_count m w end place;
+    let often := setting m w end word_attempts 2 5 |> at_least_one;
+    match tries < count * often with
+      | false -> end_finding m request 1 (block_word m block 2)
+      | true  -> match write_question m block w end with
+        | 0 -> end_finding m request 1 no_host
+        | 1 -> ask_next_name m request
+        | length -> (
+          let _ := block_put m block 4 length;
+          let _ := match server_at m w end (tries % count) place with
+            | true  -> 0
+            | false -> set_word place 4 16777343;
+          setting m w end word_timeout 5 30
+            |> at_least_one
+            |> send_question m request place
+        )
+  )
+
+let at_least_one : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> n
+
+let ask_next_name : bytes -> u32 -> u32 :=
+  | m request -> (
+    let block := block_word m request 9;
+    let _     := block_put m block 0 (block_word m block 0 + 1);
+    let _     := block_put m block 1 0;
+    ask_server m request
+  )
+
+// The same question to the next server.
+let ask_again : bytes -> u32 -> u32 -> u32 :=
+  | m request cause -> (
+    let block := block_word m request 9;
+    let _     := leave_server m request;
+    let _     := block_put m block 1 (block_word m block 1 + 1);
+    let _     := block_put m block 2 cause;
+    ask_server m request
+  )
+
+let leave_server : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 8 with
+    | 2 -> (
+      let _ := host_close (block_word m request 7);
+      block_put m request 8 1
+    )
+    | _ -> 0
+
+// The address with the port 53. A socket that has the address of the server hears nobody
+// else, and the system tells it if nobody listens there.
+let send_question : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | m request place seconds -> (
+    let socket := host_socket (82, 2, message_kind, 0, "");
+    match host_failed socket with
+      | true  -> ask_again m request (0 - socket)
+      | false -> (
+        let block := block_word m request 9;
+        let q     := block_start m block + find_question * 4;
+        let _     := block_put m request 7 socket;
+        let _     := block_put m request 8 2;
+        let _     := set_word place 0  889192450;
+        let _     := set_word place 8  0;
+        let _     := set_word place 12 0;
+        let met   := host_socket (85, socket, 0, 16, place);
+        let sent  := match host_failed met with
+          | true  -> met
+          | false -> host_socket (89, socket, q, block_word m block 4, m);
+        match host_failed sent with
+          | true  -> ask_again m request (0 - sent)
+          | false -> (
+            let (now, part) := host_monotonic 0;
+            let _ := block_put m request 1 (now + seconds);
+            let _ := block_put m request 2 part;
+            wait_server m request
+          )
+      )
+  )
+
+// The queue of the system closes what it waited for, so it gets a second descriptor.
+let wait_server : bytes -> u32 -> u32 :=
+  | m request -> (
+    let second := host_socket (144, block_word m request 7, 1030, 0, "");
+    match host_failed second with
+      | true  -> ask_again m request (0 - second)
+      | false -> (
+        let _ := begin_wait m request second;
+        0
+      )
+  )
+
+// Whatever is no answer to this question is as if it had not come.
+let hear_server : bytes -> u32 -> u32 :=
+  | m request -> (
+    let block := block_word m request 9;
+    let w     := answer_place m + find_room;
+    let n     := host_socket (91, block_word m request 7, w, find_window, m);
+    match true with
+      | _ when nothing_yet n         -> wait_server m request
+      | _ when host_failed n         -> ask_again m request (0 - n)
+      | _ when is_answer m block w n -> take_answer m request w n
+      | _                            -> hear_server m request
+  )
+
+let is_answer : bytes -> u32 -> u32 -> u32 -> bool :=
+  | m block w n -> (
+    let q      := block_start m block + find_question * 4;
+    let length := block_word m block 4;
+    match true with
+      | _ when n < length           -> false
+      | _ when get (m, w + 2) < 128 -> false
+      | _ when 0 < get (m, w) - get (m, q)         -> false
+      | _ when 0 < get (m, w + 1) - get (m, q + 1) -> false
+      | _ -> same_name m (q + 12) (q + length) (w + 12) (w + length)
+  )
+
+// The third octet has a bit for an answer that is cut. What it has counts, and without
+// any address it tells nothing. Nor does one whose records do not end where it does.
+let take_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request w n -> (
+    let block := block_word m request 9;
+    let first := w - find_room;
+    let count := get (m, w + 6) * 256 + get (m, w + 7);
+    let start := w + block_word m block 4;
+    let last  := match get (m, w + 3) % 16 with
+      | 0 -> gather_addresses m (start, w + n) count first first
+      | _ -> first;
+    match get (m, w + 3) % 16 with
+      | 0 when first < last -> (
+        let _ := leave_server m request;
+        give_addresses m request first last
+      )
+      | 0 when last = first -> match get (m, w + 2) / 2 % 2 with
+        | 0 -> leave_name m request
+        | _ -> ask_again m request not_helpful
+      | 3 -> leave_name m request
+      | _ -> ask_again m request not_helpful
+  )
+
+let leave_name : bytes -> u32 -> u32 :=
+  | m request -> (
+    let _ := leave_server m request;
+    ask_next_name m request
+  )
+
+// The records of the answer. An address of IPv4 is the type 1 with 4 octets, and any other
+// record is most often the name behind another name, whose addresses follow. Give where
+// the text ends, or 0 if a record is cut and there was no address before it.
+let gather_addresses : bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | m span count first to -> (
+    let (from, end) := span;
+    let at := record_start m from end;
+    match true with
+      | _ when count = 0     -> to
+      | _ when end < at + 10 -> any_behind first to
+      | _ -> (
+        let kind   := get (m, at) * 256 + get (m, at + 1);
+        let length := get (m, at + 8) * 256 + get (m, at + 9);
+        let next   := at + 10 + length;
+        let place  := waiting_records 8;
+        match true with
+          | _ when end < next -> any_behind first to
+          | _ when kind * 256 + length = 260 -> (
+            let _    := set_word place 4 (word_at m (at + 10));
+            let more := put_address m place first to;
+            gather_addresses m (next, end) (count - 1) first more
+          )
+          | _ -> gather_addresses m (next, end) (count - 1) first to
+      )
+  )
+
+let any_behind : u32 -> u32 -> u32 :=
+  | first to -> match first < to with
+    | true  -> to
+    | false -> 0
+
+// Behind the name in front of a record. It ends with an empty part or with two octets that
+// say where the rest of it is.
+let record_start : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> end
+    | true  -> (
+      let c := get (m, i);
+      match true with
+        | _ when c = 0   -> i + 1
+        | _ when 191 < c -> i + 2
+        | _              -> record_start m (i + c + 1) end
+    )
+
+// The question for the name whose turn it is. Give its length, 0 if there is no further
+// name or 1 if this one is none.
+let write_question : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m block w end -> (
+    let which := block_word m block 0;
+    let from  := block_start m block + find_name * 4;
+    let last  := from + block_word m block 3;
+    let stop  := name_end m from last;
+    let (first, behind) := search_line m w end;
+    let known := setting m w end word_ndots 1 15;
+    let own   := match true with
+      | _ when stop < last -> 0
+      | _ when known < count_dots m from stop + 1 -> 0
+      | _                                         -> count_words m first behind;
+    let k := match own with
+      | 0 -> which - 1
+      | _ -> which;
+    let (at, next) := search_word m first behind k;
+    match true with
+      | _ when which = own -> put_question m block (from, stop) (0, 0)
+      | _ when stop < last -> 0
+      | _ when at = behind -> 0
+      | _                  -> put_question m block (from, stop) (at, name_end m at next)
+  )
+
+let count_dots : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> 0
+    | true  -> match get (m, i) with
+      | 46 -> 1 + count_dots m (i + 1) end
+      | _  -> count_dots m (i + 1) end
+
+let count_words : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> (
+    let at := word_start m i end;
+    match at = end with
+      | true  -> 0
+      | false -> 1 + count_words m (word_stop m at end) end
+  )
+
+let search_word : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m i end k -> (
+    let at   := word_start m i  end;
+    let next := word_stop  m at end;
+    match k with
+      | _ when at = end -> (end, end)
+      | 0               -> (at, next)
+      | _               -> search_word m next end (k - 1)
+  )
+
+// A name of at most 253 octets with the domain behind it, as RFC 1035 writes it. The
+// question is for the type 1 and the class 1.
+let put_question : bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
+  | m block name domain -> (
+    let (from, stop) := name;
+    let (at, next)   := domain;
+    let q := block_start m block + find_question * 4;
+    let (_, part) := host_monotonic 0;
+    let _  := set_word m q (65536 + part % 65536);
+    let _  := set_word m (q + 4) 256;
+    let _  := set_word m (q + 8) 0;
+    let _  := random_octets m q 2;
+    let to := match stop - from + (next - at) < 253 with
+      | false -> 0
+      | true  -> (
+        let to := put_parts m from stop (q + 12) (q + 13);
+        match next with
+          | 0 -> to
+          | _ -> put_parts m at next to (to + 1)
+      );
+    match to with
+      | 0 -> 1
+      | _ -> (
+        let _ := put (m, to, 0);
+        let _ := put (m, to + 1, 0);
+        let _ := put (m, to + 2, 1);
+        let _ := put (m, to + 3, 0);
+        let _ := put (m, to + 4, 1);
+        to + 5 - q
+      )
+  )
+
+// Each part has its length in front, at the place head. Give the place behind the last one,
+// or 0 if a part is empty or too long.
+let put_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m i end head to -> (
+    let c := match i < end with
+      | true  -> get (m, i)
+      | false -> 46;
+    match c with
+      | 46 -> (
+        let count := to - head - 1;
+        let _     := put (m, head, count);
+        match true with
+          | _ when count = 0  -> 0
+          | _ when 63 < count -> 0
+          | _ when i < end    -> put_parts m (i + 1) end to (to + 1)
+          | _                 -> to
+      )
+      | _  -> (
+        let _ := put (m, to, c);
+        put_parts m (i + 1) end head (to + 1)
+      )
+  )
+
+// Read the file to the window from w on and give its end. One that is not there is as good
+// as an empty one.
+let read_settings : bytes -> u32 -> u32 :=
+  | m w -> (
+    let file := open_path (1668572463, 1936028207, 779512943, 1718513507, 0);
+    match host_failed file with
+      | true  -> w
+      | false -> (
+        let n := host_read (file, w, find_window, m);
+        let _ := host_close file;
+        match host_failed n with
+          | true  -> w
+          | false -> w + n
+      )
+  )
+
+// What stands behind the word in the next line that starts with it, or (0, 0).
+let settings_line : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32) :=
+  | m i end word -> match i < end with
+    | false -> (0, 0)
+    | true  -> (
+      let stop := settings_stop m i end;
+      let next := word_stop m i stop;
+      match is_word m i next word with
+        | true  -> (next, stop)
+        | false -> settings_line m (stop + 1) end word
+    )
+
+let settings_stop : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> end
+    | true  -> match get (m, i) with
+      | 10 -> i
+      | _  -> settings_stop m (i + 1) end
+
+// The server with this number goes to the octets 4 to 7 of the place.
+let server_at : bytes -> u32 -> u32 -> u32 -> bytes -> bool :=
+  | m i end k place -> (
+    let (from, stop) := settings_line m i end word_nameserver;
+    let at   := word_start m from stop;
+    let next := word_stop  m at   stop;
+    match true with
+      | _ when stop = 0 -> false
+      | _ when read_address m place 4 at next 0 0 -> match k with
+        | 0 -> true
+        | _ -> server_at m stop end (k - 1) place
+      | _                                         -> server_at m stop end k place
+  )
+
+let server_count : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | m i end place -> match server_at m i end 2 place with
+    | true  -> 3
+    | false -> match server_at m i end 1 place with
+      | true  -> 2
+      | false -> 1
+
+let search_line : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m i end -> (
+    let (from, stop)  := last_line m i end word_search (0, 0);
+    let (other, last) := last_line m i end word_domain (0, 0);
+    match stop < last with
+      | true  -> (other, last)
+      | false -> (from, stop)
+  )
+
+let last_line :
+  bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | m i end word found -> (
+    let (from, stop) := settings_line m i end word;
+    match stop with
+      | 0 -> found
+      | _ -> last_line m stop end word (from, stop)
+  )
+
+// The number behind a word of the options, and most for a larger one.
+let setting : bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | m i end word value most -> (
+    let (from, stop) := settings_line m i end word_options;
+    match stop with
+      | 0 -> value
+      | _ -> (
+        let next := setting_in m from stop word value most;
+        setting m stop end word next most
+      )
+  )
+
+let setting_in : bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | m i stop word value most -> (
+    let at     := word_start m i  stop;
+    let next   := word_stop  m at stop;
+    let digits := colon_end m at next;
+    match true with
+      | _ when at = stop -> value
+      | _ when is_word m at digits word -> (
+        let given := read_digits m digits next 0 most;
+        setting_in m next stop word given most
+      )
+      | _                               -> setting_in m next stop word value most
+  )
+
+let colon_end : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> end
+    | true  -> match get (m, i) with
+      | 58 -> i + 1
+      | _  -> colon_end m (i + 1) end
+
+let read_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m i end n most -> match i < end with
+    | false -> n
+    | true  -> (
+      let next := n * 10 + (get (m, i) - 48) % 10;
+      match most < next with
+        | true  -> most
+        | false -> read_digits m (i + 1) end next most
+    )

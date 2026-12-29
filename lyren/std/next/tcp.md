@@ -36,8 +36,8 @@ let answered :
 | `write stream data` | Sends all bytes, and waits while the other end has no room |
 
 `listen`, `accept` and `connect` give what `body` gives, or the error that kept it from
-running. An address is four numbers as in `127.0.0.1`, for IPv4. Names of hosts and IPv6
-are missing. If nobody listens at a port, `connect` says `refused`. A `wasip3` profile builds
+running. An address is four numbers as in `127.0.0.1`, for IPv4. [`dns.lookup`](dns.md) finds
+those of a host by its name. IPv6 is missing. If nobody listens at a port, `connect` says `refused`. A `wasip3` profile builds
 these programs for [WebAssembly](../../build/wasm.md#connections), too.
 
 [echo.lyr](../../../tests/next/tcp/echo.lyr) is a server and its client in one program,

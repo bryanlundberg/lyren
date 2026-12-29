@@ -48,21 +48,21 @@
 //        for a match that gives its function the value
 //   2740 1 once a join or a race has children that pause, see joins.lyr
 //   2744 1 once a function waits for a time and 2 once one submits a request that has an
-//        answer. 2748 is 1 once one starts a program, 2752 once one reads a file and 2756
-//        once one has a connection, see loops.lyr
+//        answer. 2748 is 1 once one starts a program, 2752 once one reads a file, 2756
+//        once one has a connection and 2788 once one looks for a host, see loops.lyr
 //   2760 1 while the innermost scope states a number of workers, and 2764 once a task
 //        may go to another one, see away.lyr
 //   2768 bit 0 for a retry at home, bit 1 for a unit with counts, see counts.lyr
 //   2772 how many steps with a check the lowering met, see calls.lyr
 //   2776 1 once a race polls a submitted task in place, see tasks.lyr
-//   2780 and 2784 select queue helpers. At 2788 one byte per declaration
+//   2780 and 2784 select queue helpers. At 2792 one byte per declaration
 //        marks calls reachable from a task or group child, then a word selecting
 //        the submitted slot helpers, see queues.lyr and mixed.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
 
-let mixed_register := 2788 + generate_declaration_limit
+let mixed_register := 2792 + generate_declaration_limit
 
 // W selects the poll worker ABI without reusing the submitted slot flags. The word behind
 // is for S, see rests.lyr.
@@ -204,7 +204,8 @@ let spread_pause : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // give_turn, for which nobody holds a frame, or a call that submits a request, which is
-// one: pass_time, run_command, pour_file, take_text or one of those for a connection.
+// one: pass_time, run_command, pour_file, take_text, find_host or one of those for a
+// connection.
 let turn_kind := (
   | waits_turn
   | waits_time
@@ -216,6 +217,7 @@ let turn_kind := (
   | waits_call
   | waits_tell
   | waits_pour
+  | waits_find
 )
 
 let submitted_by : turn_kind -> bytes :=
@@ -229,6 +231,7 @@ let submitted_by : turn_kind -> bytes :=
   | waits_call    -> "(3, loop_net m 5 0"
   | waits_tell    -> "(3, loop_net m 7"
   | waits_pour    -> "(3, loop_net m 10"
+  | waits_find    -> "(3, loop_find m"
 
 let register_wait : bytes -> turn_kind -> u32 :=
   | g kind -> match kind with
@@ -241,10 +244,8 @@ let register_wait : bytes -> turn_kind -> u32 :=
       let _ := note_poll_import g;
       note_awaited g
     )
-    | waits_take    -> note_asked g net_register
-    | waits_call    -> note_asked g net_register
-    | waits_tell    -> note_asked g net_register
-    | waits_pour    -> note_asked g net_register
+    | waits_find    -> note_asked g names_register
+    | _             -> note_asked g net_register
 
 let answer_after : bytes -> turn_kind -> u32 -> u32 :=
   | g kind at -> match kind with
@@ -258,6 +259,7 @@ let answer_after : bytes -> turn_kind -> u32 -> u32 :=
     | waits_call    -> answer_type g op_call_peer at
     | waits_tell    -> answer_type g op_tell_peer at
     | waits_pour    -> answer_type g op_pour_peer at
+    | waits_find    -> answer_type g op_find_host at
 
 let lower_turn : bytes -> bytes -> u32 -> turn_kind -> u32 -> (u32, u32) :=
   | g b argument kind at -> (

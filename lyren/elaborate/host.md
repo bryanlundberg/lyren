@@ -60,6 +60,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `pour_file` | `ref string -> mut (vec u8) -> result u32 u32 / alloc, async, fs.read, state` | The same as above, and the other tasks run until the file is read, see [files](../generate/turns.md#files-beside-the-tasks) |
 | `take_text` | `ref string -> result string u32 / async, fs.read` | The same for the text of a file |
 | `open_port`, `read_port`, `drop_peer`, `pair_peers`, `take_peer`, `call_peer`, `pour_peer`, `tell_peer` | See [connections](#connections) | Connections over TCP |
+| `find_host` | `ref string -> result string u32 / async, net` | The addresses of a host, see [names of hosts](#names-of-hosts) |
 
 - An `err` holds the number that the system gives the error.
 - The name chooses the operation, in whatever module it stands. The declaration
@@ -132,6 +133,21 @@ An address has the form `127.0.0.1`. Another text is `err 22`, and so is a port 
 are complete, see [connections beside the tasks](../generate/turns.md#connections-beside-the-tasks).
 The number of an error is that of the system, so nobody at a port is `err 111` on Linux and
 `err 61` on macOS. `named` of `env.std.host` knows both.
+
+## Names of hosts
+
+`find_host` gives the addresses of IPv4 that a host has, with one space between two of
+them and at most 32. A program should use [`env.std.net.dns`](../std/next/dns.md) instead.
+[EFF.HOST.079 and 080](../.x/tests/effects/host/waits.lyr) show lookups beside each other
+and a declaration without `async`.
+
+The machine asks nobody about an address, about `localhost` and the names below it, or
+about a text that can be no name. Then `/etc/hosts` has the first word, and the name servers
+of `/etc/resolv.conf` the last. [The runtime](../generate/program_names.lyr) does this
+itself, so other tasks run meanwhile. `err 200` says that there is no such host, 111 that no
+server answered on every
+system, and 5 that none had a helpful answer. Any other number is that of the
+system. The commands of [WASI](../build/wasm.md) refuse a program with this operation so far.
 
 ## Poll imports
 

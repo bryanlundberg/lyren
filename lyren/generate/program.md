@@ -35,6 +35,7 @@ Join [program.lyr](program.lyr), [program_machine.lyr](program_machine.lyr),
 [program_host.lyr](program_host.lyr), [program_random.lyr](program_random.lyr),
 [program_loop.lyr](program_loop.lyr), [program_ring.lyr](program_ring.lyr),
 [program_net.lyr](program_net.lyr), [program_talks.lyr](program_talks.lyr),
+[program_names.lyr](program_names.lyr), [program_questions.lyr](program_questions.lyr),
 [program_files.lyr](program_files.lyr), [program_tree.lyr](program_tree.lyr),
 `process.lyr`, `host_process.lyr`, `report_process.lyr`, `file_process.lyr`,
 `signal_process.lyr`, `poll_process.lyr`, `queue_process.lyr`, `ring_process.lyr`,
@@ -306,3 +307,12 @@ let grow_2 :=
 for one that has not changed, against 0.04 to 0.06 s of `lyr run --interpret`. The
 programs have 67 to 117 KB on a Mac and 9 to 21 KB on Linux [through
 Coda](#through-coda). To go that way takes 7 to 15 ms more.
+
+## Names of hosts
+
+`find_host` submits a request of kind 11 for [program_names.lyr](program_names.lyr), with the
+messages of [program_questions.lyr](program_questions.lyr). Its deadline is that of a
+question, so it is due with an answer or with its time, and the driver may ask the next
+server then. A program without lookups has none of this. The drivers use no text in quotes
+where a program can come often: each evaluation takes
+[new memory](../.x/spec/s0/README.md#byte-literals-in-revision-3) that nobody gives back.

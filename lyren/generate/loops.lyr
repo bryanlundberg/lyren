@@ -1,15 +1,17 @@
 // Tasks that wait for a request, the event loop of chapter 29. pass_time, run_command,
-// pour_file and take_text submit one and pause. The request is a block of the machine and
-// the frame of that pause, so its words are
+// pour_file, take_text and find_host submit one and pause. The request is a block of the
+// machine and the frame of that pause, so its words are
 //
 //   0   loop_point
 //   1   the seconds of its deadline and 2 the nanoseconds
 //   3   the round in which it was asked last and 4 the next request
 //   5   what it asks for: 0 a time, 1 a program, 2 the octets of a file, 3 its text
-//       and from 4 on something of a connection, see program_talks.lyr
+//       and from 4 on something of a connection, see program_talks.lyr. 11 asks for the
+//       addresses of a host, see program_names.lyr
 //   6   zero, or one more than the descriptor for which it waits, or 4294967295 if it
 //       waits for something else, and in WASI the number of an event. The driver sets it to
-//       zero once the system has an answer. The deadline is over by then
+//       zero once the system has an answer. The deadline is over by then, but for a
+//       request of kind 11, which is due when either of the two is there
 //   7   three words of the driver
 //  10   the vec that gets the octets of a file
 //
@@ -28,6 +30,10 @@
 //   driver_file m request path       starts to read the file of a request
 //   driver_net m request first second third   begins what a connection is asked for
 //   driver_ready m request           whether there is an answer, for a connection only
+//   driver_find m request host       begins to look for the addresses of a host
+//   find_due m request               whether such a request has news, or its time is over
+//   find_ready m request             whether it has its answer then
+//   find_cancel m request            gives it up, and does nothing for another one
 //   driver_finish m request          the three words of the answer once it is due
 //   driver_cancel m request          gives it up, see chapter 29
 //   driver_wait m seconds nanos idle  sets words 1 and 2 of the loop to the time and
@@ -49,6 +55,8 @@ let commands_register := 2748
 let files_register    := 2752
 
 let net_register      := 2756
+
+let names_register    := 2788
 
 let emit_loops_point : bytes -> u32 :=
   | g -> match waits_for_times g with
@@ -72,8 +80,8 @@ let emit_loops_runtime : bytes -> u32 :=
         | 0 -> 0
         | _ -> emit_file_runtime g;
       let _ := match pause_register g net_register with
-        | 0 -> 0
-        | _ -> emit_net_runtime g;
+        | 0 when pause_register g names_register = 0 -> 0
+        | _                                          -> emit_net_runtime g;
       match rests g with
         | false -> emit_wait_runtime g
         | true  -> emit_rest g
@@ -90,14 +98,25 @@ let emit_clock_runtime : bytes -> u32 :=
       "0 -> loop_put m 4 1\n      | _ -> 0;\n    w\n  )\n\nlet loop_before :=\n"
       "  | (seconds nanos second part : u32) : bool -> match true with\n"
       "    | _ when seconds < second -> true\n    | _ when second < seconds -> false\n"
-      "    | _                       -> nanos < part\n\nlet loop_due :=\n";
+      "    | _                       -> nanos < part\n\n";
+    let _ := match pause_register g names_register with
+      | 0 -> emit_text g "let loop_due :=\n"
+      | _ -> emit_text g "let loop_over :=\n";
     let _ := emit_text g
       "  | (m : bytes) (request : u32) : bool -> match block_word m request 6 with\n";
     let _ := emit_text g
       "    | 0 -> match loop_before (loop_word m 1) (loop_word m 2)\n";
     let _ := emit_text g
       "      (block_word m request 1) (block_word m request 2) with\n";
-    emit_text g "      | true  -> false\n      | false -> true\n    | _ -> false\n"
+    let _ := emit_text g
+      "      | true  -> false\n      | false -> true\n    | _ -> false\n";
+    match pause_register g names_register with
+      | 0 -> 0
+      | _ -> emit_section g
+        "\nlet loop_due :=\n  | (m : bytes) (request : u32) : bool -> match "
+        "block_word m request 5 with\n"
+        "    | 11 -> find_due m request\n"
+        "    | _  -> loop_over m request\n"
   )
 
 let emit_request_runtime : bytes -> u32 :=
@@ -151,18 +170,38 @@ let emit_file_runtime : bytes -> u32 :=
     emit_text g "    let _ := block_put m request 10 vec;\n    request\n  )\n"
   )
 
-// A connection can be ready without an answer, as when another task took it. So the
-// driver has the last word on whether a request is due.
+// A connection can be ready without an answer, as when another task took it, and what
+// comes for a host can be no answer. So the driver has the last word on whether a request
+// is due.
 let emit_net_runtime : bytes -> u32 :=
   | g -> (
-    let _ := emit_section g
-      "\nlet loop_net :=\n  | (m : bytes) (kind first second third : u32) : u32 -> (\n"
-      "    let request := loop_submit m 0 0;\n"
-      "    let _ := block_put m request 5 kind;\n    let _ := driver_net m "
-      "request first second third;\n    request\n  )\n\nlet loop_ready :=\n";
+    let _ := match pause_register g net_register with
+      | 0 -> 0
+      | _ -> emit_section g
+        "\nlet loop_net :=\n  | (m : bytes) (kind first second third : u32) : u32 -> (\n"
+        "    let request := loop_submit m 0 0;\n"
+        "    let _ := block_put m request 5 kind;\n    let _ := driver_net m "
+        "request first second third;\n    request\n  )\n";
+    let _ := match pause_register g names_register with
+      | 0 -> 0
+      | _ -> emit_section g
+        "\nlet loop_find :=\n  | (m : bytes) (host : u32) : u32 -> (\n"
+        "    let request := loop_submit m 0 0;\n"
+        "    let _ := block_put m request 5 11;\n"
+        "    let _ := driver_find m request host;\n    request\n  )\n";
+    let _ := emit_text g "\nlet loop_ready :=\n";
     let _ := emit_text g
       "  | (m : bytes) (request : u32) : bool -> match loop_due m request with\n";
-    emit_text g "    | true  -> driver_ready m request\n    | false -> false\n"
+    let _ := match pause_register g names_register with
+      | 0 -> emit_text g "    | true  -> driver_ready m request\n"
+      | _ -> (
+        let _ := emit_text g "    | true  -> match block_word m request 5 with\n";
+        let _ := emit_text g "      | 11 -> find_ready m request\n";
+        match pause_register g net_register with
+          | 0 -> emit_text g "      | _  -> true\n"
+          | _ -> emit_text g "      | _  -> driver_ready m request\n"
+      );
+    emit_text g "    | false -> false\n"
   )
 
 let emit_deadline_runtime : bytes -> u32 :=
@@ -172,11 +211,16 @@ let emit_deadline_runtime : bytes -> u32 :=
       "    | 0 -> found\n    | _ -> (\n      let sooner := match found with\n"
       "        | 0 -> true\n        | _ -> loop_before (block_word m at 1) "
       "(block_word m at 2)\n          (block_word m found 1) (block_word m found 2);\n";
-    let _ := emit_section g
-      "      let better := match loop_due m at with\n        | true  -> false\n"
-      "        | false -> match block_word m at 6 with\n          | 0 -> sooner\n"
-      "          | _ -> false;\n      match better with\n"
-      "        | true  -> loop_next m (block_word m at 4) at\n";
+    let _ := emit_text g
+      "      let better := match loop_due m at with\n        | true  -> false\n";
+    let _ := emit_text g
+      "        | false -> match block_word m at 6 with\n          | 0 -> sooner\n";
+    let _ := match pause_register g names_register with
+      | 0 -> 0
+      | _ ->
+        emit_text g "          | _ when block_word m at 5 = 11 -> sooner\n";
+    let _ := emit_text g "          | _ -> false;\n      match better with\n";
+    let _ := emit_text g "        | true  -> loop_next m (block_word m at 4) at\n";
     emit_text g "        | false -> loop_next m (block_word m at 4) found\n    )\n"
   )
 
@@ -195,7 +239,8 @@ let emit_wait_runtime : bytes -> u32 :=
     let _ := emit_text g
       "loop_word m 3 with\n        | true  -> loop_wait m\n        | false -> 0;\n";
     let _ := match pause_register g net_register with
-      | 0 -> emit_text g "      match loop_due m request with\n"
+      | 0 when pause_register g names_register = 0 ->
+        emit_text g "      match loop_due m request with\n"
       | _ -> emit_text g "      match loop_ready m request with\n";
     let _ := emit_text g "        | true  -> (\n";
     let _ := match pause_register g wasm_workers_register with
@@ -212,6 +257,9 @@ let emit_wait_runtime : bytes -> u32 :=
       "        | false -> (\n          let _ := block_put m request 3 (loop_word ";
     let _ := emit_text g
       "m 3);\n          (3, request, 0)\n        )\n    )\n    | _ -> (\n";
+    let _ := match pause_register g names_register with
+      | 0 -> 0
+      | _ -> emit_text g "      let _ := find_cancel m request;\n";
     let _ := match true with
       | _ when asks_workers g   ->
         emit_text g "      let _ := away_cancel m request;\n"

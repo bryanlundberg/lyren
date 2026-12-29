@@ -1,0 +1,51 @@
+# Names of hosts
+
+[Library modules of the next dialect](README.md)
+
+`env.std.net.dns` finds the addresses of a host by its name. A lookup has the effects
+`async` and `net`, so the other [tasks](../../.x/spec/29-concurrency.md) run while it waits,
+and one that a `race` gives up asks no longer.
+
+| Function | What it does |
+| --- | --- |
+| `lookup host` | The [addresses](address.md) of a host as a `list`, in the order in which the machine gives them and at most 32 |
+
+An `err` holds an [`io_error`](host.md): `unknown` if there is no such host or it has no
+address of IPv4, `refused` if no name server answers in time, and `failed` if none has a
+helpful answer. [page.lyr](../../../tests/next/net/dns/page.lyr) looks up its arguments:
+
+```text
+$ page shop.example none.example
+shop.example
+  192.0.2.1
+  192.0.2.2
+none.example
+  there is no such host
+```
+
+## Where an address comes from
+
+The first of these that knows the name has the last word:
+
+1. An address stands for itself. `localhost` and every name below it are `127.0.0.1`. A text
+   that can be no name of a host is `unknown`, as `192.0.2.256` is.
+   [rules.lyr](../../../tests/next/net/dns/rules.lyr) has these.
+2. `/etc/hosts`.
+3. The name servers of `/etc/resolv.conf`, or one on this machine if the file names none. The
+   first three `nameserver` lines with an address of IPv4 count, the last `search` or
+   `domain` line, and of the `options` `ndots`, `timeout` and `attempts`.
+
+A question goes over UDP, from a new port each time and with a number that nobody can guess.
+A server that says that there is no such name ends the search for it, and the next name of
+the search list has its turn. If no server can tell, the search stops, since a later name could be
+another host.
+
+## What this version does not do
+
+- **IPv6** is missing, both the addresses and the name servers.
+- **Long answers.** An answer that is cut to the size of a message counts with the
+  addresses that it has. One without any is `failed`, since nothing asks again over TCP.
+- **Other sources.** `/etc/nsswitch.conf`, mDNS and the settings that macOS keeps outside
+  `/etc/resolv.conf` have no part in it. Letters outside ASCII need their `xn--` form.
+- **WASI.** The commands of WASI refuse a program with a lookup.
+- [`tcp.connect`](tcp.md) takes an address. Look the host up first.

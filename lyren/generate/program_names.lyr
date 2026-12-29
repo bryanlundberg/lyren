@@ -1,0 +1,368 @@
+// The addresses of a host in a program of a user, for find_host. The answer is a text with
+// the addresses of IPv4, one space between two of them. Nothing of the library of the
+// system has a part in it, so no call blocks and a task can give a name up at any time.
+//
+// Three things tell what a name stands for, and the first one that knows it has the last
+// word: a rule, for localhost and for a text that is an address already, then /etc/hosts,
+// and then the name servers of /etc/resolv.conf. These get their questions over UDP, one
+// server and one name at a time, each time from a new port and with a number that nobody
+// can guess. RFC 1035 has the form of both messages.
+//
+// A request of kind 11 has these words, and its deadline is that of the question:
+//
+//   7    the socket and 8 one more than the number of the question, or zero before it
+//   9    a block with the name, since the text can move while the task waits
+//
+// The block has the words
+//
+//   0    which name of the search it asks for, 1 how often it did and 2 the last error
+//   3    how many octets the name has and 4 how many the question
+//   5    the octets of the name, at most 253, and from 69 on those of the question
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let find_kind := 11
+
+// A socket for single messages that does not block and that closes at exec.
+let message_kind  := 526338
+
+let find_name     := 5
+
+let find_question := 69
+
+let find_words    := 138
+
+// What a question can fail with. A server that says nothing in time is as good as one that
+// is not there, 111. Another answer than these is the number 5.
+let not_answered := 111
+
+let not_helpful  := 5
+
+// No system has this number, which says that no host has the name. A text that can be no
+// name is one of these, too.
+let no_host := 200
+
+let driver_find : bytes -> u32 -> u32 -> u32 :=
+  | m request host -> (
+    let block := block_new m find_words;
+    let (start, length) := text_span m host;
+    let kept := match length < 255 with
+      | true  -> length
+      | false -> 0;
+    let _ := block_put m block 0 0;
+    let _ := block_put m block 1 0;
+    let _ := block_put m block 2 not_answered;
+    let _ := block_put m block 3 kept;
+    let _ := copy_octets m start (block_start m block + find_name * 4) kept;
+    let _ := block_put m request 8 0;
+    block_put m request 9 block
+  )
+
+let find_due : bytes -> u32 -> bool :=
+  | m request -> match block_word m request 6 with
+    | 0 -> true
+    | _ -> (
+      let now   := word_at m (machine_loop_base + 4);
+      let part  := word_at m (machine_loop_base + 8);
+      let until := block_word m request 1;
+      time_left now part until (block_word m request 2) = 0
+    )
+
+// The files are short and most often in the memory of the system already, so they are read
+// in the turn of the task and no request waits for them.
+let find_ready : bytes -> u32 -> bool :=
+  | m request -> (
+    let ready := match block_word m request 8 with
+      | 0 -> start_finding m request
+      | _ -> match block_word m request 6 with
+        | 0 -> hear_server m request
+        | _ -> (
+          let _ := end_wait m request;
+          ask_again m request not_answered
+        );
+    ready = 1
+  )
+
+let find_cancel : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 5 with
+    | 11 -> (
+      let _ := match block_word m request 6 with
+        | 0 -> 0
+        | _ -> end_wait m request;
+      let _ := match block_word m request 8 with
+        | 0 -> 0
+        | _ -> host_close (block_word m request 7);
+      end_finding m request 1 0
+    )
+    | _  -> 0
+
+let end_finding : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request tag word -> (
+    let _ := block_drop m (block_word m request 9);
+    answer_net m request tag word 0
+  )
+
+// The answers are written behind the built texts, where a text of up to 512 octets has
+// room for 32 addresses. A window for a file or for a message follows.
+let find_room   := 512
+
+let find_window := 8192
+
+let answer_place : bytes -> u32 :=
+  | m -> built_room m (find_room + find_window)
+
+let give_addresses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request from to -> (
+    let (tag, text) := text_answer m from (to - from);
+    end_finding m request tag text
+  )
+
+let start_finding : bytes -> u32 -> u32 :=
+  | m request -> (
+    let block := block_word m request 9;
+    let name  := block_start m block + find_name * 4;
+    let end   := name + block_word m block 3;
+    let to    := answer_place m;
+    let place := waiting_records 8;
+    match true with
+      | _ when read_address m place 4 name end 0 0 ->
+        give_addresses m request to (put_address m place to to)
+      | _ when opposite_name m name end -> end_finding m request 1 no_host
+      | _ when names_itself m name end  -> (
+        let _ := set_word place 4 16777343;
+        give_addresses m request to (put_address m place to to)
+      )
+      | _ -> (
+        let last := look_up m name (name_end m name end) to;
+        match last = to with
+          | false -> give_addresses m request to last
+          | true  -> ask_server m request
+      )
+  )
+
+// Behind those that are there already, if there is room.
+let put_address : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | m place from to -> match true with
+    | _ when from + find_room - 16 < to -> to
+    | _ when to = from -> put_numbers m place 4 to
+    | _ -> (
+      let _ := put (m, to, 32);
+      put_numbers m place 4 (to + 1)
+    )
+
+let put_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | m place i to -> (
+    let next := put_number_at m (get (place, i)) to;
+    match i with
+      | 7 -> next
+      | _ -> (
+        let _ := put (m, next, 46);
+        put_numbers m place (i + 1) (next + 1)
+      )
+  )
+
+let put_number_at : bytes -> u32 -> u32 -> u32 :=
+  | m n to -> match n < 10 with
+    | true  -> (
+      let _ := put (m, to, 48 + n);
+      to + 1
+    )
+    | false -> put_number_at m (n % 10) (put_number_at m (n / 10) to)
+
+// Whether the text is no name of a host. A name has parts of 1 to 63 letters, digits, - and
+// _ with a dot between two of them, and one more dot may end it. The last part has not
+// only digits, so an address with a mistake is no name.
+let opposite_name : bytes -> u32 -> u32 -> bool :=
+  | m from end -> name_wrong m from (name_end m from end) 0 false
+
+let name_end : bytes -> u32 -> u32 -> u32 :=
+  | m from end -> match from < end with
+    | false -> end
+    | true  -> match get (m, end - 1) with
+      | 46 -> end - 1
+      | _  -> end
+
+let name_wrong : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | m i end run letters -> (
+    let c := match i < end with
+      | true  -> get (m, i)
+      | false -> 46;
+    match true with
+      | _ when c < 46  -> match c with
+        | 45 when run < 63 -> name_wrong m (i + 1) end (run + 1) true
+        | _                -> true
+      | _ when 46 < c  -> match run < 63 with
+        | false -> true
+        | true  -> match true with
+          | _ when c - 48 < 10 -> name_wrong m (i + 1) end (run + 1) letters
+          | _ when small_letter c - 97 < 26 -> name_wrong m (i + 1) end (run + 1) true
+          | _ when c = 95 -> name_wrong m (i + 1) end (run + 1) true
+          | _             -> true
+      | _ when run = 0 -> true
+      | _ when i < end -> name_wrong m (i + 1) end 0 false
+      | _ when letters -> false
+      | _              -> true
+  )
+
+let small_letter : u32 -> u32 :=
+  | c -> match c - 65 < 26 with
+    | true  -> c + 32
+    | false -> c
+
+// localhost and each name below it are this machine, RFC 6761.
+let names_itself : bytes -> u32 -> u32 -> bool :=
+  | m from end -> (
+    let stop  := name_end m from end;
+    let start := stop - 9;
+    match true with
+      | _ when stop - from < 9 -> false
+      | _ when start = from    -> is_word m start stop word_localhost
+      | _ -> match get (m, start - 1) with
+        | 46 -> is_word m start stop word_localhost
+        | _  -> false
+  )
+
+// The words that the files and the names are compared with, each as three numbers with four
+// octets of it. A text of the source would take new memory each time.
+let word_localhost  : (u32, u32, u32) := (1633906540, 1936681068, 116)
+
+let word_nameserver : (u32, u32, u32) := (1701667182, 1987208563, 29285)
+
+let word_search     : (u32, u32, u32) := (1918985587, 26723, 0)
+
+let word_domain     : (u32, u32, u32) := (1634561892, 28265, 0)
+
+let word_options    : (u32, u32, u32) := (1769238639, 7564911, 0)
+
+let word_ndots      : (u32, u32, u32) := (1953457262, 14963, 0)
+
+let word_timeout    : (u32, u32, u32) := (1701669236, 980710767, 0)
+
+let word_attempts   : (u32, u32, u32) := (1702130785, 1937010797, 58)
+
+// Whether the octets are those of the word, in small or in large letters.
+let is_word : bytes -> u32 -> u32 -> (u32, u32, u32) -> bool :=
+  | m i end word -> (
+    let (first, second, third) := word;
+    match letters m i end = first with
+      | false -> false
+      | true  -> match letters m (i + 4) end = second with
+        | false -> false
+        | true  -> match i + 12 < end with
+          | true  -> false
+          | false -> letters m (i + 8) end = third
+  )
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> (
+    let low  := letter_at m i end + letter_at m (i + 1) end * 256;
+    let high := letter_at m (i + 2) end + letter_at m (i + 3) end * 256;
+    low + high * 65536
+  )
+
+let letter_at : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | true  -> small_letter (get (m, i))
+    | false -> 0
+
+// The lines of a file, one after the other in the window from w on. What was read and not
+// used yet lies from from to to, and nobody has looked at it from i on. Give where the next
+// line starts, where it ends and to. If both are to, the file has ended. A line longer
+// than the window comes in pieces.
+let next_line : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | m file w place -> (
+    let (from, i, to) := place;
+    match true with
+      | _ when i < to   -> match get (m, i) with
+        | 10 -> (from, i, to)
+        | _  -> next_line m file w (from, i + 1, to)
+      | _ when w < from -> (
+        let _ := copy_octets m from w (to - from);
+        next_line m file w (w, w + to - from, w + to - from)
+      )
+      | _ -> (
+        let n := host_read (file, to, w + find_window - to, m);
+        match n with
+          | 0 -> (from, to, to)
+          | _ when host_failed n -> (from, to, to)
+          | _                    -> next_line m file w (from, to, to + n)
+      )
+  )
+
+// The addresses that /etc/hosts has for a name, behind the place to. Give where they end.
+// Its path is that of open_path.
+let look_up : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m name end to -> (
+    let file := open_path (1668572463, 1936681007, 29556, 0, 0);
+    let w    := to + find_room;
+    match host_failed file with
+      | true  -> to
+      | false -> (
+        let last := look_in m file (name, end) to (w, w, w) to;
+        let _    := host_close file;
+        last
+      )
+  )
+
+let look_in : bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | m file name first place to -> (
+    let (from, stop, last) := next_line m file (first + find_room) place;
+    match from = last with
+      | true  -> to
+      | false -> (
+        let end  := remark_start m from stop;
+        let at   := word_start m from end;
+        let next := word_stop  m at   end;
+        let into := waiting_records 8;
+        let more := match read_address m into 4 at next 0 0 with
+          | false -> to
+          | true  -> match line_names m name next end with
+            | true  -> put_address m into first to
+            | false -> to;
+        let after := match stop < last with
+          | true  -> stop + 1
+          | false -> last;
+        look_in m file name first (after, after, last) more
+      )
+  )
+
+let remark_start : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> end
+    | true  -> match get (m, i) with
+      | 35 -> i
+      | _  -> remark_start m (i + 1) end
+
+let word_start : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> end
+    | true  -> match get (m, i) < 33 with
+      | true  -> word_start m (i + 1) end
+      | false -> i
+
+let word_stop : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | false -> end
+    | true  -> match get (m, i) < 33 with
+      | true  -> i
+      | false -> word_stop m (i + 1) end
+
+let line_names : bytes -> (u32, u32) -> u32 -> u32 -> bool :=
+  | m name i end -> (
+    let at   := word_start m i  end;
+    let next := word_stop  m at end;
+    let (from, stop) := name;
+    match true with
+      | _ when at = end -> false
+      | _ when same_name m from stop at next -> true
+      | _                                    -> line_names m name next end
+  )
+
+let same_name : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m i end j stop -> match true with
+    | _ when i = end  -> j = stop
+    | _ when j = stop -> false
+    | _ when small_letter (get (m, i)) = small_letter (get (m, j)) ->
+      same_name m (i + 1) end (j + 1) stop
+    | _                                                            -> false
