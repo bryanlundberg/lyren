@@ -4,6 +4,18 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// A row per source byte follows the group tables. Each name keeps its one-based
+// origin, a field label bit and its length, even after type errors.
+// Both offset and length need 18 bits. The length starts at bit 19 of the
+// row, hence bit 11 of the word that starts one byte into it.
+let occurrence_base   := group_storage_size
+
+let occurrence_label  := syntax_end_step
+
+let occurrence_stride := 5
+
+let length_unit       := occurrence_label * 2 / 256
+
 // The name of an effect is a word of the prelude or an operation, see find_operations,
 // and find_annotations reads the type of an input.
 let note_effect : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -15,15 +27,17 @@ let note_type : bytes -> bytes -> bytes -> u32 -> u32 :=
 // The filter hangs the parts of a signature below each clause, so the walk reads the
 // last item in let next : item -> item := | item -> item + 1 as the input. No name of a
 // signature is one: it stands for a declaration here, or for nothing, as a letter does.
-let free_signatures : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e g node -> match node < load_word b 20 with
+let free_signatures : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node limit -> match node < limit with
     | false -> 0
     | true  -> (
-      let ty := first_child b node;
-      let _  := match node_kind b node = tree_signature with
-        | true  -> free_types b e g ty (node_end b ty)
-        | false -> 0;
-      free_signatures b e g (node + 20)
+      let _ := match node_kind b node = tree_signature with
+        | false -> 0
+        | true  -> (
+          let ty := first_child b node;
+          free_types b e g ty (node_end b ty)
+        );
+      free_signatures b e g (node + 20) limit
     )
 
 let free_types : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -53,20 +67,25 @@ let free_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 // constructors of the sums in the document. It takes a type of its own, or what an
 // import gives, for one more input. An ascription holds a list of inputs instead, as
 // (a b : u32) does.
-let find_heads : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e g node -> match node < load_word b 20 with
+let find_heads : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node limit -> match node < limit with
     | false -> 0
     | true  -> (
       let first := first_child b node;
-      let _     := match true with
-        | _ when node_kind b node = tree_binding -> single_pattern_head b e g first
-        | _ when node_with b node tree_match 0   ->
-          arm_heads b e g (first_child b (next_sibling b first))
-        | _                                      -> 0;
-      let _ := match node_kind b node = tree_ascription with
-        | true  -> 0
-        | false -> find_head b e g first;
-      find_heads b e g (node + 20)
+      let _     := match first with
+        | 0 -> 0
+        | _ -> (
+          let kind := node_kind b node;
+          let _    := match kind with
+            | 22 -> single_pattern_head b e g first
+            | 17 when node_detail b node = 0 ->
+              arm_heads b e g (first_child b (next_sibling b first))
+            | _                              -> 0;
+          match kind = tree_ascription with
+            | true  -> 0
+            | false -> find_head b e g first
+        );
+      find_heads b e g (node + 20) limit
     )
 
 let find_head : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -115,16 +134,34 @@ let introduces : bytes -> u32 -> bool :=
 let follow_heads : bytes -> u32 -> u32 :=
   | g left -> match left with
     | 0 -> 0
+    | _ -> follow_heads_at g (left - 1) (occurrence_row (left - 1))
+
+let follow_heads_at : bytes -> u32 -> u32 -> u32 :=
+  | g at row -> (
+    let w := load_word g row;
+    let _ := match w with
+      | 0 -> 0
+      | _ -> follow_head_entry g at row (w % occurrence_label);
+    match at with
+      | 0 -> 0
+      | _ -> follow_heads_at g (at - 1) (row - occurrence_stride)
+  )
+
+let follow_head_entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g at row origin_plus -> match origin_plus with
+    | 0 -> 0
     | _ -> (
-      let at     := left - 1;
-      let origin := match stands_at g at with
-        | true  -> origin_of g at
-        | false -> at;
-      let _ := match true with
-        | _ when introduces g origin           -> 0
-        | _ when opposite (stands_at g origin) -> 0
-        | _ -> set_occurrence g at (origin_of g origin + 1) (length_at g at);
-      follow_heads g at
+      let origin := origin_plus - 1;
+      match origin = at with
+        | true  -> 0
+        | false -> (
+          let oo_plus := load_word g (occurrence_row origin) % occurrence_label;
+          match true with
+            | _ when oo_plus = 0          -> 0
+            | _ when oo_plus = origin + 1 -> 0
+            | _ ->
+              set_occurrence g at oo_plus (load_word g (row + 1) / length_unit)
+        )
     )
 
 // An extractor moves later clauses into the match of a final fallback
@@ -164,12 +201,16 @@ let spelling_at : u32 -> u32 :=
 
 // Where the clause from at to its body names that input, or its body.
 let own_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b g name at body -> match true with
-    | _ when at = body          -> body
-    | _ when length_at g at = 0 -> own_input b g name (at + 1) body
-    | _ when stands_at g at     -> own_input b g name (at + 1) body
-    | _ when input_spelling b g name at -> at
-    | _                                 -> own_input b g name (at + 1) body
+  | b g name at body -> own_input_at b g name at (occurrence_row at) body
+
+let own_input_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b g name at row body -> match at = body with
+    | true  -> body
+    | false -> match load_word g (row + 1) < length_unit with
+      | true  -> own_input_at b g name (at + 1) (row + occurrence_stride) body
+      | false -> match load_word g row % occurrence_label with
+        | 0 when input_spelling b g name at -> at
+        | _ -> own_input_at b g name (at + 1) (row + occurrence_stride) body
 
 let input_spelling : bytes -> bytes -> u32 -> u32 -> bool :=
   | b g name at -> match name_number b name with
