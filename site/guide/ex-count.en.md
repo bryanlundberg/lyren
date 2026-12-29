@@ -7,28 +7,19 @@ There are two consecutive line feeds after `red`. How many times does the arm fo
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(bool.(bool, false, true), mem.(ref), num.(u8), text.(str))
+
+let env.std.(io.(println), slice)
 
 let main :=
   | () -> (
-    let _ := decimal (lines 0);
-    write 10
+    let input := str.bytes "red\n\nblue\n";
+    println "${slice.count line_feed input}"
   )
 
-let lines : u32 -> u32 :=
-  | n -> match read 0 with
-    | 4294967295 -> n
-    | 10         -> lines (n + 1)
-    | _          -> lines n
-
-let decimal : u32 -> u32 :=
-  | n -> (
-    let _ := match n / 10 with
-      | 0 -> 0
-      | _ -> decimal (n / 10);
-    write (48 + (n % 10))
-  )
+let line_feed : ref u8 -> bool :=
+  | 10 -> true
+  | _  -> false
 
 ```
 
@@ -38,22 +29,22 @@ Open in Playground
 
 ## Run it {#section-1}
 
-Keep the three input lines, `red`, an empty line and `blue`, including the final newline. The output is `3` followed by a newline.
+Run the program with `"red\n\nblue\n"`. Each `\n` stands for one line feed. The output is `3` followed by a newline.
 
-## Carry the count forward {#section-2}
+## Count the matching bytes {#section-2}
 
-Each LF passes `n + 1` to the next call. Other bytes pass `n` unchanged. At end of input, `4294967295` returns the count. For a count of 12, `decimal` prints the quotient 1 before the remainder 2.
+`str.bytes` gives a view of the UTF-8 bytes. The function `line_feed` returns `true` only for byte 10. `slice.count` counts the bytes that pass this test. Try twelve copies of `\n`. The interpolation in `println` writes the count as two digits, `12`.
 
 ## Leave the last line open {#section-3}
 
-Remove only the newline after `blue`. Then clear the entire input. What does each run print?
+Remove only the final `\n` from the string. Then replace the string with `""`. What does each run print?
 
 :::answer Check your answer
-The first run prints `2` and a newline. Both LFs after `red` still count. Empty input prints `0` and a newline because the first read already reaches the end.
+The first run prints `2` and a newline. Both LFs after `red` still count. The empty string has no bytes to test, so the second run prints `0` and a newline.
 :::
 
 ## Sources {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.slice](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/slice.md)
 :::

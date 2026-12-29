@@ -122,8 +122,10 @@ The [Markdown dialect](../lyren/std/doc/README.md) includes runnable examples,
 expandable hints, answers and citations. Keep the example files in `guide/examples/` in sync.
 The site suite checks the printed program against its executable source.
 
-The lessons `hello`, `functions`, `wrappers`, `ex-tree` and the eight repair
-exercises run in the full dialect. Their URLs stay the same.
+The lessons `hello`, `functions`, `wrappers`, `ex-tree`, `ex-count`, `ex-run`
+and the eight repair exercises run in the full dialect. Their URLs stay the same.
+In the two counting lessons, edit the string passed to `str.bytes`. The full
+worker reads the sample from the program, so the companion `.in` file is empty.
 [lessons.js](public/playground/lessons.js) chooses the
 dialect for both the reader and the Playground. Keep this choice when sharing
 an edit. The reader still runs the lessons that need standard input in S0.
