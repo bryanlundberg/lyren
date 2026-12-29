@@ -235,12 +235,18 @@ For `E`, `L` and `D`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
 For `P`, a missing solutions argument also fails before the first byte.
 Two empty files leave the two header bytes and the entire tree.
+The controls also check the single-input parser and checker requests
+`I` and `C` with a NUL inside the input.
 
 After collecting the input, `--suite` also stages a sample through
 `request --copy` in `DIR/defaults-sample`. A NUL and LF follow the
 first 65536 bytes. Copying this file twice with an empty file between
 must return two complete copies. Joining it to a program containing a
 NUL with `--runtime` must preserve the final LF and add one more LF.
+The controls stage a second, shorter sample containing a different NUL
+sequence. Paired `C`, `E`, `L` and `D` requests must place it after the
+input. For `P` the long table goes between the input and the shorter
+solutions. Exchanging the files keeps the total byte count unchanged.
 The standalone controls need no writable directory.
 
 Once the controls pass, the program feeds the input file to the comparator.
