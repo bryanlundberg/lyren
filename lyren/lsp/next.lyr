@@ -7,7 +7,7 @@ let env.s0.mem.(alloc, bytes, size)
 let env.package.common.(word)
 let env.package.message.(
   about, array_at, doc_of, failure, identifier, invalid_position, is_set, message,
-  success, value_at,
+  string_at, success, value_at,
 )
 let env.package.position
 let env.std.encoding.json
@@ -57,6 +57,7 @@ let outline_form := (
   | tokens
   | selections
   | fixes
+  | local_rename
   | no_outline
 )
 
@@ -64,12 +65,13 @@ let outline_form := (
 // null.
 let {package} offers_outline : message -> bool :=
   | request -> match outline_of request with
-    | symbols    -> true
-    | folds      -> true
-    | tokens     -> true
-    | selections -> true
-    | fixes      -> true
-    | no_outline -> false
+    | symbols      -> true
+    | folds        -> true
+    | tokens       -> true
+    | selections   -> true
+    | fixes        -> true
+    | local_rename -> true
+    | no_outline   -> false
 
 let outline_of : message -> outline_form :=
   | request -> match true with
@@ -78,6 +80,8 @@ let outline_of : message -> outline_form :=
     | _ when about "foldingRange" request        -> folds
     | _ when about "selectionRange" request      -> selections
     | _ when about "codeAction" request          -> fixes
+    | _ when about "prepareRename" request       -> local_rename
+    | _ when about "rename" request              -> local_rename
     | _                                          -> no_outline
 
 let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
@@ -86,7 +90,7 @@ let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
     match places_of form request text with
       | position.invalid -> invalid_position request
       | position.offsets points -> match dialect with
-        | next_dialect -> tree_request request form points uri
+        | next_dialect -> tree_request request form points uri text
         | _            -> success request "null"
   )
 
@@ -108,11 +112,12 @@ let places_of : outline_form -> message -> bytes -> position.locations :=
 // whole from the request byte and the encoded ID. A selection request
 // adds the offsets of its positions and a quick fix request those of its
 // range and the URI. A .config.lyr has no tree.
-let tree_request : message -> outline_form -> bytes -> u32 -> u32 :=
-  | request form points uri -> match form with
-    | symbols -> tree_head 83 request
-    | folds   -> tree_head 82 request
-    | tokens  -> tree_head 84 request
+let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
+  | request form points uri text -> match form with
+    | symbols      -> tree_head 83 request
+    | folds        -> tree_head 82 request
+    | tokens       -> tree_head 84 request
+    | local_rename -> rename request text uri
     | selections -> (
       let _ := tree_head 80 request;
       position_offsets points 0
@@ -236,6 +241,29 @@ let cursor_request : u32 -> message -> bytes -> bool :=
           let _ := print.decimal cursor;
           true
         )
+
+// B asks for just the range. Y carries a byte count before the decoded
+// replacement, so even a malformed name cannot change the URI that follows.
+let rename : message -> bytes -> u32 -> u32 :=
+  | request text uri -> match about "prepareRename" request with
+    | true  -> (let _ := cursor_request 66 request text; 0)
+    | false -> match string_at "/params/newName" request with
+      | json.missing     -> failure request 32602 "Expected a new name"
+      | json.found value ->
+        send_rename request text uri (json.text_of (doc_of request) value)
+
+let send_rename : message -> bytes -> u32 -> bytes -> u32 :=
+  | request text uri name -> match true with
+    | _ when size name - 1 < 256 -> match cursor_request 89 request text with
+      | false -> 0
+      | true  -> (
+        let _ := write 9;
+        let _ := print.decimal (size name);
+        let _ := write 9;
+        let _ := print.text name;
+        json.print_source (doc_of request) uri
+      )
+    | _ -> failure request 32602 "Expected a name of 1 to 256 bytes"
 
 // What a name stands for comes from its tree, too. lsp_names answers request D with the
 // definition, L with the highlights, U with the references and W with those and the

@@ -1,0 +1,93 @@
+// Drive both rename requests through the host. The proposal must never
+// replace the cached tree, even when reparsing it succeeds.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let local_renames : bytes -> u32 :=
+  | path -> (
+    let c     := launch path;
+    let ready := next_initialize c "{\"dialect\":\"full\"}";
+    let _     := contains ready "\"renameProvider\":{\"prepareProvider\":true}";
+    let _     := open_names c "let f := | x -> (let x := x; x)" "" "";
+    let _     := prepared_name c 29 (line_span 0 29 30);
+    let _     := prepared_name c 4  0;
+    let _     := prepared_name c 14 0;
+    let _     := renamed_pair c 11 "first" 11 12 26 27;
+    let _     := renamed_pair c 29 "last"  21 22 29 30;
+    let _     := defined c (0, 29) (spot 0 21 22);
+    let _     := contains (asked_names c "rename" (0, 11) "") "-32602";
+    let _     := cannot_rename c 4  "exported";
+    let _     := cannot_rename c 11 "match";
+    let _     := cannot_rename c 11 "_";
+    let _     := cannot_rename c 11 "not one";
+    let _     := cannot_rename c 11 "x\\ty";
+
+    // Capture in either direction. A rejected edit leaves the old names live.
+    let _ := semantic_change c 2 "let f := | x -> " "(let a := x; a + x)";
+    let _ := cannot_rename c 11 "a";
+    let _ := cannot_rename c 29 "x";
+    let _ := defined c (0, 33) (spot 0 11 12);
+    let _ := renamed_pair c 29 "value" 21 22 29 30;
+    let _ := semantic_change c 3 "let f := | (arg : u32) -> " "arg // arg";
+    let _ := renamed_pair c 13 "value" 12 15 26 29;
+
+    // The original spellings can have different widths. The new one
+    // cannot capture a use even through a different normalization.
+    let _ := semantic_change c 4 "let f := | \\u00e9 -> " "e\\u0301";
+    let _ := prepared_name c 17 (line_span 0 16 18);
+    let _ := renamed_pair c 17 "input" 11 12 16 18;
+    let _ := semantic_change c 5 "let f := | x -> " "(let \\u00e9 := x; x)";
+    let _ := cannot_rename c 11 "e\\u0301";
+    let _ := semantic_change c 6 "let f := | x -> " "(\\\"\\ud83d\\ude42\\\", x)";
+    let _ := renamed_pair c 23 "chosen" 11 12 23 24;
+    let _ := semantic_change c 7 "let f := | x -> (" "";
+    let _ := prepared_name c 11 0;
+    let _ := cannot_rename c 11 "input";
+    let _ := too_many_edits c;
+    let _ := finish c 0;
+
+    let s0 := initialized path;
+    let _  := open_names s0 "let f := | x -> x" "" "";
+    let _  := prepared_name s0 11 0;
+    let _  := exact (rename_to s0 11 "input") (named_reply 0);
+    finish s0 0
+  )
+
+let prepared_name : client -> u32 -> u32 -> u32 :=
+  | c col range ->
+    exact (asked_names c "prepareRename" (0, col) "") (named_reply range)
+
+let renamed_pair : client -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | c col name a b d e -> (
+    let changes := comma (renamed_at a b name) (renamed_at d e name);
+    let head    := literal "{\"changes\":{\"x\":[";
+    let reply   := named_reply (cat head changes (literal "]}}"));
+    exact (rename_to c col name) reply
+  )
+
+let renamed_at : u32 -> u32 -> bytes -> u32 :=
+  | start end name -> (
+    let head := cat (literal "{\"range\":") (line_span 0 start end)
+      (literal ",\"newText\":\"");
+    cat head (literal name) (literal "\"}")
+  )
+
+let cannot_rename : client -> u32 -> bytes -> u32 :=
+  | c col name -> contains (rename_to c col name) "\"code\":-32803"
+
+let rename_to : client -> u32 -> bytes -> u32 :=
+  | c col name -> (
+    let rest := cat (literal ",\"newName\":\"") (literal name) (literal "\"");
+    asked_names c "rename" (0, col) (next_bytes rest)
+  )
+
+// The references response can stop after 4096 names. A rename cannot.
+let too_many_edits : client -> u32 :=
+  | c -> (
+    let head := literal "let f := | x -> (";
+    let body := cat head (next_repeat "x, " 4095) (literal "x)");
+    let _    := change c "x" 8 (replacement (next_bytes body));
+    let _    := receive c;
+    let _    := prepared_name c 11 0;
+    cannot_rename c 11 "fresh"
+  )

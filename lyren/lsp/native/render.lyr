@@ -27,6 +27,7 @@ let outline_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 81 -> false
       | _  -> asks_types server label request query image;
     match true with
+      | _ when kind = 89 -> (23, rename_input server label query image)
       | _ when types     ->
         (24, typed_input server label request query uri snapshot image)
       | _ when kind = 69 ->
@@ -39,6 +40,41 @@ let outline_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         (query_mode request, fd)
       )
   )
+
+// M returns one length-prefixed candidate source then the old ranges with
+// their new byte offsets. Y checks them on a fresh tree. The live snapshot
+// and its cached parse stay untouched, even on a parse failure.
+let rename_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | server label query image -> (
+    let src      := io_result (host_memfd label);
+    let _        := send_byte src 77;
+    let _        := packet src query;
+    let _        := emit_data src image;
+    let proposal := output_of (invoke_next server label next_names_tool src);
+    let fd       := io_result (host_memfd label);
+    let _        := send_byte fd 89;
+    let _        := packet fd query;
+    let _        := send_proposal server label fd proposal;
+    fd
+  )
+
+let send_proposal : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | server label fd h -> match length h with
+    | n when n < 4 -> packet fd 0
+    | n -> (
+      let b := scratch 0;
+      let _ := read_store (h + 4) b 12 4;
+      let k := load_word b 12;
+      match k < n - 4 with
+        | false -> packet fd 0
+        | true  -> (
+          // The length occupies the four bytes next_on_text skips.
+          let src  := slice h 0 (4 + k);
+          let tree := next_on_text server label next_parse_tool 73 src;
+          let _    := packet fd (slice h (4 + k) n);
+          emit_data fd (output_of tree)
+        )
+    )
 
 // Hints are about types. A hover and the edits are so at a name of a pattern without
 // one, where neither a literal nor an error stands.

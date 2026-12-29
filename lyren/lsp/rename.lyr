@@ -1,0 +1,277 @@
+// B prepares a local rename. M proposes one on the live tree. Y answers
+// the editor only after reading a fresh parse of the proposed text.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let prepare_rename : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b g start root -> match local_origin b g start root with
+    | no_name    -> say_text "null" 0
+    | name_at at -> match count_names g at 0 (node_end b root) 0 with
+      | n when occurrence_limit < n -> say_text "null" 0
+      | _                           -> say_name b g start (alloc 12)
+
+// Only a direct parameter or local pattern, possibly ascribed. Exclude
+// labels, wildcard patterns, imports and declarations with external uses.
+let local_origin : bytes -> bytes -> u32 -> u32 -> found_name :=
+  | b g start root -> (
+    let at := origin_of g start;
+    match true with
+      | _ when node_end b root < at + 1       -> no_name
+      | _ when stands_for_field g start       -> no_name
+      | _ when opposite (stands_at g at)      -> no_name
+      | _ when opposite (origin_of g at = at) -> no_name
+      | _ -> match pattern_node b at syntax_node_base with
+        | 0    -> no_name
+        | name -> match mentions_known b g name syntax_node_base with
+          | false -> no_name
+          | true  -> name_at at
+  )
+
+let pattern_node : bytes -> u32 -> u32 -> u32 :=
+  | b at i -> match i < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let name := match node_kind b i = tree_patterns with
+        | true  -> plain_binder b at (first_child b i)
+        | false -> 0;
+      match name with
+        | 0 -> pattern_node b at (i + 20)
+        | _ -> name
+    )
+
+let plain_binder : bytes -> u32 -> u32 -> u32 :=
+  | b at node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name := match typed_input b node with
+        | true  -> first_child b (first_child b node)
+        | false -> node;
+      match node_kind b name with
+        | 1 when node_start b name = at -> name
+        | _                             -> plain_binder b at (next_sibling b node)
+    )
+
+// Do not silently miss a use when the scope walk could not resolve a
+// name. Names of another local with the same spelling have their own origin.
+let mentions_known : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b g name i -> match true with
+    | _ when i = load_word b 20 -> true
+    | _ when opposite (node_kind b i = tree_name) -> mentions_known b g name (i + 20)
+    | _ when opposite (same_name b name i)        -> mentions_known b g name (i + 20)
+    | _ when stands_at g (node_start b i)         -> mentions_known b g name (i + 20)
+    | _                                           -> false
+
+// The name and the URI have separate lengths. No part of the replacement
+// is written into JSON until the parser has recognized it as a single name.
+let rename_fields : u32 -> (u32, bytes, bytes) :=
+  | left -> (
+    let (cursor, tail) := read_number left 0;
+    let (width, rest)  := read_number tail 0;
+    match true with
+      | _ when rest < width         -> (drain rest, alloc 0, alloc 0)
+      | _ when 256 < width          -> (drain rest, alloc 0, alloc 0)
+      | _ when 65536 < rest - width -> (drain rest, alloc 0, alloc 0)
+      | _ -> (
+        let name := alloc width;
+        let uri  := alloc (rest - width);
+        let _    := read_into name 0 width;
+        let _    := read_into uri 0 (size uri);
+        (cursor, name, uri)
+      )
+  )
+
+let propose_rename : bytes -> u32 :=
+  | b -> (
+    let (cursor, name, _) := rename_fields (skip_identifier (read_image_word 0));
+    let root := load_tree b;
+    let e    := alloc elaborate_shared;
+    let g    := alloc (completion_base + completion_size);
+    match true with
+      | _ when root = 0      -> 0
+      | _ when size name = 0 -> 0
+      | _ when opposite (cursor < node_end b root) -> 0
+      | _ when opposite (read_names b e g root)    -> 0
+      | _ -> match name_around g cursor cursor with
+        | no_name -> 0
+        | name_at start -> match local_origin b g start root with
+          | no_name    -> 0
+          | name_at at -> propose_text b g at name (node_end b root)
+  )
+
+let skip_identifier : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> match read 0 with
+      | 9 -> n - 1
+      | _ -> skip_identifier (n - 1)
+
+// A row holds the new byte offset and the old line, column and end column.
+// Count the complete set before sending any part. A prefix of a long list
+// of references is never a valid edit.
+let propose_text : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b g origin name end -> (
+    let rows := alloc (occurrence_limit * 16);
+    let (n, used) := collect_changes b g rows (alloc 12) (origin, size name, end) 0 0 0;
+    match true with
+      | _ when n = 0 -> 0
+      | _ when syntax_source_limit < n -> 0
+      | _ -> (
+        let _ := write_word n;
+        let _ := proposed_bytes b g origin name 0 end;
+        write_arena_bytes rows 0 used
+      )
+  )
+
+let collect_changes :
+  bytes -> bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | b g rows cursor target i at used -> (
+    let (origin, width, end) := target;
+    match true with
+      | _ when i = end -> (at, used)
+      | _ when opposite (origin_of g i = origin) ->
+        collect_changes b g rows cursor target (i + 1) (at + 1) used
+      | _ when used = size rows        -> (0, 0)
+      | _ when stands_for_field g i    -> (0, 0)
+      | _ when i < origin              -> (0, 0)
+      | _ when length_at g i = 0       -> (0, 0)
+      | _ when end < i + length_at g i -> (0, 0)
+      | _ -> (
+        let past := i + length_at g i;
+        let (line, col) := position_of b cursor i;
+        let (_, stop) := position_of b cursor past;
+        let _ := store_word rows used at;
+        let _ := store_word rows (used + 4)  line;
+        let _ := store_word rows (used + 8)  col;
+        let _ := store_word rows (used + 12) stop;
+        collect_changes b g rows cursor target past (at + width) (used + 16)
+      )
+  )
+
+let proposed_bytes : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b g origin name i end -> match end - i with
+    | 0 -> 0
+    | _ when origin_of g i = origin -> (
+      let _ := say_text name 0;
+      proposed_bytes b g origin name (i + length_at g i) end
+    )
+    | _ -> (
+      let _ := write (source_byte b i);
+      proposed_bytes b g origin name (i + 1) end
+    )
+
+// The second pass sees only the proposed tree, never a mutated live one.
+// Every selected occurrence must resolve to the proposed binder. Count
+// references again to catch capture of an existing use by the new local.
+let verify_rename : bytes -> u32 :=
+  | b -> (
+    let n := read_image_word 0;
+    let _ := say_text "{\"jsonrpc\":\"2.0\",\"id\":" 0;
+    let (_, name, uri) := rename_fields (copy_id n);
+    let bytes_in := read_image_word 0;
+    match true with
+      | _ when bytes_in = 0 -> refused_rename 0
+      | _ when occurrence_limit * 16 < bytes_in -> refused_rename 0
+      | _ when 0 < bytes_in % 16                -> refused_rename 0
+      | _ -> (
+        let rows := alloc bytes_in;
+        let _    := read_into rows 0 bytes_in;
+        let root := load_tree b;
+        let g    := alloc (completion_base + completion_size);
+        match true with
+          | _ when root = 0     -> refused_rename 0
+          | _ when size uri = 0 -> refused_rename 0
+          | _ when opposite (read_names b (alloc elaborate_shared) g root) ->
+            refused_rename 0
+          | _ when verified_edits b g rows name (node_end b root) ->
+            renamed uri rows name
+          | _                                                     -> refused_rename 0
+      )
+  )
+
+let refused_rename : u32 -> u32 :=
+  | _ -> (
+    let _ := say_text ",\"error\":{\"code\":-32803,\"message\":" 0;
+    say_text "\"Choose a fresh local name without changing other bindings\"}}" 0
+  )
+
+let verified_edits : bytes -> bytes -> bytes -> bytes -> u32 -> bool :=
+  | b g rows name end -> (
+    let start := load_word rows 0;
+    match true with
+      | _ when opposite (start < end) -> false
+      | _ when opposite (checked_rows b g rows name end 0)             -> false
+      | _ when opposite (count_names g start 0 end 0 = size rows / 16) -> false
+      | _ -> match pattern_node b start syntax_node_base with
+        | 0    -> false
+        | node -> match word_code b node with
+          | 0 -> fresh_name b g node syntax_node_base
+          | _ -> false
+  )
+
+let checked_rows : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b g rows name end i -> match size rows - i with
+    | 0 -> true
+    | _ -> (
+      let at := load_word rows i;
+      match true with
+        | _ when opposite (at < end) -> false
+        | _ when opposite (origin_of g at = load_word rows 0) -> false
+        | _ when stands_for_field g at                 -> false
+        | _ when opposite (length_at g at = size name) -> false
+        | _ when opposite (same_letters b at name 0)   -> false
+        | _ -> checked_rows b g rows name end (i + 16)
+    )
+
+let same_letters : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b at name i -> match size name - i with
+    | 0 -> true
+    | _ when source_byte b (at + i) = get (name, i) ->
+      same_letters b at name (i + 1)
+    | _                                             -> false
+
+let count_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g start i end count -> match true with
+    | _ when i = end               -> count
+    | _ when origin_of g i = start -> count_names g start (i + 1) end (count + 1)
+    | _                            -> count_names g start (i + 1) end count
+
+// Compare the parser's spellings, including composed and decomposed forms.
+// Refuse another declaration or unresolved use even in an unrelated scope.
+let fresh_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b g name i -> match true with
+    | _ when i = load_word b 20 -> true
+    | _ when opposite (node_kind b i = tree_name) -> fresh_name b g name (i + 20)
+    | _ when opposite (same_name b name i)        -> fresh_name b g name (i + 20)
+    | _ when origin_of g (node_start b i) = node_start b name ->
+      fresh_name b g name (i + 20)
+    | _                                                       -> false
+
+let renamed : bytes -> bytes -> bytes -> u32 :=
+  | uri rows name -> (
+    let _    := say_text ",\"result\":{\"changes\":{" 0;
+    let _    := say_text uri  0;
+    let _    := say_text ":[" 0;
+    let keys := ("{\"range\":", ",\"newText\":\"", "\"}");
+    let _    := rename_edits rows name keys 0;
+    say_text "]}}}" 0
+  )
+
+let rename_edits : bytes -> bytes -> (bytes, bytes, bytes) -> u32 -> u32 :=
+  | rows name keys i -> match size rows - i with
+    | 0 -> 0
+    | _ -> (
+      let (range, text, close) := keys;
+      let _ := match i with
+        | 0 -> 0
+        | _ -> write 44;
+      let line := load_word rows (i + 4);
+      let _    := say_text range 0;
+      let _ := say_range line (load_word rows (i + 8)) line (load_word rows (i + 12));
+      let _ := say_text text  0;
+      let _ := say_text name  0;
+      let _ := say_text close 0;
+      rename_edits rows name keys (i + 16)
+    )

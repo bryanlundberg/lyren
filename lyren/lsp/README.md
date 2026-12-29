@@ -121,10 +121,10 @@ after 40 bytes with an ellipsis. The rows are those of hover, so a
 rejected snapshot has no hints. Without the option the method is not
 found.
 
-The current server handles one request at a time. It has no indexing and no
-rename, and it [completes the names in scope](completion.md). Frames are limited
-to 8 MiB and headers to 8 KiB. The individual Lyren tools have smaller
-source limits. The server publishes up to 200 lint findings per snapshot.
+The server handles one request at a time. It [completes names](completion.md)
+and [renames locals](rename.md) without a workspace index. Frames are limited to
+8 MiB and headers to 8 KiB. The tools have smaller source limits. Each snapshot
+publishes up to 200 lint findings.
 
 For the standalone Linux host, see the [native build and stdio tests](native/).
 It uses the workspace's prebuilt tools and starts directly on standard input.
@@ -610,18 +610,17 @@ Operation 16 carries a request byte and the JSON-encoded request ID.
 S asks for symbols, R for folding ranges, P for selection ranges, A for quick
 fixes, N for inlay hints, H for hover, D for a definition, L for highlights,
 U for references, W for these with the declaration, C for a completion and T for
-semantic tokens. For P
-the byte offset of each position follows the ID, and for C, D, H, L, U and W that
-of the cursor, each after a tab. For C the number of names to look at follows that,
-and for A the offsets of both ends of the range follow the ID. For N the first and last
-requested lines follow it. For A, D, L, U and W the JSON-encoded URI comes last, after a
-tab.
-The host sends `lsp_hover` for H, `lsp_names` for C, D, L, T, U and W and
-`lsp_syntax` for the others that
-byte, the rest as a packet and the tree image if the parse succeeded,
-and its output is the whole reply. The image is the one that the
-snapshot's diagnostics kept, so a query parses only a snapshot without
-one, as [the native host](native/README.md#resource-and-failure-behavior)
+semantic tokens. [B and Y](rename.md) prepare and perform a local rename.
+For P the byte offset of each position follows the ID, and for B, C, D, H, L,
+U, W and Y that of the cursor, each after a tab. For C the number of names to
+look at follows that, and for A the offsets of both ends of the range follow
+the ID. For N the first and last requested lines follow it. For A, D, L, U
+and W the JSON-encoded URI comes last, after a tab.
+The host sends H to `lsp_hover`, B, C, D, L, T, U, W and Y to `lsp_names`
+and the other syntax requests to `lsp_syntax`. Each receives the request byte,
+the remaining packet and a tree image on success. Each writes a complete reply.
+Y checks a new parse. Other queries reuse the image kept for diagnostics when
+available, as [the native host](native/README.md#resource-and-failure-behavior)
 describes. For N, and for H and A at a name of a pattern without a type, `lsp_types`
 answers from what [typed.lyr](native/typed.lyr) asks the checker. Q and E carry
 the same packet as A. The host sends A only to syntax for Q and only to types for E.
