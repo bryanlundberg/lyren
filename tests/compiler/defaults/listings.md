@@ -66,6 +66,14 @@ must name the reference on stderr and leave stdout empty. The runtime
 control ends a 65538-byte sample in NUL and LF, then checks the
 separator and all following bytes.
 
+The [group controls](groups.lyr) run the observer in a fresh directory
+under the suite directory. They use `mktemp -d` and `ln -s` to share only
+the request filter. First truncate the checker request just before NUL.
+Repair it, then truncate the settle request after the checked image.
+Repair that too and give the solve request a C instead of E. At each
+step the next file is absent. Require exit 1, empty stdout and exactly
+the two stderr lines naming the first mismatch and its pipeline.
+
 To test early failure, use the [local build](README.md#run-on-apple-silicon)
 and a fresh directory. Supply the complete checker request and only
 the checked image after the second header. The comparison must fail
