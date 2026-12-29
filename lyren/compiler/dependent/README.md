@@ -460,7 +460,7 @@ let shared :=
   Count only the factors between a use and the binder it names. In
   `twice (| (n @ 1 : nat) -> n + x)` the clause uses its own `n` once,
   while the use of `x` also counts the input of `twice`. See
-  [TYP.USAGE.040–058](../../.x/tests/types/usage/inline.lyr).
+  [TYP.USAGE.040–060](../../.x/tests/types/usage/inline.lyr).
 - The usage and braces belong to the binder key. Substitution keeps them
   and conversion compares them, so a function that reads its input cannot
   stand in for `∀ (v @ 0 : nat) -> u32`.
