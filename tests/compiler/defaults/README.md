@@ -229,6 +229,14 @@ For both `E` and `L`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
 For `P`, a missing solutions argument also fails before the first byte.
 Two empty files leave the two header bytes and the entire tree.
+
+After collecting the input, `--suite` also stages a sample through
+`request --copy` in `DIR/defaults-sample`. A NUL and LF follow the
+first 65536 bytes. Copying this file twice with an empty file between
+must return two complete copies. Joining it to a program containing a
+NUL with `--runtime` must preserve the final LF and add one more LF.
+The standalone controls need no writable directory.
+
 Once the controls pass, the program feeds the input file to the comparator.
 In suite mode the [listing verifier](listings.md) compares the result
 with rows.txt before the controls print it. The native driver still checks

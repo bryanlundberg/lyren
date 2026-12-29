@@ -75,7 +75,9 @@ let check_suite : str -> exit / async, diverge, io, process :=
     let path    := "${dir}defaults-compare";
     let input   := some "${dir}defaults-input";
     let request := some "${dir}defaults-prefix";
-    run (string.view path) input request (some "${dir}defaults-prefix")
+    match with attempt (copies dir) with
+      | ok ()   -> run (string.view path) input request (some "${dir}defaults-prefix")
+      | err why -> control_failure why
   )
 
 let run :
@@ -87,10 +89,13 @@ let run :
         | none      -> success
         | some file -> replay path file verifier
     )
-    | err why -> (
-      let _ := print_error "defaults control failed: ${why}\n";
-      failure 1
-    )
+    | err why -> control_failure why
+
+let control_failure : str -> exit / io :=
+  | why -> (
+    let _ := print_error "defaults control failed: ${why}\n";
+    failure 1
+  )
 
 // Run the real listing with the same command as the controls. Send every
 // completed row and the failing id to the error stream on failure.
@@ -348,6 +353,50 @@ let framing : () -> () / diverge, fail str :=
     match observation only_checked (str.bytes "a\nb\n") 4 word with
       | malformed_verdict -> ()
       | _                 -> fail "two verdicts"
+  )
+
+// Use one full chunk and a NUL followed by LF. The copy must continue
+// past the boundary and the runtime separator must add a second LF.
+let copies : str -> () / async, fail str, process :=
+  | dir -> (
+    let path  := "${dir}defaults-prefix";
+    let file  := "${dir}defaults-sample";
+    let block := double 16 "x";
+    let data  := "${block}\u{0}\n";
+    sample "${path}" "${file}" "${data}";
+    batch "${path}" "${file}" "${data}";
+    runtime path file data
+  )
+
+let sample : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let stage :=
+      program path
+        |> with_argument "--copy"
+        |> with_input data
+        |> with_output_to file;
+    expect_output stage "copy input" 0 ""
+  )
+
+let runtime : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let join :=
+      program path
+        |> with_argument "--runtime"
+        |> with_argument file
+        |> with_input "a\u{0}b";
+    expect_output join "runtime separator" 0 "${data}\na\u{0}b"
+  )
+
+let batch : string -> string -> string -> () / async, fail str, process :=
+  | path file data -> (
+    let command :=
+      program path
+        |> with_argument "--copy"
+        |> with_argument "${file}"
+        |> with_argument "/dev/null"
+        |> with_argument file;
+    expect_output command "copy batch" 0 "${data}${data}"
   )
 
 // E and L each require two binary parts. A missing file argument must
