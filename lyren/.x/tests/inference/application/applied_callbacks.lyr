@@ -1,0 +1,328 @@
+// INF.APP - chapter 42, Inference across an application: a clause value that a call
+// applies where it stands takes another clause value as its argument. The argument
+// tells the input name only its shape, a function of as many inputs as its first clause
+// has. The body of the head gives that function its input types, and the argument,
+// checked where it stands after the head, takes them, fixes the result and gives the
+// effects of a call. The head counts its calls of the input as for a written type, so
+// an argument that runs once fits one call. Chapter 10 keeps this ordinary monomorphic
+// inference for an input without a polymorphic domain.
+
+// A higher-order map: map gives f the element type of xs, and the argument then takes
+// it, so x is a u32 and the result a list u32.
+let applied_map := (
+  id := "INF.APP.642",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil            -> 0
+      | cons (x, rest) -> x + sum rest
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let xs := cons (u32 1, cons (u32 2, nil));
+        sum ((| f -> map f xs) (| x -> x + 1))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "5", native := pass),
+)
+
+// The same over records: the record pattern of the argument takes a rule, and the
+// argument captures bonus.
+let applied_record_map := (
+  id := "INF.APP.643",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil            -> 0
+      | cons (x, rest) -> x + sum rest
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus  := u32 10;
+        let first  := rule (id := "R1", level := 1);
+        let second := rule (id := "R2", level := 2);
+        let rules  := cons (first, cons (second, nil));
+        sum ((| f -> map f rules) (| (id := _, level := l) -> l + bonus))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "23", native := pass),
+)
+
+// Two clause values: the inner clause of the head calls both, so g takes the element
+// and f what g gives.
+let applied_composition := (
+  id := "INF.APP.644",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil            -> 0
+      | cons (x, rest) -> x + sum rest
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let xs   := cons (u32 1, cons (u32 2, nil));
+        let step := u32 3;
+        sum ((| f g -> map (| x -> f (g x)) xs) (| x -> x + step) (| x -> x * 2))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "12", native := pass),
+)
+
+// The head calls f at a u32, which the argument takes as the type of n.
+let applied_callback := (
+  id := "INF.APP.645",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (| f -> f (u32 1)) (| n -> n + 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// An argument of two inputs: f is a function of two inputs, and the head saturates it.
+let applied_two_inputs := (
+  id := "INF.APP.646",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (| f -> f (u32 1) (u32 2)) (| a b -> a * 10 + b)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "12", native := pass),
+)
+
+// The argument logs, so each call of f logs, and main has log in its type.
+let applied_callback_trace := (
+  id := "INF.APP.647",
+  source := raw """
+    let env.core.effect.(log)
+
+    let main : () -> u32 / log :=
+      | () -> (| f -> f (f (u32 1))) (
+        | n -> (
+          log "step";
+          n + 1
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("step", "step"),
+    native := pass,
+  ),
+)
+
+// A run claims a trace or a value. Check the same program for its value too.
+let applied_callback_value := (
+  id := "INF.APP.648",
+  source := raw """
+    let env.core.effect.(log)
+
+    let main : () -> u32 / log :=
+      | () -> (| f -> f (f (u32 1))) (
+        | n -> (
+          log "step";
+          n + 1
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The argument gives held away, so it runs once. The head calls f once, as it may with
+// (f : u32 -> u32) written.
+let applied_callback_once := (
+  id := "INF.APP.649",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let held := token 5;
+        (| f -> f (u32 1)) (| n -> n + end held)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "6",
+    drops := ("end",),
+    destroys := ("token",),
+    native := pass,
+  ),
+)
+
+// A head that calls f twice cannot take an argument that runs once, as with the type
+// written.
+let applied_callback_twice := (
+  id := "INF.APP.650",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let held := token 5;
+        (| f -> f (f (u32 1))) (| n -> n + end held)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 9, text := "(| n -> n + end held)"),
+    message := "The head calls f twice, and the first call gives held away.",
+  ),
+)
+
+// The effects of the argument are those of each call, and the type of main has no log.
+let applied_callback_effect := (
+  id := "INF.APP.651",
+  source := raw """
+    let env.core.effect.(log)
+
+    let main : () -> u32 :=
+      | () -> (| f -> f (u32 1)) (
+        | n -> (
+          log "step";
+          n + 1
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 3, text := ": () -> u32"),
+    message := "f logs when it runs, and the type of main has no log.",
+  ),
+)
+
+// The head calls f at a bool, so n is a bool there.
+let applied_callback_operand := (
+  id := "INF.APP.652",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (| f -> f true) (| n -> n + 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := operand_type,
+    at := (line := 2, text := "n + 1"),
+    message := "The head gives f a bool, which the sum does not take.",
+  ),
+)
+
+// The head lends the record, so r takes a loan, which the stages after the checker
+// read from a written type.
+let applied_lent_callback := (
+  id := "INF.APP.653",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let main : () -> u32 :=
+      | () -> (
+        let first := rule (id := "R1", level := 2);
+        (| f -> f (ref first)) (| r -> r.level + 1)
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (status := pending, value := "3"),
+)
+
+// The inner head checks its argument before the outer argument tells f, so x waits.
+let applied_inner_callback := (
+  id := "INF.APP.654",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (| f -> (| g -> g (f (u32 1))) (| x -> x * 10)) (| n -> n + 1)
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (status := pending, value := "20"),
+)

@@ -54,7 +54,8 @@ let immediate_clauses : bytes -> u32 -> u32 -> u32 :=
     | _                                     -> 0
 
 // Only whole types tell. Leave an unknown for a written input or for
-// one that the clause may prove once it knows the later domains.
+// one that the clause may prove once it knows the later domains. A
+// clause value tells a name its shape, see callback_shape.
 // Each argument is still checked once in its original place.
 let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e clauses pattern argument groups room -> match true with
@@ -80,6 +81,8 @@ let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (elaborate_step e at) -> 0
         | _ when 0 < input_type b pattern       -> fresh_meta e at
         | _ when opposite (told_pattern b pattern) -> 0
+        | _ when node_is b (unwrapped b argument) tree_clauses ->
+          callback_shape b e pattern (unwrapped b argument) later at
         | _ -> match whole_told b e argument with
           | 0 when 0 < later -> fresh_meta e at
           | ty               -> ty;
@@ -93,6 +96,68 @@ let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           new_type e type_arrow ty rest 0 at
         )
     )
+
+// A clause value that an argument gives an input name tells that name its shape alone:
+// a function of as many inputs as its first clause has. So in
+//
+//   (| f -> map f xs) (| x -> x + 1)
+//
+// the body of the head checks with f : _ -> _ / e, and map makes u32 of its input. Then
+// the argument checks in its place against u32 -> _ / e, which gives x its type, fixes
+// the result and solves e from what the argument does, as for a callback of a generic
+// function. While the body is checked, check_with_inputs holds e as a letter of f, so
+// only the argument solves it. The body counts its calls of f as those of a written
+// input, so a clause value that runs once fits a body that calls f once. Chapter 10
+// keeps such ordinary monomorphic inference for an input without a polymorphic domain.
+// An input that takes the argument apart, or a braced input of the argument, leaves the
+// input open as before.
+let callback_shape : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern clauses later at -> (
+    let inputs := match node_is b (unwrapped b pattern) tree_name with
+      | true  -> count_inputs b e (first_pattern b clauses) 0
+      | false -> 0;
+    match inputs with
+      | 0 when 0 < later -> fresh_meta e at
+      | 0                -> 0
+      | _ -> (
+        let row  := fresh_row e at;
+        let call := new_type e type_arrow (fresh_meta e at) (fresh_meta e at) row at;
+        wrap_inputs e (inputs - 1) call at
+      )
+  )
+
+// The inputs of a clause, or zero for one in braces. Each takes a step, so a ring of
+// inputs in an image ends with the budget.
+let count_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e pattern seen -> match true with
+    | _ when pattern = 0      -> seen
+    | _ when braced b pattern -> 0
+    | _ when opposite (elaborate_step e (node_start b pattern)) -> 0
+    | _ -> count_inputs b e (next_sibling b pattern) (seen + 1)
+
+// The arrows of the earlier inputs around the one whose call runs the clause. The
+// outermost one, the function that the input names, has its calls counted.
+let wrap_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e earlier inner at -> match earlier with
+    | _ when inner = 0 -> 0
+    | 0 -> (
+      let _ := set_runs e inner runs_counted;
+      inner
+    )
+    | _ -> (
+      let outer := new_type e type_arrow (fresh_meta e at) inner 0 at;
+      wrap_inputs e (earlier - 1) outer at
+    )
+
+// A new effect variable of this application alone, see used_effects. As for a letter
+// that introduce_effect makes, its name is the number of its own record.
+let fresh_row : bytes -> u32 -> u32 :=
+  | e at -> (
+    let variable := load_word e 12 / 16;
+    match new_type e type_effect_variable variable 0 0 at with
+      | 0 -> 0
+      | _ -> letter_effects variable
+  )
 
 // Each round of a known call and each input of an immediate clause
 // must see the same succession of arguments across the group boundary.
