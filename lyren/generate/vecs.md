@@ -98,6 +98,9 @@ value (2, 2, 7, 11)
   follow its initializer under the bindings visible at that point. In
   `(let put := put rows[i]; put) empty` the first use of `put` still
   names the outer function. No step in the block runs again.
+  With [an explicit loan](../.x/tests/ownership/allocation/vec_inner.lyr),
+  `mut rows[i]` identifies the same slot as `rows[i]` when the checker
+  marks the element as lent. This also holds for a saved partial application.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
