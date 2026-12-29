@@ -8,9 +8,16 @@ products of names and numerals compared with `<` or `<=`, at sort `nat`, `int` o
 the left, and terms of `int` have a minus sign too. At sort `proposition` it has
 names, `false`, `not`, `and`, `or` and right-associative `->`. It talks to the solver
 only through the session wire format and evaluates formulas itself, so a countermodel
-is checked without trusting the solver. [numbers.lyr](numbers.lyr) computes for it
+is checked without trusting the solver. [numbers.lyr](numbers/numbers.lyr) computes for it
 modulo 2^192, because rows multiply values of u64 and i64. For a Kripke model it
 computes forcing at the root of the frame shapes the wire contract documents.
+
+The arithmetic uses twelve base-65,536 digits in a 48-byte slot. Each
+operand must precede the result. The client marks an expression undefined
+when a slot is missing or the digit budget is exceeded. It checks both
+before changing the buffer. The [integer sessions](wire_integers.lyr)
+exercise signed ordering, carries beyond 64 bits, products, and a buffer
+one byte short of the result slot.
 
 ## Phases
 

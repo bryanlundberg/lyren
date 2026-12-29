@@ -1,0 +1,127 @@
+// The independent client evaluates naturals and integers modulo 2^192.
+// It reuses the command buffer. A number occupies twelve words, each
+// holding one base-65536 digit, least significant first.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, ref),
+  num.(u8, u32),
+)
+
+let digits : u32 := 12
+
+// Store two little-endian words and extend the sign through the rest.
+let {package} set :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | b x low high sign when x < room b ∧ sign < 2 -> (
+    store b x 0 (mod low 65536)
+      ∧ store b x 1 (div low 65536)
+      ∧ store b x 2 (mod high 65536)
+      ∧ store b x 3 (div high 65536)
+      ∧ fill b x (65535 * sign) 4
+  )
+  | _ _ _ _ _ -> false
+
+let room : ref (slice u8) -> u32 :=
+  | b -> div (slice.len b) 48
+
+let store : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
+  | b x i n -> (
+    let p := x * 48 + 4 * i;
+    match p with
+      | _
+        when p < slice.len b
+          ∧ p + 1 < slice.len b
+          ∧ p + 2 < slice.len b
+          ∧ p + 3 < slice.len b -> (
+            b[p] := u8 (mod n 256);
+            b[p + 1] := u8 (mod (div n 256) 256);
+            b[p + 2] := 0;
+            b[p + 3] := 0;
+            true
+          )
+      | _ -> false
+  )
+
+let fill : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | b x n i when i < digits -> (store b x i n ∧ fill b x n (i + 1))
+  | _ _ _ _                 -> true
+
+// Operands must already exist and the result needs a fresh slot.
+// Refuse exhaustion before touching any earlier value.
+let {package} combine :
+  mut (slice u8) -> u32 -> u32 -> u32 -> bool -> bool / state, diverge :=
+  | b out x y plus when x < out ∧ y < out ∧ out < room b -> (
+    let first  := length b x;
+    let second := length b y;
+    match plus with
+      | true when first < digits ∧ second < digits -> add b out x y 0 0
+      | false when first + second < digits -> (fill b out 0 0 ∧ multiply b out x y 0)
+      | _                                  -> false
+  )
+  | _ _ _ _ _ -> false
+
+// Count digits before the repeated sign extension.
+let length : ref (slice u8) -> u32 -> u32 :=
+  | b x -> length_below b x (65535 * div (digit b x 11) 32768) digits
+
+let digit : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b x i -> (
+    let p := x * 48 + 4 * i;
+    match p with
+      | _ when p < slice.len b ∧ p + 1 < slice.len b -> u32 b[p] + u32 b[p + 1] * 256
+      | _                                            -> 0
+  )
+
+let length_below : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b x other n when 0 < n ∧ (digit b x (n - 1) = other) ->
+    length_below b x other (n - 1)
+  | _ _ _ n -> n
+
+let add : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | b out x y i carry when i < digits -> (
+    let sum := digit b x i + digit b y i + carry;
+    store b out i (mod sum 65536) ∧ add b out x y (i + 1) (div sum 65536)
+  )
+  | _ _ _ _ _ _ -> true
+
+let multiply : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | b out x y i when i < digits -> (
+    let factor := digit b y i;
+    add_multiple b out x factor i 0 0 ∧ multiply b out x y (i + 1)
+  )
+  | _ _ _ _ _ -> true
+
+// At most 65535 * 65535 + 65535 + 65535, which still fits a word.
+let add_multiple :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | b out x factor places i carry when places + i < digits -> (
+    let at  := places + i;
+    let sum := digit b x i * factor + digit b out at + carry;
+    store b out at (mod sum 65536)
+      ∧ add_multiple b out x factor places (i + 1) (div sum 65536)
+  )
+  | _ _ _ _ _ _ _ -> true
+
+// Bias only the top digit to compare negative and positive values.
+let {package} less : ref (slice u8) -> u32 -> u32 -> bool :=
+  | b x y when x < room b ∧ y < room b -> (
+    let own   := mod (digit b x 11 + 32768) 65536;
+    let other := mod (digit b y 11 + 32768) 65536;
+    match own with
+      | _ when own = other -> less_below b x y 11
+      | _                  -> own < other
+  )
+  | _ _ _ -> false
+
+let less_below : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | b x y n when 0 < n -> (
+    let own   := digit b x (n - 1);
+    let other := digit b y (n - 1);
+    match own with
+      | _ when own = other -> less_below b x y (n - 1)
+      | _                  -> own < other
+  )
+  | _ _ _ _ -> false

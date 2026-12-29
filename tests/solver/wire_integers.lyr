@@ -1,14 +1,19 @@
 // Sessions of wire.lyr about integers, which are sort 7 from version 9 on. Each
 // forged proof stands next to a valid one that differs only in what the check is
 // about.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, size)
+let env.package.solver.formula.(exact_value, load_word, store_word)
+let env.package.solver.numbers
 let env.package.solver.wire
 let env.package.solver.wire.(byte, followed_by, widened, word_bytes)
 let env.package.solver.wire_search.(rounding, solved)
 
 let {super} cases : bytes -> bytes -> u32 :=
   | ctx results -> (
+    let _ := arithmetic_cases 0;
     let _ := grid_cases ctx results;
     let _ := sign_cases ctx results;
     let _ := sort_cases ctx results;
@@ -17,6 +22,59 @@ let {super} cases : bytes -> bytes -> u32 :=
       |> wire.case ctx results "integers need signature version 9"
         "\x04\x0d\x02\x01"
   )
+
+// The second client checks countermodels with its own signed arithmetic.
+// Check actual digits as well as their order before consulting the solver.
+let arithmetic_cases : u32 -> u32 :=
+  | _ -> (
+    let b   := alloc (48 * 7);
+    let max := 4294967295;
+    let _   := expect_number (numbers.set b 0 max max 0);
+    let _   := expect_number (numbers.set b 1 1   0   0);
+    let _   := expect_number (numbers.set b 2 max max 1);
+    let _   := expect_number (numbers.less b 2 1);
+    let _   := expect_number (numbers.combine b 3 0 1 true);
+    let _   := expect_number (load_word b 40 = 1);
+    let _   := expect_number (numbers.less b 0 3);
+    let _   := expect_number (numbers.combine b 4 2 2 false);
+    let _   := expect_number (load_word b 48 = 1);
+    let _   := expect_number (load_word b 59 = 0);
+    // (2^64 - 1)^2 has low digit 1 and middle digit 65534.
+    let _ := expect_number (numbers.combine b 5 0 0 false);
+    let _ := expect_number (load_word b 60 = 1);
+    let _ := expect_number (load_word b 64 = 65534);
+    let _ := expect_number (load_word b 67 = 65535);
+    let _ := expect_number (load_word b 68 = 0);
+    let _ := expect_number (numbers.set b 6 23 0 0);
+    let _ := refuse_number (numbers.combine b 6 5 0 false);
+    let _ := expect_number (load_word b 72 = 23);
+    let _ := refuse_number (numbers.combine b 1 0 1 true);
+    full_region 0
+  )
+
+// A failed allocation used to return 1 as the result slot, overwriting
+// the second operand. Leave a partial third slot and check both inputs.
+let full_region : u32 -> u32 :=
+  | _ -> (
+    let ctx := alloc 28;
+    let b   := alloc 143;
+    let _   := store_word ctx 1 2;
+    let _   := store_word ctx 5 1;
+    let _   := expect_number (numbers.set b 0 7 0 0);
+    let _   := expect_number (numbers.set b 1 9 0 0);
+    let _   := exact_value ctx b 3 0 1;
+    let _   := expect_number (load_word ctx 6 = 1);
+    let _   := expect_number (load_word b   0 = 7);
+    expect_number (load_word b 12 = 9)
+  )
+
+let expect_number : bool -> u32 :=
+  | true  -> 0
+  | false -> write 256
+
+let refuse_number : bool -> u32 :=
+  | true  -> write 256
+  | false -> 0
 
 // For i = 0, h = 2, w = -5 and j = -6 the first two facts hold and the goal fails. So
 // the proof has to use the third fact, and naturals do without it.
