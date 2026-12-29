@@ -73,11 +73,12 @@ extra NUL.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_answers.lyr`
 to check line endings, unequal lengths and raw bytes.
 
-The [AWFY time selector](core/runs.lyr) uses elapsed wall time for
-Lyren after checking the answer. It uses the harness time for each
-external column. Zero is a valid time. To exercise the same module
-names as the report, join the [test](core/check_runs.lyr) as the entry
-after `--` and keep its dependencies in full Lyren.
+The [time selectors](core/runs.lyr) use elapsed wall time for all
+library programs and for Lyren in AWFY. The library report rejects
+a different answer before checking the hour limit. AWFY uses the
+harness time for external columns. Zero is a valid time.
+To use the report's module names, join the [test](core/check_runs.lyr)
+as the entry after `--` and keep its dependencies in full Lyren.
 
 ```bash
 bash .x/join.sh --raw -- .x/bench/core/check_runs.lyr > .work/check-runs.lyr
