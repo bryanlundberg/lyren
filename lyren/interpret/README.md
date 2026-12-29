@@ -12,14 +12,13 @@ two filters, each one C0 unit, so that running a unit and reporting what it did 
 have room within C0's limits: the run filter `interpret` runs the unit and writes what
 it observed as a trace, and the observer filter `observe` prints that trace in one line.
 The lists [run.files](run.files) and [observe.files](observe.files) name their files.
-For either, concatenate `lyren/syntax/arena.lyr`, then `tree.lyr`, `words.lyr` and
-`print.lyr` from [lyren/elaborate](../elaborate/), then [arena.lyr](arena.lyr), which
-holds the registers, tables, limits, outcomes and value records that both
-filters read, and [numbers.lyr](numbers.lyr), which reads the words of an integer and
-names the scalars, and [trace.lyr](trace.lyr), which holds the events and lays out what
-the run leaves for the observer, with one LF between files. [memory.lyr](memory.lyr)
-stands before all of them and asks for the memory that either filter needs. For the run
-filter, then join these files in this order.
+Both start with [memory.lyr](memory.lyr). Follow [shared.files](shared.files)
+for the common inputs in order. The [module writer](../modules/README.md)
+lowers [scalar widths](words/widths.lyr) before either filter is built.
+[arena.lyr](arena.lyr) holds the registers, tables, limits, outcomes and value
+records. [numbers.lyr](numbers.lyr) reads integer words from those records.
+[trace.lyr](trace.lyr) records events and lays out what the run leaves for
+the observer. The run filter also uses these files in order.
 
 1. [spelled.lyr](spelled.lyr) compares names of the tree and of the tool, and
    [values.lyr](values.lyr) makes values, resources, captures and texts with the values

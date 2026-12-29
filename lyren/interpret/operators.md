@@ -4,6 +4,11 @@ How the [reference evaluator](README.md) runs the operators on integers and
 truth values. [Floats](floats.md#operators) says how the ones on floating
 numbers run.
 
+[Scalar widths](words/widths.lyr) tells both filters which values fit in
+two words and which need more. The [meter](../../tests/programs/counter_delta.lyr)
+widens unsigned readings to 65 bits before subtracting. Both differences
+between zero and the largest 64-bit reading then fit, including the negative one.
+
 `+`, `-` and `*` on two integers of one type run their left operand, then
 their right one, and wrap at the width of that type, by the rules that
 [Addition](#addition) gives for `+`: `u32 3 - 7` is 4294967292,
