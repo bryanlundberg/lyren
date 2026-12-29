@@ -239,3 +239,21 @@ For a small control, use budget zero, root `/w/`, a `package` row for
 budget zero and an empty line. The paths must end with a zero byte
 each, in object, product and key order. Change `linked` to `linkedX`
 for all three files. Now expect no releases and no paths.
+
+## Repeated path notes
+
+Use budget one, root `/w/` and an empty graph. Write `linked/000000`,
+2,000,000 copies of `x` and `linked/000000` again, each on its own
+line. Add an empty line and `1 /w/linked/000000`. Use LF throughout.
+The 4,000,055-byte request must return 21 bytes. Expect no releases,
+budget one, one copy of `linked/000000` and an empty line. Looking up
+every stale note could stop the reply after the budget.
+
+Repeat with 100,000 copies each of `linked/a`, `linked/b` and
+`linked/aa`, in that order, as the complete notes. Append one more
+`linked/a`. List one byte each for `/w/linked/a`, `/w/linked/aa` and
+`/w/linked/b` in that order. Expect two releases of two KiB in all,
+budget one, `linked/a`, an empty line and the last two paths in listing
+order with a zero byte after each. Change the final note to `linked/aa`.
+It must now stay and the first and third paths must go. Repeat with
+CR LF on the three runs of notes, keeping LF on the appended note.
