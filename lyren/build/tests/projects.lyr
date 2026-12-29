@@ -231,7 +231,7 @@ let refused_answers : u32 -> u32 -> u32 :=
     let _ := refused driver work "unnamed" (literal "\n") "Expected a project name.";
     let unknown := literal "demo\nother\n";
     let _       := refused driver work "unknown" unknown "No template is named other. ";
-    let overlong := append (literal (long_answer (alloc 65) 0)) (literal "\n");
+    let overlong := append (literal (fill_bytes (alloc 65) 0 100)) (literal "\n");
     refused driver work "overlong" overlong "Answer too long."
   )
 
@@ -244,13 +244,13 @@ let refused : u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
     absent (join (under work leaf) (literal "demo")) "Created demo.\n"
   )
 
-// Fill b with the name byte d. 65 bytes are one more than an answer holds.
-let long_answer : bytes -> u32 -> bytes :=
-  | b i -> match i with
+// Repeat a byte for the overlong answer and the full argument list.
+let fill_bytes : bytes -> u32 -> u32 -> bytes :=
+  | b i byte -> match i with
     | _ when i = size b -> b
     | _ -> (
-      let _ := put (b, i, 100);
-      long_answer b (i + 1)
+      let _ := put (b, i, byte);
+      fill_bytes b (i + 1) byte
     )
 
 // These tests use an app with a real import. The check reads the dependency,
@@ -315,9 +315,28 @@ let file_arguments : u32 -> u32 -> u32 :=
     let args := "\t--cache\t8MiB\texec\t--native\twords.lyr\t--\t\t--\t\xc3\xa9\t";
     let want := "4 arguments\n<>\n<-->\n<\xc3\xa9>\n<>\nvalue ()\n";
     let _    := lyr_result (lyr_session driver app 0 args) 0 want;
+    let _    := full_arguments driver app;
     // Expand in the child so the test runner stays below its own argv limit.
     let word := "sh\t-c\texec \"$0\" run words.lyr -- \"$(printf '%32768s' '')\"\t";
     let code := capture_in (append (literal word) driver) 0 app;
+    let err  := lyr_result (code, stream 1, stream 2) 1 "";
+    shows err "Argument list too long (os error 7)"
+  )
+
+// The program path is .work/next/.cache/ and 16 hex digits. With 34 bytes
+// of path, a 32731-byte word, an empty word and three terminators the
+// request takes exactly 32768 bytes. One more empty word must not fit.
+let full_arguments : u32 -> u32 -> u32 :=
+  | driver app -> (
+    let shell :=
+      "sh\t-c\texec \"$0\" run words.lyr -- \"$(printf '%32730s!' '')\" \"$@\"\t";
+    let args := cat (literal shell) driver (literal "\t");
+    let code := capture_in args 0 app;
+    let _    := ensure (code = 0) "Could not pass a full argument list.\n";
+    let pad  := literal (fill_bytes (alloc 32730) 0 32);
+    let want := cat (literal "2 arguments\n<") pad (literal "!>\n<>\nvalue ()\n");
+    let _    := ensure (same (stream 1) want) "Changed the full argument list.\n";
+    let code := capture_in (append args (literal "\t")) 0 app;
     let err  := lyr_result (code, stream 1, stream 2) 1 "";
     shows err "Argument list too long (os error 7)"
   )
