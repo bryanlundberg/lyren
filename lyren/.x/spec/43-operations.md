@@ -388,7 +388,6 @@ power (n + 1) x = power n x * x
 gcd x 0 = x
 gcd x y divides x and y, and every n that divides both divides gcd x y
 gcd x y * lcm x y = x * y
-
 root x * root x ≤ x < (root x + 1) * (root x + 1)
 digits x ≤ n + 1 if and only if x < power (n + 1) 10
 ```
@@ -427,6 +426,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects, folding left from the given identity. Reordering needs a checked law and effect independence |
+| [num.decimal.read_rounded](../../std/next/exact.md#quoted-amounts) | rounding, u32 p, str text | result decimal problem for the exact written value rounded once at p places. Reject p above 18, then malformed input, then rounded units outside i64 |
 | [num.decimal.of_f64, near](../../std/next/exact.md#binary-readings) | rounding, u32 p, f64 x or ref decimal | result decimal cause for x rounded once at p places, or result f64 cause for the nearest binary value with ties to even. Reject nonfinite inputs, scales above 18 and rounded units outside i64 with out_of_range |
 | [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
 | [num.interval.square, sqrt](../../std/next/exact.md#intervals) | ref interval x, with u32 p first for sqrt | result interval cause, tight bounds for the square of one value or outward multiples of 2^-p for square roots. Zero denominators give by_zero. Negative root inputs, p above 63 and unrepresentable ends give out_of_range |

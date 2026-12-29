@@ -193,6 +193,7 @@ value ("41.83", "3 pay 10.46, others 10.45")
 | Function | Answer |
 | --- | --- |
 | `read text` | The decimal in a text such as `"-12.90"`, with the places that it writes |
+| `read_rounded rounding p text` | The entire written decimal rounded once to `p` places |
 | `of p n` | The decimal of `n` units with `p` places |
 | `of_f64 rounding p x` | The binary value of `x` rounded once to `p` decimal places |
 | `near x` | The nearest `f64`, choosing the even neighbor at a tie |
@@ -235,6 +236,23 @@ When `times` fits, rounding its result gives the same answer.
 - `read` gives a [problem](parse.md) for a text that is no decimal. A digit stands on both
   sides of the point, no comma is one, and more than 18 places are too large.
 - A decimal knows no currency.
+
+### Quoted amounts
+
+Use `line |> decimal.read_rounded half_to_even 2` to round a written
+amount directly to cents. The [quote](../../../tests/next/decimal/quoted.lyr)
+`"2.5050000000000000000000000001"` gives 251 cents. Replacing the final
+digit by zero makes a tie, which gives 250. The reader keeps only the first
+discarded digit and whether any later digit is nonzero. Shorter amounts
+receive the missing zeros.
+
+An optional sign precedes one or more decimal digits. A point, if present,
+must have digits after it. More than 18 output places give `outside too_large`
+immediately. Otherwise check the entire text, even beyond the last retained
+digit. A missing digit at the end gives `unfinished` and an unexpected byte
+gives `stray` with its offset. Only then check the rounded units for
+`outside too_small` or `outside too_large`. Use `read` to keep the original
+scale and reject excess places.
 
 ### Binary readings
 

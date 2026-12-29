@@ -1,0 +1,75 @@
+// Split a quote that is a little more than half a cent above 2.50.
+// Rounding it to three places first would lose a cent at the split.
+let env.core.(
+  num.(i64, u32),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  num.(too_large, too_small),
+  num.decimal,
+  num.decimal.(half_to_even, read_rounded, rounding),
+  parse.(outside, stray, unfinished),
+)
+
+let main :=
+  | () -> (
+    let quote := "2.5050000000000000000000000001";
+    (split quote, ties (), limits (), malformed (), decimal.read quote)
+  )
+
+let split :=
+  | (line : str) -> match line |> read_rounded half_to_even 2 with
+    | ok total -> (
+      match total |> decimal.share 4 with
+        | ok s  -> (total.units, s.smaller.units, s.larger.units, s.extra)
+        | err _ -> (0, 0, 0, 0)
+    )
+    | err _    -> (0, 0, 0, 0)
+
+let ties :=
+  | () -> (
+    check half_to_even 2 "2.505000000000000000000" 250
+      + check half_to_even 2 "2.515" 252
+      + check decimal.half_from_zero 2 "-2.505" (-251)
+      + check decimal.half_to_zero 0 "-1.5" (-1)
+      + check decimal.to_zero 2 "+0007.9" 790
+      + check decimal.from_zero 2 "-0.000000000000000000000" 0
+      + check decimal.up 2 "0.0000000000000000000001" 1
+      + check decimal.down 2 "-0.0000000000000000000001" (-1)
+      + check half_to_even 18 "9" 9000000000000000000
+  )
+
+let check : rounding -> u32 -> str -> i64 -> u32 :=
+  | how p line units -> match read_rounded how p line with
+    | ok d when (d.units = units) ∧ (d.places = p) -> 0
+    | _                                            -> 1
+
+let limits :=
+  | () -> (
+    let a := read_rounded half_to_even 2  "92233720368547758.075";
+    let b := read_rounded half_to_even 2  "-92233720368547758.0851";
+    let c := read_rounded half_to_even 19 "0";
+    match (a, b, c) with
+      | (err (outside too_large), err (outside too_small), err (outside too_large)) ->
+        check half_to_even 2 "-92233720368547758.085" (-9223372036854775808)
+          + check half_to_even 2 "92233720368547758.07499" 9223372036854775807
+      | _                                                                           -> 1
+  )
+
+let malformed :=
+  | () -> (
+    let cents := read_rounded half_to_even 2;
+    let a     := cents "123456789012345678901.12345x";
+    let b     := cents "-1.2345€";
+    match (a, b, cents "+.5", cents "-", cents "1.", cents "1.23.5") with
+      | (
+        err (stray 27),
+        err (stray 7),
+        err (stray 1),
+        err unfinished,
+        err unfinished,
+        err (stray 4)
+      ) -> 0
+      | _ -> 1
+  )

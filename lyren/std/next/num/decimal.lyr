@@ -9,23 +9,24 @@
 // not here.
 let env.core.(
   arith.(bits, checked, div),
+  array.(slice),
   bool.(bool, false, true),
   mem.(ref),
-  num.(f64, i64, u32, u64, u128),
+  num.(f64, i64, u8, u32, u64, u128),
   option.(none, option, some),
   result.(err, ok, result),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(
   cmp,
-  num.(too_large),
+  num.(too_large, too_small),
   num.rational,
   num.u128.(
     added, divided, joined, low, negative, positive, side, sign, signed, size, turned
   ),
   num.u64, parse,
   parse.(outside, problem, stray, unfinished),
-  result, text,
+  text,
 )
 
 let {pub} decimal := (
@@ -385,37 +386,15 @@ let signs : (sign, u128) -> cmp.ordering :=
     | negative     -> cmp.less
     | positive     -> cmp.greater
 
-// The decimal as text with all its places, as "-0.05".
-// The decimal in a text such as "-12.90", with the places that the text writes. A digit
-// stands on both sides of the point. More places than 18 are too large.
+// Keep all the written places. Retain the length and trailing point
+// checks even for malformed inputs. The digits stay in the original text.
 let {pub} read : str -> result decimal problem :=
   | line -> match text.cut "." line with
-    | none               -> with_places 0 (parse.whole least most line)
-    | some (front, back) -> with_point front back
-
-let with_point : str -> str -> result decimal problem :=
-  | front "" -> err unfinished
-  | front back when str.len back < 19 -> (
-    let digits := "${front}${back}";
-    match without_digits front with
-      | true  -> err (stray (str.len front))
-      | false ->
-        parse.whole least most (string.view digits)
-          |> result.map_err (behind (str.len front))
-          |> with_places (str.len back)
-  )
-  | _ _ -> err (outside too_large)
-
-let without_digits : str -> bool :=
-  | ""  -> true
-  | "-" -> true
-  | "+" -> true
-  | _   -> false
-
-// The digits were read without the point, which counts for each place behind it.
-let behind : u32 -> problem -> problem :=
-  | point (stray at) when point ≤ at -> stray (at + 1)
-  | _ what -> what
+    | none         -> with_places 0 (parse.whole least most line)
+    | some (_, "") -> err unfinished
+    | some (_, back) when str.len back < 19 ->
+      read_rounded half_to_even (str.len back) line
+    | _                                     -> err (outside too_large)
 
 let with_places : u32 -> result i64 problem -> result decimal problem :=
   | p (ok n)     -> ok (decimal (units := n, places := p))
@@ -425,6 +404,76 @@ let least : i64 := -9223372036854775808
 
 let most : i64 := 9223372036854775807
 
+// Read the value of the entire text at a caller-chosen scale. Only
+// the leading discarded digit and whether a later one is nonzero
+// matter for rounding. All digits still count for syntax errors.
+let {pub} read_rounded : rounding -> u32 -> str -> result decimal problem :=
+  | _ p _ when 18 < p -> err (outside too_large)
+  | how p line -> match str.get 0 line with
+    | some 45 -> first negative (of_size how negative) p 1 (str.bytes line)
+    | some 43 -> first positive (of_size how positive) p 1 (str.bytes line)
+    | _       -> first positive (of_size how positive) p 0 (str.bytes line)
+
+let first : sign -> rounding -> u32 -> u32 -> bytes -> result decimal problem :=
+  | s how p at data when at < slice.len data -> (
+    match data[at] - 48 with
+      | d when d < 10 -> whole (slice.len data - at - 1) s how p (u64 d) data
+      | _             -> err (stray at)
+  )
+  | _ _ _ _ _ -> err unfinished
+
+let whole : u32 -> sign -> rounding -> u32 -> u64 -> bytes -> result decimal problem :=
+  | 0 s how p m _    -> amount s how p (u128 m * u128 (ten_to p)) exact
+  | n s how p m data -> (
+    let at := slice.len data - n;
+    match byte at data with
+      | 46 when n = 1      -> err unfinished
+      | 46                 -> fraction (n - 1) s how p p m data
+      | c when c - 48 < 10 -> whole (n - 1) s how p (append m (u64 (c - 48))) data
+      | _                  -> err (stray at)
+  )
+
+let byte : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
+
+// Once m reaches 10^18, appending one more digit overflows both
+// signed ranges. Retain a sentinel until syntax checking finishes.
+// Even after padding by 18 places the product fits in 128 bits.
+let append : u64 -> u64 -> u64 :=
+  | m d when m < 1000000000000000000 -> m * 10 + d
+  | _ _ -> 10000000000000000000
+
+let fraction :
+  u32 -> sign -> rounding -> u32 -> u32 -> u64 -> bytes -> result decimal problem :=
+  | 0 s how p left m _    -> amount s how p (u128 m * u128 (ten_to left)) exact
+  | n s how p left m data -> (
+    let at := slice.len data - n;
+    match byte at data - 48 with
+      | d when 9 < d    -> err (stray at)
+      | d when left = 0 -> tail (n - 1) s how p m (compared (u64 d) 10) data
+      | d               -> fraction (n - 1) s how p (left - 1) (append m (u64 d)) data
+  )
+
+let tail :
+  u32 -> sign -> rounding -> u32 -> u64 -> position -> bytes ->
+    result decimal problem :=
+  | 0 s how p m pos _    -> amount s how p (u128 m) pos
+  | n s how p m pos data -> (
+    let at := slice.len data - n;
+    match byte at data - 48 with
+      | d when d < 10 -> tail (n - 1) s how p m (including (u64 d) pos) data
+      | _             -> err (stray at)
+  )
+
+let amount : sign -> rounding -> u32 -> u128 -> position -> result decimal problem :=
+  | s how p m pos -> match finished how s p m pos with
+    | ok x  -> ok x
+    | err _ -> match s with
+      | positive -> err (outside too_large)
+      | negative -> err (outside too_small)
+
+// The decimal as text with all its places, as "-0.05".
 let {pub} shown : ref decimal -> string :=
   | x -> match side x.units with
     | negative -> "-${digits x.places (size x.units)}"
