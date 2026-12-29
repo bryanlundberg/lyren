@@ -80,9 +80,10 @@ Both reports [compare the first line](core/answers.lyr) after stopping
 the timer. The comparison ends at LF, NUL or the end of the buffer.
 Later lines can contain timing output. A CR before LF still counts.
 AWFY version commands use the same first-line boundary. The
-[version list](core/programs.lyr) visits the timed columns in order,
-then the original checkout and its optional ports. A specialization
-verifier row must end at its first delimiter, before the host buffer's
+[shared harness selector](core/programs.lyr) visits the same columns for
+versions and timing, keeping Node in column 6 even without the ports.
+The version list ends with the original checkout and its optional ports.
+A specialization verifier row must end at its first delimiter, before the host buffer's
 extra NUL.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_answers.lyr`
 to check line endings, unequal lengths and raw bytes.

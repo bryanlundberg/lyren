@@ -132,7 +132,7 @@ let print_row : (u32, u32) -> u32 -> (u32, u32, u32) -> u32 :=
     let table := alloc bytes_needed;
     let path  := build_lyren lyr dir name;
     let _     := ensure (set_program table stride 0 path) "Missing program slot.\n";
-    let _     := store_calls table stride call 1;
+    let _     := store_calls table stride (call, arg 4, arg 5) 1;
     let _     := rounds table stride (buffer answer) 0 0;
     let _     := out (cat (literal "| `") name (literal "` |"));
     let _     := print_cells table stride;
@@ -154,20 +154,23 @@ let build_lyren : u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let store_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | table stride call column -> match column with
-    | _ when column = column_count -> 0
-    | _ -> (
-      let (found, (tool, folder)) := harness_target column (arg 4) (arg 5);
-      let path := match found with
-        | false -> 0
-        | true  -> harness tool folder;
-      let argv := match path with
-        | 0 -> 0
-        | _ -> append path call;
-      let _ := ensure (set_program table stride column argv) "Missing program slot.\n";
-      store_calls table stride call (column + 1)
-    )
+// The fresh table starts at zero, so columns with no checkout keep
+// their empty slots. A missing executable in a checkout also stays zero.
+let store_calls : bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | table stride args start -> (
+    let (call, original, ports) := args;
+    let (found, (column, next, tool, folder)) := next_harness start original ports;
+    match found with
+      | false -> 0
+      | true  -> (
+        let argv := match harness tool folder with
+          | 0    -> 0
+          | path -> append path call;
+        let stored := set_program table stride column argv;
+        let _      := ensure stored "Missing program slot.\n";
+        store_calls table stride args next
+      )
+  )
 
 let rounds : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | table stride answer round slot -> (
