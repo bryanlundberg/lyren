@@ -6,7 +6,7 @@
 // lyren/.x/tests/defaults.jsonl or the adjacent cases, and its listing
 // must match rows.txt. Each pinned program is checked and, once accepted,
 // run the same way, and those lines must match pins.txt.
-let env.core.bool.(false)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
@@ -17,7 +17,7 @@ let env.package.compiler.defaults.plan.(empty_verdict, fixture_use, observation)
 let env.package.compiler.defaults.plan.(
   only_checked, run_if_accepted, verdict_only, with_run
 )
-let env.package.compiler.native.checker.(bare_id_refused, check_image, joined_checkers)
+let env.package.compiler.native.checker.(check_image, joined_checkers)
 let env.package.compiler.native.checker.(joined_tool, next_filter, next_filters)
 let env.package.compiler.native.checker.(settle_image, solved_request)
 let env.package.compiler.native.checks.(checked, expect, expect_exit, fail, identical)
@@ -43,66 +43,88 @@ let fixture_names : bytes -> bytes -> bytes -> bytes :=
     slice buffer 0 n
   )
 
-// A full program can read stdin and return an exit status. Use the same
-// parser and checker as the fixtures. The three modules that the host
-// needs already carry their closing headers.
-let build_comparator : bytes -> bytes -> u32 :=
+// Both full programs share the fixture filters, generator and wide binder.
+let build_programs : bytes -> bytes -> u32 :=
   | dir buffer -> (
-    let input   := append_bytes dir "defaults-source";
-    let fd      := checked (open_file input 577 384) input;
-    let _       := write_part fd "I" 0 1;
-    let _       := source_parts fd buffer "lyren/std/next/" "cmp list host" 0;
-    let _       := source_part fd buffer "tests/compiler/defaults/check.lyr";
+    let source   := next_filter dir "defaults-collect.lyr" "generate/collect";
+    let collect  := compile_wide dir source "defaults-collect";
+    let unit     := next_filter dir "defaults-generate.lyr" "generate/generate";
+    let generate := compile_wide dir unit "defaults-generate";
+    let binder   := wide_binder dir;
+    let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
+    let tools    := (collect, generate, binder, runtime);
+    let _        := build_program dir buffer tools "check" "defaults-compare" false;
+    build_program dir buffer tools "controls" "defaults-controls" true
+  )
+
+// The controls use env.std.process to exercise the comparator as a child.
+let build_program :
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> bool -> u32 :=
+  | dir buffer (collect, generate, binder, runtime) name exe processes -> (
+    let input := append_bytes dir "defaults-source";
+    let fd    := checked (open_file input 577 384) input;
+    let _     := write_part fd "I" 0 1;
+    let _     := source_parts fd buffer "lyren/std/next/" "cmp list host" 0;
+    let _     := match processes with
+      | false -> 0
+      | true  -> process_sources fd buffer;
+    let _       := source_parts fd buffer "tests/compiler/defaults/" name 0;
     let _       := checked (host_close fd) input;
     let image   := append_bytes dir "defaults-tree";
     let _       := run dir (append_bytes dir "defaults-parse") input image 0;
     let reply   := append_bytes dir "defaults-checked";
     let _       := check_image dir buffer "defaults" image reply;
-    let _       := expect "defaults comparator" reply "accepted\n";
+    let _       := expect name reply "accepted\n";
     let solved  := append_bytes dir "defaults-solved";
     let _       := settle_image dir buffer "defaults" "E" image solved;
-    let program := generate_comparator dir buffer image solved;
-    link_comparator dir buffer program
-  )
-
-// Request P takes a memory exponent, the tree, its declarations and
-// the checker's solutions. 24 gives the program 16 MiB.
-let generate_comparator : bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir buffer image solved -> (
-    let source   := next_filter dir "defaults-collect.lyr" "generate/collect";
-    let collect  := compile_wide dir source "defaults-collect";
-    let table    := append_bytes dir "defaults-table";
-    let _        := run dir collect image table 0;
-    let request  := append_bytes dir "defaults-generate.in";
-    let fd       := checked (open_file request 577 384) request;
-    let _        := write_part fd "P\x18" 0 2;
-    let _        := source_part fd buffer image;
-    let _        := source_part fd buffer table;
-    let _        := source_part fd buffer solved;
-    let _        := checked (host_close fd) request;
-    let unit     := next_filter dir "defaults-generate.lyr" "generate/generate";
-    let generate := compile_wide dir unit "defaults-generate";
-    let program  := append_bytes dir "defaults-program.lyr";
-    let _        := run dir generate request program 0;
-    program
-  )
-
-// The program with the host runtime exceeds the first binder's source limit.
-let link_comparator : bytes -> bytes -> bytes -> u32 :=
-  | dir buffer program -> (
-    let parts   := "layout_wide lexer modules image signatures expressions variants ";
-    let names   := append_bytes parts "emit clauses";
-    let core    := source_paths "lyren/bootstrap/c0/core/" names;
-    let entry   := "lyren/compiler/backends/native/process_entry.lyr";
-    let source  := append_bytes dir "defaults-bind.lyr";
-    let _       := join_unit (append_bytes core entry) source;
-    let binder  := compile_wide dir source "defaults-bind";
-    let runtime := next_filter dir "defaults-runtime.lyr" "generate/program";
+    let program := generate_program dir buffer collect generate image solved;
     let full    := append_bytes dir "defaults-full.lyr";
     let _       := append_files buffer full runtime program;
     let table   := append_bytes dir "defaults.lrp";
     let _       := run dir binder full table 0;
-    make_program dir "./link" table (append_bytes dir "defaults-compare")
+    make_program dir "./link" table (append_bytes dir exe)
+  )
+
+// Unlike the modules of std/next, these package files need closing headers.
+let process_sources : u32 -> bytes -> u32 :=
+  | fd buffer -> (
+    let calendar := "\nlet env.module := env.std.time.calendar\n\n";
+    let time     := "\nlet env.module := env.std.time\n\n";
+    let _        := source_part fd buffer "lyren/std/time/calendar.lyr";
+    let _        := write_part fd calendar 0 (size calendar);
+    let _        := source_part fd buffer "lyren/std/time/time.lyr";
+    let _        := write_part fd time 0 (size time);
+    source_part fd buffer "lyren/std/next/process.lyr"
+  )
+
+// Request P takes a memory exponent, the tree, its declarations and
+// the checker's solutions. 24 gives the program 16 MiB.
+let generate_program : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir buffer collect generate image solved -> (
+    let table   := append_bytes dir "defaults-table";
+    let _       := run dir collect image table 0;
+    let request := append_bytes dir "defaults-generate.in";
+    let fd      := checked (open_file request 577 384) request;
+    let _       := write_part fd "P\x18" 0 2;
+    let _       := source_part fd buffer image;
+    let _       := source_part fd buffer table;
+    let _       := source_part fd buffer solved;
+    let _       := checked (host_close fd) request;
+    let program := append_bytes dir "defaults-program.lyr";
+    let _       := run dir generate request program 0;
+    program
+  )
+
+// The program with the host runtime exceeds the first binder's source limit.
+let wide_binder : bytes -> bytes :=
+  | dir -> (
+    let parts  := "layout_wide lexer modules image signatures expressions variants ";
+    let names  := append_bytes parts "emit clauses";
+    let core   := source_paths "lyren/bootstrap/c0/core/" names;
+    let entry  := "lyren/compiler/backends/native/process_entry.lyr";
+    let source := append_bytes dir "defaults-bind.lyr";
+    let _      := join_unit (append_bytes core entry) source;
+    compile_wide dir source "defaults-bind"
   )
 
 // Build every tool in a child so its buffers stay out of this arena.
@@ -115,7 +137,7 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
         let _ := joined_checkers dir "defaults" checkers;
         let _ := joined_tool     dir evaluator  "defaults-evaluate";
         let _ := joined_tool     dir observer   "defaults-observe";
-        let _ := build_comparator dir buffer;
+        let _ := build_programs dir buffer;
         process_exit 0
       )
       | _ -> expect_exit pid 0 "defaults tools"
@@ -238,6 +260,26 @@ let check_pins : bytes -> bytes -> u32 :=
     identical "tests/compiler/defaults/pins.txt" listing
   )
 
+let check_controls : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let exe   := append_bytes dir "defaults-controls";
+    let args  := arg (exe, arg (compare, no_args));
+    let out   := append_bytes dir "defaults-controls.out";
+    let error := append_bytes dir "defaults-controls.err";
+    let pid   := spawn args "/dev/null" out error false;
+    match wait_process pid with
+      | exited code -> match code with
+        | 0 -> (
+          let _ := expect exe error (alloc 0);
+          expect exe out (alloc 0)
+        )
+        | _ -> (
+          let _ := source_part 2 (alloc 4096) error;
+          fail "defaults controls failed"
+        )
+      | _           -> fail "could not run defaults controls"
+  )
+
 let main : u32 -> u32 :=
   | _ -> (
     let _      := select_output 2;
@@ -251,7 +293,7 @@ let main : u32 -> u32 :=
     let compare := append_bytes dir "defaults-compare";
     let _       := compare_or_report dir compare input rows;
     let _       := identical "tests/compiler/defaults/rows.txt" rows;
-    let _       := bare_id_refused dir compare;
-    let _       := check_pins dir buffer;
+    let _       := check_controls dir compare;
+    let _       := check_pins     dir buffer;
     show "construction rows and pins passed against the checker and the evaluator\n"
   )

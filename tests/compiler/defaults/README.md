@@ -143,6 +143,13 @@ evaluator's run, as a scenario row shows it.
 
 ## Controls
 
+[controls.lyr](controls.lyr) runs the comparator as a child through
+[`env.std.process`](../../../lyren/std/next/process.md). The suite builds
+both programs with the same tools. Each control checks the exit status
+and the entire output, and the driver requires empty error output.
+The inputs distinguish a pending row from a missing verdict and a
+checked neighbor from a scenario with a missing or completed run.
+
 A quoted word such as `"status"` used as a value before the key does not
 select the field. A key needs a following colon, with optional spaces.
 A missing key gives the empty span. A number in place of the string,
@@ -151,8 +158,9 @@ a backslash or a missing closing quote fails the replay on that row.
 Each of these changes made the comparison fail.
 
 - Leaving only the id on a verdict line, even when the next line spells
-  the expected verdict: `verdict: differs from the status`. The native
-  [bare id control](../native/checker.lyr) requires exit status 1.
+  the expected verdict: `verdict: differs from the status`. The full program repeats
+  the [native bare id input](../native/checker.lyr) and requires both
+  exit status 1 and that exact diagnostic after the id.
 
 - Expecting `rejected` for case edge: `verdict: differs from the status`.
 - Expecting rule `ownership` for case byte: `verdict: names another rule`.
@@ -226,4 +234,6 @@ d=tests/compiler/defaults
 "$w/compare" < "$w/input" > "$w/rows"
 cmp "$d/rows.txt" "$w/rows"
 cmp "$d/pins.txt" "$w/pins"
+"$lyr" build --dialect full "$d/controls.lyr" --out "$w/controls"
+"$w/controls" "$w/compare"
 ```

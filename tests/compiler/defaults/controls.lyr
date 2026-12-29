@@ -1,0 +1,88 @@
+// Suite 39. Check the comparator itself. A failed run has to name the
+// right row and reason. A crash or an unrelated rejection cannot pass.
+let env.core.(
+  effect.(attempt, fail),
+  num.(u8),
+  option.(none, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  host.(argument, exit, failure, print_error, program, success, with_input),
+  process,
+)
+
+let main : () -> exit / async, io, process :=
+  | () -> match argument 0 with
+    | none -> failure 1
+    | some path -> match with attempt (controls (string.view path)) with
+      | ok ()   -> success
+      | err why -> (
+        let _ := print_error "defaults control failed: ${why}\n";
+        failure 1
+      )
+
+let controls : str -> () / async, fail str, process :=
+  | path -> (
+    let said     := "x accepted\n";
+    let row      := "{\"id\":\"x\",\"status\":\"accepted\"}\n";
+    let adjacent := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
+    let source   := "// row x: example\nlet main := 1\n";
+    let done     := "defaults: every fixture checked against its row\n";
+    bare_id path;
+    check path "missing fixture" "${row}" 0 "x pending\n${done}";
+    check
+      path "missing verdict" "${row}${source}" 1
+      "x replay FAIL verdict: missing for a fixture\n";
+    check path "checked neighbor" "${said}${adjacent}${source}" 0 "x accepted\n${done}";
+    check
+      path "missing run" "${said}${row}${source}" 1
+      "x replay FAIL run: did not complete\n";
+    check
+      path "complete run" "x accepted entries 0\n${row}${source}" 0
+      "x accepted entries 0\n${done}";
+    fields path source
+  )
+
+// The same input as native/checker.lyr's bare_id_refused. The verdict
+// starts on another line and cannot complete the id above it.
+let bare_id : str -> () / async, fail str, process :=
+  | path -> (
+    let said   := "x\nrejected ownership@3\n{\"id\": \"x\", \"neighbor\": \"a\", ";
+    let row    := "\"status\": \"rejected\", \"rule\": \"ownership\"}\n";
+    let source := "// row x: a case\nlet main := 1\n";
+    check
+      path "bare id" "${said}${row}${source}" 1
+      "x replay FAIL verdict: differs from the status\n"
+  )
+
+let fields : str -> str -> () / async, fail str, process :=
+  | path source -> (
+    let start := "x rejected type@4\n{\"id\":\"x\",\"other\":\"status\",";
+    let end   := "\"rule\":\"type\"}\n${source}";
+    check
+      path "quoted value before key" "${start}\"status\" : \"rejected\",${end}" 0
+      "x rejected type\ndefaults: every fixture checked against its row\n";
+    check
+      path "missing status" "${start}${end}" 1
+      "x replay FAIL verdict: differs from the status\n";
+    check
+      path "nonstring status" "${start}\"status\":7,${end}" 1
+      "x replay FAIL rows: expected a string\n";
+    check
+      path "unterminated status" "${start}\"status\":\"rejected\n${source}" 1
+      "x replay FAIL rows: unterminated string\n"
+  )
+
+let check : str -> str -> string -> u8 -> string -> () / async, fail str, process :=
+  | path name input status expected -> (
+    let command := program "${path}" |> with_input input;
+    match process.output command with
+      | err _ -> fail name
+      | ok ended
+        when (ended.status = status)
+          ∧ (string.view ended.text = string.view expected) -> ()
+      | ok _ -> fail name
+  )
