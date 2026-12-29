@@ -253,6 +253,25 @@ was not used for the longest time, a warm build evicts nothing, and the build af
 an eviction leaves the files of a cold one. A running task keeps all of them.
 Through a link to the `.work` of another workspace nothing goes.
 
+### Check a large eviction reply
+
+The [row iterator](../capacity/entries.lyr) returns an index. Allocating
+a record per entry left too little room for the last paths in this case.
+Run [evict](../evict.lyr) with its declared memory and the following input.
+End each line with LF.
+
+1. Write `1`, a tab and `/w/`, then one empty line for the graph.
+2. Write the 20,500 notes `linked/00000` through `linked/20499` in order,
+   then one empty line.
+3. Write one line per file in reverse order, from `1 /w/linked/20499`
+   through `1 /w/linked/00000`.
+
+Expect exit zero. Only the newest file fits. The first line is `20499`,
+a tab and `20499`. Then come `1`, `linked/20499` and an empty line.
+The 20,499 paths run from `/w/linked/20498` down to `/w/linked/00000`,
+each followed by a zero byte. The complete reply has 328,012 bytes.
+Check the exit status and every path even if the first line is right.
+
 ### Rebuild the eviction filter after edits
 
 The packed driver could build `//driver:evict` from scratch and reuse it, yet

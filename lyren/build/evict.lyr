@@ -37,17 +37,16 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
   active_target, b0_files, below, columns, count_start, deep, direction, entry_mark,
-  file_lines, find_row, flatten_package, foreign, graph_end, graph_row, has_key,
-  header_span, in_graph, is_gone, kept, kib_sum, mark_note, mark_present, may_go,
-  may_stop_early, name_size, name_start, named, native_files, needs_order, note_marked,
-  note_parts, notes_end, oldest_first, opposite, owner_in, path_note, place_in,
-  precedes, previous_note, product_note, products, products_of, raw_span, record_file,
-  release_entry, retained_note, root_rows, settled, standing, stays, top, use_number,
-  view, wasm_files, whole_graph,
+  entry_word, file_lines, find_row, flatten_package, foreign, graph_end, graph_row,
+  has_key, header_span, in_graph, is_gone, kept, kib_sum, mark_note, mark_present,
+  may_go, may_stop_early, name_size, name_start, named, native_files, needs_order,
+  next_entry, note_marked, note_parts, notes_end, oldest_first, opposite, owner_in,
+  path_note, place_in, precedes, previous_note, product_note, products, products_of,
+  raw_span, record_file, release_entry, retained_note, root_rows, settled, standing,
+  stays, top, use_number, view, wasm_files, whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(same_run)
-let env.std.collections.words.(load)
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
@@ -274,15 +273,14 @@ let add_programs : table -> [output] -> bytes -> bytes -> u32 :=
 // The entries that may go, and what all of them take.
 let weighed :
   table -> u32 -> view -> u32 -> [u32] -> u32 -> bool -> ([u32], u32, bool) :=
-  | entries budget seen row open sum rank -> (
-    let table (rows := rows, ..) := entries;
-    let next := row + 1;
+  | entries budget seen cursor open sum rank -> (
+    let table (cells := cells, rows := rows, ..) := entries;
+    let row := next_entry cells cursor;
     match row with
       | _ when row = rows -> (open, sum, rank)
-      | _ when cell entries row name_size = 0 ->
-        weighed entries budget seen next open sum rank
       | _ -> (
-        let kib   := cell entries row kib_sum;
+        let next  := row + 1;
+        let kib   := entry_word cells row kib_sum;
         let total := sum + kib;
         let order := may_stop_early budget total kib rank;
         match standing_of entries budget seen row with
@@ -292,14 +290,11 @@ let weighed :
       )
   )
 
-let cell : table -> u32 -> u32 -> u32 :=
-  | (table (cells := cells, ..)) row column -> load cells (row * columns + column)
-
 let standing_of : table -> u32 -> view -> u32 -> standing :=
   | entries budget seen row -> (
-    let table (input := input, ..) := entries;
-    let at  := cell entries row name_start;
-    let end := at + cell entries row name_size;
+    let table (input := input, cells := cells, ..) := entries;
+    let at  := entry_word cells row name_start;
+    let end := at + entry_word cells row name_size;
     match place_in input at end with
       | top -> match at with
         | _ when is_slice "lint.key" input at end -> kept budget
@@ -308,12 +303,12 @@ let standing_of : table -> u32 -> view -> u32 -> standing :=
       | below slash -> match slash with
         | _ when is_slice "linked" input at slash  -> may_go
         | _ when is_slice ".config" input at slash ->
-          config_entry input (slash + 1) end entries budget seen row
+          config_entry input (slash + 1) end cells budget seen row
         | _                                        -> foreign
-      | deep (start := start, stop := stop) -> match cell entries row has_key with
+      | deep (start := start, stop := stop) -> match entry_word cells row has_key with
         | _ when is_slice ".suites" input start stop -> may_go
         | 0 -> foreign
-        | _ -> named seen (cell entries row in_graph)
+        | _ -> named seen (entry_word cells row in_graph)
   )
 
 let prefix_in : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -321,8 +316,8 @@ let prefix_in : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when end < start + size prefix -> false
     | _                                -> is_at prefix input start
 
-let config_entry : bytes -> u32 -> u32 -> table -> u32 -> view -> u32 -> standing :=
-  | input leaf end entries budget seen row -> match end with
+let config_entry : bytes -> u32 -> u32 -> bytes -> u32 -> view -> u32 -> standing :=
+  | input leaf end cells budget seen row -> match end with
     | _ when is_slice "use.log" input leaf end   -> stays
     | _ when is_slice "root.key" input leaf end  -> kept budget
     | _ when is_slice "plans.key" input leaf end -> kept budget
@@ -330,7 +325,7 @@ let config_entry : bytes -> u32 -> u32 -> table -> u32 -> view -> u32 -> standin
     // An earlier lyr had a file for each plan.
     | _ when prefix_in "plan." input leaf end    -> may_go
     | _ when budget = 0 -> may_go
-    | _                 -> named seen (cell entries row in_graph)
+    | _                 -> named seen (entry_word cells row in_graph)
 
 // Prepend rows in reverse order to build the requested order directly.
 let sorted : table -> direction -> [u32] -> [u32] :=
@@ -432,7 +427,7 @@ let print_notes : [bytes] -> u32 -> bytes -> u32 :=
 // is there, the next run still knows its product.
 let print_files : table -> [bytes] -> u32 -> u32 -> u32 -> u32 :=
   | entries keys root width at -> (
-    let table (input := input, ..) := entries;
+    let table (input := input, cells := cells, ..) := entries;
     match at with
       | _ when at < size input -> (
         let (stop, next) := raw_span input at;
@@ -440,7 +435,7 @@ let print_files : table -> [bytes] -> u32 -> u32 -> u32 -> u32 :=
           | other_line -> keys
           | file (start := start, ..) -> (
             let (whole, key) := owner input start stop;
-            match cell entries (row_of entries whole) is_gone with
+            match entry_word cells (row_of entries whole) is_gone with
               | 0 -> keys
               | _ -> slice (start - width) stop input |> print_unless_key keys key
           );
