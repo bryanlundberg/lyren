@@ -140,13 +140,26 @@ prints `  Reused  suite 69`.
 "$BUILD/replay" "$LOWER0" "$DIR" --only "2 3" 4 --results "$BUILD/passes" --reuse
 ```
 
-These suites run in `DIR/tree`, a copy that has only the files that `inputs.lyr` names. One
+These suites run in a private copy of the files that `inputs.lyr` names. One
 that opens another file fails, in every run and not only later. The key covers this copy,
 the tools of suite 0 that the suite gets, its row in `suites.lyr` and the packages of the
 system, as [reuse.lyr](../reuse.lyr) says. Of the processor it covers only whether that has
 AVX2, which some suites ask for. The runner itself has no part in it, so give `scheme` in
 `reuse.lyr` a new number when a suite starts in another way. FILE grows with each new pass.
 Above 1 MiB it does not count any more, so keep its newest lines, as CI does.
+
+The full copy is `DIR/tree`. The [emulated targets](../coda/linux/README.md)
+and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
+for suite N. Its key hashes that same directory. It has only that processor
+under `coda/arch` and only the wrapper and stack size tables from the machine
+tests. These views share files by hard link inside DIR. Keep the inputs
+read-only in the suites and write outputs in the suite directories.
+
+These suites open graph modules by name. The runner keeps every module whose
+name occurs as a word in the remaining Coda tests, even in comments. Use a
+literal name of letters, digits and underscores in a table or the suite.
+A missing input fails when the suite tries to read it. Suites 86 and 89
+enumerate modules, so they always use the full tree.
 
 Only when a selected suite needs modules of the full dialect does the runner lower
 them once into `DIR/lowered`. Such a suite gets this S0 but not the parser, the
@@ -157,7 +170,10 @@ the suite again only if it changes one of the texts, which are few. `full_module
 
 The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and together
 with suite 52. Changing the writer keeps both passes until its S0 changes. Then only
-suite 52 loses its pass.
+suite 52 loses its pass. The probe also changes an AArch64 source and adds a
+fixture named only by the machine tests. Suites 74 and 88 lose their passes
+and RISC-V suite 76 keeps its pass. A change of the shared S0 invalidates
+the RISC-V pass too.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its

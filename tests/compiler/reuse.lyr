@@ -1,6 +1,6 @@
 // Take the pass of a suite from an earlier run that gave it the same bytes.
 //
-// The suites of inputs.lyr run in DIR/tree, which has only the files that they may
+// The suites of inputs.lyr run in DIR/tree or DIR/tree-N, with only the files they may
 // read. The key of a suite is the SHA-256 of what it can see: this tree, the tools of
 // suite 0, the parts of its source and the system. If it takes in a module of the full
 // dialect, it sees the S0 of these modules in DIR/lowered, and not the tools that wrote
@@ -20,7 +20,7 @@ let env.package.compiler.inputs
 let env.package.compiler.launch.(path_variable)
 let env.package.compiler.native.checks.(checked, digits, expect_exit, path_arg)
 let env.package.compiler.native.checks.(require, save, show)
-let env.package.compiler.native.texts.(slice)
+let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
 let env.package.compiler.native.units.(path_args)
 let env.package.compiler.needs.(needs)
 let env.package.compiler.suites.(members)
@@ -67,6 +67,7 @@ let settle_tree : board -> bool -> u32 :=
     let _ := match lower with
       | true  -> lower_modules 0
       | false -> 0;
+    let _ := processor_trees b 0 false;
     let board (wishes := wishes (results := results, ..), ..) := b;
     match size results with
       | 0 -> 0
@@ -112,8 +113,82 @@ let copy : bytes -> u32 :=
     expect_exit (launch args "reuse.out") 0 "copy the inputs of the suites"
   )
 
+// Building, running and hashing a suite must all use the same directory.
 let {super} tree : u32 -> bytes :=
-  | _ -> below "tree"
+  | i -> below (root_name i)
+
+let root_name : u32 -> bytes :=
+  | i -> match size (inputs.processor i) with
+    | 0 -> "tree"
+    | _ -> append_bytes "tree-" (digits i)
+
+let processor_trees : board -> u32 -> bool -> u32 :=
+  | b i ready -> match true with
+    | _ when i = suites_of b               -> 0
+    | _ when size (inputs.processor i) = 0 -> processor_trees b (i + 1) ready
+    | _ when is_asked b i -> (
+      let _ := match ready with
+        | true  -> 0
+        | false -> shared_programs 0;
+      let root := root_name i;
+      let _    := link_inputs "programs" root;
+      let from := append_bytes "arch/" (inputs.processor i);
+      let _    := link_inputs from (append_bytes root "/coda/arch/");
+      processor_trees b (i + 1) true
+    )
+    | _ -> processor_trees b (i + 1) ready
+
+// Link only within the private copy. Move directories out of the common
+// view before linking the inputs that programs actually use back into it.
+let shared_programs : u32 -> u32 :=
+  | _ -> (
+    let _ := link_inputs "tree" "programs";
+    let tests := "programs/tests/compiler/coda/";
+    let machine := append_bytes tests "machine";
+    let modules := append_bytes tests "graph/modules";
+    let away := arg (machine, arg (modules, arg (".", no_args)));
+    let _ := step (program_bytes "mv") (arg ("programs/coda/arch", away)) "reuse.out";
+    let dirs := arg ("programs/coda/arch", arg (machine, arg (modules, no_args)));
+    let _ := step (program_bytes "mkdir") dirs "reuse.out";
+    let _ := link_inputs "arch/.config.lyr" "programs/coda/arch/";
+    let files := "machine/wrap.lyr machine/sizes.txt machine/sizes_refused.txt";
+    let _ := link_files machine (path_args files 0);
+    named_modules tests modules
+  )
+
+let link_inputs : bytes -> bytes -> u32 :=
+  | from to -> (
+    let args := arg ("-al", arg (from, arg (to, no_args)));
+    step (program_bytes "cp") args "reuse.out"
+  )
+
+let link_files : bytes -> argv -> u32 :=
+  | to files -> step (program_bytes "cp") (arg ("-lt", arg (to, files))) "reuse.out"
+
+// A program names its fixtures in a table or as a literal. Keep every
+// matching word, including false positives. An unlisted module is absent
+// from the working tree as well as the key, so opening it fails.
+let named_modules : bytes -> bytes -> u32 :=
+  | tests modules -> (
+    let paths := arg (program_bytes "basename", path_args "-a -s .coda {} +" 0);
+    let names := arg ("*.coda", arg ("-exec", paths));
+    let find  := arg ("modules", arg ("-name", names));
+    let _     := step (program_bytes "find") find "fixtures";
+    let words := arg ("-rhoE", arg ("[a-zA-Z0-9_]+", arg (tests, no_args)));
+    let grep  := program_bytes "grep";
+    let _     := step grep words "tokens";
+    let _     := step (program_bytes "sort") (path_args "-u tokens" 0) "words";
+    let _     := step grep (path_args "-Fx -f words fixtures" 0) "used";
+    link_files modules (module_paths (text "used") 0)
+  )
+
+let module_paths : bytes -> u32 -> argv :=
+  | names at -> match list_entry_at names at with
+    | no_entry -> no_args
+    | one_entry (name, next) -> (
+      let file := append_bytes "modules/" (append_bytes name ".coda");
+      arg (file, module_paths names next)
+    )
 
 let look_up : board -> bytes -> bool -> u32 :=
   | b results lower -> (
@@ -135,8 +210,7 @@ let look_up : board -> bytes -> bool -> u32 :=
     let pid   := start grep "processor";
     let _     := wait_process pid;
     let host  := append_bytes (text "system.sums") (text "processor");
-    let seen  := append_bytes scheme (append_bytes (text "tools.sums") host);
-    let names := key_files b seen kept 0;
+    let names := key_files b (text "tools.sums", host) kept 0;
     let _     := step sums (path_args names 0) "keys";
     take b (text "keys") (lines_of results) 0 0
   )
@@ -161,21 +235,35 @@ let text : bytes -> bytes :=
   )
 
 // Write what the key of each suite stands for to a file of its own. Return their names.
-let key_files : board -> bytes -> bytes -> u32 -> bytes :=
-  | b seen lowered i -> match i = suites_of b with
+let key_files : board -> (bytes, bytes) -> bytes -> u32 -> bytes :=
+  | b shared lowered i -> match i = suites_of b with
     | true  -> ""
     | false -> match is_asked b i with
-      | false -> key_files b seen lowered (i + 1)
+      | false -> key_files b shared lowered (i + 1)
       | true  -> (
         let _    := require (only_tools (needs i)) "a suite with inputs has needs";
         let name := append_bytes "key." (digits i);
         let (_, parts) := members i;
+        let (tools, host) := shared;
+        let seen := append_bytes scheme (append_bytes (tool_sums i tools) host);
         let known := match inputs.takes_lowered i with
           | true  -> append_bytes seen lowered
           | false -> seen;
         let _ := save (below name) (append_bytes known parts);
-        append_bytes (append_bytes name " ") (key_files b seen lowered (i + 1))
+        append_bytes (append_bytes name " ") (key_files b shared lowered (i + 1))
       )
+
+let tool_sums : u32 -> bytes -> bytes :=
+  | i full -> match size (inputs.processor i) with
+    | 0 -> full
+    | _ -> (
+      let sums := program_bytes "sha256sum";
+      let root := root_name i;
+      let _    := sum_files sums root;
+      let list := append_bytes (append_bytes root ".sums ") (inputs.basic_tools 0);
+      let _    := step sums (path_args list 0) "processor.sums";
+      text "processor.sums"
+    )
 
 // Another need would leave files that are in no key.
 let only_tools : bytes -> bool :=
