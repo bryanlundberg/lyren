@@ -51,8 +51,12 @@ for both a read and a call from the dispatcher to each recorded arm.
 After each reset it checks that every call mark is zero before restoring
 the tables, including in rows the reset skipped. A missing or stale mark
 leaves a line in the output that fails the comparison below.
-The installed tools and the programs they normally emit keep their original
-formats.
+The [full Lyren classifier](core/retry.lyr) distinguishes a new layout
+from a move or parts request, records the peak before a draft reset and
+counts the ranges cleared by each restart. The adapter reads a new record
+only when the count grew. The installed tools and their output stay unchanged.
+Run the [classifier tests](core/check_retry.lyr) with the packed driver
+before joining the private generator.
 
 ```bash
 set -euo pipefail
@@ -84,6 +88,8 @@ grep -Fqx 'let first_kept := 52' "$u/probe.lyr"
 test "$(grep -c ':= retry_pass ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_field "retry visit=" ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_check_calls ' "$u/probe.lyr")" = 1
+"$lyr" exec --dialect full --interpret .x/bench/core/check_retry.lyr
+bash .x/join.sh --tools "$t" -- .x/bench/core/retry.lyr >> "$u/probe.lyr"
 cat .x/bench/retries.lyr >> "$u/probe.lyr"
 "$b/bind" < "$u/probe.lyr" | "$b/link" > "$u/linked"
 case $(uname -s) in

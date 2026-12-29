@@ -9,36 +9,25 @@ let env.s0.mem.(bytes, get)
 
 let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b kept count owner name plain again -> (
-    let _      := retry_check_arms g (load_word g generate_stored_base);
-    let after  := load_word g generate_taken_base;
-    let peak   := larger_of (load_word kept 32) (larger_of count after);
-    let pass   := load_word kept 28 + 1;
-    let _      := store_word kept 28 pass;
-    let _      := store_word kept 32 peak;
-    let _      := retry_field "retry pass=" pass;
-    let _      := retry_field " records="   after;
-    let layout := match owner with
-      | 0 -> false
-      | _ -> name - keeps_choice < row_words + 1;
-    let fallback := plain < draft_word g 0;
+    let _     := retry_check_arms g (load_word g generate_stored_base);
+    let after := load_word g generate_taken_base;
+    let prior := (load_word kept 28, load_word kept 32);
+    let (pass, peak) := retry_progress prior (count, after);
+    let _     := store_word kept 28 pass;
+    let _     := store_word kept 32 peak;
+    let _     := retry_field "retry pass=" pass;
+    let _     := retry_field " records="   after;
+    let added := match count < after with
+      | true -> (load_word g (taken_record count), load_word g (taken_record count + 4))
+      | false -> (0, 0);
+    let flags    := (again, plain < draft_word g 0, generation_failed g);
+    let limits   := (keeps_choice, row_words, generate_taken_limit);
     let overflow := match again with
       | true  -> 0
       | false -> retry_overflow g count;
-    let _ := match true with
-      | _ when again -> match true with
-        | _ when fallback      -> write_text " no-drafts"
-        | _ when after = count -> write_text " home"
-        | _ when load_word g (taken_record count) = 0 ->
-          retry_field " parts=" (load_word g (taken_record count + 4))
-        | _ when opposite layout     -> write_text " move"
-        | _ when name = keeps_choice -> write_text " tag"
-        | _                          -> retry_field " width=" (name - keeps_choice)
-      | _ when opposite (generation_failed g) -> write_text " done"
-      | _ when 0 < overflow -> retry_field " product-limit words=" overflow
-      | _ when layout -> match count = generate_taken_limit with
-        | true  -> write_text " retry-limit"
-        | false -> write_text " stopped"
-      | _             -> write_text " stopped";
+    let (layout, reason) :=
+      retry_decision (owner, name) limits (count, after) flags added overflow;
+    let _ := retry_message reason;
     let _ := match layout with
       | true  -> retry_field " first=" (node_start b owner)
       | false -> 0;
@@ -52,19 +41,21 @@ let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> 
     let _ := write 10;
     match again with
       | true  -> (
-        let tables  := load_word kept 24 - first_kept;
-        let marks   := (load_word kept 20 - syntax_node_base) / 20;
+        let saved   := load_word kept 24 - first_kept;
+        let nodes   := (load_word kept 20 - syntax_node_base) / 20;
+        let uses    := generate_draft_uses - (generate_draft_base + 4);
+        let records := generate_draft_text - generate_draft_records;
         let choices := generate_choice_end - generate_shown_end;
-        let extra   := match true with
-          | _ when fallback      -> wasm_workers_register + choices
-          | _ when count = after -> generate_pause_size
-          | _                    -> 0;
-        let cleared := generate_draft_uses - (generate_draft_base + 4) +
-          generate_draft_text - generate_draft_records + extra;
-        let _ := store_word kept 36 (load_word kept 36 + tables);
-        let _ := store_word kept 40 (load_word kept 40 + marks);
-        let _ := store_word kept 44 (load_word kept 44 + cleared);
-        store_word kept 48 (load_word kept 48 + draft_word g 4)
+        let restart := wasm_workers_register + choices;
+        let reset   := (uses, records, restart, generate_pause_size);
+        let old     := (load_word kept 36, load_word kept 40,
+                    load_word kept 44, load_word kept 48);
+        let (tables, marks, cleared, discarded) :=
+          retry_bytes reason old (saved, nodes, draft_word g 4) reset;
+        let _ := store_word kept 36 tables;
+        let _ := store_word kept 40 marks;
+        let _ := store_word kept 44 cleared;
+        store_word kept 48 discarded
       )
       | false -> (
         let _ := retry_field "retry total passes=" pass;
@@ -76,6 +67,18 @@ let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> 
         write 10
       )
   )
+
+let retry_message : retry_reason -> u32 :=
+  | retry_plain         -> write_text " no-drafts"
+  | retry_home          -> write_text " home"
+  | retry_parts policy  -> retry_field " parts=" policy
+  | retry_move          -> write_text " move"
+  | retry_tag           -> write_text " tag"
+  | retry_width words   -> retry_field " width=" words
+  | retry_done          -> write_text " done"
+  | retry_product words -> retry_field " product-limit words=" words
+  | retry_full          -> write_text " retry-limit"
+  | retry_stopped       -> write_text " stopped"
 
 // Measure the actual ranges passed to clear_registers in run_again.
 let retry_clear : bytes -> bytes -> u32 -> u32 -> u32 :=

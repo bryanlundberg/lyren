@@ -1,0 +1,77 @@
+// The private probe snapshots the request before note_taken consumes it.
+// Its counts and the draft flag come from both sides of that decision.
+let env.core.(bool.(bool, false, true), num.(u32))
+
+let {pub} retry_reason := (
+  | retry_plain
+  | retry_home
+  | retry_parts   u32
+  | retry_move
+  | retry_tag
+  | retry_width   u32
+  | retry_done
+  | retry_product u32
+  | retry_full
+  | retry_stopped
+)
+
+// The requested name encodes either a move or a layout. Only layouts
+// have a first arm to print, including when the retry itself was refused.
+let {pub} retry_decision :
+  (u32, u32) -> (u32, u32, u32) -> (u32, u32) -> (bool, bool, bool) -> (u32, u32) ->
+    u32 -> (bool, retry_reason) :=
+  | (owner, name) (tag, words, limit) (before, after) (again, fallback, failed) added
+    overflow -> (
+      let layout := match owner with
+        | 0 -> false
+        | _ when tag ≤ name ∧ name - tag ≤ words -> true
+        | _                                      -> false;
+      let reason := match again with
+        | true when fallback       -> retry_plain
+        | true when before = after -> retry_home
+        | true               -> added_record added layout name tag
+        | false when ¬failed -> retry_done
+        | false when 0 < overflow -> retry_product overflow
+        | false when layout -> (
+          match before with
+            | _ when before = limit -> retry_full
+            | _                     -> retry_stopped
+        )
+        | false -> retry_stopped;
+      (layout, reason)
+    )
+
+let added_record : (u32, u32) -> bool -> u32 -> u32 -> retry_reason :=
+  | (0, policy) _ _ _ -> retry_parts policy
+  | _ false _ _       -> retry_move
+  | _ true name tag when name = tag -> retry_tag
+  | _ true name tag                 -> retry_width (name - tag)
+
+// A fallback resets the retry table. Include the last count before the
+// reset in the high-water mark even if this pass added no record.
+let {pub} retry_progress : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | (pass, peak) (before, after) -> (pass + 1, highest peak (highest before after))
+
+let highest : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+// run_again counts its actual clear ranges separately. Add only the
+// two draft ranges plus the registers cleared by the selected restart.
+// Restoring one mark per node copies a byte, not the full 20-byte row.
+let {pub} retry_bytes :
+  retry_reason -> (u32, u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32, u32) ->
+    (u32, u32, u32, u32) :=
+  | reason (tables, marks, cleared, discarded) (saved, nodes, drafts)
+    (uses, records, plain, home) -> (
+      let extra := match reason with
+        | retry_plain -> plain
+        | retry_home  -> home
+        | _           -> 0;
+      (
+        tables + saved,
+        marks + nodes,
+        cleared + uses + records + extra,
+        discarded + drafts
+      )
+    )
