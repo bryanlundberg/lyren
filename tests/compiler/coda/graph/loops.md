@@ -424,3 +424,30 @@ In `twice`, the doubled steps still span more than a word. Keep
 the copy. [distances.lyr](distances.lyr) compares the maximum with
 repeated addition for all 10,000 combinations of two scales and two
 offsets from the ten endpoints at widths 0..17, giving 180,000 cases.
+
+## Ordered trip bounds
+
+Run `ranges dead` on [peak_turns](modules/peak_turns.coda). Compare the
+[result](modules/peak_turns_less.coda), [edits](remaining.txt),
+[calls](remaining_actions.txt) and [instruction counts](steps.txt).
+Each loop checks the number of visits in its body and again on exit.
+
+In `rise`, x is in 0..15. The distance from −x to 2x + 7 modulo 2^32
+is 3x + 7. Only x = 0 enters, so the greatest positive distance in
+unsigned order is seven. The same bound works in reverse for `down`.
+For an inclusive test, advance the limit by one in the direction of
+travel before comparing the two words, as in `closed` and `below`.
+With a step of three, `steps` makes at most three visits.
+
+In `alternate`, odd inputs skip the loop. Even inputs enter with a
+gap of 3x + 7, at most 49 at x = 14. In `wide` the arc of the difference
+covers the whole word but the greatest positive distance is seven.
+In `skip` no input enters. Keep zero as the lower count and use one as
+the upper bound because zero there would discard the proof.
+
+Two checks must still trap. With independent inputs 0 and 1 the loop
+in `independent` tries to visit an eighth time. With x = 0 in `unsafe`
+the counter goes from 7 to 5, 3, 1, then wraps. The positive distance
+alone cannot prove the exit step fits. [distances.lyr](distances.lyr)
+checks both a short arc and the whole circle against quotient and
+remainder when the exit is known to fit.

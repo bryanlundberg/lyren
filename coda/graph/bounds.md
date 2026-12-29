@@ -557,12 +557,13 @@ limit plus the overshoot fits. A gap of 12 with step 4 needs no overshoot.
 A gap of 11 needs one spare unit or the counter could wrap and run again.
 
 For a [varying gap](../../tests/compiler/coda/graph/loops.md#entry-turns)
-first prove the exit addition fits from the independent intervals. Map
-the shared base through the difference and clip its arc to greatest limit
-minus least seed. Round both ends up in units of the step. Keep zero as
-a possibility if the original arc includes zero or a negative difference
-from least limit minus greatest seed through −1, taken modulo 2^32.
-Intersect the counts with the independent ones.
+prove the exit addition fits from the independent intervals. Clip the
+difference arc to greatest limit minus least seed and to the largest
+[positive gap](../../tests/compiler/coda/graph/loops.md#ordered-trip-bounds)
+at entry. If the latter is zero use [0, 1] since an upper zero means no
+proof. Allow zero turns if the original arc includes zero or a difference
+from least limit minus greatest seed through −1 modulo 2^32. Round up in
+units of the step and intersect with the independent counts.
 
 For each saved input shift the seed interval to the first relevant turn
 modulo 2^32. If it splits at zero, keep the full range. Otherwise check
