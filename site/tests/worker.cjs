@@ -230,6 +230,47 @@ test('each repair lesson fails before the suggested edit and passes after it', a
   }
 })
 
+test('the kernel lesson retries waits, rotates at the quantum and stops at 36 ticks', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  assert.equal(lessonDialect('ex-os'), 'full')
+  assert.equal(load('examples/ex-os.in').length, 0)
+  const source = example('ex-os')
+  const sample = '4\n?+!?+!\n?*!?*!\n7!+!??\n'
+  const literal = JSON.stringify(sample)
+  assert.ok(source.includes(literal))
+  async function run(input) {
+    const reply = await full('run', source.replace(literal, JSON.stringify(input)))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.written, Buffer.byteLength(reply.output))
+    return reply.output
+  }
+
+  const trace = fs.readFileSync(path.join(__dirname, '../guide/examples/ex-os.out'), 'utf8')
+  assert.equal(await run(sample), trace)
+  assert.equal(await run(sample.trimEnd().replaceAll('\n', '\r\n')), trace)
+  const short = await run('1' + sample.slice(1))
+  assert.match(short, /5 A@0 \? r=7\n/)
+  assert.match(short, /8 C@3 ! 8 -> A\n/)
+  assert.ok(short.endsWith('25 C@6 halt\n' + trace.slice(trace.indexOf('complete'))))
+  assert.equal(await run('4\n?\n?\n?\n'),
+    '1 A@0 ? wait empty\n2 B@0 ? wait empty\n3 C@0 ? wait empty\ndeadlock\n' +
+    'A pc=0 r=0 receiving\nB pc=0 r=0 receiving\nC pc=0 r=0 receiving\n')
+  assert.match(await run('4\n1^\n?\n?\n'), /36 A@1 \^ pc=0\ntick limit\nA pc=0 r=1 ready\n/)
+  assert.match(await run('9\n!!\n!!\n!!\n'), /6 C@1 ! wait full\ndeadlock\nA pc=1 r=0 sending\n/)
+  assert.match(await run('9\n-+^\n9*****\n0^'), /1 A@0 - r=255\n2 A@1 \+ r=0\n3 A@2 \^ pc=3\n/)
+  assert.match(await run('1\n0!\n?\n?\n'), /B@0 \? r=0\n/)
+
+  // Three programs with eleven loads and a halt each take exactly 36 ticks.
+  const boundary = '1\n' + '00000000000\n'.repeat(3)
+  assert.match(await run(boundary), /36 C@11 halt\ncomplete\n/)
+  assert.match(await run(boundary.trimEnd() + '0'), /36 C@11 0 r=0\ntick limit\n/)
+  assert.match(await run('9\n' + '+'.repeat(16) + '\n1\n2'), /A@16 halt\ncomplete\n/)
+  for (const bad of ['0' + sample.slice(1), '1\n\n?\n?', '2\n?\n?', '1\n!\n@\n!',
+    '2\n?\n+\n?\r', '9\n!\n?\n' + '1'.repeat(17)]) {
+    assert.equal(await run(bad), 'Need quantum 1-9 and 3 lines of 1-16 ops: 0-9 + * - ^ ! ?\n')
+  }
+})
+
 test('fragments and compilation do not execute the program', async () => {
   const fragment = 'let next :=\n  | (x : u32) -> x + 1\n'
   for (const action of ['check', 'compile']) {

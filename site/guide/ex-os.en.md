@@ -14,294 +14,217 @@ In which order does the compositor redraw the two windows?
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
-
-// Each column has one entry per task. Code has 16 slots plus a halt byte.
-let kernel := new (
-  code  : bytes,
-  pc    : bytes,
-  reg   : bytes,
-  state : bytes,
-  inbox : bytes,
-  full  : bytes,
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(log),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(bytes, str, string),
 )
 
-let tasks   := 3
+let env.std.(io.(print, println), text)
 
-let stride  := 17
+let status := (
+  | ready
+  | receiving
+  | sending
+  | halted
+)
 
-let ready   := 0
+// Name, program, PC, register, state and one optional message.
+let task := (
+  | cpu (u32, bytes, u32, u32, status, option u32)
+)
 
-let reading := 1
-
-let sending := 2
-
-let halted  := 3
+// The running task comes first, followed by its destination and its sender.
+let ring := (
+  | queue (task, task, task)
+)
 
 let main :=
   | () -> (
-    let quantum := read 0 - 48;
-    let code    := alloc (tasks * stride);
-    match quantum with
-      | 0 -> usage ()
-      | _ when 9 < quantum -> usage ()
-      | _ when line_end () -> match load code 0 0 with
-        | false -> usage ()
-        | true  -> (
-          let k := kernel (
-            code  := code,
-            pc    := alloc tasks,
-            reg   := alloc tasks,
-            state := alloc tasks,
-            inbox := alloc tasks,
-            full  := alloc tasks,
-          );
-          schedule k quantum 0 0
-        )
-      | _                  -> usage ()
+    let input := "4\n?+!?+!\n?*!?*!\n7!+!??\n";
+    let (q, rest) := line input;
+    let (a, bc) := line rest;
+    let (b, last) := line bc;
+    let (c, _) := line last;
+    match (quantum (str.bytes q), load 0 a, load 1 b, load 2 c) with
+      | (some n, some x, some y, some z) -> schedule (queue (x, y, z)) n n 36
+      | _ -> println "Need quantum 1-9 and 3 lines of 1-16 ops: 0-9 + * - ^ ! ?"
   )
 
-let usage : () -> () :=
-  | () -> print bytes "Need quantum 1-9 and 3 lines of 1-16 ops: 0-9 + * - ^ ! ?\n"
+let line : str -> (str, str) :=
+  | input -> match text.cut "\n" input with
+    | none -> (input, "")
+    | some (row, rest) -> match text.drop_end "\r" row with
+      | some part -> (part, rest)
+      | none      -> (row,  rest)
 
-let print : bytes -> () :=
-  | s -> chars s 0
+let quantum : bytes -> option u32 :=
+  | q when slice.len q = 1 -> (match q[0] with
+    | b when 49 ≤ b ∧ b ≤ 57 -> some (u32 b - 48)
+    | _                      -> none
+  )
+  | _                      -> none
 
-let chars : bytes -> u32 -> () :=
-  | s i -> match i < size s with
-    | false -> ()
-    | true  -> (
-      emit (get (s, i));
-      chars s (i + 1)
-    )
+let load : u32 -> str -> option task :=
+  | id row when 0 < str.len row ∧ str.len row ≤ 16 -> (
+    let code := str.bytes row;
+    match valid code 0 with
+      | true  -> some (cpu (id, code, 0, 0, ready, none))
+      | false -> none
+  )
+  | _ _ -> none
 
-let emit : u32 -> () :=
-  | b -> (let _ := write b; ())
+let valid : bytes -> u32 -> bool :=
+  | code i when i < slice.len code -> (
+    match instruction code[i] with
+      | true  -> valid code (i + 1)
+      | false -> false
+  )
+  | _ _ -> true
 
-let line_end : () -> bool :=
-  | () -> match read 0 with
-    | 10 -> true
-    | 13 -> read 0 = 10
-    | _  -> false
+let instruction : u8 -> bool :=
+  | 33 -> true
+  | 42 -> true
+  | 43 -> true
+  | 45 -> true
+  | 63 -> true
+  | 94 -> true
+  | b when 48 ≤ b ∧ b ≤ 57 -> true
+  | _                      -> false
 
-let load : bytes -> u32 -> u32 -> bool :=
-  | code id n -> (
-    let b := read 0;
-    match b with
-      | 4294967295 -> match id + 1 = tasks with
-        | true  -> 0 < n
-        | false -> false
-      | 13 -> match read 0 = 10 with
-        | true  -> next_line code id n
-        | false -> false
-      | 10 -> next_line code id n
-      | _ when n + 1 = stride -> false
-      | _ when valid b -> (
-        let _ := put (code, id * stride + n, b);
-        load code id (n + 1)
+let schedule : ring -> u32 -> u32 -> u32 -> () / log :=
+  | k q left ticks -> match pick k with
+    | none -> (println (outcome k); report k)
+    | some offset -> match ticks with
+      | 0 -> (println "tick limit"; report k)
+      | _ -> (
+        let next := match offset with
+          | 0 -> k
+          | 1 -> rotate k
+          | _ -> rotate (rotate k);
+        let after := step next (37 - ticks);
+        match pick after with
+          | some 0 when 1 < left -> schedule after q (left - 1) (ticks - 1)
+          | _                    -> schedule (rotate after) q q (ticks - 1)
       )
-      | _              -> false
+
+let rotate : ring -> ring :=
+  | queue (a, b, c) -> queue (b, c, a)
+
+let pick : ref ring -> option u32 :=
+  | queue (cpu (_, _, _, _, ready, _), _, _) -> some 0
+  | queue (_, cpu (_, _, _, _, ready, _), _) -> some 1
+  | queue (_, _, cpu (_, _, _, _, ready, _)) -> some 2
+  | _                                        -> none
+
+let outcome : ref ring -> string :=
+  | queue (cpu (_, _, _, _, halted, _), cpu (_, _, _, _, halted, _),
+          cpu (_, _, _, _, halted, _)) -> "complete"
+  | _ -> "deadlock"
+
+let name : u32 -> string :=
+  | 0 -> "A"
+  | 1 -> "B"
+  | _ -> "C"
+
+let report : ring -> () / log :=
+  | queue (a, b, c) -> match first a with
+    | 0 -> (show a; show b; show c)
+    | 1 -> (show c; show a; show b)
+    | _ -> (show b; show c; show a)
+
+let first : ref task -> u32 :=
+  | cpu (id, _, _, _, _, _) -> id
+
+let show : task -> () / log :=
+  | cpu (id, _, pc, r, state, _) -> (
+    let label := match state with
+      | ready     -> "ready"
+      | receiving -> "receiving"
+      | sending   -> "sending"
+      | halted    -> "halted";
+    println "${name id} pc=${pc} r=${r} ${label}"
   )
 
-let next_line : bytes -> u32 -> u32 -> bool :=
-  | code id n -> match n with
-    | 0 -> false
-    | _ when id + 1 = tasks -> true
-    | _                     -> load code (id + 1) 0
-
-let valid : u32 -> bool :=
-  | op -> match op with
-    | 33 -> true // !
-    | 42 -> true // *
-    | 43 -> true // +
-    | 45 -> true // -
-    | 63 -> true // ?
-    | 94 -> true // ^
-    | _  -> op - 48 < 10
-
-let schedule : kernel -> u32 -> u32 -> u32 -> () :=
-  | k quantum start ticks -> (
-    let kernel (state := state, ..) := k;
-    let id := pick state start tasks;
-    match id with
-      | _ when id = tasks -> (
-        match all_done state 0 with
-          | true  -> print bytes "complete\n"
-          | false -> print bytes "deadlock\n";
-        report k 0
-      )
-      | _ when ticks = 36 -> (
-        print bytes "tick limit\n";
-        report k 0
-      )
-      | _                 -> slice k quantum id ticks quantum
-  )
-
-// One pass around the ring. The sentinel tasks means nobody can run.
-let pick : bytes -> u32 -> u32 -> u32 :=
-  | state id left -> match left with
-    | 0 -> tasks
-    | _ when get (state, id) = ready -> id
-    | _                              -> pick state ((id + 1) % tasks) (left - 1)
-
-let all_done : bytes -> u32 -> bool :=
-  | state id -> match id with
-    | _ when id = tasks               -> true
-    | _ when get (state, id) = halted -> all_done state (id + 1)
-    | _                               -> false
-
-let report : kernel -> u32 -> () :=
-  | k id -> match id = tasks with
-    | true  -> ()
-    | false -> (
-      let kernel (pc := pc, reg := reg, state := state, ..) := k;
-      name id;
-      print bytes " pc=";
-      number (get (pc, id));
-      print bytes " r=";
-      number (get (reg, id));
-      match get (state, id) with
-        | 0 -> print bytes " ready\n"
-        | 1 -> print bytes " receiving\n"
-        | 2 -> print bytes " sending\n"
-        | _ -> print bytes " halted\n";
-      report k (id + 1)
-    )
-
-let name : u32 -> () :=
-  | id -> emit (65 + id)
-
-let number : u32 -> () :=
-  | n -> (
-    match n / 10 with
-      | 0 -> ()
-      | _ -> number (n / 10);
-    emit (48 + n % 10)
-  )
-
-let slice : kernel -> u32 -> u32 -> u32 -> u32 -> () :=
-  | k quantum id ticks left -> (
-    let kernel (state := state, ..) := k;
-    step k id (ticks + 1);
-    let rotate := schedule k quantum ((id + 1) % tasks);
-    match left with
-      | 1 -> rotate (ticks + 1)
-      | _ when ticks + 1 = 36 -> rotate (ticks + 1)
-      | _ when get (state, id) = ready ->
-        slice k quantum id (ticks + 1) (left - 1)
-      | _                              -> rotate (ticks + 1)
-  )
-
-// Only a completed instruction advances the PC. A wake retries the same op.
-let step : kernel -> u32 -> u32 -> () :=
-  | k id tick -> (
-    let kernel (code := code, pc := pc, reg := reg, state := state, ..) := k;
-    let at := get (pc, id);
-    let op := get (code, id * stride + at);
-    let r  := get (reg, id);
-    number tick;
-    space ();
-    name id;
-    emit 64;
-    number at;
-    space ();
+let step : ring -> u32 -> ring / log :=
+  | k tick -> (
+    let queue (current, dest, prev) := k;
+    let cpu (id, code, pc, r, _, inbox) := current;
+    print "${tick} ${name id}@${pc} ";
+    let op      := slice.get pc code;
+    let current := cpu (id, code, pc, r, ready, inbox);
     match op with
-      | 0 -> (
-        let _ := put (state, id, halted);
-        print bytes "halt"
-      )
-      | _ -> (
-        emit op;
-        space ();
-        let next := execute k id op r (at + 1);
-        match get (state, id) = ready with
-          | true  -> (let _ := put (pc, id, next); ())
-          | false -> ()
-      );
-    emit 10
+      | none    -> stop (queue (current, dest, prev))
+      | some 33 -> send (queue (current, dest, prev))
+      | some 63 -> receive (queue (current, dest, prev))
+      | some b  -> queue (execute current (u8 b), dest, prev)
   )
 
-let space : () -> () :=
-  | () -> emit 32
-
-let execute : kernel -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | k id op r next -> (
-    let kernel (reg := reg, ..) := k;
-    match op with
-      | 94 -> (
-        let target := match r with
-          | 0 -> next
-          | _ -> 0;
-        print bytes "pc=";
-        number target;
-        target
-      )
-      | 33 -> (send k id r; next)
-      | 63 -> (receive k id; next)
-      | _  -> (
-        let value := match op with
-          | 43 -> r + 1
-          | 45 -> r - 1
-          | 42 -> r * 2
-          | _  -> op - 48;
-        store reg id (value % 256);
-        next
-      )
+let stop : ring -> ring / log :=
+  | queue (cpu (n, p, i, r, _, m), dest, prev) -> (
+    println "halt";
+    queue (cpu (n, p, i, r, halted, m), dest, prev)
   )
 
-let send : kernel -> u32 -> u32 -> () :=
-  | k id r -> (
-    let kernel (state := state, inbox := inbox, full := full, ..) := k;
-    let dest := (id + 1) % tasks;
-    match get (full, dest) with
-      | 0 -> (
-        let _ := put (inbox, dest, r);
-        let _ := put (full,  dest, 1);
-        number r;
-        print bytes " -> ";
-        name dest;
-        wake state dest reading
-      )
-      | _ -> (
-        let _ := put (state, id, sending);
-        print bytes "wait full"
-      )
+// Keep the same PC on a wait. Only the matching operation can wake a peer.
+let send : ring -> ring / log :=
+  | queue (cpu (n, p, i, r, _, m), cpu (d, code, pc, v, state, none), prev) -> (
+    print "! ${r} -> ${name d}";
+    let s := match state with
+      | receiving -> (print " wake ${name d}"; ready)
+      | _         -> state;
+    println "";
+    let dest := cpu (d, code, pc, v, s, some r);
+    queue (cpu (n, p, i + 1, r, ready, m), dest, prev)
+  )
+  | queue (cpu (n, p, i, r, _, m), dest, prev) -> (
+    println "! wait full";
+    queue (cpu (n, p, i, r, sending, m), dest, prev)
   )
 
-// A freed slot matters only to a sender. A new byte matters only to a reader.
-let wake : bytes -> u32 -> u32 -> () :=
-  | state id reason -> match get (state, id) = reason with
-      | false -> ()
-      | true  -> (
-        let _ := put (state, id, ready);
-        print bytes " wake ";
-        name id
+let receive : ring -> ring / log :=
+  | queue (cpu (n, p, i, r, _, none), dest, prev) -> (
+    println "? wait empty";
+    queue (cpu (n, p, i, r, receiving, none), dest, prev)
+  )
+  | queue (cpu (n, p, i, _, _, some value), dest, prev) -> (
+    print "? r=${value}";
+    let sender := match prev with
+      | cpu (d, code, pc, v, sending, m) -> (
+        print " wake ${name d}";
+        cpu (d, code, pc, v, ready, m)
       )
-
-let receive : kernel -> u32 -> () :=
-  | k id -> (
-    let kernel (reg := reg, state := state, inbox := inbox, full := full, ..) := k;
-    match get (full, id) with
-      | 0 -> (
-        let _ := put (state, id, reading);
-        print bytes "wait empty"
-      )
-      | _ -> (
-        let _ := put (full, id, 0);
-        store reg id (get (inbox, id));
-        wake state ((id + tasks - 1) % tasks) sending
-      )
+      | other -> other;
+    println "";
+    queue (cpu (n, p, i + 1, value, ready, none), dest, sender)
   )
 
-let store : bytes -> u32 -> u32 -> () :=
-  | reg id value -> (
-    let _ := put (reg, id, value);
-    print bytes "r=";
-    number value
+let execute : task -> u8 -> task / log :=
+  | t 94 -> (
+    let cpu (n, p, i, r, _, m) := t;
+    let target := match r with
+      | 0 -> i + 1
+      | _ -> 0;
+    println "^ pc=${target}";
+    cpu (n, p, target, r, ready, m)
   )
+  | t op -> (
+    let cpu (n, p, i, r, _, m) := t;
+    let value := calculate op r;
+    println "r=${value}";
+    cpu (n, p, i + 1, value, ready, m)
+  )
+
+let calculate : u8 -> u32 -> u32 / log :=
+  | 43 r -> (print "+ "; mod (r + 1)   256)
+  | 45 r -> (print "- "; mod (r + 255) 256)
+  | 42 r -> (print "* "; mod (r * 2) 256)
+  | b _  -> (let n := u32 b - 48; print "${n} "; n)
 
 ```
 
@@ -311,8 +234,9 @@ Open in Playground
 
 ## Run the ring {#run}
 
-Enter these four lines on standard input. The first sets the time slice to
-four ticks. The next three are the programs for A, B and C, in that order.
+Edit the string called `input` in `main`. Each `\n` ends a line.
+The first line sets the time slice to four ticks. The next three are the
+programs for A, B and C, in that order.
 
 ```text
 4
@@ -361,7 +285,7 @@ C pc=6 r=18 halted
 
 ## Program the virtual CPU {#cpu}
 
-One S0 program simulates a single CPU, a timer and a kernel. The tasks
+One full Lyren program simulates a single CPU, a timer and a kernel. The tasks
 share that CPU. Each has a program counter `pc`, a byte register `r`, a
 state and an inbox. The host runs no separate threads for A, B or C.
 There is no hardware interrupt or memory protection.
@@ -375,8 +299,13 @@ without spaces. Both `pc` and `r` start at zero.
 - `!` sends a copy of `r` to the next task in the ring A → B → C → A.
 - `?` takes the byte from the task's own inbox into `r`.
 
-The loader reserves a zero byte after each program. Fetching it halts
-that task. The digit `0` in the input is ASCII 48, so it loads zero safely.
+When `pc` reaches the end of the program, `slice.get` returns `none` and
+the task halts. A digit `0` still loads zero. An inbox can also hold zero.
+The receiver can tell `some 0` from an empty inbox, `none`.
+
+In `queue (a, b, c)`, the first task sends to the second and receives from
+the third. Rotating to `queue (b, c, a)` gives B the first chance to run
+and keeps both neighbors of every task in the same order.
 
 ## Follow a blocked send {#wake}
 
@@ -393,7 +322,7 @@ replies back to C at ticks 16 and 26 to see why its final register holds
 
 ## Change the time slice {#experiment}
 
-Change only the first line to `1`. Will C still have to wait for space?
+Change only the first digit of `input` to `1`. Will C still have to wait for space?
 Predict when A will first read its inbox.
 
 :::answer Check your answer
@@ -404,7 +333,7 @@ three register values.
 
 ## Stop the machine {#stop}
 
-Try putting just `?` on each program line. All three tasks wait at
+Set `input` to `"4\n?\n?\n?\n"`. All three tasks wait at
 address 0. With no ready task and at least one waiter, the kernel reports
 `deadlock`. If all three have halted it reports `complete`.
 
@@ -415,5 +344,5 @@ state of each task.
 ## Sources {#sources}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.slice](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/slice.md)
 :::
