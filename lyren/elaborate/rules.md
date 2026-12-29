@@ -119,20 +119,17 @@ have the rules for [guards and patterns](guards.md) and for
   `match e with | x -> r` does, a value of any type. A pattern takes the
   value apart, see [below](#bindings-of-a-pattern). `let x := mut e;` makes a
   [mutable place](#mutable-places).
-- **Arithmetic.** Both operands of `+`, `-` and `*` have one integer
-  type, any of `u8` to `u128`, `i8` to `i128` and the other widths, which
-  the result has too, and it wraps at that width, as
-  [chapter 14](../.x/spec/14-data.md#arithmetic) asks. The left operand,
-  checked first as it runs first, gives the type, so in `u8 255 + 1` the
-  numeral is an octet and in `i8 1 + (-2)` an `i8`, while `u8 255 + 256`,
-  `i8 1 - 128`, `u16 1 + (-1)` and `i8 1 * u8 2` are type errors at the
-  right operand: no conversion joins two integer types, not even two of
-  one size. A numeral on the left takes the type of the right operand
-  instead, so `10 - u32 3` is a `u32` and `256 - u8 1` a type error at
-  the numeral. No arithmetic takes a truth value, so `true + 2` is a type
-  error at `true`, as row judgments_bad_add of
-  [judgments.jsonl](../.x/tests/judgments.jsonl) says. Unit and characters
-  give a [type error](../.x/tests/inference/application/constraints.lyr) too.
+- **Arithmetic.** On integers, `+`, `-` and `*` take two operands of one type
+  and wrap at its width, including widths other than 8, 16, 32, 64 and 128
+  ([chapter 14](../.x/spec/14-data.md#arithmetic)). The left operand gives the
+  type, so `u8 255 + 1` adds octets and `i8 1 + (-2)` adds signed bytes.
+  No conversion joins distinct types. In `u8 255 + 256`, `i8 1 - 128`,
+  `u16 1 + (-1)` and `i8 1 * u8 2` the error is at the right operand.
+  A numeral on the left takes the type of the right operand, so `10 - u32 3`
+  gives a `u32` and `256 - u8 1` fails at `256`. In `true + 2` the type error
+  is at `true`, as judgments_bad_add in [judgments.jsonl](../.x/tests/judgments.jsonl)
+  requires. [Unit](../.x/tests/inference/application/constraints.lyr) and
+  characters also give a type error.
   Two operands of one floating type give that type, as in
   `f64 0.1 + 0.2`, by [chapter 15](../.x/spec/15-numeric.md#floating-semantics),
   and `f64 1.5 + f32 2.5` is a type error at the right operand. A shared loan of
