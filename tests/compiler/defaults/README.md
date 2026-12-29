@@ -146,7 +146,10 @@ expected answers.
   that differs in one place.
 - An adjacent case names the rule of its rejection in `rule` and the
   missing feature of an unsupported program in `feature`. Adjacent cases
-  are only checked.
+  are only checked. An accepted adjacent verdict ends at `accepted`.
+  A rejection or unsupported verdict uses a space before the detail.
+  The standalone comparator used to accept `rejected@type@39` and
+  `accepted type@39` even though both changed the final listing.
 - The listing omits offsets. If a rule or feature ends in `@`, the
   [checker](../../../lyren/elaborate/report.lyr) supplies a decimal
   offset after it. The comparator accepts a bare rule, `type@0` and
