@@ -148,3 +148,102 @@ let read_address : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
           | _              -> false
       )
   )
+
+// Both TCP drivers take the same addresses. Keep read_address numeric for the
+// addresses in hosts and resolv.conf. The local rule asks no name server.
+let tcp_address : bytes -> bytes -> u32 -> u32 -> bool :=
+  | m place from length -> (
+    let end := from + length;
+    match true with
+      | _ when read_address m place 4 from end 0 0 -> true
+      | _ when 254 < length -> false
+      | _ when names_itself m from end -> match opposite_name m from end with
+        | true  -> false
+        | false -> (
+          let _ := set_word place 4 16777343;
+          true
+        )
+      | _ -> false
+  )
+
+// Whether the text is no name of a host. A name has parts of 1 to 63 letters, digits, - and
+// _ with a dot between two of them, and one more dot may end it. The last part has not
+// only digits, so an address with a mistake is no name.
+let opposite_name : bytes -> u32 -> u32 -> bool :=
+  | m from end -> name_wrong m from (name_end m from end) 0 false
+
+let name_end : bytes -> u32 -> u32 -> u32 :=
+  | m from end -> match from < end with
+    | false -> end
+    | true  -> match get (m, end - 1) with
+      | 46 -> end - 1
+      | _  -> end
+
+let name_wrong : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | m i end run letters -> (
+    let c := match i < end with
+      | true  -> get (m, i)
+      | false -> 46;
+    match true with
+      | _ when c < 46  -> match c with
+        | 45 when run < 63 -> name_wrong m (i + 1) end (run + 1) true
+        | _                -> true
+      | _ when 46 < c  -> match run < 63 with
+        | false -> true
+        | true  -> match true with
+          | _ when c - 48 < 10 -> name_wrong m (i + 1) end (run + 1) letters
+          | _ when small_letter c - 97 < 26 -> name_wrong m (i + 1) end (run + 1) true
+          | _ when c = 95 -> name_wrong m (i + 1) end (run + 1) true
+          | _             -> true
+      | _ when run = 0 -> true
+      | _ when i < end -> name_wrong m (i + 1) end 0 false
+      | _ when letters -> false
+      | _              -> true
+  )
+
+let small_letter : u32 -> u32 :=
+  | c -> match c - 65 < 26 with
+    | true  -> c + 32
+    | false -> c
+
+// localhost and each name below it are this machine, RFC 6761.
+let names_itself : bytes -> u32 -> u32 -> bool :=
+  | m from end -> (
+    let stop  := name_end m from end;
+    let start := stop - 9;
+    match true with
+      | _ when stop - from < 9 -> false
+      | _ when start = from    -> is_word m start stop word_localhost
+      | _ -> match get (m, start - 1) with
+        | 46 -> is_word m start stop word_localhost
+        | _  -> false
+  )
+
+// The words that the files and the names are compared with, each as three numbers with four
+// octets of it. A text of the source would take new memory each time.
+let word_localhost : (u32, u32, u32) := (1633906540, 1936681068, 116)
+
+// Whether the octets are those of the word, in small or in large letters.
+let is_word : bytes -> u32 -> u32 -> (u32, u32, u32) -> bool :=
+  | m i end word -> (
+    let (first, second, third) := word;
+    match letters m i end = first with
+      | false -> false
+      | true  -> match letters m (i + 4) end = second with
+        | false -> false
+        | true  -> match i + 12 < end with
+          | true  -> false
+          | false -> letters m (i + 8) end = third
+  )
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> (
+    let low  := letter_at m i end + letter_at m (i + 1) end * 256;
+    let high := letter_at m (i + 2) end + letter_at m (i + 3) end * 256;
+    low + high * 65536
+  )
+
+let letter_at : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | true  -> small_letter (get (m, i))
+    | false -> 0

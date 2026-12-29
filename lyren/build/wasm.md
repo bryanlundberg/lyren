@@ -192,7 +192,8 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 - **Preview 1 cannot have them.** It has no function that opens a port or calls one, so
   `wasip1` says that only `wasip3` has connections. WASI 0.2 has other interfaces for
   them, which no component here uses yet.
-- **An address is one of IPv4,** as on the host. Nothing looks up a name.
+- **An address is one of IPv4,** as on the host. Both `listen` and `connect` take
+  `localhost` and names below it as `127.0.0.1`. Other names still need a lookup.
 - Nothing runs while all tasks wait. `sends` has 34 KB as a component and 61 KB on the host,
   and a server of `env.std.http` that counts its visitors 71 KB and 118.
 

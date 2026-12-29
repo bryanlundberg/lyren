@@ -128,7 +128,9 @@ A port and a connection are numbers, which the system gives. A program should us
 | `pour_peer` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, at most 65,536, which lie behind those of the vec then. 0 is the end, or that none were wanted. `err 12` says that the vec got no room for as many more as the second input says, or for 65,536 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vec as they were, but the room that it asked for stays with the vec. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
 | `tell_peer` | `u32 -> bytes -> result u32 u32 / async, net` | How many of the bytes the system took. 0 means that there was no room and now there is |
 
-An address has the form `127.0.0.1`. Another text is `err 22`, and so is a port above
+An address has the form `127.0.0.1`. Both operations that take one also accept
+`localhost` and valid names below it for that address, as [below](#names-of-hosts).
+Another text is `err 22`, and so is a port above
 65,535. The five with `async` have no form without it, and the other tasks run until they
 are complete, see [connections beside the tasks](../generate/turns.md#connections-beside-the-tasks).
 The number of an error is that of the system, so nobody at a port is `err 111` on Linux and
