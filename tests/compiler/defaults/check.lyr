@@ -80,11 +80,31 @@ let replay : bytes -> mode -> exit / alloc, io, state, diverge :=
       | err _ -> refused "input: cannot index lines"
       | ok (first, last) -> (
         let lines := vec.view spans;
-        match with attempt (compare_rows input scope first last lines) with
+        let ids : vec (u32, u32) := mut (vec.empty_in space ());
+        cache_ids input lines first last ids;
+        match with attempt (
+          compare_rows input scope first last lines (vec.view ids)
+        ) with
           | ok ()   -> success
           | err why -> refused why
       )
   )
+
+// Use what remains of the line arena. Stop at the first malformed id
+// or refused push. A lookup past this prefix reads the field on demand,
+// so a later error cannot hide an earlier verdict or partial listing.
+let cache_ids :
+  bytes -> slice (u32, u32) -> u32 -> u32 -> mut (vec (u32, u32)) ->
+    () / alloc, state, diverge :=
+  | input lines i last ids when i < last ∧ i < slice.len lines -> (
+    let (start, end) := lines[i];
+    match with attempt (first_field input (bytes "\"id\"") start end) with
+      | err _ -> ()
+      | ok id -> match vec.push id ids with
+        | err _ -> ()
+        | ok () -> cache_ids input lines (i + 1) last ids
+  )
+  | _ _ _ _ _ -> ()
 
 let index_input :
   bytes -> mut (vec (u32, u32)) -> (u32, u32) / alloc, state, diverge, fail oom :=
@@ -101,26 +121,27 @@ let index_input :
   )
 
 let compare_rows :
-  bytes -> mode -> u32 -> u32 -> slice (u32, u32) -> () / io, fail str, diverge :=
-  | input scope first last spans when first ≤ last ∧ last ≤ slice.len spans -> (
+  bytes -> mode -> u32 -> u32 -> slice (u32, u32) -> slice (u32, u32) ->
+    () / io, fail str, diverge :=
+  | input scope first last spans ids when first ≤ last ∧ last ≤ slice.len spans -> (
     let verdicts := spans[0..first];
     let rows     := spans[first..last];
     let headers  := spans[last..slice.len spans];
     match scope with
       | subset  -> ()
-      | linked  -> links input rows 0
+      | linked  -> links input rows ids 0
       | catalog -> (
-        links input rows 0;
+        links input rows ids 0;
         roles input rows headers 0
       );
-    let matched := check_rows input rows verdicts headers 0 0;
+    let matched := check_rows input rows ids verdicts headers 0 0;
     match slice.len headers - matched with
       | 0 when first = matched ->
         emit (bytes "defaults: every fixture checked against its row\n")
       | 0 -> fail "verdict: no fixture for a reply"
       | _ -> fail "fixtures: a fixture has no row or two rows"
   )
-  | _ _ _ _ _ -> fail "input: cannot index rows"
+  | _ _ _ _ _ _ -> fail "input: cannot index rows"
 
 // The group program reads these same two lists. A missing scenario
 // fixture cannot turn a listed program into a pending row.
@@ -162,23 +183,26 @@ let listed_name : bytes -> (u32, u32) -> bytes -> u32 -> bool / diverge :=
 
 // A standalone replay can omit the related scenario. In the complete
 // suite the target must be a scenario row, even if it has no fixture.
-let links : bytes -> slice (u32, u32) -> u32 -> () / io, fail str, diverge :=
-  | input rows i when i < slice.len rows -> (
-    link input rows[i] rows;
-    links input rows (i + 1)
+let links :
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> u32 -> () / io, fail str, diverge :=
+  | input rows ids i when i < slice.len rows -> (
+    link input rows[i] rows ids;
+    links input rows ids (i + 1)
   )
-  | _ _ _ -> ()
+  | _ _ _ _ -> ()
 
 // Without a neighbor, a rejected case would be checked as a scenario
 // and could print the same rejection without resolving its target.
-let link : bytes -> (u32, u32) -> slice (u32, u32) -> () / io, fail str, diverge :=
-  | input (i, end) rows -> (
+let link :
+  bytes -> (u32, u32) -> slice (u32, u32) -> slice (u32, u32) ->
+    () / io, fail str, diverge :=
+  | input (i, end) rows ids -> (
     let (first, last) := row_field input (bytes "\"neighbor\"") i end;
     let (start, finish) := row_field input (bytes "\"scenario\"") i end;
     match (first < last, start < finish) with
       | (false, true) -> ()
       | (true, false) -> (
-        match scenario input rows 0 (first, last) with
+        match scenario input rows ids (first, last) with
           | true  -> ()
           | false -> bad_link input i end "rows: unknown scenario"
       )
@@ -192,25 +216,42 @@ let bad_link : bytes -> u32 -> u32 -> str -> () / io, fail str, diverge :=
     fail why
   )
 
+// Stop at the first match, including a neighbor with the target id.
 let scenario :
-  bytes -> slice (u32, u32) -> u32 -> (u32, u32) -> bool / fail str, diverge :=
-  | input rows at target when at < slice.len rows -> (
-    let (i, end) := rows[at];
-    let (first, last) := first_field input (bytes "\"id\"") i end;
-    match same_part input first last target with
-      | false -> scenario input rows (at + 1) target
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> (u32, u32) ->
+    bool / fail str, diverge :=
+  | input rows ids target -> (
+    let at := find_row input rows ids 0 (slice.len rows) target;
+    match at < slice.len rows with
+      | false -> false
       | true  -> (
+        let (i, end) := rows[at];
         let (start, finish) := first_field input (bytes "\"scenario\"") i end;
         let (other, last) := first_field input (bytes "\"neighbor\"") i end;
         start < finish ∧ ¬(other < last)
       )
   )
-  | _ _ _ _ -> false
+
+let find_row :
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> u32 -> u32 -> (u32, u32) ->
+    u32 / fail str, diverge :=
+  | input rows ids i stop target when i < stop ∧ i < slice.len rows -> (
+    let (first, last) := match i < slice.len ids with
+      | true  -> ids[i]
+      | false -> (
+        let (start, end) := rows[i];
+        first_field input (bytes "\"id\"") start end
+      );
+    match same_part input first last target with
+      | true  -> i
+      | false -> find_row input rows ids (i + 1) stop target
+  )
+  | _ _ _ _ stop _ -> stop
 
 let check_rows :
-  bytes -> slice (u32, u32) -> slice (u32, u32) -> slice (u32, u32) -> u32 -> u32 ->
-    u32 / io, fail str, diverge :=
-  | input rows verdicts headers i matched when i < slice.len rows -> (
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> slice (u32, u32) ->
+    slice (u32, u32) -> u32 -> u32 -> u32 / io, fail str, diverge :=
+  | input rows ids verdicts headers i matched when i < slice.len rows -> (
     let (start, stop) := rows[i];
     let id := row_field input (bytes "\"id\"") start stop;
     span input id;
@@ -222,26 +263,14 @@ let check_rows :
       )
       | true  -> (
         let result := check_fixture input start stop (unique_verdict input verdicts id);
-        match claimed input rows i id with
+        // A second claim could mask an unclaimed fixture.
+        match find_row input rows ids 0 i id < i with
           | true  -> fail "fixtures: a fixture has no row or two rows"
           | false -> result
       );
-    check_rows input rows verdicts headers (i + 1) (matched + used)
+    check_rows input rows ids verdicts headers (i + 1) (matched + used)
   )
-  | _ _ _ _ _ matched -> matched
-
-// Earlier rows have already been checked. Two claims must not mask
-// a header with no row, even if the totals match.
-let claimed :
-  bytes -> slice (u32, u32) -> u32 -> (u32, u32) -> bool / fail str, diverge :=
-  | input rows i id when 0 < i ∧ i ≤ slice.len rows -> (
-    let (first, end) := rows[i - 1];
-    let (start, last) := first_field input (bytes "\"id\"") first end;
-    match same_part input start last id with
-      | true  -> true
-      | false -> claimed input rows (i - 1) id
-  )
-  | _ _ _ _ -> false
+  | _ _ _ _ _ _ matched -> matched
 
 let check_fixture : bytes -> u32 -> u32 -> (u32, u32) -> u32 / io, fail str, diverge :=
   | _ _ _ (said, end) when said = end -> fail "verdict: missing for a fixture"

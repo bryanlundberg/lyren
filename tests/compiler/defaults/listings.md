@@ -142,6 +142,15 @@ grow stops the comparison. The [group controls](groups.lyr) fill the input
 with single-letter replies and require the unmatched reply diagnostic.
 They also fill it with blank lines and require a successful empty replay.
 
+After indexing all lines, the comparator uses the rest of the same arena
+to cache the first `id` span of each row in order. Both neighbor searches
+and checks for earlier claims use these spans. A refused push or malformed
+id ends the cache. Searches read uncached fields only when they reach them.
+The row itself still checks for duplicate fields. The [controls](probes/probes.lyr)
+put a malformed id after a pending scenario and a neighbor. A link to the
+scenario lets both rows print before the error. A link to an absent id
+reaches the error before either row prints.
+
 For a paired measurement, build the two comparators with the same tools
 and use the same [collected input](README.md#run-on-apple-silicon).
 Check stdout against `rows.txt` and require zero exit and empty stderr for
