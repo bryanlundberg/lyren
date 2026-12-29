@@ -1,0 +1,152 @@
+// Bounded operations on pairs of i64 words. The checker has established
+// one common type. As for division, a piped right operand runs first.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_long_bounded :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | b e f node form op left right ty at -> (
+    let (x, y) := match node_detail b node = call_piped with
+      | false -> lower_long_pair b e f left right at
+      | true  -> (
+        let (second, first) := lower_long_pair b e f right left at;
+        (first, second)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let signed := long_is_signed e ty;
+        let (value, overflow) := match op with
+          | 42 -> long_bounded_product e f x y signed at
+          | _  -> long_bounded_sum e f x y signed (op = 43) at;
+        match form with
+          | 61 -> ir_vlist_one e f overflow at
+          | 60 -> long_checked e f value overflow at
+          | _  -> (
+            let end := long_endpoint e f x y signed op at;
+            long_saturated e f value end overflow at
+          )
+      )
+  )
+
+// Compare the full wrapped result with the first operand. For a negative
+// second operand the expected direction reverses.
+let long_bounded_sum :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> bool -> bool -> u32 ->
+    ((u32, u32), u32) :=
+  | e f x y signed add at -> (
+    let (value, reversed) := match add with
+      | true  -> (
+        let sum := long_sum e f x y at;
+        (sum, long_is_less e f sum x signed at)
+      )
+      | false -> (
+        let diff := long_rest e f x y at;
+        (diff, long_is_less e f x diff signed at)
+      );
+    match signed with
+      | false -> (value, reversed)
+      | true  -> (
+        let (_, high) := y;
+        let neg := emit_binary e f op_lt_s high (emit_const64 e f 0 0 at) at;
+        (value, emit_binary e f op_xor neg reversed at)
+      )
+  )
+
+// For a negative product the largest allowed magnitude is 2^127, which
+// has the same bits as the least signed value.
+let long_bounded_product :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> bool -> u32 -> ((u32, u32), u32) :=
+  | e f x y signed at -> match signed with
+    | false -> long_unsigned_product e f x y at
+    | true  -> (
+      let (_, a) := x;
+      let (_, b) := y;
+      let by    := emit_const64 e f 63 0 at;
+      let sx    := emit_binary e f op_shr_s a  by at;
+      let sy    := emit_binary e f op_shr_s b  by at;
+      let sign  := emit_binary e f op_xor   sx sy at;
+      let left  := long_signed_by e f x sx at;
+      let right := long_signed_by e f y sy at;
+      let (product, carry) := long_unsigned_product e f left right at;
+      let limit    := long_signed_end e f sign at;
+      let past     := long_is_less e f limit product false at;
+      let overflow := emit_binary e f op_or carry past at;
+      (long_signed_by e f product sign at, overflow)
+    )
+
+// If both upper words are nonzero their product alone is beyond 128 bits.
+// Otherwise at most one cross product is nonzero. Check its upper half
+// and the carry from adding its lower half to the low product.
+let long_unsigned_product :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> ((u32, u32), u32) :=
+  | e f x y at -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    let (product, base) := long_product_parts e f x y at;
+    let (_, high) := product;
+    let zero   := emit_const64 e f 0 0 at;
+    let top_x  := emit_binary e f op_ne       b     zero   at;
+    let top_y  := emit_binary e f op_ne       d     zero   at;
+    let both   := emit_binary e f op_and      top_x top_y  at;
+    let left   := emit_binary e f op_mul_high a     d      at;
+    let right  := emit_binary e f op_mul_high b     c      at;
+    let extra  := emit_binary e f op_or       left  right  at;
+    let beyond := emit_binary e f op_ne       extra zero   at;
+    let carry  := emit_binary e f op_lt_u     high  base   at;
+    let lost   := emit_binary e f op_or       both  beyond at;
+    (product, emit_binary e f op_or lost carry at)
+  )
+
+let long_signed_end : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f sign at -> (
+    let low  := emit_const64 e f 4294967295 4294967295 at;
+    let high := emit_const64 e f 4294967295 2147483647 at;
+    long_halves e f op_xor (low, high) (sign, sign) at
+  )
+
+// none has a zero payload, including at a module boundary.
+let long_checked :
+  bytes -> bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f value overflow at -> (
+    let ok   := emit_binary e f op_xor overflow (emit_const32 e f 1 at) at;
+    let bit  := emit_unary e f op_extend_u overflow at;
+    let mask := emit_binary e f op_sub bit (emit_const64 e f 1 0 at) at;
+    let (low, high) := long_halves e f op_and value (mask, mask) at;
+    let start := ir_vlist_push e f ok at;
+    let _     := command_pair e f low high;
+    (start, 3)
+  )
+
+let long_endpoint :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> bool -> u32 -> u32 -> (u32, u32) :=
+  | e f (_, a) (_, b) signed op at -> match signed with
+    | false -> (
+      let end := match op with
+        | 45 -> emit_const64 e f 0 0 at
+        | _  -> emit_const64 e f 4294967295 4294967295 at;
+      (end, end)
+    )
+    | true  -> (
+      let top := match op with
+        | 42 -> emit_binary e f op_xor a b at
+        | _  -> a;
+      let sign := emit_binary e f op_shr_s top (emit_const64 e f 63 0 at) at;
+      long_signed_end e f sign at
+    )
+
+let long_saturated :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f (a, b) (c, d) overflow at -> (
+    let join  := long_new_block e f 2;
+    let good  := command_pair e f a b;
+    let bad   := command_pair e f c d;
+    let start := ir_case_start f;
+    let _     := ir_push_case e f 0 join good 2 at;
+    let _     := ir_end_switch f overflow start 1 join bad 2;
+    let _     := ir_enter_block     f join;
+    let first := ir_blk_args_vstart f join;
+    coda_two_i32 e f first (first + 1) at
+  )

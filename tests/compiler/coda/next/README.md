@@ -404,6 +404,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    In `partial_value_first` and `partial_callback_first`, two partial applications
    of the same function need different wrappers. Only the callback returns a
    status. In either order, adding three twice to one and then five gives 12.
+   [`long_bounded`](failure_programs.txt) exports all three forms of each
+   bounded operation. [The rows](cases.txt) compare the tag, both words of the
+   payload, the overflow flag and the clamped result. `long_bounds` in
+   [long_programs.txt](long_programs.txt) takes borrowed operands and crosses
+   the limit with a carry from the low product.
    [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
    has divisors of one word and of two on both sides of a number, and `long_numbers`
    numerals and patterns that take more than 64 bits. `signed_quotients` checks

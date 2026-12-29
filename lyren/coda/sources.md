@@ -147,6 +147,9 @@
     signs take the extra step from truncating to floor division.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`, whose text [spelled.lyr](spelled.lyr) spells.
+    [long_bounded.lyr](long_bounded.lyr) compares both words of a sum or difference
+    and checks the cross products and the carry for a product. The signed test
+    admits a magnitude of 2^127 only for a negative result.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records
     and patterns. Defaults reuse earlier scalar bindings until the first changes.
     Projections count fixed scalar words directly after the first depth check.
