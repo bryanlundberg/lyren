@@ -267,27 +267,29 @@ let type_name : bytes -> u32 -> u32 -> u32 :=
 // x |> f a supplies x to f after a, so the pipeline becomes the call f a x
 // and x |> f the call f x. Its detail tells that x runs first, see
 // piped_input in lyren/syntax/arena.lyr. x |> (f a) calls what f a gives.
-let call_stages : bytes -> u32 -> u32 -> u32 :=
-  | b node last -> match node < last with
+let call_stages : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first node last -> match node < last with
     | false -> 0
     | true  -> (
       let _ := match node_kind b node with
         | 6 when node_detail b node = token_pipe -> pipe_stage b node
         | _                                      -> 0;
       let _ := match node_kind b node with
-        | 7 -> name_callee b node (first_child b node)
+        | 7 -> name_callee b first node (first_child b node)
         | _ -> 0;
-      call_stages b (node + 20) last
+      call_stages b first (node + 20) last
     )
 
 // A bare name under parentheses is still the callee. After pipe_stage
 // the outer group carries the argument list in both (t) x and x |> (t).
-// Only the name moves into place. In x |> (f y) the call stays grouped.
-let name_callee : bytes -> u32 -> u32 -> u32 :=
-  | b call head -> match node_kind b head with
+// Leave a local closure grouped so its use still points at the whole
+// stage. In x |> (f y) the call also stays grouped.
+let name_callee : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first call head -> match node_kind b head with
     | 8 -> (
       let name := plain_head b head;
       match node_kind b name with
+        | 1 when node_fact b name + declaration_of b name first = 0 -> 0
         | 1 -> (
           let _ := store_word b (name + 16) (next_sibling b head);
           store_word b (call + 12) name
@@ -544,7 +546,7 @@ let write_image : bytes -> u32 -> bool -> u32 :=
         let _ := mark_stages b parsed;
         let _ := open_rests b root syntax_node_base parsed 0;
         let _ := split_groups b syntax_node_base parsed;
-        let _ := call_stages b syntax_node_base parsed;
+        let _ := call_stages b (first_child b root) syntax_node_base parsed;
         let _ := split_overloads b (first_child b root) (first_child b root);
         let _ := type_signatures b root syntax_node_base parsed;
         let _ := join_declarations b (first_child b root);

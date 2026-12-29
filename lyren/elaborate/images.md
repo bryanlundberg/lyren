@@ -40,8 +40,10 @@ arena.lyr and the slot after the inputs answer as if the clause had written
 them, and only the checker asks `writes_result` of tree.lyr. A pipeline
 `x |> f a` becomes the call `f a x` there, so no reader needs a rule for it
 but the order: its detail says that `x` runs first, and `piped_input` of
-arena.lyr gives that input. When the callee is a name in ordinary parentheses,
-the call points directly at the name. This keeps [conversions and constructors](
+arena.lyr gives that input. A call through ordinary parentheses points directly
+at a prelude or declared name. A local closure keeps its group so that a
+second use still points at the whole stage, as in [INF.PIPE.083](
+../.x/tests/inference/pipelines/order.lyr). This keeps [conversions and constructors](
 ../../tests/next/rules/numbers/grouped_conversions.lyr) the same in `(u32) x`,
 `x |> (u32)` and `u32 x`. In `x |> (f a)` the callee is a call, so the group stays.
 An operator in parentheses, as `(_ + _)`,
