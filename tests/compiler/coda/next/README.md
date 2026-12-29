@@ -261,7 +261,8 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
-   The eight loops in [joined_programs.txt](joined_programs.txt) also run for
+   The loops in [joined_programs.txt](joined_programs.txt) selected by
+   [run_joined_turns](frames.lyr) also run for
    100,000 turns each in one page. In `joined_replaced` the right side of
    `s := "${s}!"` reads either a literal or a joined text. Each turn compares
    the result to an independently constructed string, adding 1 for equal bytes
@@ -288,6 +289,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    in the empty field. The next write makes D before releasing C if present.
    At scope exit the local gives back A and the record gives back B and D.
    Check `ABCDcabdABDabd` against `boxed_refill` and run both paths in one page.
+   In `joined_capture` the reader borrows an argument A and a local B.
+   Failure abandons the reader. Success calls it twice through a tail call.
+   Both paths release B then A, giving `ABbaABba` as in `boxed_capture`.
+   Comparing both payloads catches a release before the last call.
+   [A move after a view](program_refusals.txt) must still be refused.
    In `joined_wide` the first 32 leaves move together, including A. A local
    takes C from the last of 64 leaves. Both locals end before the remaining
    record, whose high word still owns B and, on one path, D in place of C.

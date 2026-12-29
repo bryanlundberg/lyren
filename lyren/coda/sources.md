@@ -189,7 +189,11 @@
     takes two word reads. The [P2 plan](ref_plan.lyr) clears the clause
     mark on entry and still visits every outside reference. Lowering marks
     each outside binder on first use, so the capture list stays in source
-    order. Use a fresh tag for each instance of the same lambda, including
+    order. A [reader](../../tests/compiler/coda/next/joined_programs.txt)
+    on the frame may borrow a string if every use passes the name directly
+    to the prelude `string.view` and `cl_takes_copy` holds. Lowering negates
+    the tag on that binder to check later uses. The environment takes no
+    ownership. Use a fresh tag for each instance of the same lambda, including
     the [two nested lambdas](../../tests/compiler/coda/next/instance_programs.txt)
     in `inst_captures`. Scanning a clause with N nodes and R local references
     now takes O(N + R) work for membership and duplicate checks. Each nested

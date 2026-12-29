@@ -16,7 +16,11 @@ let cl_collect_caps :
     | _ when node = 0           -> cc
     | _ when elaborate_failed e -> cc
     | _ -> match node_kind b node with
-      | 1  -> cl_collect_name b e f scope node cs cc at
+      | 1 -> cl_collect_name b e f scope node cs cc at false
+      | 7 when cl_view_name b e (first_child b node) -> (
+        let arg := next_sibling b (first_child b node);
+        cl_collect_name b e f scope (unwrapped b arg) cs cc at true
+      )
       | 15 -> cc
       | 19 -> cc
       | _  -> cl_collect_list b e f scope (first_child b node) cs cc at
@@ -31,17 +35,35 @@ let cl_collect_list :
       cl_collect_list b e f scope (next_sibling b child) cs cc1 at
     )
 
+// Only a direct argument to the prelude string.view is known to stay lent.
+// Do not infer this from a spelling or from a call elsewhere in the clause.
+let cl_view_name : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match cl_is_prelude_select b e head with
+    | false -> false
+    | true  -> match text_member_of b (first_child b head) with
+      | lends_text -> (
+        let arg := next_sibling b head;
+        match true with
+          | _ when arg = 0                -> false
+          | _ when 0 < next_sibling b arg -> false
+          | _                             -> node_kind b (unwrapped b arg) = tree_name
+      )
+      | _          -> false
+
 let cl_collect_name :
-  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f (clause, last) node cs cc at -> match marked_meaning e node with
+  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e f (clause, last) node cs cc at view -> match marked_meaning e node with
     | means_local binder -> (
       let scope := syntax_node_limit + 1 + load_word f cl_count_off;
       let addr  := cl_mark_addr binder;
-      match cl_seen b clause scope addr with
-        | true  -> cc
-        | false -> (
+      match true with
+        | _ when cl_seen b clause scope addr  -> cc
+        | _ when load_word b addr = 0 - scope -> match view with
+          | true  -> cc
+          | false -> unsupported e missing_type_form (node_start b node)
+        | _ -> (
           let _ := store_word b addr scope;
-          cl_add_cap b e f last node binder cs cc at
+          cl_add_cap b e f last node binder cs cc at view
         )
     )
     | means_declared _   -> cc
@@ -51,8 +73,8 @@ let cl_collect_name :
 // A closure that only reads a place holds the value that is there now. As long as the
 // closure is in use, the checker lets nothing change the place.
 let cl_add_cap :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f last node binder cs cc at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e f last node binder cs cc at view -> (
     let bty := coda_node_type b e binder;
     let ty  := match true with
       | _ when 0 < coda_subst_lookup_known e binder -> prim type_u32
@@ -64,9 +86,9 @@ let cl_add_cap :
       | _ when opposite (cs + cc < cl_cap_limit) -> exhausted e limit_steps at
       | _ when opposite (cl_can_hold e f last ty at) ->
         unsupported e missing_type_form (node_start b node)
-      | _ when dr_type_owns e f ty at     ->
-        unsupported e missing_type_form (node_start b node)
       | _ when dr_type_has e f ty at true ->
+        unsupported e missing_type_form (node_start b node)
+      | _ when opposite (cl_keeps_owner b e f last ty binder at view) ->
         unsupported e missing_type_form (node_start b node)
       | _ -> (
         let row := cl_cap_row (cs + cc);
@@ -75,6 +97,23 @@ let cl_add_cap :
         cc + 1
       )
   )
+
+// Only the enclosing frame drops a captured string. The environment on that
+// frame holds its address through the last read. Negate this lowering scope
+// to check each later use of this binder, even in a nested lambda.
+let cl_keeps_owner :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b e f last ty binder at view -> match true with
+    | _ when opposite (dr_type_owns e f ty at) -> true
+    | _ when opposite view -> false
+    | _ when opposite (type_kind e (resolve e ty) = type_string) -> false
+    | _ when fr_fn_closure_escapes f           -> false
+    | _ when opposite (cl_takes_copy e f last) -> false
+    | _ -> (
+      let addr := cl_mark_addr binder;
+      let _    := store_word b addr (0 - load_word b addr);
+      true
+    )
 
 // next_coda loads one checked tree into a fresh arena. The tables of the parser and the
 // unsettled terms of the checker have no use here, so the marks start where those do. They
