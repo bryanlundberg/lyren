@@ -1,0 +1,86 @@
+// Native CLI checks for suite profiling, coverage and mutation reports.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The files of a suite follow its imports and not the plan, which starts with a
+// library that no import reaches. Each function keeps its own file and line.
+let suite_profile : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let work  := append dir (literal "/modules");
+    let copy  := literal "cp\t-R\tlyren/build/tests/modules\t";
+    let _     := command (literal ".") (append copy work);
+    let args  := literal "\ttest\t--profile\t//app:spec";
+    let table := buffer (command work (append driver args));
+    let _     := names_place table "hot 2 of 10 step kit/shapes/round.lyr:8:13\n";
+    names_place table "hot 2 of 10 tens base/base.lyr:3:11\n"
+  )
+
+// Check every form of arm, then a combined S0 and full report. Distinct
+// files define functions with the same names at different source locations.
+let lcov_report : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let _ := lcov_cases dir driver "shapes.lyr" "shapes.info";
+    lcov_cases dir driver "--jobs\t1\t//store:spec\t//full:columns" "mixed.info"
+  )
+
+let lcov_cases : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | dir driver targets name -> (
+    let place := join dir (literal name);
+    let head  := literal "\ttest\t--coverage\t";
+    let args  := cat head (literal targets) (literal "\t--lcov\t");
+    let suite := literal "tests/coverage";
+    let _     := command suite (cat driver args place);
+    let right := same (file place) (file (join suite (literal name)));
+    ensure right "lyr test --lcov wrote another report.\n"
+  )
+
+// The run of each change writes 2 MB into the files of its lane. A handle ends at 2 GiB,
+// so a lane goes on with new files after a while. Here no file may have more than 90 MB,
+// or 45 MB where the shell counts in half of a KiB, and all 60 changes have one lane.
+let long_mutation : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let text  := doubled (literal "0123456789");
+    let head  := literal ": bytes := \"";
+    let one   := cat (append (literal "let one ") head) text (literal "\"\n\n");
+    let two   := cat (append (literal "let two ") head) text (literal "\"\n\n");
+    let ones  := literal " + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1";
+    let sum   := literal "let sum :=\n  | (x : u32) : u32 -> x";
+    let rows  := cat (append sum ones) (append ones ones) (literal "\n\nenv.test (\n");
+    let names := literal "  let env.test.(expect, to_be);\n\n  | it \"adds\"\n";
+    let first := literal "    | expect (sum 2) to_be 32\n";
+    let last  := literal "    | expect (size one + size two) to_be 81920\n)\n";
+    let cases := cat names first last;
+    let words := literal "let env.core.num.(u32)\nlet env.s0.mem.(bytes, size)\n\n";
+    let start := append (literal "let env.memory := 4\n\n") words;
+    let _ := save (join dir (literal "long.lyr")) (cat (cat start one two) rows cases);
+    let shell := literal "sh\t-c\tulimit -f 90000 && exec \"$0\" \"$@\"\t";
+    let args  := literal "\ttest\t--mutate\t--jobs\t1\t--dialect\ts0\tlong.lyr";
+    let shown := command dir (cat shell driver args);
+    ensure (contains (buffer shown) 0 "mutants 60 of 60 (100%)\n") "Lost changes.\n"
+  )
+
+// If the run of a change comes to no end of its own, nobody knows what became of the
+// change. Then there is no report, and the messages of the run say why.
+let stopped_mutation : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let read_first := literal "x=$(dd bs=1 count=1 2>/dev/null)\\n";
+    let refuse     := literal "[ \"$x\" = q ] && [ -e \"$0.ran\" ] && exit 1\\n";
+    let note       := literal "[ \"$x\" = q ] && : > \"$0.ran\"\\n";
+    let hand_on    := literal "{ echo \"$x\" | tr -d \"\\\\n\"; cat; } | \"${0}s\"\\n";
+    let script     := cat (append read_first refuse) note hand_on;
+    let _          := command dir (other_filter "cover" script driver);
+    let mute       := join dir (literal "mute/lyr");
+    let args       := literal "\ttest\t--mutate\t--dialect\ts0\tshapes.lyr";
+    let code       := capture_in (append mute args) 0 (literal "tests/coverage");
+    let _          := ensure (code = 1) "Wrong status without the end of a run.\n";
+    let _          := match contains (buffer (stream 1)) 0 "mutants " with
+      | true  -> fail "A report without the end of a run.\n"
+      | false -> 0;
+    let said := contains (buffer (stream 2)) 0 "A changed suite could not run.\n";
+    ensure said "A run without an end has no message.\n"
+  )
+
+let names_place : bytes -> bytes -> u32 :=
+  | table line ->
+    ensure (contains table 0 line) "Wrong place in the profile of a suite.\n"
