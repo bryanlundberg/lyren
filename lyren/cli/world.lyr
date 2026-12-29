@@ -82,7 +82,7 @@ let component_from : u32 -> u32 -> filter_end :=
 
 let no_export : bytes := " exports no function of the source."
 
-// A core library has no command entry point. All three requests add the
+// A core library has no command entry point. Both requests add the
 // host buffer before optimization. There is no program fallback here.
 let build_core : dialect_choice -> native_room -> u32 -> u32 :=
   | early (native_room (memory, stack)) at -> (
@@ -105,31 +105,41 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
     let _ := match unit_dialect choice first with
       | in_full -> 0
       | in_s0   -> s0_unit first " is in S0. --wasm-core needs the full dialect.";
-    let files  := unit_files first;
-    let place  := wasm_path first;
-    let _      := check_place place files;
-    let types  := core_path files place typed  ".d.ts";
-    let abi    := core_path files place mapped ".abi.json";
-    let glue   := core_path files place js     ".js";
-    let format := match true with
-      | _ when js     -> core_js
-      | _ when mapped -> core_map
-      | _             -> core_raw;
-    let kind := core_exports (count, imported, format);
-    let (declarations, fields, wasm) := wasm_library files kind;
-    let _ := match glue with
+    let files := unit_files first;
+    let place := wasm_path first;
+    let _     := check_place place files;
+    let types := core_path files place typed  ".d.ts";
+    let abi   := core_path files place mapped ".abi.json";
+    let glue  := core_path files place js     ".js";
+    let kind  := core_exports (count, imported, js);
+    let (declarations, fields, module) := wasm_library files kind;
+    // Two builds can have identical code but different source field order.
+    // Use the same inputs for every host. This key detects accidental mixups.
+    let id  := cache_key module fields 0;
+    let map := core_map fields id;
+    let _   := match glue with
       | 0 -> 0
       | _ -> (
         let script := file (sibling_path (literal "core.js"));
-        publish_binding glue (cat (literal "const layout = ") fields script)
+        publish_binding glue (cat (literal "const layout = ") map script)
       );
     let _ := match abi with
       | 0 -> 0
-      | _ -> publish_binding abi fields;
+      | _ -> publish_binding abi map;
     let _ := match types with
       | 0 -> 0
-      | _ -> publish_binding types declarations;
-    publish_wasm place wasm
+      | _ -> (
+        let note := cat (literal "// Lyren build ") id (literal "\n");
+        publish_binding types (append note declarations)
+      );
+    // Custom section with an 11-byte name and 16 ASCII hex digits.
+    publish_wasm place (cat module (literal "\x00\x1c\x0blyren.build") id)
+  )
+
+let core_map : u32 -> u32 -> u32 :=
+  | fields id -> (
+    let key := cat (literal "{\"buildId\":\"") id (literal "\",");
+    append key (slice fields 1 (length fields))
   )
 
 let core_path : bytes -> u32 -> bool -> bytes -> u32 :=
@@ -143,26 +153,19 @@ let core_path : bytes -> u32 -> bool -> bytes -> u32 :=
 
 // A and G put a zero-terminated JSON map before the declarations. Only
 // G uses source types. Pass only the Wire module to the core writer.
-let core_format := (
-  | core_raw
-  | core_map
-  | core_js
-)
-
 let library_kind := (
-  | core_exports (u32, bool, core_format)
+  | core_exports (u32, bool, bool)
   | jspi_entry
 )
 
 let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
   | files kind -> (
     let (parser, request, imported, mapped) := match kind with
-      | core_exports (count, host, format) -> (
-        let (prefix, abi) := match format with
-          | core_raw -> ("B", false)
-          | core_map -> ("A", true)
-          | core_js  -> ("G", true);
-        ("I", core_request count prefix, host, abi)
+      | core_exports (count, host, js) -> (
+        let prefix := match js with
+          | false -> "A"
+          | true  -> "G";
+        ("I", core_request count prefix, host, true)
       )
       | jspi_entry -> ("J", "J", false, false);
     let unit := accepted_image files (joined_source files) for_program parser;

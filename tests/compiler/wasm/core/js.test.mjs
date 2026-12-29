@@ -57,6 +57,43 @@ test('success and each active failure recover source fields', async () => {
   assert.throws(() => api.read([{ ...cell, mark: 256 }], 0), RangeError)
 })
 
+test('the loader checks both code and source layout before instantiation', async () => {
+  const src = dir + '/order.lyr'
+  const variants = [
+    ['left', 'f64, u32', 'xs[0], 7', [1.25, 7]],
+    ['right', 'u32, f64', '7, xs[0]', [7, 1.25]],
+    ['other', 'f64, u32', 'xs[0], 8', [1.25, 8]],
+  ]
+  for (const [name, pair, body, value] of variants) {
+    writeFileSync(src, `let env.core.(num.(f64, u32), array.(slice), effect.(fail), failure.(bounds))
+
+let {pub} sample : slice f64 -> (${pair}) / fail bounds :=
+  | xs -> (${body})
+`)
+    const app = await library(name, src, '--abi')
+    assert.deepEqual(app.sample([1.25]), { ok: true, value })
+  }
+  const stem = dir + '/left'
+  const { instantiate } = await import(pathToFileURL(stem + '.js'))
+  for (const name of ['right', 'other']) {
+    const wasm = readFileSync(dir + '/' + name + '.wasm')
+    await assert.rejects(instantiate({ wasm }), /build/i)
+  }
+  const bytes = readFileSync(stem + '.wasm')
+  const sections = WebAssembly.Module.customSections(new WebAssembly.Module(bytes),
+    'lyren.build')
+  assert.equal(sections.length, 1)
+  const { buildId } = JSON.parse(readFileSync(stem + '.abi.json'))
+  assert.match(buildId, /^[a-f0-9]{16}$/)
+  assert.equal(Buffer.from(sections[0]).toString(), buildId)
+  assert.ok(readFileSync(stem + '.d.ts', 'utf8').includes(buildId))
+  const empty = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)
+  await assert.rejects(instantiate({ wasm: empty }), /build/i)
+  const section = Buffer.from('\x00\x1c\x0blyren.build' + buildId)
+  const duplicate = Buffer.concat([bytes, section])
+  await assert.rejects(instantiate({ wasm: duplicate }), /build/i)
+})
+
 test('aligned slices, named failures and a log callback', async () => {
   const src = dir + '/extra.lyr'
   writeFileSync(src, `let env.core.(num.(u8, f64), array.(slice))

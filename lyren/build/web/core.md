@@ -17,6 +17,13 @@ of a call, the error tags or the layout in memory. Rebuild and test your
 host adapter with the module. A build replaces only the files you request,
 so use a fresh output directory when changing options.
 
+Each core module carries a `lyren.build` custom section. Its 16 ASCII hex
+digits depend on the compiled code and source field map. The ID also
+appears in the declaration comment and in `buildId` in the map. The JS
+loader rejects a missing, duplicate or mismatched ID before instantiation.
+If this happens, deploy the files together and preserve custom sections.
+The ID detects accidental mixups. It provides no authenticity guarantee.
+
 The generated module keeps memory, offsets and failure tags private. If
 you write a host, keep [raw calls](#read-the-source-field-map) inside it. See
 [Choose an interface](../wasm.md#choose-an-interface) for the generated
@@ -237,9 +244,9 @@ Add `--abi` to write `NAME.abi.json` beside `NAME.wasm`. It works with or
 without `--types`. Both options leave the Wasm bytes unchanged.
 
 `version` identifies the JSON format only. `scope: "same-build"` tells a
-reader when the map applies. Neither field identifies the module or
-guarantees ABI compatibility. Two maps with the same version can describe
-different layouts. If an older map lacks `scope` or a fallible function's
+reader when the map applies. Check `buildId` against the module even if
+the version matches. Two maps with the same version can describe
+different layouts. If an older map lacks `buildId` or a fallible function's
 `okTag`, regenerate the module and the map together.
 
 In [fields.lyr](../../../tests/compiler/wasm/core/fields.lyr), `pure`
@@ -259,7 +266,12 @@ import { readFile } from 'node:fs/promises'
 const stem = process.argv[2]
 const map = JSON.parse(await readFile(stem + '.abi.json', 'utf8'))
 if (map.version !== 1 || map.scope !== 'same-build') throw new Error('Unknown map format')
-const { instance } = await WebAssembly.instantiate(await readFile(stem + '.wasm'))
+const module = await WebAssembly.compile(await readFile(stem + '.wasm'))
+const ids = WebAssembly.Module.customSections(module, 'lyren.build')
+if (ids.length !== 1 || Buffer.from(ids[0]).toString() !== map.buildId) {
+  throw new Error('Use the module and field map from the same build')
+}
+const instance = new WebAssembly.Instance(module)
 const { host_buffer, memory, pure, sample } = instance.exports
 const [base] = host_buffer()
 const xs = new Float64Array(memory.buffer, base >>> 0, 1)
@@ -286,8 +298,9 @@ JS
 The first two lines both give `[ 1.25, 7 ]`. The raw results were
 `[1.25, 7]` and `[0, 7, 1.25]`. The last line gives `bounds`.
 
-Reversing the two fields of `sample` can leave the Wasm bytes and the raw
-TypeScript signature unchanged. The [field order test](../../../tests/compiler/wasm/core/abi.test.mjs)
+Reversing the two fields of `sample` changes the build ID even when the
+Wasm instructions and raw TypeScript signature stay the same.
+The [field order test](../../../tests/compiler/wasm/core/abi.test.mjs)
 rebuilds that export and reads `[7, 1.25]` with the new map.
 
 ### Map version 1
@@ -371,14 +384,15 @@ node --test tests/compiler/wasm/core/*.test.mjs
 
 ## Compiler path
 
-The CLI sends `B` (raw), `A` (raw with `--abi`) or `G` (`--js`) and the checked unit to
+The CLI sends `A` (raw) or `G` (`--js`) and the checked unit to
 [`next_coda`](../../coda/README.md). With an explicit size, a `+` and a
 little-endian u32 byte count follow the request letter.
 [The library writer](../../coda/core_library.lyr) emits the declarations,
 a zero byte and the Wire v2 module. Request `A` prefixes this with
 [the JSON map](../../coda/core_abi.lyr) and a zero byte. Request `G` keeps
 this prefix and [writes source types](../../coda/core_js.lyr). The CLI
-embeds the map in the [JS adapter](core.js). The map uses
+uses the map for the build ID even when no sidecars are requested.
+With `--js` it embeds the map in the [JS adapter](core.js). The map uses
 [the failure order](../../coda/failures.lyr) and the same column indices
 as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes through
 the same signature and export tables as user functions.

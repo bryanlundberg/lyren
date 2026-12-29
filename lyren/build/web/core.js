@@ -122,7 +122,13 @@ function result(fn, raw) {
 
 export async function instantiate({ wasm, write } = {}) {
   const bytes = wasm ?? await load()
-  const { instance } = await WebAssembly.instantiate(bytes, { env: { write } })
+  const module = await WebAssembly.compile(bytes)
+  const ids = WebAssembly.Module.customSections(module, 'lyren.build')
+  if (ids.length !== 1 || ids[0].byteLength !== layout.buildId.length ||
+      new TextDecoder().decode(ids[0]) !== layout.buildId) {
+    throw new Error('Load the JS and Wasm files from the same Lyren build')
+  }
+  const instance = await WebAssembly.instantiate(module, { env: { write } })
   const guest = instance.exports
   const [base, size] = guest.host_buffer().map(n => n >>> 0)
   const buffer = new DataView(guest.memory.buffer, base, size)

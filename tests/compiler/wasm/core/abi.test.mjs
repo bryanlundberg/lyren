@@ -115,17 +115,23 @@ test('the map locates the second padded record and its result columns', () => {
     ['record', 4, 55.5, 24])
 })
 
-test('imported memory uses the same map, including after growth', () => {
+test('imported memory changes the build ID but preserves layouts after growth', () => {
   const stem = dir + '/host'
   const flags = ['--types', '--host-buffer', '8']
   library('fixed', fields, ...flags, '--abi')
   const result = build(stem, fields, '--abi', '--import-memory', ...flags)
   assert.equal(result.status, 0, result.stderr)
-  for (const ext of ['.abi.json', '.d.ts']) {
-    assert.deepEqual(readFileSync(stem + ext), readFileSync(dir + '/fixed' + ext))
-  }
+  const { buildId, ...host } = JSON.parse(readFileSync(stem + '.abi.json'))
+  const { buildId: fixedId, ...fixed } = JSON.parse(readFileSync(dir + '/fixed.abi.json'))
+  assert.notEqual(buildId, fixedId)
+  assert.deepEqual(host, fixed)
+  const types = readFileSync(stem + '.d.ts', 'utf8')
+  assert.ok(types.includes(buildId))
+  assert.equal(types.replace(buildId, fixedId), readFileSync(dir + '/fixed.d.ts', 'utf8'))
   const module = new WebAssembly.Module(readFileSync(stem + '.wasm'))
-  const { exports: map } = JSON.parse(readFileSync(stem + '.abi.json', 'utf8'))
+  const { exports: map } = host
+  const [id] = WebAssembly.Module.customSections(module, 'lyren.build')
+  assert.equal(Buffer.from(id).toString(), buildId)
   const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
   const initial = new DataView(layout).getUint32(0, true)
   const memory = new WebAssembly.Memory({ initial })
