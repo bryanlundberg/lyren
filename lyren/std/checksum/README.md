@@ -55,8 +55,8 @@ add y (of x) = of (x ++ y)
   this repository, and `fnv.byte b h` adds a single byte. The key of a map in a program
   wants a [hash](../next/hash.md) of 64 bits.
 
-`crc32` divides four bytes in one step, with eight tables of 16 numbers for the four
-bits at each place of a word. `adler32` adds 5,552 bytes before it takes a remainder,
+`crc32` divides four bytes in one step, with four tables of 256 numbers for the four
+bytes of a word. `adler32` adds 5,552 bytes before it takes a remainder,
 the most for which no sum passes 32 bits. It takes eight of them in one step, as two
 words with the even and the odd bytes apart. Both look at the length once for a step.
 
