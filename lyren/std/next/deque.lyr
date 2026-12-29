@@ -27,46 +27,88 @@ let {pub} size : ref (deque a) -> u32 :=
 
 // A loan of the item behind the first n, or none.
 let {pub} at : u32 -> ref (deque a) -> option (ref a) :=
-  | n d when n < d.count -> held (slot_of n d) d
+  | n d when n < d.count -> (
+    let slots := vec.len d.slots;
+    let slot  := d.head + n & slots - 1;
+    match slot < slots with
+      | true  -> inside d.slots[slot]
+      | false -> none
+  )
   | _ _ -> none
 
 let {pub} first : ref (deque a) -> option (ref a) :=
-  | d -> held d.head d
+  | d -> (
+    let slot := d.head;
+    match slot < vec.len d.slots with
+      | true  -> inside d.slots[slot]
+      | false -> none
+  )
 
 let {pub} last : ref (deque a) -> option (ref a) :=
-  | d -> held (slot_of (d.count - 1) d) d
-
-// Without slots the mask is all ones, and no slot has that number.
-let slot_of : u32 -> ref (deque a) -> u32 :=
-  | n d -> d.head + n & vec.len d.slots - 1
-
-let held : u32 -> ref (deque a) -> option (ref a) :=
-  | slot d when slot < vec.len d.slots -> inside d.slots[slot]
-  | _ _ -> none
+  | d -> (
+    let slots := vec.len d.slots;
+    let slot  := d.head + d.count - 1 & slots - 1;
+    match slot < slots with
+      | true  -> inside d.slots[slot]
+      | false -> none
+  )
 
 let inside : ref (option a) -> option (ref a) :=
   | (some x) -> some x
   | none     -> none
 
 let {pub} push_back : a -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
-  | x d -> match vec.len d.slots with
-    | 0     -> begin x d
-    | slots -> (
-      let count := d.count;
-      let mask  := grow slots count d - 1;
-      insert (d.head + count & mask) count x d
-    )
+  | x d -> (
+    let slots := vec.len d.slots;
+    let count := d.count;
+    match count < slots with
+      | true  -> (
+        let slot := d.head + count & slots - 1;
+        match slot < slots with
+          | true  -> (
+            let _ := mem.replace d.slots[slot] (some x);
+            d.count := count + 1;
+          )
+          | false -> ()
+      )
+      | false -> push_back_slow slots count x d
+  )
+
+let push_back_slow :
+  u32 -> u32 -> a -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ x d -> begin x d
+  | slots count x d -> (
+    let mask := grow slots count d - 1;
+    insert (d.head + count & mask) count x d
+  )
 
 let {pub} push_front : a -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
-  | x d -> match vec.len d.slots with
-    | 0     -> begin x d
-    | slots -> (
-      let count := d.count;
-      let mask  := grow slots count d - 1;
-      let slot  := d.head - 1 & mask;
-      d.head := slot;
-      insert slot count x d
-    )
+  | x d -> (
+    let slots := vec.len d.slots;
+    let count := d.count;
+    match count < slots with
+      | true  -> (
+        let slot := d.head - 1 & slots - 1;
+        match slot < slots with
+          | true  -> (
+            d.head := slot;
+            let _ := mem.replace d.slots[slot] (some x);
+            d.count := count + 1;
+          )
+          | false -> ()
+      )
+      | false -> push_front_slow slots count x d
+  )
+
+let push_front_slow :
+  u32 -> u32 -> a -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ x d -> begin x d
+  | slots count x d -> (
+    let mask := grow slots count d - 1;
+    let slot := d.head - 1 & mask;
+    d.head := slot;
+    insert slot count x d
+  )
 
 // The first item of all makes the first slot, so an evaluator sees what a slot takes.
 let begin : a -> mut (deque a) -> () / alloc, fail oom, state :=
@@ -90,24 +132,27 @@ let put : u32 -> a -> mut (deque a) -> () / state :=
 
 let {pub} pop_front : mut (deque a) -> option a / state :=
   | d when 0 < d.count -> (
-    let count := d.count;
+    let slots := vec.len d.slots;
     let slot  := d.head;
-    d.head := slot_of 1 d;
-    d.count := count - 1;
-    take slot d
+    d.head := slot + 1 & slots - 1;
+    d.count := d.count - 1;
+    match slot < slots with
+      | true  -> mem.replace d.slots[slot] none
+      | false -> none
   )
   | _                  -> none
 
 let {pub} pop_back : mut (deque a) -> option a / state :=
   | d when 0 < d.count -> (
-    d.count := d.count - 1;
-    take (slot_of d.count d) d
+    let slots := vec.len d.slots;
+    let count := d.count - 1;
+    let slot  := d.head + count & slots - 1;
+    d.count := count;
+    match slot < slots with
+      | true  -> mem.replace d.slots[slot] none
+      | false -> none
   )
   | _                  -> none
-
-let take : u32 -> mut (deque a) -> option a / state :=
-  | slot d when slot < vec.len d.slots -> mem.replace d.slots[slot] none
-  | _ _ -> none
 
 // Take in a loan of each item, the first one first.
 let {pub} look : (b -> ref a -> b / e) -> b -> ref (deque a) -> b / diverge, e :=
@@ -115,8 +160,9 @@ let {pub} look : (b -> ref a -> b / e) -> b -> ref (deque a) -> b / diverge, e :
 
 let look_from : (b -> ref a -> b / e) -> b -> u32 -> ref (deque a) -> b / diverge, e :=
   | step so_far n d when n < d.count -> (
-    let slot := slot_of n d;
-    match slot < vec.len d.slots with
+    let slots := vec.len d.slots;
+    let slot  := d.head + n & slots - 1;
+    match slot < slots with
       | true  -> look_from step (looked step so_far d.slots[slot]) (n + 1) d
       | false -> so_far
   )
@@ -129,11 +175,13 @@ let looked : (b -> ref a -> b / e) -> b -> ref (option a) -> b / e :=
 // Replace the item behind the first n and give that item back. Without one
 // there the new item is dropped.
 let {pub} replace : u32 -> a -> mut (deque a) -> option a / state :=
-  | n x d when n < d.count -> trade (slot_of n d) x d
-  | _ _ _ -> none
-
-let trade : u32 -> a -> mut (deque a) -> option a / state :=
-  | slot x d when slot < vec.len d.slots -> mem.replace d.slots[slot] (some x)
+  | n x d when n < d.count -> (
+    let slots := vec.len d.slots;
+    let slot  := d.head + n & slots - 1;
+    match slot < slots with
+      | true  -> mem.replace d.slots[slot] (some x)
+      | false -> none
+  )
   | _ _ _ -> none
 
 // Let the items behind the first i and the first j trade places.
@@ -143,6 +191,10 @@ let {pub} swap : u32 -> u32 -> mut (deque a) -> () / state :=
     vec.swap from (slot_of j d) d.slots
   )
   | _ _ _ -> ()
+
+// Without slots the mask is all ones, and no slot has that number.
+let slot_of : u32 -> ref (deque a) -> u32 :=
+  | n d -> d.head + n & vec.len d.slots - 1
 
 // The first n items go behind the others. In a full row that only moves the start.
 let {pub} rotate : u32 -> mut (deque a) -> () / state, diverge :=
