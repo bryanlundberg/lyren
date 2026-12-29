@@ -1,0 +1,175 @@
+// Four passes over one graph. Keep the cached and rebuilt payloads apart.
+let env.core.(
+  arith.(div, rem),
+  array.(vec),
+  bool.(decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(bounds, oom, out_of_range),
+  mem.(alloc, arena, mut),
+  num.(u8, u16, u32),
+  result.(err, ok),
+)
+
+let env.std.(cmp.(max), host.(exit, failure, print, read_input_into, success, warn))
+
+let storage := arena 16000000
+
+let main :
+  () -> exit / alloc, io, state, fail bounds, fail out_of_range, fail oom, diverge :=
+  | () -> (
+    let input : vec u8 := mut (vec.empty_in storage ());
+    match size 0 input with
+      | 0 -> refused ()
+      | n -> run n
+  )
+
+// Leading zeros are allowed. Read one byte beyond LF to require EOF.
+let size : u32 -> mut (vec u8) -> u32 / alloc, io, state, fail oom, diverge :=
+  | n input -> match read_input_into 1 input with
+    | ok 1 when 0 < vec.len input -> (
+      let digit := input[0];
+      vec.truncate 0 input;
+      match digit with
+        | 10 -> finished n input
+        | _ when 48 ≤ digit ∧ digit ≤ 57 ∧ n ≤ 10000 ->
+          size (n * 10 + u32 digit - 48) input
+        | _                                          -> 0
+    )
+    | _                           -> 0
+
+let finished : u32 -> mut (vec u8) -> u32 / alloc, io, state, fail oom :=
+  | n input -> match read_input_into 1 input with
+    | ok 0 when (n = 1000) ∨ (n = 10000) ∨ (n = 100000) -> n
+    | _                                                 -> 0
+
+let refused : () -> exit / io :=
+  | () -> (
+    warn "lyr: The tool stopped early.";
+    failure 1
+  )
+
+let node := (
+  left     : u16,
+  right    : u16,
+  local    : u8,
+  revision : u8,
+  cached   : u8,
+  fresh    : u8,
+)
+
+let mismatch := (
+  | wrong_count
+  | wrong_value
+)
+
+let run :
+  u32 -> exit / alloc, io, state, fail bounds, fail out_of_range, fail oom, diverge :=
+  | n -> (
+    let graph : vec node := mut (vec.empty_in storage ());
+    construct n graph;
+    match with (attempt mismatch) (passes n graph) with
+      | err _ -> refused ()
+      | ok (cold, warm, leaf, root) -> (
+        let line := "nodes=${cold} unchanged=${warm} leaf=${leaf} shared=${root}\n";
+        match print line with
+          | ok () -> success
+          | err _ -> failure 1
+      )
+  )
+
+// The largest parent is 49999. Nodes zero and one have no second edge.
+let construct :
+  u32 -> mut (vec node) -> () / alloc, state, fail oom, fail out_of_range, diverge :=
+  | n graph when vec.len graph < n -> (
+    let i     := vec.len graph;
+    let right := match i with
+      | 0 -> 0
+      | _ -> div (i - 1) 3;
+    let next := node (
+      left     := u16 (div i 2),
+      right    := u16 right,
+      local    := 1,
+      revision := 0,
+      cached   := 0,
+      fresh    := 0,
+    );
+    match vec.push next graph with
+      | ok _  -> construct n graph
+      | err _ -> fail (oom ())
+  )
+  | _ _ -> ()
+
+let passes :
+  u32 -> mut (vec node) ->
+    (u32, u32, u32, u32)
+      / state, fail bounds, fail out_of_range, fail mismatch, diverge :=
+  | n graph -> (
+    let cold := measure n graph;
+    let warm := measure 0 graph;
+    graph[n - 1].local := 2;
+    let leaf := measure 1 graph;
+    graph[0].local := 3;
+    let root := measure n graph;
+    (cold, warm, leaf, root)
+  )
+
+let measure :
+  u32 -> mut (vec node) ->
+    u32 / state, fail bounds, fail out_of_range, fail mismatch, diverge :=
+  | expected graph -> (
+    let count := update 0 0 graph;
+    verify 0 graph;
+    match count with
+      | _ when count = expected -> count
+      | _                       -> fail wrong_count
+  )
+
+// A new revision forces work even if the payload stays the same.
+let update :
+  u32 -> u32 -> mut (vec node) ->
+    u32 / state, fail bounds, fail out_of_range, diverge :=
+  | i count graph when i < vec.len graph -> (
+    let left     := u32 graph[i].left;
+    let right    := u32 graph[i].right;
+    let local    := u32 graph[i].local;
+    let revision := match i with
+      | 0 -> local
+      | 1 -> max local (u32 graph[left].revision)
+      | _ -> max local (max (u32 graph[left].revision) (u32 graph[right].revision));
+    match decide_bool (revision = u32 graph[i].revision) with
+      | true  -> update (i + 1) count graph
+      | false -> (
+        let a := match i with
+          | 0 -> 0
+          | _ -> u32 graph[left].cached;
+        let b := match i with
+          | 0 -> 0
+          | 1 -> 0
+          | _ -> u32 graph[right].cached;
+        graph[i].cached := u8 (rem (i + local + 3 * a + b) 251);
+        graph[i].revision := u8 revision;
+        update (i + 1) (count + 1) graph
+      )
+  )
+  | _ count _ -> count
+
+// Recompute both parents from i. Only the local input and earlier fresh
+// payloads contribute to the reference value.
+let verify :
+  u32 -> mut (vec node) ->
+    () / state, fail bounds, fail out_of_range, fail mismatch, diverge :=
+  | i graph when i < vec.len graph -> (
+    let a := match i with
+      | 0 -> 0
+      | _ -> u32 graph[div i 2].fresh;
+    let b := match i with
+      | 0 -> 0
+      | 1 -> 0
+      | _ -> u32 graph[div (i - 1) 3].fresh;
+    let value := u8 (rem (i + u32 graph[i].local + b + 3 * a) 251);
+    graph[i].fresh := value;
+    match decide_bool (value = graph[i].cached) with
+      | true  -> verify (i + 1) graph
+      | false -> fail wrong_value
+  )
+  | _ _ -> ()
