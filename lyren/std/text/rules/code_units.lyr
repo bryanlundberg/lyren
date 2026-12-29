@@ -3,7 +3,9 @@
 let env.core.(
   arith.(div, mod),
   array.(slice),
-  mem.(ref),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
@@ -134,3 +136,62 @@ let before_from : ref (slice u8) -> u32 -> u32 -> u32 :=
       | _                             -> before_from text at (width + 1)
   )
   | _ at _ -> at - 1
+
+// The writer and the comparison take a scalar from their caller. Keep
+// the arithmetic wide until the lead is known to fit in one byte.
+let {pub} width : u32 -> u32 :=
+  | code when code < 128   -> 1
+  | code when code < 2048  -> 2
+  | code when code < 65536 -> 3
+  | _                      -> 4
+
+let {pub} write_scalar : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
+  | region code at -> (
+    let left := width code - 1;
+    let lead := first_byte code left;
+    match lead with
+      | _ when lead < 256 ∧ at < slice.len region -> (
+        region[at] := u8 lead;
+        put_rest region code left (at + 1)
+      )
+      | _                                         -> none
+  )
+
+let first_byte : u32 -> u32 -> u32 :=
+  | code 0 -> code
+  | code 1 -> 192 + div code 64
+  | code 2 -> 224 + div code 4096
+  | code _ -> 240 + div code 262144
+
+let put_rest : mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
+  | _ _ 0 at -> some at
+  | region code left at when at < slice.len region -> (
+    region[at] := later_byte code left;
+    put_rest region code (left - 1) (at + 1)
+  )
+  | _ _ _ _ -> none
+
+// A continuation holds six bits. The last one has the lowest.
+let later_byte : u32 -> u32 -> u8 :=
+  | code 1 -> 128 + u8 (mod code 64)
+  | code 2 -> 128 + u8 (mod (div code 64)   64)
+  | code _ -> 128 + u8 (mod (div code 4096) 64)
+
+// The S0 caller has already read the lead byte. Check the remaining
+// bytes from next without assuming that the slice is valid UTF-8.
+let {pub} matches : u32 -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | code lead text next -> (
+    let left := width code - 1;
+    match lead with
+      | _ when lead = first_byte code left -> is_rest code left text next
+      | _                                  -> false
+  )
+
+let is_rest : u32 -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | _ 0 _ _ -> true
+  | code left text at when at < slice.len text -> (
+    match text[at] with
+      | byte when byte = later_byte code left -> is_rest code (left - 1) text (at + 1)
+      | _                                     -> false
+  )
+  | _ _ _ _ -> false

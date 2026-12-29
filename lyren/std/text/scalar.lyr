@@ -3,64 +3,23 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
-let env.package.text.rules.code_units.(previous, read_scalar)
+let env.package.text.rules.code_units.(matches, previous, read_scalar, write_scalar)
+let {pub} env.package.text.rules.code_units.(width)
 
-// How many bytes a scalar takes.
-let {pub} width : u32 -> u32 :=
-  | code -> match code with
-    | _ when code < 128   -> 1
-    | _ when code < 2048  -> 2
-    | _ when code < 65536 -> 3
-    | _                   -> 4
-
-// Put a scalar into a region from an index on. The answer is the index after
-// it. The program stops where the region ends, as put does.
+// Preserve the bounds trap of put on a short region or an invalid byte.
 let {pub} into : bytes -> u32 -> u32 -> u32 :=
-  | region code at -> (
-    let left := width code - 1;
-    let _    := put (region, at, first_byte code left);
-    put_rest region code left (at + 1)
-  )
+  | region code at ->
+    let (fits, stop) := write_scalar region code at
+    match fits with
+      | true  -> stop
+      | false -> put (region, size region, 0)
 
-// The first byte says how many follow it and holds the highest bits.
-let first_byte : u32 -> u32 -> u32 :=
-  | code left -> match left with
-    | 0 -> code
-    | 1 -> 192 + code / 64
-    | 2 -> 224 + code / 4096
-    | _ -> 240 + code / 262144
-
-let put_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | region code left at -> match left with
-    | 0 -> at
-    | _ -> (
-      let _ := put (region, at, later_byte code left);
-      put_rest region code (left - 1) (at + 1)
-    )
-
-// The other ones hold six bits each. The last one has the lowest.
-let later_byte : u32 -> u32 -> u32 :=
-  | code left -> match left with
-    | 1 -> 128 + code % 64
-    | 2 -> 128 + code / 64   % 64
-    | _ -> 128 + code / 4096 % 64
-
-// Whether a scalar stands at this index of the text.
+// The S0 range check uses word arithmetic. If the end wraps around,
+// reading the first byte still traps as it did before.
 let {pub} is_at : u32 -> bytes -> u32 -> bool :=
-  | code text at -> (
-    let left := width code - 1;
-    match true with
-      | _ when size text < at + left + 1             -> false
-      | _ when get (text, at) = first_byte code left -> is_rest code left text (at + 1)
-      | _                                            -> false
-  )
-
-let is_rest : u32 -> u32 -> bytes -> u32 -> bool :=
-  | code left text at -> match left with
-    | 0 -> true
-    | _ when get (text, at) = later_byte code left ->
-      is_rest code (left - 1) text (at + 1)
-    | _                                            -> false
+  | code text at -> match size text < at + width code with
+    | true  -> false
+    | false -> matches code (get (text, at)) text (at + 1)
 
 // The code point at an index, and the index after it. A byte that does not start
 // a scalar, as in a text that is cut or damaged, counts alone as U+FFFD.
