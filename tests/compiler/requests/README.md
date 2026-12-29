@@ -86,7 +86,10 @@ as [suite 52](../coda/graph/README.md#passes). For each row the filter checks
 a positive divisor at place 1, a product below 2^32 at place 2 and a use of
 `test_scaled` with the literal in the proposed graph at place 3. The three
 `apply` rows must give `K`. A zero divisor must give `E38@1`, and each
-overflow must give `E38@2`. This tests the link to the emitted comparisons
+overflow must give `E38@2`. In `scale_high_wrap` the product of 3 and
+2147483648 wraps to 2147483648. Both graphs return 1 at input 2, so
+suite 52 also runs them at that wrapped word. Only `apply` may remove
+the division. This tests the link to the emitted comparisons
 for those constants. It leaves the general correctness of the optimizer open.
 
 Each of these changes made the suite fail:
