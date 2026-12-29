@@ -270,6 +270,15 @@ general, so uses at two widths would be a type error in full Lyren, and they are
 `unsupported generic` here. A clause whose number nothing in the type of the local
 holds, as in `keep (| n -> n + 1)`, waits on, as before.
 
+The local may also hold the very arrow of a clause whose input is still
+unknown. In `let fs := ((| s -> s), true); let (f, x) := fs; f x`, the call
+tells us that `s` is a boolean. Before leaving the block, told_after_uses
+tries the same proof again for the local that holds the arrow. Both the
+input and the result must be complete, copyable and free of loans and
+functions. A second waiting input or a suggestion prevents the retry.
+The binding stays monomorphic. See
+[TYP.TERM.131 and 135–142](../.x/tests/types/terms/held.lyr).
+
 ## A number that the calls fix
 
 The number of `n` in `let dbl := | n m -> n * 2` stays open past the end of `dbl`, see
