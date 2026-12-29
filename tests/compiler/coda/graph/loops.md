@@ -330,3 +330,26 @@ have other readers. The [edits](bounds.txt) remove either extra read
 and test both signs of 4095 and 4096. In `wide`, the scales differ by
 2^32 + 1, so the high half changes from 1 to 4 when the low half is 3.
 Check the two halves in [arithmetic.txt](arithmetic.txt).
+
+## Entry turns
+
+In [rise](modules/entry_turns.coda), `x` is between 0 and 7. From
+`8*x` to `9*x + 4` the distance is 4 through 11. Stepping by 3 takes
+two through four turns. The last load is at most at byte 12 and the
+exit index is at least 8. In `fall` the inclusive distance is `12 - x`.
+Stepping down by 2 takes three through six turns. The
+[rewrite](modules/entry_turns_less.coda) drops both checks in each
+function. Tightening either by one in [bounds.txt](bounds.txt) keeps it.
+
+The positive part of `3 - x` in `split` ends at 3. In `closed`, the
+comparison includes the endpoint and the bound is 4. In `wrapped`, the
+modular gap is 9 through 16, but at zero the seed is −8 and the limit
+is 1. The exit check must still trap. In `overflow 7`, stepping from
+−8 to −1 by 2 wraps and enters the body a fifth time. In `other` the
+two variables can differ. See [calls](remaining_actions.txt) and
+[instruction counts](steps.txt).
+
+[distances.lyr](distances.lyr) checks the four corners of each pair
+of sampled intervals with steps 1 through 17. Use a short arc containing
+the actual gap. Check the overshoot and turn count by quotient and
+remainder, including zero when the loop skips its body.

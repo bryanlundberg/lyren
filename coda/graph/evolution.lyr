@@ -153,12 +153,12 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
     | affine.fixed step -> (
       let (low, high, changing) := limit b h k;
       let (first, last) := notes.endpoints b v;
-      let gap := match first with
-        | _ when first = last -> affine.unknown
-        | _ when low = high   -> affine.unknown
-        | _ when down         -> on_entry b h (v + 1, 1, 0) (affine.form b k)
-        | _                   -> on_entry b h (affine.form b k) (v + 1, 1, 0);
       let top := bounds.most;
+      let gap := match true with
+        | _ when changing     -> (0, top)
+        | _ when first = last -> (0, top)
+        | _ when low = high   -> (0, top)
+        | _                   -> entry_arc b h v k down;
       match true with
         | _ when changing -> (0, 0)
         | _ when down     ->
@@ -167,14 +167,31 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
         | _               -> trips first last step low high gap closed
     )
 
+// Both expressions must be available on the same incoming jump.
+// At this point the bounds still describe the path into the loop.
+let entry_arc : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | b h v k down -> match entry b h with
+    | 0    -> (0, bounds.most)
+    | edge -> (
+      let seed := affine.incoming b edge (v + 1, 1, 0);
+      let end  := affine.form b k;
+      match down with
+        | true  -> path_arc b seed end
+        | false -> path_arc b end  seed
+    )
+
 // An inclusive upper bound needs an exclusive successor. At the greatest
 // word the guard cannot fail, so do not infer a finite trip count.
-let trips : u32 -> u32 -> u32 -> u32 -> u32 -> affine.distance -> u32 -> (u32, u32) :=
+let trips : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
   | first last step low high gap closed -> match high + closed with
     | end when end < high -> (0, 0)
-    | end -> match gap with
-      | affine.fixed d -> bounds.turns_at_gap last step (d + closed) end
-      | affine.unknown -> bounds.turns first last step (low + closed) end
+    | end -> (
+      let (a, z) := gap;
+      match a with
+        | _ when a = z -> bounds.turns_at_gap last step (a + closed) end
+        | _ ->
+          bounds.turns_in first last step (low + closed) end (a + closed, z + closed)
+    )
 
 let path := (
   | untracked
@@ -262,15 +279,18 @@ let initial : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
 
 // Both the guard and the comparisons in the loop use this jump to
 // recover the initial expressions. Count edges, not predecessors.
+let entry : bytes -> u32 -> u32 :=
+  | b h -> match cells.load b (door h + 2) with
+    | 1 -> affine.entry b h (flow.parent b h + 1)
+    | _ -> 0
+
 let on_entry : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
-  | b h left right -> match cells.load b (door h + 2) with
-    | 1 -> match affine.entry b h (flow.parent b h + 1) with
-      | 0    -> affine.unknown
-      | edge -> (
-        let x := affine.incoming b edge left;
-        affine.difference x (affine.incoming b edge right)
-      )
-    | _ -> affine.unknown
+  | b h left right -> match entry b h with
+    | 0    -> affine.unknown
+    | edge -> (
+      let x := affine.incoming b edge left;
+      affine.difference x (affine.incoming b edge right)
+    )
 
 // A literal may be defined in the header. Any other bound must be
 // available on entry: another input's seed does not bound later visits.
@@ -412,7 +432,10 @@ let {pub} difference : bytes -> u32 -> u32 -> u32 -> ((u32, u32), (u32, u32)) :=
           | 0 -> (0, 0, affine.unknown)
           | _ -> coupled b left right;
         let (span, known) := match start with
-          | affine.unknown -> (on_path b left right, affine.residues b left right 0)
+          | affine.unknown -> (
+            let span := path_arc b left right |> bounds.clip bounds.most;
+            (span, affine.residues b left right 0)
+          )
           | affine.fixed k -> (distance b here h step k, bit_facts.residue k step 0);
         let (low, high) := span;
         let (first, masks) := value_facts.difference b x y known;
@@ -424,15 +447,15 @@ let {pub} difference : bytes -> u32 -> u32 -> u32 -> ((u32, u32), (u32, u32)) :=
 // The operands can predate a branch that narrows their common base.
 // Apply the bounds at the use to the difference of the two forms.
 // Never update the earlier definitions with this path's information.
-let on_path : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+let path_arc : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
   | b left right -> (
     let (a, m, p) := left;
     let (c, n, q) := right;
     match a with
-      | 0 -> (0, bounds.most)
+      | 0 when c = 0 -> (p - q, p - q)
       | _ when a = c -> (
         let (low, high) := value_facts.interval b (a - 1);
-        bounds.affine_arc low high (m - n) (p - q) |> bounds.clip bounds.most
+        bounds.affine_arc low high (m - n) (p - q)
       )
       | _            -> (0, bounds.most)
   )

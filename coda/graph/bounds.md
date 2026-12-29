@@ -533,12 +533,10 @@ After choosing the direction, increase the upper limit and any known gap
 by one for an inclusive test. A limit that could already be the greatest
 word rules out a finite count. The test could stay true across wrap.
 
-For a descending counter, reflect each unsigned word `x` to `most - x`.
-This reverses the two endpoints of each interval and turns `limit <u i`
-into `most - i <u most - limit`. Negate the step and take the gap from the
-limit to the seed. The same increasing progression now detects underflow
-as an overflow. Only the turn count uses the reflected values. All inputs
-keep their original seeds and steps.
+For a countdown, map each word `x` to `most - x` and exchange endpoints.
+This turns `limit <u i` into `most - i <u most - limit`. Negate the step
+and take the gap from limit to seed. Underflow becomes overflow. Only
+the turn count uses this reflection.
 
 Below a given limit the last body index is `seed + n * step` for
 `n = (limit - 1 - seed) / step` rounded down. For one seed, check the
@@ -551,19 +549,20 @@ The smallest seed and largest limit give the most. For counts in `[L, H]`
 with `H > 0` the header sees turns `0..H`, the body `0..H-1` and the exit
 `L..H`. The edge facts have the same lifetime as the other facts of a switch.
 
-The two intervals can overlap even though the limit stays a fixed distance
-from the seed. On the same incoming jump, subtract the seed's affine form
-from the invariant limit's form. If their difference is a constant `d`,
-the limit is `seed + d` modulo 2^32. A wrap here skips the loop. Otherwise
-the counter takes `ceil(d / step)` turns provided the last addition fits.
+On a single incoming jump, subtract the seed's affine form from the
+invariant limit's form. A fixed gap `d` takes `ceil(d / step)` turns or
+zero if `seed + d` wraps. Check that the distance travelled fits from
+zero and that either the greatest seed plus this distance or the greatest
+limit plus the overshoot fits. A gap of 12 with step 4 needs no overshoot.
+A gap of 11 needs one spare unit or the counter could wrap and run again.
 
-Compute the distance travelled with the progression from 0 to `d`. Reject
-a wrap even from 0. Check the greatest seed plus the distance, or the
-greatest limit plus the overshoot. Include zero turns whenever the limit
-could wrap. For instance, a gap of 12 with step 4 needs no overshoot. A
-gap of 11 needs one spare unit at the end. Without it the counter could
-wrap and enter the body again. Keep the independent interval calculation
-when no fixed distance is known.
+For a [varying gap](../../tests/compiler/coda/graph/loops.md#entry-turns)
+first prove the exit addition fits from the independent intervals. Map
+the shared base through the difference and clip its arc to greatest limit
+minus least seed. Round both ends up in units of the step. Keep zero as
+a possibility if the original arc includes zero or a negative difference
+from least limit minus greatest seed through −1, taken modulo 2^32.
+Intersect the counts with the independent ones.
 
 For each saved input shift the seed interval to the first relevant turn
 modulo 2^32. If it splits at zero, keep the full range. Otherwise check
