@@ -150,12 +150,59 @@ let {pub} follows : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | a b m c d n -> match true with
     | _ when b - a = bounds.most -> true
     | _ when d - c = bounds.most -> true
-    | _ when b - a < d - c       -> widened (c - a) (d - a) n (b - a)
-    | _                          -> widened (d - b) (d - a) m (d - c)
+    | _ when b - a < d - c       -> possible (c - a) (d - a) n (b - a) m
+    | _                          -> possible (d - b) (d - a) m (d - c) n
 
-// Allow the narrower arc to move by any amount up to its width.
-// If the enlarged window covers the modulus, nothing can miss it.
-let widened : u32 -> u32 -> u32 -> u32 -> bool :=
-  | first last scale width -> match bounds.most - 15 < width with
-    | true  -> true
-    | false -> bounds.hits first last (lesser scale (0 - scale)) (width + 15)
+// With the wider progression shifted down by one, ask whether a
+// member lies in j*n..j*n+14 for 0 <= j*n <= width. Windows at most
+// 15 bytes apart cover the enlarged interval. If the last window
+// wraps, the part past zero is already covered by the first one.
+let possible : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | first last m width n -> (
+    let step   := lesser m (0 - m);
+    let period := lesser n (0 - n);
+    let cap    := lesser width (bounds.most - 14) + 14;
+    match true with
+      | _ when width = 0   -> bounds.hits first last step 15
+      | _ when period < 16 -> (
+        match cap = bounds.most with
+          | true  -> true
+          | false -> bounds.hits first last step (cap + 1)
+      )
+      | _ -> (
+        // A positive width implies a positive step on the wider
+        // arc. Split its shifted run where the word wraps.
+        let a := first - 1;
+        let z := last - 1;
+        match true with
+          | _ when a < z -> piece a z step cap period
+          | _ when piece (z % step) z step cap period -> true
+          | _ -> piece a bounds.most step cap period
+      )
+  )
+
+let piece : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | a z step cap period -> match cap < a with
+    | true  -> false
+    | false -> near_zero a step ((lesser z cap - a) / step) period
+
+// Does a + step*i have a remainder below 15 for i in 0..count?
+// The last term fits in a word. Reducing a and step preserves this.
+// After the first term only entries into a new period can improve
+// the remainder. Count those crossings from the last one backwards.
+let near_zero : u32 -> u32 -> u32 -> u32 -> bool :=
+  | a step count period -> match a % period with
+    | r when r < 15 -> true
+    | r -> (
+      let t    := step % period;
+      let last := r + count * t;
+      match true with
+        | _ when last < period -> false
+        | _ when t < 16        -> true
+        | _ -> (
+          // At crossing j the excess is (last - j*period) % t.
+          // The new last term is below crossings*t <= last.
+          let crossings := last / period;
+          near_zero (last % period % t) (period % t) (crossings - 1) t
+        )
+    )

@@ -163,23 +163,37 @@ the loop.
 
   Use [entry arcs](checks.md#short-loops) to rule out each order
   separately. Let x range over a..b and y over c..d, in increasing
-  order modulo 2^32 even when b < a or d < c. Keep the stride of
-  the wider arc. A full arc can have lost its stride. In that case
+  order modulo 2^32 even when b < a or d < c. Keep both strides.
+  A full arc can have lost its stride. In that case
   allow every gap at this stage.
 
   Suppose y is on the wider arc. For y to follow x by h in 1..15,
   `y - a = h + (x - a)` must lie in `1..(15 + b - a)`. Test the
   progression from c - a through d - a. If x is on the wider arc,
   use `d - x = h + (d - y)` instead. Its progression runs from
-  d - b through d - a. A window as wide as the modulus covers
-  every word. Check the width before adding 15.
-
-  [These tests](affine_gaps.lyr) allow every byte in the narrower
-  arc, even when only some are reachable. Exchanging the roles
-  cannot rule out another order. For two or more terms in the
-  narrower arc, the wider arc already spans at least their stride.
-  Widening by that much leaves no holes between targets. See
+  d - b through d - a. When the narrower arc is a point or has
+  stride at most 15 the targets cover the entire window. See
   [independent strides](../../tests/compiler/coda/graph/loops.md#independent-strides).
+
+  Otherwise let n be the narrower stride and w its width. Subtract
+  one from the wider progression. The targets now run from j·n to
+  j·n + 14 for j·n in 0..w. Clip to 0..(w + 14), saturating at the
+  largest word. A wrapped tail is already in 0..14. Within this
+  interval ask whether any remainder modulo n is below 15.
+
+  [Split](affine_gaps.lyr) the shifted progression at zero. In the
+  low part the first word is the last word modulo the stride. In
+  each part reduce the first word and stride modulo n to r and t.
+  The last reduced term L = r + count·t still fits in a word.
+  Test r. Later remainders can improve only when a multiple j·n
+  is crossed. The first remainder there is `(L - j*n) % t`.
+
+  For q = floor(L/n) crossings, visit them in reverse. Their
+  remainders form a new progression modulo t with first term
+  `(L % n) % t` and stride `n % t`. Its last term before reduction
+  is below q·t, at most L. Stop when there is no crossing or t
+  is at most 15. The moduli decrease as in Euclid's algorithm.
+  See [finite strides](../../tests/compiler/coda/graph/dependences.md#finite-strides).
 
   When the [difference](affine.lyr) has at most one variable, bound
   it directly too. Subtract scales and offsets modulo 2^32 before

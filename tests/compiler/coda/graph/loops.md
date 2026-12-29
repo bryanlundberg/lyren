@@ -661,3 +661,5 @@ In `mixed` the two masks agree but their inputs are independent.
 With inputs 2 and 0 the starts are 70 and 56. In `over` use 4 for b
 to reach 48 after wrapping. See the [edits](bounds.txt) and compare
 [scalar](remaining_actions.txt) and [vector](vectors.txt) calls.
+The [common stride](dependences.md#common-strides) rules out the
+forward direction in `mixed`.
