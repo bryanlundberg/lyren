@@ -1,0 +1,192 @@
+// Independent finite checks for F1, F2, F5 and F7. These enumerate
+// observations. They do not check proof terms.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+)
+
+// An operand names an earlier term. Both walks reconstruct nodes
+// independently without allocating a recursive value.
+let term := (
+  | literal  u32
+  | boolean  bool
+  | addition (u32, u32)
+  | select   (u32, u32, u32)
+)
+
+let value := (
+  | octet u32
+  | truth bool
+  | invalid
+)
+
+let sort := (
+  | octets
+  | truths
+  | ill_typed
+)
+
+let {pub} trees : u32 -> u32 -> u32 / diverge :=
+  | 399 accepted -> accepted
+  | i accepted   -> trees (i + 1) (accepted + check (tree i))
+
+// 7 leaves, 49 additions and 343 selections.
+let tree : u32 -> term :=
+  | i when i < 7  -> leaf i
+  | i when i < 56 -> addition (div (i - 7) 7, mod i 7)
+  | i -> (
+    let index := i - 56;
+    select (div index 49, mod (div index 7) 7, mod index 7)
+  )
+
+// Four octets, the first number above them and both truth values.
+let leaf : u32 -> term :=
+  | 2 -> literal 127
+  | 3 -> literal 255
+  | 4 -> literal 256
+  | 5 -> boolean false
+  | 6 -> boolean true
+  | i -> literal i
+
+// A typed term whose result has the wrong sort makes the count
+// exceed the number of generated terms.
+let check : term -> u32 / diverge :=
+  | expr -> match infer expr with
+    | ill_typed -> 0
+    | truths    -> (
+      match evaluate expr with
+        | truth _ -> 1
+        | _       -> 400
+    )
+    | octets    -> match evaluate expr with
+      | octet n when n < 256 -> 1
+      | _                    -> 400
+
+let infer : term -> sort / diverge :=
+  | literal n when n < 256 -> octets
+  | literal _              -> ill_typed
+  | boolean _              -> truths
+  | addition (a, b)        -> octets_only (agreed (infer (tree a)) (infer (tree b)))
+  | select (guard, a, b) -> match infer (tree guard) with
+    | truths -> agreed (infer (tree a)) (infer (tree b))
+    | _      -> ill_typed
+
+// The sort that two terms have in common.
+let agreed : sort -> sort -> sort :=
+  | a b -> match a with
+    | octets    -> octets_only b
+    | truths    -> truths_only b
+    | ill_typed -> ill_typed
+
+let octets_only : sort -> sort :=
+  | octets -> octets
+  | _      -> ill_typed
+
+let truths_only : sort -> sort :=
+  | truths -> truths
+  | _      -> ill_typed
+
+let evaluate : term -> value / diverge :=
+  | literal n -> octet n
+  | boolean x -> truth x
+  | addition (a, b) -> (
+    match (evaluate (tree a), evaluate (tree b)) with
+      | (octet x, octet y) -> octet (byte_sum x y)
+      | _                  -> invalid
+  )
+  | select (guard, a, b) -> match evaluate (tree guard) with
+    | truth true  -> evaluate (tree a)
+    | truth false -> evaluate (tree b)
+    | _           -> invalid
+
+let byte_sum : u32 -> u32 -> u32 :=
+  | x y -> mod (x + y) 256
+
+// Compare every byte sum with a conditional subtraction.
+let {pub} sums : u32 -> u32 / diverge :=
+  | i when i < 65536 -> (
+    let a        := div i 256;
+    let b        := mod i 256;
+    let total    := a + b;
+    let expected := match total with
+      | _ when total < 256 -> total
+      | _                  -> total - 256;
+    match byte_sum a b with
+      | n when n = expected -> sums (i + 1)
+      | _                   -> i
+  )
+  | i -> i
+
+// The half-open intervals have natural endpoints. Compare a distance
+// after ordering the starts, so neither endpoint has to fit a word.
+let {pub} ranges : u32 -> u32 / diverge :=
+  | i when i < 10000 -> (
+    let a := div i 1000;
+    let n := mod (div i 100) 10;
+    let b := mod (div i 10)  10;
+    let m := mod i 10;
+    match bit (apart a n b m) with
+      | x when x = bit (disjoint a n b m) -> ranges (i + 1)
+      | _                                 -> i
+  )
+  | i -> i
+
+let apart : u32 -> u32 -> u32 -> u32 -> bool :=
+  | _ 0 _ _            -> true
+  | _ _ _ 0            -> true
+  | a n b _ when a ≤ b -> n ≤ b - a
+  | a _ b m            -> m ≤ a - b
+
+let bit : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+// Enumerate the first small range independently.
+let disjoint : u32 -> u32 -> u32 -> u32 -> bool :=
+  | _ 0 _ _ -> true
+  | a _ b m when b ≤ a ∧ a - b < m -> false
+  | a n b m -> disjoint (a + 1) (n - 1) b m
+
+// The product of two lengths can wrap to zero. The last byte of an
+// allocation can also have a one-past endpoint beyond the word range.
+let {pub} boundaries : u32 -> bool :=
+  | top -> (
+    let overlap := bit (apart 0 65536 1 65536) + bit (apart top 1 top 1);
+    let touch   := bit (apart (top - 1) 1 top 1) + bit (apart top 1 (top - 1) 1);
+    let empty   := bit (apart top 0 top 1) + bit (apart top 1 top 0);
+    decide_bool (overlap = 0) ∧ decide_bool (touch = 2) ∧ decide_bool (empty = 2)
+  )
+
+// Sequential use adds counts. A branch must allow either path.
+let {pub} usage : u32 -> u32 / diverge :=
+  | i when i < 36 -> (
+    let copy      := div i 18;
+    let drop      := mod (div i 9) 2;
+    let l         := mod (div i 3) 3;
+    let r         := mod i 3;
+    let total     := l + r;
+    let saturated := match total with
+      | _ when total < 2 -> total
+      | _                -> 2;
+    let actual     := permits copy drop saturated;
+    let bound      := 1 + copy * 4;
+    let sequential := bit (decide_bool (total + drop = 0)) + bit (bound < total);
+    let both       := permits copy drop l * permits copy drop r;
+    let branches := bit (decide_bool (l + drop = 0)) + bit (decide_bool (r + drop = 0));
+    let over     := bit (bound < l) + bit (bound < r);
+    match actual with
+      | _ when actual = bit (decide_bool (sequential = 0)) -> (
+        match both with
+          | _ when both = bit (decide_bool (branches + over = 0)) -> usage (i + 1)
+          | _                                                     -> i
+      )
+      | _                                                  -> i
+  )
+  | i -> i
+
+let permits : u32 -> u32 -> u32 -> u32 :=
+  | _ drop 0 -> drop
+  | _ _ 1    -> 1
+  | copy _ _ -> copy

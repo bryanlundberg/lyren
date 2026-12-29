@@ -120,6 +120,21 @@ Abnormal exits, timeouts or invalid JSON produce ERROR. Runner exit codes are 0 
 
 The partial adapter reads a restricted set of expression shapes and uses decimal digit arrays, UTF-8 decoding and binary rounding in Lyren. The selected float examples do not establish correct rounding for arbitrary literals. Compatibility and incremental scenarios model policies separately from the source corpus.
 
+Run the [finite model](reference.lyr) after boot with
+`"$(cat .work/boot-path)" exec tests/reference.lyr`. The
+[full Lyren checks](reference/observations.lyr) visit 399 small terms,
+all 65,536 byte sums, 10,000 pairs of small ranges and 36 usage matrices.
+The four lines count 62 well-typed terms and the completed sweeps.
+Term operands name earlier nodes so the two recursive walks can recover
+them without allocating trees. Suite 65 changes the modulus of the lowered
+sum from 256 to 255 and requires a trap after the first line.
+
+The [F7 contract](../lyren/.x/spec/contracts.lyr) uses half-open intervals
+with natural endpoints. After testing each length for zero, compare the
+distance between starts with the earlier length. Separate controls cover
+two lengths whose product wraps to zero and ranges at the last byte of
+the word-sized address space.
+
 To replay public contracts, join [compat.lyr](compat.lyr) with
 [join.sh](../.x/join.sh) and compile it. Feed contract.jsonl followed by
 compat.jsonl. A disagreement traps. Each checked row writes one digit
