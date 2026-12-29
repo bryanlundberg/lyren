@@ -100,6 +100,27 @@ The task stays on the queue and its scope still waits for it. See the
 [selection and cleanup cases](../.x/tests/evaluation/units/task_handles.lyr)
 and the [scope exit checks](../../tests/compiler/placement/futures.md).
 
+## Returned groups
+
+A `join` or `race` normally refers to the child records where it was built.
+A function or an `attempt` can return a group of local futures by packing
+their captures into a product. The product type names the operation and
+each child's code. The caller rebuilds the records at the await. A nested
+group travels inside its parent, even when neither owns storage.
+
+In a match, corresponding children can have different code. Each local
+future then carries a [dispatcher tag](stored.md#arms-that-give-different-functions)
+and its captures. A call in an arm has to bind its result before adding
+those tags. A submitted child carries its [queue link](#selected-handles)
+and stays in its original scope. The arms must agree on the operation,
+field labels and layout, including the scope and result of each task.
+Different layouts for captures that own storage remain unsupported.
+
+[RUN.UNIT.593–616](../.x/tests/evaluation/units/group_values.lyr) check
+selection, suspension, failure, cleanup and scope exit. In 613 the first
+task logs before the second even though the selected join reverses their
+results. See the [standalone cases](../../tests/compiler/placement/futures.md).
+
 ## Children that pause
 
 A local `join` or `race` can take futures that own [counted handles](counts.md).

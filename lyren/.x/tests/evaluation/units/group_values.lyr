@@ -1,0 +1,645 @@
+// RUN.UNIT - Chapters 28 and 29. Groups that leave their original records.
+
+// Both branches put the selected children in argument order.
+let picked_join := (
+  id := "RUN.UNIT.593",
+  law := "R022",
+  source := raw """
+    let pick :=
+      | flag n -> (
+        let pair := match flag with
+          | true  -> join (future n, future (u32 2))
+          | false -> join (future (n + 3), future n);
+        pair.await
+      )
+
+    let main :=
+      | () -> (pick true (u32 5), pick false (u32 7))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((5, 2), (10, 7))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A pause in the first slot runs the second before resumption.
+let paused_join := (
+  id := "RUN.UNIT.594",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let jobs := match false with
+          | true  -> join (future (log "wrong"), future ())
+          | false -> join (
+            future (
+              log "a";
+              give_turn ();
+              log "c"
+            ),
+            future (log "b")
+          );
+        log "made";
+        let _ := jobs.await;
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "a", "b", "c", "done"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A race cancels the paused child before the parent resumes.
+let paused_race := (
+  id := "RUN.UNIT.595",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let jobs := match true with
+          | true  -> race (
+            future (
+              log "a";
+              give_turn ();
+              log "wrong"
+            ),
+            future (log "b")
+          )
+          | false -> race (future (), future ());
+        jobs.await;
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a", "b", "done"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A selected join may itself contain a race.
+let picked_nested := (
+  id := "RUN.UNIT.596",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> (
+        let jobs := match false with
+          | true  -> join (race (future (u32 1), future (u32 2)), future (u32 3))
+          | false -> join (race (future (u32 4), future (u32 5)), future (u32 6));
+        jobs.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(4, 6)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An arm can return an earlier group with captured values.
+let picked_local := (
+  id := "RUN.UNIT.597",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> (
+        let n    := u32 7;
+        let a    := join (future n, future (n + 1));
+        let b    := join (future (n + 2), future (n + 3));
+        let jobs := match false with
+          | true  -> a
+          | false -> b;
+        jobs.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(9, 10)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The caller receives the captured words of a join.
+let given_join := (
+  id := "RUN.UNIT.598",
+  law := "R022",
+  source := raw """
+    let jobs :=
+      | (n : u32) -> join (future n, future (n + 1))
+
+    let main :=
+      | () -> (jobs 5).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(5, 6)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A returned race keeps its order across a pause.
+let given_race := (
+  id := "RUN.UNIT.599",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let jobs :=
+      | (n : u32) -> race (
+        future (
+          give_turn ();
+          n
+        ),
+        future (n + 2)
+      )
+
+    let main :=
+      | () -> (jobs 5).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A successful attempt carries a group that the caller can await.
+let protected_join := (
+  id := "RUN.UNIT.600",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> (
+        let r := with attempt
+          let n := need 2
+          join (future n, future (n + 1));
+        match r with
+          | ok t  -> t.await
+          | err e -> (e, e)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(2, 3)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An attempt catches a child failure at the await.
+let picked_failure := (
+  id := "RUN.UNIT.601",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with attempt
+        let t := match false with
+          | true  -> join (future (u32  1), future (u32 2))
+          | false -> join (future (need 0), future (u32 4))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 7",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Dropping the selection never starts a child.
+let unopened := (
+  id := "RUN.UNIT.602",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> (
+        let jobs := match true with
+          | true  -> join (future (log "a"), future (log "b"))
+          | false -> join (future (log "c"), future (log "d"));
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("end",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A result that owns a box moves to the caller of await.
+let picked_owner := (
+  id := "RUN.UNIT.603",
+  law := "R022",
+  source := raw """
+    let take : box u32 -> u32 :=
+      | b -> 7
+
+    let main :=
+      | () -> (
+        let jobs := match false with
+          | true  -> join (future (box 1), future (u32 2))
+          | false -> join (future (box 3), future (u32 4));
+        let (x, y) := jobs.await;
+        take x + y
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "11",
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Failure in the second slot releases the completed first result once.
+let picked_drop := (
+  id := "RUN.UNIT.604",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> (
+        let jobs := match false with
+          | true  -> join (future (arc.new (token 1)), future (u32  2))
+          | false -> join (future (arc.new (token 3)), future (need 0));
+        let _ := with attempt
+          jobs.await;
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "end"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A match can select a returned group or a local one.
+let picked_call := (
+  id := "RUN.UNIT.605",
+  law := "R022",
+  source := raw """
+    let jobs :=
+      | (n : u32) -> join (future n, future (n + 1))
+
+    let pick :=
+      | flag -> (
+        let work := match flag with
+          | true  -> jobs 5
+          | false -> join (future (u32 7), future (u32 8));
+        work.await
+      )
+
+    let main :=
+      | () -> (pick true, pick false)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((5, 6), (7, 8))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The selected group may still read a borrowed place.
+let picked_lent := (
+  id := "RUN.UNIT.606",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> (
+        let n    := mut (u32 2);
+        let jobs := match true with
+          | true  -> join (future (n + 1), future (u32 2))
+          | false -> join (future (u32 3), future (u32 4));
+        n := 7;
+        jobs.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "n := 7"),
+    message := "A child of the selected join may still read n.",
+  ),
+)
+
+// A group with a submitted child cannot leave its scope.
+let escape_join := (
+  id := "RUN.UNIT.607",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        match true with
+          | true  -> join (spawn (future (u32 1)), future (u32 2))
+          | false -> join (spawn (future (u32 3)), future (u32 4))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 2, text := "with scope"),
+    message := "The join would carry the selected task outside its scope.",
+  ),
+)
+
+// A selected join waits for the submitted child on its original queue.
+let picked_task := (
+  id := "RUN.UNIT.608",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let jobs := match false with
+          | true  -> join (spawn (future (u32 1)), future (u32 2))
+          | false -> join (spawn (future (u32 3)), future (u32 4))
+        jobs.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(3, 4)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A selected race contains a submitted child.
+let picked_task_race := (
+  id := "RUN.UNIT.609",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let jobs := match true with
+          | true  -> race (spawn (future (u32 1)), future (u32 2))
+          | false -> race (spawn (future (u32 3)), future (u32 4))
+        jobs.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "1",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The same group cannot be awaited twice.
+let picked_again := (
+  id := "RUN.UNIT.610",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> (
+        let jobs := match false with
+          | true  -> join (future (u32 1), future (u32 2))
+          | false -> join (future (u32 3), future (u32 4));
+        let _ := jobs.await;
+        jobs.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 7, text := "jobs.await"),
+    message := "Await consumed the join.",
+  ),
+)
+
+// A suspended selected child reads its captures after the turn.
+let picked_captured_pause := (
+  id := "RUN.UNIT.611",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pick :=
+      | flag n -> (
+        let jobs := match flag with
+          | true  -> join (
+            future (
+              give_turn ();
+              n + 1
+            ),
+            future (u32 2)
+          )
+          | false -> join (future (u32 3), future n);
+        jobs.await
+      )
+
+    let main :=
+      | () -> (pick true (u32 8), pick false (u32 5))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((9, 2), (3, 5))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A selected race nested in a join cooperates with the next child.
+let chosen_nested_pause := (
+  id := "RUN.UNIT.612",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let batch := match false with
+          | true  -> join (race (future (u32 1), future (u32 2)), future (u32 3))
+          | false -> join (
+            race (
+              future (
+                give_turn ();
+                u32 4
+              ),
+              future (u32 5)
+            ),
+            future (u32 6)
+          );
+        batch.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(5, 6)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A join of existing tasks preserves slot order and spawn order.
+let picked_existing := (
+  id := "RUN.UNIT.613",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := spawn (
+          future (
+            log "a";
+            u32 1
+          )
+        )
+        let b := spawn (
+          future (
+            log "b";
+            u32 2
+          )
+        )
+        let pair := match false with
+          | true  -> join (a, b)
+          | false -> join (b, a)
+        let (x, y) := pair.await
+        log "${x} ${y}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a", "b", "2 1"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A local winner cancels a paused submitted child.
+let picked_slow_task := (
+  id := "RUN.UNIT.614",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let work := match false with
+          | true  -> race (spawn (future (u32 1)), future (u32 2))
+          | false -> race (
+            spawn (
+              future (
+                give_turn ();
+                u32 3
+              )
+            ),
+            future (u32 4)
+          )
+        work.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A function can return a selection that its caller awaits.
+let given_picked := (
+  id := "RUN.UNIT.615",
+  law := "R022",
+  source := raw """
+    let choose :=
+      | flag n -> match flag with
+        | true  -> join (future n, future (n + 1))
+        | false -> join (future (n + 2), future (u32 7))
+
+    let main :=
+      | () -> ((choose true (u32 4)).await, (choose false (u32 6)).await)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((4, 5), (8, 7))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The chosen group can take a turn inside another join.
+let selected_sibling := (
+  id := "RUN.UNIT.616",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let work := match false with
+          | true  -> race (future (u32 1), future (u32 2))
+          | false -> race (
+            future (
+              give_turn ();
+              u32 3
+            ),
+            future (u32 4)
+          );
+        (join (work, future (u32 5))).await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(4, 5)",
+    native := pass,
+    heap := "0",
+  ),
+)

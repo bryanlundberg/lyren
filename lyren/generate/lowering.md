@@ -467,8 +467,8 @@ its value. Status 1 means it failed and already dropped what it held.
   child gives. Where the generator reads another type for one of them, as for
   `race (future 1, future (u8 2))`, the race is unsupported `expression`.
   A [nested group](turns.md#nested-groups) can also return an `rc` or
-  `arc`. A join that an arm, an `attempt` or a function gives is still limited
-  by the scope of its records.
+  `arc`. [Returned groups](turns.md#returned-groups) carry their children
+  across a match, an `attempt` or a function return.
 - **Recursion.** A call of a function whose typing is still running, its own or that of
   a function it calls, needs the callee's result type written, in its clause or its
   signature. Without one the call is unsupported recursion. A function's call of itself

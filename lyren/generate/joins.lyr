@@ -26,14 +26,11 @@ let race_mark := 2097152
 
 let join_mark := 4194304
 
-let packed_as : u32 -> u32 -> bool :=
-  | ty mark -> ty - type_product_base - mark < lent_mark
-
 let group_word : u32 -> u32 :=
   | ty -> match true with
-    | _ when packed_as ty join_mark -> word_join
-    | _ when packed_as ty race_mark -> word_race
-    | _                             -> 0
+    | _ when ty - type_product_base - join_mark < lent_mark -> word_join
+    | _ when ty - type_product_base - race_mark < lent_mark -> word_race
+    | _                                                     -> 0
 
 let group_state : u32 -> bool :=
   | word -> match word = word_join with
@@ -47,18 +44,25 @@ let known_child : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when 0 < group_word ty -> ty
     | _                        -> scheduled_future g b ty at
 
-let children_own : bytes -> u32 -> u32 -> bool :=
-  | g child stop -> match true with
-    | _ when child = stop -> false
-    | _ when owns_storage g (load_word g (task_record child + 8)) -> true
-    | _ -> children_own g (child + 1) stop
+// A nested product needs its records rebuilt even if it owns nothing.
+let needs_product : bytes -> u32 -> u32 -> bool :=
+  | g child stop -> match child = stop with
+    | true  -> false
+    | false -> (
+      let ty := load_word g (task_record child + 8);
+      match true with
+        | _ when 0 < group_word ty -> true
+        | _ when owns_storage g ty -> true
+        | _                        -> needs_product g (child + 1) stop
+    )
 
 // A record alone cannot discharge a capture if the group is never
 // polled. Keep the concrete futures as a product until the await takes
 // it. Its ordinary unwind action releases them in reverse order.
-let keep_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b whole word count owner at -> (
-    let words := group_parts g b (whole + 1) (whole + 1 + count) 0 at;
+let keep_group :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b whole word count owner choosing at -> (
+    let words := group_parts g b (whole + 1) (whole + 1 + count) 0 choosing at;
     match generation_failed g with
       | true  -> (0, 0)
       | false -> (
@@ -72,39 +76,34 @@ let keep_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
 
 // A group without owners can normally use its task records alone. Inside
 // a movable group its captures must travel with those of its siblings.
-let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b child stop words at -> match true with
+let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b child stop words choosing at -> match true with
     | _ when child = stop        -> words
     | _ when generation_failed g -> words
     | _ -> (
       let record := task_record child;
       let known  := load_word g (record + 8);
-      let (ty, operand) := match is_task known with
-        | false -> (known, load_word g (record + 12))
-        | true  -> (
+      let value  := load_word g (record + 12);
+      let (ty, operand) := match true with
+        | _ when choosing -> (
+          let node := load_word g (record + 16);
+          let part := kept_value g b node known value;
+          carry_task g b part true node
+        )
+        | _ when opposite (is_task known) -> (known, value)
+        | _ when submitted g known        -> (known, 0)
+        | _ -> (
           let task  := known - type_task_base;
           let inner := task_record task;
-          let word  := load_word g (inner + 4);
-          match group_state word with
-            // A submitted task has no words. Its type names the record.
-            | false -> (known, 0)
-            | true  -> keep_group g b task word (load_word g (inner + 8))
-                (load_word g (inner + 12)) at
+          keep_group g b task (load_word g (inner + 4)) (load_word g (inner + 8))
+            (load_word g (inner + 12)) false at
         );
       let _    := wait_part g ty at;
       let more := push_words g ty operand 0 0 at;
-      group_parts g b (child + 1) stop (words + more) at
+      group_parts g b (child + 1) stop (words + more) choosing at
     )
 
 // Rebuild the child records where the group runs, using its current operands.
-let await_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b word ty operand node at -> (
-    let whole := unpack_group g b word ty operand node at;
-    match generation_failed g with
-      | true  -> (0, 0)
-      | false -> await_task g b whole false at
-  )
-
 let unpack_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b word ty operand node at -> (
     let whole := task_register g 12;
@@ -404,8 +403,7 @@ let child_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         | 76 -> (start_group g b task 1 false at, child_type g b known at)
         | _  -> failed_pair (lacking g lacking_expression at)
     )
-    | _ when is_stored known   -> failed_pair (lacking g lacking_expression at)
-    | _ when main_reaches g (shape_code g known - 1) -> (
+    | _ when main_reaches g (future_index g b known at) -> (
       let operand := load_word g (record + 12);
       let (frame, given, _) := start_frame g b known operand true at;
       (frame, given)

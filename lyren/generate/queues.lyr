@@ -80,16 +80,42 @@ let enter_task_path : bytes -> u32 :=
     before
   )
 
+// A local group can leave its records behind. Only a choice between
+// arms needs dispatcher tags for futures and queue links for tasks.
+let carry_group : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b ty choosing at -> (
+    let task    := ty - type_task_base;
+    let record  := task_record task;
+    let word    := load_word g (record + 4);
+    let movable := match choosing with
+      | true  -> true
+      | false -> load_word g record = 0;
+    match true with
+      | _ when generation_failed g         -> (0, 0)
+      | _ when opposite (group_state word) -> not_lowered g at
+      | _ when opposite movable            -> not_lowered g at
+      | _ -> keep_group g b task word (load_word g (record + 8))
+          (load_word g (record + 12)) choosing at
+  )
+
 // The variable made by spawn may belong to just one arm. Pass its
 // queue link through the group before the enclosing code reuses it.
-let carry_task : bytes -> (u32, u32) -> u32 -> (u32, u32) :=
-  | g part at -> (
-    let (ty, _) := part;
+let carry_task : bytes -> bytes -> (u32, u32) -> bool -> u32 -> (u32, u32) :=
+  | g b part choosing node -> (
+    let (ty, value) := part;
+    let at   := node_start b node;
+    let word := group_word ty;
     match true with
-      | _ when generation_failed g   -> (0, 0)
-      | _ when opposite (is_task ty) -> part
-      | _ when opposite (submitted g ty) ->
-        failed_pair (lacking g lacking_expression at)
+      | _ when generation_failed g -> (0, 0)
+      | _ when 0 < word -> match true with
+        | _ when opposite choosing -> part
+        | _ when holds_owner ty    -> part
+        | _ -> (
+          let task := unpack_group g b word ty value node at;
+          carry_group g b (type_task_base + task) true at
+        )
+      | _ when opposite (is_task ty)     -> part
+      | _ when opposite (submitted g ty) -> carry_group g b ty choosing at
       | _ -> (
         let index := ty - type_task_base;
         let _     := match ends_draft g with
@@ -109,13 +135,31 @@ let link_result : bytes -> bytes -> u32 -> u32 -> u32 :=
 // queue links arrive in the value of the match.
 let agree_links : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b agreed ty at -> match true with
-    | _ when generation_failed g            -> 0
+    | _ when generation_failed g -> 0
+    | _ when agreed = ty         -> ty
+    | _ when 0 < group_word agreed -> match true with
+      | _ when opposite (group_word agreed = group_word ty)         -> ty
+      | _ when opposite (part_count g agreed = part_count g ty)     -> ty
+      | _ when opposite (record_owner g agreed = record_owner g ty) -> ty
+      | _ -> agree_children g b agreed ty (part_count g ty) at
     | _ when opposite (is_task_link agreed) -> ty
     | _ when opposite (is_task_link ty)     -> ty
     | _ when opposite (link_scope g agreed = link_scope g ty)  ->
       lacking g lacking_expression at
     | _ when link_result g b agreed at = link_result g b ty at -> agreed
     | _                                                        -> ty
+
+// Only the representative task numbers may differ in equal layouts.
+let agree_children : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b agreed ty count at -> match count with
+    | 0 -> agreed
+    | _ -> (
+      let a := part_type g agreed (count - 1);
+      let t := part_type g ty     (count - 1);
+      match agree_links g b a t at = a with
+        | true  -> agree_children g b agreed ty (count - 1) at
+        | false -> ty
+    )
 
 let leaves_scope : bytes -> u32 -> u32 -> bool :=
   | g ty scope -> match true with

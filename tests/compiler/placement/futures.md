@@ -55,8 +55,9 @@ and the evaluator say of them.
 | join_failed | A child that fails, so the next one never starts. | `log a`, `log b`, then `value err 7` |
 | race_first | The first child wins. A submitted loser that never started is [cancelled before publication](../../../lyren/.x/spec/29-concurrency.md#closing-and-publication). | `log a`, `log d`, `log e`, then `value (1, 4)` |
 | race_numeral | A numeral whose type another child tells. | unsupported expression at `race` |
-| join_arm | Two arms that give joins. | unsupported expression at the first `join` |
-| join_returned | A function that gives a join. | unsupported expression at `join` |
+| join_arm | Two arms that give joins. | `value (1, 2)` |
+| join_returned | A function that gives a join. | `value (1, 2)` |
+| race_arm | Each arm gives a race with a different use of the input. | `value (5, 10)` |
 | join_owned | A local child gives a list. The match discards it and keeps the second result. | `heap+N heap-N`, then `value 3` |
 
 The checker accepts every future program. The evaluator gives the same values and
@@ -64,9 +65,9 @@ logs. It reaches limit 7 at
 future_tail and leaves future_open unsupported.
 
 It accepts task_order, task_held, task_failed, task_arm, task_owned, task_provider,
-task_selected, join_order, join_tasks, join_failed, join_owned and race_first.
-Their runs give the same values and logs. It also accepts race_numeral, join_arm
-and join_returned, whose verdicts are the generator's own. It rejects task_moved,
+task_selected, join_order, join_tasks, join_failed, join_owned, join_arm,
+join_returned, race_arm and race_first. Their runs give the same values and logs.
+It also accepts race_numeral, which the generator leaves unsupported. It rejects task_moved,
 task_outlives, task_wrapped and task_component at the same offsets and leaves
 task_alone unsupported.
 
