@@ -158,7 +158,10 @@ expected answers.
   Every nonempty verdict line must belong to a fixture. The comparator
   counts these lines while finding the first row, then checks the count
   after matching all fixtures. A pending row cannot consume a verdict.
-  Blank lines before the rows do not count.
+  Blank lines before the rows do not count. The [observer](observe.lyr)
+  separates the id from the verdict with a space. A colon can follow the
+  id on a source header such as `// row x: example`, but `x:accepted`
+  cannot supply the verdict for `x`.
 
 ## Adjacent cases
 
