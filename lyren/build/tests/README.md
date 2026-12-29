@@ -318,6 +318,15 @@ from `/w/linked/39999` down to `/w/linked/00000`, each with a zero byte.
 The reply has 640,015 bytes. Ordering these entries exhausted the filter
 even though none of them could fit.
 
+Repeat the 40,000-file case without the log file. Expect both counts to
+be `39999`, then `1`, `linked/39999`, an empty line and paths starting at
+`/w/linked/39998`. The reply has 640,012 bytes. Ranking every pair of
+runs exhausted the filter when only the last candidate could stay.
+
+Now give that newest file 1,025 bytes. Even though an older file could
+fit on its own, the filter must release all 40,000 entries in this case.
+Expect 40,001 KiB released, a budget of one and no retained notes.
+
 ### Check a wrapped total
 
 Use the same 1 KiB budget, root and empty graph. Write `linked/tiny`
