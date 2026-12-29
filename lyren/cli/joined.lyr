@@ -303,23 +303,28 @@ let write_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     n + (end - i)
   )
 
-// Write the lines from i on to n on, which is not behind i, and give where they end. Of a
-// line with nothing but a comment only the line feed stays.
+// Keep a line feed for a comment on its own line. Turn a bare CR into LF
+// as well, so it cannot form a CRLF with the next shortened line.
 let write_lines : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end n -> match i < end with
     | false -> n
-    | true  -> match has_comment b i end with
-      | true  -> write_lines b (feed_from b i end) end n
-      | false -> (
-        let next  := break_from b i end;
-        let after := write_part b b i next n;
-        write_lines b next end after
-      )
+    | true  -> (
+      let feed  := source_break b i end;
+      let after := match has_comment b i end with
+        | true  -> n
+        | false -> write_part b b i feed n;
+      match feed < end with
+        | false -> after
+        | true  -> (
+          let _ := put (b, after, 10);
+          write_lines b (feed + 1) end (after + 1)
+        )
+    )
 
-// Write only the line feeds of a part.
+// Write one LF for each line break of a part.
 let write_breaks : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end n -> (
-    let feed := feed_from b i end;
+    let feed := source_break b i end;
     match feed < end with
       | false -> n
       | true  -> (
@@ -343,40 +348,56 @@ let solid_from : bytes -> u32 -> u32 -> u32 :=
       | 32 -> solid_from b (i + 1) end
       | _  -> i
 
-// The place behind the next LF, or the end.
+// The place behind the next line break, or the end.
 let break_from : bytes -> u32 -> u32 -> u32 :=
   | b i end -> (
-    let feed := feed_from b i end;
+    let feed := source_break b i end;
     match feed < end with
       | true  -> feed + 1
       | false -> end
   )
 
-// The place of the next LF, or the end. This reads most of a unit, so it takes eight bytes
-// in one step. With an LF among them one factor is 0. Others can give 0 as their product
-// wraps, and feed_near finds nothing there.
+// For callers that want just LF.
 let feed_from : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let at := source_break b i end;
+    match at < end with
+      | false -> end
+      | true  -> match get (b, at) with
+        | 13 -> feed_from b (at + 1) end
+        | _  -> at
+  )
+
+// The last byte of the next CR, LF or CRLF, or the end. Scan eight bytes
+// at a time. For any byte from 8 to 15 one factor is zero. The product can
+// also wrap to zero, so break_near checks the bytes themselves.
+let source_break : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i + 8 < end with
-    | false -> feed_near b i end (i + 8)
+    | false -> break_near b i end (i + 8)
     | true  -> (
       let x     := load_word b i;
       let y     := load_word b (i + 4);
-      let outer := (x % 256 - 10) * (x / 16777216 - 10);
-      let inner := (x / 256 % 256 - 10) * (x / 65536 % 256 - 10);
-      let first := (y % 256 - 10) * (y / 16777216 - 10);
-      let later := (y / 256 % 256 - 10) * (y / 65536 % 256 - 10);
+      let outer := (x / 8 % 32 - 1) * (x / 134217728 - 1);
+      let inner := (x / 2048 % 32 - 1) * (x / 524288 % 32 - 1);
+      let first := (y / 8 % 32 - 1) * (y / 134217728 - 1);
+      let later := (y / 2048 % 32 - 1) * (y / 524288 % 32 - 1);
       match outer * inner * first * later with
-        | 0 -> feed_near b i end (i + 8)
-        | _ -> feed_from b (i + 8) end
+        | 0 -> break_near b i end (i + 8)
+        | _ -> source_break b (i + 8) end
     )
 
-let feed_near : bytes -> u32 -> u32 -> u32 -> u32 :=
+let break_near : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end near -> match i < end with
     | false -> end
     | true  -> match get (b, i) with
-      | 10              -> i
-      | _ when i = near -> feed_from b i end
-      | _               -> feed_near b (i + 1) end near
+      | 10 -> i
+      | 13 -> match i + 1 < end with
+        | false -> i
+        | true  -> match get (b, i + 1) with
+          | 10 -> i + 1
+          | _  -> i
+      | _ when i = near -> source_break b i end
+      | _               -> break_near b (i + 1) end near
 
 // The declarations of a file of the library that stay, and the line feeds of the others.
 // The word that read_library put into one is let again.
@@ -490,6 +511,7 @@ let write_blank : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := match get (b, i) with
         | 10 -> put (b, n, 10)
+        | 13 -> put (b, n, 13)
         | _  -> put (b, n, 32);
       write_blank b (i + 1) end (n + 1)
     )
@@ -542,7 +564,7 @@ let place_in_file : file_texts -> line_starts -> u32 -> (u32, line_starts) :=
 // Go on by a line in both as long as the next one in the part starts at last or before.
 let skip_lines : bytes -> u32 -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b i part line last -> (
-    let feed := feed_from part line last;
+    let feed := source_break part line last;
     match feed < last with
       | false -> (i, line)
       | true  -> (
