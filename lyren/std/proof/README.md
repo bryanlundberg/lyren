@@ -134,6 +134,20 @@ fiber, the hypothesis yields mere existence of a choice function.
 If each fiber is a proposition, `unique_choice` constructs the function
 without this hypothesis.
 
+For finitely many inputs, [finite.lyr](finite.lyr) proves choice by
+induction on their number. `indices 0` is empty. `zero n` and
+`successor n` give the first and remaining positions of `indices (n + 1)`.
+Use `cases head n tail` to read either part. The theorem `choose v n`
+combines mere inhabitants of a family of types at level `v` into a mere
+inhabitant of the dependent function type.
+
+`by_indices` transfers the result to a type with an encoding into the
+positions and a decoding that recovers each input. The
+[boolean example](../../../tests/dependent/library/finite_choice.lyr)
+chooses a number and a boolean. Both positions of a number table compute
+under truncation. [One position](../../../tests/dependent/library/missing_index.lyr)
+cannot recover both booleans.
+
 For a map `f` between sets at one level, `onto h f` says that every fiber
 is merely inhabited. Here `h` proves that the target is a set. A
 `section f` consists of a right inverse and its law. With set choice,
