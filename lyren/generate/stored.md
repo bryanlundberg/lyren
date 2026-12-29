@@ -250,9 +250,12 @@ let a : u32 := 3;
   [EFF.STAGE.059, 083 and 084](../.x/tests/effects/staging/composed.lyr) and
   [610 to 628](../.x/tests/effects/staging/captures.lyr).
 - Each binding has the type that the source writes for the local, so `none` and `7` need
-  no more. For a local without one, as in `let t := n * 2;` or an arm `some n`, the value
-  has to tell all of its type. A text, a `none` or an empty array there is unsupported
-  `value at build time`, and so are a slice and a type that names another local.
+  no more. A direct call can also give its binding the declared result type
+  `str` or `string`, as in [label_width](../../tests/programs/label_width.lyr).
+  The evaluator checks for a [hidden declaration](../../tests/next/rules/evaluation/captured_callee.lyr)
+  before leaving the maker. Otherwise the value must tell all of its type, as
+  in `let t := n * 2;`. An untyped text, a `none` or an empty array there is
+  unsupported `value at build time`, as are a slice and a type naming a local.
 - A letter in such a type stands for what the use of the value asks. The literal carries
   no other instantiation of type parameters.
 

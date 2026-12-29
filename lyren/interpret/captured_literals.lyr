@@ -84,7 +84,7 @@ let capture_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v at capture captures next -> (
     let binder := value_first  v capture;
     let held   := value_second v capture;
-    let ty     := captured_type b binder (binder + 20);
+    let ty     := captured_type b v binder (binder + 20);
     let known  := match true with
       | _ when held = 0 -> false
       | _ when ty = 0   -> tells_type b v held at
@@ -128,10 +128,11 @@ let typed_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The type that a signature gives a name, which is its child then, or that (x : t) or
-// let x : t := e writes behind it, or zero. The parser makes a node after its parts, so
-// the search goes from the name to the end of its declaration.
-let captured_type : bytes -> u32 -> u32 -> u32 :=
-  | b name node -> match true with
+// let x : t := e writes behind it, or the result that keep_text_result saved.
+// The parser makes a node after its parts, so the search goes from the name
+// to the end of its declaration. Without any of these the type is zero.
+let captured_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v name node -> match true with
     | _ when 0 < first_child b name              -> first_child b name
     | _ when opposite (node < load_word b 20)    -> 0
     | _ when node_kind b node = tree_declaration -> 0
@@ -141,19 +142,45 @@ let captured_type : bytes -> u32 -> u32 -> u32 :=
       match true with
         | _ when kind = tree_ascription -> match first = name with
           | true  -> next_sibling b name
-          | false -> captured_type b name (node + 20)
+          | false -> captured_type b v name (node + 20)
         | _ when kind = tree_binding    -> match first_child b first = name with
-          | true  -> signed_type b first
-          | false -> captured_type b name (node + 20)
-        | _                             -> captured_type b name (node + 20)
+          | true  -> signed_type b v node first
+          | false -> captured_type b v name (node + 20)
+        | _                             -> captured_type b v name (node + 20)
     )
 
-let signed_type : bytes -> u32 -> u32 :=
-  | b patterns -> (
+let signed_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v binding patterns -> (
     let signature := next_sibling b patterns;
     match node_kind b signature = tree_signature with
       | true  -> first_child b signature
-      | false -> 0
+      | false -> load_word v (fact_row binding + 4)
+  )
+
+// A text value alone cannot distinguish str from string. In let s := f x,
+// keep the written result of a direct call while the maker can still tell
+// whether a local or a capture hides f. The binding has its own fact row.
+let keep_text_result : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v binding source -> (
+    let call := inside_parentheses b source;
+    let head := first_child b call;
+    match true with
+      | _ when opposite (node_kind b call = tree_apply) -> 0
+      | _ when opposite (node_kind b head = tree_name)  -> 0
+      | _ when local_place b v head -> 0
+      | _ -> (
+        let ty     := declared_type b v (lookup_declaration b v head);
+        let result := arrow_result b ty (next_sibling b head);
+        let (name, found) := type_origin b v result;
+        match true with
+          | _ when name = 0  -> 0
+          | _ when 0 < found -> 0
+          | _ when word_code b name = word_str    ->
+            store_word v (fact_row binding + 4) result
+          | _ when word_code b name = word_string ->
+            store_word v (fact_row binding + 4) result
+          | _                                     -> 0
+      )
   )
 
 let depends_on_local : bytes -> bytes -> u32 -> u32 -> bool :=
