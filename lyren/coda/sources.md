@@ -69,7 +69,11 @@
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
    the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
    and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, and
-   [parts.lyr](parts.lyr) keeps a mask of the fields that have moved out of it. An element
+   [parts.lyr](parts.lyr) keeps a mask of its live leaves. A write after a move drops
+   only the live leaves under the target. It sets their bits and those of the leaves
+   it restores, keeping the other fields as they were.
+   [The refill cases](../../tests/compiler/coda/next/place_programs.txt) cover
+   assignments inside and after a branch. An element
    that owns requests and moves out of an array refuses with `unsupported memory@<offset>`.
    A name that lost its value keeps its entry, since an assignment can fill the place again,
    also in one arm of a `match` only. `lower_lent` drops at the end of the scope what is

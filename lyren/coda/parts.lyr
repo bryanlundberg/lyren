@@ -4,18 +4,16 @@
 // mask has a bit for each leaf that is still there.
 //
 //   state 1   all leaves are there
-//   state 2   a flag in the frame has the mask, and row + 28 the leaves that some branch takes
+//   state 2   a flag in the frame has the mask, and row + 28 those to test
 //   state 3   row + 24 is the mask
-//
-// In state 2, row + 28 also has part_gone if no leaf was there before the branch.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let part_limit := 31
 
-// The bit behind those of the leaves.
-let part_gone := 2147483648
+// Select all leaves when closing the scope.
+let part_all := 2147483647
 
 // Take the node of a field whose value owns something. The entry that has it keeps the rest.
 // An element of an array has no entry of its own.
@@ -112,23 +110,60 @@ let part_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Whether a part of the local that a target is in has moved out, or may have.
-// After the last owner moves, a field still has nothing to drop. Only a
-// write to the whole local can fill its empty slot in dr_overwrite_slot.
-let part_is_open : bytes -> bytes -> bytes -> u32 -> bool :=
+// A whole assignment already handles a completely empty slot. A field
+// needs the enclosing mask even if every owner moved out of the local.
+// A whole move in an arm can clear the flag without naming any one leaf.
+let part_open_row : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f target -> match part_entry b e f target with
-    | 0    -> false
+    | 0    -> 0
     | slot -> (
       let row   := dr_entry_row (slot - 1);
       let field := node_kind b (unwrapped b target) = tree_select;
-      let taken := load_word f (row + 28);
       match load_word f (row + 20) with
-        | 0            -> field
-        | 2 when field -> 0 < taken
-        | 2            -> 0 < taken % part_gone
-        | 3            -> true
-        | _            -> false
+        | 0 when field -> row
+        | 2 when field -> row
+        | 2 when 0 < load_word f (row + 28) -> row
+        | 3 -> row
+        | _ -> 0
     )
+
+// The right side is ready. Release only live leaves under the target, in
+// reverse order. The rest keep their bits. In an arm even the siblings may
+// be absent on another path, so test all their bits at the eventual drop.
+let part_replace : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f row target ty at -> (
+    let from   := part_words b e f target at;
+    let count  := coda_flat_count e f ty at;
+    let leaves := part_fill e f (load_word f (row + 4)) at;
+    let mask   := part_mask f from (from + count) 0 leaves;
+    let whole  := part_full leaves;
+    match true with
+      | _ when opposite (load_word f row = dr_kind_place) ->
+        unsupported e missing_memory at
+      | _ when mask = 0 -> unsupported e missing_memory at
+      | _ -> match load_word f (row + 20) with
+        | 2     -> (
+          let addr := load_word f (row + 24);
+          let live := emit_load32 e f addr at;
+          let _    := part_drop e f row live whole mask at;
+          let bits := emit_const32 e f mask at;
+          let _    := store_word f (row + 28) whole;
+          emit_store32 e f addr (emit_binary e f op_or live bits at) at
+        )
+        | state -> (
+          let left := match state with
+            | 0 -> 0
+            | _ -> load_word f (row + 24);
+          let _ := match left with
+            | 0 -> 0
+            | _ -> part_drop e f row 0 left mask at;
+          let now := part_or left mask;
+          let _   := store_word f (row + 24) now;
+          match now with
+            | _ when now = whole -> store_word f (row + 20) 1
+            | _                  -> store_word f (row + 20) 3
+        )
+  )
 
 let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f row mask whole at -> match load_word f (row + 20) with
@@ -153,7 +188,7 @@ let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The mask with which an entry goes into a branch, and the leaves that are gone.
 let part_begin : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | e f row at -> match load_word f (row + 20) with
-    | 0     -> (0, part_gone)
+    | 0     -> (0, 0)
     | state -> (
       let whole := part_whole e f row at;
       match state with
@@ -171,8 +206,8 @@ let part_whole : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> part_full (part_fill e f (load_word f (row + 4)) at)
 
 // Drop the leaves that are left of an entry. The flag is 0 if the mask is known.
-let part_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f row flag mask at -> (
+let part_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row flag mask selected at -> (
     let ty := load_word f (row + 4);
     let vs := match load_word f row = dr_kind_place with
       | false -> load_word f (row + 12)
@@ -181,13 +216,16 @@ let part_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         held
       );
     let leaves := part_fill e f ty at;
-    part_drop_from e f vs flag mask leaves at
+    part_drop_from e f vs flag mask selected leaves at
   )
 
-// The last leaf goes first. With a flag the mask has the leaves that a branch may have taken.
-let part_drop_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f vs flag mask k at -> match k with
+// The last selected leaf goes first. With a flag the mask gives the bits to
+// test at run time. Otherwise it gives the live leaves directly.
+let part_drop_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f vs flag mask selected k at -> match k with
     | 0 -> 0
+    | _ when opposite (coda_has_bit selected (coda_pow2 (k - 1))) ->
+      part_drop_from e f vs flag mask selected (k - 1) at
     | _ -> (
       let i     := k - 1;
       let at_v  := vs + load_word f (part_row i);
@@ -210,7 +248,7 @@ let part_drop_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let _    := ir_end_jump f next 0 0;
             ir_enter_block f next
           );
-      part_drop_from e f vs flag mask i at
+      part_drop_from e f vs flag mask selected i at
     )
 
 let part_row : u32 -> u32 :=

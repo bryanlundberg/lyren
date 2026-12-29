@@ -284,6 +284,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    to make C before A goes back. The array then drops B and C (`ABCabc`).
    Its literal element takes no block. The evaluator sees the same five
    releases in `boxed_elements`. The long run alternates both paths.
+   In `joined_refill` a local takes field A beside B. Only one arm puts C
+   in the empty field. The next write makes D before releasing C if present.
+   At scope exit the local gives back A and the record gives back B and D.
+   Check `ABCDcabdABDabd` against `boxed_refill` and run both paths in one page.
    In `copied_slice` the copy of a slice holds a multibyte character and
    a zero byte after its original dies. Three copies per turn, without any
    interpolation, have to fit in one page over 100,000 turns. In
@@ -385,15 +389,17 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    arm of a match takes another part, one of them in a record in the record. A command has
    two pages here and does not end if a part stays behind.
    `whole_after_last_field` refills the whole place after both boxes move.
-   For a field write after the last move, `last_field_back` in
-   [program_refusals.txt](program_refusals.txt) checks the fallback at the
-   assignment. `last_field_back_in_arm` and `last_field_back_behind_arm` check it in
+   After the last move, [`last_field_back`](place_programs.txt) reads
+   both the moved text and the replacement. `last_field_back_in_arm` and
+   `last_field_back_behind_arm` check it in
    and after a branch that begins without an owner, where the entry has only a flag.
    `whole_in_arm_after_last_field` fills the whole place in one such arm and stays direct.
+   `whole_after_some_fields` replaces a partly moved pair, refills each
+   field separately and replaces the pair again after a conditional move.
    In `whole_after_moved_addresses` and `whole_in_arm_after_moved_addresses` the parts that
    moved are vecs, arrays, cells and an option, whose words are addresses in the slot that
    the whole write fills again. `grouped_places` spells places with parentheses, and the
-   three `grouped_field_back` rows of the refusals write a moved field that way before,
+   three `grouped_field_back` rows write a moved field that way before,
    beside and in a branch.
    The [CLI replay](../../../next/transcript.txt) checks the value after filling two
    fields separately, and [that of units](../../../next/units/transcript.txt) in the arms

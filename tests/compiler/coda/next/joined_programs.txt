@@ -422,3 +422,85 @@ let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
 
 let main : () -> u32 / alloc, fail oom, diverge :=
   | () -> turn 30 0
+
+=== joined_refill
+// A match may fill the hole before the final assignment. Only that path
+// has a third owner to release. The sibling belongs to both paths.
+let pair := (
+  a : string,
+  b : string,
+)
+
+let step : u32 -> u32 / state :=
+  | n -> (
+    let seed := "x";
+    let p := mut (pair (a := "${seed}", b := "${seed}y"));
+    let held := p.a;
+    let _ := match n with
+      | 0 -> (
+        (p).a := "${held}yz";
+      )
+      | _ -> ();
+    p.a := "${held}yzw";
+    let a := match decide_bool (string.view held = "x") with
+      | true  -> 1
+      | false -> 0;
+    let b := match decide_bool (string.view p.b = "xy") with
+      | true  -> 2
+      | false -> 0;
+    match decide_bool (string.view p.a = "xyzw") with
+      | true  -> a + b + 4
+      | false -> 0
+  )
+
+let turn : u32 -> u32 -> u32 / state, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> turn (n - 1) (sum + step (mod n 2))
+
+let main : () -> u32 / state, diverge :=
+  | () -> turn 30 0
+
+=== boxed_refill
+// A box for each text of joined_refill, named by the length of the text.
+let first := new u32
+
+let second := new u32
+
+let third := new u32
+
+let fourth := new u32
+
+let word := (
+  | one (box first)
+  | two (box second)
+  | three (box third)
+  | four (box fourth)
+)
+
+let pair := (
+  a : word,
+  b : word,
+)
+
+let length : ref word -> u32 :=
+  | one _   -> 1
+  | two _   -> 2
+  | three _ -> 3
+  | four _  -> 4
+
+let step : u32 -> u32 / state, alloc, fail oom :=
+  | n -> (
+    let p := mut (pair (a := one (box (first 1)), b := two (box (second 2))));
+    let held := p.a;
+    let _ := match n with
+      | 0 -> (
+        (p).a := three (box (third 3));
+      )
+      | _ -> ();
+    p.a := four (box (fourth 4));
+    length held + length p.a + length p.b
+  )
+
+let main : () -> u32 / state, alloc, fail oom :=
+  | () -> step 0 + step 1

@@ -425,3 +425,183 @@ let turns : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
 
 let main : () -> (u32, u32, u32, u32) / alloc, fail oom, state, diverge :=
   | () -> (step 0, step 1, whole (), turns 64 0)
+
+=== last_field_back
+// The moved text belongs to old. Filling the field leaves old intact.
+let note := (
+  text : string,
+  size : u32,
+)
+
+let words : u32 -> string / alloc :=
+  | n -> "text ${n}"
+
+let main :=
+  | () -> (
+    let p   := mut (note (text := words 1, size := 5));
+    let old := p.text;
+    p.text := words 2;
+    let now := p;
+    (old, now.text, now.size)
+  )
+
+=== last_field_back_in_arm
+// No owner is there before the branch, so an arm cannot drop what it replaces.
+let note := (
+  text : string,
+  size : u32,
+)
+
+let words : u32 -> string / alloc :=
+  | n -> "text ${n}"
+
+let step : u32 -> (string, u32) / alloc :=
+  | n -> (
+    let p   := mut (note (text := words 1, size := 5));
+    let old := p.text;
+    let _   := match n with
+      | 0 -> (
+        p.size := 6;
+      )
+      | _ -> (
+        p.text := words 2;
+      );
+    (old, p.size)
+  )
+
+let main :=
+  | () -> (step 0, step 1)
+
+=== last_field_back_behind_arm
+// One arm fills the whole place again, and nobody can tell behind it whether it ran.
+let note := (
+  text : string,
+  size : u32,
+)
+
+let words : u32 -> string / alloc :=
+  | n -> "text ${n}"
+
+let step : u32 -> (string, string, u32) / alloc :=
+  | n -> (
+    let p   := mut (note (text := words 1, size := 5));
+    let old := p.text;
+    let _   := match n with
+      | 0 -> (
+        p.size := 6;
+      )
+      | _ -> (
+        p := note (text := words 2, size := 7);
+      );
+    p.text := words 3;
+    let now := p;
+    (old, now.text, now.size)
+  )
+
+let main :=
+  | () -> (step 0, step 1)
+
+=== grouped_field_back
+// Parentheses around the place do not hide that its text has moved.
+let note := (
+  text : string,
+  size : u32,
+)
+
+let words : u32 -> string / alloc :=
+  | n -> "text ${n}"
+
+let main :=
+  | () -> (
+    let p   := mut (note (text := words 1, size := 5));
+    let old := p.text;
+    (p).text := words 2;
+    let now := p;
+    (old, now.text, now.size)
+  )
+
+=== grouped_field_back_beside
+// The other text is still there, so the entry has a mask of its parts.
+let pair := (
+  a : string,
+  b : string,
+)
+
+let row := (
+  both : pair,
+  size : u32,
+)
+
+let words : u32 -> string / alloc :=
+  | n -> "text ${n}"
+
+let main :=
+  | () -> (
+    let p   := mut (row (both := pair (a := words 1, b := words 2), size := 5));
+    let old := p.both.a;
+    ((p).both).a := words 3;
+    let now := p;
+    (old, now.both.a, now.both.b)
+  )
+
+=== grouped_field_back_in_arm
+// In an arm the entry has a flag for its parts.
+let pair := (
+  a : string,
+  b : string,
+)
+
+let row := (
+  both : pair,
+  size : u32,
+)
+
+let words : u32 -> string / alloc :=
+  | n -> "text ${n}"
+
+let step : u32 -> (string, u32) / alloc :=
+  | n -> (
+    let p   := mut (row (both := pair (a := words 1, b := words 2), size := 5));
+    let old := p.both.a;
+    let _   := match n with
+      | 0 -> (
+        p.size := 6;
+      )
+      | _ -> (
+        (p.both).a := words 3;
+      );
+    (old, p.size)
+  )
+
+let main :=
+  | () -> (step 0, step 1)
+
+=== whole_after_some_fields
+// First a whole write replaces just the second owner. Then the two fields
+// fill an empty slot separately. A later whole write can see either mask.
+let pair := (
+  a : box u32,
+  b : box u32,
+)
+
+let take : box u32 -> u32 :=
+  | (box n) -> n
+
+let step : u32 -> u32 / state, alloc, fail oom :=
+  | n -> (
+    let p := mut (pair (a := box 1, b := box 2));
+    let x := p.a;
+    p := pair (a := box 3, b := box 4);
+    let y := p.a;
+    let z := p.b;
+    p.b := box 5;
+    p.a := box 6;
+    let t := match n with
+      | 0 -> take p.b
+      | _ -> take p.a;
+    p := pair (a := box 7, b := box 8);
+    take x + take y + take z + t + take p.a + take p.b
+  )
+
+let main : () -> (u32, u32) / state, alloc, fail oom :=
+  | () -> (step 0, step 1)

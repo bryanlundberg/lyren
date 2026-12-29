@@ -185,13 +185,14 @@ let dr_assign_place :
   | b e f target addr lhs_ty vs at -> match true with
       | _ when opposite (dr_type_owns e f lhs_ty at) ->
         coda_layout_store e f lhs_ty addr 0 vs at
-      | _ when part_is_open b e f target -> unsupported e missing_memory at
-      | _ -> (
-        let slot := dr_place_slot b e f target;
-        match slot with
-          | 0 -> dr_overwrite_live e f addr lhs_ty vs at
-          | _ -> dr_overwrite_slot e f (slot - 1) addr lhs_ty vs at
-      )
+      | _ -> match part_open_row b e f target with
+        | 0   -> match dr_place_slot b e f target with
+          | 0    -> dr_overwrite_live e f addr lhs_ty vs at
+          | slot -> dr_overwrite_slot e f (slot - 1) addr lhs_ty vs at
+        | row -> (
+          let _ := part_replace b e f row target lhs_ty at;
+          coda_layout_store e f lhs_ty addr 0 vs at
+        )
 
 let dr_place_slot : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f target -> match node_kind b target = tree_name with
@@ -495,7 +496,7 @@ let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
     match state with
       | 0 -> 0
       | 1 -> dr_emit_entry_body e f kind ty vs vc at
-      | 3 -> part_drop e f row 0 faddr at
+      | 3 -> part_drop e f row 0 faddr part_all at
       | _ -> (
         let flg    := emit_load32 e f faddr at;
         let drop_b := ir_new_block e f 0 0 at;
@@ -504,9 +505,9 @@ let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _      := ir_push_case e f 0 skip_b 0 0 at;
         let _      := ir_end_switch f flg cs 1 drop_b 0 0;
         let _      := ir_enter_block f drop_b;
-        let _      := match load_word f (row + 28) % part_gone with
+        let _      := match load_word f (row + 28) with
           | 0     -> dr_emit_entry_body e f kind ty vs vc at
-          | taken -> part_drop e f row flg taken at;
+          | taken -> part_drop e f row flg taken part_all at;
         let _ := ir_end_jump f skip_b 0 0;
         ir_enter_block f skip_b
       )
