@@ -36,6 +36,7 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.capacity.entries.(entry_suffix)
+let env.package.capacity.rows.(field_ends)
 let env.std.checksum.fnv
 let env.std.cmp.(equal, greater, less, order, same, same_run, texts, words)
 let env.std.collections.words.(load, store)
@@ -237,9 +238,7 @@ let add_notes : table -> [bytes] -> u32 -> u32 :=
   | entries notes number -> match notes with
     | [] -> 0
     | [note, ..rest] -> (
-      let _ := match split.once "\t" note with
-        | split.whole    -> mark entries last_note number note
-        | split.parted _ -> product_of note |> mark entries last_note number;
+      let _ := mark entries last_note number (noted_name note);
       add_notes entries rest (number + 1)
     )
 
@@ -252,27 +251,22 @@ let mark : table -> u32 -> u32 -> bytes -> u32 :=
       | _ -> set_cell entries row column word
   )
 
-// The product of //PACKAGE:TARGET TAB PROFILE TAB SUFFIX.
-let product_of : bytes -> bytes :=
-  | made -> (
-    let label   := field 0 made;
-    let colon   := scan.until 58 label 0;
-    let package := slice 2 colon label |> replace "/" "+";
-    let target  := drop (colon + 1) label;
-    concat [field 1 made, "/", package, "/", target, field 2 made]
-  )
-
-// A field of a row that tabs part. The first one is 0.
-let field : u32 -> bytes -> bytes :=
-  | index row -> field_from index row 0
-
-let field_from : u32 -> bytes -> u32 -> bytes :=
-  | index row at -> (
-    let stop := scan.until 9 row at;
-    match index with
-      | 0 -> slice at stop row
-      | _ when stop = size row -> ""
-      | _                      -> field_from (index - 1) row (stop + 1)
+// A suite note is already a path. A product note gives
+// //PACKAGE:TARGET TAB PROFILE TAB SUFFIX. A native suffix is empty.
+let noted_name : bytes -> bytes :=
+  | note -> (
+    let (first, second, third) := field_ends note;
+    match first with
+      | _ when first = size note -> note
+      | _ -> (
+        let label   := take first note;
+        let colon   := scan.until 58 label 0;
+        let package := slice 2 colon label |> replace "/" "+";
+        let target  := drop (colon + 1) label;
+        let profile := slice (first  + 1) second note;
+        let suffix  := slice (second + 1) third  note;
+        concat [profile, "/", package, "/", target, suffix]
+      )
   )
 
 // The ending that a profile gives to its programs.
@@ -284,11 +278,13 @@ let add_graph : table -> [bytes] -> [output] -> bytes -> u32 :=
   | entries graph outputs package -> match graph with
       | [] -> 0
       | [row, ..rest] -> (
-        let kind := field 0 row;
-        let name := field 1 row;
+        let (first, second, third) := field_ends row;
+        let kind := take first row;
+        let name := slice (first + 1) second row;
         match size kind with
           | _ when same kind "profile" -> (
-            let made := output (profile := name, ending := field 2 row |> ending_of);
+            let backend := slice (second + 1) third row;
+            let made    := output (profile := name, ending := ending_of backend);
             add_graph entries rest [made, ..outputs] package
           )
           | _ when same kind "package" -> (
