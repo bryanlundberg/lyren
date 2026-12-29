@@ -90,6 +90,40 @@ is `yes` with a proof of `a` or `no` with a proof that there is none. `decides a
 comparison](../../../tests/dependent/library/enum.lyr) needs one case per
 constructor instead of a separate proof for every pair of constructors.
 
+## Mere existence and choice
+
+[truncation.lyr](truncation.lyr) gives a proposition `exists a` at the level
+of `a`. An element `x : a` gives `hide a x : (exists a).carrier`. The path
+constructor identifies all such witnesses. For a proposition `p`, the
+eliminator `into a p f` takes a hidden witness to a proof of `p.carrier`.
+The law `into_hide` computes on `hide a x` by returning `f x`. A function
+`a -> b` lifts by `map a b` to a function between the two truncations.
+[Trying to return an arbitrary natural](../../../tests/dependent/library/extract.lyr)
+fails at the path case because two naturals can differ.
+
+[choice.lyr](choice.lyr) states `set_choice u v` for a family of sets at
+level `v` indexed by a set at level `u`. Given mere existence in each
+fiber, the hypothesis yields mere existence of a choice function.
+If each fiber is a proposition, `unique_choice` constructs the function
+without this hypothesis.
+
+For a map `f` between sets at one level, `onto h f` says that every fiber
+is merely inhabited. Here `h` proves that the target is a set. A
+`section f` consists of a right inverse and its law. With set choice,
+`split` proves that a section merely exists. The
+[example](../../../tests/dependent/library/choice.lyr) applies it to the
+predecessor on naturals and checks that unique choice computes.
+
+The library contains no choice axiom. The
+[audit fixture](../../../tests/dependent/library/admit_choice.lyr) declares
+one at levels zero and zero. Checking it without admission gives E69.
+Run the following from the repository root to see `root.ac` in the
+dependencies of `root.consequence`.
+
+```sh
+lyr check --dependent --allow-axioms root.ac tests/dependent/library/admit_choice.lyr
+```
+
 ## Subsets
 
 [subset.lyr](subset.lyr) describes a subset by a proposition for each element.
@@ -100,6 +134,7 @@ constructor instead of a separate proof for every pair of constructors.
 | `member s` | An element with the proof that it is in `s` |
 | `within s t` | Every element of `s` is in `t` |
 | `same s x y p` | Two members are equal if their elements are, whatever their proofs are |
+| `member_set s h` | Members of a subset of a set form a set |
 | `equal s t f g` | Two subsets are equal if each one lies in the other one |
 
 `same` gives a path. `refl` does not prove the equation, since the proofs of a proposition
