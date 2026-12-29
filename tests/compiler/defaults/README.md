@@ -10,8 +10,10 @@ but the first load the parse filter's tree image instead of parsing. For every
 [adjacent program](cases/) it writes the image with request `I` and runs
 the checker on it with request `C`. For each accepted scenario program,
 request `E` of the settling filter then writes the resolutions of its `default`
-calls, and the evaluator runs the image with them with request `L`. A
-separate comparator reads those verdicts and runs, the rows, the adjacent
+calls. The [full observation program](observe.lyr) runs the evaluator
+on request `L` with that image and those resolutions, piping its binary
+trace to the observer through [`process.pipe`](../../../lyren/std/next/process.md).
+A separate comparator reads those verdicts and runs, the rows, the adjacent
 [cases.jsonl](cases.jsonl) and the programs. Its listing must
 match [rows.txt](rows.txt). The [pinned programs](#pinned-cases) are
 listed the same way and must match [pins.txt](pins.txt).
@@ -145,7 +147,7 @@ evaluator's run, as a scenario row shows it.
 
 [controls.lyr](controls.lyr) runs the comparator as a child through
 [`env.std.process`](../../../lyren/std/next/process.md). The suite builds
-both programs with the same tools. Each control checks the exit status
+the programs with the same tools. Each control checks the exit status
 and the entire output, and the driver requires empty error output on success.
 With just the comparator path, the program stops after the controls.
 Suite 39 also passes the replay input path. Once the controls pass, the
@@ -247,4 +249,23 @@ cmp "$d/pins.txt" "$w/pins"
 "$w/controls" "$w/compare"
 "$w/controls" "$w/compare" "$w/input" > "$w/listing"
 cmp "$d/rows.txt" "$w/listing"
+```
+
+Use the same filters for a direct comparison of one observation. With
+a solved request on stdin, the full program takes the two filter paths
+and pipes the evaluator's binary output into the observer. Either
+filter failing makes the program fail.
+
+```bash
+set -eo pipefail
+lyr=${LYREN:-$(cat .work/boot-path)}
+"$lyr" build --dialect full tests/compiler/defaults/observe.lyr --out "$w/observe"
+tools=$(dirname "$lyr")/workspace-tools
+printf I | cat - lyren/.x/tests/defaults/direct.lyr | "$tools/lsp_parse" > "$w/tree"
+printf C | cat - "$w/tree" | "$tools/lsp_check" > "$w/known"
+printf E | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/resolutions"
+printf L | cat - "$w/tree" "$w/resolutions" > "$w/run-input"
+"$tools/next_run" < "$w/run-input" | "$tools/next_observe" > "$w/reference"
+"$w/observe" "$tools/next_run" "$tools/next_observe" < "$w/run-input" > "$w/actual"
+cmp "$w/reference" "$w/actual"
 ```
