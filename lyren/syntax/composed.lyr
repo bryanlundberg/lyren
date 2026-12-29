@@ -17,7 +17,7 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let composed_limit := 12543
 
 // A word for each scalar below composed_limit: the letter without the mark and in the
-// upper half the mark, or zero where there is none. The last 112 bytes
+// upper half the mark, or zero where there is none. The first 112 bytes after the rows
 // give the classes from U+0300 through U+036F, as digits with : for ten.
 let composed_classes := 112
 
@@ -69,48 +69,60 @@ let spread_scalars : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         spread_scalars b table loose (spread_letter table loose p x) end stop
       )
 
-// Keep the class in the top byte of a loose mark. Every Unicode scalar
-// fits in the other three, including letters outside the first plane.
-let class_step := 16777216
-
-// Leave the scalars where they are. Only a run of two or more marks
-// needs to be written back. No letter of n bytes contributes more
-// than n marks, so four bytes per source byte suffice for the run.
+// One byte holds the low byte of any mark. U+0300 through U+036F
+// have low bytes 0 through 111, U+3099 and U+309A have 153 and 154.
+// The number of marks in a letter never exceeds its byte length.
 let order_marks : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | table loose forms start i -> (
     let x := load_word forms i;
     match mark_class table x with
-      | 0     -> (
-        let _ := match 4 < i - start with
-          | true  -> copy_classes loose forms 0 (i - start) start 1
-          | false -> 0;
+      | 0 -> (
+        let _ := match i - start with
+          | 8            -> order_pair table forms start
+          | n when 8 < n -> copy_classes table loose forms (n / 4) start 1
+          | _            -> 0;
         match x with
           | 0 -> 0
           | _ -> order_marks table loose forms (i + 4) (i + 4)
       )
-      | class -> (
-        let _ := store_word loose (i - start) (x + class * class_step);
+      | _ -> (
+        let _ := put (loose, (i - start) / 4, x % 256);
         order_marks table loose forms start (i + 4)
       )
   )
 
-let copy_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i end p class -> match class < mark_classes + 1 with
+// For a pair, one comparison replaces a pass per class.
+let order_pair : bytes -> bytes -> u32 -> u32 :=
+  | table forms i -> (
+    let a := load_word forms i;
+    let b := load_word forms (i + 4);
+    match mark_class table b < mark_class table a with
+      | false -> 0
+      | true  -> (
+        let _ := store_word forms i b;
+        store_word forms (i + 4) a
+      )
+  )
+
+let copy_classes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table loose forms end p class -> match class < mark_classes + 1 with
     | false -> p
     | true  -> (
-      let next := copy_class loose forms i end p class;
-      copy_classes loose forms i end next (class + 1)
+      let next := copy_class table loose forms 0 end p (class + 48);
+      copy_classes table loose forms end next (class + 1)
     )
 
-let copy_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i end p class -> match i < end with
+let copy_class : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table loose forms i end p class -> match i < end with
     | false -> p
     | true  -> (
-      let x    := load_word loose i;
-      let next := match x / class_step = class with
-        | true  -> hold_scalar forms p (x % class_step)
+      let low  := get (loose, i);
+      let next := match get (table, composed_limit * 4 + low) = class with
+        | true  -> match low < composed_classes with
+          | true  -> hold_scalar forms p (768   + low)
+          | false -> hold_scalar forms p (12288 + low)
         | false -> p;
-      copy_class loose forms (i + 4) end next class
+      copy_class table loose forms (i + 1) end next class
     )
 
 let same_form : bytes -> u32 -> u32 -> bool :=
@@ -124,7 +136,9 @@ let same_form : bytes -> u32 -> u32 -> bool :=
 // on the row number, since only the complete table is ever read.
 let composition_table : u32 -> bytes :=
   | _ -> (
-    let table := alloc (composed_limit * 4 + composed_classes);
+    let table := alloc (composed_limit * 4 + 155);
+    let _     := put (table, composed_limit * 4 + 153, 50);
+    let _     := put (table, composed_limit * 4 + 154, 50);
     let low   := "66666666666666666666675555745555533555533555555555551111";
     let high  := "1555566666666:655566655566655556755689989986666666666666";
     let _     := put_classes table low  0  0;

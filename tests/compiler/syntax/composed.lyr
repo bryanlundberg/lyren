@@ -31,7 +31,7 @@ let main : u32 -> u32 :=
     let known := normal.prepare 0;
     let table := composition_table 0;
     let parts := walk_scalars known table (alloc 64) (alloc 64) 128 0;
-    let pairs := walk_marks known table 768 0;
+    let pairs := walk_marks   known table (alloc 3)  (alloc 16) 768 0;
     let _     := print.text    "composed: ";
     let _     := print.decimal parts;
     let _     := print.text    " letters, ";
@@ -130,7 +130,7 @@ let walk_scalars : normal.table -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 
       )
 
 // spell_name reserves six bytes per source byte for the entire
-// decomposition and four for its marks. The first scalar of a
+// decomposition and one for its marks. The first scalar of a
 // decomposed letter does not go in the scratch space for marks.
 let check_room : bytes -> u32 -> u32 -> u32 :=
   | ours x end -> (
@@ -144,7 +144,7 @@ let check_room : bytes -> u32 -> u32 -> u32 :=
       | false -> end - 4;
     match true with
       | _ when width * 6 < end   -> stop_at x
-      | _ when width * 4 < marks -> stop_at x
+      | _ when width < marks / 4 -> stop_at x
       | _                        -> 0
   )
 
@@ -193,21 +193,21 @@ let same_scalars : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _                                                        -> stop_at x
 
 // Compare how two marks stand to each other, for each pair of them.
-let walk_marks : normal.table -> bytes -> u32 -> u32 -> u32 :=
-  | known table first count -> match first with
+let walk_marks : normal.table -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | known table loose forms first count -> match first with
     | 12443 -> count
     | _     -> match is_mark first with
-      | false -> walk_marks known table (first + 1) count
+      | false -> walk_marks known table loose forms (first + 1) count
       | true  -> (
-        let next := walk_others known table first 768 count;
-        walk_marks known table (first + 1) next
+        let next := walk_others known table loose forms first 768 count;
+        walk_marks known table loose forms (first + 1) next
       )
 
-let walk_others : normal.table -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | known table first second count -> match second with
+let walk_others : normal.table -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | known table loose forms first second count -> match second with
     | 12443 -> count
     | _     -> match is_mark second with
-      | false -> walk_others known table first (second + 1) count
+      | false -> walk_others known table loose forms first (second + 1) count
       | true  -> (
         let ours   := order_of (mark_class table first) (mark_class table second);
         let class  := normal.combining_class known first;
@@ -215,8 +215,36 @@ let walk_others : normal.table -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _      := match theirs with
           | _ when ours = theirs -> 0
           | _                    -> stop_at first;
-        walk_others known table first (second + 1) (count + 1)
+        let _ := check_run table loose forms first second theirs;
+        walk_others known table loose forms first (second + 1) (count + 1)
       )
+
+// Check a pair, then repeat its second mark to take the longer
+// path with exactly three bytes of scratch.
+let check_run : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table loose forms a b order -> (
+    let (x, z) := match order with
+      | 2 -> (b, a)
+      | _ -> (a, b);
+    let _ := store_word forms 0 a;
+    let _ := store_word forms 4 b;
+    let _ := store_word forms 8 0;
+    let _ := order_marks table loose forms 0 0;
+    let _ := check_mark forms 0 x;
+    let _ := check_mark forms 4 z;
+    let _ := store_word forms 0 a;
+    let _ := store_word forms 4 b;
+    let _ := store_word forms 8 b;
+    let _ := order_marks table loose forms 0 0;
+    let _ := check_mark forms 0 x;
+    let _ := check_mark forms 4 b;
+    check_mark forms 8 z
+  )
+
+let check_mark : bytes -> u32 -> u32 -> u32 :=
+  | forms at x -> match load_word forms at = x with
+    | true  -> 0
+    | false -> stop_at x
 
 let order_of : u32 -> u32 -> u32 :=
   | first second -> match true with

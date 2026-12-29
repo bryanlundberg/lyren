@@ -10,10 +10,11 @@ let fixity_syntax : bytes -> u32 -> u32 :=
   | b length -> match fixity_tokens b length with
     | grammar_plain    -> syntax_lexed b length
     | grammar_extended -> (
-      let root := parse_root b;
-      match syntax_failure b with
-        | 0 -> root
-        | _ -> 0
+      let (root, seen) := parse_tokens b;
+      match root with
+        | 0 -> 0
+        | _ when seen * repairs b = 0 -> root
+        | _                           -> fx_again b length
     )
     | grammar_broken   -> syntax_parse b length
 
@@ -27,7 +28,10 @@ let unit_grammar := (
 )
 
 let fixity_tokens : bytes -> u32 -> unit_grammar :=
-  | b length -> (
+  | b length -> fx_tokens b length split_none
+
+let fx_tokens : bytes -> u32 -> u32 -> unit_grammar :=
+  | b length split -> (
     let _ := store_word b fx_ops        0;
     let _ := store_word b fx_rows       0;
     let _ := store_word b fixity_broken 0;
@@ -35,7 +39,7 @@ let fixity_tokens : bytes -> u32 -> unit_grammar :=
       | true  -> grammar_broken
       | false -> (
         let _ := syntax_reset b length;
-        let _ := lex_source b length;
+        let _ := lex_arms b length split;
         match true with
           | _ when syntax_failed b -> grammar_plain
           | _ when opposite (fx_present b 0 (token_count b)) -> grammar_plain
@@ -45,6 +49,8 @@ let fixity_tokens : bytes -> u32 -> unit_grammar :=
 
 let fx_follow : bytes -> unit_grammar :=
   | b -> (
+    // Ordered spellings can borrow the layout stack, including this word.
+    let seen := block_cut b syntax_node_base;
     let _    := forget_steps b;
     let _    := store_word b fx_count  13;
     let _    := store_word b fx_budget 1000000;
@@ -61,6 +67,7 @@ let fx_follow : bytes -> unit_grammar :=
     match repairs b with
       | 0 -> (
         let _ := fx_pack b 0 0;
+        let _ := block_set_cut b syntax_node_base seen;
         grammar_extended
       )
       | _ -> grammar_broken

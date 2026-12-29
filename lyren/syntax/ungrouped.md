@@ -73,7 +73,12 @@ recovered
   ended, further right than column 0. An arrow or a guard follows its pattern. A bar at
   another column, or without an arrow, stays an operator.
 - `(missing group)` stands where the steps of the arm end.
-- If the second reading meets a [limit](README.md#limits-and-cost), the first one counts.
+- A [declared operator](../../tests/next/groups/operator_arm.lyr) keeps its
+  meaning in the second reading. Splitting an arm changes token indices, so
+  the parser reads the operator declarations again before building the tree.
+  An incremental reading that splits arms keeps no earlier declarations.
+- If the second reading meets a [limit](README.md#limits-and-cost) or cannot
+  install the grammar again, the first one counts.
 
 One arm or clause of 383 small programs lost its pair in a test. The checker accepts 65 of
 those, whose last arm gives `()`: its other steps may as well follow the `match`. The rest
