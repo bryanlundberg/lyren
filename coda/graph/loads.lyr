@@ -8,17 +8,16 @@
 // dominates the other.
 //
 // A fact says which value stands at an address in one state:
-// - `store32(addr, val)` gives `val` for a `load32`.
-// - `store8(addr, val)` gives `val` for a `load8` only if it is provably in `0..255`,
-//   because `store8` truncates modulo 256.
-// - `load32(addr)` and `load8(addr)` give their result, or take the value of a fact and go.
-//   The access before was at the same address, so all these bytes are inside of the memory.
+// - A plain load gives its result for that width or takes the value of a
+//   fact and goes. Those bytes were already accessed, so they are in memory.
+// - A plain store gives its input for the same width when it cannot
+//   truncate it. A store of one or two bytes drops the high bits.
 // - A load of 32 bits whose ways in all know what it reads becomes an input of its block,
 //   see joined.lyr.
-// - A plain store can preserve facts about bytes outside its range. Other
-//   widths give no new facts. Copies, fills and atomic forms, including a
-//   relaxed one and a fence, leave nothing known.
-//
+// - A plain store can preserve facts about bytes outside its range.
+//   Copies, fills and atomic forms, including a relaxed one and a fence,
+//   leave nothing known.
+
 // A `store32` that cannot trap goes if another one writes the same word behind it in its
 // block and nothing between them reads the memory. What the memory holds after a trap is no
 // part of a run, so a check or a charge may stand there.
@@ -58,12 +57,9 @@ let literals   := 512
 
 let list_count := literals + places.value_room
 
-// How many facts of a list a load looks at.
-let most_seen := 2
-
-let byte8     := 1
-
-let wide32    := 2
+// Look back far enough for all five widths at one address. A
+// collision in a list of literals can still cost a hit.
+let most_seen := 5
 
 // Six bytes for each block: the state that its edges bring, or 0 before the first one, and
 // then the state and the number of facts at its end.
@@ -145,13 +141,16 @@ let find_access : bytes -> u32 -> u32 -> bool :=
         | false -> find_access b reached (k + 1)
     )
 
-// Whether there is a load of a byte or of 32 bits, or a store of 32 bits.
+// Whether there is a plain load or a store of 32 bits.
 let has_access : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
     | _ when at = last -> false
-    | _ when code.operation b at - 27 < 2 -> true
-    | _ when code.operation b at = 34     -> true
-    | _                                   -> has_access b (code.after b at) last
+    | _ -> match code.operation b at with
+      | 34 -> true
+      | 98 -> true
+      | op when op - 27 < 2 -> true
+      | op when op - 40 < 2 -> true
+      | _                   -> has_access b (code.after b at) last
 
 let {pub} new_state : bytes -> u32 :=
   | b -> (
@@ -304,7 +303,7 @@ let tell : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let addr  := joined.asked b t - 1 |> address_of b;
       let known := list_of b addr |> cells.load b
-        |> lookup b wide32 addr state most_seen;
+        |> lookup b 4 addr state most_seen;
       match known with
         | 0 -> joined.give_up b t
         | _ -> joined.answer b n t (known - 1)
@@ -331,8 +330,11 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> read_all b;
     match code.operation b at with
-      | 27 -> load b n at last v state count found byte8
-      | 28 -> load b n at last v state count found wide32
+      | 27 -> load b n at last v state count found 1
+      | 28 -> load b n at last v state count found 4
+      | 40 -> load b n at last v state count found 2
+      | 41 -> load b n at last v state count found 8
+      | 98 -> load b n at last v state count found 16
       | op -> match store_width op with
         | 0     -> match changes b at with
           | true  -> changed b n next last more count found
@@ -345,10 +347,7 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let addr  := operand b (at + 2);
           let still := count - carried_from count
             |> carry b addr (width - 1) state after count;
-          let total := match width with
-            | 1 -> on_store8  b at after still
-            | 4 -> on_store32 b at after still
-            | _ -> still;
+          let total := on_store b at after still width addr;
           instructions b n next last more after total (found + gone)
         )
   )
@@ -405,13 +404,13 @@ let changed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at last v count found -> instructions b n at last v (new_state b) count found
 
 let load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at last v state count found kind -> (
+  | b n at last v state count found width -> (
     let addr  := operand b (at + 2);
     let next  := code.after b at;
-    let known := list_of b addr |> cells.load b |> lookup b kind addr state most_seen;
+    let known := list_of b addr |> cells.load b |> lookup b width addr state most_seen;
     match known with
       | 0 -> (
-        let more := record b count kind addr v state;
+        let more := record b count width addr v state;
         let gone := match joined.asked b n with
           | _ when joined.asked b n = v + 1 -> joined.take b at
           | _                               -> 0;
@@ -496,14 +495,9 @@ let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // can overlap only if y - x is in [-last, w - 1]. Shift both ends
 // by last before comparing. The actual store can still trap.
 let is_beside : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y last kind -> match x = y with
+  | b x y last width -> match x = y with
     | true  -> false
-    | false -> (
-      let end := match kind = byte8 with
-        | true  -> last
-        | false -> last + 3;
-      end < gap_between b x y + last
-    )
+    | false -> last + width - 1 < gap_between b x y + last
 
 // The definitions of both operands dominate the accesses. Later
 // substitutions cannot change them. Zero cannot prove separation.
@@ -526,20 +520,16 @@ let gap_between : bytes -> u32 -> u32 -> u32 :=
   )
 
 // What a store tells. Return the number of facts then.
-let on_store8 : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at state count -> (
-    let addr := operand b (at + 2);
-    let val  := operand b (at + 4);
-    match is_byte b val with
-      | true  -> record b count byte8 addr val state
+let on_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at state count width addr -> (
+    let val   := operand b (at + 4);
+    let exact := match width with
+      | 1 -> fits b 256   val
+      | 2 -> fits b 65536 val
+      | _ -> true;
+    match exact with
+      | true  -> record b count width addr val state
       | false -> count
-  )
-
-let on_store32 : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at state count -> (
-    let addr := operand b (at + 2);
-    let val  := operand b (at + 4);
-    record b count wide32 addr val state
   )
 
 // The list with the facts of an address.
@@ -556,19 +546,19 @@ let list_of : bytes -> u32 -> u32 :=
 
 // Look for the value at an address, from one fact of its list on. Return it plus one, or 0.
 let lookup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b kind addr state left one -> match left * one with
+  | b width addr state left one -> match left * one with
     | 0 -> 0
     | _ -> (
       let slot := fact (one - 1);
       match cells.load b (slot + 6) = state with
         | false -> 0
-        | true  -> match matches_row b slot kind addr with
+        | true  -> match matches_row b slot width addr with
           | true  -> cells.load b (slot + 4) + 1
-          | false -> cells.load b (slot + 8) |> lookup b kind addr state (left - 1)
+          | false -> cells.load b (slot + 8) |> lookup b width addr state (left - 1)
     )
 
 let matches_row : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b slot kind addr -> match cells.load b slot = kind with
+  | b slot width addr -> match cells.load b slot = width with
     | false -> false
     | true  -> same_addr b addr (cells.load b (slot + 2))
 
@@ -594,12 +584,12 @@ let has_low : bytes -> u32 -> u32 -> bool :=
   )
 
 let record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count kind addr val state -> match count with
+  | b count width addr val state -> match count with
     | _ when count = fact_room -> count
     | _ -> (
       let slot := fact count;
       let list := list_of b addr;
-      let _    := cells.store b slot kind;
+      let _    := cells.store b slot width;
       let _    := cells.store b (slot + 2) addr;
       let _    := cells.store b (slot + 4) val;
       let _    := cells.store b (slot + 6) state;
@@ -612,36 +602,31 @@ let record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let fact : u32 -> u32 :=
   | k -> facts + 10 * k
 
-// Whether an i32 value is provably in 0..255 so store8 does not truncate it.
-let is_byte : bytes -> u32 -> bool :=
-  | b v -> match is_byte_literal b v with
+// A narrow store gives the input only when that fits before truncation.
+let fits : bytes -> u32 -> u32 -> bool :=
+  | b limit v -> match fits_literal b limit v with
     | true  -> true
-    | false -> stand.definition b v |> is_byte_def b
+    | false -> match stand.definition b v with
+      | 0   -> false
+      | def -> match code.operation b def with
+        | 27 -> true
+        | 40 -> limit = 65536
+        | 14 -> true
+        | 15 -> true
+        | 16 -> true
+        | 17 -> true
+        | 8  -> fits_and b limit def
+        | _  -> false
 
-let is_byte_def : bytes -> u32 -> bool :=
-  | b def -> match def with
-    | 0 -> false
-    | _ -> code.operation b def |> is_byte_op b def
+let fits_and : bytes -> u32 -> u32 -> bool :=
+  | b limit def -> match cells.load b (def + 2) |> fits_literal b limit with
+    | true  -> true
+    | false -> cells.load b (def + 4) |> fits_literal b limit
 
-let is_byte_op : bytes -> u32 -> u32 -> bool :=
-  | b def op -> match op with
-    | 27 -> true
-    | 14 -> true
-    | 15 -> true
-    | 16 -> true
-    | 17 -> true
-    | 8  -> is_byte_and b def
-    | _  -> false
-
-let is_byte_and : bytes -> u32 -> bool :=
-  | b def -> match cells.load b (def + 2) |> is_byte_literal b with
-      | true  -> true
-      | false -> cells.load b (def + 4) |> is_byte_literal b
-
-let is_byte_literal : bytes -> u32 -> bool :=
-  | b v -> (
+let fits_literal : bytes -> u32 -> u32 -> bool :=
+  | b limit v -> (
     let r := stand.resolve b v;
     match stand.meaning_of r with
-      | stand.known       -> stand.low b r < 256
+      | stand.known       -> stand.low b r < limit
       | stand.other_value -> false
   )

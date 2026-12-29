@@ -34,9 +34,9 @@ A block starts with the state that all its edges bring. It starts with a new one
 disagree, even if each way did the same store. The first block of a loop does so too, since
 a round may write. Behind that block the loop knows what it has read.
 
-The access before did not trap, so all the bytes are in the memory, and the load that goes
-could not have trapped. A `store8` tells what a `load8` gives only if its word is surely
-below 256. `load16` and `load64` stay, and tell nothing.
+The earlier access could not have succeeded outside the memory. This works for
+[all five widths](../../tests/compiler/coda/graph/forward.md#five-widths).
+A store of one or two bytes gives its input only if all the high bits are zero.
 
 A plain store leaves [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields)
 as they were. Keep up to four recent facts when the address difference and

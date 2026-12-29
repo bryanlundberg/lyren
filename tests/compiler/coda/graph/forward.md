@@ -77,3 +77,28 @@ at x-16 ends just before the word at x. At x-15 it overwrites the first byte.
 Check its [result](modules/vector_stores_less.coda) and [calls](vector_loops.txt)
 with the interpreter. The instruction counter does not run vectors.
 The [edits](forwarding.txt) move each width across the boundary.
+
+## Five widths
+
+A plain access covers 1, 2, 4, 8 or 16 bytes. Record that count with
+the value. Two loads must agree on the count even if they both give
+an i32. In [full_loads](modules/full_loads.coda), `width` stores four
+bytes before reading eight. The store can succeed and the load can
+still trap. In `repeat` only the first load of eight bytes can trap.
+Move the store back a byte in `partial` and the high byte can change.
+
+A store of two bytes can pass on a value masked by 65535, a halfword
+just loaded or a literal below 65536. A byte store cannot in general
+pass on a halfword. Compare `half` with `narrow`. The [result](modules/full_loads_less.coda)
+keeps the first access even when nobody reads it, as in
+[flat_loads](modules/flat_loads.coda) and its [result](modules/flat_loads_less.coda).
+Check the [calls](loop_actions.txt) and [steps](steps.txt). In `masked`
+Wasm can omit a mask used only by a store. Returning the masked word
+takes one extra instruction and saves a memory read.
+
+In [vector_loads](modules/vector_loads.coda), `all_widths` reads all
+five widths at one address. Look back five entries to find the
+original word. In `beside`, the fourth lane survives a store at
+x+16. At x+15 the last byte of the vector may change. See the
+[result](modules/vector_loads_less.coda), [calls](vector_loops.txt)
+and [edits](forwarding.txt).
