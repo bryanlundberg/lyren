@@ -191,9 +191,14 @@ that is called. A product pattern in a clause input follows the product in the
 signature, one position or matching label at a time. In `(p, n)` against
 `(point, u8)`, `..p` spreads the fields of `point`. A label never binds the name
 of a field, as [TYP.PROD.224–226](../.x/tests/types/products/labeled_patterns.lyr)
-show. A record, `ref` and `mut` lead to the product, and so does a path as `p.from`.
+show. A product pattern of a `let` can follow either its written type or the
+corresponding product in the value. In `let (p, n) := (point (x := 3, y := 4), 8)`,
+`..p` still has the labels of `point`. A binder hides an outer name even where
+its source gives no labels. See
+[TYP.PROD.228–232](../.x/tests/types/products/labeled_patterns.lyr).
+A record, `ref` and `mut` lead to the product, and so does a path as `p.from`.
 Everything else stays an unsupported expression: a value that is no name and no path,
-as in `(..f (), x := 1)`, a name from a pattern without a type, a generic value and a
+as in `(..f (), x := 1)`, a pattern without a visible product, a generic value and a
 product without labels after a component that runs something.
 The programs in [tests/next/rules/products](../../tests/next/rules/products/filled.lyr)
 show each rule.
