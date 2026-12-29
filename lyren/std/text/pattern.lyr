@@ -9,7 +9,7 @@
 // shell, which are several patterns, and the search in a directory.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, size)
 let env.package.text.characters
 
 let env.package.text.find
@@ -17,7 +17,8 @@ let env.package.text.find
 let env.package.text.list.(reversed)
 
 let env.package.text.rules.glob_signs.(
-  character_next, class_start, ending, has_end, literal_at, name_next, nothing, sign_at,
+  character_next, class_start, ending, escaped_size, has_end, literal_at,
+  name_next, nothing, sign_at, write_literal,
 )
 let env.package.text.scan
 
@@ -313,33 +314,15 @@ let enter_name : bytes -> [item] -> [name] -> u32 -> turn :=
 // would mean something else.
 let {pub} escape : bytes -> bytes :=
   | text ->
-    let pattern := count_signs text 0 (size text) |> alloc
+    let pattern := alloc (escaped_size text)
     let _       := escape_into pattern text 0 0
     pattern
 
-let count_signs : bytes -> u32 -> u32 -> u32 :=
-  | text at sum -> match at with
-    | _ when at = size text -> sum
-    | _ -> match is_sign (get (text, at)) with
-      | true  -> count_signs text (at + 1) (sum + 1)
-      | false -> count_signs text (at + 1) sum
-
-let is_sign : u32 -> bool :=
-  | code -> match code with
-    | 42 -> true
-    | 63 -> true
-    | 91 -> true
-    | _  -> code = 92
-
+// S0 can alias two buffers, so only the destination crosses the writer's
+// boundary. escaped_size reserves space for each byte and its prefix.
 let escape_into : bytes -> bytes -> u32 -> u32 -> u32 :=
   | pattern text from at -> match from with
     | _ when from = size text -> at
     | _ ->
-      let code := get (text, from)
-      let next := match is_sign code with
-        | false -> at
-        | true  ->
-          let _ := put (pattern, at, 92)
-          at + 1
-      let _ := put (pattern, next, code)
-      escape_into pattern text (from + 1) (next + 1)
+      let next := write_literal pattern (get (text, from)) at
+      escape_into pattern text (from + 1) next
