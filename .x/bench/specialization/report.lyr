@@ -68,38 +68,31 @@ let specialization_scale : u32 -> u32 -> u32 :=
     out (file (probe_path "specialization.csv"))
   )
 
-// The packed compiler writes its executable directly. The standalone
-// compiler and the generator both give their output on stdout.
-let scale_output := (
-  | written_file
-  | captured_bytes u32
-)
-
 let scale_generator : u32 -> u32 -> u32 :=
   | dir packed -> (
     let dest := join dir (literal "generate");
     let full := append packed (literal "\tbuild\t--dialect\tfull\t");
     let args := literal ".x/bench/specialization/generate.lyr\t--out\t";
-    scale_construct (literal "generate") (cat full args dest) 0 dest written_file
+    scale_construct (literal "generate") (cat full args dest) 0 dest generator_build
   )
 
 let scale_tool : u32 -> u32 -> bytes -> u32 -> u32 :=
   | dir build name source -> (
     let src  := stage_file dir "build.lyr" source;
     let dest := join dir (literal name);
-    scale_construct (literal name) (append build src) 0 dest (captured_bytes 448)
+    scale_construct (literal name) (append build src) 0 dest pass_build
   )
 
 // The first build of each tool and the generation of each input run once.
 // Include GNU time and process startup. Save captured output after the timer.
-let scale_construct : u32 -> u32 -> u32 -> u32 -> scale_output -> u32 :=
-  | label cmd input dest output -> (
+let scale_construct : u32 -> u32 -> u32 -> u32 -> construction -> u32 :=
+  | label cmd input dest job -> (
     let rss  := probe_path "scale.rss";
     let argv := rss_command rss (append (literal "\t") cmd);
     let (start, ns) := host_monotonic 0;
     let data := run argv input;
     let (stop, end) := host_monotonic 0;
-    let (valid, us) := elapsed start ns stop end;
+    let (valid, (us, output)) := finish_construction job (start, ns, stop, end);
     let _    := ensure valid "Invalid construction time.\n";
     let peak := measurement_value kibibytes (file rss);
     let size := match output with
@@ -230,7 +223,7 @@ let scale_case :
     let _        := out request;
     let selector := stage_file dir "case.in" request;
     let src      := join dir (literal "source.lyr");
-    let input    := scale_construct id gen selector src (captured_bytes 384);
+    let input    := scale_construct id gen selector src source_generation;
     let body     := run pass input;
     let _        := match twin with
       | 0 -> 0
