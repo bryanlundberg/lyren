@@ -122,36 +122,41 @@ let compare_rows :
   )
   | _ _ _ _ _ -> fail "input: cannot index rows"
 
-// The same adjacent names select --adjacent in the group program.
-// A rejected fixture could otherwise trade its neighbor for a scenario
-// description without changing a byte of the listing.
+// The group program reads these same two lists. A missing scenario
+// fixture cannot turn a listed program into a pending row.
 let roles :
   bytes -> slice (u32, u32) -> slice (u32, u32) -> u32 -> () / io, fail str, diverge :=
   | input rows headers at when at < slice.len rows -> (
     let (i, end) := rows[at];
     let id := first_field input (bytes "\"id\"") i end;
     let (start, stop) := first_field input (bytes "\"neighbor\"") i end;
-    match adjacent_name input id (str.bytes neighbors) 0 with
+    let present := has_source input headers 0 id;
+    match listed_name input id (str.bytes neighbors) 0 with
       | true when start = stop  -> bad_link input i end "rows: expected a neighbor"
       | false when start < stop -> bad_link input i end "rows: expected a scenario"
       | true  -> (
-        match has_source input headers 0 id with
+        match present with
           | true  -> ()
           | false -> bad_link input i end "rows: missing adjacent fixture"
       )
-      | false -> ();
+      | false -> (
+        match (listed_name input id (str.bytes scenarios) 0, present) with
+          | (true, false) -> bad_link input i end "rows: missing scenario fixture"
+          | (false, true) -> bad_link input i end "rows: unlisted scenario fixture"
+          | _             -> ()
+      );
     roles input rows headers (at + 1)
   )
   | _ _ _ _ -> ()
 
-let adjacent_name : bytes -> (u32, u32) -> bytes -> u32 -> bool / diverge :=
+let listed_name : bytes -> (u32, u32) -> bytes -> u32 -> bool / diverge :=
   | input (first, last) names i when i < slice.len names -> (
     let end  := part_end names verdict_word i (slice.len names);
     let n    := end - i;
     let fits := decide_bool (0 < n ∧ (n = last - first));
     match fits ∧ bytes_match input first names i n with
       | true  -> true
-      | false -> adjacent_name input (first, last) names (end + 1)
+      | false -> listed_name input (first, last) names (end + 1)
   )
   | _ _ _ _ -> false
 

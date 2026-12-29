@@ -157,7 +157,15 @@ The comparator checks the same links as `compare --suite`, then checks
 each role against the names printed by `compare cases`. The group runner
 uses this list to check adjacent programs without evaluating them.
 Each listed id in the rows must have a neighbor and a fixture header.
-Other rows describe scenarios, including those still awaiting fixtures.
+Other rows describe scenarios. For these the comparator uses the names
+printed by `compare rows`. A listed scenario needs a fixture. An unlisted
+one is pending and must have no fixture.
+
+For example, dropping both the source and the verdict for `direct`
+used to make this runnable scenario look pending until the final listing
+comparison. Supplying both for an unlisted scenario had the opposite
+effect. The [controls](groups.lyr) pair `direct` with `directx` and
+exercise both directions before checking the real listing.
 
 For example, changing `neighbor` to `scenario` for `byte` used to print the
 same rejection and skip its link to `scalar`. The [controls](groups.lyr)
