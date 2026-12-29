@@ -297,6 +297,19 @@ both owners there. In both cases the failure keeps its own `reason`
 until the end. The separate argument function also lets the generator
 handle the failure where an inline `fail` is still unsupported.
 
+An [allocating unit entry](../../../lyren/.x/spec/07-defaults.md#generic-default)
+builds a ticket and then [requests a box](../../../lyren/interpret/storage.md).
+Returning the parcel transfers all three drops to the end. With no slot,
+the entry drops only the ticket it just made. With one slot, the second
+request fails. Its ticket drops before the first parcel, whose ticket
+drops before the box releases its slot. Two slots hold both parcels
+until scope exit.
+
+Both the direct call and `default ()` need `alloc` and `fail oom`.
+Dropping either from the signature is an effect error. The successful
+allocation pins use the direct entry. The generic `effects` scenario
+remains pending while generation cannot lower that call.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -476,6 +489,14 @@ handle the failure where an inline `fail` is still unsupported.
 | [carry_fresh](pins/carry_fresh.lyr) | owned | Supply a fresh owner per call. |
 | [carry_arg](pins/carry_arg.lyr) | owned | Fail before entering the saved call. |
 | [carry_body](pins/carry_body.lyr) | owned | Fail after transfer to the body. |
+| [slot_heap](pins/slot_heap.lyr) | effects | Return a box from a unit entry. |
+| [slot_none](pins/slot_none.lyr) | effects | Release the first payload on failure. |
+| [slot_one](pins/slot_one.lyr) | effects | Fail while holding the first box. |
+| [slot_two](pins/slot_two.lyr) | effects | Keep both boxes alive. |
+| [slot_alloc](pins/slot_alloc.lyr) | effects | Require allocation on a direct call. |
+| [slot_oom](pins/slot_oom.lyr) | effects | Require failure on a direct call. |
+| [derive_alloc](pins/derive_alloc.lyr) | effects | Require allocation through default. |
+| [derive_oom](pins/derive_oom.lyr) | effects | Require failure through default. |
 
 ## Checking destruction
 
