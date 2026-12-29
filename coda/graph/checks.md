@@ -120,7 +120,7 @@ period. If s divides n, every representative gives the same second
 address. With `stride = n * inverse(m/s)` it starts at
 `q - stride * floor(p/s)` and advances by stride for each j.
 Use [affine_run](bounds.lyr) in the shorter direction. If the width
-overflows, allow every word and keep the second check.
+overflows, test for a [failing residue](#repeated-wraps) directly.
 
 If s does not divide n, let d be the greatest power of two dividing n.
 Adding `2^31 / d` to i leaves the first address unchanged and toggles
@@ -137,6 +137,32 @@ Compare the [result](../../tests/compiler/coda/graph/modules/scaled_fields_less.
 and [calls](../../tests/compiler/coda/graph/remaining_actions.txt).
 Suite 52 sends `s` to [distances](../../tests/compiler/coda/graph/distances.lyr)
 to check each proof over a full period for 65,536 combinations.
+
+### Repeated wraps
+
+For a nonzero limit h, an address y fails exactly when its complement
+`2^32 - 1 - y` is below `2^32 - h`. This is the same question that
+[lane dependences](affine_gaps.lyr) ask of a finite progression.
+
+Take reduced start a and step t modulo M. If a misses the target
+prefix, only the first member after each wrap can enter it. Write
+`a + count*t = k*M + r`. For t > 0 the excess over boundary j*M
+at that first member is `(r + (k-j)*M) % t`. Visit the k candidates
+in reverse order as a progression modulo t. Its step is M modulo t.
+The period decreases as in Euclidean division. Stop at a hit, a
+constant progression or no crossings.
+
+The initial period can be 2^32. Use [two words](number.lyr) for
+the final term when needed. Since a and t are below M, k is at
+most count. No table or loop proportional to k is needed.
+
+In [wrapped_fields](../../tests/compiler/coda/graph/modules/wrapped_fields.coda),
+`reach` attains its maximum at 13 of the indices 0..16. In `long`
+the only failure would be at the excluded index -1. Adding one
+stride in `last` moves that failure to -2, the last allowed index.
+Compare the [result](../../tests/compiler/coda/graph/modules/wrapped_fields_less.coda)
+and [steps](../../tests/compiler/coda/graph/steps.txt). Suite 52 checks
+both offsets with 256 odd strides.
 
 ### Masked fields
 

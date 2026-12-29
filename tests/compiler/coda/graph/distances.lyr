@@ -55,11 +55,10 @@ let fields : u32 -> u32 -> u32 :=
       fields (i + 1) (faults + bad)
     )
 
-// With distinct scales the analysis may keep a check when the run
-// wraps several times. Every proof must still hold for all indices.
+// Check both answers for distinct scales, even across several wraps.
 let scales : u32 -> u32 -> u32 :=
   | i faults -> match i with
-    | 65536 -> faults
+    | 65536 -> cycles 0 faults
     | _     -> (
       let unit  := 268435456;
       let m     := i / 4096 * unit;
@@ -68,12 +67,29 @@ let scales : u32 -> u32 -> u32 :=
       let q     := (i / 16 + i % 16) * unit + 8;
       let limit := i / 16 % 16 * unit + 2 + i % 2;
       let next  := i % 16 * unit + 8 + i / 16 % 2;
-      let bad   := match affine_gaps.covers m p limit n q next with
-        | false -> 0
-        | true  -> match all_fields 16 m p limit n q next with
-          | true  -> 0
-          | false -> report i m n limit next;
+      let got   := affine_gaps.covers m p limit n q next;
+      let want  := all_fields 16 m p limit n q next;
+      let bad   := match truth got = truth want with
+        | true  -> 0
+        | false -> report i m n limit next;
       scales (i + 1) (faults + bad)
+    )
+
+// An odd n permutes the words. Only -1 maps to -1 under n*(i+1)-1.
+// Changing the offset to 2*n-1 moves this failure to -2, the last
+// admitted index. These runs can cross billions of word boundaries.
+let cycles : u32 -> u32 -> u32 :=
+  | i faults -> match i with
+    | 256 -> faults
+    | _   -> (
+      let n   := (2 * i + 1) * 1640531527;
+      let top := bounds.most;
+      let ok  := affine_gaps.covers 1 0 top n (n - 1) top;
+      let hit := affine_gaps.covers 1 0 top n (n + n - 1) top;
+      let bad := match truth ok + truth (misses hit) with
+        | 2 -> 0
+        | _ -> report i n top (truth ok) (truth hit);
+      cycles (i + 1) (faults + bad)
     )
 
 let all_fields : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=

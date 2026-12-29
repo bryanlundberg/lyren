@@ -8,7 +8,7 @@ let env.package.graph.bounds
 
 let env.package.graph.bit_facts
 
-let env.package.graph.number.(misses)
+let env.package.graph.number.(divide, misses, product, truth)
 
 let env.package.graph.extrema.(greater, lesser)
 
@@ -45,14 +45,19 @@ let scaled : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       let stride := n * bounds.landing odd 1;
       let start  := q - bias * stride;
       let (a, z, step) := bounds.affine_run 0 width stride start;
-      greatest a z step < next
+      match z - a with
+        | _ when next = 0 -> false
+        // Complement the word to turn failures into low residues.
+        | span when span = bounds.most ->
+          misses (near_zero (bounds.most - start) (0 - stride) width 0 (0 - next))
+        | _                            -> greatest a z step < next
     )
     | _ when 2147483648 < next ->
       scaled unit odd bias width (n + n) (q + q) (next + next)
     | _                        -> false
 
 // An ascending run crosses zero at most once. At a wrap take the
-// last member before zero. A full arc with lost stride gives most.
+// last member before zero.
 let greatest : u32 -> u32 -> u32 -> u32 :=
   | a z step -> match z < a with
     | true  -> bounds.most - (bounds.most - a) % step
@@ -254,25 +259,55 @@ let possible : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 let piece : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | a z step cap period reach -> match cap < a with
     | true  -> false
-    | false -> near_zero a step ((lesser z cap - a) / step) period reach
+    | false -> (
+      let count := (lesser z cap - a) / step;
+      near_zero (a % period) (step % period) count period reach
+    )
 
 // Does a + step*i have a remainder below reach for i in 0..count?
-// The last term fits in a word. Reducing a and step preserves this.
-// After the first term only entries into a new period can improve
-// the remainder. Count those crossings from the last one backwards.
+// Both a and step are reduced. Period zero denotes 2^32. After the
+// first term only entries into a new period can improve the remainder.
+// Count those crossings from the last one backwards.
 let near_zero : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | a step count period reach -> match a % period with
-    | r when r < reach -> true
-    | r -> (
-      let t    := step % period;
-      let last := r + count * t;
-      match true with
-        | _ when last < period -> false
-        | _ when t < reach + 1 -> true
+  | a step count period reach -> match true with
+    | _ when a < reach -> true
+    | _ when step = 0  -> false
+    | _ -> (
+      let (crossings, last) := run_end a step count period;
+      match crossings with
+        | 0 -> false
+        | _ when step - 1 < reach -> true
         | _ -> (
-          // At crossing j the excess is (last - j*period) % t.
-          // The new last term is below crossings*t <= last.
-          let crossings := last / period;
-          near_zero (last % period % t) (period % t) (crossings - 1) t reach
+          // At crossing j the excess is (last + (crossings-j)*period)
+          // modulo step. The new period strictly decreases.
+          let delta := match period with
+            | 0 -> (bounds.most % step + 1) % step
+            | _ -> period % step;
+          near_zero (last % step) delta (crossings - 1) step reach
         )
     )
+
+// Quotient and remainder of a + count*step. Since a and step are
+// below the period, the quotient is at most count. Keep a single
+// word for the short progressions used by lane dependence tests.
+let run_end : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | a step count period -> match period with
+    | 0 -> wide_end a step count 0
+    | _ when (bounds.most - a) / step < count -> wide_end a step count period
+    | _ -> (
+      let last := a + count * step;
+      (last / period, last % period)
+    )
+
+let wide_end : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | a step count period -> (
+    let (low, high) := product count step;
+    let last := low + a;
+    let top  := high + truth (last < low);
+    match period with
+      | 0 -> (top, last)
+      | _ -> (
+        let (q, _, r, _) := divide last top period 0;
+        (q, r)
+      )
+  )
