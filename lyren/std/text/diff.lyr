@@ -10,7 +10,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.checksum.fnv
 
-let env.package.cmp.(larger, same_run, smaller)
+let env.package.cmp.(same_run, smaller)
 
 let env.package.encoding.little
 
@@ -19,6 +19,7 @@ let env.package.num.digits
 let env.package.text.copy
 let env.package.text.list
 let env.package.text.rules.byte_runs.(past_before)
+let env.package.text.rules.diagonals
 let env.package.text.scan
 
 // Some lines in a row. The number of the first one counts from 0. A span without
@@ -295,29 +296,15 @@ let meeting := (
 let meet : bytes -> bytes -> box -> u32 -> u32 -> u32 -> (u32, u32) :=
   | names reached part middle far round ->
     let box (top := top, bottom := bottom, left := left, right := right) := part
-    let base  := left + middle - top
-    let first := lowest middle (right - left) round
-    let last  := highest middle (bottom - top) round
+    let base := left + middle - top
+    let (first, last) := diagonals.limits middle (right - left) (bottom - top) round
     match sweep_down names reached base bottom right last first with
       | met place -> place
       | apart     ->
-        let low  := lowest far (bottom - top) round
-        let high := highest far (right - left) round
+        let (low, high) := diagonals.limits far (bottom - top) (right - left) round
         match sweep_up names reached base top left high low with
           | met place -> place
           | apart     -> meet names reached part middle far (round + 1)
-
-// The diagonals around a center that a round can reach inside of the box, which ends
-// some diagonals away from the center.
-let lowest : u32 -> u32 -> u32 -> u32 :=
-  | center reach round -> match reach < round with
-    | true  -> center + round - 2 * reach
-    | false -> center - round
-
-let highest : u32 -> u32 -> u32 -> u32 :=
-  | center reach round -> match reach < round with
-    | true  -> center + 2 * reach - round
-    | false -> center + round
 
 // Take one more change to every second diagonal, from the neighbor that has come
 // further, and all lines behind it that are the same.
@@ -325,13 +312,11 @@ let sweep_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> meeting :=
   | names reached base bottom right last diagonal -> match last < diagonal with
       | true  -> apart
       | false ->
-        let down   := little.load reached (8 * diagonal - 8) + 1
+        let above  := little.load reached (8 * diagonal - 8)
         let across := little.load reached (8 * diagonal + 8)
-        let start  := match down < across with
-          | true  -> across
-          | false -> down
-        let row := slide_down names start (start + base - diagonal) bottom right
-        let _   := little.store reached row (8 * diagonal)
+        let start  := diagonals.forward above across
+        let row    := slide_down names start (start + base - diagonal) bottom right
+        let _      := little.store reached row (8 * diagonal)
         match row < little.load reached (8 * diagonal + 4) with
           | true  -> sweep_down names reached base bottom right last (diagonal + 2)
           | false -> met (row, row + base - diagonal)
@@ -342,11 +327,9 @@ let sweep_up : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> meeting :=
       | false ->
         let below  := little.load reached (8 * diagonal + 12)
         let across := little.load reached (8 * diagonal - 4)
-        let start  := match across < below with
-          | true  -> across
-          | false -> larger below 2 - 1
-        let row := slide_up names start (start + base - diagonal) top left
-        let _   := little.store reached row (8 * diagonal + 4)
+        let start  := diagonals.backward below across
+        let row    := slide_up names start (start + base - diagonal) top left
+        let _      := little.store reached row (8 * diagonal + 4)
         match little.load reached (8 * diagonal) < row with
           | true  -> sweep_up names reached base top left last (diagonal + 2)
           | false -> met (row, row + base - diagonal)
