@@ -46,9 +46,11 @@ The image before the channel title has its own title and link. Change
 `Logo` or its URL. The heading stays `Tea &amp; Co` in the HTML and the
 first link still resolves against `https://tea.example/news/`. The reader
 skips the whole image, including its children. It ignores attributes,
-so the `/>` inside the quoted label does not close the image. Try putting
-`<item><title>Draft</title></item>` inside `<extra>…</extra>`. That
-item adds no row. Move it directly under the channel to see the row.
+so the `/>` inside the quoted label does not close the image.
+
+The `Draft` item belongs to `extra`. Its apparent closing tag inside CDATA
+is text, so the item adds no row. Move the item directly under the channel
+to see a fourth row.
 
 Try `Tea &#38; Caf&#xE9; &#x1F375;` as the channel title. Both programs print
 `<h1>Tea &amp; Café 🍵</h1>`. Each reference is read once, so `&#38;lt;`
