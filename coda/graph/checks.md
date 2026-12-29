@@ -261,8 +261,19 @@ seven rounds or none. Reversing the ends can give almost 2^32 rounds.
 
 For a countdown take zero as the lower end. This keeps the bound
 available when [`hoist`](reduction.md#a-counter-that-only-stops-the-loop)
-removes the comparison. If the ends have different variable terms and
-neither is constant, assume the loop can run long enough.
+removes the comparison.
+
+For either end, [`affine.interval`](affine.lyr) uses the definition
+of the base and its literal operands. It needs no branch facts.
+Apply the [interval rules](bounds.lyr) to the operation, then the scale
+and offset. For a negative scale try subtraction from the offset.
+For example, `7 - (x & 3)` lies in 4..7, while `2 - (x & 3)` can
+wrap to the greatest word.
+
+Subtract the least possible lower end from the greatest possible
+upper end, stopping at zero. From `x | 8` to `y & 15` this gives
+at most seven rounds. A fixed difference larger than this bound
+cannot occur in an entered loop, so there are zero rounds.
 
 For four to seven possible rounds, the wide tests in front of the loop can
 cost more than the checks they save. The pass leaves checks to

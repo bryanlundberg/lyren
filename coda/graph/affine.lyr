@@ -16,6 +16,8 @@ let env.package.graph.number
 
 let env.package.graph.bit_facts
 
+let env.package.graph.bounds
+
 // Zero denotes a constant. Otherwise the first field is one plus the
 // base value, also suitable for indexing the address tables in checks and
 // gather. Their walks stay shorter since they run at each memory access.
@@ -111,6 +113,57 @@ let {pub} incoming : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
         )
         | _                                  -> outer
     )
+
+// A context-free interval for a form, even when there are no path
+// facts. Look through one more instruction at the base. Keep the
+// subtraction in p - k * base so small ranges survive a negative scale.
+let {pub} interval : bytes -> (u32, u32, u32) -> (u32, u32) :=
+  | b expression -> (
+    let (base, m, p) := expression;
+    match m with
+      | 0 -> (p, p)
+      | _ -> (
+        let (lo, hi) := defined b (stand.definition b (base - 1));
+        match m with
+          | 1 when p = 0     -> (lo, hi)
+          | _ when 0 - m < m -> (
+            let (x, y) := bounds.result 3 lo hi (0 - m) (0 - m);
+            bounds.result 2 p p x y
+          )
+          | _ -> (
+            let (x, y) := bounds.result 3 lo hi m m;
+            bounds.result 1 x y p p
+          )
+      )
+  )
+
+// Check the whole instruction cell, including the type. A literal
+// can still have a value number when the literal table is full.
+let defined : bytes -> u32 -> (u32, u32) :=
+  | b at -> match at with
+    | 0 -> (0, bounds.most)
+    | _ -> match cells.load b at with
+      | 0 -> (
+        let k := cells.load4 b (at + 2);
+        (k, k)
+      )
+      | op when op < 18 -> (
+        let (xl, xh) := operand b (at + 2);
+        let (yl, yh) := operand b (at + 4);
+        bounds.result op xl xh yl yh
+      )
+      | _               -> (0, bounds.most)
+
+let operand : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let v := cells.load b at |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.other_value -> (0, bounds.most)
+      | stand.known -> (
+        let k := stand.low b v;
+        (k, k)
+      )
+  )
 
 let {pub} distance := (
   | fixed u32

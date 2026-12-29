@@ -120,10 +120,11 @@ block 2 ()       x = ld32 (from + 4 * i);  y = c ×. x
 [lanewise.lyr](lanewise.lyr) writes four new blocks behind those of the function. The old loop
 takes the last rounds, and all if one of the first two says no.
 
-If a literal rules out the first test, `abreast` leaves the loop alone. In
-`i < n` no starting value of `i` can give more than `n` rounds. When `n`
-counts down towards a fixed `i`, even the largest starting value gives at
-most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
+If the [entry distance](checks.md#short-loops) rules out the first test,
+`abreast` leaves the loop alone. In `i < n` no starting value of `i` can
+give more than `n` rounds. A limit of `n & 7` rules out eight rounds even
+with no other information about `n`. Equality with the minimum still admits
+the loop.
 
 | Block | What it does |
 | --- | --- |

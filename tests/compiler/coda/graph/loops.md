@@ -145,6 +145,22 @@ In `early` the extra exit can save at most three comparisons. Four
 are enough in `keep`. A check alone needs eight rounds, so `checked`
 keeps its check and can still trap on the seventh round.
 
+## Bounded ends
+
+[bounded_copies](modules/bounded_copies.coda) and
+[the result](modules/bounded_copies_less.coda) cover
+[entry intervals](../../../../coda/graph/checks.md#short-loops).
+In `both` even the least start is eight and the greatest limit is
+fifteen. In `count` the three high bits give the number of rounds.
+The [edits](remaining.txt) move the limit across the threshold for
+a copy, including a negative scale and a shift by more than 31.
+
+Keep a vector copy for `larger`, which reaches eight, and for
+`crossing`, where subtracting one from a masked zero wraps.
+Check the last stored word or the result of the early exit in
+[remaining_actions.txt](remaining_actions.txt) and [vectors.txt](vectors.txt).
+The last check in `test` fails for a limit of 18 and passes for 19.
+
 ## Masked addresses
 
 Compare [masked_lanes](modules/masked_lanes.coda) and the
