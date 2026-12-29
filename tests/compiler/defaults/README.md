@@ -166,8 +166,11 @@ evaluator's run, as a scenario row shows it.
 the programs with the same tools. Each control checks the exit status
 and the entire output, and the driver requires empty error output on success.
 With just the comparator path, the program stops after the controls.
-Suite 39 also passes the replay input path. Once the controls pass, the
-program feeds that file to the comparator. It writes the listing to stdout
+Suite 39 also passes the replay input path and the request filter path.
+For both `E` and `L`, omitting the second file must fail with no output.
+An empty second file must preserve the first part, including a NUL byte.
+Once the controls pass, the program feeds the input file to the comparator.
+It writes the listing to stdout
 on success or sends the partial listing to stderr on failure, so the log
 includes the failing row and reason.
 The inputs distinguish a pending row from a missing verdict and a
@@ -277,6 +280,8 @@ set -eo pipefail
 lyr=${LYREN:-$(cat .work/boot-path)}
 "$lyr" build --dialect full tests/compiler/defaults/observe.lyr --out "$w/observe"
 "$lyr" build --dialect full tests/compiler/defaults/request.lyr --out "$w/request"
+"$w/controls" "$w/compare" "$w/input" "$w/request" > "$w/listing"
+cmp tests/compiler/defaults/rows.txt "$w/listing"
 tools=$(dirname "$lyr")/workspace-tools
 fixture=lyren/.x/tests/defaults/direct.lyr
 printf I | cat - "$fixture" | "$tools/lsp_parse" > "$w/expected-tree"

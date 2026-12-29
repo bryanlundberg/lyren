@@ -11,8 +11,8 @@ let env.core.(
 
 let env.std.(
   host.(
-    argument, exit, failure, print, print_error, program, success, with_input,
-    with_input_from
+    argument, command, exit, failure, print, print_error, program, success,
+    with_argument, with_input, with_input_from
   ),
   process,
 )
@@ -49,12 +49,13 @@ let replay : str -> string -> exit / async, io, process :=
       )
   )
 
-let controls : str -> () / async, fail str, process :=
+let controls : str -> () / async, fail str, io, process :=
   | path -> (
     bare_id path;
     verdicts path;
     headers path;
-    bounds path
+    bounds path;
+    requests ()
   )
 
 let verdicts : str -> () / async, fail str, process :=
@@ -155,10 +156,44 @@ let double : u32 -> string -> string :=
     | 0 -> text
     | _ -> double (n - 1) "${text}${text}"
 
+// E and L each require two binary parts. A missing file argument must
+// fail without writing even a request byte. An empty second file is
+// distinct from a missing argument and leaves the first part intact.
+let requests : () -> () / async, fail str, io, process :=
+  | () -> match argument 2 with
+    | none -> ()
+    | some path -> (
+      parts "${path}" "E";
+      parts path "L"
+    )
+
+let parts : string -> str -> () / async, fail str, process :=
+  | path mode -> (
+    let missing :=
+      program "${path}"
+        |> with_argument "${mode}"
+        |> with_input "x";
+    expect_output missing mode 1 "";
+    empty_part path mode
+  )
+
+let empty_part : string -> str -> () / async, fail str, process :=
+  | path mode -> (
+    let empty :=
+      program path
+        |> with_argument "${mode}"
+        |> with_argument "/dev/null"
+        |> with_input "a\u{0}b";
+    expect_output empty mode 0 "${mode}a\u{0}b"
+  )
+
 let check : str -> str -> string -> u8 -> string -> () / async, fail str, process :=
-  | path name input status expected -> (
-    let command := program "${path}" |> with_input input;
-    match process.output command with
+  | path name input status expected ->
+    expect_output (program "${path}" |> with_input input) name status expected
+
+let expect_output : command -> str -> u8 -> string -> () / async, fail str, process :=
+  | child name status expected -> (
+    match process.output child with
       | err _ -> fail name
       | ok ended
         when (ended.status = status)
