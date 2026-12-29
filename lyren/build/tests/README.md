@@ -18,13 +18,10 @@ source sees its own version.
 
 * [diagnostics.lyr](diagnostics.lyr) checks source spans, escaped paths,
   one JSON object per diagnostic, malformed input, usage and dependent checks.
-* [workspace.lyr](workspace.lyr) checks binary stdin and stdout,
-  frozen builds and reuse.
+* [workspace.lyr](workspace.lyr) checks binary I/O, frozen builds and reuse.
+  [linker.lyr](linker.lyr) checks reuse across the 32 KiB member read limit.
 * [cache.lyr](cache.lyr) checks ordered tool calls, damaged artifacts,
   changed sources and names, lint cache and library inspection.
-* [linker.lyr](linker.lyr) runs the same target with a 32 KiB member configuration
-  and with its declaration beyond the [lookup buffer](../workspace_graph.lyr).
-  Both must reuse the product and print the original greeting.
 * [handoff.lyr](handoff.lyr) interrupts publication, races clients and checks
   [lease proofs and deadlines](../leases.md) against native decisions and
   recovered attempts. It checks the [simulator](../lease_simulation.md)
