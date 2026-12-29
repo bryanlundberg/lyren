@@ -237,30 +237,41 @@ let consume : ref set -> u32 -> bytes -> option u32 :=
 
 // The same search one level up. Each call has a name to read, even if empty.
 // A final ** requires this name. Elsewhere ** can consume zero names.
+// A single pattern with nothing after it can only match the last name, even if empty.
+// At the last name, a later retry after ** cannot leave more names.
 let leads :
   u32 -> ref (list name) -> ref (list name) -> option u32 -> bytes -> bool / diverge :=
   | _ (cons (several, nil)) _ _ _      -> true
   | at (cons (several, rest)) _ _ data -> leads at rest rest (some at) data
-  | at parts back retry data -> (
+  | at (cons (single words, rest)) back retry data -> (
     let stop := slash at data;
-    let fits := match parts with
-      | cons (single words, _) -> covers at stop words words none data
-      | _                      -> false;
-    match parts with
-      | cons (_, rest) when fits -> (
-        match stop with
-          | _ when stop < slice.len data -> leads (stop + 1) rest back retry data
-          | _ -> match rest with
-            | nil -> true
-            | _   -> false
+    match stop with
+      | _ when stop = slice.len data -> (
+        match rest with
+          | nil -> covers at stop words words none data
+          | _   -> false
       )
-      | _ -> match retry with
-        | none -> false
-        | some from -> match slash from data with
-          | end when end < slice.len data ->
-            leads (end + 1) back back (some (end + 1)) data
-          | _                             -> false
+      | _ -> (
+        let fits := match rest with
+          | nil -> false
+          | _   -> covers at stop words words none data;
+        match fits with
+          | true  -> leads (stop + 1) rest back retry data
+          | false -> match retry with
+            | none -> false
+            | some from -> (
+              let next := retry_at from at stop data;
+              leads next back back (some next) data
+            )
+      )
   )
+  | _ nil _ _ _ -> false
+
+// After a partial match the retry can start at an earlier name. The slash at stop
+// guarantees a slash from either start.
+let retry_at : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | from at stop _ when from = at -> stop + 1
+  | from _ _ data                 -> slash from data + 1
 
 let {pub} chosen : ref glob -> list string -> list string / alloc, fail oom, diverge :=
   | pattern texts ->
