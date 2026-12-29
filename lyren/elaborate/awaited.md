@@ -200,6 +200,8 @@ at `n + 1`. A [character literal](../.x/spec/14-data.md#text-representations)
 gives its input the type `char`, so `(| c -> u32 c) 'λ'` gives 955. The argument
 still has to name one scalar. See
 [INF.APP.174–177](../.x/tests/inference/application/heads.lyr).
+The [unit argument](../.x/tests/inference/application/heads.lyr) in `(| x -> x) ()`
+gives the input its type too. Parentheses around it leave that type alone.
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
@@ -209,10 +211,11 @@ argument (join_arguments in [arms.lyr](arms.lyr)), so `(| some n -> n | none -> 
 covers both cases, `(| 0 -> 1 | n -> n) x` tests the number that `x` tells, and a
 record pattern takes the record apart. A tuple of names chooses nothing, so it stays an
 input and takes the told type apart as a written one, as `(a, b)` in
-`(| (a, b) -> a + b) (u32 1, u32 2)` does. An input that takes a function or a loan
-waits as before. See
-[INF.APP.148–168](../.x/tests/inference/application/heads.lyr). A local of such clauses,
-as `let pick := | 0 -> 1 | n -> n`, is joined too, and its uses tell the input, see
+`(| (a, b) -> a + b) (u32 1, u32 2)` does. A loan of a whole type also tells, as
+does a function between whole types that may run again. A function that a call
+may consume still waits. See
+[the applied clauses](../.x/tests/inference/application/heads.lyr). A local of such
+clauses, as `let pick := | 0 -> 1 | n -> n`, is joined too, and its uses tell the input, see
 join_local_set in parse.lyr and TYP.CLAUSE.150–154. A tuple that holds them applies
 none of them where it stands, so they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
