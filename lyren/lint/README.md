@@ -207,7 +207,9 @@ crossing the boundary gets a warning at 89. If whitespace or a quoted
 literal crosses it, the next code token gets the warning. Comments,
 quoted text and trailing whitespace alone never trigger L6. Columns are
 one-based byte positions, including one byte per tab. They do not measure
-Unicode display cells. CRLF counts as one line break.
+Unicode display cells. CRLF counts as one line break. A leading UTF-8 byte
+order mark may precede the directive or the first declaration. It counts
+as three bytes in diagnostic columns and contributes no indentation.
 
 Try moving long arguments onto aligned lines. For a repeated group of
 arguments, give the group a type or extract a helper with a clear purpose.

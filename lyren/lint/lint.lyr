@@ -81,21 +81,30 @@ let distance := (
 let lint : bytes -> steps.reading -> u32 :=
   | b r -> (
     let _     := steps.restart r most_blocks;
-    let mode  := directive b "// lint: width=88" 0;
-    let left  := scan.past_blanks b 0;
-    let first := margin (1, 0, left, mode);
+    let start := after_bom b;
+    let mode  := directive b start "// lint: width=88" 0;
+    let left  := scan.past_blanks b start;
+    let first := margin (1, start, left, mode);
     walk (b, r, left, first, nesting (0, 0, 0), 0, steps.expects_any, apart, 0)
   )
 
-let directive : bytes -> bytes -> u32 -> width_mode :=
-  | b marker i -> match true with
-    | _ when i = size marker -> match get (b, i) with
+// The leading UTF-8 mark is trivia. The zero padding in ended covers
+// even a partial mark or an empty file in the middle of a batch.
+let after_bom : bytes -> u32 :=
+  | b -> match little.load b 0 % 16777216 with
+    | 12565487 -> 3
+    | _        -> 0
+
+let directive : bytes -> u32 -> bytes -> u32 -> width_mode :=
+  | b start marker i -> match true with
+    | _ when i = size marker -> match get (b, start + i) with
       | 0  -> checking
       | 10 -> checking
       | 13 -> checking
       | _  -> disabled
-    | _ when get (b, i) = get (marker, i) -> directive b marker (i + 1)
-    | _                                   -> disabled
+    | _ when get (b, start + i) = get (marker, i) ->
+      directive b start marker (i + 1)
+    | _                                           -> disabled
 
 // The two keywords that the rules follow. Every other name, such as leh
 // or matct, is no keyword.
@@ -163,24 +172,28 @@ let walk :
         let depth := match now with
           | _ when now = open -> around
           | _                 -> depth_at b open now around;
+        // The mark contributes to byte columns but never to indentation.
+        let column := match line with
+          | 1 -> i + 1
+          | _ -> i - base + 1;
         let groups := match x with
           | 40 -> (
-            let deeper := open_group b i raw depth (location (line, i - base + 1));
+            let deeper := open_group b i raw depth (location (line, column));
             nesting (raw + 1, deeper, parents)
           )
           | 41 when raw = 0 -> nesting (0, 0, parents)
           | 41              -> nesting (raw - 1, get (b, 65535 + raw), parents)
           | 108 -> (
-            let place := location (line, i - base + 1);
+            let place := location (line, column);
             let outer := raw + first - base;
             nesting (raw, enter_let b i end outer place above prev depth, parents)
           )
           | 109 -> (
-            let place := location (line, i - base + 1);
+            let place := location (line, column);
             nesting (raw, depth, enter_match b i end parents (first - base) place)
           )
           | 124 -> (
-            let _ := check_bar b i first prev (location (line, i - base + 1));
+            let _ := check_bar b i first prev (location (line, column));
             nesting (raw, depth, parents)
           )
           | _   -> nesting (raw, depth, parents);
@@ -188,7 +201,7 @@ let walk :
           | disabled -> disabled
           | reported -> reported
           | checking -> match end with
-            | _ when base + 88 < end -> width (x, line, i - base + 1)
+            | _ when base + 88 < end -> width (x, line, column)
             | _                      -> checking;
         walk (
           b, r, scan.past_blanks b end, margin (line, base, first, checked), groups,
@@ -355,7 +368,7 @@ let declaration_start : bytes -> u32 -> u32 :=
   | b i -> (
     let start := scan.back_until 10 b (i - 1);
     match start with
-      | 0 -> 0
+      | 0 -> after_bom b
       | _ -> match get (b, start) with
         | 32 -> declaration_start b start
         | 41 -> declaration_start b start
