@@ -321,3 +321,73 @@ let main : () -> u32 / alloc, fail oom :=
       | ok _  -> 0
       | err n -> n
   )
+
+=== joined_elements
+// Fail in the last element, then replace the first one using its own bytes.
+let stop : u32 -> string / fail u32 :=
+  | k -> fail k
+
+let trial : u32 -> u32 / state, fail u32 :=
+  | n -> (
+    let seed := "x";
+    let words := mut ["${seed}", "${seed}y", (match n with
+      | 0 -> stop 1
+      | _ -> "literal")];
+    words[0] := "${words[0]}yz";
+    match decide_bool (string.view words[0] = "xyz") with
+      | true  -> 3
+      | false -> 0
+  )
+
+let turn : u32 -> u32 -> u32 / state, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let r := with attempt u32
+        trial (mod n 2);
+      let used := match r with
+        | ok v  -> v
+        | err v -> v;
+      turn (n - 1) (sum + used)
+    )
+
+let main : () -> u32 / state, diverge :=
+  | () -> turn 30 0
+
+=== boxed_elements
+// Distinct payload types let the evaluator name each element at release.
+let first := new u32
+
+let second := new u32
+
+let third := new u32
+
+let word := (
+  | short (box first)
+  | middle (box second)
+  | long (box third)
+  | literal
+)
+
+let stop : u32 -> word / fail u32 :=
+  | k -> fail k
+
+let trial : u32 -> u32 / alloc, fail oom, state, fail u32 :=
+  | n -> (
+    let words := mut [short (box (first 1)), middle (box (second 2)), (match n with
+      | 0 -> stop 1
+      | _ -> literal)];
+    words[0] := long (box (third 3));
+    3
+  )
+
+let main : () -> u32 / alloc, fail oom, state :=
+  | () -> (
+    let a := with attempt u32
+      trial 0;
+    let b := with attempt u32
+      trial 1;
+    match (a, b) with
+      | (err x, ok y) -> x + y
+      | _ -> 0
+  )

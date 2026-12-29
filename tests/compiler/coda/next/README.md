@@ -261,7 +261,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
-   The six loops in [joined_programs.txt](joined_programs.txt) also run for
+   The seven loops in [joined_programs.txt](joined_programs.txt) also run for
    100,000 turns each in one page. In `joined_replaced` the right side of
    `s := "${s}!"` reads either a literal or a joined text. Each turn compares
    the result to an independently constructed string, adding 1 for equal bytes
@@ -279,6 +279,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    handler. The outer text never gets a block. A lives through the handler.
    In `boxed_unfinished` the evaluator drops the corresponding boxes in order
    `third, second, first`.
+   In `joined_elements`, failure in the last array element releases the
+   first two in reverse order (`ABba`). On success the replacement reads A
+   to make C before A goes back. The array then drops B and C (`ABCabc`).
+   Its literal element takes no block. The evaluator sees the same five
+   releases in `boxed_elements`. The long run alternates both paths.
    In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
    least and the largest numbers with a sign by powers of two and by other divisors,
    `high_products` has the upper halves of products, and the arrays of `constant_numbers`
