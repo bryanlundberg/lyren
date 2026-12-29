@@ -397,6 +397,13 @@ join_local_set in parse.lyr and TYP.CLAUSE.150–154. A tuple that holds them ap
 none of them where it stands, so they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
 
+A numeral in a pattern also leaves its width to the calls of a declaration. In
+`let wrap := | 0xff -> 0 | n -> n + 1`, calling `wrap (u8 254)` makes the input a byte.
+[The cases](../.x/tests/types/clauses/numbers.lyr) also exercise a negative pattern,
+a value above the range of `u32` and a guard before the first numeral. The width
+is shared by all calls, as for a number in the body. A constructor alone still lets
+each call choose the type of its payload.
+
 ## A blocked choice
 
 `apply pick 7`, where two clauses of `pick` take a number, is `rejected ambiguous` at
