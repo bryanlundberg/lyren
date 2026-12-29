@@ -105,6 +105,11 @@ or line. A handoff column needs a space on each side of the pipe. An escaped
 pipe inside a cell stays in the text, and a partial separator at the end of
 a row cannot supply a missing column.
 
+In a decision queue scope, both `R001-R003` and `R001–R003` include
+all three rules. Validate the first rule before checking that the second
+has all three digits. For example, `R000–R02` fails on zero first, while
+`R001–R02` reports an incomplete range.
+
 The [field scanner](parse/fields.lyr) leaves ordinary UTF-8 runs intact.
 It distinguishes quotes, backslashes, tabs and carriage returns from the
 other control bytes below 32, which fail collection.
