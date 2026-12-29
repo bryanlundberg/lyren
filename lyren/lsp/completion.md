@@ -45,3 +45,15 @@ counter type
 A line has a name and what it is: `local`, `function`, `constructor`, `type`, `value`,
 `import` or `word`. A note on stderr says if the steps ran out, and the exit status is 0
 all the same.
+
+## Math symbols
+
+In either dialect, a backslash followed by lowercase ASCII letters asks for
+[math symbols](README.md). The letters before the cursor select the list. If
+the whole word is a mnemonic or the start of one, the edit replaces it along
+with the backslash. With the cursor after `n` in `\neg`, both `¬` and `∉`
+replace all four characters.
+
+A backslash alone replaces only itself. When the following letters cannot
+continue the mnemonic, they stay in the document. Choosing `π` just after
+`\pi` in `\pivalue` leaves `πvalue`.

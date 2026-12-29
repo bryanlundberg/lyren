@@ -280,69 +280,94 @@ let completions : message -> next.reader -> bytes -> u32 -> u32 -> u32 :=
         | find.missing     -> next.completion_query request dialect cursor
         | find.found start -> symbol_list request text start (cursor - start) line col
 
-// Where the name starts, right behind the backslash. Only scan as far back as
-// the longest mnemonic.
+// Keep the same ten-letter lookback and bound the forward walk by it too.
+let mnemonic_limit := 10
+
+// Where the name starts, right behind the backslash.
 let mnemonic : bytes -> u32 -> u32 -> find.place :=
   | text at n -> match at with
-    | 0             -> find.missing
-    | _ when 10 < n -> find.missing
+    | 0 -> find.missing
+    | _ when mnemonic_limit < n -> find.missing
     | _ -> match get (text, at - 1) with
       | 92 -> find.found at
       | _ when get (text, at - 1) - 97 < 26 -> mnemonic text (at - 1) (n + 1)
       | _                                   -> find.missing
 
+// Each entry holds a four-digit JSON Unicode escape and an ASCII name.
+let math_symbols : [bytes] := [
+  "00acneg", "2227and", "2228or", "2200forall", "2203exists", "2208in",
+  "2209notin", "2192to", "21d2implies", "21d4iff", "2260ne", "2264le",
+  "2265ge", "22a2vdash", "22a4top", "22a5bot", "2205emptyset",
+  "222acup", "2229cap", "2286subseteq", "00d7times", "2218circ",
+  "03bblambda", "03b1alpha", "03b2beta", "03b3gamma", "03b4delta",
+  "03c0pi", "221einf",
+]
+
 let symbol_list : message -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | request text start n line col -> (
-    let _  := write_state running;
-    let _  := envelope request;
-    let _  := print.text ",\"result\":[";
-    let t0 := "00acneg 2227and 2228or 2200forall 2203exists 2208in";
-    let c0 := symbols (text, start, n, line, col, t0, 0, 0);
-    let t1 := "2209notin 2192to 21d2implies 21d4iff 2260ne 2264le";
-    let c1 := symbols (text, start, n, line, col, t1, 0, c0);
-    let t2 := "2265ge 22a2vdash 22a4top 22a5bot 2205emptyset";
-    let c2 := symbols (text, start, n, line, col, t2, 0, c1);
-    let t3 := "222acup 2229cap 2286subseteq 00d7times 2218circ";
-    let c3 := symbols (text, start, n, line, col, t3, 0, c2);
-    let t4 := "03bblambda 03b1alpha 03b2beta 03b3gamma 03b4delta";
-    let c4 := symbols (text, start, n, line, col, t4, 0, c3);
-    let t5 := "03c0pi 221einf";
-    let _  := symbols (text, start, n, line, col, t5, 0, c4);
+    let _     := write_state running;
+    let _     := envelope request;
+    let _     := print.text ",\"result\":[";
+    let names := math_symbols;
+    let width := mnemonic_width names text start n n;
+    let left  := col - n - 1;
+    let _     := symbols names text start n (line, left, left + 1 + width) 0;
     print.text "]}"
   )
 
-// Each entry holds a four-digit JSON Unicode escape and an ASCII name.
-let symbols : (bytes, u32, u32, u32, u32, bytes, u32, u32) -> u32 :=
-  | (text, start, n, line, col, table, i, comma) -> match i with
-      | _ when size table < i + 1 -> comma
-      | _ -> (
-        let name  := i + 4;
-        let end   := response.find table name (size table) 32;
-        let width := end - name;
-        let found := match width with
-          | _ when width < n -> comma
-          | _ when cmp.same_run n text start table name -> (
-            let _ := match comma with
-              | 0 -> 0
-              | _ -> write 44;
-            let _ := print.text "{\"label\":\"\\\\";
-            let _ := print.part table name end;
-            let _ := print.text "  \\u";
-            let _ := print.part table i name;
-            let _ := print.text "\",\"filterText\":\"\\\\";
-            let _ := print.part table name end;
-            let _ := print.text "\",\"textEdit\":{\"range\":{\"start\":";
-            let _ := response.point (line, col - n - 1);
-            let _ := print.text ",\"end\":";
-            let _ := response.point (line, col);
-            let _ := print.text "},\"newText\":\"\\u";
-            let _ := print.part table i name;
-            let _ := print.text "\"}}";
-            1
-          )
-          | _                                           -> comma;
-        symbols (text, start, n, line, col, table, end + 1, found)
-      )
+// Only the prefix selects items. Extend every edit through the same letters
+// if the whole word can still be a mnemonic. Keep a variable after \pi and
+// keep the text after a newly typed backslash.
+let mnemonic_width : [bytes] -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | names text start n width -> match true with
+    | _ when n = 0 -> 0
+    | _ when mnemonic_limit < width    -> n
+    | _ when start + width < size text -> match get (text, start + width) - 97 < 26 with
+      | true  -> mnemonic_width names text start n (width + 1)
+      | false -> known_width names text start n width
+    | _                                -> known_width names text start n width
+
+let known_width : [bytes] -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | names text start n width -> match names with
+    | [] -> n
+    | [name, ..rest] -> match true with
+      | _ when n = width -> n
+      | _ when spelled name text start width -> width
+      | _                                    -> known_width rest text start n width
+
+let spelled : bytes -> bytes -> u32 -> u32 -> bool :=
+  | name text start n -> match size name - 4 < n with
+    | true  -> false
+    | false -> cmp.same_run n text start name 4
+
+let symbols : [bytes] -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | names text start n range comma -> match names with
+    | [] -> comma
+    | [name, ..rest] -> (
+      let next := match spelled name text start n with
+        | false -> comma
+        | true  -> (
+          let (line, left, right) := range;
+          let _ := match comma with
+            | 0 -> 0
+            | _ -> write 44;
+          let _ := print.text "{\"label\":\"\\\\";
+          let _ := print.part name 4 (size name);
+          let _ := print.text "  \\u";
+          let _ := print.part name 0 4;
+          let _ := print.text "\",\"filterText\":\"\\\\";
+          let _ := print.part name 4 (size name);
+          let _ := print.text "\",\"textEdit\":{\"range\":{\"start\":";
+          let _ := response.point (line, left);
+          let _ := print.text ",\"end\":";
+          let _ := response.point (line, right);
+          let _ := print.text "},\"newText\":\"\\u";
+          let _ := print.part name 0 4;
+          let _ := print.text "\"}}";
+          1
+        );
+      symbols rest text start n range next
+    )
 
 // A .config.lyr has no facts to show yet. next.hover and next.names answer the queries
 // of a next-dialect source before this, but for its hints.
