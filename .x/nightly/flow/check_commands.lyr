@@ -5,7 +5,8 @@ let env.std.host.(exit, failure, success)
 
 let env.x.nightly.flow.commands.(
   bad_listing, choose_request, create_ref, find_release, no_progress, resolve, send,
-  uploaded,
+  uploaded, refused, ref_created, ref_conflict, release_absent, release_present,
+  respond,
 )
 
 let env.x.nightly.flow.steps.(already_published, retry_with, stopped, upload)
@@ -39,6 +40,32 @@ let finish : () -> exit :=
     let ok       := uploaded 0 0;
     let error    := uploaded 1 16;
     match (reserved, absent, ok, error) with
-      | (upload, upload, true, false) -> success
+      | (upload, upload, true, false) -> observations ()
       | _                             -> failure 3
+  )
+
+let observations : () -> exit :=
+  | () -> (
+    let created := respond create_ref   ref_created     0;
+    let retry   := respond create_ref   ref_conflict    2;
+    let last    := respond create_ref   ref_conflict    0;
+    let missing := respond find_release release_absent  0;
+    let exists  := respond find_release release_present 1;
+    match (created, retry, last, missing, exists) with
+      | (upload, retry_with 1, stopped, upload, already_published) -> crossed ()
+      | _                                                          -> failure 4
+  )
+
+// Crossed success observations must never start an upload.
+let crossed : () -> exit :=
+  | () -> (
+    let a := respond create_ref   release_absent  1;
+    let b := respond create_ref   release_present 1;
+    let c := respond find_release ref_created     1;
+    let d := respond find_release ref_conflict    1;
+    let e := respond create_ref   refused         1;
+    let f := respond find_release refused         1;
+    match (a, b, c, d, e, f) with
+      | (stopped, stopped, stopped, stopped, stopped, stopped) -> success
+      | _                                                      -> failure 5
   )

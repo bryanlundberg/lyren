@@ -154,11 +154,16 @@ lyr check --dialect full .work/nightly-matrix.lyr
 
 The [publisher](publish.lyr) asks [commands](flow/commands.lyr) which
 request to send after lookup. It keeps that same request to interpret the
-reply. Result 1 means a conflict for a reservation and an existing release
-for an inspection. The host runs the command and bundles the assets only
-on the upload action. Check the [dispatch cases](flow/check_commands.lyr)
-with the same module names. Running the last file alone cannot resolve
-the two workspace imports under their joined names.
+reply. Each observation names its source. A reservation can create
+a ref or report a conflict. An inspection can report a missing or a
+published release. A mismatched observation stops the state machine,
+even if its numeric code would have allowed an upload. The standalone
+`reserve` and `inspect` adapters retain their numeric results. The host
+bundles the assets only on the upload action.
+
+Check the [dispatch cases](flow/check_commands.lyr) with the same module
+names. Running the last file alone cannot resolve the two workspace
+imports under their joined names.
 
 ```sh
 {

@@ -3,6 +3,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.x.nightly.core.refs.(valid_run)
+let env.x.nightly.flow.commands.(
+  create_ref, find_release, observation, ref_created, ref_conflict,
+  release_absent, release_present, refused, reply_code
+)
 let env.x.nightly.core.replies.(
   matching_run, not_utc, read_push, wrong_run, inspect_release,
   retry_creation, different_metadata, lookup_failed, missing_release, published
@@ -47,7 +51,7 @@ let {pub} tags : bytes -> bytes :=
 
 // Creating a ref can never move another run's tag. Retry only on an HTTP
 // conflict or validation error, with a fresh lookup proving forward progress.
-let {pub} reserve : bytes -> bytes -> u32 :=
+let {pub} observe_ref : bytes -> bytes -> observation :=
   | name sha -> (
     let ref  := concat ["ref=refs/tags/", name];
     let id   := concat ["sha=", sha];
@@ -56,15 +60,15 @@ let {pub} reserve : bytes -> bytes -> u32 :=
       "--raw-field", ref, "--raw-field", id,
     ];
     match github args with
-      | 0 -> 0
+      | 0 -> ref_created
       | _ -> match retry_creation (response 16384) with
-        | true  -> 1
-        | false -> fail "tag creation failed"
+        | true  -> ref_conflict
+        | false -> reject "tag creation failed"
   )
 
 // A prior reservation may have survived an interrupted upload. Authorize
 // a new release only after an explicit 404. Never edit an existing release.
-let {pub} inspect : bytes -> u32 :=
+let {pub} observe_release : bytes -> observation :=
   | name -> (
     let path   := endpoint (concat ["releases/tags/", name]);
     let format := "{{.draft}} {{.prerelease}} {{.tag_name}}";
@@ -72,11 +76,21 @@ let {pub} inspect : bytes -> u32 :=
     let raw    := response 16384;
     let reply  := inspect_release result raw "false true " name;
     match reply with
-      | published          -> 1
-      | different_metadata -> fail "release exists with different metadata"
-      | missing_release    -> 0
-      | lookup_failed      -> fail "release lookup failed"
+      | published          -> release_present
+      | different_metadata -> reject "release exists with different metadata"
+      | missing_release    -> release_absent
+      | lookup_failed      -> reject "release lookup failed"
   )
+
+let reject : bytes -> observation :=
+  | message -> (let _ := fail message; refused)
+
+// Preserve the numeric results of the standalone adapter.
+let {pub} reserve : bytes -> bytes -> u32 :=
+  | name sha -> reply_code create_ref (observe_ref name sha)
+
+let {pub} inspect : bytes -> u32 :=
+  | name -> reply_code find_release (observe_release name)
 
 let {pub} publish : bytes -> bytes -> u32 :=
   | name sha -> (
