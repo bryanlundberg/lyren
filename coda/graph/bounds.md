@@ -455,20 +455,20 @@ the case count before adding one.
 ## Scalar evolution
 
 [affine.lyr](affine.lyr) writes an i32 as `scale * base + offset` modulo 2^32.
-Walk back up to eight sums, differences, products or left shifts with a
-literal. [even](even.lyr) uses this form for steps and [abreast](vectors.md#loops-in-lanes)
-for addresses. Map the base interval at the [use](../../tests/compiler/coda/graph/loops.md#path-differences)
-through the difference of the two forms. Equal scales give a constant.
+Follow up to eight sums, differences, products or left shifts with a literal.
+For [x + x](../../tests/compiler/coda/graph/modules/twice_index.coda),
+double the scale and follow x once. [even](even.lyr) uses this form for steps
+and [abreast](vectors.md#loops-in-lanes) for addresses. Map the base interval
+at the [use](../../tests/compiler/coda/graph/loops.md#path-differences)
+through the difference of the forms. Equal scales give a constant.
 For [unsigned order](../../tests/compiler/coda/graph/loops.md#unsigned-order)
 compare the two words at each end and on both sides of each wrap.
 A difference modulo 2^32 alone cannot tell which word is smaller.
 
-[evolution.lyr](evolution.lyr) looks for a non-entry header with all initial
-edges seen and exactly one jump still to come. If the next value has the
-input itself as base and scale one, every visit gives `seed + k * step`.
-A zero step preserves the seed. Otherwise adding an arbitrary multiple of
-the step preserves every fixed bit below its lowest set bit, including
-those above a free bit of the seed. See [carries](#carries).
+[evolution.lyr](evolution.lyr) needs a non-entry header with only the back jump
+unseen. With the input as base and scale one, turn k gives `seed + k * step`.
+A zero step preserves the seed. A nonzero step preserves all fixed bits below its
+lowest set bit, even above a free bit of the seed. See [carries](#carries).
 
 The second half of `stand.grafted` has 4,095 slots. A header takes one
 slot per input for the least seed and the nonzero step. When the first
