@@ -308,7 +308,14 @@ A [named argument](../../.x/spec/10-elaboration.md#binding-update-and-equality) 
 `keep {u := 2} 3` or `id {u := 1} {a := type 0} nat` fills the next input instead. That
 input must be implicit and carry the same name, else E36. A level is read as written,
 and a type is checked against the input's domain (E37). The label's fact is that domain.
-A named argument may also skip one implicit level `u` when the named input follows it
-and has the domain `type u`: in `id {a := nat} 42`, `u` is the level of `nat`'s type and
-`nat` then fills `a`. A named argument only follows a function, so `{a := u32}` alone is
-a syntax error (E31).
+A named argument only follows a function, so `{a := u32}` alone is a syntax error (E31).
+
+A named input can skip the implicit level `u` immediately before it when
+its domain is `type u` or a family returning `type u`. In `id {a := nat} 42`,
+`u` is the level of `nat`'s type and `nat` fills `a`. For a
+[family](../../../tests/dependent/specialize/universes.lyr) of type
+`u32 -> type u`, the checker reads the level of the result after one
+input. A different number of inputs or a fixed result universe leaves
+the level unknown (E36). When the level is known the whole argument
+must still fit, including the input types (E37). See the
+[named cases](../../.x/tests/types/levels/named.lyr).
