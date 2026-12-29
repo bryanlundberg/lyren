@@ -111,14 +111,17 @@ let set_breakpoints : debugger -> debug_request -> u32 :=
     let unit  := kept_part debugged slot_source |> buffer;
     let found := kept_part debugged slot_points |> buffer;
     let debug_request (rows, _, _) := request;
-    let _ := set_each debugged rows (marked_file (table, row, unit, found))
-      (shown, kept) (literal "") 0;
+    let blocks := match row with
+      | _ when row = no_row -> alloc 0
+      | _ -> point_blocks unit found (load_word table row) (load_word table (row + 4));
+    let part := marked_file (blocks, row, unit, found);
+    let _    := set_each debugged rows part (shown, kept) (literal "") 0;
     let _    := keep_part debugged slot_marks (read_fd kept);
     let body := cat (literal "{\"breakpoints\":[") (read_fd shown) (literal "]}");
     respond debugged request body
   )
 
-// The table of the files with the row of one, the source of the unit and its points.
+// The index of one file, its row, the source of the unit and its points.
 let marked_file := new (bytes, u32, bytes, bytes)
 
 let keep_others : u32 -> bytes -> u32 -> u32 -> u32 :=
@@ -163,11 +166,11 @@ let is_line : bytes -> u32 -> u32 -> bool :=
 
 let set_one : debugger -> marked_file -> u32 -> u32 -> u32 :=
   | debugged part given kept -> (
-    let marked_file (table, row, unit, points) := part;
-    let (from, to) := match row = no_row with
-      | true  -> (0, 0)
-      | false -> line_range table row unit (given + debug_word debugged lines_from);
-    let first := mark_points points 0 (from, to) row kept no_place;
+    let marked_file (_, row, unit, _) := part;
+    let line_no := given + debug_word debugged lines_from;
+    let (from, first) := match row with
+      | _ when row = no_row -> (0, no_place)
+      | _                   -> mark_line part line_no kept;
     let line  := append (literal ",\"line\":") (digits given);
     let start := match first = no_place with
       | true  -> literal "{\"verified\":false"
@@ -185,38 +188,97 @@ let set_one : debugger -> marked_file -> u32 -> u32 -> u32 :=
 let unset : bytes -> u32 :=
   | why -> cat (literal ",\"message\":\"") (literal why) (literal "\"}")
 
-// Where a line of a file starts and ends in the unit. One behind the file is empty.
-let line_range : bytes -> u32 -> bytes -> u32 -> (u32, u32) :=
-  | table row unit line -> (
-    let end  := load_word table (row + 4);
-    let from := match line with
-      | 0 -> end
-      | _ -> line_at unit (line - 1) (load_word table row);
-    match from < end with
-      | false -> (0, 0)
-      | true  -> (from, chunk (line_at unit 1 from, end))
+// Each block of lines has its start in the unit and the stretch of the observer's
+// output from its first point through its last. Keep that order even when a delayed
+// cleanup comes after the points that follow it in the source. An empty stretch
+// ends at zero. At most 4096 blocks, even for a file of empty lines.
+let point_blocks : bytes -> bytes -> u32 -> u32 -> bytes :=
+  | unit points start end -> (
+    let step   := 16 + (end - start) / 4096;
+    let blocks := alloc (24 + (end - start) / step * 12);
+    let count  := index_lines unit blocks step start end 0;
+    let _      := store_word blocks 0 step;
+    let _      := store_word blocks 4 end;
+    let _      := store_word blocks 8 count;
+    let _      := index_points points blocks 0 start end count;
+    blocks
+  )
+
+let index_lines : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | unit blocks step start end count -> match start < end with
+    | false -> count
+    | true  -> (
+      let _ := store_word blocks (12 + count * 12) start;
+      index_lines unit blocks step (line_at unit step start) end (count + 1)
+    )
+
+let index_points : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | points blocks i low high count -> match get (points, i) with
+    | 0 -> 0
+    | _ -> (
+      let (start, gap) := decimal_from points i 0;
+      let (_, feed) := decimal_from points (gap + 1) 0;
+      let _ := match true with
+        | _ when start < low  -> 0
+        | _ when start < high -> (
+          let at := point_block blocks start 0 count;
+          let _  := match load_word blocks (at + 8) with
+            | 0 -> store_word blocks (at + 4) i
+            | _ -> 0;
+          store_word blocks (at + 8) (feed + 1)
+        )
+        | _                   -> 0;
+      index_points points blocks (feed + 1) low high count
+    )
+
+let point_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | blocks place low high -> match high - low with
+    | 1 -> 12 + low * 12
+    | _ -> (
+      let mid := (low + high) / 2;
+      match place < load_word blocks (12 + mid * 12) with
+        | true  -> point_block blocks place low mid
+        | false -> point_block blocks place mid high
+    )
+
+let mark_line : marked_file -> u32 -> u32 -> (u32, u32) :=
+  | (marked_file (blocks, row, unit, points)) line kept -> (
+    let step := load_word blocks 0;
+    let n    := (line - 1) / step;
+    let at   := 12 + n * 12;
+    match n < load_word blocks 8 with
+      | false -> (0, no_place)
+      | true  -> match load_word blocks (at + 8) with
+        | 0     -> (0, no_place)
+        | limit -> (
+          let from   := line_at unit ((line - 1) % step) (load_word blocks at);
+          let to     := chunk (line_at unit 1 from, load_word blocks 4);
+          let window := (load_word blocks (at + 4), limit);
+          (from, mark_points points window (from, to) row kept no_place)
+        )
   )
 
 let no_place : u32 := 4294967295
 
 // Mark the points of a line that none of them holds, and give the first. The observer
 // writes a point before those inside it, so go on behind each one.
-let mark_points : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
-  | points i (from, to) row kept first -> match get (points, i) with
-    | 0 -> first
-    | _ -> (
+let mark_points : bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | points (i, limit) (from, to) row kept first -> match i = limit with
+    | true  -> first
+    | false -> (
       let (start, gap) := decimal_from points i 0;
       let (end, feed)  := decimal_from points (gap + 1) 0;
+      let next := (feed + 1, limit);
       match true with
-        | _ when start < from -> mark_points points (feed + 1) (from, to) row kept first
+        | _ when start < from -> mark_points points next (from, to) row kept first
         | _ when start < to   -> (
           let mark := alloc 8;
           let _    := store_word mark 0 row;
           let _    := store_word mark 4 start;
           let _    := write_all kept mark 0 8;
-          mark_points points (feed + 1) (end, to) row kept (chunk (first, start))
+          mark_points points next (end, to) row kept (chunk (first, start))
         )
-        | _                   -> mark_points points (feed + 1) (from, to) row kept first
+        | _                   -> mark_points points next (from, to) row kept first
     )
 
 // The number at i and where it ends.
