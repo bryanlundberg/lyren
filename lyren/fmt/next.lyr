@@ -357,12 +357,11 @@ let fmt_strings : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // Copy the layout from i in out to the source of b, which then holds the
 // layout's length bytes as read.
 let fmt_copy_layout : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b out i length -> match i < length with
-    | false -> syntax_reset b length
-    | true  -> (
-      let _ := put (b, syntax_source_base + i, get (out, output_start + i));
-      fmt_copy_layout b out (i + 1) length
-    )
+  | b out i length -> (
+    let _ := copy.part_into b out (output_start + i) (output_start + length)
+      (syntax_source_base + i);
+    syntax_reset b length
+  )
 
 // Only a line feed inside a token can make fmt_block move any bytes. A
 // recovered token can also span lines, so keep the check independent of kind.
@@ -438,7 +437,10 @@ let fmt_marked : bytes -> u32 -> u32 -> bool :=
 // start of its line on, so that all its bytes stay. A byte 254 ends the code of a
 // line if a step or an element starts on the next one.
 let fmt_fence : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b text i previous -> (
+  | b text i previous -> fmt_fence_run b text i previous previous
+
+let fmt_fence_run : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b text i previous run -> (
     let start := token_start b i;
     let end   := token_end   b i;
     let kept  := token_layout b i = layout_kept;
@@ -447,19 +449,24 @@ let fmt_fence : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when token_kind b i = token_string -> start
       | _ when token_kind b i = token_char   -> start
       | _                                    -> end;
-    let _ := fmt_copy_source b text previous fence;
-    let _ := match true with
+    let next_run := match true with
       | _ when fence < end -> (
+        let _ := fmt_copy_source b text run fence;
         let _ := align.push text 255;
         let _ := fmt_copy_source b text fence end;
-        align.push text 255
+        let _ := align.push text 255;
+        end
       )
-      | _ when kept              -> 0
-      | _ when fmt_leads b i end -> align.push text 254
-      | _                        -> 0;
+      | _ when kept -> run
+      | _ when fmt_leads b i end -> (
+        let _ := fmt_copy_source b text run end;
+        let _ := align.push text 254;
+        end
+      )
+      | _                        -> run;
     match token_kind b i = token_eof with
-      | true  -> 0
-      | false -> fmt_fence b text (i + 1) end
+      | true  -> fmt_copy_source b text next_run end
+      | false -> fmt_fence_run b text (i + 1) end next_run
   )
 
 // Whether token i, which can be a sign that a block leaves out, stands before a
@@ -474,12 +481,23 @@ let fmt_leads : bytes -> u32 -> u32 -> bool :=
     | _   -> false
 
 let fmt_copy_source : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b text i end -> match i < end with
-    | false -> 0
-    | true  -> (
-      let _ := align.push text (source_byte b i);
-      fmt_copy_source b text (i + 1) end
-    )
+  | b text i end -> (
+    let limit := table.text_limit text;
+    let n     := little.load text limit;
+    match true with
+      | _ when end - i < limit - n -> (
+        let _ := little.store text
+          (copy.part_into text b (syntax_source_base + i) (syntax_source_base + end) n)
+          limit;
+        0
+      )
+      | _ when n = limit ->
+        print.part b (syntax_source_base + i) (syntax_source_base + end)
+      | _ -> (
+        let _ := align.push text (source_byte b i);
+        fmt_copy_source b text (i + 1) end
+      )
+  )
 
 // The first part of a declaration behind its scope, such as {pub}, which
 // never breaks.
