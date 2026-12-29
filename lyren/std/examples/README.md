@@ -36,6 +36,9 @@ last newline. The two versions print the same 137 bytes.
 In either guest book, try `theme=dark; name = Mio` as the cookie and
 `words&words=second&stars=12` as the 27-byte form. The guest is still Mio.
 The first `words` has an empty value, so the message stays empty.
+The same holds for `%77ords&words=ok` (16 bytes). A bare `%` cannot spell
+`words`, so `%&words=ok` (10 bytes) shows `ok`. The full example still rejects
+a malformed escape in an assigned value such as `words=%` with HTTP 400.
 
 [login](login.lyr) reads the 303 response from the [S0 example](s0/login.lyr).
 It follows a relative link on the same server. The fragment stays out of the
