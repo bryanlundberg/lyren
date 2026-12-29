@@ -4,7 +4,7 @@
 // with the meaning of FILE, and lyr exec runs it as it runs FILE.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(bytes, size)
 
 let expand_command : u32 -> u32 :=
   | _ -> (
@@ -14,24 +14,24 @@ let expand_command : u32 -> u32 :=
       | in_s0   -> s0_unit at " is in S0. lyr expand is for the full dialect.";
     let files := unit_files at;
     let unit  := joined_source files;
-    let image := match ask "lsp_parse" "I" [unit] with
-      | finished tree -> tree
-      | stopped line  -> refuse files (framed "f" line unit) "";
-    let rows := match ask "lsp_parse" "E" [unit] with
+    let image := parsed_for_edits files unit;
+    let rows  := match ask next_parser "E" [unit] with
       | finished found -> found
       | stopped _      -> explain files (framed "v" 0 image);
-    let (texts, start) := root_texts files (joined_parts files) 0 0;
-    let path  := root_file at;
-    let file  := source_file path;
-    let names := match length rows with
-      | 0 -> rows
-      | _ -> match ask "next_groups" "E" [image] with
-        | finished lines -> lines
-        | stopped _      -> explain files (framed "v" 0 image);
-    let edits := match length names with
-      | 0 -> []
-      | n -> expansion_imports (buffer file) texts start (buffer names) n [];
-    let source := with_expansions file texts start rows (0, 0) edits;
+    let path   := root_file at;
+    let file   := source_file path;
+    let source := match length rows with
+      | 0 -> file
+      | _ -> (
+        let (texts, start) := root_texts files (joined_parts files) 0 0;
+        let names := imports_for_edits files "E" image;
+        let edits := match length names with
+          | 0 -> []
+          | n -> expansion_imports (buffer file) texts start (buffer names) n [];
+        let empty := module_lines (0, []);
+        let b     := with_expansions file texts start (buffer rows) (0, 0) edits empty;
+        record_bytes b 0 (size b - 1)
+      );
     out (format_source (tool "fmt_next") (page_form 0) path source)
   )
 
@@ -52,29 +52,30 @@ let expansion_imports :
         )
     )
 
-// The source from a place on with the rows from another one on. A row for a place in
-// front of the file belongs to a module that the file imports.
+// Read the report once. Collect each intervening span and replacement
+// in order so a long series of expansions never copies a growing suffix.
+// Rows before the last file belong to modules that it imports.
 let with_expansions :
-  u32 -> file_texts -> u32 -> u32 -> (u32, u32) -> [import_edit] -> u32 :=
-  | source texts start rows (at, from) edits -> match at = length rows with
-    | true  -> slice source from (length source)
+  u32 -> file_texts -> u32 -> bytes -> (u32, u32) -> [import_edit] -> module_lines
+  -> bytes :=
+  | source texts start b (at, from) edits parts -> match at + 1 = size b with
+    | true  -> line_buffer (gather_lines parts (slice source from (length source)))
     | false -> (
-      let b      := buffer rows;
-      let first  := byte_place b at 10;
-      let second := byte_place b (first  + 1) 10;
-      let past   := byte_place b (second + 1) 0;
-      let begin  := read_count (slice rows at first) 0 0;
-      let end    := read_count (slice rows (first + 1) second) 0 0;
+      let first  := byte_after b at     10;
+      let second := byte_after b first  10;
+      let past   := byte_after b second 0;
+      let begin  := decimal_at b at 0;
       match begin < start with
-        | true  -> with_expansions source texts start rows (past + 1, from) edits
+        | true  -> with_expansions source texts start b (past, from) edits parts
         | false -> (
+          let end := decimal_at b first 0;
           let top := line_starts (0, 0);
-          let (left,  _) := place_in_file texts top (begin - start);
-          let (right, _) := place_in_file texts top (end   - start);
+          let (left, line) := place_in_file texts top (begin - start);
+          let (right, _) := place_in_file texts line (end - start);
           let (kept, rest) := kept_source source from left edits;
-          let text := slice rows (second + 1) past;
-          let more := with_expansions source texts start rows (past + 1, right) rest;
-          cat kept text more
+          let text := record_bytes b second (past - 1);
+          let more := gather_lines (gather_lines parts kept) text;
+          with_expansions source texts start b (past, right) rest more
         )
     )
 
@@ -91,8 +92,3 @@ let kept_source : u32 -> u32 -> u32 -> [import_edit] -> (u32, [import_edit]) :=
           (cat (slice source from at) (record_bytes text 0 n) more, left)
         )
     )
-
-let byte_place : bytes -> u32 -> u32 -> u32 :=
-  | b i byte -> match get (b, i) = byte with
-    | true  -> i
-    | false -> byte_place b (i + 1) byte

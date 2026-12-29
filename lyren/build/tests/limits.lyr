@@ -39,6 +39,7 @@ let main : u32 -> u32 :=
     let _      := parse_limits driver dir;
     let _      := many_findings driver dir;
     let _      := many_repairs  driver dir;
+    let _      := many_edits driver (under dir "macros");
     let _      := wide_source driver dir;
     let tool   := under (arg 1) "diagnostics";
     let _      := diagnostic_packet tool;
@@ -522,4 +523,37 @@ let repair_parts : u32 -> u32 -> u32 -> u32 :=
     | _  -> (
       let header := cat (literal "let env.module := env.part") (digits i) (lf 0);
       repair_parts body (cat text body header) (i + 1)
+    )
+
+// Both commands used to copy the whole report for each declaration.
+// Expansion stopped before printing anything and reparse lost its tail.
+let many_edits : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _      := system_call "mkdir\t" dir;
+    let setup  := literal "let env.std.build.(full, package)\n\n";
+    let full   := literal "let {pub} project := package (dialect := full,)\n";
+    let _      := save (under dir ".config.lyr") (append setup full);
+    let head   := literal "let env.core.num.(u32)\n";
+    let twice  := literal "let twice := macro (| (x : u32) : u32 -> x + x)\n";
+    let source := cat head twice (macro_calls 0 512);
+    let _      := save (under dir "macros.lyr") source;
+    let (written, _) := answered driver dir "\texpand\tmacros.lyr" 0;
+    let _    := expect_count written "let x : u32 := x + x;" 512;
+    let _    := reports written "let x : u32 := 511;";
+    let args := "\treparse\tmacros.lyr\tmacros.lyr";
+    let (kept, _) := answered driver dir args 0;
+    let _ := expect_count kept "  kept  " 514;
+    reports kept "macros.lyr:514  kept  record511\n514 of 514 declarations kept\n"
+  )
+
+let macro_calls : u32 -> u32 -> u32 :=
+  | start count -> match count with
+    | 1 -> (
+      let n    := digits start;
+      let head := cat (literal "let record") n (literal " := twice ");
+      cat head n (lf 0)
+    )
+    | _ -> (
+      let half := count / 2;
+      append (macro_calls start half) (macro_calls (start + half) (count - half))
     )

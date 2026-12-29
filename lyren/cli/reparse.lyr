@@ -7,7 +7,7 @@
 // differ, lyr says so and exits with 1. Neither unit runs.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get)
+let env.s0.mem.(alloc, bytes, get, size)
 
 let reparse_command : u32 -> u32 :=
   | path -> (
@@ -15,19 +15,20 @@ let reparse_command : u32 -> u32 :=
     let _     := match path * other with
       | 0 -> wants "an OLD and a NEW file"
       | _ -> nothing_at 4;
-    let _     := wants_reparsed path;
-    let _     := wants_reparsed other;
-    let files := root_unit other;
-    let unit  := joined_source files;
-    let old   := packet (joined_source (root_unit path));
-    let rows  := match ask "lsp_parse" "R" [old, unit] with
+    let _      := wants_reparsed path;
+    let _      := wants_reparsed other;
+    let files  := root_unit other;
+    let unit   := joined_source files;
+    let old    := packet (joined_source (root_unit path));
+    let result := match ask "lsp_parse" "R" [old, unit] with
       | finished found -> found
       | stopped line   -> refuse files (framed "f" line unit) "";
     let (texts, start) := root_texts files (joined_parts files) 0 0;
+    let rows   := buffer result;
     let source := buffer (source_file other);
     let whole  := reparsed_file (other, source, texts, start, rows);
     let _      := show_reparsed whole (0, 0, 1) (0, 0);
-    match record_byte rows (length rows - 1) with
+    match get (rows, size rows - 2) with
       | 43 -> 0
       | _  -> fail "The tree is not the one of a parse from scratch."
   )
@@ -50,7 +51,7 @@ let root_unit : u32 -> bytes :=
 
 // NEW with its source, what of it stands in the unit from where on, and the rows
 // of the filter.
-let reparsed_file := new (u32, bytes, file_texts, u32, u32)
+let reparsed_file := new (u32, bytes, file_texts, u32, bytes)
 
 // The rows from the one at a place on. Behind it stand how far the text has been read and
 // its line there, then how many declarations were kept so far, of how many. A row for a
@@ -58,31 +59,30 @@ let reparsed_file := new (u32, bytes, file_texts, u32, u32)
 let show_reparsed : reparsed_file -> (u32, u32, u32) -> (u32, u32) -> u32 :=
   | whole (at, from, row) (kept, all) -> (
     let reparsed_file (path, source, texts, start, rows) := whole;
-    match at + 1 = length rows with
+    match at + 2 = size rows with
       | true  -> (
         let among := cat (digits kept) (literal " of ") (digits all);
         out (append among (literal " declarations kept\n"))
       )
       | false -> (
-        let b     := buffer rows;
-        let first := byte_place b at    10;
-        let past  := byte_place b first 0;
-        let place := read_count (slice rows at first) 0 0;
+        let first := byte_after rows at    10;
+        let past  := byte_after rows first 0;
+        let place := decimal_at rows at 0;
         match place < start with
-          | true  -> show_reparsed whole (past + 1, from, row) (kept, all)
+          | true  -> show_reparsed whole (past, from, row) (kept, all)
           | false -> (
             let top := line_starts (0, 0);
             let (here, _) := place_in_file texts top (place - start);
             let below   := line_feeds source from here row;
-            let verdict := record_byte rows (first + 1);
+            let verdict := get (rows, first);
             let head    := cat path (literal ":") (digits below);
-            let title   := slice rows (first + 2) past;
+            let title   := record_bytes rows (first + 1) (past - 1);
             let tail    := append title (literal "\n");
             let _       := out (cat head (kept_or_read verdict) tail);
             let more    := match verdict with
               | 107 -> 1
               | _   -> 0;
-            show_reparsed whole (past + 1, here, below) (kept + more, all + 1)
+            show_reparsed whole (past, here, below) (kept + more, all + 1)
           )
       )
   )
