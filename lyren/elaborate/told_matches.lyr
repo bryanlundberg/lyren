@@ -1,0 +1,88 @@
+// Looking ahead at a match must not bind a name, move a value or run a guard.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let told_match : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node depth -> (
+    let first := first_arm b node;
+    match told_arms b e first depth with
+      | 0 when 0 < depth -> returned_payload b e first (first_child b node) depth 0
+      | ty               -> ty
+  )
+
+// Every arm of a match must give the same type. A bare numeral or none
+// can leave that type open, so look for an arm that tells it in full.
+// Read a body only where its pattern binds nothing. A name in the body
+// could otherwise refer to a payload instead of a local of the caller.
+// The match still checks the subject, guards, bodies and coverage in place.
+let told_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e arm depth -> match true with
+    | _ when arm = 0            -> 0
+    | _ when depth = 0          -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (elaborate_step e (node_start b arm)) -> 0
+    | _ -> (
+      let (head, payload) := pattern_parts b (first_child b arm);
+      let plain := match node_kind b head with
+        | _ when 0 < payload     -> false
+        | 1 when wildcard b head -> true
+        | 1 -> 0 < pattern_word b head 0 + constructor_named b e head
+        | 2 -> true
+        | 3 -> first_child b head = 0
+        | _ -> false;
+      let ty := match plain with
+        | true  -> applied_argument b e (arm_value b arm) depth
+        | false -> 0;
+      let known := match ty with
+        | 0 -> false
+        | _ -> told_whole e ty;
+      match known with
+        | true  -> ty
+        | false -> told_arms b e (next_sibling b arm) depth
+    )
+
+// In some x -> x the use belongs to this pattern. Only a direct return
+// of a single binder can use the subject type without opening the arm.
+// Read the subject at most once. An open side of a result need not
+// block an arm that returns the other side.
+let returned_payload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm subject depth known -> match true with
+    | _ when arm = 0            -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (elaborate_step e (node_start b arm)) -> 0
+    | _ -> (
+      let (head, payload) := pattern_parts b (first_child b arm);
+      let body := unwrapped b (arm_value b arm);
+      let code := match true with
+        | _ when payload = 0                -> 0
+        | _ when 0 < next_sibling b payload -> 0
+        | _ when node_is_not b payload tree_name -> 0
+        | _ when node_is_not b body tree_name    -> 0
+        | _ when wildcard b payload              -> 0
+        | _ when 0 < pattern_word b payload 0 + constructor_named b e payload -> 0
+        | _ when 0 < find_local b e head       -> 0
+        | _ when 0 < find_declaration b e head -> 0
+        | _ when same_name b payload body      -> pattern_word b head payload
+        | _                                    -> 0;
+      let next := next_sibling b arm;
+      match code with
+        | 0 -> returned_payload b e next subject depth known
+        | _ -> (
+          let ty := match known with
+            | 0 -> resolve e (applied_argument b e subject depth)
+            | _ -> known;
+          match told_payload e code ty with
+            | 0 -> 0
+            | held when told_whole e held -> held
+            | _                           -> returned_payload b e next subject depth ty
+        )
+    )
+
+let told_payload : bytes -> u32 -> u32 -> u32 :=
+  | e code ty -> match type_kind e ty with
+    | 7 when code = 1 -> type_first e ty
+    | 33 when result_word code -> match type_effects e ty = made_mark code with
+      | true  -> carried_part e code ty
+      | false -> 0
+    | _                        -> 0
