@@ -12,8 +12,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.compiler.book.keys.(
-  handlers, initial_summary, panel_fields, preset_area, presets, root_control,
-  row_count, statements
+  handlers, initial_summary, panel_fields, picker_reply, preset_area, presets,
+  root_control, row_count, statements
 )
 let env.package.compiler.book.scan.(find, occurrences, prefix_at)
 
@@ -213,15 +213,42 @@ let connection : bytes -> u32 -> u32 -> u32 :=
     let (valid, pair) := handlers html "<script" module code close;
     let _ := require valid "Two handlers in one script";
     let (first, second) := pair;
-    let sync    := find_text html "box.checked = chosen.has(box.value)\n" first;
-    let change  := find_text html "controls.addEventListener('change'"    sync;
-    let presets := find_text html "invoke(root, button.dataset.keys))\n"  change;
+    let sync    := check_reply html first second;
+    let change  := find_text html "controls.addEventListener('change'"   sync;
+    let presets := find_text html "invoke(root, button.dataset.keys))\n" change;
     let _       := require (presets < second) "Picker before filter";
     let key     := find_text html "query.addEventListener('keydown'"     second;
     let focus   := find_text html "first.querySelector('input').focus()" key;
     let queued  := "queueMicrotask(filter)\n";
     let filter  := find_text html queued focus + size queued;
     expect_at html "invoke(root)\n</script>" filter
+  )
+
+// The first module returns four NUL-separated fields. Check the
+// assignments before controls become usable, inside this handler.
+let check_reply : bytes -> u32 -> u32 -> u32 :=
+  | html first second -> (
+    let start     := find_text html "    const fields" first;
+    let ready     := find_text html "    controls.disabled =" first;
+    let _         := require (ready < second) "Picker reply before filter";
+    let decode    := "    const fields = decoder.decode(run(input)).split('\\0')\n";
+    let guard     := "    if (fields.length !== 4) throw new RangeError()\n";
+    let chosen    := "    const chosen = new Set(fields[0].split(','))\n";
+    let header    := (decode, guard, chosen);
+    let boxes     := "    for (const box of boxes) ";
+    let sync      := "box.checked = chosen.has(box.value)\n";
+    let order     := "    order.value = fields[0]\n";
+    let selection := (boxes, sync, order);
+    let grouped   := "    byId('grouped').textContent = fields[1]\n";
+    let flat      := "    byId('flat').textContent = fields[2]\n";
+    let count     := "    byId('count').textContent = fields[3]\n";
+    let outputs   := (grouped, flat, count);
+    let valid     := picker_reply html header selection outputs start ready;
+    let _         := require valid "Picker reply fields";
+    let swapped   := (flat, grouped, count);
+    match picker_reply html header selection swapped start ready with
+      | true  -> fail "Accepted swapped picker assignments"
+      | false -> ready
   )
 
 // Require text at i and return the position after it.
