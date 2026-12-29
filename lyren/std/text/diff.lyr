@@ -23,6 +23,7 @@ let env.package.text.rules.diagonals
 let env.package.text.rules.diagonals.(slide_down, slide_up)
 let env.package.text.rules.hunks.(line_after, next_gap, separate, window)
 let {pub} env.package.text.rules.hunks.(change, span)
+let env.package.text.rules.line_index.(first_slot, index_bytes, next_slot)
 let env.package.text.scan
 
 // All changes from the first text to the second, in their order. Between two of them
@@ -72,24 +73,18 @@ let shared_lines : side -> side -> shared :=
   | one two ->
     let none   := count_of one
     let count  := none + count_of two
-    let table  := alloc (4 * slots_for none 16)
+    let table  := alloc (index_bytes none (count_of two))
     let names  := alloc (4 * (count + 2))
     let _      := enter_lines table one names 0
     let _      := look_up_lines table one two names 0
     let wanted := alloc (none + 1)
     let _      := want names wanted (none + 2) (count + 2)
     let _      := put (wanted, none, 0)
-    let places := alloc (4 * (count + 2))
+    // No lookup follows. Each retained line overwrites its slot before use.
+    let places := table
     let rows   := pick names wanted places 2 (none + 2) 2
     let kept   := pick names wanted places (none + 2) (count + 2) rows
     shared (names := names, places := places, rows := rows, count := kept)
-
-// The slots are a power of two, so the low bits of a hash choose one. At least half
-// of them stay empty.
-let slots_for : u32 -> u32 -> u32 :=
-  | lines slots -> match slots with
-    | _ when slots / 2 < lines -> slots_for lines (2 * slots)
-    | _                        -> slots
 
 let enter_lines : bytes -> side -> bytes -> u32 -> u32 :=
   | table one names line -> match line with
@@ -121,7 +116,8 @@ let slot_of : bytes -> side -> side -> u32 -> u32 :=
     let start := little.load starts (4 * line)
     let stop  := little.load starts (4 * line + 4)
     let hash  := hash_of text start stop fnv.start
-    probe table one text start (stop - start) (4 * hash % size table)
+    let slot  := first_slot (size table) hash
+    probe table one text start (stop - start) slot
 
 let hash_of : bytes -> u32 -> u32 -> u32 -> u32 :=
   | text at stop hash -> match at with
@@ -133,7 +129,7 @@ let probe : bytes -> side -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> slot
       | _ -> match is_line one (little.load table slot - 1) text start width with
         | true  -> slot
-        | false -> probe table one text start width ((slot + 4) % size table)
+        | false -> probe table one text start width (next_slot (size table) slot)
 
 let is_line : side -> u32 -> bytes -> u32 -> u32 -> bool :=
   | one line text start width ->
