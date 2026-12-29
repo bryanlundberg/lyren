@@ -4,7 +4,7 @@
 // Ordinary checks neither log events nor allocate the replay table.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put)
+let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(
   at_pos, failed, first, load32, node, second, tag_of, third
@@ -41,22 +41,28 @@ let {super} verify : bytes -> u32 -> u32 :=
   | b start -> match load32 b 60 with
     | 0               -> 0
     | _ when failed b -> 0
-    | _               -> scan b (alloc (load32 b 20 / 20)) start 0 0
+    | header -> (
+      let slots := load32 b 20 / 20;
+      let seen  := match at_pos b header with
+        | 0 -> alloc 0
+        | _ -> alloc (4 * slots);
+      scan b (alloc slots) seen start 0 0
+    )
 
-let scan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b marks at marker count -> match true with
+let scan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b marks seen at marker count -> match true with
     | _ when failed b         -> 0
-    | _ when at = load32 b 20 -> finish b marks marker count
+    | _ when at = load32 b 20 -> finish b marks seen marker at count
     | _ -> match tag_of b at with
       | 102 -> (
-        let _     := finish b marks marker count;
+        let _     := finish b marks seen marker at count;
         let group := first b at;
         match tag_of b group with
-          | 14 when get (marks, group / 20) = 0 -> scan b marks (at + 20) at 0
+          | 14 when get (marks, group / 20) = 0 -> scan b marks seen (at + 20) at 0
           | _                                   -> arena.reject_at b 38 at
       )
       | 31  -> match third b (second b at) = first b marker with
-        | true  -> scan b marks (at + 20) marker count
+        | true  -> scan b marks seen (at + 20) marker count
         | false -> arena.reject_at b 38 (first b at)
       | 67 when first b at = 0 -> (
         let grant := locate b at (at_pos b (load32 b 60));
@@ -64,22 +70,22 @@ let scan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> arena.reject_at b 38 marker
           | _ when 0 < third b at - second b marker -> arena.reject_at b 38 marker
           | _ when at_pos b grant = at_pos b (first b marker) ->
-            scan b marks (at + 20) marker (mark marks grant 1 count)
+            scan b marks seen (at + 20) marker (mark marks grant 1 count)
           | _ -> arena.reject_at b 38 marker
       )
       | 103 -> (
         let entry := first b at;
         let n     := follow b marks marker entry count;
-        scan b marks (at + 20) marker n
+        scan b marks seen (at + 20) marker n
       )
       | 104 -> (
         let term := first b at;
         let n    := match from_axiom b term 0 with
           | true  -> mark marks term 2 count
           | false -> count;
-        scan b marks (at + 20) marker n
+        scan b marks seen (at + 20) marker n
       )
-      | _   -> scan b marks (at + 20) marker count
+      | _   -> scan b marks seen (at + 20) marker count
 
 // Start at each bodyless seal the kernel actually checked, including
 // unused axioms. An alias with the same normal value introduces no seal.
@@ -133,17 +139,135 @@ let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ -> count
 
-let finish : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b marks marker count -> match marker with
+let finish : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b marks seen marker end count -> match marker with
     | 0 -> 0
     | _ -> (
       let group := first b marker;
-      let rest  := consume b marks marker (first b group) 1 count;
+      let _     := match size seen with
+        | 0 -> 0
+        | _ -> roots b marks seen marker (marker + 20) end;
+      let rest := consume b marks marker (first b group) 1 count;
       match consume b marks marker (second b group) 2 rest with
         | _ when failed b -> 0
         | 0               -> put (marks, group / 20, 3)
         | _               -> arena.reject_at b 38 marker
     )
+
+// The log and the collector can miss the same lookup. Before consuming
+// the marks, require them to cover the seals in the checked evidence too.
+// A named seal belongs to the group where it was checked. Never ascribe
+// the dependencies of a transparent definition to its shared normal form.
+let roots : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b marks seen marker at end -> match true with
+    | _ when failed b -> 0
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := match tag_of b at with
+        | 31 -> visit b marks seen marker (second b at)
+        | 32 -> visit b marks seen marker at
+        | 67 -> (
+          let _ := visit b marks seen marker (first  b at);
+          let _ := visit b marks seen marker (second b at);
+          arena.store32 seen (at / 20 * 4) marker
+        )
+        | _  -> 0;
+      roots b marks seen marker (at + 20) end
+    )
+
+// Use a work list. A chain of earlier declarations can be much deeper
+// than any one derivation. A slot holds zero, a group marker (even), or
+// the next pending term plus one (odd). Only composite terms are pending.
+let visit : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b marks seen marker term ->
+    drain b marks seen marker (push b marks seen marker term 0)
+
+let drain : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b marks seen marker term -> match term with
+    | 0               -> 0
+    | _ when failed b -> 0
+    | _ -> (
+      let slot := term / 20 * 4;
+      let next := load32 seen slot - 1;
+      let _    := arena.store32 seen slot marker;
+      let x    := push b marks seen marker (first b term) next;
+      let n    := children (tag_of b term);
+      let y    := match n with
+        | 1 -> x
+        | _ -> push b marks seen marker (second b term) x;
+      let z := match n with
+        | 3 -> push b marks seen marker (third b term) y
+        | _ -> y;
+      drain b marks seen marker z
+    )
+
+// A named seal needs its defining group. The anonymous order lemma
+// is shared across groups, so follow its own proof and type instead.
+// For other terms a previous group is only an upper bound. When its
+// sets are too large, visit the term again to find just its seals.
+let push : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b marks seen marker term tail -> match children (tag_of b term) with
+    | 0 -> tail
+    | _ -> (
+      let slot  := term / 20 * 4;
+      let prior := load32 seen slot;
+      match prior with
+        | _ when prior = marker        -> tail
+        | _ when prior % 2 = 1         -> tail
+        | _ when covered b marks prior -> tail
+        | _ when tag_of b term = 67 -> match third b term with
+          | 0 -> pending seen slot term tail
+          | _ -> arena.reject_at b 38 marker
+        | _                         -> pending seen slot term tail
+    )
+
+let pending : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | seen slot term tail -> (
+    let _ := arena.store32 seen slot (tail + 1);
+    term
+  )
+
+// Earlier groups have passed the equality check, so both lists end.
+// A seal can require a mark but cannot supply a missing event.
+let covered : bytes -> bytes -> u32 -> bool :=
+  | b marks prior -> match prior with
+    | 0 -> false
+    | _ -> (
+      let group := first b prior;
+      match contains b marks (first b group) 1 with
+        | true  -> contains b marks (second b group) 2
+        | false -> false
+    )
+
+let contains : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b marks list kind -> match list with
+    | 0 -> true
+    | _ when get (marks, first b list / 20) = kind ->
+      contains b marks (third b list) kind
+    | _                                            -> false
+
+// Follow only semantic fields. In particular, ignore application caches,
+// entry origins and scopes, numeral payloads and parsed names. A saved
+// call includes its head (possibly a prefix), argument and result entry.
+let children : u32 -> u32 :=
+  | kind -> match kind with
+    | 19 -> 2
+    | 32 -> 3
+    | 92 -> 2
+    | _ when kind - 10 < 3 -> arena.field_count kind
+    | 17 -> 3
+    | 28 -> 2
+    | 29 -> 2
+    | 36 -> 3
+    | 39 -> 3
+    | _ when kind - 46 < 3 -> arena.field_count kind
+    | 51 -> 3
+    | 53 -> 3
+    | 61 -> 3
+    | 67 -> 2
+    | _ when kind - 64 < 16 -> 3
+    | _ when kind - 84 < 4  -> 3
+    | _                     -> 0
 
 // A repeated claim finds a cleared mark. Anything left over is missing.
 // Never follow an unchecked list past the end of the arena.

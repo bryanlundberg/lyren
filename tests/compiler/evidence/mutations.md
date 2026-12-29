@@ -593,7 +593,7 @@ check effects or ownership.
 ## Assumption ledgers
 
 The [ledger probe](../../../lyren/compiler/dependent/tests/ledger.lyr) checks
-an allowed unit first. It then changes only the recorded sets and asks the
+an allowed unit first. It then changes the sets or reference events and asks the
 kernel to [check again](../../../lyren/compiler/dependent/trusted.md#cross-checking-dependencies).
 A rejection must hide all facts and leave the arena cursor unchanged. Suite 20
 checks the status and exact output in [damaged.lyr](damaged.lyr).
@@ -604,6 +604,19 @@ needs `b`. The function `drop` ignores its argument, but `erased` supplies
 `via` and must still report `a`. Both paths in `diamond` lead to that same
 grant. The two instances of `choose` use different levels. The schema
 `pick` needs two levels, so only `done` has a completed application.
+
+Cases 20–28 remove both sets and all direct references of one declaration.
+The kernel still sees the seal in its checked terms. Case 29 keeps the set
+to make sure that the walk cannot fill a gap in the log. In case 30 both
+paths in `mixed` use the same axiom. The reference to `high` accounts for
+the grant and level one, but the stored proof of `boxed` also needs level
+zero. The first unit shares an anonymous order lemma between `uses`
+and `free`. Only `uses` needs the grant of `a`.
+
+Case 31 checks a separate unit. Both `wide` and `v000` contain `f a a`.
+Only `wide` needs `b`. Each of the next 400 declarations supplies the
+previous result to both inputs of `f`. Checking the shared terms must
+neither require `b` throughout the chain nor exhaust the call stack.
 
 | Byte | Change | Exit and stdout |
 | --- | --- | --- |
@@ -617,3 +630,11 @@ grant. The two instances of `choose` use different levels. The schema
 | 10 | Lose the instance inherited by `alias` | 1, E38@303 and LF |
 | 16, 17 | Complete `midway` too soon or drop the instance of `done` | 1, E38@379 or E38@400 and LF |
 | 18, 19 | Drop the grant of `erased` or `diamond` | 1, E38@457 or E38@480 and LF |
+| 20, 21 | Lose the reference in `direct` or in the body of `sealed` | 1, E38@507 or E38@523 and LF |
+| 22 | Lose the selected proof in `inserted` | 1, E38@554 and LF |
+| 23, 24 | Lose the ignored argument of `erased` or `prefix` | 1, E38@457 or E38@640 and LF |
+| 25, 26 | Omit the uses in `pair` or in the domain of `in_type` | 1, E38@577 or E38@668 and LF |
+| 27, 28 | Lose the proof under a binder in `nested` or the axiom head in `alias` | 1, E38@702 or E38@303 and LF |
+| 29 | Remove only the reference event of `direct` | 1, E38@507 and LF |
+| 30 | Remove the reference to `boxed` and its level-zero instance from `mixed` | 1, E38@771 and LF |
+| 31 | Check the unchanged chain with shared arguments | 0, K |

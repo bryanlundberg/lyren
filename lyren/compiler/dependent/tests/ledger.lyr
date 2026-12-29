@@ -1,4 +1,4 @@
-// Damage only an audit's lists after successful elaboration and kernel checking.
+// Damage the lists or reference log after a successful assumption audit.
 // None of the changes alters a type, body or permission.
 let env.memory := 5
 
@@ -17,12 +17,15 @@ let main : u32 -> u32 :=
   | _ -> (
     let id := read 0;
     let b  := alloc arena.wide;
-    let n  := source b;
-    let m  := copy b n " root.a,root.b,root.choose,root.pick" 0;
-    let _  := declarations.check_with_policy b n m;
-    let _  := match failed b with
-      | true  -> write 256
-      | false -> damage b id;
+    let n  := match id with
+      | 31 -> shared b
+      | _  -> source b;
+    let m := copy b n " root.a,root.b,root.choose,root.pick" 0;
+    let _ := declarations.check_with_policy b n m;
+    let _ := match id with
+      | _ when failed b -> write 256
+      | 31              -> 0
+      | _               -> damage b id;
     let end := load32 b 20;
     let _   := recheck b;
     let (fact, _, _, _) := facts.next b 0;
@@ -46,7 +49,48 @@ let source : bytes -> u32 :=
     let j := copy b i "let pick : forall (u v : level) (t : type u) -> t := axiom\n" 0;
     let k := copy b j "let midway := pick 0\nlet done := midway 1 bool\n" 0;
     let m := copy b k "let drop := | (x : 1 = 0) -> 1\nlet erased := drop via\n" 0;
-    copy b m "let diamond := (used, via)" 0
+    let n := copy b m "let diamond := (used, via)\nlet direct := b\n" 0;
+    let p := copy b n "let sealed : 1 = 0 := opaque a\nlet inserted := need 4\n" 0;
+    let q := copy b p "let pair := (a, b)\n" 0;
+    let r := copy b q "let discard := | (x : 1 = 0) (y : u32) -> y\n" 0;
+    let s := copy b r "let prefix := discard via 2\n" 0;
+    let t := copy b s "let in_type := | (x : a = a) -> 1\n" 0;
+    let u := copy b t "let nested := | (n : u32) -> (n, via)\n" 0;
+    let v := copy b u "let boxed : bool := opaque low\nlet mixed := (boxed, high)\n" 0;
+    let w := copy b v "let prop := | (t : type 0) -> forall (x y : t) -> x = y\n"    0;
+    let x := copy b w "let same := | {t : type 0} {h : prop t} " 0;
+    let y := copy b x "(x y : t) : x = y -> h x y\n" 0;
+    let z := copy b y "let uses := | (n : nat) (f g : nat -> 0 <= n) -> " 0;
+    let end := copy b z "(a, same f g)\n" 0;
+    copy b end "let free := | (n : nat) (f g : nat -> 0 <= n) -> same f g" 0
+  )
+
+// Each use of f shares both arguments. The first user of f a a also
+// needs b. The next one does not. Rechecking the chain must stay bounded.
+let shared : bytes -> u32 :=
+  | b -> (
+    let a := copy b 0 "let a : 1 = 0 := axiom\nlet b : 1 = 0 := axiom\n" 0;
+    let f := copy b a "let f := opaque | (x y : 1 = 0) -> x\n" 0;
+    let n := copy b f "let wide := (b, f a a)\nlet v000 := f a a\n" 0;
+    chain b n 1
+  )
+
+let chain : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match n with
+    | 401 -> at
+    | _   -> (
+      let next := copy b at "let v000 := f v000 v000\n" 0;
+      let _    := digits b (at + 5) n;
+      let _    := digits b (at + 15) (n - 1);
+      let _    := digits b (at + 20) (n - 1);
+      chain b next (n + 1)
+    )
+
+let digits : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> (
+    let _ := put (b, 64 + at, 48 + n / 100);
+    let _ := put (b, 65 + at, 48 + n / 10 % 10);
+    put (b, 66 + at, 48 + n % 10)
   )
 
 let copy : bytes -> u32 -> bytes -> u32 -> u32 :=
@@ -84,6 +128,21 @@ let damage : bytes -> u32 -> u32 :=
       | 17 -> store32 b (group b "done"    + 12) 0
       | 18 -> store32 b (group b "erased"  + 8)  0
       | 19 -> store32 b (group b "diamond" + 8)  0
+      | 20 -> omit b "direct"
+      | 21 -> omit b "sealed"
+      | 22 -> omit b "inserted"
+      | 23 -> omit b "erased"
+      | 24 -> omit b "prefix"
+      | 25 -> omit b "pair"
+      | 26 -> omit b "in_type"
+      | 27 -> omit b "nested"
+      | 28 -> omit b "alias"
+      | 29 -> erase_log b (load32 b (arena.base b)) 0 (group b "direct") 0
+      | 30 -> (
+        let mixed := group b "mixed";
+        let _     := store32 b (mixed + 12) (second b (group b "high"));
+        erase_log b (load32 b (arena.base b)) 0 mixed (group b "boxed")
+      )
       | _  -> write 256
   )
 
@@ -100,3 +159,26 @@ let find : bytes -> u32 -> bytes -> u32 :=
         | true  -> third b (second b at)
         | false -> find b (at + 20) name
     | _                                        -> find b (at + 20) name
+
+// Simulate an omission shared by collection and logging. Remove both
+// sets and all reference events of a leaf. Keep its checked terms intact.
+let omit : bytes -> bytes -> u32 :=
+  | b name -> (
+    let target := group b name;
+    let _      := store32 b (target + 8)  0;
+    let _      := store32 b (target + 12) 0;
+    erase_log b (load32 b (arena.base b)) 0 target 0
+  )
+
+let erase_log : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at current target from -> match arena.tag_of b at with
+    | _ when at = load32 b 20 -> 0
+    | 102 -> erase_log b (at + 20) (first b at) target from
+    | 103 when current = target -> (
+      let _ := match from with
+        | 0 -> put (b, at, 14)
+        | _ when third b (first b at) = from -> put (b, at, 14)
+        | _                                  -> 0;
+      erase_log b (at + 20) current target from
+    )
+    | _                         -> erase_log b (at + 20) current target from

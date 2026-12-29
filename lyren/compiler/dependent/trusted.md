@@ -58,18 +58,36 @@ share the same dependencies. For a level application the replay counts
 arguments back to the seal and counts the leading level binders in its
 signature. Only the complete application of an axiom schema counts.
 
-A byte per arena slot marks each expected identity once. At the next group
-or end of input, every reported grant and application must consume its own
-mark exactly once. A missing, duplicate or unrelated item gives E38 at the
-group's name. The [mutation tests](../../../tests/compiler/evidence/mutations.md#assumption-ledgers)
-change the lists after the first successful check. Ordinary checking uses
-no trace or mark table. Audits spend one 20-byte record per event and can
-therefore reach the existing E39 arena limit sooner.
+A byte per arena slot marks each expected identity once. Before clearing
+the marks, the kernel walks the checked entries (31), saved calls (32)
+and the bodies and signatures of seals (67) in the group. A saved call
+keeps even an argument that disappeared from the result, including an
+earlier input in a prefix (92). For each named seal in these terms, the
+marks must cover both sets of its defining group. For example, even if
+both the log and the report omit a selected opaque proof, the argument
+still requires the grants and schema applications of that proof.
 
-The two computations share name resolution, the choice of inserted proofs
-and the terms supplied by elaboration. A reference omitted from both paths
-can still escape detection. The replay checks set membership. The driver
-also [compares the bytes of a saved report](modules.md#verify-a-saved-ledger)
+A named seal ends the walk. The [anonymous order lemma](implicits.md)
+can be shared across groups. Its proof and type count on their own.
+The group that first needed it may also have used an unrelated axiom.
+A shared normal value likewise carries no record of who else returned it.
+
+At the next group or end of input, every reported grant and application
+must consume its own mark exactly once. A missing, duplicate or unrelated
+item gives E38 at the group's name. The [mutation tests](../../../tests/compiler/evidence/mutations.md#assumption-ledgers)
+change lists and reference events after the first successful check.
+Ordinary checking uses no trace or tables. Audits spend one 20-byte
+record per event and can reach the existing E39 arena limit sooner.
+Only audits with grants use another word per slot. It records the owner
+of a named seal or links pending terms without recursion on their depth.
+A composite term already visited in an earlier group can be skipped if
+the current marks cover both sets of that group. Otherwise the walk
+checks its parts again. The earlier group could have used other axioms.
+
+This walk gives a lower bound on dependencies. It cannot recover a
+reference that left no seal in the checked evidence. Name resolution,
+proof selection and the choice of level arguments still come from the
+elaborator. The driver also [compares the bytes of a saved report](modules.md#verify-a-saved-ledger)
 against a fresh audit. A report alone cannot authorize another check.
 
 ## Code that both halves use
