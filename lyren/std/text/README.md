@@ -35,6 +35,7 @@ start. What it answers with is a new text or an index, never a view.
 | [text.scan](scan.lyr) | The end of a run of bytes: `until`, `past` and their forms for some bytes or a class, `line_end`, `next_line`, `past_break`, `past_quoted`. Backwards: `back_until`. |
 | [text.lines](lines.lyr) | The line of an index and where it starts: `place_of`, `forward`. The other way: `down`, `up`, `start_of`, `end_of`. A line ends at LF, at CR LF or at a CR alone. |
 | [text.split](split.lyr) | The parts of a text: `once`, `by`, `lines`, `fields`, `trim`, `trim_start`, `trim_end` |
+| [text.validate](validate.lyr) | Form fields: `check`, `either` and `all`. The [full module](rules/rules.lyr) checks the bytes. The S0 adapter walks the list of rules in order for the [web client](../web/client.md). |
 | [text.list](list.lyr) | Lists of texts: `length`, `reversed` |
 | [text.maybe](maybe.lyr) | [A text that can be missing](#texts-that-can-be-missing): `found text` or `missing`, and `or_value` |
 | [text.pairs](pairs.lyr) | Names with values, as `[(bytes, bytes)]`: `value_of`, `values_of`, `reversed` |

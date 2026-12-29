@@ -1,0 +1,83 @@
+// A form sends the first error number to the caller for a localized message.
+// Lengths are counts of bytes, including any zero in the field.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} rule := (
+  | required
+  | minimum u32
+  | maximum u32
+  | slug
+  | email
+)
+
+// Succeed if either branch accepts, else return the first branch's reason.
+let {pub} either : ref (slice u8) -> rule -> rule -> u32 :=
+  | value left right -> match check value right with
+    | 0 -> 0
+    | _ -> check value left
+
+let {pub} check : ref (slice u8) -> rule -> u32 :=
+  | value test -> match test with
+    | required  -> nonblank value 0
+    | minimum n -> reject (slice.len value < n) 2
+    | maximum n -> reject (n < slice.len value) 3
+    | slug      -> slug_part value 0 true
+    | email     -> mailbox value 0 local true
+
+let reject : bool -> u32 -> u32 :=
+  | true code -> code
+  | false _   -> 0
+
+let nonblank : ref (slice u8) -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | c when 32 < c -> 0
+      | _             -> nonblank data (at + 1)
+  )
+  | _ _ -> 1
+
+// Lowercase words and digits, separated by single hyphens.
+let slug_part : ref (slice u8) -> u32 -> bool -> u32 :=
+  | data at first when at < slice.len data -> (
+    match data[at] with
+      | 45 when first      -> 4
+      | 45                 -> slug_part data (at + 1) true
+      | c when c - 97 < 26 -> slug_part data (at + 1) false
+      | c when c - 48 < 10 -> slug_part data (at + 1) false
+      | _                  -> 4
+  )
+  | _ _ first -> reject first 4
+
+let part := (
+  | local
+  | host
+  | dotted
+)
+
+// A contact field's basic shape. Each dot and the single @ must follow a
+// nonempty word. The host needs a dot and a word after it.
+let mailbox : ref (slice u8) -> u32 -> part -> bool -> u32 :=
+  | data at where empty when at < slice.len data -> (
+    match data[at] with
+      | 64 when empty -> 5
+      | 64 -> (
+        match where with
+          | local -> mailbox data (at + 1) host true
+          | _     -> 5
+      )
+      | 46 when empty -> 5
+      | 46 -> (
+        match where with
+          | local -> mailbox data (at + 1) local  true
+          | _     -> mailbox data (at + 1) dotted true
+      )
+      | c when c - 33 < 94 -> mailbox data (at + 1) where false
+      | _                  -> 5
+  )
+  | _ _ dotted false -> 0
+  | _ _ _ _          -> 5
