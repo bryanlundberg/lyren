@@ -34,8 +34,8 @@ The driver builds the request filter first. Its `--unit NAME` writes
 `check` adds the [row reader](fields/fields.lyr). The other three use
 time and process. The observer and controls import the observation plan
 and [settling helper](stages/stages.lyr). Both `controls` and `groups`
-import the [binary request checks](probes/probes.lyr) as `env.probes`.
-Only `groups` imports the [seed controls](seed.lyr) and the
+import the [binary request checks](probes/probes.lyr) and the
+[seed controls](seed.lyr). Only `groups` imports the
 [destruction table](traces/traces.lyr).
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
@@ -318,9 +318,9 @@ requires a quiet zero exit before checking the rows. This runs the
 `--copies` checks and the [duplicate field controls](listings.md#duplicate-fields).
 After verifying the pin listing, the controls run `groups DIR/ --destruction`.
 The group checks the final solve request and the early settler request.
-The controls require quiet success before testing failed stages. Running
-both sets of checks in the group runner keeps the two programs below
-the [generator limit](../../../lyren/generate/arena.lyr).
+After a quiet success the controls check both bind pipelines and failed
+settling stages. Running the scenario link refusals in a loop keeps the
+controls below the [generator limit](../../../lyren/generate/arena.lyr).
 The group runner stages a sample through
 `request --copy` in `DIR/defaults-sample`. A NUL and LF follow the
 first 65536 bytes. Copying this file twice with an empty file between

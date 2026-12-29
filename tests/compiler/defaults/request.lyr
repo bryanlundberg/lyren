@@ -96,10 +96,25 @@ let seed_trial : str -> u32 -> exit / diverge, fs.write, io :=
       | ok ()     -> (
         match fs.symlink_to "../defaults-prefix" "${path}/defaults-prefix" with
           | err _ -> failure 1
-          | ok () -> match print "${path}/" with
-            | ok () -> success
-            | err _ -> failure 1
+          | ok () -> trial_binder path
       )
+  )
+
+// Echo the binder input byte for byte using the local request filter.
+// Without a runtime the consumer succeeds so only the writer can fail.
+let trial_binder : string -> exit / fs.write, io :=
+  | path -> (
+    let file := "${path}/defaults-bind";
+    let head := "#!/bin/sh\nd=\u{24}{0%/*}\n";
+    let copy := "\"$d/defaults-prefix\" --copy || exit 42\n";
+    let code := "if test -f \"$d/defaults-runtime.lyr\"; then exit 37; fi\nexit 0\n";
+    match fs.create_new_text file "${head}${copy}${code}" with
+      | err _ -> failure 1
+      | ok () -> match fs.set_permissions 448 file with
+        | err _ -> failure 1
+        | ok () -> match print "${path}/" with
+          | ok () -> success
+          | err _ -> failure 1
   )
 
 // Fill both chunks independently. A short pipe read need not be EOF.
@@ -268,12 +283,12 @@ let sources :
       | "check"   -> ()
       | _ -> (
         source data "tests/compiler/defaults/probes/probes.lyr";
-        emit "\nlet env.module := env.probes\n\n"
+        emit "\nlet env.module := env.probes\n\n";
+        source data "tests/compiler/defaults/seed.lyr";
+        emit "\nlet env.module := env.seed\n\n"
       );
     match name with
       | "groups" -> (
-        source data "tests/compiler/defaults/seed.lyr";
-        emit "\nlet env.module := env.seed\n\n";
         source data "tests/compiler/defaults/traces/traces.lyr";
         emit "\nlet env.module := env.traces\n\n"
       )

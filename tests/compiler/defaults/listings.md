@@ -58,7 +58,8 @@ after the saved image checks. The request filter uses
 `--seed-trial DIR/` to make a new `defaults-seed-N` directory under DIR
 and link only `defaults-prefix` from its parent. On an occupied name
 it tries the next number. The controls request two paths and require them
-to differ. The test runner owns both directories.
+to differ. The test runner owns both directories. Each trial also has a
+private `defaults-bind` script that echoes stdin through the local filter.
 
 Test the request filter in the first directory and the observer in the
 second. In each, truncate the checker request just before NUL.
@@ -66,6 +67,15 @@ Repair it, then truncate the settle request after the checked image.
 Repair that too and give the solve request a C instead of E. At each
 step the next file is absent. Require exit 1, empty stdout and exactly
 the two stderr lines naming the first mismatch and its pipeline.
+
+After these checks, `controls --pins` requests a third trial for `--bind`.
+The substitute binder must echo its input and exit zero without a runtime.
+Run each builder with the missing runtime and require a copy diagnostic,
+empty stdout and exit 1. Then supply a runtime ending in LF. The binder
+returns 37 and the builder must preserve that status and output the runtime,
+one more LF and the program, including bytes past both NULs. A surplus
+argument must give exit 1 with both streams empty. The same binder would
+return 37 if launched.
 
 To test early failure, use the [local build](README.md#run-on-apple-silicon)
 and a fresh directory. Supply the complete checker request and only

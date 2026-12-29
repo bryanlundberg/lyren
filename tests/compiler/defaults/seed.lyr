@@ -1,4 +1,4 @@
-// Observe both builders in private directories with only a request filter.
+// Observe both builders in private directories with a test binder.
 let env.core.(
   effect.(diverge, fail),
   num.(u32),
@@ -9,7 +9,7 @@ let env.core.(
 
 let env.probes.(expect_file, expect_output, redirected, sample)
 
-let env.std.(host.(command, program, with_argument), process)
+let env.std.(host.(command, program, with_argument, with_input), process)
 
 // Both builders must compare the entire staged input, even where
 // a settler could read just the checked image and exit successfully.
@@ -114,4 +114,55 @@ let invalid : string -> u32 -> command / fail str :=
           |> with_argument "extra"
       | n when n < 6 -> child |> with_argument "extra"
       | _            -> fail "missing builder control"
+  )
+
+// A failed writer and a failed reader are visible at the same boundary.
+// Run both checks through the first builder and then the observer.
+let {pub} binding : str -> () / async, diverge, fail str, process :=
+  | dir -> (
+    let trial := seed_directory dir;
+    binder_cases dir trial 0
+  )
+
+let binder_cases : str -> string -> u32 -> () / async, diverge, fail str, process :=
+  | _ _ 8 -> ()
+  | dir trial i -> (
+    let path := "${trial}defaults-prefix";
+    let file := "${trial}defaults-runtime.lyr";
+    match i with
+      | 0 -> (
+        let consumer := program "${trial}defaults-bind" |> with_input "ok";
+        expect_output consumer "successful binder" 0 "ok"
+      )
+      | 3 -> sample path file "r\u{0}t\n"
+      | _ -> binder_step dir "${trial}" i;
+    binder_cases dir trial (i + 1)
+  )
+
+let binder_step : str -> string -> u32 -> () / async, fail str, process :=
+  | dir trial i -> (
+    let tool := match i with
+      | n when (n = 1) ∨ (n = 4) ∨ (n = 6) -> "${dir}defaults-prefix"
+      | _                                  -> "${dir}defaults-run";
+    let out   := "${trial}out";
+    let child :=
+      redirected "${out}" tool
+        |> with_argument "--bind"
+        |> with_argument "${trial}"
+        |> with_input "s\u{0}c";
+    let expected := match i with
+      | n when n < 3 -> (
+        expect_output
+          child "bind producer" 1 "cannot copy ${trial}defaults-runtime.lyr\n";
+        ""
+      )
+      | n when n < 6 -> (
+        expect_output child "bind consumer" 37 "";
+        "r\u{0}t\n\ns\u{0}c"
+      )
+      | _ -> (
+        expect_output (child |> with_argument "extra") "bind arity" 1 "";
+        ""
+      );
+    expect_file "${trial}defaults-prefix" out "binder input" "${expected}"
   )

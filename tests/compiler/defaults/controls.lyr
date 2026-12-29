@@ -1,5 +1,4 @@
-// Suite 39. Check the comparator itself. A failed run has to name the
-// right row and reason. A crash or an unrelated rejection cannot pass.
+// Suite 39. A failed run must name the right row and reason.
 let env.core.(
   effect.(attempt, diverge, fail),
   num.(u8),
@@ -19,7 +18,7 @@ let env.probes.(
   refusals, requests, scenario_keys, wrong_id, wrong_rule
 )
 
-let env.stages.(verdict)
+let env.(seed.(binding), stages.(verdict))
 
 let env.std.(
   host.(
@@ -46,7 +45,7 @@ let main : () -> exit / async, diverge, io, process :=
 
 // Leave the raw listing for the independent native comparison. A failed
 // fixture can have written even the entire expected file before exiting.
-let pins : str -> exit / async, io, process :=
+let pins : str -> exit / async, diverge, io, process :=
   | dir -> (
     let file    := "${dir}defaults-pins.out";
     let collect :=
@@ -62,7 +61,7 @@ let pins : str -> exit / async, io, process :=
       | ok code -> failure code
   )
 
-let pin_listing : str -> string -> exit / async, io, process :=
+let pin_listing : str -> string -> exit / async, diverge, io, process :=
   | dir file -> (
     let child := verifier "${dir}defaults-prefix" "pins" |> with_input_from file;
     match verify child with
@@ -72,13 +71,14 @@ let pin_listing : str -> string -> exit / async, io, process :=
         | err why -> control_failure why
   )
 
-let pin_checks : str -> () / async, fail str, process :=
+let pin_checks : str -> () / async, diverge, fail str, process :=
   | dir -> (
     let traces :=
       program "${dir}defaults-groups"
         |> with_argument "${dir}"
         |> with_argument "--destruction";
     expect_output traces "destruction checks" 0 "";
+    binding dir;
     failed_stages dir
   )
 
@@ -228,7 +228,6 @@ let controls : str -> option string -> () / async, diverge, fail str, io, proces
     row_fields path;
     headers path;
     scenario_links path;
-    row_roles path;
     repeated_row     path;
     repeated_verdict path;
     stray_verdict path;
@@ -241,7 +240,7 @@ let controls : str -> option string -> () / async, diverge, fail str, io, proces
 
 // Unlike a subset, the complete collection must include the scenario
 // itself. It can be pending, and it can come after the adjacent row.
-let scenario_links : str -> () / async, fail str, process :=
+let scenario_links : str -> () / async, diverge, fail str, process :=
   | path -> (
     let row :=
       "x accepted\n{\"id\":\"x\",\"neighbor\":\"p\",\"status\":\"accepted\"}\n";
@@ -250,32 +249,33 @@ let scenario_links : str -> () / async, fail str, process :=
     let good    := "defaults: every fixture checked against its row\n";
     check path "subset" "${row}${src}" 0 "x accepted\n${good}";
     linked path "${row}${pending}${src}" 0 "x accepted\np pending\n${good}";
-    missing_links path row src
+    refused_links path row 0
   )
 
-let missing_links : str -> str -> str -> () / async, fail str, process :=
-  | path row src -> (
-    let bad      := "x replay FAIL rows: unknown scenario\n";
-    let other    := "{\"id\":\"px\",\"scenario\":\"different id\"}\n";
-    let case_row := "{\"id\":\"p\",\"neighbor\":\"x\"}\n";
-    linked path "${row}${src}" 1 "${bad}";
-    linked path "${row}${other}${src}" 1 "${bad}";
-    linked path "${row}${case_row}${src}" 1 "${bad}";
+let refused_links : str -> str -> u8 -> () / async, diverge, fail str, process :=
+  | _ _ 8 -> ()
+  | path row i -> (
+    let (input, message) := link_case row i;
+    linked path "${input}// row x\n" 1 "x replay FAIL rows: ${message}\n";
+    refused_links path row (i + 1)
+  )
+
+let link_case : str -> u8 -> (string, str) :=
+  | row i -> (
+    let other := "{\"id\":\"px\",\"scenario\":\"different id\"}\n";
     let mixed := "{\"id\":\"p\",\"neighbor\":\"px\",\"scenario\":\"both\"}\n";
-    linked path "${row}${mixed}${other}${src}" 1 "${bad}"
-  )
-
-let row_roles : str -> () / async, fail str, process :=
-  | path -> (
-    let head := "x rejected type@103\n{\"id\":\"x\",\"status\":\"rejected\"";
-    let tail := "}\n// row x\n";
-    let bad  := "x replay FAIL rows: expected scenario or neighbor\n";
-    linked path "${head}${tail}" 1 "${bad}";
-    linked path "${head},\"neighbor\":\"\"${tail}" 1 "${bad}";
-    linked path "${head},\"scenario\":\"\"${tail}" 1 "${bad}";
-    let both  := ",\"neighbor\":\"p\",\"scenario\":\"both\"";
-    let valid := "{\"id\":\"p\",\"scenario\":\"pending\"}\n";
-    linked path "${head}${both}}\n${valid}// row x\n" 1 "${bad}"
+    let head  := "x rejected type@103\n{\"id\":\"x\",\"status\":\"rejected\"";
+    let both  := ",\"neighbor\":\"p\",\"scenario\":\"both\"}\n";
+    let bad   := "expected scenario or neighbor";
+    match i with
+      | 0 -> ("${row}", "unknown scenario")
+      | 1 -> ("${row}${other}", "unknown scenario")
+      | 2 -> ("${row}{\"id\":\"p\",\"neighbor\":\"x\"}\n", "unknown scenario")
+      | 3 -> ("${row}${mixed}${other}", "unknown scenario")
+      | 4 -> ("${head}}\n", bad)
+      | 5 -> ("${head},\"neighbor\":\"\"}\n", bad)
+      | 6 -> ("${head},\"scenario\":\"\"}\n", bad)
+      | _ -> ("${head}${both}{\"id\":\"p\",\"scenario\":\"pending\"}\n", bad)
   )
 
 let linked : str -> string -> u8 -> string -> () / async, fail str, process :=
