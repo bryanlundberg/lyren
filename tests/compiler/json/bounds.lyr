@@ -1,6 +1,6 @@
-// Each input byte selects one body so the largest cases have independent
-// allocation budgets on the native and WebAssembly backends.
-let env.core.bool.(false, true)
+// Each request has its own allocation budget. A through F retain the
+// homogeneous depth limits and the two 64 KiB inputs.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, put, size)
@@ -8,76 +8,56 @@ let env.s0.mem.(alloc, bytes, put, size)
 let main : u32 -> u32 :=
   | _ -> (
     let _ := match read 0 with
-      | 65 -> expect_array (deep_array 128) 1
-      | 66 -> expect_error (deep_array 129) 128 "depth"
-      | 67 -> expect_other (deep_object 128)
-      | 68 -> expect_error (deep_object 129) 512 "depth"
-      | 69 -> expect_array (wide_array 0) 32767
-      | 70 -> expect_other (escaped_string 0)
+      | 65 -> expect_array (parse_json (nested 128 0 true)) 1
+      | 66 -> expect_error (parse_json (nested 129 0 true)) 128 "depth"
+      | 67 -> expect_other (parse_json (nested 0 128 false))
+      | 68 -> expect_error (parse_json (nested 0 129 false)) 512 "depth"
+      | 69 -> expect_array (wide true) 32767
+      | 70 -> expect_other (wide false)
+      | 71 -> mixed 1 true
+      | 72 -> mixed 1 false
       | _  -> write 256;
     write 65
   )
 
-let deep_array : u32 -> json_result :=
-  | depth -> (
-    let buf := alloc (depth * 2 + 1);
-    let _   := brackets buf 0 depth;
-    parse_json buf
+let nested : u32 -> u32 -> bool -> bytes :=
+  | arrays objects outer_array -> (
+    let buf := alloc (arrays * 2 + objects * 5 + 1);
+    let _   := match nested_json buf arrays objects outer_array with
+      | true  -> 0
+      | false -> write 256;
+    buf
   )
 
-let brackets : bytes -> u32 -> u32 -> u32 :=
-  | buf i depth -> match i = depth with
-    | true  -> put (buf, depth, 48)
-    | false -> (
-      let _ := put (buf, i, 91);
-      let _ := put (buf, size buf - 1 - i, 93);
-      brackets buf (i + 1) depth
-    )
-
-let deep_object : u32 -> json_result :=
-  | depth -> (
-    let buf := alloc (depth * 5 + 1);
-    let _   := members buf 0 depth;
-    parse_json buf
-  )
-
-let members : bytes -> u32 -> u32 -> u32 :=
-  | buf i depth -> match i = depth with
-    | true  -> put (buf, depth * 4, 48)
-    | false -> (
-      let start := i * 4;
-      let _     := put (buf, start, 123);
-      let _     := put (buf, start + 1, 34);
-      let _     := put (buf, start + 2, 34);
-      let _     := put (buf, start + 3, 58);
-      let _     := put (buf, size buf - 1 - i, 125);
-      members buf (i + 1) depth
-    )
-
-let wide_array : u32 -> json_result :=
-  | _ -> (
+let wide : bool -> json_result :=
+  | is_array -> (
     let buf := alloc 65536;
-    let _   := put (buf, 0, 91);
-    let _   := pairs buf 1 48 44;
-    let _   := put (buf, 65534, 93);
-    let _   := put (buf, 65535, 32);
+    let _   := match wide_json buf is_array with
+      | true  -> 0
+      | false -> write 256;
     parse_json buf
   )
 
-let pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | buf i a b -> match i with
-    | 65535 -> 0
-    | _     -> (
-      let _ := put (buf, i, a);
-      let _ := put (buf, i + 1, b);
-      pairs buf (i + 2) a b
-    )
-
-let escaped_string : u32 -> json_result :=
-  | _ -> (
-    let buf := alloc 65536;
-    let _   := put (buf, 0, 34);
-    let _   := pairs buf 1 92 110;
-    let _   := put (buf, 65535, 34);
-    parse_json buf
-  )
+// Cross the boundary between kinds at every stack slot. After the
+// inner group closes, the first outer close must match its own opener.
+let mixed : u32 -> bool -> u32 :=
+  | outer array -> match outer with
+    | 128 -> 0
+    | _   -> (
+        let inner := 128 - outer;
+        let (arrays, objects, wrong) := match array with
+          | true  -> (outer, inner, 125)
+          | false -> (inner, outer, 93);
+        let buf := nested arrays objects array;
+        let _   := match array with
+          | true  -> expect_array (parse_json buf) 1
+          | false -> expect_other (parse_json buf);
+        let at    := size buf - outer;
+        let _     := put (buf, at, wrong);
+        let _     := expect_error (parse_json buf) at "comma or end";
+        let extra := match array with
+          | true  -> nested arrays (objects + 1) true
+          | false -> nested (arrays + 1) objects false;
+        let _ := expect_error (parse_json extra) (arrays + 4 * objects) "depth";
+        mixed (outer + 1) array
+      )

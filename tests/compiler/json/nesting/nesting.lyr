@@ -1,0 +1,88 @@
+// Build a single path down to 0. Write each closing delimiter from
+// the far end, independently of the parser's stack of pending closes.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8, u32),
+)
+
+let {pub} nested_json : mut (slice u8) -> u32 -> u32 -> bool -> bool / diverge, state :=
+  | buf arrays objects outer_array when arrays ≤ 129 ∧ objects ≤ 129 -> (
+    match outer_array with
+      | true  -> levels buf 0 (slice.len buf) arrays  objects true
+      | false -> levels buf 0 (slice.len buf) objects arrays  false
+  )
+  | _ _ _ _ -> false
+
+let levels :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> bool / diverge, state :=
+  | buf i stop 0 0 _ when i < slice.len buf ∧ (i + 1 = stop) -> (
+    buf[i] := 48;
+    true
+  )
+  | buf i stop 0 rest true  when 0 < rest -> levels buf i stop rest 0 false
+  | buf i stop 0 rest false when 0 < rest -> levels buf i stop rest 0 true
+  | buf i stop n rest true
+    when 0 < n
+      ∧ i + 2 < stop
+      ∧ stop ≤ slice.len buf
+      ∧ i < slice.len buf
+      ∧ stop - 1 < slice.len buf -> (
+        buf[i] := 91;
+        buf[stop - 1] := 93;
+        levels buf (i + 1) (stop - 1) (n - 1) rest true
+      )
+  | buf i stop n rest false
+    when 0 < n
+      ∧ i + 5 < stop
+      ∧ stop ≤ slice.len buf
+      ∧ i < slice.len buf
+      ∧ i + 1 < slice.len buf
+      ∧ i + 2 < slice.len buf
+      ∧ i + 3 < slice.len buf
+      ∧ stop - 1 < slice.len buf -> (
+        buf[i] := 123;
+        buf[i + 1] := 34;
+        buf[i + 2] := 34;
+        buf[i + 3] := 58;
+        buf[stop - 1] := 125;
+        levels buf (i + 4) (stop - 1) (n - 1) rest false
+      )
+  | _ _ _ _ _ _ -> false
+
+// Fill the 64 KiB body with a flat array or a string of escaped newlines.
+let {pub} wide_json : mut (slice u8) -> bool -> bool / diverge, state :=
+  | buf is_array when slice.len buf = 65536 -> (
+    let (left, right) := match is_array with
+      | true  -> (48, 44)
+      | false -> (92, 110);
+    match pairs buf 1 (u8 left) (u8 right) with
+      | false -> false
+      | true  -> seal buf is_array 65535
+  )
+  | _ _ -> false
+
+let seal : mut (slice u8) -> bool -> u32 -> bool / state :=
+  | buf true i when i < slice.len buf ∧ i - 1 < slice.len buf ∧ 0 < slice.len buf -> (
+    buf[0] := 91;
+    buf[i - 1] := 93;
+    buf[i] := 32;
+    true
+  )
+  | buf false i when i < slice.len buf ∧ 0 < slice.len buf -> (
+    buf[0] := 34;
+    buf[i] := 34;
+    true
+  )
+  | _ _ _ -> false
+
+let pairs : mut (slice u8) -> u32 -> u8 -> u8 -> bool / diverge, state :=
+  | _ 65535 _ _ -> true
+  | buf i a b when i < slice.len buf ∧ i + 1 < slice.len buf -> (
+    buf[i] := a;
+    buf[i + 1] := b;
+    pairs buf (i + 2) a b
+  )
+  | _ _ _ _ -> false
