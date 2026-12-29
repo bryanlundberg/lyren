@@ -26,7 +26,10 @@ path begins at one of them. Its errors, its records and its rights are not those
 either. All this is the work of the program: the generator puts
 [program_wasi.lyr](../../lyren/generate/program_wasi.lyr) in the place of the imports for
 files, and that calls the functions of Preview 1 as they are. The table of such a program is
-LRPF. It has the length of LRPC and other names in the places 6 to 9, 20 to 32 and 34:
+LRPF. It has the length of LRPC and other names in the places 6 to 9, 20 to 32 and 34.
+LRPI adds two places for the environment. The second call writes both the table of
+pointers and the strings. It gives the program the address of the table to turn
+the pointers into offsets in its own bytes.
 
 | Import | Function of `wasi_snapshot_preview1` |
 | --- | --- |
@@ -41,6 +44,7 @@ LRPF. It has the length of LRPC and other names in the places 6 to 9, 20 to 32 a
 | 31, `wasi_entries` | `fd_readdir` |
 | 32, `wasi_desk` | None. It keeps bytes as `host_scratch` does, at other addresses |
 | 34, `wasi_wait` | `poll_oneoff`, with one subscription: the clock of `host_monotonic` and the time that it has to show |
+| 38 and 39, `wasi_env_sizes` and `wasi_env_get` | `environ_sizes_get` and `environ_get` |
 
 Each one is an import from `wasm` and one call. [wasi_files.lyr](wasi_files.lyr) has a row for
 each that says how the inputs become those of the function, and which words the program gets

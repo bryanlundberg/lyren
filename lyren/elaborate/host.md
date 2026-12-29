@@ -29,6 +29,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `give_text` | `u32 -> ref string -> result () u32 / io` | The same for a text |
 | `put_file` | `ref string -> bytes -> result () u32 / fs.write` | The bytes become the whole file, which is new or loses what it held |
 | `put_text` | `ref string -> ref string -> result () u32 / fs.write` | The same for a text |
+| `take_variable` | `ref string -> result string u32 / process` | The value under one name in the environment. Error 200 means the name is absent |
 | `run_program` | `u32 -> ref string -> result u32 u32 / process` | Runs a program to its end and gives its status |
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / process` | Runs a program as `run_program` does. In the first input 1 passes the environment on, 2 more takes what the program writes to its output, which is empty otherwise, and other flags select input and output files, see [below](#how-a-program-starts) |
 | `take_time` | `() -> (u32, u32) / clock` | Seconds and nanoseconds of a clock that never goes back |
@@ -169,6 +170,10 @@ precedence. Ordinary request `I` keeps the original rules. These poll
 bindings do not enter the native operation table or recorded runs.
 
 ## Handlers and recorded runs
+
+A handler that removes `process` must answer `take_variable` as well as `run_program`
+and `run_command`. A recorded run gives the value without any extra line break.
+See [EFF.HOST.081 and EFF.HOST.082](../.x/tests/effects/host/waits.lyr).
 
 A clause for `run_command`, `pour_file` or `take_text` answers it with and without
 `async`, as [EFF.HOST.052](../.x/tests/effects/host/waits.lyr) shows. A recorded run has

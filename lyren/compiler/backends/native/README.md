@@ -244,10 +244,12 @@ systems have in common.
 
 A unit that has `wasi_open` gets the table LRPF of 39 entries instead of LRPC. It has the
 [functions of WASI](../../../generate/wasi_calls.lyr) in the places of the five imports for
-open files but `host_arg` and of those that name a file. One that has `wasi3_open` gets LRPG of
+open files but `host_arg` and of those that name a file. If it also declares
+`wasi_env_sizes`, LRPI adds two entries for the environment to LRPF.
+One that has `wasi3_open` gets LRPG of
 43 entries, with the [functions of WASI 0.3](../../../generate/wasi3_calls.lyr) there and in
 four places behind the sockets. Only the
-[lifter](../../../../coda/lift/wasi.md#files) reads the two, and the
+[lifter](../../../../coda/lift/wasi.md#files) reads these tables, and the
 process linkers refuse them.
 
 ## Worker threads on Linux x86-64

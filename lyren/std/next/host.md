@@ -14,10 +14,14 @@ caller.
 | `write_output data`, `write_error data` | `result () io_error / io` | Writes bytes to the output or to the error stream |
 | `print text`, `print_error text` | `result () io_error / io` | The same for a text, without a line break of its own |
 | `warn text` | `() / io` | A line on the error stream. It says nothing if that is closed |
-| `variable name` | `result (option string) io_error / process` | A variable of the environment, or `none` if it is not set. It runs `printenv` |
+| `variable name` | `result (option string) io_error / process` | A variable of the environment, or `none` if it is not set. An empty value is `some ""` |
 | `now ()` | `u64 / clock` | Nanoseconds of a clock that never goes back, for the difference of two times |
 | `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vec u8)` |
 | `reason cause` | `string` | What to say about an `io_error` |
+
+On a native host `variable` runs `printenv`. A [Preview 1 command](../../build/wasm.md#the-full-dialect)
+reads the environment its host supplied. Pass a name with `wasmtime run --env NAME=value`.
+A name with a zero byte or an equals sign gives an error on both.
 
 The machine keeps 355,000 bytes for the arguments that a program has asked for, and each
 takes 16 more than its length. A program that needs more stops, so names of many
