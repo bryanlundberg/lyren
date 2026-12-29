@@ -77,8 +77,10 @@ number on that day. A completed prerelease is left alone. A reserved
 tag without a release can resume. Conflicting metadata, a draft or
 an inconclusive lookup stops publication. A failed run can leave a gap.
 
-The [manifest reader](core/manifest.lyr) checks a record before the
-[bundler](bundle.lyr) compacts its path and LF into the same buffer.
+The [bundler](bundle.lyr) passes each selected record from `next_tool` to
+`compact_tool` in the [manifest reader](core/manifest.lyr). The read ends
+before the write borrows the same buffer. Only a successful copy advances
+the output length, including the path's LF.
 The offline suite checks a path longer than its digest header, so the
 source and destination overlap, followed by a record that must be skipped.
 
