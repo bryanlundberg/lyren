@@ -3,16 +3,19 @@
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
+  effect.(state),
+  mem.(mut),
   num.(u8, u32),
   text.(str),
 )
 let env.tokens.(
   declaration, local_helper, other_name, public_name, role, is_helper, name_hash,
-  has_stranger, next_mark, same_name, name_slot, label_byte, label_end, line_of
+  has_stranger, mark_pass, next_mark, same_name, name_slot, label_byte, label_end,
+  line_of
 )
 let env.std.host.(exit, failure, success)
 
-let main : () -> exit :=
+let main : () -> exit / state :=
   | () -> (
     let binder  := helper " := | (a : type) {b : type} -> a";
     let builder := helper " := | (a : type) {b : type} : // result\n    type -> a";
@@ -31,7 +34,7 @@ let helper : str -> bool :=
   )
 
 // Both hashes are 2112. Only the last name repeats the first.
-let collisions : () -> exit :=
+let collisions : () -> exit / state :=
   | () -> (
     let names := str.bytes "Aa BB Aa";
     let left  := name_hash names 0 2;
@@ -45,7 +48,7 @@ let collisions : () -> exit :=
   )
 
 // The name span excludes its scope. A package helper remains local.
-let scopes : () -> exit :=
+let scopes : () -> exit / state :=
   | () -> (
     let visible := head " {pub} f := | a -> a";
     let local   := head " {package} f := | a -> a";
@@ -62,7 +65,7 @@ let head : str -> (u32, u32, role) :=
   )
 
 // Start on line four. The CR and LF together advance by one line.
-let labels : () -> exit :=
+let labels : () -> exit / state :=
   | () -> (
     let data  := str.bytes "a\r\nβz";
     let line  := line_of data 3 1 4;
@@ -79,7 +82,7 @@ let labels : () -> exit :=
 
 // Ab and BC hash to 2113, the last of two slots. Row one names Ab.
 // The spelling at byte four repeats it. BC must wrap to the empty slot.
-let slots : () -> exit :=
+let slots : () -> exit / state :=
   | () -> (
     let data  := [u8 65, 98, 66, 67, 65, 98, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0];
     let table := data[0..18];
@@ -95,9 +98,9 @@ let slots : () -> exit :=
 
 // Rows one and two are marked. The first two edges into row one come
 // from row two and then row three, which lies outside their cycle.
-let callers : () -> exit :=
+let callers : () -> exit / state :=
   | () -> (
-    let data := [
+    let data := mut [
       u8 0,
       0,
       0,
@@ -158,7 +161,20 @@ let callers : () -> exit :=
         let tail  := next_mark table 1 1 40 0 4;
         let empty := next_mark table 1 0 48 0 4;
         match (first, tail, empty) with
-          | ((1, 3), (0, 0), (0, 0)) -> success
+          | ((1, 3), (0, 0), (0, 0)) -> (
+            // Start over with just row one. Its edge to two comes
+            // after the edge from two to three, so it takes two passes.
+            data[8] := u8 0;
+            let one    := mark_pass (mut data[0..48]) 1 4 16 0 4;
+            let two    := u32 data[8];
+            let before := u32 data[12];
+            let more   := mark_pass (mut data[0..48]) 1 4 16 0 4;
+            let after  := u32 data[12];
+            let done   := mark_pass (mut data[0..48]) 1 4 16 0 4;
+            match (one, two, before, more, after, done, u32 data[16]) with
+              | (true, 1, 0, true, 1, false, 2) -> success
+              | _                               -> failure 8
+          )
           | _                        -> failure 7
       )
       | _                   -> failure 6

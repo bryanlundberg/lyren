@@ -1,10 +1,11 @@
 // The order rule reads a source terminated by NUL at end. For a word
 // return 97, for a mark its byte and for the end zero.
 let env.core.(
-  arith.(rem),
+  arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
 )
 
@@ -210,6 +211,39 @@ let probe :
       | _                                                      -> slice.len data
   )
   | _ data _ _ _ _ _ _ _ -> slice.len data
+
+// Visit the pairs in order. A mark is visible to the rest of this pass.
+// Each new mark consumes at least one call, so calls bounds the writes.
+let {pub} mark_pass :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | data row calls pairs marks stride ->
+    extend calls data row calls pairs marks stride false
+
+let extend :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool / state :=
+  | fuel data row left pair marks stride changed when 0 < fuel -> (
+    let (rest, target) := next_mark data row left pair marks stride;
+    match target with
+      | 0 -> changed
+      | _ -> (
+        let at := marks + stride * target;
+        match store data at row with
+          | true  ->
+            extend (fuel - 1) data row rest (pair + 8 * (left - rest)) marks stride true
+          | false -> changed
+      )
+  )
+  | _ _ _ _ _ _ _ changed -> changed
+
+let store : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | data at n when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    data[at] := u8 (rem n 256);
+    data[at + 1] := u8 (rem (div n 256) 256);
+    data[at + 2] := u8 (rem (div n 65536) 256);
+    data[at + 3] := u8 (div n 16777216);
+    true
+  )
+  | _ _ _ -> false
 
 // Look for a call from a marked row to an unmarked one. Return the
 // number of pairs left after that call and the row to mark. Rows start
