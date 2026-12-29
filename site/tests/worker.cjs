@@ -179,6 +179,9 @@ test('the Galois lesson counts fixed maps and includes each distinct root once',
     assert.equal(await run(input), expected)
   }
   for (const [input, fixed, polynomial] of [
+    // Pair (1 ± √2)(1 ± √3) by the sign of √2. Each pair contributes
+    // T² - 2aT - 2a², where a is 1 + √2 or 1 - √2.
+    ['1111', ['++'], '1 -4 -16 -8 4'],
     ['0001', ['++', '--'], '1 0 -6'],
     ['0100', ['++', '+-'], '1 0 -2'],
     ['0010', ['++', '-+'], '1 0 -3'],

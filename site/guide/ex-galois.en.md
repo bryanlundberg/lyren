@@ -168,6 +168,8 @@ The function `orbit` counts a map in the stabilizer when its image equals the in
 
 For each new image y multiply by (T − y). The `coefficient` function chooses either T or −y at every step. To lower the power by k, choose exactly k negative terms. For 0110, pair opposite images first. Their squares are 5 + 2√6 and 5 − 2√6, giving (T² − 5)² − 24 = T⁴ − 10T² + 1.
 
+Try `1111` to see nonzero coefficients at every power. Write the input as (1 + √2)(1 + √3). If you fix a = 1 + √2 or 1 − √2, the two choices of sign for √3 give a pair of roots with sum 2a and product −2a². Multiply the two factors T² − 2aT − 2a² to get T⁴ − 4T³ − 16T² − 8T + 4.
+
 ## Why the answer is minimal {#minimal}
 
 Every group element permutes these factors. A coefficient fixed by both sign flips has only its rational coordinate. Conversely any rational polynomial vanishing at the input must vanish at every distinct image. Our monic product has exactly that degree. Skipping repeated images matters for elements in proper subfields.
