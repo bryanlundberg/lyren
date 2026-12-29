@@ -131,7 +131,7 @@ parser gap passes as one of these rejections.
 | unused_input | strict | An owned input still held is dropped when the body is done. |
 | word_input | strict | A `u32` input copies into two leaves. |
 | provider_argument | strict | A word is no provider: rejected type. |
-| partial | strict | A missing argument is a partial application, which would hold a provider, unsupported. |
+| partial | strict | The partial application `store r` holds the provider. Its function value is an unsupported result of `main`. |
 | provider_field | provider_once | A constructor field of type `provider` is unsupported. |
 | no_heap_full | no_heap | Under `no_heap` the arena still fails and cleans up: `r+1 r+2 r!N r-2 r-1`. |
 | no_heap_block | no_heap | The block form installs a provider as a scope does. |
