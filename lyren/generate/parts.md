@@ -84,7 +84,9 @@ closed before it and [not once more](../.x/tests/ownership/places/iteration_aren
 where its scope ends.
 A nested loop has its own part and its own boundary for drops.
 A [text view](../.x/tests/ownership/places/iterations.lyr) passes both
-words of the view. Its owner must live across the turn.
+words of the view. A [slice](arrays.md#slices) passes its block, offset and
+length, even beside another input such as a counter. The caller lends
+these words for the turn. The owner must live across the transfer.
 
 An outer mutable place keeps its cell even when the arm moves its box.
 The next turn can refill the cell before the move runs again. When an

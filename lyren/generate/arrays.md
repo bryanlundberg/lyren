@@ -662,5 +662,5 @@ limit 14.
 - `stack.array` of anything but integers, a move of one, and one that no `let` binds.
 - A range of an array that no local holds and that is no constant table, as the
   result of a call, whose array would have to last as long as the slice.
-- A slice in an option, a tuple, a record or a cell, and one for a type parameter `a`.
+- A slice stored in an option, tuple, record or cell, or used for a type parameter `a`.
   `bytes` may stand in the first three and for `a`, and `slice a` takes any slice.

@@ -417,7 +417,7 @@ let text_state := (
     let main : () -> u32 / diverge :=
       | () -> loop "red" with
         | "red" -> next "blue"
-        | text -> str.len text
+        | text  -> str.len text
     """,
   check := (
     status := pass,
@@ -438,7 +438,7 @@ let short_text_state := (
     let main : () -> u32 / diverge :=
       | () -> loop (u8 1, "a") with
         | (0, text) -> str.len text
-        | (n, _) -> (
+        | (n, _)    -> (
           let s : string := "abc";
           next (n - 1, string.view s)
         )
@@ -450,5 +450,118 @@ let short_text_state := (
     rule := overlapping_loans,
     at := (line := 6, text := "next"),
     message := "The view of s cannot enter the next iteration.",
+  ),
+)
+
+// The offset of a direct slice state changes on the back edge.
+let scan_slice := (
+  id := "MEM.PLACE.357",
+  source := raw """
+    let main : () -> u32 / diverge :=
+      | () -> (
+        let xs := [u8 1, 2, 3];
+        loop xs[0..1] with
+          | parts when parts[0] = 1 -> next xs[1..2]
+          | parts -> u32 parts[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// The exit retains the loan of a range reached only through next.
+let write_over_exit := (
+  id := "MEM.PLACE.358",
+  source := raw """
+    let main : () -> u32 / diverge, state :=
+      | () -> (
+        let xs   := mut [u8 1, 2, 3];
+        let view := loop (u8 1, xs[0..1]) with
+          | (0, parts) -> parts
+          | (n, _)     -> next (n - 1, xs[1..2]);
+        xs[1] := 3;
+        u32 view[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "xs[1]"),
+    message := "The result can still read the second element.",
+  ),
+)
+
+let write_beside_exit := (
+  id := "MEM.PLACE.359",
+  source := raw """
+    let main : () -> u32 / diverge, state :=
+      | () -> (
+        let xs   := mut [u8 1, 2, 3];
+        let view := loop (u8 1, xs[0..1]) with
+          | (0, parts) -> parts
+          | (n, _)     -> next (n - 1, xs[1..2]);
+        xs[2] := 3;
+        u32 view[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// An exclusive slice in a product still names the original array.
+let write_through_state := (
+  id := "MEM.PLACE.360",
+  source := raw """
+    let main : () -> u32 / diverge, state :=
+      | () -> (
+        let xs := mut [u8 1, 2, 3];
+        loop (u8 2, mut xs[0..1]) with
+          | (0, parts) -> (
+            parts[0] := 9;
+            u32 xs[1]
+          )
+          | (n, _)     -> next (n - 1, mut xs[1..2])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "9", native := pass),
+)
+
+// A new slice cannot outlive the array of the arm.
+let local_slice_state := (
+  id := "MEM.PLACE.361",
+  source := raw """
+    let main : () -> u32 / diverge :=
+      | () -> (
+        let xs := [u8 1, 2, 3];
+        loop (u8 1, xs[0..1]) with
+          | (0, parts) -> slice.len parts
+          | (n, _)     -> (
+            let ys := [u8 4, 5];
+            next (n - 1, ys[0..1])
+          )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 8, text := "next"),
+    message := "The view of ys ends with this arm.",
   ),
 )
