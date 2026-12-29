@@ -209,6 +209,15 @@ The [library example](../../../tests/dependent/library/fibers.lyr)
 checks that the inferred paths agree with `functions k` and `pairs h k`
 at arbitrary levels.
 
+A call can also ask for a particular equality `s = t` of dependent
+pairs. A direct witness takes priority. Otherwise the checker can lift
+a local implicit path `p : s.0 = t.0` using a local implicit k as above.
+It follows `p i` in the first component and `over k p s.1 t.1 i` in the
+second. This works even when the first type has distinct elements, as
+in the [bounded index example](../../../tests/dependent/library/lift_pair.lyr).
+Each witness must be unique. A missing or ambiguous input leaves the
+obligation unsolved (E36). Both witnesses count towards usage (E49).
+
 Under a dimension, reducing an order proof to `refl` too early would give
 the first projection or application at both ends. Instead the checker uses
 one closed opaque proof of `∀ (m n : nat) (x y : m ≤ n) -> x = y`. The kernel

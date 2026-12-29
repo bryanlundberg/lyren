@@ -149,6 +149,7 @@ let {super} proposition : bytes -> u32 -> u32 -> u32 :=
   | b scope claim -> (
     let ty := subject b claim;
     match tag_of b ty with
+      | 0 when tag_of b claim = 36 -> subtype_path b scope claim
       | 11 -> structural b scope ty
       | 46 -> structural b scope ty
       | 70 -> (
@@ -156,6 +157,18 @@ let {super} proposition : bytes -> u32 -> u32 -> u32 :=
         let proof := node b 36 0 0 (node b 72 0 ty x 0) 0;
         abstract_two b 12 ty x (fresh b) proof
       )
+      | _  -> 0
+  )
+
+// Lift a particular equality of indices. Having an element of one
+// fiber does not show that every fiber is a proposition.
+let subtype_path : bytes -> u32 -> u32 -> u32 :=
+  | b scope claim -> (
+    let ty := first b claim;
+    match tag_of b ty with
+      | 46 -> match local_proof b scope ty true 0 with
+        | k when 1 < k -> dependent_pair b scope ty k (second b claim) (third b claim) 0
+        | _            -> 0
       | _  -> 0
   )
 
@@ -313,21 +326,34 @@ let fixed_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | right -> node b 47 0 left right ty
     )
 
-// Follow h x.0 y.0 in the first component. In the second, use the
-// ordinary path induction of env.std.proof.prop.over along that path.
+// A point at an existing dimension needs a path between arbitrary
+// indices. With no dimension, lift a local path of the two projections
+// instead and bind a fresh dimension around the result.
 let dependent_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty k x y i -> (
+  | b scope ty k x y dim -> (
     let a := project b x 0;
     let c := project b y 0;
-    match first_path b scope (second b ty) a c with
+    let p := match dim with
+      | 0 -> evidence.projection_path b scope (second b ty) a c
+      | _ -> first_path b scope (second b ty) a c;
+    match p with
       | 0 -> 0
-      | p -> (
+      | _ -> (
+        let key := match dim with
+          | 0 -> fresh b
+          | _ -> 0;
+        let i := match dim with
+          | 0 -> atom b key 1
+          | _ -> dim;
         let s     := project b x 1;
         let t     := project b y 1;
         let left  := point b p (node b 66 0 a c 0) i;
         let over  := path_over b ty k a p s;
         let right := point b (apply b over t) (node b 66 0 s t 0) i;
-        node b 47 0 left right ty
+        let pair  := node b 47 0 left right ty;
+        match dim with
+          | 0 -> node b 64 0 key 0 pair
+          | _ -> pair
       )
   )
 
