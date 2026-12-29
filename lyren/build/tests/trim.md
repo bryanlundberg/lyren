@@ -58,6 +58,27 @@ Expect the original bytes each time. Append a byte of value 255 to
 each input and repeat. All four must exit one. The first two write
 nothing and the last two write exactly 65,535 copies of `a`.
 
+## Indentation across a chunk boundary
+
+Start with 65,531 copies of `a`, then `:=`, LF, six spaces and `b`.
+Append LF, `next`, LF, two spaces and `c`. The first space ends a chunk.
+Expect all six spaces before `b` and neither space before `c`. Repeat
+with one fewer `a` so the first two spaces fit together. Try a tab or
+CR in place of the first space. Keep that byte in the answer as well.
+Insert byte 128 after the six blanks. Only the first 65,535 bytes may
+appear, with exit one.
+
+For a large block, start with `a :=`, LF, two spaces, `(` and LF.
+Append 94,000 lines of twenty spaces followed by `b` and LF, then
+`)` and LF. Only the space before `:=` disappears. Expect all 2,068,010
+bytes and exit zero. Reading the indentation one byte at a time exhausted
+the filter after 1,638,374 bytes. With 70,000 lines both versions must
+return 1,540,010 bytes. Move the opening parenthesis onto the first
+line, as in `a := (`. The indented lines now start outside a block,
+so all twenty spaces must disappear. With 94,000 lines expect 188,007
+bytes and exit zero. The single-byte scan exhausted the filter after
+172,777 bytes in this case.
+
 ## A large joined input
 
 Join [generate.files](../../generate/generate.files) with the packed
@@ -81,6 +102,11 @@ split references as above. On `1a85695043`, writing one word per step
 exhausted the filter after 1,531,147 bytes. Decoding four words together
 returned all 1,566,730 bytes. A one- or two-word call to the full module
 can exhaust the filter even sooner.
+
+On `cb376dafd7`, repeat with 160,000 extra bytes. Retaining or dropping
+pairs of leading blanks returns the full 1,585,519 bytes. The single-byte
+indentation scan stopped at 1,531,114. Check both split references even
+when the joined sources grow and the byte counts change.
 
 ## Space retained between reads
 
