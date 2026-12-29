@@ -6,10 +6,10 @@ can finish a build from any set of complete, independently checked outputs.
 A worker can produce one missing output. A trace can explain why it ran.
 All three operations refer to the same action graph.
 
-The driver today runs actions locally. The [directory example](#two-workspaces)
-and [Lyren model](#check-the-model) below run today. The coordinator, worker
-protocol, checkpoints and trace exporter are proposed. This design changes
-no command, existing key, endpoint or default trust policy.
+The driver runs actions locally. Try the [two-workspace build](#two-workspaces),
+[local trace](#trace-a-local-build) and [Lyren model](#check-the-model) below.
+The coordinator, worker protocol, checkpoints and trace exporter are proposals.
+The local trace preserves the current key format, endpoints and trust policy.
 
 ## One build across two jobs
 
@@ -265,6 +265,59 @@ version and digest, authorized producer, unique roles and bounded object
 counts and lengths before any download. Refuse unknown required fields
 and never interpret a manifest string as a command or destination path.
 
+## Trace a local build
+
+Place `--build-trace FILE` after the cache options and immediately before
+`build`, `test`, `task` or `ci`. Pick a fresh absolute path in a private
+local directory outside the inputs and outputs of the build. For example,
+after boot, from the repository root in Bash, run
+
+```bash
+lyr=$(cat .work/boot-path)
+trial=$(mktemp -d "$PWD/.work/trace.XXXXXXXX")
+"$lyr" --build-trace "$trial/steps.jsonl" task smoke --jobs 2
+cat "$trial/steps.jsonl"
+```
+
+Look for the compiler action in step 1 and the example in step 2. The
+[driver](trace.lyr) creates a new file with mode 0600. If it cannot create
+the file, the command proceeds silently. It never appends to or truncates
+an existing file. Processes inherit the same open file description and
+write one JSON line per call. A short write stops that process from
+recording. Writes are synchronous and may affect timing. Discard incomplete
+lines and treat gaps as unknown. No event authorizes reuse or completes a
+prerequisite. Use the command's exit status for the verdict.
+
+Each version 1 line has the following shape, with illustrative numbers.
+
+```json
+{"v":1,"event":"action.restored","step":0,"node":1,"lane":1,"start_ms":8,"duration_ms":13,"bytes":1394}
+```
+
+Step and target numbers are one-based positions within this invocation's
+task plan and target list. Lane numbers identify reusable slots. Zero means
+the corresponding scheduler is absent. Direct builds can have three zeros.
+Times use the same monotonic clock as CI, relative to the start of the run,
+in unsigned 32-bit milliseconds. Durations overlap. A supervisor includes
+the wait for its turn. Bytes count the payload at that decision or zero
+when none is reported. Avoid summing nested events as network transfers.
+
+| Event | Meaning |
+| --- | --- |
+| `run.start`, `run.end` | The driver opened the file or returned normally. An early exit can leave the run open. |
+| `step.start`, `step.passed`, `step.failed` | A task or CI step began or ended. A serial abort may have only a start. |
+| `lane.passed`, `lane.failed` | A supervisor observed a build or test lane exit. |
+| `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
+| `action.built`, `action.restored` | The driver compiled the product or installed a shared B0 image. |
+| `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
+| `module.hit`, `module.miss` | A directory lookup for a complete optimized Coda module. |
+| `suite.compiled`, `report.hit`, `report.miss` | The driver compiled a label suite or checked for a saved report. An audit can still execute a suite after a hit. |
+
+The file contains no paths, names, action keys, source text, command output
+or diagnostics. It stays local. Keep it private because the times, sizes
+and pattern of work can still identify a build. The file covers the
+instrumented decisions above. It cannot reconstruct the dependency graph.
+
 ## Distributed tracing
 
 Create one trace per invocation. Use a parent for ownership and
@@ -339,8 +392,9 @@ cat tests/dependent/cache_resume.lyr >> "$unit"
 
 Expect exit zero. For a negative control, replace `built 5` with `built 4`
 in `restarted` in the temporary file. Checking it again must report E38.
-Regenerate the unit to retry. A capacity error is not a rejection of the
-claim. Check that the prefix stops before the lane proofs.
+Regenerate the unit to retry. A capacity error does not reject the claim.
+The [native cache tests](tests/shared.lyr) check this mutation and also
+require E37 if the generation and attempt are compared to themselves.
 
 - `checked_stage` instantiates `transparent` on an arbitrary finite history
   for the actual input. `resume` composes two such implementations across
@@ -371,24 +425,29 @@ mkdir "$trial/store"
 for step in producer consumer; do
   cp -R lyren/build/tests/packages "$trial/$step"
 done
-(cd "$trial/producer" && "$lyr" --write-shared-cache "$trial/store" build //app:run)
-(cd "$trial/consumer" && "$lyr" --shared-cache "$trial/store" build //app:run)
+(cd "$trial/producer" && "$lyr" --write-shared-cache "$trial/store" \
+  --build-trace "$trial/first.jsonl" build //app:run)
+(cd "$trial/consumer" && "$lyr" --shared-cache "$trial/store" \
+  --build-trace "$trial/second.jsonl" build //app:run)
 cmp "$trial"/{producer,consumer}/.work/dev/app/run.b0
-(cd "$trial/consumer" && "$lyr" build //app:run)
+(cd "$trial/consumer" && "$lyr" --shared-cache "$trial/store" \
+  --build-trace "$trial/warm.jsonl" build //app:run)
+cat "$trial"/{first,second,warm}.jsonl
 ```
 
 Expect `Built`, `Restored`, a silent successful comparison and `Reused`.
-At revision `5ce5e1df9` on Apple silicon both files were 1,394 bytes. On a
-miss, confirm the same packed tools and identical source copies, then
+The first trace should show `cache.miss` and `action.built`, the second
+`cache.hit` and `action.restored`. The warm build should show `action.exact`
+without another lookup. On a miss, confirm identical tools and source copies, then
 repeat in a new trial directory. This measures neither remote execution
 nor a speedup.
 
 ## Implementation order and acceptance
 
-1. Instrument [local lanes](../cli/lanes.lyr) and
-   [product decisions](workspace.lyr) without changing their protocol.
-   Record an independent transcript of requested keys and committed bytes.
-   Use it as the oracle when tracing is sampled or unavailable.
+1. The [local trace](#trace-a-local-build) covers [lanes](../cli/lanes.lyr)
+   and [product decisions](workspace.lyr). Keep checking requested keys
+   and committed bytes independently as coverage grows. Use those observations
+   as the oracle when tracing is sampled or unavailable.
 2. Implement a local checkpoint writer and reader for trusted B0 actions
    in separate workspaces. Restart after every publication boundary. Drop,
    truncate and reorder entries. A missing sibling must trigger only the

@@ -10,6 +10,7 @@ let main : u32 -> u32 :=
     let work   := arg 2;
     let driver := under tools "lyr";
     let _      := check_cache_proof  driver work;
+    let _      := check_resume_proof driver work;
     let _      := check_batch_proof  driver work;
     let _      := check_inline_proof driver work;
     let _      := cache_addresses driver (copy_fixture work "packages" "addresses");
@@ -79,6 +80,24 @@ let check_body_proof : u32 -> u32 -> u32 -> u32 :=
     let _     := wrong_proof driver work args "Expected decision hash part x s = key x";
     let _     := save (under work leaf) (cat model (lf 0) mixed);
     wrong_proof driver work args "Expected built nat 4 = built nat 3, found"
+  )
+
+let check_resume_proof : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let base  := file (literal "tests/dependent/shared_cache.lyr");
+    let stop  := text_at (buffer base) "// End of the common prefix" 0;
+    let _     := ensure (stop < length base) "Missing proof boundary.\n";
+    let proof := file (literal "tests/dependent/cache_resume.lyr");
+    let model := append (slice base 0 stop) proof;
+    let leaf  := "resume.lyr";
+    let args  := "\tcheck\t--dependent\tresume.lyr";
+    let _     := save (under work leaf) model;
+    let _     := prints driver work args "";
+    let _ := edit work leaf "pipeline.0 client = built 5" "pipeline.0 client = built 4";
+    let _ := refuses driver work args "error[E38]";
+    let _ := save (under work leaf) model;
+    let _ := edit work leaf "same_ids x.1 y.1" "same_ids x.1 x.1";
+    wrong_proof driver work args "Expected decision x.1 = y.1, found decision x.1 = x.1"
   )
 
 let check_batch_proof : u32 -> u32 -> u32 :=
@@ -206,8 +225,14 @@ let check_sharing : u32 -> u32 -> u32 :=
     let _ := reports hit "Restored  ";
     let _ := ensure (same result (file (under second image))) "Wrong B0.\n";
     let (text, warm) := answered driver second "\trun\tcheck" 0;
-    let _ := reports warm "Reused  ";
-    let _ := ensure (is text "A") "Wrong program output.\n";
+    let _      := reports warm "Reused  ";
+    let _      := ensure (is text "A") "Wrong program output.\n";
+    let serial := trace_to driver work "serial.jsonl";
+    let _      := prints serial second "\ttask\tcheck" "A";
+    let rows   := file (under work "serial.jsonl");
+    let _      := reports rows "\"event\":\"action.exact\",\"step\":1,";
+    let _      := reports rows "\"event\":\"step.passed\",\"step\":1,";
+    let _      := reports rows "\"event\":\"run.end\",\"step\":0,";
 
     // A reader misses on a changed library and cannot publish. Reverting it
     // brings back the first image. A failed compilation keeps that image.
@@ -218,10 +243,13 @@ let check_sharing : u32 -> u32 -> u32 :=
     let _     := edit second leaf "increment 40" "increment 41";
     let flags := literal "\t--ai\t--cache\t64MiB\t--shared-cache\t";
     let (_, back) := answered (cat driver flags store) second args 0;
-    let _ := reports back "\"build\":\"hit\",\"through\":\"shared\"";
-    let _ := edit second "app/main.lyr" "match answer" "match missing";
-    let _ := refuses writer second args "E19";
-    let _ := ensure (same result (file (under second image))) "Replaced B0.\n";
+    let _  := reports back "\"build\":\"hit\",\"through\":\"shared\"";
+    let _  := edit second "app/main.lyr" "match answer" "match missing";
+    let _  := refuses writer second args "E19";
+    let ci := trace_to driver work "failure.jsonl";
+    let _  := refuses ci second "\tci\tcheck\t--jobs\t2" "Failed: check";
+    let _  := reports (file (under work "failure.jsonl")) "step.failed";
+    let _  := ensure (same result (file (under second image))) "Replaced B0.\n";
     damaged_share reader work store result
   )
 
@@ -257,6 +285,7 @@ let batch_actions : u32 -> u32 -> u32 :=
     let _     := check_action store keys 64  (under reader ".work/dev/app/through.b0");
     let _     := check_action store keys 128 (under reader ".work/dev/app/other.b0");
     let _     := prints driver reader args "";
+    let _     := parallel_trace driver reader work;
     let _     := ensure (same keys (file (under reader "queries"))) "Warm query.\n";
     let leaf  := "app/direct.lyr";
     let _     := edit writer leaf "answer 0" "answer 0 + 1";
@@ -307,18 +336,60 @@ let local_before_shared : u32 -> u32 -> u32 :=
     let path   := under second image;
     let key    := append path (literal ".key");
     let old    := file key;
-    let (_, hit) := answered writer second args 0;
+    let (_, hit) := answered (trace_to writer work "consumer.jsonl") second args 0;
     let _ := reports hit "Reused  ";
+    let _ := trace_local work "consumer.jsonl" "action.consumer";
     let _ := ensure (same old   (file key))  "Replaced the local key.\n";
     let _ := ensure (same clean (file path)) "A clean build disagreed.\n";
     let _ := save path (literal "damaged");
-    let (_, repaired) := answered reader second args 0;
-    let _ := reports repaired "Restored  ";
-    let _ := ensure (same clean (file path)) "A damaged local image survived.\n";
+    let (_, repaired) := answered (trace_to reader work "restore.jsonl") second args 0;
+    let _        := reports repaired "Restored  ";
+    let restored := file (under work "restore.jsonl");
+    let _        := reports restored "cache.hit";
+    let _        := reports restored "action.restored";
+    let _        := ensure (same clean (file path)) "A damaged local image survived.\n";
     // Changing the inferred result of an unused declaration rules out reuse.
     let _ := edit second leaf "-> 12345678" "-> \"x\"";
-    let (_, changed) := answered reader second args 0;
+    let (_, changed) := answered (trace_to reader work "change.jsonl") second args 0;
+    let rebuilt := file (under work "change.jsonl");
+    let _       := reports rebuilt "cache.miss";
+    let _       := reports rebuilt "action.built";
     reports changed "Built  "
+  )
+
+// Trace an exact hit in three lanes. The existing file on the last run
+// forces tracing off. Neither command may alter the machine-readable streams.
+let parallel_trace : u32 -> u32 -> u32 -> u32 :=
+  | driver dir work -> (
+    let ai       := append driver (literal "\t--ai");
+    let observed := trace_to ai work "parallel.jsonl";
+    let args     := "\tbuild\t--jobs\t3";
+    let (out, err) := answered ai dir args 0;
+    let (shown, log) := answered observed dir args 0;
+    let _    := ensure (same out shown) "Trace changed stdout.\n";
+    let _    := ensure (same err log)   "Trace changed stderr.\n";
+    let _    := trace_local work "parallel.jsonl" "action.exact";
+    let path := under work "parallel.jsonl";
+    let rows := file path;
+    let _    := reports rows "\"event\":\"lane.passed\",\"step\":0,\"node\":1,";
+    let _    := reports rows "\"event\":\"lane.passed\",\"step\":0,\"node\":2,";
+    let _    := reports rows "\"event\":\"lane.passed\",\"step\":0,\"node\":3,";
+    let (again, messages) := answered observed dir args 0;
+    let _ := ensure (same rows (file path)) "Replaced an existing file.\n";
+    let _ := ensure (same out again)    "Unavailable trace changed stdout.\n";
+    let _ := ensure (same err messages) "Unavailable trace changed stderr.\n";
+    refuses driver dir "\t--build-trace\tlocal.jsonl\tbuild" "Expected an absolute"
+  )
+
+let trace_local : u32 -> bytes -> bytes -> u32 :=
+  | work leaf decision -> (
+    let trace := file (under work leaf);
+    let _     := reports trace decision;
+    let _     := reports trace "run.end";
+    let _     := ensure (length trace < text_at (buffer trace) "cache." 0)
+      "A local hit reached the shared cache.\n";
+    ensure (length trace < text_at (buffer trace) "//app:run" 0)
+      "A trace exposed a target name.\n"
   )
 
 let damaged_share : u32 -> u32 -> u32 -> u32 -> u32 :=

@@ -278,9 +278,9 @@ While a build replaces a product, the key is empty and locked. So an interrupted
 build leaves nothing that counts, and two builds of one target cannot mix a
 product with the key of the other.
 
-The [shared B0 cache](shared_cache.md) supports `--shared-cache`,
-`--write-shared-cache` and `--batch-shared-cache`. See the [proposal for distributed builds](distributed.md)
-and [Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
+The [shared B0 cache](shared_cache.md) supports `--shared-cache`, `--write-shared-cache`
+and `--batch-shared-cache`. [Trace local decisions](distributed.md#trace-a-local-build)
+with `--build-trace FILE`. See [Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
 
 After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
 its product if only unused bodies changed. Its source, plan, tools and

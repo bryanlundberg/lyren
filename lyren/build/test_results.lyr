@@ -12,6 +12,7 @@ let test_product : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let dev  := literal "dev";
     match mode with
       | 84 when 0 < result_directory 0 -> (
+        let start := trace_time 0;
         // Certification needs the actual input, including every library.
         // Take it from the build snapshot, never by reopening a source.
         let path     := artifact (dir, target, dev, output_mode mode);
@@ -23,10 +24,11 @@ let test_product : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let linked := match linker with
               | 0 -> data
               | _ -> link_units linker data dir b (line_end b 0 + 2);
-            checked_label path target data linked input
+            checked_label path target data linked input start
           )
           | [_, .._] -> (
-            let image := build_changed path dir source plan target its_bytes snapshot;
+            let image := build_changed path dir source plan target
+              its_bytes snapshot start;
             plain_test image (chosen_cases 0)
           )
       )
@@ -48,8 +50,8 @@ let result_directory : u32 -> u32 :=
 // Compile the captured label once, even on a hit. A stale image could
 // still have a valid report of its own. Never look up that report or run
 // that image. A matching local product only saves a write.
-let checked_label : u32 -> u32 -> u32 -> u32 -> [u32] -> u32 :=
-  | path target data linked input -> (
+let checked_label : u32 -> u32 -> u32 -> u32 -> [u32] -> u32 -> u32 :=
+  | path target data linked input start -> (
     let (unit, span) := prepared_suite (analyze suite_tool target linked);
     let image := c0_unit (literal expanded_suite) unit;
     let (prior, _) := kept_product path input 0;
@@ -62,6 +64,7 @@ let checked_label : u32 -> u32 -> u32 -> u32 -> [u32] -> u32 :=
           | true  -> share_built (shared_lookup 84 target input path its_bytes) image;
         made
       );
+    let _ := trace_event "suite.compiled" start (length image);
     let _ := report_build path (length image) state;
     tested_suite target data image (unit, span)
   )
@@ -81,13 +84,17 @@ let tested_suite : u32 -> u32 -> u32 -> (u32, (u32, u32)) -> u32 :=
       | _ when input = 0 -> plain_test image cases
       | _ when 1048576 < length input -> plain_test image cases
       | store -> (
-        let key  := report_key (target, image, cases);
-        let hint := report_hint key;
-        let path := cat store (literal "/report-") hint;
-        let data := read_slot (buffer path) (image_limit + 64);
-        let hit  := match length data with
+        let start := trace_time 0;
+        let key   := report_key (target, image, cases);
+        let hint  := report_hint key;
+        let path  := cat store (literal "/report-") hint;
+        let data  := read_slot (buffer path) (image_limit + 64);
+        let hit   := match length data with
           | n when 64 < n -> verified_image (report_request key) data
           | _             -> 0;
+        let _ := match hit with
+          | 0 -> trace_event "report.miss" start 0
+          | _ -> trace_event "report.hit" start (length hit);
         match hit with
           | 0 -> fresh_report path key source input
           | _ -> use_report path key hit

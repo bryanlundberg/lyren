@@ -1,0 +1,139 @@
+// A private file for one invocation. Each process inherits the same open
+// file description and writes each JSON line in one host call. No paths,
+// target names, action keys, program output or trace data enter the other
+// stream. A short write disables further events from that process.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put, size)
+
+let traced_command : u32 -> u32 -> u32 :=
+  | path command -> (
+    let _ := ensure (0 < path) "Expected an absolute trace path.";
+    let _ := ensure (record_byte path 0 = 47) "Expected an absolute trace path.";
+    let _ := match command with
+      | _ when matches command "build" -> 0
+      | _ when matches command "test"  -> 0
+      | _ when matches command "task"  -> 0
+      | _ when matches command "ci"    -> 0
+      | _ -> fail "Expected build, test, task or ci after --build-trace FILE.";
+    let b  := scratch 0;
+    let _  := store_word b command_cell (load_word b command_cell + 2);
+    let fd := host_open (193, 384, buffer path);
+    match fd with
+      | _ when 2147483647 < fd -> cli_main 0
+      | _ -> (
+        let _      := store_word b trace_base fd;
+        let _      := store_word b (trace_base + 4) (milliseconds 0);
+        let _      := trace_event "run.start" 0 0;
+        let result := cli_main 0;
+        let _      := trace_event "run.end" 0 0;
+        let _      := host_close fd;
+        result
+      )
+  )
+
+// Step supervisors inherit the first index of this stretch of the plan.
+// Nested target lanes inherit the enclosing step. Lane zero runs in place.
+let trace_lane : lane_work -> u32 -> u32 -> u32 :=
+  | work target lane -> (
+    let b := scratch 0;
+    match load_word b trace_base with
+      | 0 -> 0
+      | _ -> (
+        let _ := store_word b (trace_base + 16) (lane + 1);
+        match work with
+          | steps _ -> trace_step (load_word b (trace_base + 8) + target + 1)
+          | _ -> (
+            let _ := store_word b (trace_base + 12) (target + 1);
+            trace_time 0
+          )
+      )
+  )
+
+let trace_step : u32 -> u32 :=
+  | step -> (
+    let _     := trace_position step;
+    let start := trace_time 0;
+    let _     := trace_event "step.start" start 0;
+    start
+  )
+
+let trace_position : u32 -> u32 :=
+  | step -> store_word (scratch 0) (trace_base + 8) step
+
+// Like CI's elapsed times, subtraction is modulo 2^32 milliseconds.
+let trace_time : u32 -> u32 :=
+  | _ -> (
+    let b := scratch 0;
+    match load_word b trace_base with
+      | 0 -> 0
+      | _ -> milliseconds 0 - load_word b (trace_base + 4)
+  )
+
+let trace_ended : lane_work -> u32 -> u32 -> u32 :=
+  | work start code -> match work with
+    | steps _     -> trace_status "step.passed" "step.failed" start code
+    | builds _    -> trace_status "lane.passed" "lane.failed" start code
+    | retrieves _ -> trace_status "lane.passed" "lane.failed" start code
+    | tests _     -> trace_status "lane.passed" "lane.failed" start code
+    | _           -> 0
+
+let trace_status : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ok bad start code -> match code with
+    | 1 -> trace_event ok  start 0
+    | _ -> trace_event bad start 0
+
+let trace_product : product_state -> u32 -> u32 -> u32 -> u32 :=
+  | state local start n -> match state with
+    | reused   -> match local with
+      | 0 -> trace_event "action.consumer" start n
+      | _ -> trace_event "action.exact"    start n
+    | restored -> trace_event "action.restored" start n
+    | _        -> trace_event "action.built"    start n
+
+// The five words before the buffer are fd, clock origin, step, node and
+// lane. The fixed labels and six u32 fields occupy less than 200 bytes.
+// Do not allocate records here or borrow a transfer window from a caller.
+let trace_event : bytes -> u32 -> u32 -> u32 :=
+  | event start n -> (
+    let b := scratch 0;
+    match load_word b trace_base with
+      | 0 -> 0
+      | _ when 64 < size event -> 0
+      | fd -> (
+        let ms    := trace_time 0 - start;
+        let first := trace_base + 20;
+        let name  := trace_text b first "{\"v\":1,\"event\":\"" 0;
+        let step  := trace_text b name event 0;
+        let node  := trace_field b step "\",\"step\":" (load_word b (trace_base + 8));
+        let lane  := trace_field b node ",\"node\":"   (load_word b (trace_base + 12));
+        let time  := trace_field b lane ",\"lane\":"   (load_word b (trace_base + 16));
+        let span  := trace_field b time ",\"start_ms\":"    start;
+        let data  := trace_field b span ",\"duration_ms\":" ms;
+        let end   := trace_field b data ",\"bytes\":"       n;
+        let count := trace_text b end "}\n" 0 - first;
+        match host_write (fd, first, count, b) = count with
+          | true  -> 0
+          | false -> store_word b trace_base 0
+      )
+  )
+
+let trace_field : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b at label value -> trace_number b (trace_text b at label 0) value
+
+let trace_text : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b at text i -> match i = size text with
+    | true  -> at
+    | false -> (
+      let _ := put (b, at, get (text, i));
+      trace_text b (at + 1) text (i + 1)
+    )
+
+let trace_number : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> (
+    let i := match n < 10 with
+      | true  -> at
+      | false -> trace_number b at (n / 10);
+    let _ := put (b, i, 48 + n % 10);
+    i + 1
+  )
