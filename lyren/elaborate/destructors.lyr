@@ -22,31 +22,32 @@ let rule_destructor := 19
 // is none. Units without a destructor need no cleanup effect walk.
 let first_cleanup := 83592
 
-// When stop is zero, mark live bindings from i upward as unwound.
-// Otherwise charge custom destructor effects for live or unwound
-// bindings in [i, stop).
+// Mark live bindings from i upward as unwound.
+let mark_unwound : bytes -> u32 -> u32 :=
+  | e i -> match true with
+    | _ when load_word e first_cleanup = declaration_count e -> 0
+    | _ when binding_count e < i + 1 -> 0
+    | _ -> (
+      let _ := match name_state e i % state_perhaps = 1 with
+        | true  -> 0
+        | false -> put (e, unwind_marks + i, 1);
+      mark_unwound e (i + 1)
+    )
+
+// Charge custom destructor effects for live or unwound bindings in [i, stop).
 let sweep_cleanups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e i stop at -> (
-    let limit := match stop with
-      | 0 -> binding_count e
-      | _ -> stop;
-    match true with
-      | _ when load_word e first_cleanup = declaration_count e -> 0
-      | _ when limit < i + 1 -> 0
-      | _ -> (
-        let moved   := name_state e i % state_perhaps = 1;
-        let dropped := match moved with
-          | false -> true
-          | true  -> get (e, unwind_marks + i) = 1;
-        let _ := match true with
-          | _ when stop = 0 -> match moved with
-            | true  -> 0
-            | false -> put (e, unwind_marks + i, 1)
-          | _ when dropped  -> counted_effect b e (binding_type e i) at 1
-          | _               -> 0;
-        sweep_cleanups b e (i + 1) stop at
-      )
-  )
+  | b e i stop at -> match true with
+    | _ when load_word e first_cleanup = declaration_count e -> 0
+    | _ when stop < i + 1 -> 0
+    | _ -> (
+      let dropped := match name_state e i % state_perhaps = 1 with
+        | false -> true
+        | true  -> get (e, unwind_marks + i) = 1;
+      let _ := match dropped with
+        | true  -> counted_effect b e (binding_type e i) at 1
+        | false -> 0;
+      sweep_cleanups b e (i + 1) stop at
+    )
 
 let find_cleanup : bytes -> bytes -> u32 -> u32 :=
   | b e i -> (
@@ -130,8 +131,7 @@ let counted_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Follow owned components only. Loans and weak handles cannot retire
 // their referent. mode 0 walks indirect owners; mode 1 also charges
-// direct destructors; mode 2 propagates dropped marks through solved
-// metas without charging destructors.
+// direct destructors.
 let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e ty at mode -> match true with
     | _ when load_word e first_cleanup = declaration_count e -> 0
@@ -143,14 +143,9 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let first := type_first e t;
       match kind with
         | _ when kind - type_rc < 2 -> (
-          let next := match mode with
-            | 2 -> 2
-            | _ -> (
-              let _ := check_counted_cleanup b e
-                (destroyed_index e (resolve e first)) at false;
-              1
-            );
-          counted_effect b e first at next
+          let owner := destroyed_index e (resolve e first);
+          let _     := check_counted_cleanup b e owner at false;
+          counted_effect b e first at 1
         )
         | 6  -> (
           let _ := match mode with
@@ -160,12 +155,11 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
         | 11 -> match mode with
           | 0 -> 0
-          | 1 -> (
+          | _ -> (
             let _ := drops_log_flag e t 1;
             store_word e generic_cleanups
               (new_type e 0 t (load_word e generic_cleanups) at at)
           )
-          | _ -> drops_log_flag e t 1
         | 42 -> match mode with
           | 0 -> 0
           | _ -> note_param_dropped e t 0
@@ -187,19 +181,26 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             | true  -> ascend e (counted_effect b e first at mode);
           counted_effect b e (type_second e t) at mode
         )
-        | _ -> match kind with
-          | 7 -> counted_effect b e first at mode
-          | _ when kind - 15 < 2 -> counted_effect b e first at mode
-          | 27 -> counted_effect b e first at mode
-          | _ when kind - 29 < 2 -> counted_effect b e first at mode
-          | 43 -> counted_effect b e first at mode
-          | 46 -> counted_effect b e first at mode
-          | 58 -> counted_effect b e first at mode
-          | 68 -> counted_effect b e first at mode
-          | 77 -> counted_effect b e first at mode
-          | _  -> 0
+        | _ when owns_first kind -> counted_effect b e first at mode
+        | _                      -> 0
     )
     | _                          -> 0
+
+// Whether a value of such a type directly owns one of the type's first word.
+let owns_first : u32 -> bool :=
+  | kind -> match kind with
+    | 7  -> true
+    | 15 -> true
+    | 16 -> true
+    | 27 -> true
+    | 29 -> true
+    | 30 -> true
+    | 43 -> true
+    | 46 -> true
+    | 58 -> true
+    | 68 -> true
+    | 77 -> true
+    | _  -> false
 
 // One broken contract in an overload set is an error, whatever the others are.
 let check_destructors : bytes -> bytes -> u32 -> u32 :=

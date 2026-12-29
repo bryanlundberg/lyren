@@ -253,6 +253,37 @@ let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
     )
 
+// Mark every unknown and parameter that a value of the type ty owns as dropped.
+let note_dropped : bytes -> u32 -> u32 :=
+  | e ty -> match true with
+    | _ when ty = 0             -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when elaborate_step e 0 -> (
+      let t     := resolve e ty;
+      let kind  := type_kind  e t;
+      let first := type_first e t;
+      match kind with
+        | 6  -> note_dropped e (type_second e t)
+        | 11 -> drops_log_flag e t 1
+        | 42 -> note_param_dropped e t 0
+        | 17 -> (
+          let _ := match branch e 0 with
+            | false -> 0
+            | true  -> ascend e (note_dropped e (field_type e t));
+          note_dropped e (next_field e t)
+        )
+        | _ when (kind - 33) * (kind - 44) * (kind - 48) = 0 -> (
+          let _ := match branch e 0 with
+            | false -> 0
+            | true  -> ascend e (note_dropped e first);
+          note_dropped e (type_second e t)
+        )
+        | _ when kind - type_rc < 2 -> note_dropped e first
+        | _ when owns_first kind    -> note_dropped e first
+        | _                         -> 0
+    )
+    | _                         -> 0
+
 // Store solved into unknown + 4. When unknown was marked dropped, carry the
 // mark onto any inner meta or parameter and queue non-leaf solutions for sweep.
 let solve_meta : bytes -> u32 -> u32 -> u32 :=
@@ -261,7 +292,7 @@ let solve_meta : bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> (
         let t := resolve e solved;
-        let _ := counted_effect e e t 0 2;
+        let _ := note_dropped e t;
         match type_kind e t with
           | 11 -> 0
           | 42 -> 0
