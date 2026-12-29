@@ -10,7 +10,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.checksum.fnv
 
-let env.package.cmp.(same_run, smaller)
+let env.package.cmp.(same_run)
 
 let env.package.encoding.little
 
@@ -20,15 +20,9 @@ let env.package.text.copy
 let env.package.text.list
 let env.package.text.rules.byte_runs.(past_before)
 let env.package.text.rules.diagonals
+let env.package.text.rules.hunks.(line_after, separate, window)
+let {pub} env.package.text.rules.hunks.(change, span)
 let env.package.text.scan
-
-// Some lines in a row. The number of the first one counts from 0. A span without
-// lines stands in front of that line.
-let {pub} span := new (line : u32, count : u32)
-
-// The lines of the first text that go away and those of the second one that come
-// in their place. One of the two can be without lines, but not both.
-let {pub} change := new (before : span, after : span)
 
 // All changes from the first text to the second, in their order. Between two of them
 // is at least one line that stays, and equal texts have none.
@@ -357,39 +351,21 @@ let hunks_from : u32 -> side -> side -> [change] -> [bytes] -> bytes :=
     | [] -> list.reversed done |> copy.concat
     | [first, ..rest] ->
       let (last, others) := hunk_of context first rest
-      let lead  := smaller context (line_of (before_of first))
-      let stop  := line_after (before_of last)
-      let tail  := smaller context (count_of one - stop)
-      let above := grown (before_of first) lead (stop + tail)
-      let below := grown (after_of first) lead (line_after (after_of last) + tail)
-      let head  := [" @@\n", ranged below, " +", ranged above, "@@ -", ..done]
-      let body  := body_from one two (line_of above) (stop + tail) left head
+      let change (before := above, after := below) :=
+        window context (count_of one) first last
+      let head := [" @@\n", ranged below, " +", ranged above, "@@ -", ..done]
+      let body := body_from one two (line_of above) (line_after above) left head
       hunks_from context one two others body
-
-let before_of : change -> span :=
-  | (change (before := it, ..)) -> it
-
-let after_of : change -> span :=
-  | (change (after := it, ..)) -> it
-
-let line_after : span -> u32 :=
-  | (span (line := line, count := count)) -> line + count
 
 let line_of : span -> u32 :=
   | (span (line := line, ..)) -> line
-
-let grown : span -> u32 -> u32 -> span :=
-  | it lead stop ->
-    let start := line_of it - lead
-    span (line := start, count := stop - start)
 
 // The last change of a hunk and the changes behind it.
 let hunk_of : u32 -> change -> [change] -> (change, [change]) :=
   | context last rest -> match rest with
       | [] -> (last, [])
       | [next, ..later] ->
-        let gap := line_of (before_of next) - line_after (before_of last)
-        match context < gap - gap / 2 with
+        match separate context last next with
           | true  -> (last, rest)
           | false -> hunk_of context next later
 
@@ -414,6 +390,12 @@ let body_from : side -> side -> u32 -> u32 -> [change] -> [bytes] -> [bytes] :=
             let gone := put_lines "-" one (line_of old) (line_after old) kept
             put_lines "+" two (line_of now) (line_after now) gone
               |> body_from one two (line_after old) stop rest
+
+let before_of : change -> span :=
+  | (change (before := it, ..)) -> it
+
+let after_of : change -> span :=
+  | (change (after := it, ..)) -> it
 
 let put_lines : bytes -> side -> u32 -> u32 -> [bytes] -> [bytes] :=
   | sign from line stop done -> match line with
