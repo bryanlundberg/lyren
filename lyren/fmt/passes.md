@@ -19,6 +19,12 @@ spaces before it, so the declaration keeps its bytes. A byte 254 at the end of a
 line says that a step or an element starts on the next one, since a
 [block](../syntax/README.md#blocks) leaves out the signs that would show it.
 
+The full formatter reads the layout once to find multiline strings. Only a
+line feed inside a token can make a string move. When every token fits on
+one line, alignment uses those same tokens to mark the literals. If a token
+spans lines or the lexer reached a limit, the formatter keeps the string
+pass and reads its result again before alignment.
+
 ## Time and size
 
 On Apple silicon the packaged filter took 0.095 s for

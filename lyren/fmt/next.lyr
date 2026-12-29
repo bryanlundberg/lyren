@@ -364,21 +364,35 @@ let fmt_copy_layout : bytes -> bytes -> u32 -> u32 -> u32 :=
       fmt_copy_layout b out (i + 1) length
     )
 
-// The layout keeps every string as read. Read it as source again and write
-// it with the multiline strings moved, unless either text outgrows the
-// buffer: the overflow flag of the first stays set. A layout may take no
-// more bytes than a source, syntax_source_limit, so every layout can be
-// read, formatted and checked again. One past that has no source offset to
-// name.
+// Only a line feed inside a token can make fmt_block move any bytes. A
+// recovered token can also span lines, so keep the check independent of kind.
+let fmt_crosses_lines : bytes -> u32 -> bool :=
+  | b i -> match true with
+    | _ when token_kind b i = token_eof -> false
+    | _ when spans_lines b i            -> true
+    | _                                 -> fmt_crosses_lines b (i + 1)
+
+// The first layout keeps every string as read. Keep its token rows for
+// alignment when moving the strings cannot change a byte. Reset only the
+// write position before a move. The overflow flag of the first layout must
+// stay set, since both layouts must fit within the source limit to be read
+// and formatted again.
 let fmt_rewrite : bytes -> bytes -> align.page -> u32 :=
   | b out page -> (
-    let length := output_length out;
-    let _      := fmt_copy_layout b out 0 length;
-    let _      := lex_source b length;
-    let _      := store_word out 0 output_start;
-    let _      := fmt_strings b out 0 0 0;
+    let length  := output_length out;
+    let _       := fmt_copy_layout b out 0 length;
+    let _       := lex_source b length;
+    let rewrite := match syntax_failed b with
+      | true  -> true
+      | false -> fmt_crosses_lines b 0;
+    let _ := match rewrite with
+      | false -> 0
+      | true  -> (
+        let _ := store_word out 0 output_start;
+        fmt_strings b out 0 0 0
+      );
     match output_overflowed out with
-      | false -> fmt_align b out page
+      | false -> fmt_align b out page rewrite
       | true  -> (
         let _ := print.text "The layout exceeds 131071 bytes\n";
         write 256
@@ -389,14 +403,18 @@ let fmt_rewrite : bytes -> bytes -> align.page -> u32 :=
 // may take no more bytes than a source either, or it comes without alignment.
 // So does one that holds a byte that the pass reads as a mark: a zero, which a
 // comment can hold, or 254 or 255 in a declaration that did not parse.
-let fmt_align : bytes -> bytes -> align.page -> u32 :=
-  | b out page -> (
+let fmt_align : bytes -> bytes -> align.page -> bool -> u32 :=
+  | b out page rewrite -> (
     let length := output_length out;
-    let _      := fmt_copy_layout b out 0 length;
+    let _      := match rewrite with
+      | false -> 0
+      | true  -> fmt_copy_layout b out 0 length;
     match fmt_marked b 0 length with
       | true  -> print.part out output_start (load_word out 0)
       | false -> (
-        let _    := lex_source b length;
+        let _ := match rewrite with
+          | false -> 0
+          | true  -> lex_source b length;
         let text := align.begin page (fmt_columns b);
         let _    := fmt_fence b text 0 0;
         align.flush page (align.at_most (syntax_source_limit - length))
