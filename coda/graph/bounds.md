@@ -124,20 +124,20 @@ facts to fold the projection onto bits 0 and 2 to 5.
 
 ## Aligned addresses
 
-If p is a multiple of a positive k then `(p /u k) * k` is p. In the
-[proof](../rules/fold.lyr) p is the unsigned value after any earlier
-wrap. Since the unwrapped product equals p, wrapping the product has
-no further effect.
+For a positive k and a multiple p of k, `(p /u k) * k` is p. The
+[proof](../rules/fold.lyr) takes p after any earlier wrap.
+Before the [scale rule](#scaled-indices), look for a quotient multiplied
+by k on either side, shifted left by a known count or added to itself
+(k = 2). It must come from unsigned division or a logical right shift.
+At the use, require the same fixed k and a zero [remainder mask](#bit-slices).
+This test covers powers of two. For other divisors `may` itself can divide
+evenly while the value does not. For example, `x & -16` can be 16 even
+though its possible mask 4294967280 is a multiple of 12.
 
-Before applying the [scale rule](#scaled-indices), look for a product
-with one known i32 operand k on either side or a left shift with a
-known factor k. The other operand must come from an unsigned division
-or an unsigned right shift. At the use, require the divisor to have
-the same single value k. Use the [remainder mask](#bit-slices) to
-check that p has no possible nonzero remainder.
-This test covers powers of two. Checking only that `may` itself divides
-evenly would be unsafe for other divisors. For example, `x & -16` can
-be 16 even though its possible mask 4294967280 is a multiple of 12.
+In [doubled_parts](../../tests/compiler/coda/graph/modules/doubled_parts.coda),
+`aligned` restores an even address. In the other direction, `loop` recovers
+i from `((i + i) | 1) ≫u 1` because i fits in 31 bits. In `wrapped` the
+high bit can be lost. At stride two a [tag](#fields-of-a-record) can use one bit.
 
 In [aligned_indices](../../tests/compiler/coda/graph/modules/aligned_indices.coda),
 both incoming addresses in `joined` are multiples of four. The step of
