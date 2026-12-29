@@ -1,0 +1,64 @@
+// Empty batches contribute nothing, even at the maximum count.
+// The two large zero batches fit exactly. One more reading does not.
+let env.core.(
+  arith.(bits),
+  num.(f64, u64),
+  option.(none, option, some),
+)
+let env.std.(stats, stats.(drawn, sample, whole))
+
+let main :=
+  | () -> (
+    let a     := zeros 0x8000000000000000;
+    let b     := zeros 0x7fffffffffffffff;
+    let empty := stats.empty ();
+    let one   := empty |> stats.add 1;
+    (
+      opposite (),
+      count (stats.combine empty empty),
+      count (stats.combine a     b),
+      count (stats.combine a     a),
+      count (stats.combine (zeros 0xffffffffffffffff) empty),
+      count (stats.combine (zeros 0xffffffffffffffff) one),
+      spread (stats.combine one (empty |> stats.add 1e999)),
+      spread (stats.combine one (empty |> stats.add 3)),
+    )
+  )
+
+let zeros : u64 -> sample :=
+  | n -> sample (count := n, sum := 0, sum_low := 0, spread := 0, spread_low := 0)
+
+let count : option sample -> option u64 :=
+  | some s -> some s.count
+  | none   -> none
+
+let spread : option sample -> (u64, option f64) :=
+  | some s -> (word (stats.variance whole s), stats.variance drawn s)
+  | none   -> (7, none)
+
+let word : option f64 -> u64 :=
+  | some x -> bits.u64 x
+  | none   -> 7
+
+// One more +1 than -1. The exact sum lives in the low part of the
+// negative batch. The count is 2^64 - 1 and the mean rounds to 2^-64.
+let opposite : () -> (option f64, option f64) :=
+  | () -> (
+    let a := sample (
+      count      := 0x8000000000000000,
+      sum        := 0x1p63,
+      sum_low    := 0,
+      spread     := 0,
+      spread_low := 0
+    );
+    let b := sample (
+      count      := 0x7fffffffffffffff,
+      sum        := -0x1p63,
+      sum_low    := 1,
+      spread     := 0,
+      spread_low := 0
+    );
+    match a |> stats.combine b with
+      | none   -> (none, none)
+      | some s -> (stats.mean s, stats.variance whole s)
+  )

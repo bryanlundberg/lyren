@@ -7,10 +7,9 @@
 // spread. A sample owns nothing but its own fields. No step fails, and a question
 // that a sample is too small for gives none. A NaN, an infinite number and one beyond
 // 2^400 make the answers NaN or infinite. The median is not here, since it has to
-// keep the numbers. Neither is the sample of two samples together, since a native
-// function takes 14 words and two of them have 20.
+// keep the numbers. Two samples can be combined without replaying their inputs.
 let env.core.(
-  arith.(bits),
+  arith.(bits, checked),
   mem.(ref),
   num.(f64, u64),
   option.(none, option, some),
@@ -85,6 +84,35 @@ let grown_large : u64 -> f64 -> (f64, f64) -> (f64, f64) :=
     let both := wide.of_u64 n |> wide.times m;
     square t |> wide.over both
   )
+
+// Combine two batches without keeping their observations. A count that
+// would overflow cannot describe the result. Empty batches are identities.
+let {pub} combine : ref sample -> ref sample -> option sample :=
+  | b a -> match checked.add a.count b.count with
+    | none -> none
+    | some _ when a.count = 0 -> some (copy b)
+    | some _ when b.count = 0 -> some (copy a)
+    | some n -> (
+      let x      := (a.sum, a.sum_low);
+      let y      := (b.sum, b.sum_low);
+      let sum    := wide.plus x y;
+      let within := wide.plus (a.spread, a.spread_low) (b.spread, b.spread_low);
+      let gap    := wide.less (divide b.count y) (divide a.count x);
+      let across := wide.times (square gap) (weight a.count b.count n);
+      some (of_sums n sum (wide.plus within across))
+    )
+
+let copy : ref sample -> sample :=
+  | s -> of_sums s.count (s.sum, s.sum_low) (s.spread, s.spread_low)
+
+// Moving both means to the combined mean adds the squared distance
+// between them times a * b / (a + b). Form the weight first, as pairs,
+// so neither the product of counts nor the weighted square overflows.
+let weight : u64 -> u64 -> u64 -> (f64, f64) :=
+  | a b n ->
+    wide.of_u64 a
+      |> wide.times (wide.of_u64 b)
+      |> divide n
 
 // The mean, or none without a number.
 let {pub} mean : ref sample -> option f64 :=

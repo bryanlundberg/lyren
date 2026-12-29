@@ -432,7 +432,8 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects |
-| proof.decide | decision evidence for P | decision P |
+| [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
+| proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
 
 Insert retains the resident key on replacement and returns the previous value. Release
 the redundant input key. On capacity failure return both inputs, leaving the container
@@ -442,9 +443,8 @@ unless its chosen provider contract permits growth. No implicit entropy or alloc
 See [text operations](14-data.md#text-operations) for boundary evidence, error priority,
 normalization, comparison and borrowed traversal. A failed send transfers nothing.
 Release needs the original allocation identity, even for providers of the same type. A
-fallible asynchronous close stays in the explicit resource protocol. Math sum starts at
-the given identity and folds left. Reordering needs a checked law and effect
-independence. Decision evidence must produce one of the two checked alternatives.
+fallible asynchronous close stays in the explicit resource protocol. Math sum folds left
+from the given identity. Reordering needs a checked law and effect independence.
 
 ### URL parts
 
