@@ -325,3 +325,73 @@ let rt_sys_open : u32 -> u32 :=
 
 let main : () -> (result u32 u32, u32) / fs.read :=
   | () -> (open_file "none/such", rt_sys_open (open (read (close 21))))
+
+=== read_facts @
+//? 0
+//< hello
+//< world!
+//> value (ok (32768, 13, 0, true), ok (32768, 13, 0, true), ok 16384, err 2, err 22)
+//= argument 0 = some "@"
+//= take_facts 1 "@" = ok (33188, 0, 13, 0, 1700000000, 0)
+//= take_facts 0 "@" = ok (33188, 0, 13, 0, 1700000000, 0)
+//= take_facts 1 "tests" = ok (16877, 0, 0, 0, 1700000000, 0)
+//= take_facts 1 "none/such" = err 2
+//= take_facts 1 "README.md\0" = err 22
+// stat and lstat report kind, size and timestamps, and reject missing or NUL paths.
+let argument : u32 -> option string / io
+
+let take_facts : u32 -> ref string -> result (u32, u32, u32, u32, u32, u32) u32 / fs.read
+
+let check : result (u32, u32, u32, u32, u32, u32) u32 -> result (u32, u32, u32, bool) u32 :=
+  | ans -> match ans with
+    | err why -> err why
+    | ok (mode, nanos, low, high, sec_lo, sec_hi) ->
+      ok (mode & 61440, low, high, (nanos < 1000000000) ∧ (0 < sec_lo ∨ 0 < sec_hi))
+
+let kind_only : result (u32, u32, u32, u32, u32, u32) u32 -> result u32 u32 :=
+  | ans -> match ans with
+    | err why             -> err why
+    | ok (mode, _, _, _, _, _) -> ok (mode & 61440)
+
+let main :
+  () ->
+    (
+      result (u32, u32, u32, bool) u32,
+      result (u32, u32, u32, bool) u32,
+      result u32 u32,
+      result (u32, u32, u32, bool) u32,
+      result (u32, u32, u32, bool) u32
+    ) / fs.read, io :=
+  | () -> match argument 0 with
+    | none      -> (err 1, err 1, err 1, err 1, err 1)
+    | some path -> (
+      check (take_facts 1 path),
+      check (take_facts 0 path),
+      kind_only (take_facts 1 "tests"),
+      check (take_facts 1 "none/such"),
+      check (take_facts 1 "README.md\0")
+    )
+
+=== read_facts_names
+//? 0
+//> value (err 2, 45)
+//= take_facts 1 "none/such" = err 2
+// The names stat and lstat stay free for a program.
+let take_facts : u32 -> ref string -> result (u32, u32, u32, u32, u32, u32) u32 / fs.read
+
+let stat : u32 -> u32 :=
+  | n -> n + 1
+
+let lstat : u32 -> u32 :=
+  | n -> n * 2
+
+let rt_sys_stat : u32 -> u32 :=
+  | n -> n + 4
+
+let main : () -> (result u32 u32, u32) / fs.read :=
+  | () -> (
+    let a := match take_facts 1 "none/such" with
+      | ok _    -> ok 0
+      | err why -> err why;
+    (a, rt_sys_stat (stat (lstat 20)))
+  )
