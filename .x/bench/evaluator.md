@@ -138,3 +138,41 @@ Each pair saved instructions except on the call_budget control, where the
 difference was below 0.01% at the median. Elapsed times varied both ways.
 Median peak resident sizes matched. Every run gave the same trace bytes
 and exit status, including the registers at each limit.
+
+## Read a run back in groups of sixteen bytes · 2026-12-29
+
+The [observer](../../lyren/interpret/report.lyr) read a trace four bytes at
+a time. It now uses the [tree reader](../../lyren/elaborate/tree.lyr) for
+each [region](../../lyren/interpret/trace.lyr). The reader checks for missing
+input at the end of a span. A span of at most 1 KiB bounds the work after
+an early end, even if the value table claims another ten million bytes.
+
+Use the requests captured at `6d48b123f5` for the infix comparison above,
+including a `P` request for hello from the same revision. At `192eed1fcb`,
+pass each through `next_run` and keep its output, including the request
+byte. Only `next_observe` changes. Build both versions with the same
+boot tools and the usual Coda passes on an 11-core M3 Pro, macOS 27.2.1,
+arm64. Read and write regular files, one process at a time, with
+`/usr/bin/time -l`. After a warm-up each, alternate the order for 50 pairs
+per input. One-minute load averages ranged from 3.60 to 3.87.
+
+Each row gives the SHA-256 prefix of the observer input, median retired
+instructions in millions and median elapsed milliseconds including the
+timer, with the middle half in brackets.
+
+| Program | Trace | Millions, before → after | Before, ms | After, ms |
+| --- | --- | ---: | ---: | ---: |
+| heaps/walks | `5026667506e7` | 182.27 → 164.19 | 25.23 [25.10–25.45] | 25.19 [24.81–25.41] |
+| map/walks | `05a57bac7365` | 53.78 → 49.61 | 9.22 [9.03–9.33] | 9.12 [8.91–9.35] |
+| text/patterns | `67304be94cb8` | 19.91 → 19.27 | 5.24 [5.02–5.45] | 5.23 [4.99–5.35] |
+| encoding/json/numbers | `9fe4098d06a6` | 31.73 → 31.15 | 6.82 [6.65–7.06] | 6.79 [6.61–7.09] |
+| hash_maps/walks | `e17c880cf0cd` | 200.37 → 180.47 | 27.44 [27.22–27.88] | 27.34 [27.11–27.62] |
+| trace_budget | `bef52440304a` | 205.11 → 183.96 | 28.51 [28.10–29.07] | 28.31 [27.94–28.58] |
+| budget | `8a2a7184b7ab` | 80.58 → 73.12 | 12.65 [12.46–12.83] | 12.67 [12.40–12.81] |
+| hello | `05e3c3d297de` | 12.11 → 12.37 | 4.00 [3.86–4.14] | 4.03 [3.88–4.15] |
+
+All reports matched byte for byte. The median peak resident size fell by
+16 KiB on each input. The x86-64 Linux observer shrank from 65,017 to
+64,649 bytes. Elapsed times overlap. In 24 more pairs with
+`lyr exec --interpret` on the seven programs in tests/next, the change in
+median time ranged from −1.32% to +0.50%. There is no clear end-to-end gain.

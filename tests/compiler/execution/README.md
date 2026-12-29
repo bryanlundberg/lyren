@@ -45,6 +45,11 @@ with 3% more steps. That one has to end with its limit too. Otherwise a step bec
 dear that a run may spend its native fuel first and end
 [without a result](../../../lyren/interpret/README.md#steps).
 
+The suite also shortens the [trace](../../../lyren/interpret/trace.lyr)
+of [tail_mutual](cases/tail_mutual.lyr) inside two different spans of values
+and inside the text header, then tries the full trace with an extra byte.
+The observer must reject all four without writing a partial report.
+
 ```text
 argument_failure accepted entries 0 body - drops explode,main failed "boom"@432
 box_escape rejected region@294; invalid 5@248

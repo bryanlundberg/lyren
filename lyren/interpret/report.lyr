@@ -11,7 +11,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, put, put4)
+let env.s0.mem.(alloc, bytes)
 
 // The values that observe.lyr has no arm for: vecs, masks and any without a
 // form of its own.
@@ -34,31 +34,17 @@ let print_lanes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Read the bytes from i to stop into v, or give false at the end of the
-// input.
-let read_region : bytes -> u32 -> u32 -> bool :=
-  | v i stop -> match true with
-    | _ when i + 3 < stop -> (
-      let low  := read 0 + read 0 * 256;
-      let high := read 0;
-      let last := read 0;
-      match last with
-        | 4294967295 -> false
-        | _ -> (
-          let _ := put4 (v, i, low + high * 65536 + last * 16777216);
-          read_region v (i + 4) stop
-        )
-    )
-    | _ when i < stop     -> (
-      let c := read 0;
-      match c with
-        | 4294967295 -> false
-        | _ -> (
-          let _ := put (v, i, c);
-          read_region v (i + 1) stop
-        )
-    )
-    | _                   -> true
+// The image reader checks for missing bytes at the end of a span. Check
+// every KiB so a short trace need not fill the rest of a large value table.
+let short_region : bytes -> u32 -> u32 -> bool :=
+  | v i stop -> (
+    let next := i + 1024;
+    match next < stop with
+      | false -> read_image_short v i stop
+      | true  -> match read_image_short v i next with
+        | true  -> true
+        | false -> short_region v next stop
+  )
 
 // The counts that the registers give keep each later region within its
 // table.
@@ -80,9 +66,9 @@ let read_trace : bytes -> u32 -> bool :=
     | false -> (
       let (start, stop) := trace_region v k;
       match true with
-        | _ when opposite (read_region v start stop) -> false
-        | _ when opposite (trace_bounded v)          -> false
-        | _                                          -> read_trace v (k + 1)
+        | _ when short_region v start stop  -> false
+        | _ when opposite (trace_bounded v) -> false
+        | _                                 -> read_trace v (k + 1)
     )
 
 // How a run ended: with main's value, with a failure and the offset of
