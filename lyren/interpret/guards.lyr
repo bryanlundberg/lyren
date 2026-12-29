@@ -92,15 +92,10 @@ let clause_result : bytes -> u32 -> u32 :=
 
 // A written type past the effects after its slash, as u8 in u8 / log.
 let past_effects : bytes -> u32 -> u32 :=
-  | b ty -> (
-    let infix := match ty with
-      | 0 -> false
-      | _ -> node_kind b ty = tree_infix;
-    match true with
-      | _ when opposite infix        -> ty
-      | _ when node_detail b ty = 47 -> first_child b ty
-      | _                            -> ty
-  )
+  | b ty -> match ty with
+    | 0 -> 0
+    | _ when node_with b ty tree_infix 47 -> first_child b ty
+    | _                                   -> ty
 
 // The signature of a declaration, if the name has one.
 let declared_type : bytes -> bytes -> u32 -> u32 :=
@@ -122,8 +117,7 @@ let after_arrows : bytes -> u32 -> u32 -> u32 :=
   | b ty argument -> match true with
     | _ when argument = 0 -> ty
     | _ when ty = 0       -> 0
-    | _ when opposite (node_kind b ty = tree_infix) -> 0
-    | _ when opposite (node_detail b ty = 10)       -> 0
+    | _ when opposite (node_with b ty tree_infix 10) -> 0
     | _ -> after_arrows b (next_sibling b (first_child b ty)) (next_sibling b argument)
 
 // Only a match with a guarded arm reports which arm it selected.
@@ -388,21 +382,15 @@ let word_class : u32 -> u32 :=
 // The names of a type all lead to the same body.
 let type_class : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b v ty hops -> (
-    let kind  := node_kind b ty;
-    let arrow := match kind = tree_infix with
-      | true  -> node_detail b ty = 10
-      | false -> false;
-    let grouped := match kind = tree_group with
-      | true  -> node_detail b ty = 40
-      | false -> false;
+    let kind := node_kind b ty;
     match true with
       | _ when hops = 8          -> (0, 0)
       | _ when kind = tree_name  -> named_class b v ty hops
       | _ when kind = tree_apply -> applied_class b v ty hops
-      | _ when arrow             -> (value_function, 0)
+      | _ when node_with b ty tree_infix 10        -> (value_function, 0)
       | _ when node_with b ty tree_infix infix_bar -> (value_either,   0)
-      | _ when kind = tree_tuple    -> (value_product,  0)
-      | _ when opposite grouped     -> (0, 0)
+      | _ when kind = tree_tuple -> (value_product,  0)
+      | _ when opposite (node_with b ty tree_group 40) -> (0, 0)
       | _ when first_child b ty = 0 -> (value_unit, 0)
       | _                           -> type_class b v (first_child b ty) (hops + 1)
   )
@@ -433,7 +421,8 @@ let named_class : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 let applied_class : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b v ty hops -> (
     let head := first_child b ty;
-    match word_code b head with
+    let word := word_code b head;
+    match word with
       | _ when 0 < lookup_declaration b v head -> sum_class b v head
       | 8  -> (value_some, 0)
       | 9  -> type_class b v (next_sibling b head) (hops + 1)
@@ -442,20 +431,20 @@ let applied_class : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | 45 -> (value_box,    0)
       | 46 -> (value_vec,    0)
       | 81 -> (value_atomic, 0)
-      | _ when word_code b head = word_result  -> (value_result, 0)
-      | _ when word_code b head = word_fin     -> (value_u32,    0)
-      | _ when word_code b head = word_array   -> (value_array,  0)
-      | _ when word_code b head = word_slice   -> (value_array,  1)
-      | _ when word_code b head = word_simd    -> (value_lanes, 0)
-      | _ when word_code b head = word_float   ->
+      | _ when word = word_result  -> (value_result, 0)
+      | _ when word = word_fin     -> (value_u32,    0)
+      | _ when word = word_array   -> (value_array,  0)
+      | _ when word = word_slice   -> (value_array,  1)
+      | _ when word = word_simd    -> (value_lanes, 0)
+      | _ when word = word_float   ->
         (value_float, float_named b (next_sibling b head))
-      | _ when word_code b head - word_int < 2 ->
+      | _ when word - word_int < 2 ->
         (value_u32, width_word b head (next_sibling b head))
-      | _ when fast_word b head -> (
+      | _ when fast_word b head    -> (
         let (class, word) := type_class b v (next_sibling b head) (hops + 1);
         fast_scalar class word
       )
-      | _                       -> (0, 0)
+      | _                          -> (0, 0)
   )
 
 // The class of value an input admits: () admits unit, (x, y) a product and a
@@ -536,28 +525,28 @@ let saturates : bytes -> u32 -> u32 -> bool :=
 // evaluator, which keeps one kind for every integer value, cannot tell.
 let left_width : bytes -> bytes -> u32 -> u32 :=
   | b v left -> (
-    let place   := inside_parentheses b left;
-    let head    := first_child b place;
-    let call    := node_kind b place = tree_apply;
-    let applied := match call with
-      | true  -> opposite (local_place b v head)
-      | false -> false;
-    let declared := match applied with
-      | true  -> lookup_declaration b v head
-      | false -> 0;
-    let word := match true with
-      | _ when opposite applied -> 0
-      | _ when 0 < declared     -> 0
-      | _                       -> scalar_word b head;
-    let named := node_kind b place = tree_name;
-    match true with
+    let place := inside_parentheses b left;
+    let head  := first_child b place;
+    match node_kind b place with
+      | 1 -> name_width b v place
+      | 7 -> (
+        let argument := first_argument b head;
+        let binder   := binder_of b v head;
+        let found    := match binder with
+          | 0 -> lookup_declaration b v head
+          | _ -> 0;
+        match true with
+          | _ when 0 < binder -> written_width b v binder argument
+          | _ when 0 < found  -> result_width b v (found - 1) argument
+          | _ -> (
+            let word := scalar_word b head;
+            match runs_word word with
+              | true  -> word
+              | false -> 0
+          )
+      )
       | _ when computes b place -> addition_width b v head
-      | _ when named            -> name_width b v place
-      | _ when 0 < declared -> result_width b v (declared - 1) (first_argument b head)
-      | _ when integer_word word -> word
-      | _ when float_word word   -> word
-      | _ when call -> written_width b v (binder_of b v head) (first_argument b head)
-      | _           -> 0
+      | _                       -> 0
   )
 
 // Whether the first inputs of two clauses have one head: a class that the
@@ -592,7 +581,13 @@ let passing_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> clause_guard b clause
       | false -> 0;
     let _ := match member with
-      | true  -> name_inputs b v (first_input b clause) base mark
+      | true  -> (
+        let inputs := first_input b clause;
+        let _      := match mark - base with
+          | 2 when floating_unit v -> round_pair b v inputs base
+          | _                      -> 0;
+        name_inputs b v inputs base mark
+      )
       | false -> 0;
     let passed := match true with
       | _ when opposite member -> false
