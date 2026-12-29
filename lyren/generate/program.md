@@ -163,9 +163,16 @@ becomes words or a text of its own before the next call, as
 [facts_again](../../tests/compiler/program/facts_again.lyr) and
 [paths_again](../../tests/compiler/program/paths_again.lyr) check.
 
+An asynchronous open without a free ring job uses the same room as a synchronous
+open. With a job, the path and its zero go in the 4,096 bytes of the first read.
+That read starts only after the open has finished. Even when a task gives up,
+the job keeps those bytes until the system answers.
+[async_paths](../../tests/compiler/program/async_paths.lyr) asks for a missing
+file 8,000 times before reading a shorter path.
+
 The machine leaves 355,000 bytes for names that have to stay, including the words
-of a command and a path still with the ring. Each allocation takes 16 more bytes
-than its length. A longer path or a pair that needs more than 8 KiB also uses
+of a command and a path too long for a ring job's buffer. Each allocation takes
+16 more bytes than its length. A longer path or a pair that needs more than 8 KiB also uses
 this space. After a wait above 32 KiB, calls that take the whole region as a
 path need a smaller copy. Calls with room for an answer still reuse that region.
 A copy and the removal of a tree go through the free end of the built texts.
@@ -173,7 +180,9 @@ A copy and the removal of a tree go through the free end of the built texts.
 A program is started as `host_run` does it: a child process gets the streams and
 calls `host_exec`, or `host_command` to pass the environment on. A pipe between the two
 closes when that succeeds and carries the error if not, so an error is no status. An input for the program lies in a
-`host_memfd` before the program starts. Random bytes come from `/dev/urandom`, see
+`host_memfd` before the program starts. The labels of these files, of the output
+and of a ring job's copy use the room of a wait only during the call.
+Random bytes come from `/dev/urandom`, see
 [program_random.lyr](program_random.lyr), and from the host in a command of WASI. A component
 gets eight at a time, see [wasi3_random.lyr](wasi3_random.lyr).
 

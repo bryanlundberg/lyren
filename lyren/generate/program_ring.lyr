@@ -135,20 +135,37 @@ let watch_ring : bytes -> u32 -> u32 :=
 
 let driver_file : bytes -> u32 -> u32 -> u32 :=
   | m request path -> (
-    let _    := block_put m request 9 0;
-    let name := path_octets m path;
-    let job  := match ring_of m with
+    let _   := block_put m request 9 0;
+    let job := match ring_of m with
       | 1 -> job_count
       | _ -> free_job m 0;
-    match true with
-      | _ when size name = 0   -> fail_file m request 22
-      | _ when job = job_count -> (
-        let file := host_open (0, 0, name);
+    match job = job_count with
+      | true -> (
+        let file := open_named m path 0 0;
         match host_failed file with
           | true  -> fail_file m request (0 - file)
           | false -> give_file m request 1 file
       )
-      | _                      -> begin_job m request job name
+      | false -> open_job m request job path
+  )
+
+// The first read starts only after the open completes. Until then the job
+// keeps its path in the same piece, even if the task has given up the request.
+// Keep the separate copy for a path whose terminator would not fit.
+let open_job : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request job path -> (
+    let (start, length) := text_span m path;
+    let at := piece_of m job;
+    match length < piece_size with
+      | true -> match copy_name m m start at length with
+        | false -> fail_file m request 22
+        | true  -> begin_job m request job (word_at m loop_address + at)
+      | false -> (
+        let name := path_octets m path;
+        match size name with
+          | 0 -> fail_file m request 22
+          | _ -> begin_job m request job (host_ring (0, 0, 0, name))
+      )
   )
 
 let fail_file : bytes -> u32 -> u32 -> u32 :=
@@ -177,9 +194,9 @@ let free_job : bytes -> u32 -> u32 :=
 
 // To open a file can block, too, as for a pipe with a name and without a writer. So the
 // system does it in a thread of its own, which 16 asks for. 524288 closes it at exec.
-let begin_job : bytes -> u32 -> u32 -> bytes -> u32 :=
+let begin_job : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m request job name -> (
-    let copy := host_memfd "file\x00";
+    let copy := unnamed_file m 1701603686 0;
     match host_failed copy with
       | true  -> fail_file m request (0 - copy)
       | false -> (
@@ -191,7 +208,7 @@ let begin_job : bytes -> u32 -> u32 -> bytes -> u32 :=
         let _  := block_put m request 6 4294967295;
         let _  := set_word m loop_waits (word_at m loop_waits + 1);
         let at := new_entry m (18 + 16 * 256) 4294967196;
-        let _  := set_word m (at + 16) (host_ring (0, 0, 0, name));
+        let _  := set_word m (at + 16) name;
         let _  := set_word m (at + 28) 524288;
         submit_entry m job
       )
