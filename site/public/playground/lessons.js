@@ -7,6 +7,7 @@ export function lessonDialect(slug) {
   if (slug.startsWith('repair-')) return 'full'
   if (slug === 'ex-galois') return 'full'
   if (slug === 'ex-os') return 'full'
+  if (slug === 'ex-browser') return 'full'
   return 's0'
 }
 

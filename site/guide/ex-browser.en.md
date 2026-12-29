@@ -1,6 +1,6 @@
 # Build a browser
 
-Read a pocket guide to the harbor as HTML, fit it to a terminal and follow a link to the ferry. All three pages come from standard input, so you can edit the whole site in Playground.
+Read a pocket guide to the harbor as HTML, fit it to a terminal and follow a link to the ferry. Edit all three pages in the multiline string `input` in the Playground.
 
 :::hint Why does the same number take you to two different places?
 Look at the first link on each page. The browser assigns numbers again every time it draws a page.
@@ -10,273 +10,266 @@ Follow a CSS declaration through layout to the painted pixels.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/browser)
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
-
-let token := (
-  | glyph  u32
-  | gap
-  | boundary
-  | heading
-  | anchor u32
-  | hidden
+let env.core.(
+  bool.(bool, false, true),
+  effect.(log),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
 )
+
+let env.std.(io.(print, println), text, text.utf8)
+
+let input := """
+  A <h1>Harbor guide</h1><p>Follow the blue tiles from the pier to the old town.</p><a href="B">Ferry</a> or <a href="C">Market</a>
+  B <h1>Ferry</h1><p>Boats leave at noon &amp; dusk.<br>Gate 4 faces the lighthouse.</p><a href="C">Market</a>
+  C <h1>Market</h1><p>Try the lemon bread while it is warm.</p>
+
+  1
+  w
+  b
+  2
+  f
+  q
+  """
 
 let main :=
   | () -> (
-    let pages := alloc (26 * 512);
-    let trail := alloc 64;
-    let links := alloc 10;
-    let word  := alloc 512;
-    let _     := put (trail, 0, 65);
-    match load pages with
-      | false -> print (bytes "Bad page or line too long.\n")
-      | true  -> match get (pages, 0) with
-        | 0 -> print (bytes "Missing page A.\n")
-        | _ -> display (pages, trail, links, word) 0 0 32
+    let clean := text.replace "\r" "" input;
+    let all := string.view clean;
+    let (pages, keys) := match text.cut "\n\n" all with
+      | some parts -> parts
+      | none -> (all, "");
+    match text.starts "\n" all with
+      | true -> println "Missing page A."
+      | false -> start pages keys
   )
 
-let load : bytes -> bool :=
-  | pages -> (
-    let id := read 0;
-    match id with
-      | 4294967295 -> true
-      | 10         -> true
-      | 13         -> load pages
-      | _ -> match valid_id id with
-        | false -> false
-        | true  -> match read_page pages (address id) 0 with
-          | false -> false
-          | true  -> load pages
-  )
-
-let valid_id : u32 -> bool :=
-  | id -> match id with
-    | _ when id < 65 -> false
-    | _              -> id < 91
-
-let read_page : bytes -> u32 -> u32 -> bool :=
-  | pages start n -> (
-    let b := read 0;
-    match b with
-      | 13             -> read_page pages start n
-      | 10             -> finish_page pages (start + n)
-      | 4294967295     -> finish_page pages (start + n)
-      | _ when n = 511 -> false
-      | _ when 126 < b -> false
+let start : str -> str -> () / log :=
+  | pages keys -> match text.lines valid true pages with
+    | false -> println "Bad page or line too long."
+    | true -> match page pages "A" with
+      | "" -> println "Missing page A."
       | _ -> (
-        let visible := match b < 32 with
-          | true  -> 32
-          | false -> b;
-        let _ := put (pages, start + n, visible);
-        read_page pages start (n + 1)
+        let first := display pages "A" 0 32;
+        browse pages first keys (str.len keys)
+      )
+
+let valid : bool -> str -> bool :=
+  | false _ -> false
+  | true row -> match utf8.next row with
+    | some (id, body) when 65 ≤ id ∧ id ≤ 90 ∧ str.len body ≤ 511 ->
+      utf8.fold ascii true body
+    | _ -> false
+
+let ascii : bool -> u32 -> bool :=
+  | ok b when b ≤ 126 -> ok
+  | _ _ -> false
+
+// Later definitions replace earlier ones, even with an empty body.
+let page : str -> str -> str :=
+  | pages id -> search pages id "" (str.len pages)
+
+let search : str -> str -> str -> u32 -> str :=
+  | _ _ found 0 -> found
+  | pages id found left -> match text.cut "\n" pages with
+    | none -> lookup id found pages
+    | some (row, rest) -> search rest id (lookup id found row) (left - 1)
+
+let lookup : str -> str -> str -> str :=
+  | id previous row -> match text.drop_start id row with
+    | some body -> body
+    | none -> previous
+
+// The trail holds one letter per visit. Only a successful follow truncates it.
+let session := (
+  | tab (string, u32, u32, string)
+)
+
+let display : str -> string -> u32 -> u32 -> session / log :=
+  | pages trail cursor width -> (
+    let id := part cursor (cursor + 1) (string.view trail);
+    let body := page pages id;
+    println "--- ${id} / ${width} cols ---";
+    let links := layout body width;
+    tab (trail, cursor, width, links)
+  )
+
+let part : u32 -> u32 -> str -> str :=
+  | i j s -> match str.slice i j s with
+    | ok piece -> piece
+    | err _ -> ""
+
+let browse : str -> session -> str -> u32 -> () / log :=
+  | _ _ _ 0 -> ()
+  | pages state keys left -> match utf8.next keys with
+    | none -> ()
+    | some (113, _) -> ()
+    | some (b, rest) when 33 ≤ b ∧ b ≤ 126 -> (
+      println "> ${part 0 1 keys}";
+      let next := command pages state b;
+      browse pages next rest (left - 1)
+    )
+    | some (_, rest) -> browse pages state rest (left - 1)
+
+let command : str -> session -> u32 -> session / log :=
+  | pages state key -> (
+    let tab (trail, cursor, width, links) := state;
+    let history := string.view trail;
+    let count := str.len (string.view links);
+    match key with
+      | 98 when 0 < cursor -> display pages trail (cursor - 1) width
+      | 102 when cursor + 1 < str.len history -> display pages trail (cursor + 1) width
+      | 119 -> display pages trail cursor (52 - width)
+      | _ -> (
+        let old := tab (trail, cursor, width, links);
+        match key with
+          | 98 -> (println "No earlier page."; old)
+          | 102 -> (println "No later page."; old)
+          | n when 49 ≤ n ∧ n ≤ 48 + count -> follow pages old (n - 49)
+          | _ -> (println "Choose 1-9, b, f, w or q."; old)
       )
   )
 
-let finish_page : bytes -> u32 -> bool :=
-  | pages at -> (
-    let _ := put (pages, at, 0);
-    true
-  )
-
-// Each page has a slot for 511 bytes and a zero terminator.
-let address : u32 -> u32 :=
-  | id -> (id - 65) * 512
-
-let print : bytes -> u32 :=
-  | s -> paint s 0 (size s) 0 (size s)
-
-let paint : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | word i n col width -> match i with
-    | _ when i = n -> col
-    | _ when col = width -> (
-      let _ := write 10;
-      paint word i n 0 width
-    )
-    | _ -> (
-      let _ := write (get (word, i));
-      paint word (i + 1) n (col + 1) width
-    )
-
-// The cursor can move back without shortening the forward history.
-let display : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
-  | state cursor last width -> (
-    let (pages, trail, links, word) := state;
-    let id    := get (trail, cursor);
-    let _     := print (bytes "--- ");
-    let _     := write id;
-    let _     := print (bytes " / ");
-    let _     := write (48 + width / 10);
-    let _     := write (48 + width % 10);
-    let _     := print (bytes " cols ---\n");
-    let count := layout pages links word width (address id) 0 0 0;
-    command state cursor last width count
-  )
-
-// A marker replaces a longer tag, so even one unbroken word fits the slot.
-let layout : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | src links word width at col n count -> match get (src, at) with
-      | 0 -> (
-        let _ := end_line (place word n col width);
-        count
+let follow : str -> session -> u32 -> session / log :=
+  | pages old index -> (
+    let tab (trail, cursor, width, links) := old;
+    let target := part index (index + 1) (string.view links);
+    match page pages target with
+      | "" -> (
+        println "Page missing.";
+        tab (trail, cursor, width, links)
+      )
+      | _ when cursor = 63 -> (
+        println "History full.";
+        tab (trail, cursor, width, links)
       )
       | _ -> (
-        let (item, after) := next_token src at;
-        match item with
-          | glyph b -> (
-            let _ := put (word, n, b);
-            layout src links word width after col (n + 1) count
-          )
-          | hidden  -> layout src links word width after col n count
-          | gap     -> (
-            let x := place word n col width;
-            layout src links word width after x 0 count
-          )
-          | boundary  -> (
-            let _ := end_line (place word n col width);
-            layout src links word width after 0 0 count
-          )
-          | heading   -> (
-            let _ := end_line (place word n col width);
-            let _ := write 35;
-            layout src links word width after 1 0 count
-          )
-          | anchor id -> match count with
-            | 9 -> layout src links word width after col n count
-            | _ -> (
-              let _ := put (links, count + 1, id);
-              let _ := put (word, n, 91);
-              let _ := put (word, n + 1, 49 + count);
-              let _ := put (word, n + 2, 93);
-              layout src links word width after col (n + 3) (count + 1)
-            )
+        let prefix := part 0 (cursor + 1) (string.view trail);
+        display pages "${prefix}${target}" (cursor + 1) width
       )
+  )
 
-let end_line : u32 -> u32 :=
-  | col -> match col with
-    | 0 -> 0
-    | _ -> write 10
+let token := (
+  | glyph str
+  | gap
+  | boundary
+  | heading
+  | anchor str
+  | hidden
+)
+
+// The unread markup, current column, pending word and numbered links.
+let line := (
+  | pending (str, u32, string, string)
+)
+
+let layout : str -> u32 -> string / log :=
+  | body width -> (
+    let start := pending (body, 0, "", "");
+    let pending (_, col, word, links) := scan 9 width start;
+    end_line (place (string.view word) col width);
+    links
+  )
+
+// Every token consumes at least one byte. Nine splits cover 512 tokens
+// with only nine calls on the stack above the current token.
+let scan : u32 -> u32 -> line -> line / log :=
+  | 0 width state -> advance width state
+  | depth width state -> (
+    let pending (body, col, word, links) := state;
+    let current := pending (body, col, word, links);
+    match body with
+      | "" -> current
+      | _ -> (
+        let middle := scan (depth - 1) width current;
+        scan (depth - 1) width middle
+      )
+  )
+
+let advance : u32 -> line -> line / log :=
+  | width state -> (
+    let pending (body, col, word, links) := state;
+    let (item, rest) := next_token body;
+    match item with
+      | glyph s -> pending (rest, col, "${word}${s}", links)
+      | hidden -> pending (rest, col, word, links)
+      | gap -> pending (rest, place (string.view word) col width, "", links)
+      | boundary -> (
+        end_line (place (string.view word) col width);
+        pending (rest, 0, "", links)
+      )
+      | heading -> (
+        end_line (place (string.view word) col width);
+        print "#";
+        pending (rest, 1, "", links)
+      )
+      | anchor id -> (
+        let n := str.len (string.view links);
+        match n with
+          | 9 -> pending (rest, col, word, links)
+          | _ -> pending (rest, col, "${word}[${n + 1}]", "${links}${id}")
+      )
+  )
+
+let end_line : u32 -> () / log :=
+  | 0 -> ()
+  | _ -> println ""
 
 // Delay the space until we know whether the next word fits.
-let place : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | word n col width -> match n with
-    | 0              -> col
-    | _ when col = 0 -> paint word 0 n 0 width
-    | _ when width < col + 1 + n -> (
-      let _ := write 10;
-      paint word 0 n 0 width
-    )
-    | _ -> (
-      let _ := write 32;
-      paint word 0 n (col + 1) width
-    )
-
-let next_token : bytes -> u32 -> (token, u32) :=
-  | src at -> match get (src, at) with
-    | 32 -> (gap, at + 1)
-    | 60 -> tag src at
-    | 38 -> entity src at
-    | _  -> (glyph (get (src, at)), at + 1)
-
-let tag : bytes -> u32 -> (token, u32) :=
-  | src at -> match 0 with
-    | _ when starts src at (bytes "<h1>") 0       -> (heading,  at + 4)
-    | _ when starts src at (bytes "</h1>") 0      -> (boundary, at + 5)
-    | _ when starts src at (bytes "<p>") 0        -> (boundary, at + 3)
-    | _ when starts src at (bytes "</p>") 0       -> (boundary, at + 4)
-    | _ when starts src at (bytes "<br>") 0       -> (boundary, at + 4)
-    | _ when starts src at (bytes "<a href=\"") 0 -> link_tag src at
-    | _                                           -> skip_tag src at (at + 1)
-
-// Matching stops at the page terminator, even for a partial tag.
-let starts : bytes -> u32 -> bytes -> u32 -> bool :=
-  | src at key i -> match i with
-    | _ when i = size key -> true
-    | _ when get (src, at + i) = get (key, i) -> starts src at key (i + 1)
-    | _                                       -> false
-
-let link_tag : bytes -> u32 -> (token, u32) :=
-  | src at -> (
-    let id := get (src, at + 9);
-    match valid_id id with
-      | false -> skip_tag src at (at + 1)
-      | true  -> match starts src (at + 10) (bytes "\">") 0 with
-        | true  -> (anchor id, at + 12)
-        | false -> skip_tag src at (at + 1)
+let place : str -> u32 -> u32 -> u32 / log :=
+  | "" col _ -> col
+  | word 0 width -> paint word width (str.len word)
+  | word col width when width < col + 1 + str.len word -> (
+    println "";
+    paint word width (str.len word)
+  )
+  | word col _ -> (
+    print " ${word}";
+    col + 1 + str.len word
   )
 
-let skip_tag : bytes -> u32 -> u32 -> (token, u32) :=
-  | src at i -> match get (src, i) with
-    | 0  -> (glyph 60, at + 1)
-    | 62 -> (hidden, i + 1)
-    | _  -> skip_tag src at (i + 1)
+let paint : str -> u32 -> u32 -> u32 / log :=
+  | word width left when width < str.len word ∧ 0 < left -> (
+    println "${part 0 width word}";
+    paint (part width (str.len word) word) width (left - 1)
+  )
+  | word _ _ -> (print "${word}"; str.len word)
 
-let entity : bytes -> u32 -> (token, u32) :=
-  | src at -> match 0 with
-    | _ when starts src at (bytes "&amp;") 0 -> (glyph 38, at + 5)
-    | _ when starts src at (bytes "&lt;") 0  -> (glyph 60, at + 4)
-    | _ when starts src at (bytes "&gt;") 0  -> (glyph 62, at + 4)
-    | _                                      -> (glyph 38, at + 1)
-
-let command : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | state cursor last width count -> (
-    let key := read 0;
-    match key with
-      | 4294967295       -> 0
-      | 113              -> 0
-      | _ when 126 < key -> command state cursor last width count
-      | _ when key < 33  -> command state cursor last width count
-      | _ -> (
-        let _ := print (bytes "> ");
-        let _ := write key;
-        let _ := write 10;
-        match key with
-          | 98  -> match cursor with
-            | 0 -> (
-              let _ := print (bytes "No earlier page.\n");
-              command state cursor last width count
-            )
-            | _ -> display state (cursor - 1) last width
-          | 102 -> match cursor < last with
-            | true  -> display state (cursor + 1) last width
-            | false -> (
-              let _ := print (bytes "No later page.\n");
-              command state cursor last width count
-            )
-          | 119 -> match width with
-            | 32 -> display state cursor last 20
-            | _  -> display state cursor last 32
-          | _   -> follow state cursor last width count (key - 48)
-      )
+let next_token : str -> (token, str) :=
+  | "" -> (hidden, "")
+  | source -> (
+    let tail := part 1 (str.len source) source;
+    match utf8.next source with
+      | some (60, _) -> tag tail
+      | some (38, _) -> entity tail
+      | some (b, _) when b ≤ 32 -> (gap, tail)
+      | _ -> (glyph (part 0 1 source), tail)
   )
 
-let follow : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | state cursor last width count index -> (
-    let (pages, trail, links, _) := state;
-    match index with
-      | _ when index - 1 < count -> (
-        let target := get (links, index);
-        match get (pages, address target) with
-          | 0 -> (
-            let _ := print (bytes "Page missing.\n");
-            command state cursor last width count
-          )
-          | _ when cursor + 1 = size trail -> (
-            let _ := print (bytes "History full.\n");
-            command state cursor last width count
-          )
-          | _ -> (
-            let _ := put (trail, cursor + 1, target);
-            display state (cursor + 1) (cursor + 1) width
-          )
-      )
-      | _ -> (
-        let _ := print (bytes "Choose 1-9, b, f, w or q.\n");
-        command state cursor last width count
-      )
-  )
+let tag : str -> (token, str) :=
+  | tail -> match text.cut ">" tail with
+    | none -> (glyph "<", tail)
+    | some ("h1", rest) -> (heading, rest)
+    | some ("/h1", rest) -> (boundary, rest)
+    | some ("p", rest) -> (boundary, rest)
+    | some ("/p", rest) -> (boundary, rest)
+    | some ("br", rest) -> (boundary, rest)
+    | some (body, rest) -> (link body, rest)
+
+let link : str -> token :=
+  | body -> match text.drop_start "a href=\"" body with
+    | none -> hidden
+    | some tail -> match utf8.next tail with
+      | some (id, "\"") when 65 ≤ id ∧ id ≤ 90 -> anchor (part 0 1 tail)
+      | _ -> hidden
+
+let entity : str -> (token, str) :=
+  | tail when text.starts "amp;" tail -> (glyph "&", part 4 (str.len tail) tail)
+  | tail when text.starts "lt;" tail -> (glyph "<", part 3 (str.len tail) tail)
+  | tail when text.starts "gt;" tail -> (glyph ">", part 3 (str.len tail) tail)
+  | tail -> (glyph "&", tail)
 
 ```
 
@@ -286,7 +279,7 @@ Open in Playground
 
 ## Run it {#run}
 
-Keep the blank line in the sample input. Above it, each line starts with a page ID from `A` to `Z` followed by up to 511 ASCII bytes of HTML. The browser opens `A`. Below the blank line, try changing the commands and running again.
+Keep the blank line inside `input`. Above it, each line starts with a page ID from `A` to `Z` followed by up to 511 ASCII bytes of HTML. The browser opens `A`. Below the blank line, try changing the commands and running again.
 
 Use `1` through `9` to follow a numbered link, `b` to go back, `f` to go forward and `w` to switch between 32 and 20 columns. The browser echoes each command after `>` until `q` or the end of input. The sample prints the following transcript.
 
@@ -329,19 +322,21 @@ No later page.
 
 ## Turn markup into tokens {#tokens}
 
-Trace `<a href="B">Ferry</a>` through `next_token`. The opening tag takes 12 bytes. The tokenizer returns `anchor` with the byte for `B` and the position of `F`. Five calls then supply the letters of the label. The closing tag becomes `hidden`, just like other unrecognized tags.
+Trace `<a href="B">Ferry</a>` through `next_token`. The opening tag takes 12 bytes. The tokenizer returns `anchor "B"` and the rest of the text, starting with `F`. Five calls then supply the letters of the label. The closing tag becomes `hidden`, just like other unrecognized tags.
 
 This small HTML subset expects lowercase tags and the exact double-quoted link form above. It recognizes `<h1>` for a heading, `<p>` for a paragraph and `<br>` for a line break. The entities `&amp;`, `&lt;` and `&gt;` each occupy one column after decoding.
 
 ## Fit words to a line {#layout}
 
-The browser collects letters in `word`. For the first nine links on a page, `layout` stores the destination in `links` and adds a marker such as `[1]` to the same buffer as the label. That makes `[1]Ferry` one eight-column word.
+The browser holds the unread text, the column, the current word and the link targets in `pending`. Each call to `advance` consumes at least one byte. To read up to 511 bytes without nesting a call for every letter, `scan` halves the work nine times. At depth zero it handles one token. At depth one it handles two, and at depth nine it can handle 512.
 
-At a space, `place` prints the pending word. It waits until the next word is ready to print the separating space. On the ferry page, `Boats leave at noon` uses 19 columns. Adding a space and `&` would take 21, so at width 20 the ampersand starts a new line. If a single word exceeds the width, `paint` splits it as it writes the bytes.
+The browser collects letters in `word`. For the first nine links on a page, `advance` stores the destination in `links` and adds a marker such as `[1]` to the same word as the label. That makes `[1]Ferry` one eight-column word.
+
+At a space, `place` prints the pending word. It waits until the next word is ready to print the separating space. On the ferry page, `Boats leave at noon` uses 19 columns. Adding a space and `&` would take 21, so at width 20 the ampersand starts a new line. If a single word exceeds the width, `paint` prints a line at a time.
 
 ## Follow the history cursor {#history}
 
-The first `1` records `B` after `A` in the 64-entry history. Resizing redraws `B` without adding a visit. Going back moves `cursor` to `A` and leaves `last` pointing at `B`. Choosing `2` now replaces `B` with `C`. That explains the final message.
+The first `1` records `B` after `A` in the 64-entry history. Resizing redraws `B` without adding a visit. Going back moves `cursor` to `A` and keeps both letters in `trail`. Choosing `2` now copies the trail through the cursor and appends `C`, replacing `AB` with `AC`. That explains the final message.
 
 Replace the commands with `1 b f 1 q`. Which page opens on the second `1`?
 
@@ -352,5 +347,5 @@ You reach the market on page `C`. Going forward restores the ferry page and rebu
 ## Sources {#sources}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md)
 :::
