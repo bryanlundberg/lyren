@@ -205,6 +205,9 @@ whole as well, since they count each function that no case runs.
 A [parse](../syntax/README.md#limits-and-cost) takes at most 262,143 bytes, 65,536 tokens
 and 65,520 nodes. If the files have more than 96 KiB, the comments of the program go too,
 and a report of coverage does without what nothing names.
+A comment with malformed UTF-8 or a
+[forbidden control](../.x/spec/03-syntax.md#tokens-and-source-spans) stays on its line
+so the lexer can report N15 at the original column.
 [tests/next/units](../../tests/next/units/transcript.txt) has such a program and mistakes
 in two of its files. A unit that is too long even so ends with the limit that it reaches,
 N21, N22 or N23. The checker writes more nodes into the same table, for the arms that match
