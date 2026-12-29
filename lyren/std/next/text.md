@@ -401,6 +401,8 @@ Use [fmt.left_cells and fmt.right_cells](fmt.md) to align text. The
 combining marks, pictographs, flags, controls and wide characters.
 The [scalar check](../../../tests/next/text/utf8/every_width.lyr) compares
 all 17 planes with the aggregate of the S0 suite.
+For rows of strings, [text.table](table.md) uses these widths for plain
+and Markdown tables, including cells that span several lines.
 
 ## Canonical equivalence
 

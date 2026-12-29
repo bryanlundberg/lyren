@@ -12,14 +12,14 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  encoding.base64, encoding.mime.fields, encoding.mime.media, encoding.mime.quoted, fmt,
+  encoding.base64, encoding.mime.fields, encoding.mime.media, encoding.mime.quoted,
   host.(success),
-  io.(println),
+  io.(print, println),
   list,
   list.(cons, list, nil),
   option, slice, text, text.ascii, text.builder,
   text.builder.(builder),
-  text.utf8,
+  text.table,
 )
 
 let main :=
@@ -79,12 +79,10 @@ let parts : str -> str -> () / alloc, fail oom, log, diverge :=
         let rows := match text.cut (string.view start) before with
           | none              -> nil
           | some (_, content) -> text.split (string.view start) read nil content;
-        let table := cons (
-          row (name := "name", kind := "type", size := "bytes"),
-          list.reverse rows
-        );
-        let widths := list.look widen (0, 0, 0) (ref table);
-        list.each (show widths) (ref table)
+        let header := cells "name" "type" "bytes";
+        let report := cons (header, list.reverse rows);
+        let sides  := cons (table.left, cons (table.left, cons (table.right, nil)));
+        print (table.aligned "  " sides report)
       )
   )
 
@@ -110,15 +108,12 @@ let blank : ref u8 -> bool :=
   | 32 -> true
   | _  -> false
 
-let row := (
-  name : string,
-  kind : string,
-  size : string
-)
+let cells : string -> string -> string -> list string / alloc, fail oom :=
+  | name kind size -> cons (name, cons (kind, cons (size, nil)))
 
-let read : list row -> str -> list row / alloc, fail oom, diverge :=
+let read : list (list string) -> str -> list (list string) / alloc, fail oom, diverge :=
   | rows part -> match fields.parse fields.joined part 0 with
-    | err _ -> cons (row (name := "", kind := "?", size := "damaged"), rows)
+    | err _ -> cons (cells "" "?" "damaged", rows)
     | ok (head, after) -> (
       let disposition := fields.value_of "Content-Disposition" head
         |> option.or_value "";
@@ -129,7 +124,7 @@ let read : list row -> str -> list row / alloc, fail oom, diverge :=
       let coding := fields.value_of "Content-Transfer-Encoding" head
         |> option.or_value "7bit";
       let size := length (string.view coding) (body_at after part);
-      cons (row (name := name, kind := kind, size := size), rows)
+      cons (cells name kind size, rows)
     )
 
 // A malformed suffix invalidates the whole field, including any
@@ -168,22 +163,3 @@ let length : str -> str -> string / alloc, diverge :=
 
 let join : string -> str -> string :=
   | before part -> "${before}${part}"
-
-let widen : (u32, u32, u32) -> ref row -> (u32, u32, u32) :=
-  | (a, b, c) it -> (width a it.name, width b it.kind, width c it.size)
-
-let width : u32 -> ref string -> u32 :=
-  | old value -> (
-    let n := utf8.count (string.view value);
-    match old < n with
-      | true  -> n
-      | false -> old
-  )
-
-let show : (u32, u32, u32) -> ref row -> () / log :=
-  | (a, b, c) it -> (
-    let name := fmt.left  a "${it.name}";
-    let kind := fmt.left  b "${it.kind}";
-    let size := fmt.right c "${it.size}";
-    println "${name}  ${kind}  ${size}"
-  )

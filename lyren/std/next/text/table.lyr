@@ -27,14 +27,64 @@ let cell := (
 
 // Emit one or more lines per row. Trim only final ASCII spaces.
 let {pub} aligned :
-  str -> ref (list side) -> list (list string) -> string / alloc, state, fail oom :=
-  | gap sides rows -> render false gap sides (unfold rows nil)
+  str -> ref (list side) -> list (list string) -> string / alloc, fail oom :=
+  | gap sides rows -> (
+    let room   := arena 4294967295;
+    let widths := mut (vec.empty_in room ());
+    let out    := mut (vec.empty_in room ());
+    let lines  := unfold rows nil;
+    measure 0 lines widths;
+    plain lines gap sides (vec.view widths) out;
+    normal.text_of out
+  )
+
+let plain :
+  list (list cell) -> str -> ref (list side) -> slice u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | nil _ _ _ _ -> ()
+  | (cons (line, rest)) gap sides widths out -> (
+    row gap 0 sides widths line out;
+    let stop := trim (vec.len out) (vec.view out);
+    vec.truncate stop out;
+    add "\n" out;
+    plain rest gap sides widths out
+  )
 
 // The first row supplies the headings. Escape pipes and replace internal
 // line breaks before measuring the source text of the Markdown table.
 let {pub} markdown :
-  ref (list side) -> list (list string) -> string / alloc, state, fail oom :=
-  | sides rows -> render true " | " sides (list.map escaped rows)
+  ref (list side) -> list (list string) -> string / alloc, fail oom, state :=
+  | sides rows -> (
+    let room   := arena 4294967295;
+    let widths := mut (vec.empty_in room ());
+    let out    := mut (vec.empty_in room ());
+    let lines  := list.map escaped rows;
+    measure 3 lines widths;
+    match vec.len widths with
+      | 0 -> ""
+      | _ -> (
+        barred lines true sides (vec.view widths) out;
+        normal.text_of out
+      )
+  )
+
+let barred :
+  list (list cell) -> bool -> ref (list side) -> slice u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state, state r :=
+  | nil _ _ _ _ -> ()
+  | (cons (line, rest)) first sides widths out -> (
+    add "| " out;
+    row " | " 0 sides widths line out;
+    add " |\n" out;
+    match first with
+      | true  -> (
+        add "| " out;
+        rules 0 sides widths out;
+        add " |\n" out
+      )
+      | false -> ();
+    barred rest false sides widths out
+  )
 
 let escaped : list string -> list cell / alloc, fail oom, state :=
   | row -> list.map quoted row
@@ -108,25 +158,6 @@ let part : u32 -> u32 -> str -> str :=
     | ok words -> words
     | err _    -> ""
 
-let render :
-  bool -> str -> ref (list side) -> list (list cell) ->
-    string / alloc, state, fail oom :=
-  | bars gap sides rows -> (
-    let room   := arena 4294967295;
-    let widths := mut (vec.empty_in room ());
-    let out    := mut (vec.empty_in room ());
-    let least  := match bars with
-      | true  -> 3
-      | false -> 0;
-    measure least rows widths;
-    match vec.len widths with
-      | 0 when bars -> ""
-      | _ -> (
-        draw rows bars true gap sides (vec.view widths) out;
-        normal.text_of out
-      )
-  )
-
 let measure :
   u32 -> ref (list (list cell)) -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
   | _ nil _ -> ()
@@ -155,32 +186,6 @@ let widen :
         | ok _  -> ()
         | err _ -> fail (oom ());
     widen least (at + 1) rest widths
-  )
-
-let draw :
-  list (list cell) -> bool -> bool -> str -> ref (list side) -> slice u32 ->
-    mut {r} (vec u8) -> () / alloc, state, fail oom, state r :=
-  | nil _ _ _ _ _ _ -> ()
-  | (cons (line, rest)) bars first gap sides widths out -> (
-    match bars with
-      | true  -> add "| " out
-      | false -> ();
-    row gap 0 sides widths line out;
-    match bars with
-      | true  -> add " |\n" out
-      | false -> (
-        let stop := trim (vec.len out) (vec.view out);
-        vec.truncate stop out;
-        add "\n" out
-      );
-    match bars ∧ first with
-      | true  -> (
-        add "| " out;
-        rules 0 sides widths out;
-        add " |\n" out
-      )
-      | false -> ();
-    draw rest bars false gap sides widths out
   )
 
 let row :
@@ -215,33 +220,30 @@ let following : ref {r} (list side) -> ref {r} (list side) :=
   | rest             -> rest
 
 let trim : u32 -> slice u8 -> u32 :=
-  | n bytes when 0 < n ∧ n ≤ slice.len bytes ∧ (bytes[n - 1] = 32) -> trim (n - 1) bytes
+  | n xs when 0 < n ∧ n ≤ slice.len xs ∧ (xs[n - 1] = 32) -> trim (n - 1) xs
   | n _ -> n
 
 let rules :
   u32 -> ref (list side) -> slice u32 -> mut {r} (vec u8) ->
-    () / alloc, state, fail oom, state r :=
+    () / alloc, fail oom, state, state r :=
   | at sides widths out when at < slice.len widths -> (
     match at with
       | 0 -> ()
       | _ -> add " | " out;
-    let one  := first_side sides;
-    let more := following sides;
-    let line := rule_of widths[at] one;
-    add (string.view line) out;
+    let one   := first_side sides;
+    let more  := following sides;
+    let start := vec.len out;
+    fill widths[at] "--------------------------------" out;
+    match start ≤ vec.len out with
+      | true  -> (
+        let rule := mut out[start..vec.len out];
+        let _    := mark rule one;
+        ()
+      )
+      | false -> fail (oom ());
     rules (at + 1) more widths out
   )
   | _ _ _ _ -> ()
-
-let rule_of : u32 -> side -> string / alloc, fail oom, state :=
-  | width one -> (
-    let room := arena 4294967295;
-    let out  := mut (vec.empty_in room ());
-    fill width "--------------------------------" out;
-    let rule := mut out[0..vec.len out];
-    let _    := mark rule one;
-    normal.text_of out
-  )
 
 let spaces : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | count out -> fill count "                                " out
