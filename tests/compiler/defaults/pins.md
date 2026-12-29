@@ -207,6 +207,19 @@ A failure in the argument leaves just the first owner in the caller.
 Overriding the failing initializer reaches the final field and returns
 the whole packet.
 
+The `residual` pins [move fields](../../../lyren/.x/spec/26-destruction.md)
+after a successful construction. Only the left initializer runs. The right
+owner comes from the argument. Moving either field leaves the other in
+the pair, so the two runs have the same drop frames but different
+[declaration names](probes/probes.lyr). Moving both into a tuple leaves
+nothing behind. A failure after moving the left field drops that local
+before the pair and its right field.
+
+Reading the moved field again or returning the incomplete pair fails
+the ownership check. Assigning a fresh owner to the hole allows the
+whole pair to escape. Its left field now holds 7 and the log still shows
+just one initialization.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -344,3 +357,10 @@ the whole packet.
 | [ahead_both](pins/ahead_both.lyr) | failure | Drop both arguments in reverse order. |
 | [ahead_arg](pins/ahead_arg.lyr) | failure | Release the first argument in the caller. |
 | [ahead_done](pins/ahead_done.lyr) | override | Drop the completed packet. |
+| [residual_left](pins/residual_left.lyr) | owned | Return the initialized field. |
+| [residual_right](pins/residual_right.lyr) | owned | Return the supplied field. |
+| [residual_both](pins/residual_both.lyr) | owned | Move both fields out. |
+| [residual_again](pins/residual_again.lyr) | owned | Refuse a second move. |
+| [residual_whole](pins/residual_whole.lyr) | owned | Refuse the incomplete pair. |
+| [residual_repair](pins/residual_repair.lyr) | owned | Replace the moved field. |
+| [residual_fail](pins/residual_fail.lyr) | failure | Drop the local before the pair. |
