@@ -7,7 +7,10 @@ let env.core.(
   num.(u8),
   option.(none, some),
 )
-let env.samples.(probe_at, remember_probe)
+let env.samples.(
+  measure_executable, native_slots, next_probe, probe_at, remember_probe,
+  warm_executable
+)
 let env.std.host.(exit, failure, success)
 
 let storage := arena 1024
@@ -34,7 +37,7 @@ let commands : () -> bool / alloc, fail oom, state, diverge :=
         let past    := remember_probe (mut data[0..144]) 5 11 args;
         let missing := remember_probe (mut data[0..144]) 2 0  args;
         let stored  := a ∧ d ∧ ¬cut ∧ ¬zero ∧ ¬past ∧ ¬missing;
-        stored ∧ selected data[0..144]
+        stored ∧ selected data[0..144] ∧ rotated data[0..144]
       )
       | _   -> false
   )
@@ -63,3 +66,32 @@ let selected : ref (slice u8) -> bool :=
       | _                        -> false
   )
   | _                              -> false
+
+// With only the first and last programs present, the cursor skips two
+// columns on warmup. Round one rotates past them and round seven starts
+// at the last program. All three visits must address the same commands.
+let rotated : ref (slice u8) -> bool / alloc, fail oom, state, diverge :=
+  | plans -> (
+    let times : vec u8 := mut (vec.empty_in storage ());
+    fill times;
+    match vec.len times with
+      | 144 -> (
+        let ok    := native_slots (mut times[0..144]) (11, 0, 0, 44);
+        let warm  := next_probe times[0..144] 0 1;
+        let one   := next_probe times[0..144] 1 0;
+        let seven := next_probe times[0..144] 7 0;
+        match (ok, warm, one, seven) with
+          | (
+            true,
+            warm_executable (4, 44),
+            measure_executable (1, 3, 108, 44),
+            measure_executable (7, 1, at,  exe)
+          ) -> (
+            match probe_at plans at exe with
+              | some ((1, 2, 9, 6, 5), (6, 16909060, 8)) -> true
+              | _                                        -> false
+          )
+          | _ -> false
+      )
+      | _   -> false
+  )
