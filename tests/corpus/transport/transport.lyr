@@ -10,12 +10,19 @@ let env.core.(
   option.(none, option, some),
 )
 
-// Check the span and measure the result before allocating. Empty input
-// has no final quartet. Validate the symbols while copying below.
-let {pub} source_size : ref (slice u8) -> u32 -> u32 -> option u32 :=
+// Return a count only after checking the complete field. Both adapters
+// reject malformed input even when the source exceeds a scanner limit.
+// Each output byte follows at least two input symbols, so the write
+// cursor always trails the next symbol to read.
+let {pub} read_source : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
   | b i n when i ≤ slice.len b ∧ n ≤ slice.len b - i -> (
     match mod n 4 with
-      | 0 -> some (div n 4 * 3 - fillers b i (i + n))
+      | 0 -> (
+        let pad := fillers b i (i + n);
+        match read_symbols b i (i + n - pad) i 64 0 with
+          | true  -> some (div n 4 * 3 - pad)
+          | false -> none
+      )
       | _ -> none
   )
   | _ _ _ -> none
@@ -27,13 +34,6 @@ let fillers : ref (slice u8) -> u32 -> u32 -> u32 :=
       | _                                                              -> 1
   )
   | _ _ _ -> 0
-
-// Decode in place. Each output byte follows at least two input symbols,
-// so the write cursor always trails the next symbol to read.
-let {pub} read_source : mut (slice u8) -> u32 -> u32 -> bool / state :=
-  | b i n -> match source_size b i n with
-    | some _ -> read_symbols b i (i + n - fillers b i (i + n)) i 64 0
-    | _      -> false
 
 // The first symbol of each four contributes only carry. Each later
 // symbol finishes one byte and leaves four, two or zero unused bits.

@@ -54,7 +54,9 @@ the file, even when the buffer is larger. After reading the other fields,
 each adapter decodes in place inside the JSON arena. [The copy](source.lyr)
 keeps every byte, including zero and invalid UTF-8. Only the literal scanner
 gets an extra zero. The boundary program checks both copies, the alphabet
-and padding, and refuses nonzero unused bits.
+and padding, and refuses nonzero unused bits. A malformed field fails
+decoding even if its length would exceed the literal scanner's 4096-byte
+limit. A valid source above that limit is unsupported by that scanner.
 
 ## Native conformance runner
 
