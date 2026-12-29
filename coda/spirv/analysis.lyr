@@ -20,6 +20,12 @@ let env.package.graph.words
 
 let env.package.spirv.facts
 
+let env.package.spirv.grid
+
+let env.package.spirv.views
+
+let env.package.spirv.dependence
+
 let env.package.spirv.request
 
 let env.package.spirv.functions
@@ -59,13 +65,19 @@ let conflict : bytes -> u32 :=
 
 let {pub} plan : bytes -> u32 :=
   | b -> (
-    let _     := functions.collect b;
-    let first := visit b 0 512;
-    let bound := floats.plan b first;
-    match conflict b with
+    let _      := functions.collect b;
+    let first  := visit b 0 512;
+    let bound  := floats.plan b first;
+    let status := match grid.active b with
+      | true  -> (let _ := views.validate b; dependence.check b)
+      | false -> match conflict b with
+        | 0 -> 0
+        | _ -> 1;
+    match status with
       | 0 -> bound
-      | _ when request.mode b = 65 -> 0
-      | _                          -> text.stop "unsupported cross-lane dependence"
+      | _ when request.mode b = 65 -> status - 1
+      | 2 -> text.stop "unsupported unproved independence"
+      | _ -> text.stop "unsupported cross-lane dependence"
   )
 
 let visit : bytes -> u32 -> u32 -> u32 :=
@@ -103,7 +115,7 @@ let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n i control -> match i with
     | _ when i = cells.load b (flow.start b n) -> 0
     | _ -> (
-      let _ := facts.parameter b n i;
+      let _      := facts.parameter b n i;
       let offset := 4 + 2 * i;
       let mask   := match n with
         | 0 -> argument i
@@ -142,9 +154,8 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let test   := apply b (at + 6) (functions.branch_mask b f) 0;
           (result, union control test)
         )
-        | op when op < 18 -> (
+        | op when op < 18 ->
           (union (operand b (at + 2)) (operand b (at + 4)), control)
-        )
         | op when words.taken op = 2 ->
           (union (operand b (at + 2)) (operand b (at + 4)), control)
         | _                          -> (operand b (at + 2), control);
@@ -167,7 +178,9 @@ let variation : bytes -> u32 -> u32 -> u32 :=
 let {pub} report : bytes -> u32 -> u32 :=
   | b bound -> match bound with
     | 0 -> text.show "serial: cross-lane dependence\n"
-    | _ -> report_stages b 0 (variation b 0 0) 0
+    | 1 -> text.show "inconclusive: unproved independence\n"
+    | _ when grid.active b -> views.report b
+    | _                    -> report_stages b 0 (variation b 0 0) 0
 
 let report_stages : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i varying control -> match i with

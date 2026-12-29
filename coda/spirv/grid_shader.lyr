@@ -1,0 +1,204 @@
+// Emit a three-dimensional invocation grid. Views occupy IDs 128..383
+// in four groups of four. Only destinations store, and only after every
+// application has consumed the old input values.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.spirv.grid
+
+let env.package.spirv.views
+
+let env.package.spirv.kernel
+
+let env.package.spirv.emit
+
+let env.package.spirv.layout
+
+let env.package.spirv.body
+
+let {pub} record : bytes -> u32 :=
+  | b -> (
+    let _ := emit.word 844121932; // LGP2
+    let _ := emit.word (grid.dimension b 0);
+    let _ := emit.word (grid.dimension b 1);
+    let _ := emit.word (grid.dimension b 2);
+    let _ := emit.word (grid.buffers b);
+    let _ := emit.word (grid.jobs    b);
+    let _ := emit.word 0;
+    let _ := emit.word 0;
+    let _ := fields b 0 0;
+    fields b 0 1
+  )
+
+let fields : bytes -> u32 -> u32 -> u32 :=
+  | b k field -> match k with
+    | 4 -> 0
+    | _ -> (
+      let _ := match field with
+        | 0 -> emit.word (grid.length b k)
+        | _ -> emit.word (grid.access b k);
+      fields b (k + 1) field
+    )
+
+let base : u32 -> u32 :=
+  | i -> 128 + 16 * i
+
+let coordinate : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> kernel.index
+    | 1 -> 122
+    | 2 -> 123
+    | _ -> 119 + k - 3
+
+let {pub} declare : bytes -> u32 :=
+  | b -> (
+    let _ := emit.three 43 kernel.uint 119 (grid.dimension b 0);
+    let _ := emit.three 43 kernel.uint 120 (grid.dimension b 1);
+    let _ := emit.three 43 kernel.uint 121 (grid.dimension b 2);
+    let _ := emit.three 43 33 79 0;
+    constants b 0
+  )
+
+let constants : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = 4 * grid.jobs b -> 0
+    | _ -> (
+      let id := base i;
+      let _  := match grid.mode b i with
+        | 0 -> (
+          let _ := emit.three 43 kernel.uint id (grid.offset b i);
+          let _ := emit.three 43 kernel.uint (id + 1) (grid.stride b i 0);
+          let _ := emit.three 43 kernel.uint (id + 2) (grid.stride b i 1);
+          emit.three 43 kernel.uint (id + 3) (grid.stride b i 2)
+        )
+        | 1 -> 0
+        | _ -> emit.three 43 kernel.uint id (grid.length b (grid.binding b i));
+      let next := match i % 4 = grid.arity b (i - i % 4) with
+        | true  -> i - i % 4 + 4
+        | false -> i + 1;
+      constants b next
+    )
+
+// A standalone shader uses the same dimensions as the dependence proof,
+// even when its host launches extra workgroups.
+let {pub} launch : bytes -> u32 :=
+  | b -> (
+    let _ := emit.four 81  kernel.uint    122 kernel.position 1;
+    let _ := emit.four 81  kernel.uint    123 kernel.position 2;
+    let _ := emit.four 176 kernel.boolean 124 kernel.index    119;
+    let _ := emit.four 176 kernel.boolean 125 122 120;
+    let _ := emit.four 176 kernel.boolean 126 123 121;
+    let _ := emit.four 167 kernel.boolean 127 124 125;
+    let _ := emit.four 167 kernel.boolean 27  127 126;
+    let _ := emit.two 247 29 0;
+    let _ := emit.three 250 27 28 29;
+    let _ := emit.one 248 28;
+    let _ := jobs b 0;
+    let _ := stores b 0;
+    let _ := emit.one 249 29;
+    emit.one 248 29
+  )
+
+let jobs : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = 4 * grid.jobs b -> 0
+    | _ -> (
+      let n := grid.arity b i;
+      let _ := loads b (i + 1) n;
+      let _ := body.call_start b (views.target b i) (base i + 15) n;
+      let _ := arguments b (i + 1) n;
+      jobs b (i + 4)
+    )
+
+let arguments : bytes -> u32 -> u32 -> u32 :=
+  | b i left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match grid.mode b i with
+        | 1 -> emit.word (coordinate (grid.argument b i))
+        | _ -> emit.word (base i + 15);
+      arguments b (i + 1) (left - 1)
+    )
+
+let pointer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k id index -> (
+    let t := match grid.kind b k with
+      | 0 -> kernel.element
+      | _ -> 37;
+    emit.five 65 t id (72 + k) kernel.zero index
+  )
+
+let stores : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = 4 * grid.jobs b -> 0
+    | _ -> (
+      let id := base i;
+      let at := affine b i 0 id;
+      let _  := pointer b (grid.binding b i) (id + 10) at;
+      let _  := emit.two 62 (id + 10) (id + 15);
+      stores b (i + 4)
+    )
+
+let affine : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i k sum -> match k with
+    | 3 -> sum
+    | _ when views.step b i k = 0 -> affine b i (k + 1) sum
+    | _ -> (
+      let id   := base i + 4 + 2 * k;
+      let term := match grid.stride b i k with
+        | 1 -> coordinate k
+        | _ -> (
+          let _ := emit.four 132 kernel.uint id (coordinate k) (base i + 1 + k);
+          id
+        );
+      let _ := emit.four 128 kernel.uint (id + 1) sum term;
+      affine b i (k + 1) (id + 1)
+    )
+
+let loads : bytes -> u32 -> u32 -> u32 :=
+  | b i left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let k  := grid.binding b i;
+      let t  := layout.kind (grid.kind b k);
+      let id := base i;
+      let _  := match grid.mode b i with
+        | 0 -> (
+          let at := affine b i 0 id;
+          let _  := pointer b k (id + 10) at;
+          emit.three 61 t (id + 15) (id + 10)
+        )
+        | 1 -> 0
+        | _ -> gather b i k t id;
+      loads b (i + 1) (left - 1)
+    )
+
+// Dynamic indices use zero padding. Clamp the address before forming the
+// pointer. The dummy read at 0 is valid because lengths are positive and
+// dependence analysis treats the entire source as a possible footprint.
+let gather : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i k t id -> (
+    let _ := match grid.mode b i with
+      | 2 -> (
+        let _ := body.call_start b (views.target b i) (id + 7) 3;
+        let _ := emit.word kernel.index;
+        let _ := emit.word 122;
+        emit.word 123
+      )
+      | _ -> (
+        let _ := emit.four 132 kernel.uint (id + 1) 120 123;
+        let _ := emit.four 128 kernel.uint (id + 2) 122 (id + 1);
+        let _ := emit.four 132 kernel.uint (id + 3) 119 (id + 2);
+        let _ := emit.four 128 kernel.uint (id + 4) kernel.index (id + 3);
+        let _ := pointer b (grid.argument b i) (id + 5) (id + 4);
+        emit.three 61 kernel.uint (id + 7) (id + 5)
+      );
+    let zero := match t with
+      | 3 -> kernel.zero
+      | _ -> 79;
+    let _ := emit.four 176 kernel.boolean (id + 8) (id + 7) id;
+    let _ := emit.five 169 kernel.uint (id + 9) (id + 8) (id + 7) kernel.zero;
+    let _ := pointer b k (id + 10) (id + 9);
+    let _ := emit.three 61 t (id + 11) (id + 10);
+    emit.five 169 t (id + 15) (id + 8) (id + 11) zero
+  )

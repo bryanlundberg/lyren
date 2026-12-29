@@ -1,0 +1,222 @@
+// Each written address must belong to just one invocation. All reads in
+// that invocation precede all stores. Different bindings must be disjoint
+// on the host. Return 0 for a proof, 1 for a witness, 2 for unknown.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.spirv.grid
+
+let env.package.spirv.views
+
+let {pub} check : bytes -> u32 :=
+  | b -> match volume b 0 1 with
+    | 0 -> 0
+    | 1 -> 0
+    | n -> outputs b 0 n
+
+// Bound the exact comparison, without ever multiplying large dimensions.
+let volume : bytes -> u32 -> u32 -> u32 :=
+  | b axis count -> match axis with
+    | 3 -> count
+    | _ -> match grid.dimension b axis with
+      | 0 -> 0
+      | n when 4096 / count < n -> 4097
+      | n -> volume b (axis + 1) (n * count)
+
+let outputs : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match i with
+    | _ when i = 4 * grid.jobs b -> 0
+    | _ -> match injective b i 0 1 2 with
+      | 0 -> others b i 0 n
+      | 1 -> 1
+      | _ -> match exact b i i n with
+        | 0 -> others b i 0 n
+        | k -> k
+
+let others : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i j n -> match j with
+    | _ when j = 4 * grid.jobs b -> outputs b (i + 4) n
+    | _ -> (
+      let next := match j % 4 = grid.arity b (j - j % 4) with
+        | true  -> j - j % 4 + 4
+        | false -> j + 1;
+      let dest   := grid.binding b i;
+      let status := match grid.mode b j with
+        | 1 -> 0
+        | 3 when grid.argument b j = dest -> 2
+        | _ when grid.binding b j = dest  -> match grid.mode b j with
+          | 0 -> compare b i j n
+          | _ -> 2
+        | _                               -> 0;
+      match status with
+        | 0 -> others b i next n
+        | k -> k
+    )
+
+let gcd : u32 -> u32 -> u32 :=
+  | a b -> match b with
+    | 0 -> a
+    | _ -> gcd b (a % b)
+
+let magnitude : u32 -> u32 :=
+  | x -> match x < 2147483648 with
+    | true  -> x
+    | false -> 0 - x
+
+let stride : bytes -> u32 -> u32 -> u32 :=
+  | b i axis -> magnitude (views.step b i axis)
+
+let period : bytes -> u32 -> u32 :=
+  | b i -> gcd (stride b i 0) (gcd (stride b i 1) (stride b i 2))
+
+// Suppose two invocations differ by (dx, dy, dz) but hit the same
+// word. Then sx*dx = -sy*dy - sz*dz. Exclude a nonzero dx by the span
+// or the period of the right side. Try every choice of first axis.
+let injective : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i x y z -> match true with
+    | _ when pair b i x y = 1   -> 1
+    | _ when pair b i x z = 1   -> 1
+    | _ when pair b i y z = 1   -> 1
+    | _ when no_delta b i x y z -> 0
+    | _ when no_delta b i y x z -> 0
+    | _ when no_delta b i z x y -> 0
+    | _                         -> 2
+
+let no_delta : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i x y z -> (
+    let sx   := stride b i x;
+    let sy   := stride b i y;
+    let sz   := stride b i z;
+    let span := sy * (grid.dimension b y - 1) + sz * (grid.dimension b z - 1);
+    match grid.dimension b x with
+      | 1                -> true
+      | _ when span < sx -> true
+      | _ when sx = 0    -> false
+      | n -> (
+        let g := gcd sy sz;
+        n - 1 < g / gcd g sx
+      )
+  )
+
+// The least nonzero solution for two nonzero strides has absolute
+// coordinates (sy/g, sx/g). Its sign can be chosen independently of
+// the origin by taking the two appropriate corners of the difference.
+let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i x y -> (
+    let a := stride b i x;
+    let c := stride b i y;
+    let g := gcd a c;
+    match g with
+      | 0 when grid.dimension b x = 1 -> match grid.dimension b y with
+        | 1 -> 0
+        | _ -> 1
+      | 0 -> 1
+      | _ when grid.dimension b x - 1 < c / g -> 0
+      | _ when grid.dimension b y - 1 < a / g -> 0
+      | _                                     -> 1
+  )
+
+let identical : bytes -> u32 -> u32 -> bool :=
+  | b i j -> match grid.offset b i - grid.offset b j with
+    | 0 when views.step b i 0 = views.step b j 0 ->
+      match views.step b i 1 = views.step b j 1 with
+        | true  -> views.step b i 2 = views.step b j 2
+        | false -> false
+    | _                                          -> false
+
+// Every difference between two addresses is the difference of the
+// offsets modulo the gcd of all active strides. Overlapping intervals
+// can still be independent, for example even and odd fields of a record.
+let compare : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i j n -> match identical b i j with
+    | true  -> 0
+    | false -> (
+      let (a, c) := views.footprint b i;
+      let (d, e) := views.footprint b j;
+      let g   := gcd (period b i) (period b j);
+      let gap := magnitude (grid.offset b i - grid.offset b j);
+      match true with
+        | _ when c < d       -> 0
+        | _ when e < a       -> 0
+        | _ when g = 0       -> exact b i j n
+        | _ when gap % g = 0 -> exact b i j n
+        | _                  -> 0
+    )
+
+// Compress a written footprint by its stride gcd. For modest domains
+// record each owner in a table of at most 128 KiB after the value facts.
+// A sparse, tiny domain can use the quadratic comparison instead. Never
+// use absence of a witness on just a prefix as evidence of independence.
+let owners := places.other_code + 1500000
+
+let exact : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i j n -> match period b i with
+    | 0 -> 1
+    | g -> (
+      let (lo, hi) := views.footprint b i;
+      let width := (hi - lo) / g + 1;
+      match n with
+        | _ when width < n -> 1
+        | 4097             -> 2
+        | _ when width < 65537 -> (
+          let _ := cells.clear b owners (owners + 2 * width);
+          match remember b i n lo g 0 with
+            | 1 -> 1
+            | _ -> lookup b j n lo hi g 0
+        )
+        | _ when n < 129 -> compare_from b i j n 0
+        | _              -> 2
+    )
+
+let remember : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i n lo g k -> match k with
+    | _ when k = n -> 0
+    | _ -> (
+      let at := owners + 2 * ((address b i k - lo) / g);
+      match cells.load b at with
+        | 0 -> (
+          let _ := cells.store b at (k + 1);
+          remember b i n lo g (k + 1)
+        )
+        | _ -> 1
+    )
+
+let lookup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b j n lo hi g k -> match k with
+    | _ when k = n -> 0
+    | _ -> (
+      let d     := address b j k - lo;
+      let owner := match d with
+        | _ when hi - lo < d -> 0
+        | _ when d % g = 0   -> cells.load b (owners + 2 * (d / g))
+        | _                  -> 0;
+      match owner with
+        | 0 -> lookup b j n lo hi g (k + 1)
+        | _ when owner = k + 1 -> lookup b j n lo hi g (k + 1)
+        | _                    -> 1
+    )
+
+let compare_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i j n k -> match k with
+    | _ when k = n -> 0
+    | _ when hits b j n k (address b i k) 0 -> 1
+    | _                                     -> compare_from b i j n (k + 1)
+
+let hits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b j n k at r -> match r with
+    | _ when r = n              -> false
+    | _ when r = k              -> hits b j n k at (r + 1)
+    | _ when address b j r = at -> true
+    | _                         -> hits b j n k at (r + 1)
+
+let address : bytes -> u32 -> u32 -> u32 :=
+  | b i k -> (
+    let w := grid.dimension b 0;
+    let h := grid.dimension b 1;
+    grid.offset b i + k % w * grid.stride b i 0 +
+      k / w % h * grid.stride b i 1 + k / w / h * grid.stride b i 2
+  )

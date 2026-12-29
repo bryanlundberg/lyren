@@ -5,6 +5,8 @@ The kernel functions are ordinary, checked Lyren exports. The plan selects
 them and specifies how to read and write the arrays. A [Vulkan host](vulkan.c)
 performs the dispatch. No GPU, SDK or driver is needed to build the shader.
 
+See [grids](grid.md) for multiple results, coordinates and indirect reads.
+
 ## A vector and a scalar
 
 Follow [Try it](../../../coda/spirv/README.md#try-it) through the build of the

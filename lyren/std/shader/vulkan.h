@@ -66,8 +66,8 @@ static uint32_t *buffer(VkPhysicalDevice gpu, VkDevice device,
 
 // Each binding owns distinct storage. An in-place output reuses one binding.
 static int launch(const uint32_t *shader, size_t length, uint32_t size,
-                  uint32_t tile, uint32_t count, struct binding *bindings,
-                  int identify) {
+                  uint32_t tile, uint32_t height, uint32_t depth, uint32_t count,
+                  struct binding *bindings, int identify) {
   uint32_t groups = size ? (size - 1) / (64 * tile) + 1 : 1;
   VkApplicationInfo app = {
     .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1,
@@ -91,7 +91,9 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
   vkGetPhysicalDeviceProperties(gpu, &props);
   if (identify)
     fprintf(stderr, "%s (device type %d)\n", props.deviceName, props.deviceType);
-  if (groups > props.limits.maxComputeWorkGroupCount[0]) return 1;
+  if (groups > props.limits.maxComputeWorkGroupCount[0] ||
+      height > props.limits.maxComputeWorkGroupCount[1] ||
+      depth > props.limits.maxComputeWorkGroupCount[2]) return 1;
   for (uint32_t i = 0; i < count; ++i)
     if (bindings[i].words > props.limits.maxStorageBufferRange / 4) return 1;
   if (props.apiVersion < VK_API_VERSION_1_1) return 1;
@@ -198,7 +200,7 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout,
                           0, 1, &set, 0, NULL);
   vkCmdPushConstants(cmd, pipeline_layout, compute, 0, 4, &size);
-  vkCmdDispatch(cmd, groups, 1, 1);
+  vkCmdDispatch(cmd, groups, height, depth);
   VkMemoryBarrier barrier = {
     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
     .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,

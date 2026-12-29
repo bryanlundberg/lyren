@@ -60,17 +60,20 @@ let answer_line : bytes -> bytes -> task -> u32 :=
 
 let build_tools : bytes -> u32 :=
   | dir -> (
-    let _ := build_texts dir;
-    let _ := build_graph dir "check";
-    let _ := build_graph dir "compile";
-    let _ := build_wide dir "coda/spirv/compile_main.lyr"   "spirv";
-    let _ := build_tool dir "lyren/std/shader/dispatch.lyr" "dispatch";
-    let _ := observe dir (append_bytes dir "dispatch") "" 0 "D4 5 eb + mix square\n";
-    let _ := build_tool dir (graph_file "operand_places.lyr") "operand_places";
-    let _ := build_tool dir (graph_file "numbers.lyr")        "numbers";
-    let _ := build_tool dir (graph_file "floats.lyr")         "floats";
-    let _ := build_tool dir (graph_file "paths.lyr") "paths";
-    let _ := build_writer dir "limits";
+    let _    := build_texts dir;
+    let _    := build_graph dir "check";
+    let _    := build_graph dir "compile";
+    let _    := build_wide dir "coda/spirv/compile_main.lyr"   "spirv";
+    let _    := build_tool dir "lyren/std/shader/dispatch.lyr" "dispatch";
+    let _    := observe dir (append_bytes dir "dispatch") "" 0 "D4 5 eb + mix square\n";
+    let _    := build_tool dir "lyren/std/shader/transpose.lyr" "transpose";
+    let grid := "DG 3 2 1 6,6,6 square 1:0:1:3:0 0:0:1:3:0 mix 2:0:2:1:0 x,y\n";
+    let _    := observe dir (append_bytes dir "transpose") "" 0 grid;
+    let _    := build_tool dir (graph_file "operand_places.lyr") "operand_places";
+    let _    := build_tool dir (graph_file "numbers.lyr")        "numbers";
+    let _    := build_tool dir (graph_file "floats.lyr")         "floats";
+    let _    := build_tool dir (graph_file "paths.lyr") "paths";
+    let _    := build_writer dir "limits";
     build_writer dir "apart"
   )
 
@@ -207,7 +210,7 @@ let shader_line : bytes -> bytes -> u32 :=
 
 // A kernel row gives the request line and either an answer or a short
 // trace. Read the binary by instruction lengths, independently of the
-// writer. A dispatch also fixes all eight words of the host interface.
+// writer. A dispatch also fixes the words of the host interface.
 let kernel_line : bytes -> bytes -> u32 :=
   | dir line -> (
     let wire   := module_path dir (part line 1) |> load;
@@ -232,9 +235,11 @@ let check_trace : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := save path input;
     let _      := run dir (append_bytes dir "spirv") path out 0;
     let bytes  := load out;
-    let offset := match starts_with (part line 2) "D" with
-      | true  -> dispatch_header bytes
-      | false -> 0;
+    let prefix := part line 2;
+    let offset := match true with
+      | _ when starts_with prefix "DG" -> grid_header bytes
+      | _ when starts_with prefix "D"  -> dispatch_header bytes
+      | _                              -> 0;
     let _     := require (get4 (bytes, offset) = 119734787) "SPIR-V magic";
     let trace := shader_ops bytes (offset + 20) tag;
     let _     := require (same trace (part line 3)) trace;
@@ -263,6 +268,18 @@ let dispatch_header : bytes -> u32 :=
     let rest   := octets "02 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00";
     let _ := require (starts_with bytes (append_bytes header rest)) "dispatch header";
     32
+  )
+
+let grid_header : bytes -> u32 :=
+  | bytes -> (
+    let shape := octets "4c 47 50 32 03 00 00 00 02 00 00 00 01 00 00 00";
+    let jobs  := octets "03 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00";
+    let words := octets "06 00 00 00 06 00 00 00 06 00 00 00 00 00 00 00";
+    let modes := octets "01 00 00 00 02 00 00 00 02 00 00 00 00 00 00 00";
+    let head  := append_bytes shape jobs;
+    let full  := append_bytes head (append_bytes words modes);
+    let _     := require (starts_with bytes full) "grid dispatch header";
+    64
   )
 
 let shader_ops : bytes -> u32 -> bytes -> bytes :=

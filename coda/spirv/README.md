@@ -5,7 +5,8 @@ writes a little-endian SPIR-V 1.3 compute shader for Vulkan 1.1. The default
 maps one export over one to three arrays. A
 [Lyren kernel and dispatch](../../lyren/std/shader/compute.md) can select
 exports, fuse stages, choose the tile size and reuse an input for the result.
-Compiling the module needs only Lyren.
+A [grid](#grids) maps up to four results over a box with strided views,
+computed indices and gather reads. Compiling the module needs only Lyren.
 
 ## Try it
 
@@ -78,7 +79,8 @@ smallest signed word. Integer division and remainder require a divisor proven no
 [bit masks](../graph/bit_facts.lyr) at instructions and forward joins.
 A dominating switch can exclude zero directly or through a comparison.
 Dynamic signed division selects a safe numerator and denominator before
-executing the divide, even for the pair INT_MIN and −1. Signed remainder subtracts the product of quotient and divisor
+executing the divide, even for the pair INT_MIN and −1. Signed remainder
+subtracts the product of quotient and divisor
 from the dividend. Even an unused result must pass these checks since
 a [Coda trap](../.x/spec/semantics.md#traps-and-order) would end the run.
 
@@ -209,6 +211,84 @@ allocates distinct buffers. Synchronize shader writes before host readback.
 See the [Vulkan compute guide](https://docs.vulkan.org/guide/latest/compute_shaders.html)
 and the [SPIR-V specification](https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html).
 
+## Grids
+
+[Grid requests](grid.lyr) use the same checked scalar functions and leave
+the original map interface unchanged. A line has one space between fields
+and ends in LF. Use `AG` to analyze, `KG` for the shader or `DG` for the
+record and shader. Use decimal numbers. For example, this request computes
+two results over six points, storing the second in transposed order.
+
+```text
+DG 3 2 1 6,6,6 square 1:0:1:3:0 0:0:1:3:0 mix 2:0:2:1:0 x,y
+```
+
+After the mode come width, height, depth and a comma-separated list of
+one to four buffer lengths in words. Width is 0 through 2,147,483,647.
+Height and depth are 1 through 65,535. Each length is 1 through 1,073,741,823.
+Every buffer has at least one use and a consistent element type. Distinct
+bindings must represent disjoint storage. Use the device limits too.
+
+Each of one to four jobs gives the export, an output view and one to three
+arguments separated by commas. Up to eight export names can occur in the
+line, including index functions. Use printable ASCII without space or comma
+and at most 96 bytes per name. All jobs read the initial buffer contents.
+Each invocation then stores its results in job order, so its last write to
+the same word wins. Output locations can be sparse. Other words keep their
+previous contents.
+
+| Argument | Meaning at (x, y, z) |
+| --- | --- |
+| `k:b:s:t:u` | Element b + sx + ty + uz of binding k. Outputs also have this form. The offset is nonnegative. Strides can be negative. Magnitudes are at most 2,147,483,647. |
+| `x`, `y`, `z` | Unsigned coordinates, starting at zero |
+| `w`, `h`, `d` | Width, height, depth |
+| `k@f` | Use the unsigned result of the three-word export f(x,y,z) as an index into k |
+| `k#j` | Use word x + w(y + hz) from i32 binding j as an index into k |
+
+[Views](views.lyr) checks every affine address before emission, including
+the complete index array of a gather. A dynamic index outside its source
+returns positive zero. [The writer](grid_shader.lyr) selects address zero
+before forming the pointer, then masks the result. These are explicit
+zero-padded reads. They do not change Coda heap operations or their traps.
+
+### Independence
+
+For a nonempty box, start at the offset and add each axis span to its
+lower or upper endpoint according to the sign. Check room by division
+before each product. This also establishes that all intermediate sums
+stay in range. The shader uses 32-bit modular arithmetic for negative steps.
+
+[Dependence analysis](dependence.lyr) checks every writer against itself
+and all readers and writers of that binding, across jobs as well.
+
+- Two points at the same address differ by a vector satisfying
+  `sx*dx + sy*dy + sz*dz = 0`. Try separating one axis by span or by
+  the least possible nonzero difference from the other two strides' gcd.
+  For a pair of axes the primitive solution has magnitudes
+  `(|sy|/g, |sx|/g)`, where g is their gcd. Test both against the box.
+- Once a write is injective, an identical access can touch that word only
+  in the same invocation. Disjoint intervals and distinct residues modulo
+  the common stride gcd also establish independence.
+- For up to 4,096 points and a footprint of up to 65,536 stride units,
+  record owners and compare them exactly in at most 128 KiB of scratch.
+  Very sparse views of at most 128 points can use pairwise comparison.
+  An empty grid or a single point has no cross-invocation conflict.
+
+A witnessed collision gives `serial: cross-lane dependence`. Unknown cases,
+including dynamic reads of a written buffer with multiple invocations,
+give `inconclusive: unproved independence`. Both refuse shader generation.
+These are compiler checks under the host contract, without a formal proof.
+
+### Grid dispatch record
+
+The 16 little-endian words preceding the SPIR-V are the four bytes `LGP2`,
+the three dimensions, the number of bindings, the number of jobs, two
+reserved zeros, four lengths and four access masks (read 1, write 2, both 3).
+Unused fields are zero. Supply the width as the existing push constant.
+Launch ceil(width/64) × height × depth groups of 64 × 1 × 1 and skip
+zero width. The shader guards all axes against the compiled dimensions.
+See the [Lyren example and Vulkan replay](../../lyren/std/shader/grid.md).
+
 ## Tests
 
 [Suite 3](../../tests/compiler/coda/graph/spirv.txt) compares the complete
@@ -225,8 +305,9 @@ and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
 (`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
 branches (`J`) and switches (`W`). [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
 need a separate continue block when the body ends at another construct's merge. The
-dispatch case also checks the eight words preceding the shader and the
-request from the [Lyren example](../../lyren/std/shader/dispatch.lyr).
+dispatch cases also check both record formats and the requests from the
+[map](../../lyren/std/shader/dispatch.lyr) and [grid](../../lyren/std/shader/transpose.lyr)
+examples.
 
 For `run`, a [small model](../../tests/compiler/coda/graph/shader_math.lyr)
 executes the scalar code in the generated shader on the matching 32-bit

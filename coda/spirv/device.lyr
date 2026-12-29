@@ -1,8 +1,13 @@
 // Descriptor set zero has one storage buffer per input and, for a
 // separate output, one more. IDs 33..37 describe f32 storage, 72..75
 // are bindings. The wrapper and its constants fit below function bodies.
+let env.core.bool.(true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.spirv.grid
+
+let env.package.spirv.grid_shader
+
 let env.package.spirv.request
 
 let env.package.spirv.functions
@@ -23,11 +28,13 @@ let env.package.spirv.dispatch
 
 let buffers : bytes -> u32 :=
   | b -> match request.output b with
+    | _ when grid.active b        -> grid.buffers b
     | i when i = request.inputs b -> i + 1
     | _                           -> request.inputs b
 
 let kind : bytes -> u32 -> u32 :=
   | b i -> match i with
+    | _ when grid.active b        -> grid.kind b i
     | _ when i = request.inputs b -> functions.result b (request.last b)
     | _                           -> functions.input b (request.first b) i
 
@@ -38,6 +45,7 @@ let {pub} compile : bytes -> u32 :=
       | 65 -> analysis.report b bound
       | _  -> (
         let _ := match request.mode b with
+          | 68 when grid.active b -> grid_shader.record b
           | 68 -> record b
           | _  -> 0;
         let _ := declare b bound;
@@ -46,7 +54,9 @@ let {pub} compile : bytes -> u32 :=
         let _ := emit.three 59 kernel.input_pointer kernel.global_id 1;
         let _ := variables b 0;
         let _ := kernel.launch 0;
-        let _ := tiles b;
+        let _ := match grid.active b with
+          | true  -> grid_shader.launch b
+          | false -> tiles b;
         let _ := emit.none 253;
         let _ := emit.none 56;
         let _ := floats.helpers b;
@@ -89,6 +99,7 @@ let declare : bytes -> u32 -> u32 :=
     let _ := emit.three 32 36 12 35;
     let _ := emit.three 32 37 12 33;
     match request.tile b with
+      | _ when grid.active b -> grid_shader.declare b
       | 1 -> 0
       | t -> (
         let _ := emit.three 43 kernel.uint 76 63;
@@ -102,6 +113,10 @@ let bindings : bytes -> u32 -> u32 :=
     | _ when i = buffers b -> 0
     | _ -> (
       let mode := match i with
+        | _ when grid.active b -> match grid.access b i with
+          | 1 -> 24
+          | 2 -> 25
+          | _ -> 0
         | _ when i = request.inputs b -> 25
         | _ when i = request.output b -> 0
         | _                           -> 24;

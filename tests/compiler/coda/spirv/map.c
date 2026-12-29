@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
     if (size > count) continue;
     memcpy(source, inputs, sizeof(inputs));
     for (unsigned i = 0; i < capacity; ++i) output[i] = ~expected[i];
-    if (launch(shader, length, size, 1, 2, bindings, k == 0)) return 1;
+    if (launch(shader, length, size, 1, 1, 1, 2, bindings, k == 0)) return 1;
     for (unsigned i = 0; i < capacity; ++i) {
       uint32_t want = i < size ? expected[i] : ~expected[i];
       if (source[i] != inputs[i] || output[i] != want) {

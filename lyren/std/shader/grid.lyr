@@ -1,0 +1,97 @@
+// Serialize a checked grid description without needing the Vulkan SDK.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.std.shader.compute.(gpu_decimal, gpu_letters)
+let {pub} env.std.shader.views.(
+  step, forward, backward, view, affine_view, source, load, indexed, gather,
+  x_coord, y_coord, z_coord, width, height, depth, job, apply, shape, grid, valid_grid,
+)
+
+let {pub} analyze_grid : shape -> u32 :=
+  | plan -> grid_request plan 65
+
+let {pub} grid_shader : shape -> u32 :=
+  | plan -> grid_request plan 75
+
+let {pub} dispatch_grid : shape -> u32 :=
+  | plan -> grid_request plan 68
+
+let grid_request : shape -> u32 -> u32 :=
+  | plan mode -> match valid_grid plan with
+    | false -> write 256
+    | true  -> match plan with
+      | grid (w, h, d, lengths, jobs) -> (
+        let _ := write mode;
+        let _ := write 71;
+        let _ := grid_number 32 w;
+        let _ := grid_number 32 h;
+        let _ := grid_number 32 d;
+        let _ := write_lengths lengths 32;
+        write_jobs jobs
+      )
+
+let grid_number : u32 -> u32 -> u32 :=
+  | separator n -> (let _ := write separator; gpu_decimal n)
+
+let write_lengths : [u32] -> u32 -> u32 :=
+  | lengths separator -> match lengths with
+    | [] -> 0
+    | [n, ..rest] -> (
+      let _ := grid_number separator n;
+      write_lengths rest 44
+    )
+
+let write_jobs : [job] -> u32 :=
+  | jobs -> match jobs with
+    | [] -> write 10
+    | [j, ..rest] -> match j with
+      | apply (name, output, args) -> (
+        let _ := write 32;
+        let _ := gpu_letters name 0;
+        let _ := write 32;
+        let _ := write_view output;
+        let _ := write_sources args 32;
+        write_jobs rest
+      )
+
+let write_sources : [source] -> u32 -> u32 :=
+  | args separator -> match args with
+    | [] -> 0
+    | [arg, ..rest] -> (
+      let _ := write separator;
+      let _ := match arg with
+        | load v -> write_view v
+        | indexed (k, name) -> (
+          let _ := write (48 + k);
+          let _ := write 64;
+          gpu_letters name 0
+        )
+        | gather (k, index) -> (
+          let _ := write (48 + k);
+          let _ := write 35;
+          write (48 + index)
+        )
+        | x_coord -> write 120
+        | y_coord -> write 121
+        | z_coord -> write 122
+        | width   -> write 119
+        | height  -> write 104
+        | depth   -> write 100;
+      write_sources rest 44
+    )
+
+let write_view : view -> u32 :=
+  | v -> match v with
+    | affine_view (k, base, x, y, z) -> (
+      let _ := write (48 + k);
+      let _ := grid_number 58 base;
+      let _ := write_step x;
+      let _ := write_step y;
+      write_step z
+    )
+
+let write_step : step -> u32 :=
+  | s -> match s with
+    | forward n  -> grid_number 58 n
+    | backward n -> (let _ := write 58; grid_number 45 n)

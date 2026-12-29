@@ -233,7 +233,7 @@ On the matching host, run `"$D/letters"`. It prints `ABC` without a newline.
 | [Processors](arch/README.md) | The instructions of each processor, and measurements |
 | [Systems](system/README.md) | How programs start, end and ask for something |
 | [Components](component/README.md) | A module as a component of the Component Model, with what its world reaches and no more |
-| [SPIR-V](spirv/README.md) | Map or fuse functions over typed buffers in a Vulkan compute shader |
+| [SPIR-V](spirv/README.md) | Map or fuse functions over typed buffers and [grids](spirv/README.md#grids) in a Vulkan compute shader |
 | [Owned memory](ownership/README.md) | The lowerer of F2, and an older verifier |
 | [Proofs of rules](rules/README.md) | Which rewrites have a proof, and how to check it |
 | [Optimizations](optimizations.md) | What exists, what is missing and in which order it comes |

@@ -1,0 +1,121 @@
+// A fixed shape, physical buffer lengths and simultaneous applications.
+// Validate the request before writing. Types and independence depend
+// on the checked Coda exports and are established by compile_spirv.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let {pub} step := (
+  | forward  u32
+  | backward u32
+)
+
+let {pub} view := (
+  | affine_view (u32, u32, step, step, step)
+)
+
+let {pub} source := (
+  | load    view
+  | indexed (u32, bytes)
+  | gather  (u32, u32)
+  | x_coord
+  | y_coord
+  | z_coord
+  | width
+  | height
+  | depth
+)
+
+let {pub} job := (
+  | apply (bytes, view, [source])
+)
+
+let {pub} shape := (
+  | grid (u32, u32, u32, [u32], [job])
+)
+
+let {pub} valid_grid : shape -> bool :=
+  | plan -> match plan with
+    | grid (w, h, d, lengths, jobs) -> match w with
+      | _ when 2147483647 < w -> false
+      | _ when 65534 < h - 1  -> false
+      | _ when 65534 < d - 1  -> false
+      | _ -> match grid_lengths lengths 0 with
+        | 0 -> false
+        | n -> grid_jobs jobs n 0 0
+
+let grid_lengths : [u32] -> u32 -> u32 :=
+  | lengths n -> match lengths with
+    | [] -> n
+    | [x, ..rest] -> match n with
+      | 4 -> 0
+      | _ when x - 1 < 1073741823 -> grid_lengths rest (n + 1)
+      | _                         -> 0
+
+let grid_jobs : [job] -> u32 -> u32 -> u32 -> bool :=
+  | jobs n i names -> match jobs with
+    | [] -> 0 < i
+    | [j, ..rest] -> match i with
+      | 4 -> false
+      | _ -> match grid_job j n names with
+        | 0     -> false
+        | total -> grid_jobs rest n (i + 1) total
+
+let grid_job : job -> u32 -> u32 -> u32 :=
+  | j n names -> match j with
+    | apply (name, output, args) -> match grid_name name 0 with
+      | false -> 0
+      | true  -> match grid_view output n with
+        | false -> 0
+        | true  -> grid_sources args n 0 (names + 1)
+
+let grid_name : bytes -> u32 -> bool :=
+  | name i -> match i with
+    | _ when i = size name -> 0 < i
+    | 96 -> false
+    | _ when get (name, i) = 44      -> false
+    | _ when get (name, i) - 33 < 94 -> grid_name name (i + 1)
+    | _                              -> false
+
+let grid_view : view -> u32 -> bool :=
+  | v n -> match v with
+    | affine_view (k, base, x, y, z) -> match k with
+      | _ when n - 1 < k         -> false
+      | _ when 2147483647 < base -> false
+      | _ when grid_step x -> match grid_step y with
+        | true  -> grid_step z
+        | false -> false
+      | _                  -> false
+
+let grid_step : step -> bool :=
+  | s -> match s with
+    | forward n  -> n < 2147483648
+    | backward n -> n < 2147483648
+
+let grid_sources : [source] -> u32 -> u32 -> u32 -> u32 :=
+  | args n i names -> match names with
+    | 9 -> 0
+    | _ -> match args with
+      | [] -> match i with
+        | 0 -> 0
+        | _ -> names
+      | [arg, ..rest] -> match i with
+        | 3 -> 0
+        | _ -> more_sources arg rest n i names
+
+let more_sources : source -> [source] -> u32 -> u32 -> u32 -> u32 :=
+  | arg rest n i names -> match arg with
+    | load v -> match grid_view v n with
+      | true  -> grid_sources rest n (i + 1) names
+      | false -> 0
+    | indexed (k, name) -> match k with
+      | _ when k < n -> match grid_name name 0 with
+        | true  -> grid_sources rest n (i + 1) (names + 1)
+        | false -> 0
+      | _            -> 0
+    | gather (k, index) -> match k with
+      | _ when k < n -> match index with
+        | _ when index < n -> grid_sources rest n (i + 1) names
+        | _                -> 0
+      | _            -> 0
+    | _                 -> grid_sources rest n (i + 1) names

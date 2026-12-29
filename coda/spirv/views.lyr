@@ -1,0 +1,182 @@
+// Bind each scalar argument and result to the layout used by the writer.
+// Establish the full affine footprint before making any dependence test.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.text
+
+let env.package.graph.number
+
+let env.package.spirv.grid
+
+let env.package.spirv.request
+
+let env.package.spirv.functions
+
+let {pub} target : bytes -> u32 -> u32 :=
+  | b i -> request.stage b (grid.argument b i)
+
+let {pub} validate : bytes -> u32 :=
+  | b -> (
+    let _ := jobs b 0;
+    used b 0
+  )
+
+let used : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = grid.buffers b  -> 0
+    | _ when grid.access b k = 0 -> text.stop "unsupported unused buffer"
+    | _                          -> used b (k + 1)
+
+let jobs : bytes -> u32 -> u32 :=
+  | b j -> match j with
+    | _ when j = grid.jobs b -> 0
+    | _ -> (
+      let i  := 4 * j;
+      let fn := names.code b (target b i);
+      let n  := grid.arity b i;
+      let _  := match cells.load b (code.inputs b fn) = n with
+        | true  -> 0
+        | false -> text.stop "unsupported buffers";
+      let _ := affine b i (functions.result b fn) 2;
+      let _ := arguments b fn (i + 1) 0 n;
+      jobs b (j + 1)
+    )
+
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b fn first k n -> match k with
+    | _ when k = n -> 0
+    | _ -> (
+      let t := functions.input b fn k;
+      let i := first + k;
+      let _ := match grid.mode b i with
+        | 0            -> affine b i t 1
+        | 1 when t = 0 -> 0
+        | 1            -> text.stop "unsupported coordinate type"
+        | 2 -> (
+          let _ := indexer b (names.code b (target b i));
+          grid.bind b (grid.binding b i) t 1
+        )
+        | _ -> (
+          let k := grid.argument b i;
+          let _ := grid.bind b k 0 1;
+          let _ := fit b 0 (grid.length b k);
+          grid.bind b (grid.binding b i) t 1
+        );
+      arguments b fn first (k + 1) n
+    )
+
+let indexer : bytes -> u32 -> u32 :=
+  | b fn -> match cells.load b (code.inputs b fn) with
+    | 3 -> match functions.input b fn 0 + functions.input b fn 1 +
+        functions.input b fn 2 + functions.result b fn with
+      | 0 -> 0
+      | _ -> text.stop "unsupported index type"
+    | _ -> text.stop "unsupported index signature"
+
+// An index buffer stores one unsigned word for each grid point.
+let fit : bytes -> u32 -> u32 -> u32 :=
+  | b axis room -> match axis with
+    | 3 -> 0
+    | _ -> match grid.dimension b axis with
+      | 0 -> 0
+      | n when n < room + 1 -> fit b (axis + 1) (room / n)
+      | _                   -> text.stop "unsupported bounds"
+
+let affine : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i t use -> (
+    let k := grid.binding b i;
+    let _ := grid.bind b k t use;
+    let (_, _) := footprint b i;
+    0
+  )
+
+let {pub} footprint : bytes -> u32 -> (u32, u32) :=
+  | b i -> (
+    let base  := grid.offset b i;
+    let limit := grid.length b (grid.binding b i);
+    match grid.dimension b 0 with
+      | 0 -> (0, 0)
+      | _ when base < limit -> span b i 0 base base (limit - 1)
+      | _                   -> (text.stop "unsupported bounds", 0)
+  )
+
+// Each axis contributes a segment with one endpoint at zero. Test the
+// available room before multiplying, including for a negative stride.
+let span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i axis lo hi last -> match axis with
+    | 3 -> (lo, hi)
+    | _ -> (
+      let n := grid.dimension b axis - 1;
+      let s := grid.stride b i axis;
+      match s with
+        | 0 -> span b i (axis + 1) lo hi last
+        | _ when s < 2147483648 -> match (last - hi) / s < n with
+          | true  -> (text.stop "unsupported bounds", 0)
+          | false -> span b i (axis + 1) lo (hi + n * s) last
+        | _ -> match lo / (0 - s) < n with
+          | true  -> (text.stop "unsupported bounds", 0)
+          | false -> span b i (axis + 1) (lo + n * s) hi last
+    )
+
+// Per-axis variation, with singleton dimensions normalized away.
+let {pub} step : bytes -> u32 -> u32 -> u32 :=
+  | b i axis -> match grid.dimension b axis with
+    | 1 -> 0
+    | _ -> grid.stride b i axis
+
+let varying : bytes -> u32 -> u32 :=
+  | b i -> match grid.mode b i with
+    | 0 -> match step b i 0 with
+      | 0 when step b i 1 = 0 -> step b i 2
+      | _                     -> 1
+    | 1 -> match grid.argument b i with
+      | k when k < 3 -> grid.dimension b k - 1
+      | _            -> 0
+    | _ -> 1
+
+let mask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i left bit -> match left with
+    | 0 -> 0
+    | _ -> (
+      let more := mask b (i + 1) (left - 1) (bit * 2);
+      match varying b i with
+        | 0 -> more
+        | _ -> more + bit
+    )
+
+let {pub} report : bytes -> u32 :=
+  | b -> summaries b 0 0 0
+
+let summaries : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b j control result -> match j with
+    | _ when j = grid.jobs b -> (
+      let _ := match control with
+        | 0 -> text.show "parallel control=uniform"
+        | _ -> text.show "parallel control=may-diverge";
+      match result with
+        | 0 -> text.show " result=uniform\n"
+        | _ -> text.show " result=may-vary\n"
+    )
+    | _ -> (
+      let i     := j * 4;
+      let f     := target b i;
+      let set   := mask b (i + 1) (grid.arity b i) 1;
+      let c     := number.common set (functions.branch_mask b f);
+      let r     := number.common set (functions.result_mask b f);
+      let extra := index_control b (i + 1) (grid.arity b i);
+      summaries b (j + 1) (control + c + extra) (result + r)
+    )
+
+let index_control : bytes -> u32 -> u32 -> u32 :=
+  | b i left -> match left with
+    | 0 -> 0
+    | _ when grid.mode b i = 2 -> functions.branch_mask b (target b i)
+        + index_control b (i + 1) (left - 1)
+    | _                        -> index_control b (i + 1) (left - 1)
