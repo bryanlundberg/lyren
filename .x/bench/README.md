@@ -27,6 +27,8 @@ headers. The host copies each complete heading from byte 16 of its transfer
 window into one record. Run
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_headings.lyr`
 to check tool order, units, newlines, exact fits and clipped output.
+It also passes a native heading and one sample row through log selection,
+the saved file check and Markdown conversion.
 
 Both reports use [the same clock conversion](core/timing.lyr) in full Lyren.
 The [imports](report_imports.lyr) come first after `--` in each build so
