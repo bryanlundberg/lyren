@@ -1,11 +1,13 @@
 let env.memory := 4
 
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.process.(select_output)
 let env.deps.driver.native.host.(append_bytes, read_file)
 let env.package.compiler.book.content.(find_text, reject_change)
 let env.package.compiler.book.directory
+let env.package.compiler.book.downloads.(valid_download)
 let env.package.compiler.book.scan.(prefix_at)
 let env.package.compiler.native.checks.(checked, fail, identical, path_arg, require)
 let env.package.compiler.native.run.(compile, observe, run)
@@ -94,6 +96,7 @@ let check_files : bytes -> u32 :=
     let html := alloc 131072;
     let _    := checked (read_file output html) output;
     let _    := check_index html;
+    let _    := check_downloads 0;
     let a    := check_file html 0 "json"      "partA1" 6742;
     let b    := check_file html a "json_fast" "partB1" 2131;
     let c    := check_file html b "mini"      "p100"   19592;
@@ -131,8 +134,24 @@ let index_entry : bytes -> bytes -> u32 -> u32 :=
     find_text html (append_bytes entry "\">") i
   )
 
+// A four-character download followed directly by its visible preview.
+// Zg== spells f. Zh== changes only the unused bits. Zw== spells g.
+let check_downloads : u32 -> u32 :=
+  | _ -> (
+    let text := "Jic=&#38;&#39;";
+    let _    := require (valid_download text 0 4 2 4 (size text)) "Escaped preview";
+    let _    := reject_download "Zh==f";
+    let _    := reject_download "Zw==f";
+    reject_download "Z===f"
+  )
+
+let reject_download : bytes -> u32 :=
+  | text -> match valid_download text 0 4 1 4 (size text) with
+    | true  -> fail "Invalid lab download accepted"
+    | false -> 0
+
 // The byte counts come from the draft DOM text, including the final LF.
-// Check both the group count and the padding on the final group.
+// Compare the decoded bytes with the preview inside this section.
 let check_file : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
   | html i stem anchor length -> (
     let name    := append_bytes stem ".lyr";
@@ -145,18 +164,10 @@ let check_file : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
     let _       := require (prefix_at html data start 0) "Download format";
     let payload := start + size data;
     let end     := find_text html "\">" payload;
-    let groups  := (length + 2) / 3;
-    let _       := require (end - payload = 4 * groups) name;
-    let padding := match length % 3 with
-      | 0 -> 0
-      | 1 -> 2
-      | _ -> 1;
-    let last := end - padding;
-    let _    := match get (html, last - 1) with
-      | 61 -> fail name
-      | _  -> 0;
-    let _ := require (prefix_at html "==\"" last (2 - padding)) name;
-    find_text html "</pre>\n</details>\n</section>" end
+    let preview := find_text html "<pre>" end + 5;
+    let close   := find_text html "</pre>\n</details>\n</section>" preview;
+    let _       := require (valid_download html payload end length preview close) name;
+    close
   )
 
 // The static reader links to each section by its stem. The section then

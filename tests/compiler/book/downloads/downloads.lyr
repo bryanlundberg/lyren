@@ -1,0 +1,85 @@
+// Check the encoded span against the byte count recorded from the draft.
+// Derive the number of bytes from whole groups so a large expected count
+// cannot wrap when computing the length of its encoding.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.encoding.sextets.(sextet, standard)
+
+let {pub} valid_download : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | html start end length preview close
+    when start ≤ end ∧ end ≤ preview ∧ preview ≤ close ∧ close ≤ slice.len html -> (
+      let width := end - start;
+      let full  := div width 4 * 3;
+      match mod width 4 with
+        | 0 when length ≤ full ∧ full - length ≤ 2 -> (
+          let stop := end - (full - length);
+          match padding html stop end with
+            | true  -> symbols html start stop preview close 64 0
+            | false -> false
+        )
+        | _                                        -> false
+    )
+  | _ _ _ _ _ _ -> false
+
+let padding : bytes -> u32 -> u32 -> bool / diverge :=
+  | html i end when i < end ∧ i < slice.len html ∧ decide_bool (u32 html[i] = 61) ->
+    padding html (i + 1) end
+  | _ i end -> decide_bool (i = end)
+
+// Read six bits per digit. The first digit of a quartet supplies only
+// carry bits. After each of the others, 4, 2 or 0 bits remain. Any bits
+// left at the end must be zero, even if the decoded text matches.
+let symbols : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | html i stop at close scale carry when i < stop ∧ i < slice.len html -> (
+    match sextet standard (u32 html[i]) with
+      | some digit -> (
+        let value := carry * 64 + u32 digit;
+        match scale with
+          | 64 -> symbols html (i + 1) stop at close 16 value
+          | 0  -> false
+          | _  -> (
+            let next := match scale with
+              | 1 -> 64
+              | _ -> div scale 4;
+            match advance html at close (div value scale) with
+              | some pos -> symbols html (i + 1) stop pos close next (mod value scale)
+              | none     -> false
+          )
+      )
+      | none -> false
+  )
+  | _ i stop at close _ 0 when i = stop -> decide_bool (at = close)
+  | _ _ _ _ _ _ _ -> false
+
+// The preview spells exactly five characters as decimal references.
+let advance : bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | html at close byte when at < close ∧ at < slice.len html -> (
+    match byte with
+      | 34 -> reference html at close byte
+      | 38 -> reference html at close byte
+      | 39 -> reference html at close byte
+      | 60 -> reference html at close byte
+      | 62 -> reference html at close byte
+      | _ when u32 html[at] = byte -> some (at + 1)
+      | _                          -> none
+  )
+  | _ _ _ _ -> none
+
+let reference : bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | html i close byte when i < close ∧ 5 ≤ close - i ∧ close ≤ slice.len html -> (
+    match u32 html[i] with
+      | 38
+        when decide_bool (u32 html[i + 1] = 35)
+          ∧ decide_bool (u32 html[i + 2] = 48 + div byte 10)
+          ∧ decide_bool (u32 html[i + 3] = 48 + mod byte 10)
+          ∧ decide_bool (u32 html[i + 4] = 59) -> some (i + 5)
+      | _ -> none
+  )
+  | _ _ _ _ -> none
