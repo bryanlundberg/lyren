@@ -25,6 +25,8 @@ let main :=
   holds what any function value holds, but no owner of its own.
 - The binder may name several parameters, as `{a b : type}`, and several may follow each
   other.
+- A name may stand for such a type, as `poly` in `let poly := {a : type} -> a -> a` and
+  `use : poly -> (u32, bool)`, see `polymorphic_named` and TYP.IDENT.036.
 - A function may also take higher-kinded type constructor parameters of one letter, as
   `{f : type -> type}` or `{f g : type -> type}`, and polymorphic inputs whose types
   apply them, as `{a b : type} -> (a -> b) -> f a -> f b / e` or
@@ -76,7 +78,5 @@ local stays open too, see `bind_kept`, and each use of `g` finds its instance.
 - So is an input whose type names a plain type parameter of the function around it, as
   `b` in `({a : type} -> a -> b) -> b`: only a call in the body could tell it. Outer
   constructor parameters applied as `f a` are supported.
-- A name for such a type, as `let poly := {a : type} -> a -> a`, is unsupported
-  `declaration`.
 
 The [programs](../../tests/compiler/placement/polymorphic.md) show most of these.
