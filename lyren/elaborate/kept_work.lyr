@@ -26,28 +26,41 @@ let runs_kept : bytes -> u32 -> bool :=
 // reference to an operation that never returns permits that order.
 let mark_cleanup_head : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node head -> (
-    let _ := mark_head b e head;
-    match node_fact b node with
-      | _ when node_fact b node = cleanup_counted ->
-        match counts_owners b e head with
+    let _     := mark_head b e head;
+    let fact  := node_fact b node;
+    let check := match true with
+      | _ when fact = cleanup_counted -> 1
+      | _ when fact = cleanup_vec     -> 2
+      | _ when fact = cleanup_holder  -> 3
+      | _                             -> 0;
+    match true with
+      | _ when 0 < check -> (
+        let ok := match check with
+          | 1 -> counts_owners b e head
+          | 2 -> vec_head b e head
+          | _ -> (
+            let code  := word_code b head;
+            let known := match true with
+              | _ when code = 1           -> true
+              | _ when code - word_ok < 2 -> true
+              | _                         -> code - word_inl < 2;
+            match known with
+              | true  -> prelude_head b e head code
+              | false -> false
+          );
+        match ok with
           | true  -> 0
           | false -> unsupported e missing_destructor (node_start b head)
-      | _ when node_fact b node = cleanup_vec     -> match vec_head b e head with
-        | true  -> 0
-        | false -> unsupported e missing_destructor (node_start b head)
-      | _ when node_fact b node = cleanup_holder  -> match true with
-        | _ when prelude_head b e head 1        -> 0
-        | _ when prelude_head b e head word_ok  -> 0
-        | _ when prelude_head b e head word_err -> 0
-        | _ when prelude_head b e head word_inl -> 0
-        | _ when prelude_head b e head word_inr -> 0
-        | _ -> unsupported e missing_destructor (node_start b head)
-      | _ when node_fact b node = cleanup_exit    -> match true with
-        | _ when 0 < find_local b e head ->
-          unsupported e missing_effect_set (node_start b head)
-        | _ when is_lost (operation_entry b e head) -> 0
-        | _ -> unsupported e missing_effect_set (node_start b head)
-      | _                                         -> 0
+      )
+      | _ when fact = cleanup_exit -> (
+        let ok := match 0 < find_local b e head with
+          | true  -> false
+          | false -> is_lost (operation_entry b e head);
+        match ok with
+          | true  -> 0
+          | false -> unsupported e missing_effect_set (node_start b head)
+      )
+      | _                          -> 0
   )
 
 // One list of projections per binding after parted_marks. The duty belongs
@@ -405,7 +418,7 @@ let check_work : bytes -> bytes -> u32 -> u32 :=
     let _    := take_up e duty;
     let _    := close_given e around;
     let _    := drop_value e dropped base at;
-    let _    := counted_effect b e dropped at true;
+    let _    := counted_effect b e dropped at 1;
     let row  := load_word e allowed_row;
     match elaborate_failed e with
       | true  -> 0

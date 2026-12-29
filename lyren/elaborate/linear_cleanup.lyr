@@ -33,38 +33,46 @@ let cleanup_subject : bytes -> u32 -> u32 :=
     | _  -> 0
 
 let opens_owner : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e index node -> match node_kind b node with
-    | 17 -> (
-      let arms   := second_child b node;
-      let clause := first_child b arms;
-      let (head, sub) := pattern_parts b (first_child b clause);
-      match true with
-        | _ when opposite (linear_word b head) -> false
-        | _ when sub = 0 -> false
-        | _              -> spends_owner b e index sub (clause_body b clause)
-    )
-    | 22 -> (
-      let pats := first_child b node;
-      let next := next_sibling b node;
-      let name := first_child b pats;
-      let (head, sub) := pattern_parts b pats;
-      let src        := cleanup_subject b next;
-      let plain_name := match node_kind b name = tree_name with
-        | true  -> next_sibling b name = 0
-        | false -> false;
-      match true with
-        | _ when opposite plain_name -> match true with
+  | b e index node -> (
+    let (pat, body, chain) := match node_kind b node with
+      | 17 -> (
+        let clause := first_child b (second_child b node);
+        (first_child b clause, clause_body b clause, 0)
+      )
+      | 22 -> (
+        let pats       := first_child b node;
+        let next       := next_sibling b node;
+        let name       := first_child b pats;
+        let plain_name := match node_kind b name = tree_name with
+          | true  -> next_sibling b name = 0
+          | false -> false;
+        match plain_name with
+          | false -> (pats, next, 0)
+          | true  -> (name, next, 1)
+      )
+      | _  -> (0, 0, 2);
+    match chain with
+      | 2 -> false
+      | 1 -> (
+        let src := cleanup_subject b body;
+        match true with
+          | _ when body = 0 -> false
+          | _ when node_kind b src = tree_name -> (
+            let want := (pat - syntax_node_base) / 20 + 1;
+            match meaning_mark e src = want with
+              | true  -> opens_owner b e index body
+              | false -> false
+          )
+          | _                                  -> false
+      )
+      | _ -> (
+        let (head, sub) := pattern_parts b pat;
+        match true with
           | _ when opposite (linear_word b head) -> false
           | _ when sub = 0 -> false
-          | _              -> spends_owner b e index sub next
-        | _ when next = 0 -> false
-        | _ when node_kind b src = tree_name ->
-          match meaning_mark e src = (name - syntax_node_base) / 20 + 1 with
-            | true  -> opens_owner b e index next
-            | false -> false
-        | _                                  -> false
-    )
-    | _  -> false
+          | _              -> spends_owner b e index sub body
+      )
+  )
 
 // Follow moves to a fresh local and ordinary calls up to the first
 // consuming call. A local shadow of the destructor or the callee is
@@ -97,14 +105,20 @@ let spends_owner : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
             | _ when m_src -> spends_owner b e index binder (next_sibling b step)
             | _            -> false
         )
-        | 7 when m_arg -> match true with
-          | _ when 0 < next_sibling b arg -> false
-          | _ when opposite (node_kind b head = tree_name) -> false
-          | _ when takes_cleanup b e head -> true
-          | _ when meaning_mark e head = declared_mark + index + 1 -> true
-          | _ -> spends_owner b e index name (next_sibling b step)
-        | 7 -> spends_owner b e index name (next_sibling b step)
-        | _ -> false
+        | 7  -> (
+          let hit := match true with
+            | _ when opposite m_arg         -> 0
+            | _ when 0 < next_sibling b arg -> 2
+            | _ when opposite (node_kind b head = tree_name) -> 2
+            | _ when makes_owner b e head 0 -> 1
+            | _ when meaning_mark e head = declared_mark + index + 1 -> 1
+            | _                                                      -> 0;
+          match hit with
+            | 1 -> true
+            | 2 -> false
+            | _ -> spends_owner b e index name (next_sibling b step)
+        )
+        | _  -> false
     )
 
 let spends_in_arms : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=

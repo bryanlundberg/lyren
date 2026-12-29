@@ -26,14 +26,16 @@ let finish_closure_cleanup :
     let plain := match goal with
       | goal_function _ -> true
       | _               -> false;
-    let own := load_word e capture_cleanup_log;
-    let _   := store_word e capture_cleanup_log saved_cap;
-    let _   := match true with
-      | _ when own = 0 -> 0
-      | _ when opposite (own - 1 < floor % open_scope) -> 0
-      | _ when saved_cap = 0   -> store_word e capture_cleanup_log own
-      | _ when own < saved_cap -> store_word e capture_cleanup_log own
-      | _                      -> 0;
+    let own  := load_word e capture_cleanup_log;
+    let _    := store_word e capture_cleanup_log saved_cap;
+    let lift := match true with
+      | _ when own = 0 -> false
+      | _ when opposite (own - 1 < floor % open_scope) -> false
+      | _ when saved_cap = 0 -> true
+      | _                    -> own < saved_cap;
+    let _ := match lift with
+      | true  -> store_word e capture_cleanup_log own
+      | false -> 0;
     match true with
       | _ when own = 0 -> result
       | _ when plain   -> unsupported e missing_destructor (node_start b node)
@@ -131,15 +133,7 @@ let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let hit := match 0 < drops_log_flag e c 0 with
           | true  -> true
-          | false -> (
-            let saved  := body_effects e;
-            let marker := arena_mark e;
-            let _      := restore_effects e marker;
-            let _      := counted_effect b e (type_first e c) at true;
-            let added  := body_effects e - marker;
-            let _      := restore_effects e saved;
-            row_has added effect_log
-          );
+          | false -> 0 < finish_fail_cleanup b e 0 0 (type_first e c) at;
         match hit with
           | true  -> (
             let copy :=
@@ -184,36 +178,78 @@ let record_generic_params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when elaborate_failed e -> ty
     | _ -> (
       let own := type_effects e parameter;
-      let _   := match true with
-        | _ when opposite (type_kind e parameter = type_parameter) -> 0
-        | _ when state = 3 -> store_word e generic_cleanups
-          (new_type e 2 ty (load_word e generic_cleanups) own at)
-        | _ when get (e, parameter + 3) = 1 -> store_word e generic_cleanups
-          (new_type e 0 own (load_word e generic_cleanups) at at)
-        | _ when state < 2 -> store_word e generic_cleanups
-          (new_type e 1 parameter (load_word e generic_cleanups) own at)
-        | _                -> 0;
+      let _   := match type_kind e parameter = type_parameter with
+        | false -> 0
+        | true  -> (
+          let (tag, a, c) := match true with
+            | _ when state = 3 -> (2, ty, own)
+            | _ when get (e, parameter + 3) = 1 -> (0, own, at)
+            | _ when state < 2 -> (1, parameter, own)
+            | _                -> (3, 0, 0);
+          match tag with
+            | 3 -> 0
+            | _ -> store_word e generic_cleanups
+              (new_type e tag a (load_word e generic_cleanups) c at)
+        );
       record_generic_params e (type_second e parameter) state at ty
     )
 
 let sweep_generic_cleanups : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node stop -> match true with
-    | _ when node = stop        -> store_word e generic_cleanups stop
-    | _ when node = 0           -> store_word e generic_cleanups stop
-    | _ when elaborate_failed e -> store_word e generic_cleanups stop
+  | b e node stop -> (
+    let done := match true with
+      | _ when node = stop -> true
+      | _ when node = 0    -> true
+      | _                  -> elaborate_failed e;
+    match done with
+      | true  -> store_word e generic_cleanups stop
+      | false -> (
+        let first := type_first   e node;
+        let eff   := type_effects e node;
+        let (ty, at) := match type_kind e node with
+          | 0 -> (first, eff)
+          | 2 -> (
+            let _ := counted_inputs b e first 1 0;
+            match row_has (body_effects e) effect_state with
+              | true  -> (eff, 0)
+              | false -> (0,   0)
+          )
+          | _ when get (e, first + 3) = 1 -> (eff, 0)
+          | _                             -> (0,   0);
+        let _ := counted_effect b e ty at 1;
+        sweep_generic_cleanups b e (type_second e node) stop
+      )
+  )
+
+// When marker > 0 (carrying arena_mark + 1), restore merged effects after a
+// later component or argument may fail and charge ty when effect_fail was added.
+// When marker = 0, probe counted_effect b e ty at 1: saved = 0 restores prev and
+// returns 1/0 for effect_log; saved > 0 merges and updates capture_cleanup_log.
+let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e saved marker ty at -> match marker with
+    | 0 -> (
+      let prev  := body_effects e;
+      let mark  := arena_mark e;
+      let _     := restore_effects e mark;
+      let _     := counted_effect b e ty at 1;
+      let added := body_effects e - mark;
+      let next  := match saved with
+        | 0 -> prev
+        | _ -> merge_words e prev added;
+      let _   := restore_effects e next;
+      let cur := load_word e capture_cleanup_log;
+      match true with
+        | _ when opposite (row_has added effect_log) -> 0
+        | _ when saved = 0   -> 1
+        | _ when cur = 0     -> store_word e capture_cleanup_log saved
+        | _ when saved < cur -> store_word e capture_cleanup_log saved
+        | _                  -> 0
+    )
     | _ -> (
-      let _ := match type_kind e node with
-        | 0 -> counted_effect b e (type_first e node) (type_effects e node) true
-        | 2 -> (
-          let _ := counted_inputs b e (type_first e node) 1 0;
-          match row_has (body_effects e) effect_state with
-            | true  -> counted_effect b e (type_effects e node) 0 true
-            | false -> 0
-        )
-        | _ when get (e, type_first e node + 3) = 1 ->
-          counted_effect b e (type_effects e node) 0 true
-        | _                                         -> 0;
-      sweep_generic_cleanups b e (type_second e node) stop
+      let added := body_effects e - (marker - 1);
+      let _     := restore_effects e (merge_words e saved added);
+      match row_has added effect_fail with
+        | true  -> counted_effect b e ty at 1
+        | false -> 0
     )
 
 // Store solved into unknown + 4. When unknown was marked dropped, carry the
@@ -227,60 +263,9 @@ let solve_meta : bytes -> u32 -> u32 -> u32 :=
       | _ when kind = type_meta               -> drops_log_flag e t 1
       | _ when kind = type_parameter          -> note_param_dropped e t 0
       | _ -> (
-        let _ := propagate_dropped e t;
+        let _ := counted_effect e e t 0 2;
         store_word e generic_cleanups
           (new_type e 0 t (load_word e generic_cleanups) 0 0)
       );
     store_word e (unknown + 4) solved
-  )
-
-let propagate_dropped : bytes -> u32 -> u32 :=
-  | e ty -> (
-    let t     := resolve e ty;
-    let kind  := type_kind  e t;
-    let first := type_first e t;
-    match true with
-      | _ when ty = 0             -> 0
-      | _ when elaborate_failed e -> 0
-      | _ when opposite (elaborate_step e 0) -> 0
-      | _ when kind - type_rc < 2            -> propagate_dropped e first
-      | _ when kind = 6  -> propagate_dropped e (type_second e t)
-      | _ when kind = 11 -> drops_log_flag e t 1
-      | _ when kind = 42 -> note_param_dropped e t 0
-      | _ when kind = 16 -> propagate_dropped e first
-      | _ when kind = type_field -> (
-        let _ := match branch e 0 with
-          | false -> 0
-          | true  -> ascend e (propagate_dropped e (field_type e t));
-        propagate_dropped e (next_field e t)
-      )
-      | _ when kind = 33 -> (
-        let _ := match branch e 0 with
-          | false -> 0
-          | true  -> ascend e (propagate_dropped e first);
-        propagate_dropped e (type_second e t)
-      )
-      | _ when kind = 44 -> (
-        let _ := match branch e 0 with
-          | false -> 0
-          | true  -> ascend e (propagate_dropped e first);
-        propagate_dropped e (type_second e t)
-      )
-      | _ when kind = 48 -> (
-        let _ := match branch e 0 with
-          | false -> 0
-          | true  -> ascend e (propagate_dropped e first);
-        propagate_dropped e (type_second e t)
-      )
-      | _ when kind = 7  -> propagate_dropped e first
-      | _ when kind = 15 -> propagate_dropped e first
-      | _ when kind = 27 -> propagate_dropped e first
-      | _ when kind = 29 -> propagate_dropped e first
-      | _ when kind = 30 -> propagate_dropped e first
-      | _ when kind = 43 -> propagate_dropped e first
-      | _ when kind = 46 -> propagate_dropped e first
-      | _ when kind = 58 -> propagate_dropped e first
-      | _ when kind = 68 -> propagate_dropped e first
-      | _ when kind = 77 -> propagate_dropped e first
-      | _                -> 0
   )
