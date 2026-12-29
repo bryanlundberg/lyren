@@ -72,9 +72,7 @@ the observer. The run filter also uses these files in order.
     values.
 16. [overflow.lyr](overflow.lyr) runs `checked.add`, `overflowing.add` and
     `saturating.add`, and the same forms of `sub` and `mul`.
-17. [bits.lyr](bits.lyr) checks shift counts and joins words. Both it and
-    [wide.lyr](wide.lyr) use the [same word operations](words/bits.lyr)
-    to carry bits between adjacent words.
+17. [bits.lyr](bits.lyr) and wide.lyr share [word shifts](words/bits.lyr).
 18. [division.lyr](division.lyr) runs `div`, `mod`, `quot` and `rem`.
 19. [wide.lyr](wide.lyr) runs numbers of more than 64 bits, and
     [quotients.lyr](quotients.lyr) divides them.
