@@ -1,0 +1,139 @@
+// Cooperative requests use one export. A P operation has exact word
+// semantics. F explicitly opts into native binary32 arithmetic.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(bytes, get, put, size)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.spirv.grid
+
+let start           := places.asked
+
+let data            := start + 144
+
+let {pub} reduction := 1
+
+let {pub} scan      := 2
+
+let {pub} matrix    := 3
+
+let {pub} exchange  := 4
+
+let {pub} vector    := 5
+
+let {pub} automatic := 6
+
+let {pub} active : bytes -> bool :=
+  | b -> 1 < get (b, start + 2)
+
+let {pub} fast : bytes -> bool :=
+  | b -> get (b, start + 2) = 3
+
+let {pub} job : bytes -> u32 :=
+  | b -> get (b, start + 3)
+
+let {pub} a : bytes -> u32 :=
+  | b -> cells.load4 b data
+
+let {pub} b_dim : bytes -> u32 :=
+  | b -> cells.load4 b (data + 4)
+
+let {pub} c : bytes -> u32 :=
+  | b -> cells.load4 b (data + 8)
+
+let bad : u32 -> u32 :=
+  | _ -> text.stop "unsupported primitive"
+
+let {pub} parse : bytes -> u32 -> u32 :=
+  | b precision -> (
+    let _ := put (b, start + 2, precision);
+    let _ := put (b, start + 8, 1);
+    let _ := space (read 0);
+    let _ := space (grid.letters b (data + 32) 0);
+    let _ := put (b, start + 3, operation b);
+    let _ := dimensions b 0;
+    match grid.letters b (grid.name 0) 0 with
+      | 10 -> 0
+      | _  -> bad 0
+  )
+
+let space : u32 -> u32 :=
+  | x -> match x with
+    | 32 -> 0
+    | _  -> bad 0
+
+let operation : bytes -> u32 :=
+  | b -> match true with
+    | _ when matches b "sum" 0      -> reduction
+    | _ when matches b "scan" 0     -> scan
+    | _ when matches b "matmul" 0   -> matrix
+    | _ when matches b "exchange" 0 -> exchange
+    | _ when matches b "vector" 0   -> vector
+    | _ when matches b "auto" 0     -> automatic
+    | _                             -> bad 0
+
+let matches : bytes -> bytes -> u32 -> bool :=
+  | b name i -> match get (b, data + 32 + i) with
+    | 0 -> i = size name
+    | _ when i = size name     -> false
+    | x when x = get (name, i) -> matches b name (i + 1)
+    | _                        -> false
+
+let dimensions : bytes -> u32 -> u32 :=
+  | b axis -> match axis with
+    | 3 -> 0
+    | _ -> (
+      let (n, end) := grid.natural (read 0);
+      let _ := space end;
+      let _ := match n with
+        | 0 when axis < 2    -> bad 0
+        | _ when 1048576 < n -> bad 0
+        | _                  -> cells.store4 b (data + axis * 4) n;
+      dimensions b (axis + 1)
+    )
+
+let {pub} product : u32 -> u32 -> u32 :=
+  | x y -> match y with
+    | 0 -> bad 0
+    | _ when 1073741823 / y < x -> text.stop "unsupported bounds"
+    | _                         -> x * y
+
+let {pub} rows : bytes -> u32 -> u32 :=
+  | b op -> (
+    let n := a b;
+    let r := b_dim b;
+    let _ := match r with
+      | _ when 65535 < r -> bad 0
+      | _                -> 0;
+    let width := match op with
+      | 4 when c b < 64 -> n
+      | 4               -> bad 0
+      | _ when c b = 1  -> 64
+      | _               -> bad 0;
+    let total := product n r;
+    let _     := grid.launch  b width r     2;
+    let _     := grid.storage b 0     total 1;
+    match op with
+      | 1 -> grid.storage b 1 r     2
+      | _ -> grid.storage b 1 total 2
+  )
+
+let {pub} matrices : bytes -> u32 :=
+  | b -> (
+    let m      := a b;
+    let k      := b_dim b;
+    let n      := c b;
+    let answer := product m n;
+    let rows   := 1 + (m - 1) / 8;
+    let _      := match rows with
+      | _ when 65535 < rows -> bad 0
+      | _                   -> grid.launch b (64 * (1 + (n - 1) / 8)) rows 3;
+    let _ := grid.storage b 0 (product m k) 1;
+    let _ := grid.storage b 1 (product k n) 1;
+    grid.storage b 2 answer 2
+  )

@@ -1,0 +1,314 @@
+// Detect reductions and in-place prefix maps in ordinary Coda graphs.
+// The caller supplies the trip count, never a claim about the loop body.
+// Record actual definitions since literal operands also consume SSA IDs.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells.(load, load4, store4, clear)
+
+let env.package.graph.text
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.spirv.plan
+
+let env.package.spirv.grid
+
+let env.package.spirv.point
+
+let {pub} transform := 7
+
+let {pub} fold      := 8
+
+let {pub} countdown := 9
+
+let {pub} seeded    := 10
+
+let defs            := places.other_code + 70000
+
+let info            := defs + 4 * places.value_room
+
+let reject : u32 -> u32 :=
+  | _ -> text.stop "unsupported parallel loop"
+
+let require : bool -> u32 :=
+  | ok -> match ok with
+    | true  -> 0
+    | false -> reject 0
+
+let {pub} detect : bytes -> u32 -> u32 :=
+  | b f -> (
+    let count := load b (code.blocks b f);
+    let _     := match count with
+      | 3 -> 0
+      | 4 -> 0
+      | _ -> reject 0;
+    let _ := match plan.fast b with
+      | true  -> reject 0
+      | false -> 0;
+    let _      := require (plan.b_dim b = 1);
+    let _      := require (plan.c     b = 1);
+    let _      := flow.survey b f;
+    let _      := clear b defs (info + 24);
+    let _      := blocks b 0 count 0;
+    let _      := words b (code.results b f) (load b (code.results b f));
+    let choice := match count with
+      | 3 -> recursion b f
+      | _ -> loop b f;
+    let n := plan.a b;
+    let _ := match choice with
+      | 7 -> (
+        let _ := grid.launch b (1 + (n - 1) / 4) 1 2;
+        let _ := grid.storage b 0 n 1;
+        grid.storage b 1 n 2
+      )
+      | 9 -> (let _ := grid.launch b 64 1 1; grid.storage b 0 1 2)
+      | _ -> (
+        let _ := grid.launch b 64 1 2;
+        let _ := match choice with
+          | 8 -> grid.storage b 0 n 1
+          | _ -> grid.storage b 0 1 1;
+        grid.storage b 1 1 2
+      );
+    choice
+  )
+
+let words : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ when load b (at + 2) = 0 -> words b (at + 2) (left - 1)
+    | _                          -> reject 0
+
+let first : bytes -> u32 -> u32 :=
+  | b n -> code.after_list b (flow.start b n)
+
+let arity : bytes -> u32 -> u32 :=
+  | b n -> load b (flow.start b n)
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _     := flow.set_first_value b n v;
+      let _     := words b (flow.start b n) (arity b n);
+      let after := instructions b (first b n) (flow.ending b n) (v + arity b n);
+      blocks b (n + 1) count after
+    )
+
+// Reject other effects, traps, implicit work and non-word operations.
+// Only the body may have memory accesses. Its addresses are checked below.
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> v
+    | _ -> (
+      let _ := match code.operation b at with
+        | 34 -> 0
+        | 28 -> store4 b (defs + v * 4) at
+        | op when op < 18 -> (
+          let _ := require (code.type b at = 0);
+          store4 b (defs + v * 4) at
+        )
+        | _               -> reject 0;
+      let (next, after) := code.step b at v;
+      instructions b next stop after
+    )
+
+let definition : bytes -> u32 -> u32 :=
+  | b v -> match load4 b (defs + 4 * v) with
+    | 0  -> reject 0
+    | at -> at
+
+let constant : bytes -> u32 -> u32 -> u32 :=
+  | b v k -> (
+    let at := definition b v;
+    let _  := require (code.operation b at = 0);
+    require (load4 b (at + 2) = k)
+  )
+
+// A zero case exits. Both successors are distinct, argument-free blocks.
+let branch : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at selector -> (
+    let _    := require (code.operation b at = 24);
+    let _    := require (load  b (at + 2) = selector);
+    let _    := require (load  b (at + 4) = 1);
+    let _    := require (load4 b (at + 6) = 0);
+    let out  := load b (at + 10);
+    let _    := require (arity b out = 0);
+    let body := load b (at + 14);
+    let _    := require (arity b body = 0);
+    let _    := require (0 < out - body);
+    let _    := require (first b out = flow.ending b out);
+    let _    := require (code.operation b (first b out) = 22);
+    (out, body)
+  )
+
+// A self tail call from Lyren carries the remaining count and a seed.
+// The body may add an arbitrary supported expression of that count.
+let recursion : bytes -> u32 -> u32 :=
+  | b f -> (
+    let _ := require (arity b 0 = 2);
+    let _ := require (load b (code.results b f) = 1);
+    let _ := require (first b 0 = flow.ending b 0);
+    let (out, body) := branch b (first b 0) 0;
+    let _  := require (load b (first b out + 4) = 1);
+    let at := flow.ending b body;
+    let _  := require (code.operation b at = 25);
+    let _  := require (load b (at + 2) = load b f);
+    let _  := step b (load b (at + 6)) 0 4294967295;
+    let _  := reduce b body 0 (load b (at + 8));
+    seeded
+  )
+
+let loop : bytes -> u32 -> u32 :=
+  | b f -> (
+    let _    := require (arity b 0 = 1);
+    let _    := literals b (first b 0) (flow.ending b 0);
+    let jump := flow.ending b 0;
+    let _    := require (code.operation b jump = 23);
+    let h    := load b (jump + 2);
+    let i    := flow.first_value b h;
+    let _    := match arity b h with
+      | 1 -> require (load b (code.results b f) = 0)
+      | 2 -> (
+        let _ := require (load b (code.results b f) = 1);
+        constant b (load b (jump + 8)) 0
+      )
+      | _ -> reject 0;
+    let initial    := load b (jump + 6);
+    let at         := first b h;
+    let decreasing := match at = flow.ending b h with
+      | true  -> (
+        let _ := require (initial = 0);
+        let _ := require (arity b h = 2);
+        true
+      )
+      | false -> (
+        let _ := constant b initial 0;
+        let _ := require (code.operation b at = 16);
+        let _ := require (load b (at + 2) = i);
+        let _ := require (load b (at + 4) = 0);
+        let _ := require (code.after b at = flow.ending b h);
+        false
+      );
+    let selector := match decreasing with
+      | true  -> i
+      | false -> i + arity b h;
+    let (out, body) := branch b (flow.ending b h) selector;
+    let _ := match arity b h with
+      | 2 -> require (load b (first b out + 4) = i + 1)
+      | _ -> 0;
+    let back := flow.ending b body;
+    let _    := require (code.operation b back = 23);
+    let _    := require (load b (back + 2) = h);
+    match decreasing with
+      | true  -> (
+        let _ := step b (load b (back + 6)) i 4294967295;
+        let _ := reduce b body i (load b (back + 8));
+        countdown
+      )
+      | false -> (
+        let _ := step b (load b (back + 6)) i 1;
+        prefix b h body i back
+      )
+  )
+
+let literals : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop               -> 0
+    | _ when code.operation b at = 0 -> literals b (code.after b at) stop
+    | _                              -> reject 0
+
+let step : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v i delta -> (
+    let at := definition b v;
+    let _  := require (load b (at + 2) = i);
+    match code.operation b at with
+      | 1 -> constant b (load b (at + 4)) delta
+      | 2 -> constant b (load b (at + 4)) (0 - delta)
+      | _ -> reject 0
+  )
+
+// The word at 4*i is within memory for all i in [0,n). Equality of
+// addresses implies equality of iterations. Only a preceding load and
+// at most one store to this same word are accepted.
+let prefix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h body i back -> (
+    let _ := match load4 b places.memory with
+      | pages when pages * 16384 < plan.a b -> text.stop "unsupported bounds"
+      | _                                   -> 0;
+    let (reads, dest) := accesses b (first b body) back i 0 0;
+    let _ := require (reads = 1);
+    match arity b h with
+      | 1 when 0 < dest -> (
+        let _ := save b body i 0 (dest - 1);
+        transform
+      )
+      | 2 when dest = 0 -> (
+        let _ := reduce b body i (load b (back + 8));
+        fold
+      )
+      | _               -> reject 0
+  )
+
+let accesses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop i reads dest -> match at with
+    | _ when at = stop -> (reads, dest)
+    | _ -> (
+      let next := code.after b at;
+      match code.operation b at with
+        | 28 -> (
+          let _ := address b i (load b (at + 2));
+          accesses b next stop i (reads + 1) dest
+        )
+        | 34 -> (
+          let _ := require (reads = 1);
+          let _ := require (dest  = 0);
+          let _ := address b i (load b (at + 2));
+          accesses b next stop i reads (load b (at + 4) + 1)
+        )
+        | _  -> accesses b next stop i reads dest
+    )
+
+let address : bytes -> u32 -> u32 -> u32 :=
+  | b i v -> (
+    let at := definition b v;
+    let _  := require (code.operation b at = 3);
+    let _  := require (load b (at + 2) = i);
+    constant b (load b (at + 4)) 4
+  )
+
+let reduce : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b body i v -> (
+    let at := definition b v;
+    let _  := require (code.operation b at = 1);
+    let x  := load b (at + 2);
+    let y  := load b (at + 4);
+    match x with
+      | _ when x = i + 1 -> save b body i at y
+      | _ when y = i + 1 -> save b body i at x
+      | _                -> reject 0
+  )
+
+let save : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b body i skip result -> (
+    let _ := store4 b info body;
+    let _ := store4 b (info + 4) i;
+    let _ := store4 b (info + 8) skip;
+    store4 b (info + 12) result
+  )
+
+// Leave the accumulator unbound so using it anywhere except the one
+// addition fails. Repeat this walk before emission and while emitting.
+let {pub} term : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b t index input -> (
+    let body := load4 b info;
+    let _    := point.reset b;
+    let _    := point.bind b (load4 b (info + 4)) index;
+    let _    := point.run b (first b body) (flow.ending b body)
+      (flow.first_value b body) t (load4 b (info + 8)) input;
+    point.value b (load4 b (info + 12))
+  )

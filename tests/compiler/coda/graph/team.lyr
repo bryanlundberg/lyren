@@ -1,0 +1,367 @@
+// Execute the integer team fixtures without a GPU. Each lane runs to a
+// barrier or return. Every lane must reach the same instruction. Reject
+// shared reads and writes to one word between the same two barriers.
+let env.memory := 3
+
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, alloc, get4, put, put4)
+let env.deps.coda.graph.number
+
+let code_end := 65536
+
+let globals  := 70000
+
+let labels   := 90000
+
+let sizes    := 95000
+
+let bindings := 100000
+
+let tile     := 116384
+
+let flags    := tile + 512
+
+let lanes    := 120000
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b    := alloc 1300000;
+    let test := read 0;
+    let end  := copy b 0;
+    let _    := check (get4 (b, 0)  = 844121932);
+    let _    := check (get4 (b, 64) = 119734787);
+    let _    := check (get4 (b, 76) < 1025);
+    let _    := check (get4 (b, 12) = 1);
+    let _    := check (get4 (b, 20) = 1);
+    let _    := setup b test;
+    let _    := index b 84 end 0 0;
+    let _    := groups b 0 0;
+    results b test (get4 (b, 16) - 1) 0
+  )
+
+let check : bool -> u32 :=
+  | ok -> match ok with
+    | true  -> 0
+    | false -> write 256
+
+let copy : bytes -> u32 -> u32 :=
+  | b i -> match read 0 with
+    | 4294967295          -> i
+    | x when i < code_end -> (let _ := put (b, i, x); copy b (i + 1))
+    | _                   -> write 256
+
+// Shape, input counts and output count are independent expectations.
+let setup : bytes -> u32 -> u32 :=
+  | b test -> match test with
+    | 82 -> shape b 64  2 130 0   2     // R reduction
+    | 83 -> shape b 64  2 130 0   130   // S scan
+    | 69 -> shape b 67  2 134 0   134   // E exchange
+    | 77 -> shape b 192 2 99  187 153 // M matrix product
+    | 86 -> shape b 65  1 257 0   257   // V vector map
+    | 65 -> shape b 65  1 257 0   257   // A automatic map
+    | 81 -> shape b 64  1 65  0   1      // Q sum of squares
+    | 84 -> shape b 64  1 1   0   1       // T seeded countdown
+    | 67 -> shape b 64  1 0   0   1       // C countdown
+    | _  -> write 256
+
+let shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b w h x y z -> (
+    let _ := check (get4 (b, 4) = w);
+    let _ := check (get4 (b, 8) = h);
+    let n := number.truth (0 < x) + number.truth (0 < y);
+    let _ := check (get4 (b, 16) = n + 1);
+    let _ := init b 0 x;
+    let _ := init b 1 y;
+    let _ := check (get4 (b, 32 + 4 * n) = z);
+    let _ := check (get4 (b, 48 + 4 * n) = 2);
+    put4 (b, 65536, w)
+  )
+
+let init : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := check (get4 (b, 32 + 4 * k) = count);
+      let _ := check (get4 (b, 48 + 4 * k) = 1);
+      fill b (bindings + 4096 * k) 0 count
+    )
+
+let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base i n -> match i with
+    | _ when i = n -> 0
+    | _ -> (
+      let _ := put4 (b, base + 4 * i, i + 1);
+      fill b base (i + 1) n
+    )
+
+let results : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b test k i -> match i with
+    | _ when i = get4 (b, 32 + 4 * k) -> 0
+    | _ -> (
+      let offset := 4 * (1024 * k + i);
+      let _      := check (get4 (b, bindings + offset) = expected test i);
+      let _      := check (get4 (b, 1200000 + offset) = 1);
+      results b test k (i + 1)
+    )
+
+let expected : u32 -> u32 -> u32 :=
+  | test i -> match test with
+    | 82 -> 2145 + 4225 * i
+    | 83 -> (i % 65 + 1) * (2 * (i / 65 * 65) + i % 65 + 2) / 2
+    | 69 -> match i % 67 with
+      | 66 -> 0
+      | j  -> i + 2 - 2 * (j % 2)
+    | 77 -> dot (i / 17) (i % 17) 0 0
+    | 86 -> (i + 1) * (i + 1) + 7
+    | 65 -> (i + 1) * (i + 1) + i
+    | 81 -> 65 * 66 * 131 / 6
+    | 84 -> 8386
+    | _  -> 8385
+
+let dot : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | i j k sum -> match k with
+    | 11 -> sum
+    | _  -> dot i j (k + 1) (sum + (i * 11 + k + 1) * (k * 17 + j + 1))
+
+// Resolve labels, constants and variable storage from the binary.
+let index : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at end entry tiles -> match at with
+    | _ when at = end -> check (0 < entry)
+    | _ -> (
+      let word  := get4 (b, at);
+      let next  := at + 4 * (word / 65536);
+      let _     := check (at < next);
+      let _     := check (next < end + 1);
+      let id    := get4 (b, at + 8);
+      let first := get4 (b, at + 4);
+      let x     := get4 (b, at + 12);
+      let _     := match word % 65536 with
+        | 16 -> (
+          let _ := check (x = 64);
+          let _ := check (get4 (b, at + 16) = 1);
+          check (get4 (b, at + 20) = 1)
+        )
+        | 23 -> put4 (b, sizes + 4 * first, x)
+        | 43 -> global b id x
+        | 71 when id = 33 -> global b first (bindings + 4096 * x)
+        | 59 when x = 1   -> global b id 65540
+        | 59 when x = 9   -> global b id 65536
+        | 59 when x = 4   -> global b id (tile + 256 * tiles)
+        | 248             -> global b first at
+        | _               -> 0;
+      match word % 65536 with
+        | 54            -> (let _ := put4 (b, 65552, next); index b next end next tiles)
+        | 59 when x = 4 -> index b next end entry (tiles + 1)
+        | _             -> index b next end entry tiles
+    )
+
+let global : bytes -> u32 -> u32 -> u32 :=
+  | b id value -> (
+    let at := globals + 16 * id;
+    let _  := put4 (b, labels + 4 * id, at);
+    put4 (b, at, value)
+  )
+
+// Give each workgroup fresh generation tags for the two shared tiles.
+// Register zero holds the suspended lane's PC and the last two labels.
+let groups : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match true with
+    | _ when y = get4 (b, 8) -> 0
+    | _ when x < get4 (b, 4) -> (
+      let _ := put4 (b, 65544, y);
+      let _ := reset b 0;
+      let _ := phase b x 1 0 0;
+      groups b (x + 64) y
+    )
+    | _                      -> groups b 0 (y + 1)
+
+let reset : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 64 -> 0
+    | _  -> (
+      let _ := put4 (b, flags + i * 8, 0);
+      let _ := put4 (b, flags + i * 8 + 4, 0);
+      let _ := put4 (b, lanes + i * 16400, get4 (b, 65552));
+      reset b (i + 1)
+    )
+
+let phase : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x round i stop -> match i with
+    | 64 when stop = 0 -> 0
+    | 64               -> phase b x (round + 1) 0 0
+    | _ -> (
+      let _    := check (round < 128);
+      let _    := put4 (b, 65540, x + i);
+      let _    := put4 (b, 65556, 2 * round);
+      let base := lanes + i * 16400;
+      let at   := get4 (b, base);
+      let here := get4 (b, base + 4);
+      let prev := get4 (b, base + 8);
+      let pc   := run b base at here prev 1024;
+      let _    := match i with
+        | 0 -> 0
+        | _ -> check (stop = pc);
+      phase b x round (i + 1) pc
+    )
+
+let value : bytes -> u32 -> u32 -> u32 :=
+  | b base p -> get4 (b, slot b base p)
+
+let slot : bytes -> u32 -> u32 -> u32 :=
+  | b base p -> (
+    let id := get4 (b, p);
+    let _  := check (id < 1024);
+    match get4 (b, labels + 4 * id) with
+      | 0 -> base + id * 16
+      | x -> x
+  )
+
+let run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base at here prev fuel -> (
+    let _    := check (0  < fuel);
+    let _    := check (at < code_end);
+    let word := get4 (b, at);
+    let next := at + 4 * (word / 65536);
+    let x    := at + 4;
+    match word % 65536 with
+      | 253 -> 0
+      | 224 -> (
+        let _ := check (value b base x = 2);
+        let _ := check (value b base (x + 4) = 2);
+        let _ := check (value b base (x + 8) = 264);
+        let _ := put4 (b, base, next);
+        let _ := put4 (b, base + 4, here);
+        let _ := put4 (b, base + 8, prev);
+        at
+      )
+      | 248 -> run b base next (get4 (b, x)) here (fuel - 1)
+      | 249 -> run b base (value b base x) here prev (fuel - 1)
+      | 250 -> (
+        let target := choose b base x;
+        run b base target here prev (fuel - 1)
+      )
+      | op  -> (
+        let _ := match op with
+          | 246 -> 0
+          | 247 -> 0
+          | 62  -> (
+            let addr := value b base x;
+            let _    := access b addr 1;
+            put4 (b, addr, value b base (x + 4))
+          )
+          | _   -> (
+            let dest := slot b base (x + 4);
+            calculate b base dest (x + 8) next prev op
+          );
+        run b base next here prev (fuel - 1)
+      )
+  )
+
+let choose : bytes -> u32 -> u32 -> u32 :=
+  | b base p -> match value b base p with
+    | 0 -> value b base (p + 8)
+    | 1 -> value b base (p + 4)
+    | _ -> write 256
+
+let calculate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base dest p next prev op -> (
+    let x := value b base p;
+    match op with
+      | 61 when x = 65540 -> (
+        let _ := put4 (b, dest, get4 (b, x));
+        let _ := put4 (b, dest + 4, get4 (b, x + 4));
+        put4 (b, dest + 8, get4 (b, x + 8))
+      )
+      | 61  -> (
+        let _ := match x with
+          | 65536 -> 0
+          | _     -> access b x 0;
+        put4 (b, dest, get4 (b, x))
+      )
+      | 65  -> (
+        let i := value b base (next - 4);
+        let _ := match x with
+          | 65536 -> check (i = 0)
+          | _ when x < tile -> (
+            let _ := check (value b base (p + 4) = 0);
+            check (i < get4 (b, 32 + 4 * ((x - bindings) / 4096)))
+          )
+          | _               -> check (i < 64);
+        put4 (b, dest, x + 4 * i)
+      )
+      | 80  -> construct b base dest p 0
+      | 81  -> (
+        let j := get4 (b, p + 4);
+        let _ := check (j < 4);
+        put4 (b, dest, get4 (b, slot b base p + 4 * j))
+      )
+      | 83  -> put4 (b, dest, x)
+      | 169 -> put4 (b, dest, choose b base p)
+      | 245 when get4 (b, p + 4) = prev -> put4 (b, dest, x)
+      | 245 -> (
+        let _ := check (get4 (b, p + 12) = prev);
+        put4 (b, dest, value b base (p + 8))
+      )
+      | _   -> match get4 (b, sizes + 4 * get4 (b, p - 8)) with
+        | 4 -> vector b dest op (slot b base p) (slot b base (p + 4)) 0
+        | _ -> put4 (b, dest, pair op x (value b base (p + 4)))
+  )
+
+let access : bytes -> u32 -> u32 -> u32 :=
+  | b addr storing -> match addr with
+    | _ when addr < bindings -> write 256
+    | _ when addr < tile     -> (
+      let offset := addr - bindings;
+      let _      := check (get4 (b, 48 + 4 * (offset / 4096)) = storing + 1);
+      match storing with
+        | 0 -> 0
+        | _ -> (
+          let _ := check (get4 (b, 1200000 + offset) = 0);
+          put4 (b, 1200000 + offset, 1)
+        )
+    )
+    | _ when addr < flags    -> (
+      let mark := flags + addr - tile;
+      let old  := get4 (b, mark);
+      let now  := get4 (b, 65556);
+      let _    := match storing with
+        | 1 -> check (old < now)
+        | _ -> (let _ := check (0 < old); check (old < now + 1));
+      put4 (b, mark, now + storing)
+    )
+    | _                      -> write 256
+
+let construct : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base dest p i -> match i with
+    | 16 -> 0
+    | _  -> (
+      let _ := put4 (b, dest + i, value b base (p + i));
+      construct b base dest p (i + 4)
+    )
+
+let vector : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b dest op x y i -> match i with
+    | 16 -> 0
+    | _  -> (
+      let z := pair op (get4 (b, x + i)) (get4 (b, y + i));
+      let _ := put4 (b, dest + i, z);
+      vector b dest op x y (i + 4)
+    )
+
+let pair : u32 -> u32 -> u32 -> u32 :=
+  | op x y -> match op with
+    | 128             -> x + y
+    | 130             -> x - y
+    | 132             -> x * y
+    | 167             -> x * y
+    | 170             -> number.truth (x = y)
+    | 174             -> 1 - number.truth (x < y)
+    | 176             -> number.truth (x < y)
+    | 197             -> x + y - number.common x y
+    | 198             -> x + y - 2 * number.common x y
+    | 199             -> number.common x y
+    | 194 when y < 32 -> x / number.power y
+    | 196 when y < 32 -> x * number.power y
+    | _               -> write 256

@@ -4,6 +4,9 @@ For Vulkan, [dispatch a compute kernel](compute.md) over typed buffers.
 The example fuses two checked Lyren functions into a single shader.
 [Grids](grid.md) add strided views, indirect reads and multiple outputs.
 
+[Cooperative kernels](teams.md) let a Lyren program call scans, sums,
+matrix products and vector maps and offload selected loops.
+
 ## Paired shader stages
 
 Define a shared interface once. Pass the same list of varying types to

@@ -1,0 +1,97 @@
+// Emit one pure expression either as four parallel elements or as a
+// scalar contribution to an integer sum. An unmapped input is a real
+// dependence (for example the old accumulator inside its own term).
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.text
+
+let env.package.spirv.integers.(binary, cast, lit)
+
+let env.package.spirv.workgroup.(words, floats, pack)
+
+let env.package.spirv.plan
+
+let {pub} reset : bytes -> u32 :=
+  | b -> cells.clear b places.other_code (places.other_code + 4 * places.value_room)
+
+let {pub} bind : bytes -> u32 -> u32 -> u32 :=
+  | b v id -> cells.store4 b (places.other_code + 4 * v) id
+
+let {pub} value : bytes -> u32 -> u32 :=
+  | b v -> match cells.load4 b (places.other_code + 4 * v) with
+    | 0  -> text.stop "unsupported loop dependence"
+    | id -> id
+
+let {pub} kind : bytes -> u32 :=
+  | b -> match plan.fast b with
+    | true  -> floats
+    | false -> words
+
+let {pub} literal : bytes -> u32 -> u32 -> u32 :=
+  | b t bits -> (
+    let id := lit b bits;
+    match t with
+      | 3 -> id
+      | _ -> convert b t (pack b id id id id)
+  )
+
+let {pub} convert : bytes -> u32 -> u32 -> u32 :=
+  | b t id -> match t with
+    | 35 -> cast b floats id
+    | _  -> id
+
+// Offload checks the address of the optional load and store and the
+// skipped accumulator update. No other effects or traps are admitted.
+let {pub} run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v t skip input -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let op := code.operation b at;
+      let id := match op with
+        | _ when at = skip  -> 0
+        | 28 when 0 < input -> input
+        | 34 when 0 < input -> 0
+        | 0 -> match code.type b at with
+          | 0 when t < 35 -> literal b t (cells.load4 b (at + 2))
+          | 2 when t = 35 -> literal b t (cells.load4 b (at + 2))
+          | _             -> bad 0
+        | _ -> (
+          let inst := opcode b at t op;
+          let x    := value b (cells.load b (at + 2));
+          let y    := value b (cells.load b (at + 4));
+          binary b inst t x y
+        );
+      let _ := match id with
+        | 0 -> 0
+        | _ -> bind b v id;
+      let (next, after) := code.step b at v;
+      run b next stop after t skip input
+    )
+
+let opcode : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at t op -> match code.type b at with
+    | 0 when t < 35  -> match op with
+      | 1  -> 128
+      | 2  -> 130
+      | 3  -> 132
+      | 8  -> 199
+      | 9  -> 197
+      | 10 -> 198
+      | _  -> bad 0
+    | 34 when t = 35 -> match op with
+      | 46 -> 129
+      | 47 -> 131
+      | 48 -> 133
+      | 49 -> 136
+      | _  -> bad 0
+    | _              -> bad 0
+
+let bad : u32 -> u32 :=
+  | _ -> text.stop "unsupported point expression"

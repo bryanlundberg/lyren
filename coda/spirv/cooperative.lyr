@@ -1,0 +1,166 @@
+// Prove the export implements the requested operation before selecting
+// a cooperative schedule. A different signature or an extra instruction
+// can change traps or effects, even if the return operand looks right.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.code
+
+let env.package.spirv.request
+
+let env.package.spirv.grid
+
+let env.package.spirv.grid_shader
+
+let env.package.spirv.plan
+
+let env.package.spirv.emit
+
+let env.package.spirv.kernel
+
+let env.package.spirv.integers
+
+let env.package.spirv.workgroup
+
+let env.package.spirv.collectives
+
+let env.package.spirv.matrix
+
+let env.package.spirv.offload
+
+let env.package.spirv.vectors
+
+let {pub} compile : bytes -> u32 :=
+  | b -> (
+    let f  := request.first b;
+    let op := match plan.job b with
+      | 6 -> offload.detect b f
+      | 5 -> (let _ := vectors.validate b f; 5)
+      | k -> (let _ := validate b f k; k);
+    let _ := integers.start b 512;
+    let _ := integers.lit   b 64;
+    let _ := body b op;
+    match integers.bound b with
+      | n when 200000 < n          -> text.stop "unsupported size"
+      | _ when request.mode b = 65 -> report b op
+      | n -> module b op n
+  )
+
+let validate : bytes -> u32 -> u32 -> u32 :=
+  | b f op -> (
+    let _ := match cells.load b (code.blocks b f) with
+      | 1 -> 0
+      | _ -> bad 0;
+    let t := match plan.fast b with
+      | true  -> 2
+      | false -> 0;
+    let args   := code.inputs  b f;
+    let result := code.results b f;
+    let _      := match cells.load b result with
+      | 1 when cells.load b (result + 2) = t -> 0
+      | _                                    -> bad 0;
+    let _ := match cells.load b (args + 2) = t with
+      | true  -> 0
+      | false -> bad 0;
+    let at := code.after_list b args;
+    match op with
+      | 4 when cells.load b args = 1 -> (
+        let _ := returned b at 0;
+        plan.rows b op
+      )
+      | _ when op - 1 < 3 -> (
+        let _ := match cells.load b args with
+          | 2 when cells.load b (args + 4) = t -> 0
+          | _                                  -> bad 0;
+        let add := match t with
+          | 0 -> 1
+          | _ -> 46;
+        let expected := match op with
+          | 3 -> add + 2
+          | _ -> add;
+        let _ := match code.operation b at with
+          | k when k = expected -> operands b at
+          | _                   -> bad 0;
+        let _ := returned b (code.after b at) 2;
+        match op with
+          | 3 -> plan.matrices b
+          | _ -> plan.rows b op
+      )
+      | _                 -> bad 0
+  )
+
+let bad : u32 -> u32 :=
+  | _ -> text.stop "unsupported primitive body"
+
+let operands : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b (at + 2) with
+    | 0 when cells.load b (at + 4) = 1 -> 0
+    | 1 when cells.load b (at + 4) = 0 -> 0
+    | _                                -> bad 0
+
+let returned : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match code.operation b at with
+    | 22 when cells.load b (at + 4) = v -> 0
+    | _                                 -> bad 0
+
+let report : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := match op with
+      | 1 -> text.show "parallel reduction"
+      | 2 -> text.show "parallel inclusive-scan"
+      | 3 -> text.show "parallel matrix-8x8"
+      | 4 -> text.show "parallel exchange"
+      | 5 -> text.show "parallel vector4"
+      | 7 -> text.show "parallel auto-map4"
+      | 8 -> text.show "parallel auto-fold"
+      | _ -> text.show "parallel auto-countdown";
+    match plan.fast b with
+      | true  -> text.show " native-f32\n"
+      | false -> text.show " i32\n"
+  )
+
+let module : bytes -> u32 -> u32 -> u32 :=
+  | b op n -> (
+    let _ := match request.mode b with
+      | 68 -> grid_shader.record b
+      | _  -> 0;
+    let _     := kernel.preamble n;
+    let _     := bindings b 0 0;
+    let _     := kernel.types 0;
+    let _     := integers.declare b;
+    let tiles := match op with
+      | 3 -> 2
+      | 5 -> 0
+      | 7 -> 0
+      | _ -> 1;
+    let _ := workgroup.declare b tiles;
+    let _ := emit.three 59 kernel.input_pointer kernel.global_id 1;
+    let _ := bindings b 1 0;
+    let _ := kernel.launch 0;
+    let _ := body b op;
+    let _ := emit.none 253;
+    emit.none 56
+  )
+
+let bindings : bytes -> u32 -> u32 -> u32 :=
+  | b pass k -> match k with
+    | _ when k = grid.buffers b -> 0
+    | _ -> (
+      let _ := match pass with
+        | 0 when grid.access b k = 1 -> kernel.binding (72 + k) k 24
+        | 0 -> kernel.binding (72 + k) k 25
+        | _ -> emit.three 59 kernel.buffer_pointer (72 + k) 12;
+      bindings b pass (k + 1)
+    )
+
+let body : bytes -> u32 -> u32 :=
+  | b op -> match op with
+    | 3 -> matrix.tile b
+    | 4 -> collectives.exchange b
+    | 5 -> vectors.generate b (request.first b) op
+    | 7 -> vectors.generate b (request.first b) op
+    | _ -> collectives.rows b op

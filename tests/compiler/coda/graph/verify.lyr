@@ -69,12 +69,36 @@ let build_tools : bytes -> u32 :=
     let _    := build_tool dir "lyren/std/shader/transpose.lyr" "transpose";
     let grid := "DG 3 2 1 6,6,6 square 1:0:1:3:0 0:0:1:3:0 mix 2:0:2:1:0 x,y\n";
     let _    := observe dir (append_bytes dir "transpose") "" 0 grid;
+    let _    := build_tool dir (graph_file "team.lyr") "team";
+    let _    := check_session dir;
     let _    := build_tool dir (graph_file "operand_places.lyr") "operand_places";
     let _    := build_tool dir (graph_file "numbers.lyr")        "numbers";
     let _    := build_tool dir (graph_file "floats.lyr")         "floats";
     let _    := build_tool dir (graph_file "paths.lyr") "paths";
     let _    := build_writer dir "limits";
     build_writer dir "apart"
+  )
+
+// Drive a Lyren program with two simulated device replies. Check the
+// second call uses the first result, then the program resumes normal I/O.
+let check_session : bytes -> u32 :=
+  | dir -> (
+    let _       := build_tool dir "lyren/std/shader/product.lyr" "product";
+    let program := append_bytes dir "product";
+    let _       := observe dir program "" 0 "DF matmul 9 11 17 real_times\n";
+    let _       := build_tool dir "lyren/std/shader/pipeline.lyr" "pipeline";
+    let a       := octets "00 10 00 00 00 10 00 00 00";
+    let b       := octets "01 10 00 00 00 04 00 00 00";
+    let words   := octets "01 00 00 00 02 00 00 00 03 00 00 00 04 00 00 00";
+    let scan    := octets "01 00 00 00 03 00 00 00 06 00 00 00 0a 00 00 00";
+    let sum     := octets "00 14 00 00 00";
+    let replies := append_bytes (octets "00") (append_bytes scan sum);
+    let calls   := append_bytes (append_bytes a words) (append_bytes b scan);
+    let out     := append_bytes calls (octets "ff 32 30 0a");
+    let exe     := append_bytes dir "pipeline";
+    let _       := observe dir exe replies 0 out;
+    let _       := observe dir exe (octets "01") 1 (append_bytes a words);
+    observe dir exe (slice replies 0 (size replies - 1)) 1 calls
   )
 
 // The program has to name a row with a wrong number, also if only the upper
@@ -221,20 +245,30 @@ let kernel_line : bytes -> bytes -> u32 :=
     let tool   := append_bytes dir "spirv";
     let answer := part line 3;
     match true with
-      | _ when starts_with answer "run " -> check_trace dir line input "run "
-      | _ when starts_with answer "ops " -> check_trace dir line input "ops "
+      | _ when starts_with answer "team " -> (
+        let binary := shader_bytes dir input;
+        let case   := append_bytes (slice answer 5 6) binary;
+        observe dir (append_bytes dir "team") case 0 (alloc 0)
+      )
+      | _ when starts_with answer "run "  -> check_trace dir line input "run "
+      | _ when starts_with answer "ops "  -> check_trace dir line input "ops "
       | _ when starts_with answer "unsupported" ->
         observe dir tool input 1 (append_bytes answer "\n")
       | _ -> observe dir tool input 0 (append_bytes answer "\n")
   )
 
+let shader_bytes : bytes -> bytes -> bytes :=
+  | dir input -> (
+    let path := append_bytes dir "shader.in";
+    let out  := append_bytes dir "shader.out";
+    let _    := save path input;
+    let _    := run dir (append_bytes dir "spirv") path out 0;
+    load out
+  )
+
 let check_trace : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir line input tag -> (
-    let path   := append_bytes dir "shader.in";
-    let out    := append_bytes dir "shader.out";
-    let _      := save path input;
-    let _      := run dir (append_bytes dir "spirv") path out 0;
-    let bytes  := load out;
+    let bytes  := shader_bytes dir input;
     let prefix := part line 2;
     let offset := match true with
       | _ when starts_with prefix "DG" -> grid_header bytes
@@ -300,7 +334,14 @@ let shader_ops : bytes -> u32 -> bytes -> bytes :=
         | 57  -> "F"
         | 61  -> "R"
         | 62  -> "S"
+        | 80  -> "V"
         | 124 -> "B"
+        | 129 -> "+"
+        | 131 -> "-"
+        | 133 -> "*"
+        | 136 -> "/"
+        | 148 -> "D"
+        | 224 -> "H"
         | 245 -> "P"
         | 246 -> "L"
         | 247 -> "?"

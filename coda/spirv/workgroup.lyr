@@ -1,0 +1,188 @@
+// IDs in this module are private to the cooperative wrapper. Storage
+// and shared memory always hold words, including native float payloads.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.spirv.emit
+
+let env.package.spirv.kernel.(uint, zero, index, position)
+
+let env.package.spirv.integers.(
+  live, reserve, lit, binary, common, select, cast, add, less,
+)
+
+let env.package.spirv.plan
+
+let {pub} real       := 33
+
+let {pub} words      := 34
+
+let {pub} floats     := 35
+
+let {pub} left_tile  := 40
+
+let {pub} right_tile := 41
+
+let {pub} width      := 64
+
+let {pub} declare : bytes -> u32 -> u32 :=
+  | b tiles -> (
+    let _ := emit.two 22 real 32;
+    let _ := emit.three 23 words  uint 4;
+    let _ := emit.three 23 floats real 4;
+    match tiles with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit.three 28 36 uint (lit b width);
+        let _ := emit.three 32 37 4         36;
+        let _ := emit.three 32 38 4         uint;
+        let _ := emit.three 59 37 left_tile 4;
+        match tiles with
+          | 1 -> 0
+          | _ -> emit.three 59 37 right_tile 4
+      )
+  )
+
+let {pub} lane : bytes -> u32 :=
+  | b -> common b index (lit b 63)
+
+let {pub} row : bytes -> u32 :=
+  | b -> binary b 81 uint position 1
+
+let {pub} multiply : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 132 uint x y
+
+let {pub} plus : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match plan.fast b with
+    | false -> add b x y
+    | true  -> cast b uint (binary b 129 real (cast b real x) (cast b real y))
+
+// Workgroup execution and memory scopes, AcquireRelease | WorkgroupMemory.
+// Every call site is in uniform control, including padding lanes.
+let {pub} synchronize : bytes -> u32 :=
+  | b -> (
+    let scope := lit b 2;
+    let order := lit b 264;
+    match live b with
+      | false -> 0
+      | true  -> emit.three 224 scope scope order
+  )
+
+let {pub} share : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b tile i value -> (
+    let ptr := binary b 65 38 tile i;
+    store b ptr value
+  )
+
+let {pub} shared : bytes -> u32 -> u32 -> u32 :=
+  | b tile i -> load b (binary b 65 38 tile i)
+
+let load : bytes -> u32 -> u32 :=
+  | b ptr -> (
+    let id := reserve b 1;
+    let _  := match live b with
+      | false -> 0
+      | true  -> emit.three 61 uint id ptr;
+    id
+  )
+
+let store : bytes -> u32 -> u32 -> u32 :=
+  | b ptr value -> match live b with
+    | false -> 0
+    | true  -> emit.two 62 ptr value
+
+let pointer : bytes -> u32 -> u32 -> u32 :=
+  | b k i -> (
+    let id := reserve b 1;
+    let _  := match live b with
+      | false -> 0
+      | true  -> emit.five 65 10 id (72 + k) zero i;
+    id
+  )
+
+// The first word is present even for an incomplete last group.
+let {pub} padded : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k i valid -> (
+    let ptr := pointer b k (select b valid i zero);
+    select b valid (load b ptr) zero
+  )
+
+let {pub} write_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k i valid value -> (
+    let label := reserve b 2;
+    let _     := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.two 247 (label + 1) 0;
+        let _ := emit.three 250 valid label (label + 1);
+        emit.one 248 label
+      );
+    let _ := store b (pointer b k i) value;
+    match live b with
+      | false -> 0
+      | true  -> (let _ := emit.one 249 (label + 1); emit.one 248 (label + 1))
+  )
+
+// The loop follows the entry block directly. The first two phis carry
+// the tile origin and a word (sum, scan carry or matrix accumulator).
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b limit -> (
+    let h := reserve b 8;
+    let _ := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.one 249 h;
+        let _ := emit.one 248 h;
+        let _ := phi (h + 1) (h + 6) (h + 4);
+        phi (h + 2) (h + 7) (h + 4)
+      );
+    let test := less b (h + 1) limit;
+    let _    := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.three 246 (h + 5) (h + 4) 0;
+        let _ := emit.three 250 test (h + 3) (h + 5);
+        emit.one 248 (h + 3)
+      );
+    h
+  )
+
+let phi : u32 -> u32 -> u32 -> u32 :=
+  | id next back -> (
+    let _ := emit.start 245 6;
+    let _ := emit.word uint;
+    let _ := emit.word id;
+    let _ := emit.word zero;
+    let _ := emit.word 22;
+    let _ := emit.word next;
+    emit.word back
+  )
+
+let {pub} finish : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h step value -> match live b with
+    | false -> 0
+    | true  -> (
+      let _ := emit.one 249 (h + 4);
+      let _ := emit.one 248 (h + 4);
+      let _ := emit.four 128 uint (h + 6) (h + 1) step;
+      let _ := emit.three 83 uint (h + 7) value;
+      let _ := emit.one 249 h;
+      emit.one 248 (h + 5)
+    )
+
+let {pub} pack : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y z w -> (
+    let id := reserve b 1;
+    let _  := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.start 80 6;
+        let _ := emit.word words;
+        let _ := emit.word id;
+        let _ := emit.word x;
+        let _ := emit.word y;
+        let _ := emit.word z;
+        emit.word w
+      );
+    id
+  )

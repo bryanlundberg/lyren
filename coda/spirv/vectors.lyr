@@ -1,0 +1,121 @@
+// Group four scalar elements in each invocation. Scalar loads support
+// the existing stride-four ABI and mask the tail before pointer creation.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.text
+
+let env.package.spirv.plan
+
+let env.package.spirv.grid
+
+let env.package.spirv.kernel.(index, uint)
+
+let env.package.spirv.integers.(binary, cast, lit, left, add, less)
+
+let env.package.spirv.workgroup.(words, pack, padded, write_if)
+
+let env.package.spirv.offload
+
+let env.package.spirv.point
+
+let {pub} validate : bytes -> u32 -> u32 :=
+  | b f -> (
+    let args := code.inputs b f;
+    let n    := cells.load b args;
+    let _    := match plan.b_dim b with
+      | 1 when plan.c b = 1 -> 0
+      | _                   -> bad 0;
+    let _ := match cells.load b (code.blocks b f) with
+      | 1 when n - 1 < 3 -> 0
+      | _                -> bad 0;
+    let t := match plan.fast b with
+      | false -> 0
+      | true  -> 2;
+    let result := code.results b f;
+    let _      := match cells.load b result with
+      | 1 when cells.load b (result + 2) = t -> 0
+      | _                                    -> bad 0;
+    let _ := grid.launch b (1 + (plan.a b - 1) / 4) 1 (n + 1);
+    validate_inputs b (args + 2) t 0 n
+  )
+
+let validate_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at t k n -> match k with
+    | _ when k = n -> grid.storage b k (plan.a b) 2
+    | _ when cells.load b at = t -> (
+      let _ := grid.storage b k (plan.a b) 1;
+      validate_inputs b (at + 2) t (k + 1) n
+    )
+    | _                          -> bad 0
+
+let bad : u32 -> u32 :=
+  | _ -> text.stop "unsupported vector signature"
+
+let {pub} generate : bytes -> u32 -> u32 -> u32 :=
+  | b f op -> (
+    let start  := left b index (lit b 2);
+    let limit  := lit b (plan.a b);
+    let n      := grid.buffers b - 1;
+    let result := match op with
+      | 7 -> (
+        let second := offset b start 1;
+        let ids    := pack b start second (offset b start 2) (offset b start 3);
+        offload.term b words ids (read_four b 0 start limit)
+      )
+      | _ -> (
+        let _    := point.reset b;
+        let _    := inputs b n start limit 0;
+        let at   := code.inputs b f |> code.after_list b;
+        let stop := code.ending b at;
+        let _    := match code.operation b stop with
+          | 22 -> 0
+          | _  -> bad 0;
+        let _     := point.run b at stop n (point.kind b) 0 0;
+        let value := point.value b (cells.load b (stop + 4));
+        match plan.fast b with
+          | true  -> cast b words value
+          | false -> value
+      );
+    stores b n result start limit 0
+  )
+
+let offset : bytes -> u32 -> u32 -> u32 :=
+  | b start k -> match k with
+    | 0 -> start
+    | _ -> add b start (lit b k)
+
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n start limit k -> match k with
+    | _ when k = n -> 0
+    | _ -> (
+      let v := read_four b k start limit;
+      let _ := point.bind b k (point.convert b (point.kind b) v);
+      inputs b n start limit (k + 1)
+    )
+
+let read_four : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k start limit -> (
+    let a := one b k start limit;
+    let x := one b k (offset b start 1) limit;
+    let y := one b k (offset b start 2) limit;
+    let z := one b k (offset b start 3) limit;
+    pack b a x y z
+  )
+
+let one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k i limit -> padded b k i (less b i limit)
+
+let stores : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k value start limit j -> match j with
+    | 4 -> 0
+    | _ -> (
+      let i := offset b start j;
+      let x := binary b 81 uint value j;
+      let _ := write_if b k i (less b i limit) x;
+      stores b k value start limit (j + 1)
+    )

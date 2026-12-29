@@ -119,3 +119,52 @@ let more_sources : source -> [source] -> u32 -> u32 -> u32 -> u32 :=
         | _                -> 0
       | _            -> 0
     | _                 -> grid_sources rest n (i + 1) names
+
+// Validate primitive shapes before serializing a request.
+let {pub} arithmetic := (
+  | exact_words
+  | native_f32
+)
+
+let {pub} primitive := (
+  | sum_rows       (u32, u32)
+  | scan_rows      (u32, u32)
+  | matrix_product (u32, u32, u32)
+  | exchange_lanes (u32, u32, u32)
+  | vectorize      u32
+  | offload        u32
+)
+
+let {pub} valid_primitive : arithmetic -> primitive -> bytes -> bool :=
+  | math op name -> match grid_name name 0 with
+    | false -> false
+    | true  -> match op with
+      | sum_rows (n, rows)  -> valid_rows n rows
+      | scan_rows (n, rows) -> valid_rows n rows
+      | exchange_lanes (n, rows, mask) -> match mask with
+        | _ when mask < 64 -> valid_rows n rows
+        | _                -> false
+      | matrix_product (m, k, n) -> valid_matrices m k n
+      | vectorize n              -> n - 1 < 1048576
+      | offload n -> match math with
+        | exact_words -> n - 1 < 1048576
+        | native_f32  -> false
+
+let valid_matrices : u32 -> u32 -> u32 -> bool :=
+  | m k n -> match m with
+    | _ when 524279 < m - 1    -> false
+    | _ when valid_product m k -> match valid_product k n with
+      | true  -> valid_product m n
+      | false -> false
+    | _                        -> false
+
+let valid_rows : u32 -> u32 -> bool :=
+  | n rows -> match rows with
+    | _ when rows - 1 < 65535 -> valid_product n rows
+    | _                       -> false
+
+let valid_product : u32 -> u32 -> bool :=
+  | x y -> match x with
+    | _ when 1048575 < x - 1 -> false
+    | _ when 1048575 < y - 1 -> false
+    | _                      -> y < 1 + 1073741823 / x

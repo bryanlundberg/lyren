@@ -1,0 +1,116 @@
+# Cooperative kernels and loop offload
+
+See [Lyren calls and Vulkan examples](../../lyren/std/shader/teams.md) for
+a runnable pipeline. These are optional requests to [compile_spirv](README.md).
+The compiler checks the whole Wire v2 module and disallows imports. It
+checks one selected export against the requested operation before writing
+any bytes. The export's name alone conveys no information about its behavior.
+
+## Interface
+
+Prefix the module with one line, for example `DP scan 65 2 1 sum\n`.
+Use single ASCII spaces, decimal dimensions and a final LF. The two initial
+letters are adjacent.
+
+- `A` reports the schedule and arithmetic. `K` returns a shader. `D` returns
+  a 64-byte [LGP2 record](README.md#grid-dispatch-record) and the shader.
+- `P` selects i32 words with arithmetic modulo 2³². `F` explicitly accepts
+  native binary32 arithmetic, including device-dependent rounding, division,
+  contraction, subnormal handling, NaNs and reassociation. Parallel sums
+  and dot products can differ from a serial fold. Use the existing
+  [strict maps](README.md#binary32-arithmetic) for reproducible Coda f32
+  results. Neither existing maps nor grids change their precision.
+
+All dimensions are in 1..1,048,576 except the XOR mask in 0..63.
+The row count r is at most 65,535 and m at most 524,280. Products giving
+buffer lengths must fit in 1,073,741,823 words. The example host has
+[smaller limits](../../lyren/std/shader/grid.md). The request names one
+export using 1..96 printable non-space ASCII characters excluding comma.
+
+| Fields after the two letters | Export | Read bindings in order | Write binding | Launch width × height |
+| --- | --- | --- | --- | --- |
+| `exchange n r mask name` | identity | r × n | r × n | n × r |
+| `sum n r 1 name` | addition | r × n | r | 64 × r |
+| `scan n r 1 name` | addition | r × n | r × n | 64 × r |
+| `matmul m k n name` | multiplication | m × k, k × n | m × n | 64⌈n/8⌉ × ⌈m/8⌉ |
+| `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
+| `auto n 1 1 name` | word loop | see below | n or 1 | ⌈n/4⌉ or 64 × 1 |
+
+Use row-major storage, one word per element, including the bits of an
+f32. Bind the inputs starting at binding 0 in set 0 and the output next,
+all disjoint. Supply the launch width as the push constant. Dispatch
+**exactly** ⌈width/64⌉ × height × 1 groups, with local size 64 × 1 × 1.
+The record describes this launch, with depth and job count both one.
+Kernels mask partial tiles but rely on the host for the number of groups.
+A record and its shader must stay together.
+
+## Workgroup invariants
+
+[The wrapper](cooperative.lyr) checks the one-block identity or the single
+binary operation on the two arguments. [Workgroup code](workgroup.lyr)
+owns both control and synchronization. It uses up to two arrays of 64
+words in Workgroup storage. Every `OpControlBarrier` has Workgroup execution
+and memory scopes and AcquireRelease | WorkgroupMemory semantics.
+
+Loop tests use only a constant extent and the same tile origin in every
+lane. Stores under varying predicates rejoin before any subsequent barrier.
+Padding lanes select a safe input address before forming a pointer, use zero
+for missing values, participate in every barrier and suppress their outputs.
+All peers finish publishing before any read and finish reading before a
+slot is reused. No barrier depends on an arbitrary user branch, and no
+operation needs synchronization across workgroups.
+
+- [Exchange](collectives.lyr) reads lane `lane XOR mask` in the same group
+  and row. A missing peer reads as zero.
+- One group owns a whole row for sums and inclusive scans. A sum accumulates
+  every 64th element per lane and combines partials at XOR distances 32
+  through 1. Only lane zero writes the result. A scan combines successively
+  longer prefixes at distances 1 through 32 and adds the carry from the
+  previous chunk. Lane 63 supplies the next carry.
+- [Matrix multiplication](matrix.lyr) loads an 8 × 8 tile of each input
+  per step of the inner dimension. Lane (i,j) computes one result using two
+  four-element vector products or native `OpDot` instructions per step.
+- [Vector maps](vectors.lyr) group four consecutive scalars per invocation.
+  One to three inputs and one result have the selected type. The single
+  block can use inputs, literals and [point operations](point.lyr). Integer
+  operations are addition, subtraction, multiplication, bitwise AND, OR and
+  XOR. Native float operations are addition, subtraction, multiplication
+  and division. Memory still uses scalar loads and stores with guarded tails.
+
+## Recognizing a loop
+
+`AP auto n 1 1 name` checks a normal export and reports the schedule that
+`KP` or `DP` would emit. The first argument is specialized to n. The caller
+chooses the export and count, with no annotation on the loop or claimed
+independence. [Detection](offload.lyr) traces SSA definitions, checks the
+entry, test, exit and backedge, and limits the body to total i32 expressions
+from the point subset and the accesses below. Examples are in
+[gpu_auto.coda](../../tests/compiler/coda/graph/modules/gpu_auto.coda)
+and [sum.coda](../examples/sum.coda).
+
+| Schedule | Recognized iteration | Inputs → output in words | Launch width |
+| --- | --- | --- | --- |
+| `auto-map4` | ascending prefix update | n → n | ⌈n/4⌉ |
+| `auto-fold` | ascending prefix sum of terms | n → 1 | 64 |
+| `auto-countdown` | descending sum of terms | none → 1 | 64 |
+| `auto-countdown` | self tail call with a seed | 1 → 1 | 64 |
+
+The four-block ascending loop starts at zero, uses unsigned `i < n` and
+increments by one. It reads once at byte address `4*i`. An update stores
+once to the same address after the load. A fold carries a zero-initialized
+sum and does not store. The prefix must fit the declared memory. The bound
+on n prevents address wrap, so two distinct iterations cannot touch the
+same word. Supply the **live memory prefix** after initialization as input.
+For an update, replace just that prefix with the result. The shader does
+not instantiate the module's memory or replay its data segments.
+
+A four-block countdown starts at n with a zero sum. A three-block tail
+recursion takes n and a seed. Both exit on zero, otherwise decreasing by
+one and adding a term of the current count. The term cannot observe the
+accumulator. The compiler leaves it unbound when checking the expression,
+so a second use refuses offload. Addition modulo 2³² permits regrouping
+the contributions and adding the seed once.
+
+Unknown control flow, potential traps, shifted stores, other effects and
+native float recurrences are refused. There is no implicit device choice,
+cost model or CPU fallback. The schedule alone makes no speed guarantee.

@@ -1,0 +1,105 @@
+// One workgroup owns a row. A reduction folds columns before the tree.
+// A scan walks the row in order, sharing the last prefix as a carry.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.spirv.kernel.(index, zero)
+
+let env.package.spirv.integers.(
+  lit, add, sub, flip, less, equal, at_least, select,
+)
+
+let env.package.spirv.workgroup.(
+  width, row, lane, left_tile, synchronize, shared, share, padded,
+  write_if, begin, finish, multiply, plus,
+)
+
+let env.package.spirv.plan
+
+let env.package.spirv.offload
+
+// Read a peer in the same row and group. A missing peer gives zero.
+let {pub} exchange : bytes -> u32 :=
+  | b -> (
+    let valid := less b index (lit b (plan.a b));
+    let at    := add b index (multiply b (row b) (lit b (plan.a b)));
+    let _     := share b left_tile (lane b) (padded b 0 at valid);
+    let _     := synchronize b;
+    let other := flip b (lane b) (lit b (plan.c b));
+    write_if b 1 at valid (shared b left_tile other)
+  )
+
+let {pub} rows : bytes -> u32 -> u32 :=
+  | b op -> (
+    let n      := lit b (plan.a b);
+    let y      := row b;
+    let start  := multiply b y n;
+    let i      := lane b;
+    let stride := lit b width;
+    let h      := begin b n;
+    let x      := add b (h + 1) i;
+    let valid  := less b x n;
+    let at     := add b start x;
+    let item   := match op with
+      | 8  -> select b valid (offload.term b 3 x (padded b 0 at valid)) zero
+      | 9  -> select b valid (offload.term b 3 (sub b n x) 0) zero
+      | 10 -> select b valid (offload.term b 3 (sub b n x) 0) zero
+      | _  -> padded b 0 at valid;
+    match op = plan.scan with
+      | false -> (
+        let _   := finish b h stride (plus b (h + 2) item);
+        let sum := tree b i (h + 2) 32;
+        let out := match op with
+          | 10 -> add b sum (padded b 0 zero (equal b y zero))
+          | _  -> sum;
+        let k := match op with
+          | 9 -> 0
+          | _ -> 1;
+        write_if b k y (equal b i zero) out
+      )
+      | true  -> (
+        let local := prefix b i item 1;
+        let value := plus b (h + 2) local;
+        let _     := write_if b 1 at valid value;
+        let _     := share b left_tile i value;
+        let _     := synchronize b;
+        let carry := shared b left_tile (lit b 63);
+        let _     := synchronize b;
+        finish b h stride carry
+      )
+  )
+
+// After publishing, wait for every peer to finish reading before any
+// lane can overwrite its slot. Both barriers are outside selections.
+let peer : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b i value other reuse -> (
+    let _    := share b left_tile i value;
+    let _    := synchronize b;
+    let word := shared b left_tile other;
+    let _    := match reuse with
+      | true  -> synchronize b
+      | false -> 0;
+    word
+  )
+
+let tree : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i value distance -> match distance with
+    | 0 -> value
+    | _ -> (
+      let other := flip b i (lit b distance);
+      let word  := peer b i value other (1 < distance);
+      let next  := plus b value word;
+      tree b i next (distance / 2)
+    )
+
+let prefix : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i value distance -> match distance with
+    | 64 -> value
+    | _  -> (
+      let step   := lit b distance;
+      let active := at_least b i step;
+      let other  := select b active (sub b i step) zero;
+      let word   := peer b i value other true;
+      let next   := select b active (plus b value word) value;
+      prefix b i next (distance * 2)
+    )

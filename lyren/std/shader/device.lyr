@@ -1,0 +1,52 @@
+// Synchronous calls through the optional Vulkan host. The caller owns
+// both regions and may reuse the input region for a same-sized result.
+// The host checks both lengths before reading the payload.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, put, size)
+
+let {pub} valid_call : u32 -> u32 -> u32 -> bool :=
+  | slot inputs outputs -> match slot with
+    | _ when 254 < slot         -> false
+    | _ when 16777216 < inputs  -> false
+    | _ when 16777216 < outputs -> false
+    | _ when inputs % 4 = 0     -> outputs % 4 = 0
+    | _                         -> false
+
+let {pub} run_gpu : u32 -> bytes -> bytes -> u32 :=
+  | slot inputs outputs -> match valid_call slot (size inputs) (size outputs) with
+    | false -> write 256
+    | true  -> (
+      let _ := write slot;
+      let _ := gpu_size (size inputs);
+      let _ := gpu_size (size outputs);
+      let _ := send_bytes inputs 0;
+      match read 0 with
+        | 0 -> receive_bytes outputs 0
+        | _ -> write 256
+    )
+
+let gpu_size : u32 -> u32 :=
+  | n -> (
+    let _ := write (n % 256);
+    let _ := write (n / 256   % 256);
+    let _ := write (n / 65536 % 256);
+    write (n / 16777216)
+  )
+
+let send_bytes : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = size b -> 0
+    | _                 -> (let _ := write (get (b, i)); send_bytes b (i + 1))
+
+let receive_bytes : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = size b -> 0
+    | _ -> match read 0 with
+      | 4294967295 -> write 256
+      | x          -> (let _ := put (b, i, x); receive_bytes b (i + 1))
+
+// End the session before writing ordinary program output.
+let {pub} finish_gpu : u32 -> u32 :=
+  | _ -> write 255

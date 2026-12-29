@@ -7,6 +7,9 @@ performs the dispatch. No GPU, SDK or driver is needed to build the shader.
 
 See [grids](grid.md) for multiple results, coordinates and indirect reads.
 
+See [cooperative kernels](teams.md) for workgroup operations and calls
+from a running Lyren program.
+
 ## A vector and a scalar
 
 Follow [Try it](../../../coda/spirv/README.md#try-it) through the build of the

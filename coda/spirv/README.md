@@ -6,7 +6,9 @@ maps one export over one to three arrays. A
 [Lyren kernel and dispatch](../../lyren/std/shader/compute.md) can select
 exports, fuse stages, choose the tile size and reuse an input for the result.
 A [grid](#grids) maps up to four results over a box with strided views,
-computed indices and gather reads. Compiling the module needs only Lyren.
+computed indices and gather reads. [Cooperative kernels](teams.md) add
+workgroup exchange, reductions, scans, matrix products, four-wide maps and
+opt-in loop offload. Compiling the module needs only Lyren.
 
 ## Try it
 
@@ -60,7 +62,9 @@ introduces a wrapper for the host. A helper call can disappear in
 The [reader and verifier](compile_main.lyr) check the module, including private
 functions. The work limit is 1,600,000 units, counting 25 bytes of start data
 as one unit. A bare module must have exactly one export. A [request](#requests)
-can select several. No import, owned memory or recursion is supported.
+can select several. Imports are refused. The scalar and grid paths below
+exclude owned memory and recursion. [Loop offload](teams.md#recognizing-a-loop)
+recognizes specific memory and self-tail-call graphs separately.
 
 The [scalar writer](scalar.lyr) inlines a plain unary integer expression
 directly in the original wrapper. For other kernels, [functions.lyr](functions.lyr)
@@ -299,11 +303,14 @@ generator word set to zero. An unused private function must leave it unchanged.
 
 [kernels.txt](../../tests/compiler/coda/graph/kernels.txt) gives a name,
 module, request line (or `-`) and answer. The answer is an analysis report,
-a refusal or an instruction trace after `ops` or `run`.
+a refusal, an instruction trace after `ops` or `run`, or a `team` case.
 The trace reads instruction word counts and keeps NonWritable
 and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
 (`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
-branches (`J`) and switches (`W`). [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
+branches (`J`) and switches (`W`). The cooperative cases also trace
+barriers (`H`), composite construction (`V`), native arithmetic
+(`+`, `-`, `*`, `/`) and dot products (`D`).
+[Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
 need a separate continue block when the body ends at another construct's merge. The
 dispatch cases also check both record formats and the requests from the
 [map](../../lyren/std/shader/dispatch.lyr) and [grid](../../lyren/std/shader/transpose.lyr)
@@ -316,6 +323,13 @@ It follows calls, phis and branches, including the guards around signed
 division, remainder and truncation. It checks the fallback results for
 trapping inputs. It does not model the Vulkan wrapper, device scheduling
 or memory access.
+
+For `team`, the [workgroup model](../../tests/compiler/coda/graph/team.lyr)
+executes 64 integer lanes at a time on the generated dispatch. It checks
+barrier agreement, conflicting shared accesses between barriers, bounds,
+unique output ownership and values against independent formulas. The
+[session test](../../tests/compiler/coda/graph/verify.lyr) supplies mock
+replies to the [Lyren pipeline](../../lyren/std/shader/teams.md).
 
 To replay the optional [Vulkan caller](../../tests/compiler/coda/spirv/map.c),
 continue after **Try it** with a Vulkan 1.1 device, headers, loader and
