@@ -187,3 +187,16 @@ spaces in the empty count and missing detail cases are significant.
 Keep the indices consecutive from zero through the explicit `none` for
 each group. A gap fails the replay. Sharing the process calls leaves room
 for further checks under the [program output limit](../../../lyren/generate/arena.lyr).
+
+## Request arguments
+
+The [filter](request.lyr) reads the parser input on stdin with no
+arguments. For the checker, `C` takes no file. For the settler, `C`
+and `E` take a tree file. Each of `L`, `D`, `--verify`, `--runtime` and
+`--unit` also takes exactly one operand. Only `P` takes a table and
+solutions together. Only `--copy` accepts an arbitrary list of files.
+
+A surplus argument fails before the filter writes a header, compares
+bytes or starts assembling a source. The [group controls](probes/probes.lyr)
+supply an extra file after a valid operand. In particular, empty stdin
+matches `/dev/null`, so a verifier ignoring that extra file would succeed.
