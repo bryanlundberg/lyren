@@ -131,6 +131,24 @@ digests matched for all 140 B0 images and libraries. Each bootstrap ran
 the handoff, shared cache and lease checks once. The jobs overlap in CI,
 so their time savings do not add up.
 
+In `processors`, check the `Reused` lines as well as the time. Each suite
+now [hashes the same files it can read](../../tests/compiler/native/README.md#take-passes-from-earlier-runs)
+for its target. In the [draft trial](https://github.com/ubugeeei-prod/lyren/actions/runs/52569331369/job/162657134246)
+the first replay ran all seven suites. The [trial step](https://github.com/ubugeeei-prod/lyren/blob/3e3ef34109d20bad97e5852d2f2c1ddd0fcf3e2195b7db35b7a8c08781b10bcb/.github/workflows/check.yml#L285-L311)
+then appended a comment to an AArch64 source and added a fixture used only
+by machine tests. On the same 32-vCPU runner it timed three more replays
+with the edited inputs, each in a fresh directory.
+
+| Pass file at start | Reused | Seconds |
+| --- | --- | ---: |
+| From before the edit | 76, 77, 78, 79, 81 | 25.244 |
+| Updated after that replay | All seven | 4.694 |
+| Empty | None | 68.546 |
+
+Each time includes suite 0 and input preparation. Checkout, installation
+and building the runner are outside the timer. This is one sample per case.
+Changes to a common input can still run all seven suites.
+
 In ten successful pull requests through
 [52510441848](https://github.com/ubugeeei-prod/lyren/actions/runs/52510441848),
 the median time for `components` was 48.5 seconds, including 14 for the

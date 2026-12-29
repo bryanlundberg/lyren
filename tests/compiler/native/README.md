@@ -173,7 +173,8 @@ with suite 52. Changing the writer keeps both passes until its S0 changes. Then 
 suite 52 loses its pass. The probe also changes an AArch64 source and adds a
 fixture named only by the machine tests. Suites 74 and 88 lose their passes
 and RISC-V suite 76 keeps its pass. A change of the shared S0 invalidates
-the RISC-V pass too.
+the RISC-V pass too. Editing the shared graph fixture `basics.coda`
+invalidates all three processor passes.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its
