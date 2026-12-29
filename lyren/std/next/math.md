@@ -246,7 +246,9 @@ value ok ((11, 7), 7, "x * x + 3 * x + 1")
   in with `x |> through (angle.sin x.value) (angle.cos x.value)`.
 - A step on terms computes nothing and allocates its parts. `slope` computes the values
   once and then goes from the whole term down to each place of a name.
-- Both round each step as `f64` does.
+- Both round each step as `f64` does. The [text](../../../tests/next/math/grouping.lyr)
+  preserves the grouping. At `a = 2^54`, `b = -2^54` and `c = 1`, the expression
+  `a + (b + c)` gives 0 while `a + b + c` gives 1.
 
 [formulas.lyr](../../../tests/next/math/formulas.lyr) compares the two on a quotient and
 writes terms that need parentheses.
