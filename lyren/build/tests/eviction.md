@@ -222,3 +222,20 @@ zero the log must stay. Expect two zeros separated by a tab, then
 `-` and an empty line. Append an `s` to the name and repeat. Now
 expect one release of two KiB, budget zero, an empty line and
 `/w/.config/use.logs` followed by a zero byte.
+
+## File owners in both passes
+
+Repeat the configuration and lint checks above with 130,000 files.
+The last number is `129999`. Expect 2,340,017 bytes for configuration
+rows in listing order and 2,470,017 bytes for lint keys in reverse order.
+For the same number of one-byte files `/w/linked/000000` through
+`/w/linked/129999`, expect 2,210,017 bytes in listing order. Copying
+the linked prefix for every lookup could leave all three replies
+incomplete. With 150,000 linked files expect 2,550,017 bytes.
+
+For a small control, use budget zero, root `/w/`, a `package` row for
+`other` and no notes. List one byte each for `/w/linked/x.key`,
+`/w/linked/x.o` and `/w/linked/x`. Expect one release of three KiB,
+budget zero and an empty line. The paths must end with a zero byte
+each, in object, product and key order. Change `linked` to `linkedX`
+for all three files. Now expect no releases and no paths.
