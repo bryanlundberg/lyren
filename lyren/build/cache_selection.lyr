@@ -1,7 +1,7 @@
-// Shared by the packaged parent and the native selection replay.
-// Both inputs come from the helper after wire and digest validation.
-let env.core.bool.(false, true)
+// Shared by the packaged driver and the native selection replay.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
 
 let image_limit := 16777216
 
@@ -33,3 +33,45 @@ let unique_row : u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> match seen with
         | 0 -> unique_row rows key (i + 128) (slice rows (i + 64) (i + 128))
         | _ -> 0
+
+// Only a complete pair of nonempty body_key replies can save a lookup.
+// The filter owns reachability. Check its framing before skipping bytes.
+let matching_parts : u32 -> u32 -> u32 -> u32 -> bool :=
+  | old now prior spans -> match length_only spans with
+    | 0                 -> false
+    | n when 0 < n % 12 -> false
+    | n when length_only prior = n ->
+      equal_parts old now (buffer prior) (buffer spans) 0 0 0
+    | _                            -> false
+
+// The two cursors advance independently. Compare each retained gap, the
+// scalar tag and the entire suffix. The tags are 0 through 5 in unused_rows.
+// Check order before unsigned subtraction.
+let equal_parts : u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | old now a b i x y -> match size a - 1 - i with
+    | 0 -> match length_only old - x = length_only now - y with
+      | false -> false
+      | true  -> equal_data (old + 4 + x) (now + 4 + y) (length_only old - x)
+    | _ when 5 < load_word a (i + 8) -> false
+    | _ when load_word a (i + 8) = load_word b (i + 8) -> (
+      let left    := load_word a i;
+      let right   := load_word b i;
+      let old_end := load_word a (i + 4);
+      let new_end := load_word b (i + 4);
+      match left with
+        | _ when bad_span old x left old_end  -> false
+        | _ when bad_span now y right new_end -> false
+        | _ when left - x = right - y ->
+          match equal_data (old + 4 + x) (now + 4 + y) (left - x) with
+            | false -> false
+            | true  -> equal_parts old now a b (i + 12) old_end new_end
+        | _                           -> false
+    )
+    | _                                                -> false
+
+let bad_span : u32 -> u32 -> u32 -> u32 -> bool :=
+  | unit cursor start end -> match start with
+    | _ when start < cursor         -> true
+    | _ when length_only unit < end -> true
+    | _ when start < end            -> false
+    | _                             -> true

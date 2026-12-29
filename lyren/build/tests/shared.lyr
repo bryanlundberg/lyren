@@ -281,8 +281,8 @@ let check_action : u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The producer has published an exact match for the edited source. The
-// consumer has an older image that reaches none of the changed bytes.
-// The old stamp must survive. Damage to the image must force a lookup.
+// consumer has an older image that reaches neither edited body. One grows
+// and one shrinks. The old stamp must survive. Damage must force a lookup.
 let local_before_shared : u32 -> u32 -> u32 :=
   | driver work -> (
     let store  := under work "shared edit cache";
@@ -291,11 +291,16 @@ let local_before_shared : u32 -> u32 -> u32 :=
     let reader := cat driver (literal "\t--shared-cache\t") store;
     let first  := copy_fixture work "packages" "edit producer";
     let second := copy_fixture work "packages" "edit consumer";
+    let leaf   := "shared/constant.lyr";
+    let extra  := "let {pub} extra :=\n  | (_ : u32) -> 42\n\nlet unused";
+    let _      := edit first  leaf "let unused" extra;
+    let _      := edit second leaf "let unused" extra;
     let args   := "\tbuild\t//app:run";
     let _      := prints driver second args "";
-    let leaf   := "shared/constant.lyr";
-    let _      := edit first  leaf "3735928559" "3735928558";
-    let _      := edit second leaf "3735928559" "3735928558";
+    let _      := edit first  leaf "-> 42"      "-> 12345678";
+    let _      := edit second leaf "-> 42"      "-> 12345678";
+    let _      := edit first  leaf "3735928559" "7";
+    let _      := edit second leaf "3735928559" "7";
     let _      := prints writer first args "";
     let image  := ".work/dev/app/run.b0";
     let clean  := file (under first image);
@@ -309,7 +314,11 @@ let local_before_shared : u32 -> u32 -> u32 :=
     let _ := save path (literal "damaged");
     let (_, repaired) := answered reader second args 0;
     let _ := reports repaired "Restored  ";
-    ensure (same clean (file path)) "A damaged local image survived.\n"
+    let _ := ensure (same clean (file path)) "A damaged local image survived.\n";
+    // Changing the inferred result of an unused declaration rules out reuse.
+    let _ := edit second leaf "-> 12345678" "-> \"x\"";
+    let (_, changed) := answered reader second args 0;
+    reports changed "Built  "
   )
 
 let damaged_share : u32 -> u32 -> u32 -> u32 -> u32 :=

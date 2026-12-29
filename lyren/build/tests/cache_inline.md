@@ -132,6 +132,48 @@ local builds without retries. The replay checks the mapping of bytes to
 labels on these fixtures. The probes, native loads, digest provider,
 compiler, checker and host operations remain outside the proof.
 
+## Reuse after an unused body edit
+
+After an S0 library edit the [driver](../body_keys.lyr) can skip the
+shared index if it still holds an intact product for this generation.
+The [comparison](../cache_selection.lyr) requires two nonempty tables
+with the same number of complete 12-byte rows. Each row gives a start,
+exclusive end and result tag. Each span must start at or after the previous
+end, contain at least one byte and fit its source. Compare each preceding
+gap and the final suffix byte for byte. Tags must match and lie in 0–5.
+The two bodies at a given position can have different lengths.
+
+In the [consumer proof](../../../tests/dependent/cache_consumers.lyr)
+each text identifier denotes exact bytes and length. On a hit,
+`compare_units` supplies equality of the retained gaps, tags and suffix.
+For each checked source, `removable` requires that erasing one body after
+the preceding erasures preserves the clean outcome. With fixed tools and
+other inputs, `erase_sound` composes those steps and `consumer_equal`
+relates the two clean outcomes through the same erased unit.
+`consumer_delta` proves the contact and result together. A hit skips the
+index. A miss asks for the full current key. Both preserve the generation
+and clean outcome for every history of checked replies.
+
+After `./x boot`, check the common lookup proof and consumer in one unit.
+The lane proofs use a separate checker arena.
+
+```bash
+unit=$(mktemp -d "$PWD/.work/consumer.XXXXXXXX")/consumer.lyr
+sed '/^\/\/ End of the common prefix/,$d' tests/dependent/shared_cache.lyr > "$unit"
+cat tests/dependent/cache_consumers.lyr >> "$unit"
+"$(cat .work/boot-path)" check --dependent "$unit"
+```
+
+[inline_results.lyr](inline_results.lyr) exercises the native comparison
+and changes the proof inputs one at a time. Reading an erased body in the
+example must invalidate the removal witness. The model starts with decoded
+segments. It assumes the [C0 analysis](../../compiler/body_key.lyr) chose
+removable bodies. It does not verify reachability, native byte offsets or
+the origin of the saved product. The [shared directory test](shared.lyr)
+changes two bodies in opposite length directions, corrupts the local
+image and then changes an inferred result type. It expects local reuse,
+restoration and a fresh build in that order.
+
 ## Test reports
 
 The same replay runs [inline_results.lyr](inline_results.lyr) against a

@@ -423,9 +423,10 @@ the current unit. Check this condition before linking the old input.
 In the [model](../../tests/dependent/shared_cache.lyr), `current_first`
 proves that reversing two independent checks preserves the decision if the
 comparison still receives its arguments in the same roles. `no_spans`
-specializes this to a current miss. The driver must still decide correctly
-which spans are unused. The [suite](tests/shared.lyr) also checks that
-discarding a successful comparison fails the proof.
+specializes this to a current miss. The
+[consumer proof](tests/cache_inline.md#reuse-after-an-unused-body-edit) uses
+retained bytes, result tags and evidence for each removal. The [suite](tests/shared.lyr)
+also checks that discarding a successful comparison fails the proof.
 
 The following runs use the [same loopback setup](#incremental-http-lookups).
 Compare `09a49e016` and the driver that introduced `current_first` with

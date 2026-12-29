@@ -1,0 +1,214 @@
+// After exact_step in shared_cache.lyr. Split a checked S0 source at
+// unused bodies. A segment holds the preceding gap, result tag, body and rest.
+// A text id stands for the exact bytes and length, never a digest.
+let segments : type 0 := (
+  | suffix nat
+  | omit   ((nat, nat), (nat, segments))
+)
+
+let segment := ((nat, nat), (nat, segments))
+
+// Independently project what a clean consumer may observe.
+let visible : type 0 := (
+  | ending nat
+  | keep   ((nat, nat), visible)
+)
+
+let retain :=
+  | (s : segments) : visible ->
+    elim (| (x : segments) -> visible) (| (last : nat) -> ending last) (
+      | (p : segment) (tail : visible) -> keep (p.0, tail)
+    ) s
+
+// Walk the original sources together. An unmatched row is a miss even
+// if the stream that ended first has an empty suffix.
+let comparison :=
+  | (x : segments) : type 0 -> ∀ (y : segments) -> decision (retain x = retain y)
+
+let compare_suffix :=
+  | (last : nat) : comparison (suffix last) ->
+    elim (| (y : segments) -> decision (ending last = retain y)) (
+      | (other : nat) ->
+        require (same_nat last other) (ending last = ending other) (
+          | (h : last = other) -> hit (| i -> ending (h i))
+        )
+    ) (| (q : segment) (ih : decision (ending last = retain q.1.1)) -> miss)
+
+// Discard at most five successors. The producer encodes only 0 through 5.
+let tag_excess :=
+  | (x : nat) : nat ->
+    elim (| (n : nat) -> nat) x (
+      | (n r : nat) -> elim (| (m : nat) -> nat) 0 (| (m p : nat) -> m) r
+    ) 5
+
+let same_tag :=
+  | (x y : nat) : decision (x = y) ->
+    require (same_nat (tag_excess x) 0) (x = y) (
+      | (valid : tag_excess x = 0) -> same_nat x y
+    )
+
+let compare_segment :=
+  | (p : segment) (next : comparison p.1.1) : comparison (omit p) ->
+    elim (
+      | (y : segments) -> decision (retain (omit p) = retain y)
+    ) (| (other : nat) -> miss) (
+      | (q : segment) (ih : decision (retain (omit p) = retain q.1.1)) ->
+        require (same_tag p.0.1 q.0.1) (retain (omit p) = retain (omit q)) (
+          | (tag : p.0.1 = q.0.1) ->
+            require (same_nat p.0.0 q.0.0) (retain (omit p) = retain (omit q)) (
+              | (gap : p.0.0 = q.0.0) ->
+                require (next q.1.1) (retain (omit p) = retain (omit q)) (
+                  | (tail : retain p.1.1 = retain q.1.1) ->
+                    hit (| i -> keep ((gap i, tag i), tail i))
+                )
+            )
+        )
+    )
+
+let compare_parts :=
+  | (x : segments) : comparison x -> elim comparison compare_suffix compare_segment x
+
+// An empty table at the top level is not evidence for incremental reuse.
+let compare_units :=
+  | (x : segments) : comparison x ->
+    elim comparison (| (last : nat) (y : segments) -> miss) (
+      | (p : segment) (ih : comparison p.1.1) -> compare_segment p (compare_parts p.1.1)
+    ) x
+
+// Zero denotes an erased body in a checked unit. Never ask the source
+// checker to accept a replacement expression. The evaluator includes
+// all fixed inputs and the already erased prefix.
+let evaluator :=
+  | (image : type 0) : type 0 -> segments -> outcome image
+
+let under_gap :=
+  | (image : type 0) (run : evaluator image) (gap : (nat, nat)) (rest : segments)
+    : outcome image -> run (omit (gap, (0, rest)))
+
+let canonical :=
+  | (v : visible) : segments ->
+    elim (| (t : visible) -> segments) (| (last : nat) -> suffix last) (
+      | (p : ((nat, nat), visible)) (tail : segments) -> omit (p.0, (0, tail))
+    ) v
+
+// Each witness concerns one removal at its actual position. It says
+// nothing about the other source, other calls or arbitrary replacements.
+let removable :=
+  | (image : type 0) (x : segments) : (evaluator image -> type 0) ->
+    elim (| (s : segments) -> evaluator image -> type 0) (
+      | (last : nat) (run : evaluator image) -> 0 = 0
+    ) (
+      | (p : segment) (tail : evaluator image -> type 0) (run : evaluator image) -> (
+        run (omit p) = under_gap image run p.0 p.1.1,
+        tail (under_gap image run p.0)
+      )
+    ) x
+
+let erasure :=
+  | (image : type 0) (x : segments) : type 0 ->
+    ∀ (
+      run : evaluator image
+    ) -> removable image x run -> run x = run (canonical (retain x))
+
+let erase_sound := opaque
+  | (image : type 0) (x : segments) : erasure image x ->
+    elim (erasure image) (| (last : nat) (run : evaluator image) (h : 0 = 0) -> refl) (
+      | (p : segment) (ih : erasure image p.1.1) (run : evaluator image)
+        (h : removable image (omit p) run) ->
+          chain h.0 (ih (under_gap image run p.0) h.1)
+    ) x
+
+let consumer_equal := opaque
+  | (image : type 0) (run : evaluator image) (now old : segments)
+    (a : removable image now run) (b : removable image old run)
+    (matched : retain now = retain old) : run now = run old ->
+      chain (erase_sound image now run a) (
+        chain (
+          from_observations segments visible image retain (
+            | (v : visible) -> run (canonical v)
+          ) now old matched
+        ) (reverse_path (erase_sound image old run b))
+      )
+
+// Removal witnesses are needed only for matching projections.
+let obligations :=
+  | (image : type 0) (run : evaluator image) (now old : segments) : type 0 ->
+    retain now = retain old -> (removable image now run, removable image old run)
+
+// Start with an intact previous product for this generation. A comparison
+// miss has to ask for the full current key. A hit skips the index.
+let local_consumer :=
+  | (image : type 0) (run : evaluator image) (now old : segments)
+    (proof : obligations image run now old) (gen : nat)
+    (saved : token image (run old) gen)
+    (match_result : decision (retain now = retain old))
+    : decision (token image (run now) gen) ->
+      require match_result (token image (run now) gen) (
+        | (h : retain now = retain old) ->
+          hit (
+            transfer_local image (run now) (run old) gen (
+              consumer_equal image run now old (proof h).0 (proof h).1 h
+            ) saved
+          )
+      )
+
+let consumer_delta := opaque
+  | (wire image key : type 0) (run : evaluator image) (now old : segments)
+    (proof : obligations image run now old) (gen : nat)
+    (saved : token image (run old) gen) (k : key)
+    (check : wire -> decision (token image (run now) gen)) (get : key -> history wire)
+    : lookup wire image key (run now) gen k check get (
+      local_consumer image run now old proof gen saved (compare_units now old)
+    ) = (
+      requested key (retain now = retain old) k (compare_units now old),
+      (gen, run now)
+    ) ->
+      elim (
+        | (d : decision (retain now = retain old)) ->
+          lookup wire image key (run now) gen k check get (
+            local_consumer image run now old proof gen saved d
+          ) = (requested key (retain now = retain old) k d, (gen, run now))
+      ) (exact_step wire image key (run now) gen k check get miss) (
+        | (h : retain now = retain old) ->
+          exact_step wire image key (run now) gen k check get (
+            local_consumer image run now old proof gen saved (hit h)
+          )
+      ) (compare_units now old)
+
+// The two spans of check_body_parts in the native replay. Gap ids 0, 1
+// and 2 stand for A, BC and D. Both bodies change length.
+let two_bodies :=
+  | (first middle last tag x y : nat) : segments ->
+    omit ((first, 0), (x, omit ((middle, tag), (y, suffix last))))
+
+let original := two_bodies 0 1 2 1 4 5
+
+let revised  := two_bodies 0 1 2 1 6 7
+
+let request_for :=
+  | (x y : segments) : contact nat ->
+    requested nat (retain x = retain y) 9 (compare_units x y)
+
+let body_edit : request_for revised original = skip := refl
+
+let type_edit : request_for (two_bodies 0 1 2 0 6 7) original = ask 9 := refl
+
+let no_bodies : request_for (suffix 1) (suffix 1) = ask 9 := refl
+
+let bad_tag := omit ((0, 6), (4, suffix 2))
+
+let unknown : request_for bad_tag bad_tag = ask 9 := refl
+
+// A concrete consumer sums the gaps and tags. Reading either body would
+// make the corresponding removal below fail, even with matching gaps.
+let summarize :=
+  | (x : segments) : nat ->
+    elim (| (s : segments) -> nat) (| (last : nat) -> last) (
+      | (p : segment) (rest : nat) -> p.0.0 + p.0.1 + rest
+    ) x
+
+let emit :=
+  | (x : segments) : outcome nat -> built (summarize x)
+
+let independent : obligations nat emit revised original :=
+  | h -> ((refl, (refl, refl)), (refl, (refl, refl)))
