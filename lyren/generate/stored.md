@@ -57,6 +57,15 @@ in places of one arrow are such a choice.
   words before that answer is available. A text with holes or a written `string` takes
   one word. A `bytes` literal takes two. Anything else that the source leaves unknown
   counts as one word.
+- A partial application holds the arguments from every group. In
+  `(total (u64 3)) (u64 4)`, the two inputs of a three-input function
+  need four words plus the tag. Naming the prefix in a local binding
+  does not change that width. Follow the earlier names to the clause
+  and count the captures there once. A complete call keeps no arguments.
+  A captured name from `let (a, b) := both ()` takes its width from the
+  corresponding part of the written result of `both`. A signature on the
+  binding also supplies these widths, including through field labels.
+  See [RUN.UNIT.680–688 and 696–700](../.x/tests/evaluation/units/functions.lyr).
 - It copies, so it goes to another name, into a second place and through a loan of its
   sum. A captured owner stays with its scope and is dropped there once, since the
   function only holds a loan of it.
@@ -168,7 +177,7 @@ The restrictions below apply to copyable places.
 | --- | --- |
 | A function that takes a captured owner, so that it may run only once, but as a part of a tuple | unsupported `expression` |
 | A clause that runs steps before it gives another clause, as `\| m -> (let k := m * 2; \| n -> n * k)` | unsupported `expression` |
-| A function that holds more than three words where nothing written tells it, as `a` and `b` of `let (a, b) := both ();` that are `u64` | unsupported `expression` |
+| A function that holds more than three words where nothing written tells it, as two `u64` values from a call with an inferred result | unsupported `expression` |
 | A function that holds more than three words and reaches a stored higher-order function through an intermediate function, as `through i cb` calling `fs[i] cb`, since only syntactic call sites are measured | unsupported `expression` |
 | One that holds more than 13 words | unsupported `expression` |
 | One that holds more than eight locals | limit 14 |

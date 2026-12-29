@@ -164,27 +164,52 @@ let bound_among : bytes -> bytes -> u32 -> u32 -> u32 :=
 let pattern_bound : bytes -> u32 -> u32 :=
   | b binding -> first_child b (first_child b binding)
 
-// A call with too few arguments holds those that it has and what its function holds.
+// Follow earlier bindings to the clause that supplies the function.
+// A local can hold a partial call or another name for one. Accumulate
+// both the number of supplied inputs and their widths across aliases.
+// Every step back goes to a binding before the current name.
 let arguments_held : bytes -> bytes -> u32 -> u32 :=
-  | g b node -> (
-    let head  := first_child b node;
+  | g b node -> prefix_held g b node 0 0
+
+let prefix_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node given words -> (
+    let (head, count) := call_head b node given;
     let local := bound_function g b head;
     let index := find_declared g b head;
     let value := match true with
       | _ when 0 < local -> unwrapped b local
       | _ when 0 < index -> declared_value g (index - 1)
       | _                -> 0;
-    let given := next_sibling b head;
     match true with
       | _ when value = 0 -> 0
-      | _ when opposite (node_kind b value = tree_clauses) -> 0
-      | _ when nodes_from b given 0 < inputs_of b value    -> (
-        let own := match local with
-          | 0 -> 0
-          | _ -> locals_held g b value (value - 20) 0;
-        given_parts g b given measure_steps own
+      | _ when node_kind b value = tree_clauses -> match count < inputs_of b value with
+        | false -> 0
+        | true  -> (
+          let own := match local with
+            | 0 -> words
+            | _ -> locals_held g b value (value - 20) words;
+          held_groups g b node own
+        )
+      | _ when local = 0 -> 0
+      | _ -> match node_kind b value with
+        | 1 -> prefix_held g b value count (held_groups g b node words)
+        | 7 -> prefix_held g b value count (held_groups g b node words)
+        | _ -> 0
+  )
+
+// Parentheses split the arguments into groups without changing what
+// the function holds. Discard the total if the earlier bindings show
+// that the call is saturated. Its result can have a different shape.
+let held_groups : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node words -> (
+    let inner := unwrapped b node;
+    match node_kind b inner = tree_apply with
+      | false -> words
+      | true  -> (
+        let head := first_child b inner;
+        let held := given_parts g b (next_sibling b head) measure_steps words;
+        held_groups g b head held
       )
-      | _                                                  -> 0
   )
 
 let inputs_of : bytes -> u32 -> u32 :=

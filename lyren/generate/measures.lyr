@@ -138,10 +138,41 @@ let value_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when parts -> match node_kind b value = tree_tuple with
         | true  -> beside_words g b node left (first_child b value) steps
-        | false -> 1
+        | false -> (
+          let ty := match node_kind b value with
+            | 19 -> first_child b value
+            | 7  -> applied_product g b value
+            | _  -> 0;
+          match typed_inside g b inner ty node steps with
+            | 0    -> 1
+            | part -> written_words g b part steps
+        )
       | _ when node_kind b after = tree_signature ->
         written_words g b (first_child b after) steps
       | _                                         -> given_words g b after steps
+  )
+
+// A product returned by a named function can tell a binding the widths
+// of its components. A prefix still gives a function, and extra inputs
+// use its result. Neither can take widths from this result annotation.
+let applied_product : bytes -> bytes -> u32 -> u32 :=
+  | g b call -> (
+    let (head, count) := call_head b call 0;
+    let index := find_declared g b head;
+    match true with
+      | _ when index = 0 -> 0
+      | _ when 0 < bound_function g b head -> 0
+      | _ -> (
+        let value  := unwrapped b (declared_value g (index - 1));
+        let clause := first_child b value;
+        let result := sibling_of b (child_of b clause);
+        match true with
+          | _ when opposite (node_kind b value = tree_clauses) -> 0
+          | _ when result = 0 -> 0
+          | _ when opposite (node_kind b result = tree_result) -> 0
+          | _ when count = inputs_of b value -> first_child b result
+          | _                                -> 0
+      )
   )
 
 // The part of the value that stands where the pattern has the name.
@@ -170,7 +201,7 @@ let binds_value : bytes -> u32 -> u32 -> bool :=
     | _ -> node_kind b node = tree_binding
 
 // The patterns that a name stands in, or zero. The next node that starts no later than
-// the name holds it.
+// the name holds it. A field label is separate from its binder.
 let pattern_around : bytes -> u32 -> u32 -> u32 :=
   | b name node -> match true with
     | _ when load_word b 20 < node + 1             -> 0
@@ -181,7 +212,10 @@ let pattern_around : bytes -> u32 -> u32 -> u32 :=
       | 8  -> pattern_around b name (node + 20)
       | 9  -> pattern_around b name (node + 20)
       | 11 -> pattern_around b name (node + 20)
-      | _  -> 0
+      | 25 when node_detail b node = 1 -> match first_child b node = name with
+        | true  -> 0
+        | false -> pattern_around b name (node + 20)
+      | _                              -> 0
 
 let last_child : bytes -> u32 -> u32 :=
   | b node -> match next_sibling b node with
