@@ -3,6 +3,27 @@
 See the [workspace protocol](../../lyren/lint/README.md) for the input and
 output of the three rules. Use the packed driver from the repository root.
 
+## Replay long comment batches
+
+After a comment or the first finding, L8 only needs to find the next
+line. Run this in Bash. Each of the 300 files has 125 CRLF comments,
+one overlong line ending in CR and a comment without a final newline.
+Expect one finding and one terminator per file.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v comments '//%77s\r\n' {1..125}
+for i in {1..300}; do
+  printf 'app.lyr\0%s%89s\r//last\0' "$comments" x
+done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  for i in {1..300}; do
+    printf 'L8@126:89 Code exceeds 88 columns\t'
+    printf 'Break the expression at an argument boundary.\n\0'
+  done
+)
+```
+
 ## Replay long Markdown batches
 
 The [width rule](code_width.lyr) must finish a batch in one process.
