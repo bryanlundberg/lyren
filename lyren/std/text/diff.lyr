@@ -21,7 +21,9 @@ let env.package.text.list
 let env.package.text.rules.byte_runs.(line_count)
 let env.package.text.rules.diagonals
 let env.package.text.rules.diagonals.(box, needs_split, slide_down, slide_up)
-let env.package.text.rules.hunks.(from_gap, line_after, next_gap, separate, window)
+let env.package.text.rules.hunks.(
+  from_gap, line_after, mark_lines, next_gap, separate, window
+)
 let {pub} env.package.text.rules.hunks.(change, span)
 let env.package.text.rules.line_index.(first_slot, index_bytes, next_slot)
 let env.package.text.scan
@@ -381,16 +383,19 @@ let before_of : change -> span :=
 let after_of : change -> span :=
   | (change (after := it, ..)) -> it
 
+// Lines with the same sign occupy one block. Leave the first byte of
+// each line to mark_lines, and keep the missing-break remark separate.
 let put_lines : bytes -> side -> u32 -> u32 -> [bytes] -> [bytes] :=
   | sign from line stop done -> match line with
-      | _ when line = stop -> done
-      | _ -> put_lines sign from (line + 1) stop [line_text from line, sign, ..done]
-
-let line_text : side -> u32 -> bytes :=
-  | (side (text := text, starts := starts, ..)) line ->
-    let start := little.load starts (4 * line)
-    let stop  := little.load starts (4 * line + 4)
-    let own   := copy.slice start stop text
-    match get (text, stop - 1) with
-      | 10 -> own
-      | _  -> copy.append own "\n\\ No newline at end of file\n"
+    | _ when line = stop -> done
+    | _ ->
+      let side (text := text, starts := starts, ..) := from
+      let start := little.load starts (4 * line)
+      let end   := little.load starts (4 * stop)
+      let count := stop - line
+      let block := alloc (end - start + count)
+      let _     := copy.part_into block text start end count
+      let _     := mark_lines block (get (sign, 0)) count
+      match get (text, end - 1) with
+        | 10 -> [block, ..done]
+        | _  -> ["\n\\ No newline at end of file\n", block, ..done]
