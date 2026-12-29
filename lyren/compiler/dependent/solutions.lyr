@@ -5,9 +5,10 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
+let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
 let env.package.dependent.numbers
-let env.package.dependent.substitution.(convertible, instance)
+let env.package.dependent.substitution.(convertible, instance, opened)
 let env.package.dependent.terms
 let env.package.dependent.terms.(
   carrier_at, fresh, implicit_input, rank_in, typed, universe
@@ -88,8 +89,8 @@ let {super} matched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 10 when head_of b domain = key    -> matched_family b bound domain actual
       | 10 when same_head b (head_of b domain) (head_of b actual) ->
         matched_call b bound key domain actual
-      | 11 when tag_of b actual = 11 -> matched_function b bound key domain actual
-      | 46 when tag_of b actual = 46 -> matched_function b bound key domain actual
+      | 11 when tag_of b actual = 11 -> matched_function b bound key 0 domain 0 actual
+      | 46 when tag_of b actual = 46 -> matched_function b bound key 0 domain 0 actual
       // Only the same component of the same pair is one type, as in g.carrier.
       | 48 when tag_of b actual = 48 -> match second b domain = second b actual with
         | true  -> matched b bound key (first b domain) (first b actual)
@@ -161,29 +162,52 @@ let matched_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                            -> 0
 
-let matched_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b bound key domain actual -> (
-    let found := matched b bound key (second b domain) (second b actual);
+// Carry the two renamings through the binder spine. Only open a domain
+// when it is reached, and the final body only if no domain tells the input.
+let matched_function :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key left domain right actual -> (
+    let need  := opened b left  (second b domain);
+    let given := opened b right (second b actual);
+    let found := matched b bound key need given;
     match found with
-      | 0 -> matched_codomain b bound key domain actual
+      | 0 -> matched_codomain b bound key left domain right actual given
       | _ -> found
   )
 
-// Both codomains get one new input. A value that mentions it has no meaning outside of
-// them, so it is none.
-let matched_codomain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b bound key domain actual -> (
+// Both codomains get one new input. A value that mentions it has no meaning
+// outside of them, so it is none.
+let matched_codomain :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key left domain right actual given -> (
     let own   := node b 1 0 0 0 (third b (first b actual));
-    let input := typed b own (second b actual);
+    let input := typed b own given;
     let inner := node b 18 0 0 input bound;
-    let here  := instance b domain own;
-    let there := instance b actual own;
-    let found := matched b inner key here there;
-    let moved := node b 12 0 own (second b actual) found;
+    let lhs   := bind_argument b domain own left;
+    let rhs   := bind_argument b actual own right;
+    let found := matched_body b inner key lhs (third b domain) rhs (third b actual);
     match found with
       | 0 -> 0
-      | _ when convertible b found (instance b moved (fresh b)) -> found
-      | _                                                       -> 0
+      | _ -> (
+        let moved := node b 12 0 own given found;
+        match convertible b found (instance b moved (fresh b)) with
+          | true  -> found
+          | false -> 0
+      )
+  )
+
+let matched_body :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key left domain right actual -> (
+    let _     := arena.enter b;
+    let found := match tag_of b domain with
+      | _ when arena.failed b -> 0
+      | 11 when tag_of b actual = 11 ->
+        matched_function b bound key left domain right actual
+      | 46 when tag_of b actual = 46 ->
+        matched_function b bound key left domain right actual
+      | _ -> matched b bound key (opened b left domain) (opened b right actual);
+    arena.leave b found
   )
 
 let matched_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

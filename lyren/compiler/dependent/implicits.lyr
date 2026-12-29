@@ -10,6 +10,7 @@ let env.package.dependent.check
 let env.package.dependent.check.(applied, argument, fits, infer_at)
 let env.package.dependent.evidence
 let env.package.dependent.faces.(atom)
+let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of)
 let env.package.dependent.kernel_uses.(enter_binding, switch_scope)
 let env.package.dependent.numbers
@@ -68,19 +69,16 @@ let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Infer the argument once at the multiplier of its input, since inference
-// records each occurrence, then fill the implicit inputs before it and
-// check it against the filled domain (E37).
+// records each occurrence. Fill and check in one pass, so an input
+// that waits for a later argument does not restart earlier solutions.
 let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env fn arg wanted -> (
     let explicit := terms.explicit_after b (second b fn);
     match explicit with
       | 0 -> reject_at b 36 arg
       | _ -> (
-        let entry  := infer_at b env arg (uses.multiplier b (first b explicit));
-        let filled := implicit_inputs b env fn arg (second b entry) wanted;
-        match filled with
-          | 0 -> filled_call b env env fn arg entry wanted
-          | _ -> given b env filled arg entry
+        let entry := infer_at b env arg (uses.multiplier b (first b explicit));
+        filled_call b env env fn arg entry wanted
       )
   )
 
@@ -413,7 +411,7 @@ let given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env fn arg entry ->
     applied b env fn (fits b arg entry (second b (second b fn)) 37)
 
-// The call with an argument that does not tell all implicit inputs before it. An input
+// The call with an inferred argument, checked against the filled domain (E37). An input
 // that a later argument tells waits for it, so either nat is the function
 // | {v : level} -> either {u := 1} {v := v} nat. Any other one rejects the call (E36).
 let filled_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -458,39 +456,58 @@ let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     typed b term (node b (tag_of b ty) 0 key domain (second b body))
   )
 
+// Compare the domains with just this input renamed. The intervening inputs
+// already have the same keys on both sides. Opening the entire tail at each
+// step would copy all remaining arguments and the result for every question.
+let renamed : bytes -> u32 -> u32 :=
+  | b ty -> (
+    let value := substitution.parameter b (terms.fresh b) (second b ty);
+    bind_argument b ty value 0
+  )
+
+let differs : bytes -> u32 -> u32 -> bool :=
+  | b names ty -> (
+    let domain := second b ty;
+    match substitution.compare_open b 0 domain names domain with
+      | true  -> false
+      | false -> true
+  )
+
 // Whether an argument after the next one tells the implicit input of ty.
 let told_later : bytes -> u32 -> bool :=
-  | b ty -> match names_implicit b ty with
-    | true  -> false
-    | false -> told b ty
+  | b ty -> (
+    let names := renamed b ty;
+    let next  := terms.explicit_after b (third b ty);
+    match differs b names next with
+      | true  -> false
+      | false -> named_after b names (third b ty)
+  )
 
-// An explicit input tells it if its type names it. So does an implicit one that is told
-// itself.
+// An explicit input tells it if its type names it. So does an implicit one
+// that is told itself.
 let told : bytes -> u32 -> bool :=
-  | b ty -> named_after b (third b ty) (instance b ty (another b ty))
+  | b ty -> named_after b (renamed b ty) (third b ty)
 
 let named_after : bytes -> u32 -> u32 -> bool :=
-  | b here there -> match tag_of b here with
-    | 11 -> named_at b here there
-    | 17 -> named_at b here there
+  | b names here -> match tag_of b here with
+    | _ when arena.failed b -> false
+    | 11 -> named_at b names here
+    | 17 -> named_at b names here
     | _  -> false
 
 let named_at : bytes -> u32 -> u32 -> bool :=
-  | b here there -> (
-    let tells := match convertible b (second b here) (second b there) with
-      | true  -> false
-      | false -> match terms.implicit_input b here with
+  | b names here -> (
+    let tells := match differs b names here with
+      | false -> false
+      | true  -> match terms.implicit_input b here with
         | false -> true
         | true  -> told b here;
-    let value := another b here;
     match tells with
       | true  -> true
-      | false -> named_after b (instance b here value) (instance b there value)
+      | false -> match first b here = first b names with
+        | true  -> false
+        | false -> named_after b names (third b here)
   )
-
-// A new value for the first input of ty.
-let another : bytes -> u32 -> u32 :=
-  | b ty -> substitution.parameter b (terms.fresh b) (second b ty)
 
 // Say why an implicit input got no value. If the type of the next argument names it, show
 // this type and the one of the argument. They clash if no number makes them one, as n + 1
@@ -531,17 +548,7 @@ let partly_filled : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
 // Whether the type of the next explicit input names the first input of ty. Another value
 // for that one changes any type that does.
 let names_implicit : bytes -> u32 -> bool :=
-  | b ty -> next_differs b (third b ty) (instance b ty (another b ty))
-
-let next_differs : bytes -> u32 -> u32 -> bool :=
-  | b here there -> match terms.implicit_input b here with
-    | true  -> (
-      let value := another b here;
-      next_differs b (instance b here value) (instance b there value)
-    )
-    | false -> match convertible b (second b here) (second b there) with
-      | true  -> false
-      | false -> true
+  | b ty -> differs b (renamed b ty) (terms.explicit_after b (third b ty))
 
 // Whether two calls differ in a number for every value of what is open. A sum is at least
 // its constant term, so a smaller numeral never meets it.

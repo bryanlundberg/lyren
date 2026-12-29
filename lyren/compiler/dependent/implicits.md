@@ -99,6 +99,16 @@ Here `nat` tells `u` and not `v`. So `both nat` is the function
 the kernel checks it like a written one. An input that no later argument tells still
 gives E36 at once.
 
+For [a functor](../../../tests/dependent/specialize/functor.lyr), the first category
+tells two levels and the second tells two more. Keep the solutions already found
+while waiting for the second category. When comparing two unfolded types,
+[solutions.lyr](solutions.lyr) gives corresponding binders a common fresh key
+and carries both substitutions to the next domain. A solution must still be
+independent of every such key. To see which argument can tell a missing level,
+[implicits.lyr](implicits.lyr) renames just that level and compares each domain
+with its renamed form. The [acceptance rows](../../../tests/compiler/evidence/rows.lyr)
+repeat this call and check a mismatch in the last definition.
+
 ## Hypotheses
 
 An implicit input that no argument tells can be a hypothesis. A call fills it with the
