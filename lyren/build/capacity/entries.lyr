@@ -95,18 +95,18 @@ let {pub} field_ends : ref (slice u8) -> (u32, u32, u32) :=
 
 let fields_in : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
   | input at stop -> (
-    let first  := tab_before input at stop;
-    let second := tab_before input (first + 1) stop;
-    (first, second, tab_before input (second + 1) stop)
+    let first  := delimiter_before 9 input at stop;
+    let second := delimiter_before 9 input (first + 1) stop;
+    (first, second, delimiter_before 9 input (second + 1) stop)
   )
 
-let tab_before : ref (slice u8) -> u32 -> u32 -> u32 :=
-  | input at stop when at < stop ∧ at < slice.len input -> (
+let delimiter_before : u8 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | code input at stop when at < stop ∧ at < slice.len input -> (
     match input[at] with
-      | 9 -> at
-      | _ -> tab_before input (at + 1) stop
+      | c when c = code -> at
+      | _               -> delimiter_before code input (at + 1) stop
   )
-  | _ _ stop -> stop
+  | _ _ _ stop -> stop
 
 // A shallow path needs its slash. A deeper one needs just the bounds of
 // its package name. Both refer to the original bytes of the entry.
@@ -119,11 +119,23 @@ let {pub} place := (
 let {pub} place_of : ref (slice u8) -> place :=
   | name -> (
     let (first, second) := path_parts name;
-    match first with
-      | _ when first = slice.len name  -> top
-      | _ when second < slice.len name -> deep (start := first + 1, stop := second)
-      | _                              -> below first
+    depth first second (slice.len name)
   )
+
+// The name is a span in the file listing. A slash in the next path
+// cannot change this entry's depth.
+let {pub} place_in : ref (slice u8) -> u32 -> u32 -> place :=
+  | input start stop -> (
+    let first  := delimiter_before 47 input start stop;
+    let second := delimiter_before 47 input (first + 1) stop;
+    depth first second stop
+  )
+
+let depth : u32 -> u32 -> u32 -> place :=
+  | first second end -> match first with
+    | _ when first = end  -> top
+    | _ when second < end -> deep (start := first + 1, stop := second)
+    | _                   -> below first
 
 // The first slash separates a profile or folder. A second one puts
 // the file below a package, even when the first folder is called linked.
@@ -135,12 +147,7 @@ let {pub} path_parts : ref (slice u8) -> (u32, u32) :=
 
 // Missing fields end at the row boundary, like an empty last field.
 let {pub} delimiter : u8 -> ref (slice u8) -> u32 -> u32 :=
-  | code row at when at < slice.len row -> (
-    match row[at] with
-      | c when c = code -> at
-      | _               -> delimiter code row (at + 1)
-  )
-  | _ row _ -> slice.len row
+  | code row at -> delimiter_before code row at (slice.len row)
 
 // Only a bare LF ends the graph. CR LF at the start of a row
 // represents an empty row. The notes must have a start.
