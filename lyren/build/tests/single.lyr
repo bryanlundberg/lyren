@@ -17,7 +17,9 @@ let main : u32 -> u32 :=
     let _      := proof_cases driver (copy_fixture work "modules" "single proof");
     let _      := rule_cases driver (copy_fixture work "modules" "single rule");
     let _      := large_cases driver (copy_fixture work "modules" "single large");
-    let _      := common_leaf (under (arg 1) "interfaces");
+    let tool   := under (arg 1) "interfaces";
+    let _      := common_leaf tool;
+    let _      := dense_names tool;
     out (literal "File checks passed.\n")
   )
 
@@ -267,3 +269,43 @@ let resolved_paths : u32 -> u32 :=
     let _     := ensure (length (stream 2) = 0) "Unexpected import stderr.\n";
     ensure (is (stream 1) "3\tE26@58\n") "Wrong imported name offset.\n"
   )
+
+// Dense numbered names used to exhaust the filter before it wrote the
+// unit. Check the exact source through both forms of name resolution.
+let dense_names : u32 -> u32 :=
+  | tool -> (
+    let lines := repeat_pair (literal "let value0000 := 1\n") 13;
+    let text  := buffer lines;
+    let end   := number_bindings text 0;
+    let value := literal "let {pub} yes := | x -> x\n";
+    let lib   := append (record_bytes text 0 end) value;
+    let first := source_row "B1\t1\t%kit:source.lyr\n" lib;
+    let final := "2\t2\t@1\t%app:main.lyr\n";
+    let main  := literal "let main := | x -> yes x\n";
+    let plain := run_filter tool (append first (source_row final main));
+    let start := cat (lf 0) lib (lf 0);
+    let _     := ensure (same plain (append start main)) "Wrong dense unit.\n";
+    let close := literal "let env.module := env.deps.kit.source\n";
+    let entry := append (literal "let env.deps.kit.source.(yes)\n") main;
+    let named := run_filter tool (append first (source_row final entry));
+    let _     := ensure (same named (cat start close entry)) "Wrong dense module.\n";
+
+    // The local x and the private value5768 share the first slot.
+    let bad  := literal "let main := | x -> value5768\n";
+    let code := filter_status tool (append first (source_row final bad));
+    let _    := ensure (code = 1) "Accepted a private name.\n";
+    let _    := ensure (length (stream 2) = 0) "Unexpected lookup stderr.\n";
+    ensure (is (stream 1) "2\tE26@19\n") "Wrong private name offset.\n"
+  )
+
+let number_bindings : bytes -> u32 -> u32 :=
+  | text i -> match i with
+    | 8000 -> 19 * i
+    | _    -> (
+      let at := 19 * i + 9;
+      let _  := put (text, at, 48 + i / 1000);
+      let _  := put (text, at + 1, 48 + i / 100 % 10);
+      let _  := put (text, at + 2, 48 + i / 10  % 10);
+      let _  := put (text, at + 3, 48 + i % 10);
+      number_bindings text (i + 1)
+    )

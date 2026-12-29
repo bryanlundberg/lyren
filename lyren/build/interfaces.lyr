@@ -138,19 +138,19 @@ let define : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let symbol : bytes -> u32 -> u32 :=
-  | b i -> probe (b, i, hash b i 0, 0)
+  | b i -> probe b i (hash b i 0) 0
 
 // Each symbol stores its spelling, the defining record, a function flag, the
 // visibility and the next public function of the same file.
-let probe : (bytes, u32, u32, u32) -> u32 :=
-  | (b, i, h, n) -> (
+let probe : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i h n -> (
     let room     := require (n < 8192);
-    let p        := at_names + h % 8192 * 13;
+    let p        := at_names + scan.name_slot h n * 13;
     let spelling := load b p;
     match spelling with
       | 0 -> p
       | _ when equal b i spelling -> p
-      | _                         -> probe (b, i, h + 1, n + 1)
+      | _                         -> probe b i h (n + 1)
   )
 
 // Byte 109 and the three bytes after it spell main, whose record
@@ -320,17 +320,32 @@ let verify_names : bytes -> u32 -> u32 -> u32 :=
 // The scope of a name decides within its package. Another package needs a
 // {pub} name and a direct dependency on its file. A name that no file
 // declares is a local or a built-in one.
+// A common local name or keyword can miss once per declaration. At
+// verification time the table is complete. Remember missing spellings
+// behind the 65536 package flags, checking the whole word on a hit.
 let verify_name : bytes -> u32 -> u32 -> u32 :=
-  | b p name -> match name with
-    | _ when is_seen b p (symbol b name) -> 0
-    | _                                  -> hidden b p name
+  | b p name -> (
+    let h     := hash b name 0;
+    let hint  := package_flags + 65536 + scan.name_slot h 0 * 3;
+    let known := match load b hint with
+      | 0 -> false
+      | i -> equal b name i;
+    match known with
+      | true  -> 0
+      | false -> (
+        let slot := probe b name h 0;
+        match load b slot with
+          | 0 -> store b hint name
+          | _ when is_seen b p slot -> 0
+          | _                       -> hidden b p name
+      )
+  )
 
 let is_seen : bytes -> u32 -> u32 -> bool :=
   | b p slot -> (
     let owner := load b (slot + 3);
     let scope := load b (slot + 7);
     match owner with
-      | 0 -> true
       | _ when load b (owner + 3) = load b (p + 3) -> visible b owner p scope
       | _ when scope = 1 -> modules.depends b p owner
       | _                -> false
