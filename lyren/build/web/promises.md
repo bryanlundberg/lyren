@@ -237,6 +237,60 @@ before resuming `poll`. Return its length at operation 18 and its bytes
 at 19. Return zero length only at EOF. Operation 20 releases the current
 reply. Close the reader when the program ends or the run is cancelled.
 
+## Write a stream
+
+Use `byteSink` with `byteChunks` to copy a binary response. The
+[copy example](../../../tests/compiler/wasm/poll/write.lyr) passes a view
+of the current chunk to `send`. It waits for the write before reusing its
+vector, then awaits `finish` at EOF. These are ordinary named imports.
+
+```lyren
+let send : bytes -> result u32 u32 / async, io
+
+let finish : () -> result () u32 / async, io
+```
+
+After [setup](poll.md#prepare-the-example), try this offline example.
+
+```bash
+copy=tests/compiler/wasm/poll/write.lyr
+"$lyr" build --dialect full --wasm-poll --js "$copy" --out "$out/write.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { byteChunks, byteSink, run } from './write.js'
+
+const wasm = await readFile('./write.wasm')
+const read_chunk = byteChunks(() => new Response(new Uint8Array(70001)).body)
+const sink = byteSink(() => {
+  let received = 0
+  return new WritableStream({
+    write(chunk) { received += chunk.length },
+    close() { console.log('received', received) },
+  })
+})
+const imports = { read_chunk, send: sink.write, finish: sink.close }
+process.stdout.write(await run({ wasm, imports }))
+JS
+)
+```
+
+Expect `received 70001` followed by `value ok 70001`. Each write resolves
+with its byte count after the destination accepts it. An empty write
+sends an empty chunk. Only `close` ends the stream, including for empty input.
+
+The [adapter](poll_sink.js) opens a fresh `WritableStream<Uint8Array>` on
+the first write or close of each run. The opener receives `{ signal }`
+and can return a stream or an errno, directly or through a Promise.
+A rejected open, write or close rejects the run. An overlapping call
+returns `err 16`. A call after close or abort returns `err 32`.
+
+If an active write loses a race or the run ends before close, the adapter
+signals cancellation to the opener, aborts the stream and releases its lock.
+Use the signal to stop pending I/O. A write may already have reached its
+destination, so the adapter never retries it.
+
 ## Stop a run
 
 Pass `signal: controller.signal` to `run` and call `controller.abort(reason)`
@@ -302,7 +356,8 @@ call named by operation 20. Never reenter `poll` from an import.
 
 The optional [Playwright test](../../../tests/compiler/wasm/poll/browser.mjs)
 serves the generated modules on loopback. It checks 80,000 bytes of UTF-8,
-70,001 raw bytes, a worker alongside a read, a 404 and cancellation in
+70,001 raw bytes copied to a writable stream, a worker alongside a read,
+a 404 and cancellation in
 Chromium, Firefox and WebKit. After `./x boot`, run these commands from the repository
 root. Skip the browser installation if the engines are already present.
 

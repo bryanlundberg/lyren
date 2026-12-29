@@ -96,6 +96,25 @@ binary({ imports: { exchange: data => data.length } })
 // @ts-expect-error A binary argument is a Uint8Array.
 binary({ imports: { exchange: (data: string) => new Uint8Array() } })
 
+import {
+  run as output, byteChunks as source, byteSink, type HostImports as SinkImports,
+} from './write.js'
+import { byteSink as workerSink } from './parallel.js'
+
+const sink = byteSink(async ({ signal }) => {
+  if (signal.aborted) return { errno: 125 }
+  return new WritableStream<Uint8Array>()
+})
+const outputImports: SinkImports = {
+  read_chunk: source(() => null), send: sink.write, finish: sink.close,
+}
+const writing: Promise<string> = output({ imports: outputImports })
+const fromWorkerSink: typeof sink = workerSink(() => new WritableStream<Uint8Array>())
+// @ts-expect-error A byte sink cannot write strings.
+byteSink(() => new WritableStream<string>())
+// @ts-expect-error The guest expects a byte count from send.
+output({ imports: { ...outputImports, send: sink.close } })
+
 import { run as named, type HostImports } from './named.js'
 import type { HostImports as BareImports } from './bareImports.d.ts'
 

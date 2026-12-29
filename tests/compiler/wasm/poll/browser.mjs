@@ -11,7 +11,7 @@ const dir = mkdtempSync('.work/browser-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
-for (const name of ['stream', 'parallel', 'byte_stream']) {
+for (const name of ['stream', 'parallel', 'byte_stream', 'write']) {
   const parallel = name === 'parallel'
   const input = parallel ? 'stream' : name
   const source = readFileSync('tests/compiler/wasm/poll/' + input + '.lyr', 'utf8')
@@ -79,6 +79,19 @@ for (const engine of [chromium, firefox, webkit]) {
       const pair = await parallel.run({ imports })
       const read_chunk = from('/bytes', bytes.byteChunks)
       const raw = await bytes.run({ imports: { read_chunk } })
+      const copy = await import('/write.js')
+      let size = 0, closed = false
+      const output = new WritableStream({
+        write(chunk) {
+          if (!chunk.every(b => b === 255)) throw new Error('Corrupt output')
+          size += chunk.length
+        },
+        close() { closed = true },
+      })
+      const sink = copy.byteSink(() => output)
+      const copied = await copy.run({
+        imports: { read_chunk, send: sink.write, finish: sink.close },
+      })
       const missing = await stream.run({ imports: { read_chunk: from('/missing') } })
       const stop = new AbortController()
       const next = from('/unfinished')
@@ -93,11 +106,13 @@ for (const engine of [chromium, firefox, webkit]) {
         } },
       })
       const cancelled = await task.catch(error => error === stop.signal.reason)
-      return [single, pair, raw, missing, cancelled, lifetime.aborted]
+      return [single, pair, raw, copied, size, closed, output.locked,
+        missing, cancelled, lifetime.aborted]
     })
     assert.deepEqual(results, [
       'value ok ' + data.length + '\n', 'value (42, ok ' + data.length + ')\n',
-      'value ok ' + binary.length + '\n', 'value err 404\n', true, true,
+      'value ok ' + binary.length + '\n', 'value ok ' + binary.length + '\n',
+      binary.length, true, false, 'value err 404\n', true, true,
     ])
     assert.deepEqual(children, ['/parallel.worker.js'])
   })

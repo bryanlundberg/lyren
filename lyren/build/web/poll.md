@@ -13,6 +13,7 @@ resumes it. Both hosts use the same Wasm bytes.
 Declare [named host operations](promises.md) to await JS Promises from Lyren.
 Use [textChunks](promises.md#read-a-stream) for UTF-8 or
 [byteChunks](promises.md#stream-binary-data) for arbitrary bytes over 16 KiB.
+Use [byteSink](promises.md#write-a-stream) to send bytes to a writable stream.
 The [file adapters](files.md) for `take_text` and `pour_file` use the same
 control import and support the `readFile` shorthand.
 Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
@@ -227,6 +228,8 @@ input=tests/compiler/wasm/poll/read.lyr
 cmp "$out/read.wasm" "$out/files.wasm"
 input=tests/compiler/wasm/poll/binary.lyr
 "$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/binary.wasm"
+input=tests/compiler/wasm/poll/write.lyr
+"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/write.wasm"
 input=tests/compiler/wasm/poll/imports.lyr
 "$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/named.wasm"
 "$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/bareImports.wasm"
