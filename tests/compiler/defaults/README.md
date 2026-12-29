@@ -86,6 +86,12 @@ the last byte and ran the fixture. The controls check this reply, an
 extended acceptance with LF and a reply containing two lines. The driver appends the whole
 line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
+After the pin listing matches, the controls also check the three
+[`unwind` pins](pins.md) one at a time. Each must return exactly
+`accepted` and LF before `observe --destroy DIR/` solves the image and
+runs [request D](../../../lyren/interpret/README.md). This includes
+declaration names in destruction order. The ordinary listing still uses
+request L.
 
 With one argument, `rows`, `cases` or `pins`, the comparator writes that
 group's fixture ids in replay order. With no argument the comparator
@@ -225,7 +231,7 @@ The driver reports this status under
 `defaults replay failed`. It also rejects unexpected stderr when the
 program exits successfully, even if every row matches.
 
-For both `E` and `L`, omitting the second file must fail with no output.
+For `E`, `L` and `D`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
 For `P`, a missing solutions argument also fails before the first byte.
 Two empty files leave the two header bytes and the entire tree.

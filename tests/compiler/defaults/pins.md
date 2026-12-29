@@ -77,6 +77,16 @@ an explicitly supplied handle. Supplying count skips that call and its
 log. The two final drops belong to the packet and its handle. Changing
 the helper to consume the handle would leave the packet incomplete.
 
+The `unwind` pins distinguish the order of two drops in the same frame.
+The [normal listing](pins.txt) reports `pair,pair,end` in all three.
+The [controls](controls.lyr) also check the declaration names reported by
+[evaluator request D](../../../lyren/interpret/README.md). If both
+fields are explicit or both are omitted, construction acquires left
+then right. Supplying just the second field acquires right before the
+first initializer constructs left. When the final initializer fails,
+[cleanup](../../../lyren/.x/spec/07-defaults.md#products) must reverse
+each order. The failure value is always dropped last.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -149,3 +159,6 @@ the helper to consume the handle would leave the packet incomplete.
 | [loan_given](pins/loan_given.lyr) | owned | Read the supplied handle. |
 | [loan_skip](pins/loan_skip.lyr) | override | An explicit count suppresses the call. |
 | [loan_take](pins/loan_take.lyr) | owned | Consuming the earlier field fails. |
+| [unwind_fill](pins/unwind_fill.lyr) | failure | Drop right before left. |
+| [unwind_given](pins/unwind_given.lyr) | failure | Drop left before supplied right. |
+| [unwind_both](pins/unwind_both.lyr) | failure | Reverse explicit acquisition. |

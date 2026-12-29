@@ -44,12 +44,52 @@ let pins : str -> exit / async, io, process :=
         |> with_argument "${dir}"
         |> with_output_to file;
     match process.run collect with
-      | err _ -> (
+      | err _   -> (
         let _ := print_error "cannot collect defaults pins\n";
         failure 1
       )
-      | ok 0 -> verify (verifier "${dir}defaults-prefix" "pins" |> with_input_from file)
+      | ok 0    -> pin_listing dir file
       | ok code -> failure code
+  )
+
+let pin_listing : str -> string -> exit / async, io, process :=
+  | dir file -> (
+    let child := verifier "${dir}defaults-prefix" "pins" |> with_input_from file;
+    match verify child with
+      | failure code -> failure code
+      | success -> match with attempt (destruction dir) with
+        | ok ()   -> success
+        | err why -> control_failure why
+  )
+
+// The ordinary observation only names the frame that drops each owner.
+// Ask D for their declaration names as well, in destruction order.
+let destruction : str -> () / async, fail str, process :=
+  | dir -> (
+    trace dir "unwind_fill"  "right,left,reason" 260;
+    trace dir "unwind_given" "left,right,reason" 267;
+    trace dir "unwind_both"  "right,left,reason" 269
+  )
+
+let trace : str -> str -> str -> u32 -> () / async, fail str, process :=
+  | dir id order offset -> (
+    check_trace dir id;
+    let run :=
+      program "${dir}defaults-run"
+        |> with_argument "--destroy"
+        |> with_argument "${dir}";
+    let prefix := "entries 0 body - drops pair,pair,end destroys";
+    expect_output run id 0 "${prefix} ${order} failed reason 7@${offset}\n"
+  )
+
+let check_trace : str -> str -> () / async, fail str, process :=
+  | dir id -> (
+    let check :=
+      program "${dir}defaults-run"
+        |> with_argument "--check"
+        |> with_argument "${dir}"
+        |> with_input_from "tests/compiler/defaults/pins/${id}.lyr";
+    expect_output check id 0 "accepted\n"
   )
 
 // Stage the group's binary output before starting the controls. A failed
@@ -399,7 +439,7 @@ let batch : string -> string -> string -> () / async, fail str, process :=
     expect_output command "copy batch" 0 "${data}${data}"
   )
 
-// E and L each require two binary parts. A missing file argument must
+// E, L and D each require two binary parts. A missing file argument must
 // fail without writing even a request byte. An empty second file is
 // distinct from a missing argument and leaves the first part intact.
 let requests : option string -> () / async, fail str, process :=
@@ -408,6 +448,7 @@ let requests : option string -> () / async, fail str, process :=
     | some path -> (
       parts "${path}" "E";
       parts "${path}" "L";
+      parts "${path}" "D";
       generator_parts path
     )
 

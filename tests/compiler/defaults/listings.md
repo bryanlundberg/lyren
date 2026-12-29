@@ -53,7 +53,8 @@ After the native row check, the driver runs `controls --pins DIR/`.
 The controls run `groups DIR/` into `DIR/defaults-pins.out`. They wait
 for a zero status before feeding that file to `request --verify` with
 `tests/compiler/defaults/pins.txt` as the reference. The file stays
-available for the independent native check. The controls do not print
+available for the independent native check. Only a matching listing
+allows the [destruction checks](pins.md) to run. The controls do not print
 the pin listing. The standalone group still writes it to stdout.
 
 With the same `w`, check that even a complete listing cannot mask a
