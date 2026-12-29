@@ -257,3 +257,18 @@ budget one, `linked/a`, an empty line and the last two paths in listing
 order with a zero byte after each. Change the final note to `linked/aa`.
 It must now stay and the first and third paths must go. Repeat with
 CR LF on the three runs of notes, keeping LF on the appended note.
+
+## Long use log with a large listing
+
+Use budget one, root `/w/` and an empty graph. Write `linked/139999`,
+480,000 copies of `x` and `linked/139999` once more, on separate lines.
+After an empty line, list one byte each for `/w/linked/000000` through
+`/w/linked/139999` in ascending order. Use LF throughout.
+
+The 3,620,036-byte request must return exactly 2,380,014 bytes.
+Expect 139,999 entries and 139,999 KiB released, budget one, the
+single retained note `linked/139999` and an empty line. The paths
+run from `/w/linked/000000` through `/w/linked/139998` in order,
+each followed by a zero byte. A separate mark allocation exhausted
+the filter after the first 16 bytes. The reused buffer must have
+no marks from the original text when the filter records the last use.
