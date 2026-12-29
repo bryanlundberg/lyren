@@ -1,5 +1,5 @@
-// Suite 39. Pipe fixture requests into the parser and both checker filters.
-// Only the second filter writes to stdout. Either filter can fail the pair.
+// Suite 39. Check a fixture, then run an accepted scenario or pin on request.
+// Only the last filter writes to stdout. Any filter can fail the pipeline.
 let env.core.(
   effect.(diverge, fail),
   failure.(oom),
@@ -15,7 +15,7 @@ let env.std.(
     argument, command, exit, failure, program, success, with_argument, with_input_from,
     with_output_to
   ),
-  list.(cons, nil),
+  list.(cons, list, nil),
   process,
 )
 
@@ -24,6 +24,7 @@ let main : () -> exit / alloc, async, diverge, fail oom, io, process :=
     | (some first, some second) -> (
       match string.view first with
         | "--check" -> check (string.view second)
+        | "--run"   -> run (string.view second)
         | _         -> pipe (program first) (program second)
     )
     | _                         -> failure 1
@@ -52,16 +53,42 @@ let check_image : str -> str -> exit / alloc, async, diverge, fail oom, process 
 
 let settle : str -> str -> string -> exit / alloc, async, diverge, fail oom, process :=
   | dir image known -> (
-    let input :=
-      program "${dir}defaults-prefix"
-        |> with_argument "C"
-        |> with_argument "${image}"
-        |> with_input_from known;
+    let input := paired dir "C" known "${image}";
     pipe input (program "${dir}defaults-settle")
   )
 
+// Solve only after an accepted scenario or pin. E takes the checked
+// image and the tree. L takes the same tree and the solutions.
+let run : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let request := paired dir "E" "${dir}next-checked" "${dir}defaults-image";
+    let solver  := program "${dir}defaults-settle"
+      |> with_output_to "${dir}defaults-solved";
+    match pipe request solver with
+      | success      -> evaluate dir
+      | failure code -> failure code
+  )
+
+let evaluate : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let input    := paired dir "L" "${dir}defaults-image" "${dir}defaults-solved";
+    let observer := cons (program "${dir}defaults-observe",  nil);
+    let filters  := cons (program "${dir}defaults-evaluate", observer);
+    execute (cons (input, filters))
+  )
+
 let pipe : command -> command -> exit / alloc, async, diverge, fail oom, process :=
-  | first second -> match process.pipe (cons (first, cons (second, nil))) with
+  | first second -> execute (cons (first, cons (second, nil)))
+
+let execute : list command -> exit / alloc, async, diverge, fail oom, process :=
+  | commands -> match process.pipe commands with
     | ok 0    -> success
     | ok code -> failure code
     | err _   -> failure 1
+
+let paired : str -> string -> string -> string -> command :=
+  | dir mode first second ->
+    program "${dir}defaults-prefix"
+      |> with_argument mode
+      |> with_argument second
+      |> with_input_from first

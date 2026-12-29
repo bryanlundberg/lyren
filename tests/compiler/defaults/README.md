@@ -37,6 +37,13 @@ read in chunks through [`env.std.fs`](../../../lyren/std/fs/README.md).
 Each pipeline must succeed before the next one starts. The settling
 filter prints the verdict. Both images remain available for request `E`.
 
+For an accepted scenario or pin, the driver immediately runs
+`observe --run DIR/` in the same directory. Request `E` takes the checked
+image and tree, in that order. The settling filter writes its solutions
+to `defaults-solved`. Request `L` takes the tree and those solutions. The
+request filter, evaluator and observer form one pipeline. Failure of
+any stage fails the fixture.
+
 The driver imports the [observation plan](plan/plan.lyr) through
 [`next_module`](../../../lyren/modules/README.md). The plan takes the
 fixture group, the verdict buffer and the number of bytes the checker
@@ -282,7 +289,11 @@ printf C | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/expected-verdi
 "$w/request" C "$w/tree" < "$w/known" | "$tools/lsp_settle" > "$w/verdict"
 cmp "$w/expected-verdict" "$w/verdict"
 printf E | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/resolutions"
+"$w/request" E "$w/tree" < "$w/known" | "$tools/lsp_settle" > "$w/solutions"
+cmp "$w/resolutions" "$w/solutions"
 printf L | cat - "$w/tree" "$w/resolutions" > "$w/run-input"
+"$w/request" L "$w/solutions" < "$w/tree" > "$w/evaluation"
+cmp "$w/run-input" "$w/evaluation"
 "$tools/next_run" < "$w/run-input" | "$tools/next_observe" > "$w/reference"
 "$w/observe" "$tools/next_run" "$tools/next_observe" < "$w/run-input" > "$w/actual"
 cmp "$w/reference" "$w/actual"
