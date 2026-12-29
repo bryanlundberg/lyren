@@ -78,8 +78,10 @@ let block_end : bytes -> u32 -> block_start -> block_start :=
 let line_begin : bytes -> u32 -> u32 :=
   | b i -> match i with
     | 0 -> 0
-    | _ when get (b, i - 1) = 10 -> i
-    | _                          -> line_begin b (i - 1)
+    | _ -> match get (b, i - 1) with
+      | 10 -> i
+      | 13 -> i
+      | _  -> line_begin b (i - 1)
 
 // The modules with that of the header whose path behind env. starts at this place, or
 // as they are for place 0 and for an import.
@@ -111,21 +113,20 @@ let links_through : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool
         | _ -> links_through b next end more own short
     )
 
-// Where the next line that starts with let is from i on, or 0. This reads each source
-// as a whole, so it takes eight bytes in one step. The LF before such a line and the let
-// show at one of the four places in a word, and then a factor is 0. The LF can be the
-// byte before i. Other words can also give 0 as their product wraps, and next_let_near
-// finds nothing there.
+// Scan eight bytes for a line starting with let. At a word boundary
+// look for "let " since the break can precede i. At the other three
+// offsets drop the low three bits of the break so CR and LF agree.
+// Check each candidate, including any zero from a wrapped product.
 let next_let : bytes -> u32 -> u32 :=
   | b i -> match i + 8 < size b with
     | false -> next_let_near b (i - 1) 9
     | true  -> (
       let x     := load_word b i;
       let y     := load_word b (i + 4);
-      let whole := (x - 1952803850) * (y - 1952803850);
-      let late  := (x - 544499052)  * (y - 544499052);
-      let three := (x / 256   - 6646794) * (y / 256   - 6646794);
-      let two   := (x / 65536 - 27658)   * (y / 65536 - 27658);
+      let whole := (x / 8 - 244100481) * (y / 8 - 244100481);
+      let late  := (x - 544499052) * (y - 544499052);
+      let three := (x / 2048   - 830849) * (y / 2048   - 830849);
+      let two   := (x / 524288 - 3457)   * (y / 524288 - 3457);
       match whole * late * three * two with
         | 0 -> next_let_near b (i - 1) 9
         | _ -> next_let b (i + 8)
@@ -139,6 +140,7 @@ let next_let_near : bytes -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> match load_word b i with
         | 1952803850 -> i + 1
+        | 1952803853 -> i + 1
         | _          -> next_let_near b (i + 1) (left - 1)
 
 // Where the path behind env. starts in a line such as let {pub} env.a.b, or 0. A scope
@@ -167,6 +169,7 @@ let scope_end : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
     | 0   -> i
     | 10  -> i
+    | 13  -> i
     | 125 -> i
     | _   -> scope_end b (i + 1)
 
@@ -209,6 +212,9 @@ let behind_line : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
     | 0  -> i
     | 10 -> i + 1
+    | 13 -> match get (b, i + 1) with
+      | 10 -> i + 2
+      | _  -> i + 1
     | _  -> behind_line b (i + 1)
 
 let with_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

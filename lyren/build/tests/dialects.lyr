@@ -70,7 +70,10 @@ let import_cases : u32 -> u32 -> u32 :=
     let full  := "\texec\t--dialect\tfull\t--interpret\tplain/beside.lyr";
     let _     := prints driver dir full "value \"beside\"\n";
     let _     := library_cases driver dir;
-    let _     := shifted_import driver dir 9;
+    let _     := shifted_import driver dir "\n" 9;
+    let _     := shifted_import driver dir "\r" 9;
+    let _     := grouped_comment driver dir;
+    let _     := closing_header driver dir;
     let named :=
       "\trun\t--dialect\tfull\t--interpret\tplain/name.lyr\tplain/beside.lyr";
     let _      := edit dir "plain/name.lyr" "env.another" "env.other.name";
@@ -110,12 +113,12 @@ let package_cases : u32 -> u32 -> u32 :=
   )
 
 // The driver looks for imports by eight bytes at once, so the line starts at each of
-// their places here. The last file ends with the import, without an LF.
-let shifted_import : u32 -> u32 -> u32 -> u32 :=
-  | driver dir n -> (
+// their places after LF and CR. The last file ends with the import itself.
+let shifted_import : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | driver dir line n -> (
     let path  := under dir "plain/shifted.lyr";
     let front := append (literal "//") (slice (literal "         ") 0 n);
-    let start := append front (literal "\nlet env.other.name.(word)");
+    let start := cat front (literal line) (literal "let env.other.name.(word)");
     match n with
       | 0 -> (
         let _ := save path start;
@@ -125,8 +128,32 @@ let shifted_import : u32 -> u32 -> u32 -> u32 :=
         let _    := save path (append start (literal "\n\nlet main := | () -> word\n"));
         let full := "\texec\t--dialect\tfull\t--interpret\tplain/shifted.lyr";
         let _    := prints driver dir full "value \"beside\"\n";
-        shifted_import driver dir (n - 1)
+        shifted_import driver dir line (n - 1)
       )
+  )
+
+// A comment inside a list ends before the selected module.
+let grouped_comment : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let path := under dir "plain/shifted.lyr";
+    let head := literal "let env.(// words\r  other.name.(word))\r\n";
+    let _    := save path (append head (literal "\rlet main := | () -> word\r"));
+    let full := "\texec\t--dialect\tfull\t--interpret\tplain/shifted.lyr";
+    prints driver dir full "value \"beside\"\n"
+  )
+
+// A header after CR closes its module. A different path cannot supply it.
+let closing_header : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let path := under dir "plain/words.lyr";
+    let body := literal "let {pub} word := 3\rlet env.module := env.";
+    let _    := save path (append body (literal "words\r"));
+    let use  := literal "let env.words.(word)\rlet main := | () -> word\r";
+    let _    := save (under dir "plain/shifted.lyr") use;
+    let full := "\texec\t--dialect\tfull\t--interpret\tplain/shifted.lyr";
+    let _    := prints driver dir full "value 3\n";
+    let _    := save path (append body (literal "another\r"));
+    misses driver dir full "plain/shifted.lyr:1:5"
   )
 
 // print gives every octet as it is. The rows that the evaluator reports stand behind a
