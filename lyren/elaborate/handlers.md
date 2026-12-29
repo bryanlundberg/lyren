@@ -56,15 +56,16 @@ unit gets wrong.
   function. `h` may also be a local whose plain binding gives it such a value, as in
   `let h := caught 10;`, if each clause of the function has an input left after the
   given ones: then the local holds the arguments and nothing that a call made, so it
-  can outlast the scope. So may a `match` whose arms each give such a value, unless a
-  pattern of the arm binds the name of its function. The answer then holds the loan in
-  any part, as
-  [EFF.HANDLE.192–194, 198–200 and 272–277](../.x/tests/effects/handlers/lent.lyr)
-  show. Any other loan there, as under a handler that is an input or a local of a
-  local, or such an operation as a value, is unsupported. What a request that comes
-  back lends may have ended after `k`, so to name it there is rejected `region`. The
-  work after `k` names nothing else of its clause whose type has room for a loan. See
-  [settled.lyr](settled.lyr).
+  can outlast the scope. So may a local whose binding names such a local, and a `match`
+  whose arms each give such a value. A name there means what it meant where it was
+  checked, so a later local of the same name changes nothing, and a name that a pattern
+  of the arm binds is no function. The answer then holds the loan in any part, as
+  [EFF.HANDLE.192–194, 198–200 and 272–277](../.x/tests/effects/handlers/lent.lyr) and
+  [282–284](../.x/tests/effects/handlers/locals.lyr) show. Any other loan there, as
+  under a handler that is an input or a local function, or such an operation as a
+  value, is unsupported. What a request that comes back lends may have ended after `k`,
+  so to name it there is rejected `region`. The work after `k` names nothing else of
+  its clause whose type has room for a loan. See [settled.lyr](settled.lyr).
 - A clause can return the loan from a request directly, even when the request
   input shadows an outer loan. If it returns a captured `str` or `bytes` input
   directly and the computation returns a type parameter, the checker rejects
