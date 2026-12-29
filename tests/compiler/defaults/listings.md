@@ -26,6 +26,12 @@ must exit 1, leave stdout empty and name the reference file on stderr.
 The controls use `/bin/sh` to redirect those streams separately because
 `process.output` inherits stderr. Paths are passed as arguments.
 
+The empty reference matches empty stdin and differs from a single byte.
+With empty stdin, a path below that regular file and the suite directory
+itself must both fail with `cannot compare listing with` and the path.
+This checks that neither an open error nor a read error acts as EOF or
+as a byte mismatch. Both failures must leave stdout empty.
+
 After the [local build](README.md#run-on-apple-silicon), use the same
 `w` and run from the repository root. Compare the exact boundary against
 one extra byte in either direction, then change just the first byte after
