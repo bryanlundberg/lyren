@@ -285,17 +285,43 @@ let ending : u32 -> bytes :=
 // emulator wants all of its 16 MiB, so the first 64 KiB stand there 256 times.
 let prepare_memory : bytes -> bytes -> u32 :=
   | dir input -> (
-    let whole := alloc 65536;
-    let text  := load_within 65536 input;
-    let _     := fill whole 0;
-    let _     := put4 (whole, 0, 0);
-    let _     := put4 (whole, 4, size text);
-    let _     := put4 (whole, 8, 0);
-    let _     := copy_into whole 64 text 0;
-    let path  := memory_of dir;
-    let fd    := checked (open_file path 577 384) path;
-    let _     := again_and_again fd whole 256;
+    let whole  := alloc 65536;
+    let text   := load_within 65536 input;
+    let _      := fill whole 0;
+    let _      := put4 (whole, 0, 0);
+    let _      := put4 (whole, 4, size text);
+    let _      := put4 (whole, 8, 0);
+    let _      := copy_into whole 64 text 0;
+    let path   := memory_of dir;
+    let copies := 256;
+    let fd     := open_memory path (size whole * copies);
+    let _      := again_and_again fd whole copies;
     checked (host_close fd) path
+  )
+
+// Each lane has its own file and waits for the emulator to exit before
+// starting the next case. Overwrite all 16 MiB without freeing the pages
+// first. Create the file on the first run and truncate a stray longer one.
+let open_memory : bytes -> u32 -> u32 :=
+  | path length -> (
+    let fd := open_file path 1 0;
+    match 0 - fd with
+      | 2 -> checked (open_file path 577 384) path
+      | _ -> rewind_memory path (checked fd path) length
+  )
+
+let rewind_memory : bytes -> u32 -> u32 -> u32 :=
+  | path fd length -> (
+    let end := checked (host_seek (fd, 0, 2)) path;
+    match length < end with
+      | false -> (
+        let _ := checked (host_seek (fd, 0, 0)) path;
+        fd
+      )
+      | true  -> (
+        let _ := checked (host_close fd) path;
+        checked (open_file path 577 384) path
+      )
   )
 
 let memory_of : bytes -> bytes :=

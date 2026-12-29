@@ -42,7 +42,10 @@ on timeout. To time the whole suite, compare the line `Passed  suite 81`
 in runs of `processors` that also ran the other suites.
 
 An emulator starts with empty registers and an empty memory, and a real board does not. So
-the file is full of garbage, and a program fills its registers with garbage first.
+a program fills its registers with garbage first. Each lane writes all 16 MiB of
+its own memory file before each run, including the garbage outside the input.
+The lane waits for the previous emulator to exit, so it can overwrite the pages
+in place. It truncates only a longer file.
 
 ## Tables
 
