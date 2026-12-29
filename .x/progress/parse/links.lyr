@@ -1,0 +1,56 @@
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+// The collector keeps the diagnostics for all three failures distinct.
+let {pub} issue_id := (
+  | positive u32
+  | not_positive
+  | too_large
+  | not_decimal
+)
+
+let {pub} read_issue : bytes -> u32 -> u32 -> issue_id / diverge :=
+  | input first end -> issue_digits input first end 0
+
+// Limit the value to nine decimal digits. Leading zeroes do not count.
+// At the end of the span even 999999999 is still a valid number.
+let issue_digits : bytes -> u32 -> u32 -> u32 -> issue_id / diverge :=
+  | _ i end value when i = end -> (
+    match value with
+      | 0 -> not_positive
+      | _ -> positive value
+  )
+  | _ _ _ value when 99999999 < value -> too_large
+  | input i end value when i < slice.len input -> (
+    let digit := u32 input[i] - 48;
+    match digit < 10 with
+      | true  -> issue_digits input (i + 1) end (10 * value + digit)
+      | false -> not_decimal
+  )
+  | _ _ _ _ -> not_decimal
+
+// Each child writes at most 128 nonempty rows. Count an unterminated
+// final row once and leave the cursor on the sentinel for the next batch.
+let {pub} link_end : bytes -> u32 -> u32 -> (u32, u32) / diverge :=
+  | _ i 128 -> (i, 128)
+  | input i n when i < slice.len input -> (
+    match input[i] with
+      | 0  -> (i, n)
+      | 10 -> link_end input (i + 1) n
+      | _  -> link_end input (after_link input (i + 1)) (n + 1)
+  )
+  | _ i n -> (i, n)
+
+let after_link : bytes -> u32 -> u32 / diverge :=
+  | input i when i < slice.len input -> (
+    match input[i] with
+      | 0  -> i
+      | 10 -> i + 1
+      | _  -> after_link input (i + 1)
+  )
+  | _ i -> i

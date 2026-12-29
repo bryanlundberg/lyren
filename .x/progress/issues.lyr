@@ -77,18 +77,6 @@ let link_batches : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let link_end : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b i n -> match get (b, i) with
-    | 0              -> (i, n)
-    | _ when n = 128 -> (i, n)
-    | 10             -> link_end b (i + 1) n
-    | _ -> (
-      let end := line_end b i;
-      match get (b, end) with
-        | 0 -> (end, n + 1)
-        | _ -> link_end b (end + 1) (n + 1)
-    )
-
 // One exact case ID or rule ID and one #number per line. Reject a stale
 // association while the launcher can still keep the previous file.
 let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -100,7 +88,7 @@ let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
       let gap := delimiter b i end 32;
       let _   := ensure (i < gap) "Missing target in issues.txt\n";
       let _  := ensure (starts_at b gap end " #") "Expected ID #number in issues.txt\n";
-      let id := issue_number b (gap + 2) end 0;
+      let id := issue_number b (gap + 2) end;
       let k  := match gap - i with
         | 4 when get (b, i) = 82 -> (
           let _ := rule_number b i count;
@@ -202,7 +190,7 @@ let row_links : bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 -> u3
       | false -> (
         let start := at + size prefix;
         let stop  := delimiter b start end 41;
-        let id    := issue_number b start stop 0;
+        let id    := issue_number b start stop;
         let m     := issue_link n id kind b a z;
         row_links b prefix stop end kind a z m
       )
@@ -213,7 +201,7 @@ let linked_number : bytes -> bytes -> u32 -> u32 -> u32 :=
     let at := find_text b prefix i end;
     match at = end with
       | true  -> 0
-      | false -> issue_number b (at + size prefix) (delimiter b at end 41) 0
+      | false -> issue_number b (at + size prefix) (delimiter b at end 41)
   )
 
 let find_text : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -222,16 +210,12 @@ let find_text : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when equal_chunk b i word 0 (size word) -> i
     | _                                         -> find_text b word (i + 1) end
 
-let issue_number : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end value -> match true with
-    | _ when i = end -> (
-      let _ := ensure (0 < value) "Expected a positive issue number\n";
-      value
-    )
-    | _ when 99999999 < value     -> fail "Issue number too large\n"
-    | _ when get (b, i) - 48 < 10 ->
-      issue_number b (i + 1) end (10 * value + get (b, i) - 48)
-    | _                           -> fail "Expected a decimal issue number\n"
+let issue_number : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match read_issue b i end with
+    | positive value -> value
+    | not_positive   -> fail "Expected a positive issue number\n"
+    | too_large      -> fail "Issue number too large\n"
+    | not_decimal    -> fail "Expected a decimal issue number\n"
 
 // A Scope line lists individual Rnnn and inclusive Rnnn-Rnnn ranges.
 let scope_links : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -254,7 +238,7 @@ let scope_links : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let rule_number : bytes -> u32 -> u32 -> u32 :=
   | b i count -> (
-    let value := issue_number b (i + 1) (i + 4) 0;
+    let value := issue_number b (i + 1) (i + 4);
     let _     := ensure (value < count + 1) "Unknown rule in issue links\n";
     value
   )
