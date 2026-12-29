@@ -33,6 +33,10 @@ name cookie and splits the form before decoding it, so `%26` in a message stays
 part of the message. The HTTP writer counts the escaped body, including its
 last newline. The two versions print the same 137 bytes.
 
+In either guest book, try `theme=dark; name = Mio` as the cookie and
+`words&words=second&stars=12` as the 27-byte form. The guest is still Mio.
+The first `words` has an empty value, so the message stays empty.
+
 [login](login.lyr) reads the 303 response from the [S0 example](s0/login.lyr).
 It follows a relative link on the same server. The fragment stays out of the
 request, the port stays in the Host field and only the root cookie goes to
