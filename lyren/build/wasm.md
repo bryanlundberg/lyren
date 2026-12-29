@@ -68,6 +68,9 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Connections, clocks, other programs, workers | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
+A numbered scope that sends tasks to workers needs the host. An unnumbered
+scope can run its tasks in the command itself.
+
 The texts that a program writes go to the host as a whole, and not byte by byte.
 
 `wasip3` is the one to take for a host that has WASI 0.3, as Wasmtime from version 52 on. Its
