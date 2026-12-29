@@ -1,0 +1,92 @@
+// Unicode 17 extended grapheme clusters. Each step borrows two views of
+// the same input, with no normalization and no limit on a run of marks.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(false, true),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(text.grapheme.breaks, text.utf8)
+
+let {pub} next : str -> option (str, str) :=
+  | ""     -> none
+  | source -> (
+    let end := boundary (str.len source) 0 115 (str.bytes source);
+    some (part 0 end source, part end (str.len source) source)
+  )
+
+let part : u32 -> u32 -> str -> str :=
+  | start end source -> match str.slice start end source with
+    | ok view -> view
+    | err _   -> ""
+
+// A dot is a break before the scalar we just read. A subsequent call
+// starts at that scalar with the initial state s.
+let boundary : u32 -> u32 -> u8 -> bytes -> u32 :=
+  | left at state data when 0 < left ∧ at < slice.len data -> (
+    let first := data[at];
+    let kind  := class_of (utf8.code first at data);
+    match str.get kind (row state) with
+      | some 46    -> at
+      | some later -> boundary (left - 1) (at + utf8.width first) later data
+      | none       -> at
+  )
+  | _ at _ _ -> at
+
+// Columns are the classes of text/unicode/make/clusters.lyr in order.
+// Keep the state letters of text/unicode/cluster.lyr. The initial row
+// also applies after Prepend, except before CR, LF and controls.
+let row : u8 -> str :=
+  | 115 -> "orccpolvtvtfoookox" // s, start
+  | 99  -> ".................." // c, control or LF
+  | 114 -> "..c..............." // r, CR
+  | 112 -> "o...polvtvtfoookox" // p, Prepend
+  | 108 -> ".....olv.vt.ooo.o." // l, Hangul L
+  | 118 -> ".....o.vt...ooo.o." // v, Hangul V or LV
+  | 116 -> ".....o..t...ooo.o." // t, Hangul T or LVT
+  | 102 -> ".....o.....oooo.o." // f, one regional indicator
+  | 107 -> ".....o......okn.k." // k, Indic consonant
+  | 110 -> ".....o......onnkn." // n, consonant and linker
+  | 120 -> ".....o......xxx.j." // x, pictograph
+  | 106 -> ".....o......ooo.ox" // j, pictograph and joiner
+  | _   -> ".....o......ooo.o." // o, other
+
+// Hangul syllables repeat the first 28 entries of the table.
+let class_of : u32 -> u32 :=
+  | 13 -> 1
+  | 10 -> 2
+  | code when code < 32  -> 3
+  | code when code < 127 -> 0
+  | code when code - 44032 < 11172 -> (
+    match mod (code - 44032) 28 with
+      | 0 -> 9
+      | _ -> 10
+  )
+  | code -> (
+    let rows := str.bytes breaks.starts;
+    let at   := locate 32 0 (div (slice.len rows) 5) code rows;
+    digit (at * 5 + 4) rows
+  )
+
+// Last run that starts at or below code. Each row has four base-64
+// digits for the first scalar and one for its break class.
+let locate : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left low high code rows when 0 < left ∧ low + 1 < high -> (
+    let mid  := (low + high) >> 1;
+    let at   := mid * 5;
+    let head := digit at rows * 64 + digit (at + 1) rows;
+    let tail := digit (at + 2) rows * 64 + digit (at + 3) rows;
+    match head * 4096 + tail ≤ code with
+      | true  -> locate (left - 1) mid high code rows
+      | false -> locate (left - 1) low mid  code rows
+  )
+  | _ low _ _ _ -> low
+
+let digit : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at] - 48
+  | _ _ -> 0
+
+let env.module := env.std.text.grapheme

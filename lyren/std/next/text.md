@@ -325,6 +325,50 @@ try the laws on twelve texts and all pairs of them. Python's `ord` and `encode` 
 lines of their [transcript](../../../tests/next/text/utf8/transcript.txt).
 [One](../../../tests/next/text/utf8/every.lyr) asks for each count of characters and bytes.
 
+## Pulling scalars and clusters
+
+[`env.std.str`](str.lyr) gives two sources for [pull iterators](iter.md).
+`chars` emits scalar numbers. `graphemes` emits nonempty views of the original
+text, one extended grapheme cluster at a time. Neither source reads ahead at
+construction or builds a collection. The empty text gives no items.
+
+```lyren full
+let env.core.text.(str, string)
+let env.std.(iter.pull.(fold, take), str.(graphemes))
+
+let main :=
+  | () -> "e\u{301}日" |> graphemes |> take 1 |> fold "" append
+
+let append : string -> str -> string :=
+  | made part -> "${made}${part}"
+```
+
+The result keeps the e and the accent in their original three bytes. The
+[example with a trace](../../../tests/next/text/utf8/traversal.lyr) also takes
+zero clusters and reads the same label by scalar. The generic fold carries
+`diverge`. The target `nat` count and streaming across chunks remain separate
+parts of the [traversal contract](../../.x/spec/14-data.md#traversal-and-chunking).
+
+[`text.grapheme.next`](text/grapheme.lyr) gives `none` or `some (first, rest)`.
+The two views together cover the input. They can coexist, and neither can
+[outlive its owner](../../../tests/next/text/utf8/expired_cluster.lyr).
+Each new traversal starts at a fresh boundary. There is no normalization.
+
+The [native cases](../../../tests/next/text/utf8/graphemes.lyr) cover all 764
+rows of Unicode 17.0.0 GraphemeBreakTest in the order of the
+[S0 tests](../text/unicode/README.md#tests), plus empty input and a cluster
+with 4,096 marks. The full matrix exceeds the reference evaluator's step limit.
+
+The [sorted runs](text/grapheme/breaks.lyr) keep just the break classes of the
+[pinned table](../text/unicode/tables/clusters.lyr) under the same
+[Unicode license](../text/unicode/tables/LICENSE.txt). To check them from the
+repository root, run the full dialect generator and compare its output.
+
+```bash
+lyr exec --native tests/next/text/utf8/make_breaks.lyr |
+  cmp - lyren/std/next/text/grapheme/breaks.lyr
+```
+
 ## Canonical equivalence
 
 The letter が is one character, or か and the mark U+3099. Both look the same, and two
