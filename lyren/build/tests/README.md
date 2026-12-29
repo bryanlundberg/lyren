@@ -167,7 +167,12 @@ a line that asks for memory behind another one.
 to `aarch64_linux`, `loongarch64_linux`, `ppc64le_linux`, `riscv64_linux`,
 `s390x_linux` and `x64_linux` as well. On Linux every lowerer also takes the module as
 [lift](../../../coda/lift/README.md#wire-v2) writes it, in front of the passes.
-CI starts it after `./x build`. If Coda refuses a filter, it stops with the name
+The workers first build the [tools of Coda](../../../.x/coda_tools.lyr)
+from the boot tools. Each compiler writes separate files. Every worker must
+succeed before any filter goes through those compilers. The compiler and
+crew phases each start at most one worker per case, even on a larger machine.
+
+If Coda refuses a filter, it stops with the name
 and the reason. Put that line into
 [refused.txt](coda_tools/refused.txt) if the filter is right and only too large, and the
 reason here. A line there that Coda no longer needs stops the test too. A run ends with

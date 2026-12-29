@@ -43,7 +43,7 @@ let main : u32 -> u32 :=
     let _       := ensure_compiled tools;
     let dirs    := cat (native_dir at) (literal "\t") (direct_dir at);
     let _       := system_call "mkdir\t" (cat coda (literal "\t") dirs);
-    let _       := build_coda at 0;
+    let _       := share_out compilers;
     let _       := share_out objects;
     let missing := refusals tools work 0 0;
     let known   := file (fixture "refused.txt") |> rows_for kind;
@@ -167,16 +167,71 @@ let here : u32 -> place :=
 let fixture : bytes -> u32 :=
   | leaf -> join (literal "lyren/build/tests/coda_tools") (literal leaf)
 
-let build_coda : place -> u32 -> u32 :=
-  | at i -> match coda_program_count - i with
+// The parts of the work. A worker takes every job of a part whose number
+// leaves the same rest as its own.
+let part := (
+  | compilers
+  | objects
+  | trials
+  | builds
+  | drawings
+  | crews
+)
+
+let share_out : part -> u32 :=
+  | all -> (
+    let asked := number (buffer (arg 3)) 0 0;
+    let jobs  := match all with
+      | compilers -> chunk (asked, coda_program_count)
+      | crews     -> chunk (asked, crew_cases)
+      | _         -> asked;
+    let _      := ensure (0 < jobs) "Expected the number of jobs.\n";
+    let _      := start_workers all 0 jobs;
+    let failed := await_workers jobs 0;
+    ensure (failed = 0) "A tool did something else through Coda.\n"
+  )
+
+// A fork inherits the record file and its seek position, so each worker opens its
+// own and reads the arguments again.
+let start_workers : part -> u32 -> u32 -> u32 :=
+  | all i jobs -> match jobs - i with
     | 0 -> 0
-    | _ -> (
+    | _ -> match io_result (host_fork 0) with
+      | 0 -> (
+        let at := here 0;
+        let place (seeds := seeds, ..) := at;
+        let first := option seeds 1;
+        let last  := option (seeds + 1) 6;
+        let _     := match all with
+          | compilers -> build_coda at i jobs
+          | objects   -> make_objects at i jobs
+          | trials    -> compare_runs at (file (fixture "runs.txt")) i jobs 0 0
+          | builds    -> compare_units at i jobs
+          | drawings  -> compare_drawn at (first + i) last jobs
+          | crews     -> check_crews at i jobs;
+        process_exit 0
+      )
+      | _ -> start_workers all (i + 1) jobs
+
+let await_workers : u32 -> u32 -> u32 :=
+  | left failed -> match left with
+    | 0 -> failed
+    | _ -> match host_wait 4294967295 with
+      | 0 -> await_workers (left - 1) failed
+      | _ -> await_workers (left - 1) (failed + 1)
+
+// The compilers read only the boot tools. Each writes its own program
+// and identity. All must be ready before the first object uses them.
+let build_coda : place -> u32 -> u32 -> u32 :=
+  | at i jobs -> match i < coda_program_count with
+    | false -> 0
+    | true  -> (
       let (name, path) := coda_program i;
       let place (tools := tools, coda := coda, kind := kind, ..) := at;
       let _ := match kind with
         | linux      -> assemble_coda tools coda name path
         | mac (_, _) -> bind_coda at i;
-      build_coda at (i + 1)
+      build_coda at (i + jobs) jobs
     )
 
 // A Mac does not need the lowerers for Linux. Without Coda the `optimize` of a boot makes a
@@ -223,53 +278,6 @@ let mac_flags : u32 -> u32 -> u32 :=
     let root   := append (literal "\t-syslibroot\t") sdk;
     cat linker target (append root (literal "\t-lSystem\t-o\t"))
   )
-
-// The parts of the work. A worker takes every job of a part whose number
-// leaves the same rest as its own.
-let part := (
-  | objects
-  | trials
-  | builds
-  | drawings
-  | crews
-)
-
-let share_out : part -> u32 :=
-  | all -> (
-    let jobs   := number (buffer (arg 3)) 0 0;
-    let _      := ensure (0 < jobs) "Expected the number of jobs.\n";
-    let _      := start_workers all 0 jobs;
-    let failed := await_workers jobs 0;
-    ensure (failed = 0) "A tool did something else through Coda.\n"
-  )
-
-// A fork inherits the record file and its seek position, so each worker opens its
-// own and reads the arguments again.
-let start_workers : part -> u32 -> u32 -> u32 :=
-  | all i jobs -> match jobs - i with
-    | 0 -> 0
-    | _ -> match io_result (host_fork 0) with
-      | 0 -> (
-        let at := here 0;
-        let place (seeds := seeds, ..) := at;
-        let first := option seeds 1;
-        let last  := option (seeds + 1) 6;
-        let _     := match all with
-          | objects  -> make_objects at i jobs
-          | trials   -> compare_runs at (file (fixture "runs.txt")) i jobs 0 0
-          | builds   -> compare_units at i jobs
-          | drawings -> compare_drawn at (first + i) last jobs
-          | crews    -> check_crews at i jobs;
-        process_exit 0
-      )
-      | _ -> start_workers all (i + 1) jobs
-
-let await_workers : u32 -> u32 -> u32 :=
-  | left failed -> match left with
-    | 0 -> failed
-    | _ -> match host_wait 4294967295 with
-      | 0 -> await_workers (left - 1) failed
-      | _ -> await_workers (left - 1) (failed + 1)
 
 // A number of the command, or the one that a job of CI takes.
 let option : u32 -> u32 -> u32 :=
@@ -507,6 +515,8 @@ let starts : u32 -> u32 -> bool :=
     | true  -> false
     | false -> same (slice text 0 (length start)) start
 
+let crew_cases := 3
+
 // Several processes of the optimizer of a boot have to write the module that one alone
 // writes. The first of these modules keeps them together. In the second one a group ends
 // in another way, so each process goes over all of its functions. See coda/graph/crew.md.
@@ -518,7 +528,7 @@ let check_crews : place -> u32 -> u32 -> u32 :=
       | 1 -> crew_agrees tools "next_generate"
       | 2 -> check_no_crew at
       | _ -> 0;
-    match i < 3 with
+    match i + jobs < crew_cases with
       | true  -> check_crews at (i + jobs) jobs
       | false -> 0
   )
