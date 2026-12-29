@@ -79,9 +79,11 @@ The generator still needs a written callback input when the call returns
 the function to apply. See the
 [two recorded instances](../../tests/compiler/soundness/evaluated.txt)
 and [INF.APP.279–282](../.x/tests/inference/application/nested.lyr).
-Where the checker cannot carry that information, as in
-[run (apply pick) (u32 7)](../../tests/compiler/inference/cases/prefix_argument.lyr),
-it reports `unsupported clauses` at `pick` and leaves the choice open.
+In the [nested call](../../tests/compiler/inference/cases/prefix_argument.lyr)
+`run (apply pick) (u32 7)`,
+the last argument fixes the domain that `run` expects of `apply pick`. That
+domain selects the input of `pick` without comparing candidate results.
+See [INF.APP.287–289](../.x/tests/inference/application/nested.lyr).
 
 Before suggesting a type, the checker looks for a contradiction in the clause. A call
 that passes the input to itself, as `x x`, is a type error at that call: all uses share
