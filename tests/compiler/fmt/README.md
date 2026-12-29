@@ -55,6 +55,7 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | S0 inline arms | A single line with 4,500 match arms | Each arm starts a new line two spaces in. The complete layout is 49,525 bytes |
 | S0 inline matches | 1,024 matches on one line and a final match on the next line in the same group | The first 1,024 sets of arms start four spaces in and the last starts eight spaces in |
 | S0 gaps | A clause and two comments with CRLF, spaces and tabs, formatted twice | The clause starts a new line two spaces in. The second comment gains two leading spaces on its own line. Both runs keep the spaces inside the first comment and the final tab and space |
+| S0 step columns | A tab after a comment line, a lone CR, a semicolon inside quotes with and without one outside, and two bindings on a line | The tab and CR prevent a block from opening. Only the unquoted semicolon ends one. A layout that would change a step keeps the source. All five results format to themselves |
 | S0 indentation | Eight arms on each of 110 lines, each match indented by 230 spaces | All 238,936 bytes of the layout, including the 232 spaces before each arm |
 | S0 output page | The indentation case with two more comments | The first comment ends the 262,144-byte page. The next four bytes follow it in order |
 | S0 write at the fuel limit | A match indented by 230 spaces with 890 inline arms, formatted with `--write` | A complete layout and the path on success. If the filter runs out of fuel, the file stays unchanged, stdout stays empty and stderr names the file |

@@ -10,8 +10,9 @@ let env.deps.compiler.steps
 let env.package.align
 let env.package.blocks
 let env.package.gaps.(
-  arm_code, arm_line, blank_line, clause_line, gap, gap_code, gap_of, line_end,
-  margin_line, newline_between, next_code, next_gap, no_space, one_space, source_gap,
+  arm_code, arm_line, blank_line, clause_line, gap, gap_code, gap_of, laid_column,
+  line_end, margin_line, newline_between, next_code, next_gap, no_space, one_space,
+  read_gap, source_gap,
 )
 let env.package.imports
 let env.package.reordering
@@ -486,41 +487,29 @@ let render : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
       )
   )
 
-// The column of the token at i in the layout, or zero inside a line.
-let laid_column : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b edits pos i -> (
-    let shift := shift_at edits i (newline_between b pos i);
-    match gap_of (get (edits, i)) with
-      | source_gap  -> (
-        let place := steps.column b i 1;
-        match place with
-          | 0 -> 0
-          | _ -> place + shift
-      )
-      | blank_line  -> 1
-      | clause_line -> 3
-      | margin_line -> 1
-      | one_space   -> 0
-      | no_space    -> 0
-      | arm_line indent -> indent + shift + 1
-  )
-
 // Whether C0 reads the same steps in the layout as in the source.
 let keeps_steps :
   bytes -> bytes -> steps.reading -> steps.reading -> u32 -> steps.state -> bool :=
   | b edits source laid pos state -> (
-    let i     := scan.past_layout b pos;
+    let (i, own, starts) := read_gap b pos;
+    let shift := shift_at edits i starts;
     let x     := get (b, i);
-    let place := laid_column b edits pos i;
     match x with
       | 0 -> true
       | 47 when get (b, i + 1) = 47 ->
         keeps_steps b edits source laid (line_end b i) state
       | _ -> (
-        let drawn := steps.advance source b i state;
-        let same  := steps.signs laid b i place state = drawn;
-        let _     := steps.regroup laid x;
-        let next  := tokens.past b i;
+        let place := laid_column (gap_of (get (edits, i))) own shift;
+        let (next, plain) := tokens.token b i x;
+        let same := match own + place with
+          | 0 when plain -> true
+          | _ -> (
+            let drawn := steps.signs source b i own state;
+            let _     := steps.regroup source x;
+            let other := steps.signs laid b i place state;
+            let _     := steps.regroup laid x;
+            drawn = other
+          );
         match same with
           | false -> false
           | true  -> match steps.full source with

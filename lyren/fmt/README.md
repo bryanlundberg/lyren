@@ -123,6 +123,14 @@ its own, as far right as the steps above it, stays with them too. Only
 [steps.lyr](../compiler/README.md#steps-of-a-block) reads the steps of every block at
 the old and at the new columns, as C0 does. If the layout would change one, the file
 stays as it is, like [10.out](../../tests/compiler/tooling/layout/10.out).
+
+The pass reads each gap once to find both the next token and its source column.
+Only spaces from the start of the file or after LF count towards indentation.
+A tab or CR ends that count until the next LF. A word or quoted text inside
+a line in both readings leaves the blocks and groups alone. The pass still
+follows the token to tell what can start a block next. A sign inside a line
+can end a step, even when the spaces before it stay the same.
+
 Operators of related lines [line up](#alignment). Local bindings keep
 their layout otherwise. The pass preserves LF and CRLF inputs and skips
 unterminated quotes, unbalanced parentheses, input that is not UTF-8 and
