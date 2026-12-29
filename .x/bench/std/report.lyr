@@ -14,20 +14,29 @@ let main : u32 -> u32 :=
     let dir  := arg 2;
     let runs := decimal_at (buffer (arg 3)) 0;
     let (valid, layout) := report_layout library_report runs;
-    let _    := ensure valid "Expected LYR DIR RUNS [OTHERS [NAME...]].\n";
-    let moon := build_moon dir;
-    let _    := out (literal "| Program | Lyren | Go | Rust | MoonBit |\n");
-    let _    := out (literal "| --- | ---: | ---: | ---: | ---: |\n");
-    match arg 5 with
-      | 0 -> (
-        let names := file (literal ".x/bench/std/programs.txt");
-        all_rows (lyr, dir, moon) layout (buffer names) (0, 0)
-      )
-      | _ -> named_rows (lyr, dir, moon) layout 5
+    let _     := ensure valid "Expected LYR DIR RUNS [OTHERS [NAME...]].\n";
+    let ports := arg 4;
+    let moon  := build_moon dir ports;
+    let _     := out (literal "| Program | Lyren | Go | Rust | MoonBit |\n");
+    let _     := out (literal "| --- | ---: | ---: | ---: | ---: |\n");
+    named_rows (lyr, dir, ports, moon) layout 5
   )
 
+let named_rows : (u32, u32, u32, u32) -> row_layout -> u32 -> u32 :=
+  | tools layout i -> match select_program i (arg i) with
+    | use_manifest   -> (
+      let names := file (literal ".x/bench/std/programs.txt");
+      all_rows tools layout (buffer names) (0, 0)
+    )
+    | names_complete -> 0
+    | named_program step -> (
+      let (name, next) := step;
+      let _ := print_row tools layout name;
+      named_rows tools layout next
+    )
+
 // The record buffer has one trailing NUL after the last LF.
-let all_rows : (u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
+let all_rows : (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
   | tools layout data cursor -> (
     let (status, next, (start, end)) := next_library data cursor;
     match status with
@@ -40,24 +49,20 @@ let all_rows : (u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
       )
   )
 
-let named_rows : (u32, u32, u32) -> row_layout -> u32 -> u32 :=
-  | tools layout i -> match arg i with
-    | 0 -> 0
-    | _ -> (
-      let _ := print_row tools layout (arg i);
-      named_rows tools layout (i + 1)
-    )
-
-let print_row : (u32, u32, u32) -> row_layout -> u32 -> u32 :=
-  | (lyr, dir, moon) layout name -> match layout with
+let print_row : (u32, u32, u32, u32) -> row_layout -> u32 -> u32 :=
+  | (lyr, dir, ports, moon) layout name -> match layout with
     | oversized_table     -> fail "Timing table too large.\n"
     | row_size dimensions -> (
       let (stride, bytes_needed) := dimensions;
       let table := alloc bytes_needed;
       let path  := build_lyren lyr dir name;
-      let go    := build_go   dir name;
-      let rust  := build_rust dir name;
-      let other := moon_program moon name;
+      let (go, rust, other) := match ports with
+        | 0 -> (0, 0, 0)
+        | _ -> (
+          let go   := build_go   dir ports name;
+          let rust := build_rust dir ports name;
+          (go, rust, moon_program moon name)
+        );
       let slots := library_slots table stride (path, go, rust, other);
       let _     := ensure slots "Missing program slot.\n";
       let want  := buffer (answer path);
@@ -75,51 +80,43 @@ let build_lyren : u32 -> u32 -> u32 -> u32 :=
     built lyren_compiler cmd 0 path
   )
 
-let build_go : u32 -> u32 -> u32 :=
-  | dir name -> (
+let build_go : u32 -> u32 -> u32 -> u32 :=
+  | dir ports name -> (
     let path  := cat dir (literal "/go-") name;
     let build := literal "env\tGOTOOLCHAIN=local\tgo\tbuild\t-trimpath\t-o\t";
-    build_other build path "/go/" name ".go"
+    build_other ports build path "/go/" name ".go"
   )
 
-let build_rust : u32 -> u32 -> u32 :=
-  | dir name -> (
+let build_rust : u32 -> u32 -> u32 -> u32 :=
+  | dir ports name -> (
     let path  := cat dir (literal "/rust-") name;
     let build := literal "rustc\t--edition=2021\t-O\t-o\t";
-    build_other build path "/rust/" name ".rs"
+    build_other ports build path "/rust/" name ".rs"
   )
 
 // Return the path of a program from the folder of the others, or 0. A language whose
 // library has nothing to compare has no file for that name.
-let build_other : u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
-  | build path folder name ending -> match others 0 with
-      | 0 -> 0
-      | _ -> (
-        let text := cat (append (others 0) (literal folder)) name (literal ending);
-        match capture_in (append (literal "test\t-e\t") text) 0 0 with
-          | 0 -> (
-            let cmd := cat build (append path (literal "\t")) text;
-            built optional_compiler cmd 0 path
-          )
-          | _ -> 0
+let build_other : u32 -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
+  | ports build path folder name ending -> (
+    let text := cat (append ports (literal folder)) name (literal ending);
+    match capture_in (append (literal "test\t-e\t") text) 0 0 with
+      | 0 -> (
+        let cmd := cat build (append path (literal "\t")) text;
+        built optional_compiler cmd 0 path
       )
-
-// The folder with the other languages, or 0.
-let others : u32 -> u32 :=
-  | _ -> arg 4
-
-let build_moon : u32 -> u32 :=
-  | dir -> (
-    let path  := append dir (literal "/moonbit");
-    let build := literal "moon\tbuild\t--target\tnative\t--release\t--target-dir\t";
-    match others 0 with
-      | 0 -> 0
-      | _ -> (
-        let sources := append (others 0) (literal "/moonbit");
-        let dest    := append path (literal "/native/release/build/");
-        built optional_compiler (append build path) sources dest
-      )
+      | _ -> 0
   )
+
+let build_moon : u32 -> u32 -> u32 :=
+  | dir ports -> match ports with
+    | 0 -> 0
+    | _ -> (
+      let path    := append dir (literal "/moonbit");
+      let build   := literal "moon\tbuild\t--target\tnative\t--release\t--target-dir\t";
+      let sources := append ports (literal "/moonbit");
+      let dest    := append path  (literal "/native/release/build/");
+      built optional_compiler (append build path) sources dest
+    )
 
 let moon_program : u32 -> u32 -> u32 :=
   | moon name -> match moon with
