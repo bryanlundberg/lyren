@@ -1,0 +1,41 @@
+// Direct recurrence for the native process probe. The independent oracle
+// in reference_full.lyr splits the state into two halves instead.
+let env.core.(
+  array.(vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+)
+
+let env.std.host.(exit, failure, read_input_into, success, write_output)
+
+let main : () -> exit / alloc, fail oom, io, state :=
+  | () -> (
+    let desk := arena 16;
+    let input : vec u8 := mut (vec.empty_in desk ());
+    match read_input_into 1 input with
+      | ok 1 when vec.len input = 1 -> emit (mix 1000000 (u32 input[0]))
+      // S0 read returns this word at EOF. The oracle rejects empty input.
+      | ok 0 -> emit (mix 1000000 4294967295)
+      | _    -> failure 1
+  )
+
+// All three operations on the accumulator wrap at 32 bits.
+let mix : u32 -> u32 -> u32 :=
+  | 0 h -> h
+  | n h -> mix (n - 1) (h * 1664525 + n + (h >> 16))
+
+let emit : u32 -> exit / io :=
+  | h -> (
+    let bytes := [
+      u8 (h & 255),
+      u8 ((h >> 8)  & 255),
+      u8 ((h >> 16) & 255),
+      u8 (h >> 24),
+    ];
+    match write_output bytes[0..4] with
+      | ok () -> success
+      | err _ -> failure 1
+  )
