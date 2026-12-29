@@ -517,6 +517,31 @@ rounds on, since `assured` cannot remove it. With eight or more possible
 rounds the choice and both tests stay as before. The vector pass
 uses the same bound with [its own threshold](vectors.md#loops-in-lanes).
 
+### Tagged limits
+
+If the difference still has two terms, try [projecting](affine.lyr)
+one tag on each end at its own scale. Subtract again. Bound a single
+remaining term with its input progression. Two remaining terms still
+give no extra bound. Use the original expressions for the separate
+intervals. A small modular gap only limits the number of rounds when
+the loop enters.
+
+In [scaled_trips](../../tests/compiler/coda/graph/modules/scaled_trips.coda)
+the two products in `seven` agree modulo 2^32. The loop runs seven
+times or skips its body when adding seven wraps. In `stop`, setting
+bit 30 before multiplying by four leaves at most three rounds, too
+few to put the exit test in front of a copy.
+
+In `narrow`, x is an unsigned quotient in 0..3. Removing bit 30 under
+the second scale leaves a gap of `4*x + 4 - 3*x`, at most seven.
+In `wider` it can reach eight. In `other` and `carry`, a low bit
+survives and can make the loop long enough for a vector copy.
+
+Compare the [result](../../tests/compiler/coda/graph/modules/scaled_trips_less.coda),
+[edits](../../tests/compiler/coda/graph/remaining.txt),
+[scalar calls](../../tests/compiler/coda/graph/access_actions.txt) and
+[vector calls](../../tests/compiler/coda/graph/vector_loops.txt).
+
 ### Reusing a loop bound
 
 [spans.lyr](../machine/spans.lyr) looks for the guard again in the lowerer.
