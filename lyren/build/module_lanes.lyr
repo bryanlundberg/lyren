@@ -1,140 +1,105 @@
-// Each miss in workspace_graph.lyr has the offset of its member, its path
-// and its source. A lane takes a group of adjacent misses with identical
-// source. The last buffer holds the start of each group and the final end.
+// Targets and plans give the start and end offsets of adjacent misses
+// with identical source. Each queue entry holds member, path and source.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
-let module_queue := new (bytes, bytes, bytes)
+let module_queue := new (bytes, bytes)
 
 let flush_modules : member_inputs -> bytes -> bytes -> u32 -> bytes -> u32 :=
   | inputs queue b graph pending -> match load_word queue 0 with
     | 0     -> 0
     | count -> (
-      let order   := alloc (count * 4);
-      let starts  := alloc (count * 4 + 4);
-      let modules := module_queue (queue, b, starts);
-      let batches := module_groups queue order starts 0 0;
+      let starts  := alloc (count * 4);
+      let limits  := alloc (count * 4);
+      let modules := module_queue (queue, b);
+      let stop    := count * 12 + 4;
+      let batches := module_groups queue starts limits stop 4 16 0;
       let results := match count with
-        | 1 -> alloc (result_size + 4)
+        | 1 -> alloc result_size
         | _ -> (
           let lanes := lanes_for from_machine batches;
-          let work  := manifests modules;
-          let (ends, _) := run_lanes work order order batches lanes;
+          let (ends, _) := run_lanes (manifests modules) starts limits batches lanes;
           ends
         );
-      let _ := take_modules inputs modules results graph pending 0;
+      let _ := take_modules inputs modules results limits graph pending 4 0 0;
       store_word queue 0 0
     )
 
-let module_groups : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | queue order starts first group -> (
-    let _ := store_word starts (4 * group) first;
-    match first = load_word queue 0 with
-      | true  -> group
-      | false -> (
-        let _    := store_word order (4 * group) group;
-        let next := module_end queue first (first + 1);
-        module_groups queue order starts next (group + 1)
+// Bound arena use and preserve parallelism in a large homogeneous workspace.
+let module_groups :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | queue starts limits stop first i group -> (
+    let end := match true with
+      | _ when i = stop           -> true
+      | _ when i = first + 8 * 12 -> true
+      | _ -> match same (load_word queue (first + 8)) (load_word queue (i + 8)) with
+        | true  -> false
+        | false -> true;
+    match end with
+      | false -> module_groups queue starts limits stop first (i + 12) group
+      | true  -> (
+        let _ := store_word starts (group * 4) first;
+        let _ := store_word limits (group * 4) i;
+        match i = stop with
+          | true  -> group + 1
+          | false -> module_groups queue starts limits stop i (i + 12) (group + 1)
       )
   )
 
-// Bound the work and arena use of one child even if the whole workspace
-// has the same source. The pinned tools are common to this command.
-let module_end : bytes -> u32 -> u32 -> u32 :=
-  | queue first i -> match i - first with
-    | 8 -> i
-    | _ when i = load_word queue 0 -> i
-    | _ -> (
-      let source := load_word queue (12 + first * 12);
-      match same source (load_word queue (12 + i * 12)) with
-        | true  -> module_end queue first (i + 1)
-        | false -> i
-    )
-
-// Take the replies in member order. A failed lane has no usable rows.
-// Replay its members individually so the first error still wins.
+// Each field written by with_fields is a length-prefixed record. Replay a
+// failed lane one member at a time in queue order for the first diagnostic.
 let take_modules :
-  member_inputs -> module_queue -> bytes -> u32 -> bytes -> u32 -> u32 :=
-  | inputs modules results graph pending group -> (
-    let module_queue (queue, _, starts) := modules;
-    let first := load_word starts (group * 4);
-    match first = load_word queue 0 with
-      | true  -> 0
-      | false -> (
-        let at    := group * result_size;
-        let limit := load_word starts (group * 4 + 4);
-        let reply := match load_word results at with
-          | 1 -> (
-            let _ := log (load_word results (at + 8));
-            load_word results (at + 4) + 4
-          )
-          | _ -> 0;
-        let _ := take_group inputs modules graph pending first limit reply;
-        take_modules inputs modules results graph pending (group + 1)
+  member_inputs -> module_queue -> bytes -> bytes -> u32 -> bytes ->
+  u32 -> u32 -> u32 -> u32 :=
+  | inputs modules results limits graph pending i group reply -> (
+    let module_queue (queue, b) := modules;
+    let at   := group * result_size;
+    let rows := match load_word results at with
+      | 1 when reply = 0 -> (
+        let _ := log (load_word results (at + 8));
+        load_word results (at + 4) + 4
+      )
+      | 1 -> reply
+      | _ -> queued_rows modules [] i;
+    let _    := evaluated_member inputs b queue i rows graph pending;
+    let next := i + 12;
+    match next with
+      | _ when next = 4 + load_word queue 0 * 12   -> 0
+      | _ when next = load_word limits (group * 4) ->
+        take_modules inputs modules results limits graph pending next (group + 1) 0
+      | _ -> (
+        let more := rows + 4 + length_only rows;
+        take_modules inputs modules results limits graph pending next group more
       )
   )
 
-// Each field written by with_fields is itself a length-prefixed record.
-let take_group :
-  member_inputs -> module_queue -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | inputs modules graph pending i limit reply -> match i = limit with
-    | true  -> 0
-    | false -> (
-      let module_queue (queue, b, _) := modules;
-      let at := 4 + i * 12;
-      let (rows, next) := match reply with
-        | 0 -> (
-          let name := column b (load_word queue at);
-          let path := load_word queue (at + 4);
-          let data := load_word queue (at + 8);
-          (evaluated path data (module_request name), 0)
-        )
-        | _ -> (reply, reply + 4 + length_only reply);
-      let _ := evaluated_member inputs b queue at rows graph pending;
-      take_group inputs modules graph pending (i + 1) limit next
+// Only the source enters the compiler. Execute its program once per name.
+let queued_module : module_queue -> u32 -> u32 -> u32 :=
+  | modules first limit -> match program_place 0 with
+    | in_file   -> with_fields 0 (module_replies modules [] first limit)
+    | in_memory -> (
+      let module_queue (queue, _) := modules;
+      let path    := load_word queue (first + 4);
+      let data    := load_word queue (first + 8);
+      let program := prepared (lower_image (configuration_program path data));
+      let rows    := module_replies modules [program] first limit;
+      let _       := close_prepared program;
+      with_fields 0 rows
     )
 
-// The compiler sees the source alone. Its program must still run with
-// each package name, and diagnostics belong to that member's path.
-let queued_module : module_queue -> u32 -> u32 :=
-  | modules group -> (
-    let module_queue (queue, _, starts) := modules;
-    let first := load_word starts (group * 4);
-    let limit := load_word starts (group * 4 + 4);
-    let path  := load_word queue (8  + first * 12);
-    let data  := load_word queue (12 + first * 12);
-    let image := configuration_program path data;
-    let rows  := match program_place 0 with
-      | in_file   -> module_replies modules (from_image image) first limit
-      | in_memory -> (
-        let program := prepared (lower_image image);
-        let replies := module_replies modules (from_program program) first limit;
-        let _       := close_prepared program;
-        replies
-      );
-    with_fields 0 rows
-  )
-
-let module_runner := (
-  | from_image   u32
-  | from_program ready_program
-)
-
-let module_replies : module_queue -> module_runner -> u32 -> u32 -> [u32] :=
-  | modules runner i limit -> match i = limit with
+let module_replies : module_queue -> [ready_program] -> u32 -> u32 -> [u32] :=
+  | modules program i limit -> match i = limit with
     | true  -> []
     | false -> (
-      let module_queue (queue, b, _) := modules;
-      let at      := 4 + i * 12;
-      let id      := column b (load_word queue at);
-      let path    := load_word queue (at + 4);
-      let data    := load_word queue (at + 8);
-      let request := append (module_request id) (literal "V");
-      let errors  := scratch_file 0;
-      let result  := match runner with
-        | from_image image     -> run_program image   request errors
-        | from_program program -> run_ready   program request errors;
-      let rows := configuration_rows path data result (read_fd errors);
-      [rows, ..module_replies modules runner (i + 1) limit]
+      let rows := queued_rows modules program i;
+      [rows, ..module_replies modules program (i + 12) limit]
     )
+
+let queued_rows : module_queue -> [ready_program] -> u32 -> u32 :=
+  | (module_queue (queue, b)) program i -> (
+    let name := column b (load_word queue i);
+    let path := load_word queue (i + 4);
+    let data := load_word queue (i + 8);
+    configuration_rows path data (module_request name) program
+  )
