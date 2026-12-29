@@ -568,8 +568,17 @@ A unit has at most 65,535 bytes, or 1,048,575 with
 [accepted modules](modules.md#checked-once) in front. The arena of 3,904,136 bytes holds
 up to 191,557 records between the source and the words at its end: the open blocks, the
 [goal probe](goals.md), the modules and 1,024 buckets for global names. The
-[goal reporter](goals.md) has one of 964,136 bytes with 44,557 records. A checker that
-runs as a program asks for 13 MiB, since the budget of a program grows with its memory. Hash collisions compare the full spelling.
+[goal reporter](goals.md) has one of 964,136 bytes with 44,557 records. Hash collisions
+compare the full spelling.
+
+The native CLI checker asks for 13 MiB. This gives each invocation 65 billion
+B0 steps. On reaching that limit, `lyr check` reports E39 at the last declaration
+the checker reached, or at the start of the unit if it reported none. Earlier
+declarations also spent part of the budget. The driver's private `P` request
+prints a decimal byte offset and LF before each declaration or group, then
+the usual `D` reply. Only a complete offset counts. A progress line says
+nothing about acceptance.
+
 Display uses ellipses for large terms, long names and long numerals.
 Conversion retains the full values. An expression nests 200 times at most, so 99 parentheses
 can stand in each other. Every walk over a term asks how many more

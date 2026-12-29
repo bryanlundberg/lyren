@@ -90,7 +90,7 @@ let prove : u32 -> proof -> u32 :=
   | folder one -> match accepted_before folder one with
     | true  -> literal "D"
     | false -> (
-      let answer := judged one "D";
+      let answer := judged one "P";
       let _      := ensure (matches answer "D") "Invalid checker response.";
       let _      := name_words one;
       let _      := match folder with
@@ -118,9 +118,58 @@ let judged : proof -> bytes -> u32 :=
     let known   := behind_headers (buffer unit) 0 0 (modules_of files);
     let count   := append (digits known) (lf 0);
     let request := cat (literal "K") count (append (literal mode) unit);
-    match end_of (run_image (tool "specialize") request) with
-      | finished answer -> answer
-      | stopped finding -> show_finding files finding
+    match get (mode, 0) with
+      | 80 -> check_with_progress files request
+      | _  -> match end_of (run_image (tool "specialize") request) with
+        | finished answer -> answer
+        | stopped finding -> show_finding files finding
+  )
+
+// The native filter flushes stdout even on a trap. A complete line of digits
+// records the start of a declaration, never its acceptance. Only a successful
+// exit with the usual D reply can populate the proof cache.
+let check_with_progress : bytes -> u32 -> u32 :=
+  | files request -> (
+    let err    := scratch_file 0;
+    let result := end_of (run_image_onto (tool "specialize") request err);
+    let reason := read_fd err;
+    let (reply, spent) := match result with
+      | finished text -> (text, false)
+      | stopped text  -> (text, lacks_fuel reason);
+    let (start, last) := proof_progress (buffer reply) 0 0;
+    match spent with
+      | true  -> spent_at files reason reply start last
+      | false -> (
+        let _    := log reason;
+        let body := slice reply start (length reply);
+        match result with
+          | finished _ -> body
+          | stopped _  -> show_finding files body
+      )
+  )
+
+let spent_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | files reason reply start last -> (
+    let end   := length reason - size " billion steps\n";
+    let limit := number_start (buffer reason) end;
+    let count := slice reason limit (length reason - 1);
+    let note  := append (literal " after ") count;
+    match start with
+      | 0 -> show_finding files (cat (literal "E39@0") note (literal ".\n"))
+      | _ -> (
+        let mark := slice reply last (start - 1);
+        let code := append (literal "E39@") mark;
+        let tail := literal ". This is the last declaration the checker reached.\n";
+        show_finding files (cat code note tail)
+      )
+  )
+
+let proof_progress : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i last -> (
+    let end := digits_end b i;
+    match get (b, end) with
+      | 10 when i < end -> proof_progress b (end + 1) i
+      | _               -> (i, last)
   )
 
 let proof_row : bytes -> u32 -> u32 :=
