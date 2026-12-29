@@ -106,6 +106,17 @@ is `yes` with a proof of `a` or `no` with a proof that there is none. `decides a
 comparison](../../../tests/dependent/library/enum.lyr) needs one case per
 constructor instead of a separate proof for every pair of constructors.
 
+[decision.lyr](decision.lyr) proves that any two decisions of a proposition
+agree. In particular, `decision_prop (bool_set x y)` applies to decisions of
+`x = y`. The [example](../../../tests/dependent/library/decide.lyr) compares
+two negative answers and recovers a boolean equality from its double negation
+with `by_decision`.
+
+`stable a` means that double negation implies `a`. A decision gives stability.
+Conversely, `by_stability` takes stability for every proposition of a level
+and decides each of them. It uses stability on `decision a` itself. Refuting
+both possible answers leads to a contradiction by `irrefutable`.
+
 ## Mere existence and choice
 
 [truncation.lyr](truncation.lyr) gives a proposition `exists a` at the level
