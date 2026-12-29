@@ -11,7 +11,9 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.solver.assignments.(fixture_value, model_width, possible)
 let env.package.solver.forged
-let env.package.solver.formula.(load_word, same_span, store_word, unsupported_row)
+let env.package.solver.formula.(
+  load_word, same_span, set_value, store_word, unsupported_row
+)
 let env.package.solver.json.(array_item, member, same_text, skip_spacing, string_span)
 let env.package.solver.judge.(judge)
 let env.package.solver.phases
@@ -42,6 +44,7 @@ let main : u32 -> u32 :=
       | 87 -> (
         let _ := check_reader 0;
         let _ := check_fixtures ctx commands;
+        let _ := check_forcing  ctx commands;
         wire.cases ctx (alloc 0)
       )
       | _  -> (
@@ -137,6 +140,38 @@ let rejected : u32 -> bytes -> u32 :=
     match valid with
       | false -> 0
       | true  -> write 256
+  )
+
+// World 2 alone forces p. On a chain every world can reach it, but
+// in the fork world 1 cannot. Give q to world 1 and all its successors.
+let check_forcing : bytes -> bytes -> u32 :=
+  | ctx commands -> (
+    let double := " not (not p)";
+    let order  := " (p -> q) or (q -> p)";
+    let apart  := " not (p and q)";
+    let nested := " p -> p -> p -> p -> p -> p -> p -> p -> p -> p -> p -> p";
+    let _      := force_at ctx commands double 2 6 1;
+    let _      := force_at ctx commands double 3 2 0;
+    let _      := force_at ctx commands order  2 6 1;
+    let _      := force_at ctx commands order  3 2 0;
+    let _      := force_at ctx commands apart  2 6 0;
+    let _      := force_at ctx commands apart  3 2 1;
+    force_at ctx commands nested 3 2 1
+  )
+
+// The leading space keeps the first byte distinct from a missing field.
+let force_at : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ctx commands text frame q expected -> (
+    let _     := problem.reset_context ctx 3;
+    let _     := problem.formula text ctx commands 1 (size text);
+    let _     := set_value ctx 0 4 0;
+    let _     := set_value ctx 1 q 0;
+    let _     := store_word ctx 9 frame;
+    let _     := store_word ctx 4 2;
+    let value := problem.formula text ctx commands 1 (size text);
+    let _     := require_span (load_word ctx 2 = 0);
+    let _     := require_span (load_word ctx 6 = 0);
+    require_span (value = expected)
   )
 
 let require_span : bool -> u32 :=

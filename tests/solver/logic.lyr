@@ -1,33 +1,17 @@
 // Propositions for rows of sort proposition: names, false, not, and, or
 // and right-associative ->. Emission uses connective commands. Evaluation
-// computes Kripke forcing at the world in context word 8 for the frame in
-// word 9, with each name holding the set of worlds where it is true.
+// keeps the set of forcing worlds for each subformula. Context word 9
+// selects the frame. Only the whole formula is tested at the root.
 //
 // Frames follow the wire contract: 0 one world, 1 a chain of two, 2 a
 // chain of three, 3 a root below two incomparable worlds.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
+let env.package.solver.forcing
 let env.package.solver.formula
 let env.package.solver.formula.(mode, skip_spaces, token_kind)
 let env.package.solver.json.(same_text)
-
-// Evaluate the form at p in every world v above the current one. Return
-// the position after it and 1 when none of those worlds forces it.
-let refuted_above : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | text ctx commands p stop v here -> (
-    let frame := formula.load_word ctx 9;
-    let _     := at_world ctx v;
-    let (next, value) := parse_unary text ctx commands p stop;
-    let _       := at_world ctx here;
-    let counted := match v with
-      | _ when reachable frame here v -> value = 1
-      | _                             -> false;
-    match v with
-      | _ when counted -> (next, 0)
-      | _ when (v + 1) = (frame_size frame) -> (next, 1)
-      | _ -> refuted_above text ctx commands p stop (v + 1) here
-  )
 
 let parse_unary : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | text ctx commands p stop -> (
@@ -52,8 +36,6 @@ let parse_implication : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let arrow := skip_spaces text middle stop;
     let (kind, after) := token_kind text arrow stop;
     match kind with
-      | 10 when (mode ctx) = 2 ->
-        implication_above text ctx commands p stop 0 (world ctx)
       | 10 -> (
         let (next, right) := parse_implication text ctx commands after stop;
         (next, connective ctx commands 13 left right)
@@ -75,9 +57,7 @@ let conjunction_tail : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
     match after with
       | _ when keyword text start after "and" -> (
         let (next, right) := parse_unary text ctx commands after stop;
-        let value := match mode ctx with
-          | 2 -> left * right
-          | _ -> connective ctx commands 11 left right;
+        let value := connective ctx commands 11 left right;
         conjunction_tail text ctx commands next stop value
       )
       | _                                     -> (p, left)
@@ -94,6 +74,12 @@ let connective : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := formula.emit ctx commands 13;
       formula.emit_term ctx commands kind x y 0 2
     )
+    | 2 -> match kind with
+      | 10 -> forcing.implies (formula.load_word ctx 9) x 0
+      | 11 -> forcing.both   x y
+      | 12 -> forcing.either x y
+      | 13 -> forcing.implies (formula.load_word ctx 9) x y
+      | _  -> 0
     | _ -> 0
 
 let disjunction_tail : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -110,94 +96,34 @@ let disjunction_tail : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
   )
 
 let {super} either : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | ctx commands left right -> match mode ctx with
-    | 2 -> truth (0 < (left + right))
-    | _ -> connective ctx commands 12 left right
+  | ctx commands left right -> connective ctx commands 12 left right
 
 let {super} truth : bool -> u32 :=
   | value -> match value with
     | true  -> 1
     | false -> 0
 
-// An implication is forced where every world above that forces the
-// antecedent forces the consequent. Evaluate both sides at each world.
-let implication_above :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | text ctx commands p stop v here -> (
-    let frame := formula.load_word ctx 9;
-    let _     := at_world ctx v;
-    let (middle, premise) := parse_disjunction text ctx commands p stop;
-    let arrow := skip_spaces text middle stop;
-    let (_, after) := token_kind text arrow stop;
-    let (next, conclusion) := parse_implication text ctx commands after stop;
-    let _      := at_world ctx here;
-    let broken := match v with
-      | _ when reachable frame here v -> conclusion < premise
-      | _                             -> false;
-    match v with
-      | _ when broken -> (next, 0)
-      | _ when (v + 1) = (frame_size frame) -> (next, 1)
-      | _ -> implication_above text ctx commands p stop (v + 1) here
-  )
-
-let reachable : u32 -> u32 -> u32 -> bool :=
-  | frame w v -> match true with
-    | _ when w = v     -> true
-    | _ when frame = 0 -> false
-    | _ when w = 0     -> v < (frame_size frame)
-    | _ when frame = 2 -> match w with
-      | 1 -> v = 2
-      | _ -> false
-    | _                -> false
-
-let frame_size : u32 -> u32 :=
-  | frame -> match frame with
-    | 0 -> 1
-    | 1 -> 2
-    | _ -> 3
-
-let world : bytes -> u32 :=
-  | ctx -> formula.load_word ctx 8
-
-let at_world : bytes -> u32 -> u32 :=
-  | ctx w -> formula.store_word ctx 8 w
-
 let name_or_keyword : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | text ctx commands start after stop -> match true with
     | _ when keyword text start after "not"   -> negation text ctx commands after stop
     | _ when keyword text start after "false" ->
       (after, connective ctx commands 9 0 0)
-    | _ -> (after, atom_value text ctx commands start after)
+    | _ -> (after, formula.name_value text ctx commands start after)
 
 let negation : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | text ctx commands p stop -> match mode ctx with
-    | 2 -> refuted_above text ctx commands p stop 0 (world ctx)
-    | _ -> (
-      let (next, inner) := parse_unary text ctx commands p stop;
-      (next, connective ctx commands 10 inner 0)
-    )
-
-// A name is an atom unless it spells a keyword. Its value at a world is
-// whether that world belongs to its set.
-let atom_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | text ctx commands start stop -> (
-    let found   := formula.name_value text ctx commands start stop;
-    let shifted := found / (power_of_two (world ctx));
-    match mode ctx with
-      | 2 -> truth ((shifted % 2) = 1)
-      | _ -> found
+  | text ctx commands p stop -> (
+    let (next, inner) := parse_unary text ctx commands p stop;
+    (next, connective ctx commands 10 inner 0)
   )
-
-let power_of_two : u32 -> u32 :=
-  | n -> match n with
-    | 0 -> 1
-    | _ -> 2 * (power_of_two (n - 1))
 
 // The whole text must be one proposition.
 let {super} parse_proposition : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | text ctx commands p stop -> (
     let (next, value) := parse_implication text ctx commands p stop;
-    whole_form text ctx next stop value
+    let result := match mode ctx with
+      | 2 -> value % 2
+      | _ -> value;
+    whole_form text ctx next stop result
   )
 
 // The value of a form that ends at next. Only spaces may follow the form.

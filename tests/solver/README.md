@@ -12,6 +12,15 @@ is checked without trusting the solver. [numbers.lyr](numbers/numbers.lyr) compu
 modulo 2^192, because rows multiply values of u64 and i64. For a Kripke model it
 computes forcing at the root of the frame shapes the wire contract documents.
 
+The [full Lyren evaluator](forcing/forcing.lyr) carries all worlds of a
+subformula together, one bit per world. Conjunction takes the intersection
+and disjunction the union. For implication, remove every world that can
+reach a world where only the premise holds. Negation is implication to
+`false`. Only the complete formula takes the root bit. Each connective
+therefore reads its operands once, even in a chain of implications.
+Phase W checks the same formulas on a chain and a fork before writing
+its first session.
+
 The arithmetic uses twelve base-65,536 digits in a 48-byte slot. Each
 operand must precede the result. The client marks an expression undefined
 when a slot is missing or the digit budget is exceeded. It checks both
