@@ -305,7 +305,7 @@ let own_in_order : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // same at run time: no local or capture of the maker, no input of the clause
 // value and no pattern of the body before the use spells it. The walk stops, as at a
 // use it cannot place, at a pattern that spells the owner, and beyond twelve nested
-// expressions, parentheses aside, so that a clause value made at the depth limit
+// expressions with pending work, so that a clause value made at the depth limit
 // stays within B0's native frames. It takes a step per node. A use is 3 when it lends,
 // 2 when it consumes, 4 when it only copies a part, 1 where nothing uses the name and
 // 0 when the walk cannot tell.
@@ -429,6 +429,10 @@ let use_walk :
       | true  -> inside_parentheses b at
       | false -> at;
     let inner := walked_child b v name place;
+    let tail  := match inner with
+      | 0            -> false
+      | _ when typed -> false
+      | _            -> walk_tail b at place;
     let found := match true with
       | _ when at = 0                -> 1
       | _ when typed                 -> 1
@@ -443,7 +447,8 @@ let use_walk :
       | _ when inner = 0                -> 1
       | _ when awaits_name b name place -> 2
       | _ when binds_owner b name place -> 2
-      | _ when depth = lend_depth       -> 0
+      | _ when tail               -> 1
+      | _ when depth = lend_depth -> 0
       | _ when writes_name b name place -> joined_use use_lent (joined_use (use_walk b v
         (next_sibling b inner) name node body 0 0 (depth + 1) 1)
         (use_indices b v inner name node depth))
@@ -472,7 +477,15 @@ let use_walk :
       | _ -> use_walk b v inner name node body 0 0 (depth + 1) 1;
     let joined := joined_use seen found;
     match true with
-      | _ when at = 0               -> seen
+      | _ when at = 0 -> seen
+      | _ when tail   -> (
+        // Charge the end of this sibling list before reusing its frame.
+        let _      := take_steps v 1;
+        let parent := match node_kind b place = tree_sequence with
+          | true  -> place
+          | false -> 0;
+        use_walk b v inner name node body parent 0 depth seen
+      )
       | _ when joined = 0           -> 0
       | _ when hides_name b name at -> joined
       | _ when typed ->

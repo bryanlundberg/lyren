@@ -120,7 +120,11 @@ Each of these changes made the replay fail when its cases were added.
   value 1`, where the checker moved the handle into the clause.
 - Walking past patterns without asking whether one binds the callee. Case
   lend_match then completes the same way.
-- Walking fourteen expressions deep. Case lend_nested then completes.
+- Retaining a frame for every final group or sequence. Cases lend_nested
+  and lend_prior_move then stop as `unsupported 5`. Forgetting earlier
+  uses on descent loses the move to `use` in lend_prior_move.
+- Walking fourteen expressions deep. Case lend_deep_sum then completes.
+  At ten pending additions lend_sum_frames still fits the native stack.
 - Walking with three native frames per expression, as a first draft
   did. Case lend_frames then traps natively at the depth limit, and the
   evaluator's filter exits 1 with no line.

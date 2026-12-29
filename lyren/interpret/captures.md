@@ -116,9 +116,12 @@ the next statement of its scope on. It goes past any
 other pattern that does not spell the owner, so clauses by pattern, a handler
 and the arms of a `match` may lend an owner or consume it. When one arm consumes
 it, the clause value owns it, whichever arm runs. The walk stops at a
-twelfth nested expression that has parts, parentheses aside, so that it
-stays within B0's native frames at the depth limit. Where it stops, an
-owner whose name the body never spells still stays with its place.
+twelfth nested expression that has parts to keep the walk within B0's
+native frames at the depth limit. A sequence or parenthesized expression
+with no following sibling reuses the current frame. Its children still
+contribute their uses alongside those already seen in the enclosing scope.
+Where the walk stops, an owner whose name the body never spells still
+stays with its place.
 A use of a name finds the newest binding of that name, so a binding that a newer one hides, as the arm's
 binder `h` in `match n with | h -> ...` hides an input `h`, is never
 named by the body and stays with its place, whatever the body does with

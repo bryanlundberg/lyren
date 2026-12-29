@@ -243,7 +243,10 @@ Each case changes one thing next to a row or another case.
 | [lend_match](cases/lend_match.lyr) | capture_lend | An arm's pattern inside the body binds the callee, so it stays `unsupported 5`. |
 | [lend_cell](cases/lend_cell.lyr) | cell_view | A clause writes an owner's cell through `cell.set`, which only lends it. |
 | [future_lend](cases/future_lend.lyr) | future_view | A future that only lends an owner's handle is awaited while the handle lives. |
-| [lend_nested](cases/lend_nested.lyr) | capture_lend | A use thirteen expressions deep is beyond the walk: `unsupported 5`. |
+| [lend_nested](cases/lend_nested.lyr) | capture_lend | Six nested sequences lend in the final expression. The owner still drops the handle. |
+| [lend_prior_move](cases/lend_prior_move.lyr) | lend_nested | A move to `use` before the last group makes the clause own the handle. |
+| [lend_deep_sum](cases/lend_deep_sum.lyr) | lend_nested | Eleven pending additions put the call beyond the walk (`unsupported 5`). |
+| [lend_sum_frames](cases/lend_sum_frames.lyr) | lend_deep_sum | The walk fits ten pending additions at the call depth limit. Calling the clause reaches `limit 7`. |
 | [capture_kept_reader](cases/capture_kept_reader.lyr) | capture_lend | A clause value that reads `h` goes to `reserve` beside `h` for a `mut` input, so the call never starts: `invalid 6`. The checker rejects it. |
 | [capture_unnamed_reader](cases/capture_unnamed_reader.lyr) | capture_kept_reader | The clause value captures `h` but never names it, so it keeps no reader, and `reserve` runs: `value 5`. |
 | [future_kept_reader](cases/future_kept_reader.lyr) | future_lend | `bump h` while the future that reads `h` is pending: `invalid 6` at the call. The checker rejects it. |
