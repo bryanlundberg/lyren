@@ -134,6 +134,53 @@ let repeated_quantities : client -> u32 :=
     next_errors (receive c) 0 0
   )
 
+// Edits run in reverse order in didChange, so the name keeps its
+// original positions until the prefix and the spaces go away.
+let quantity_fixes : client -> u32 :=
+  | c -> (
+    let head := "Move the quantity after the name";
+    let _    := change c "x" 9 (replacement "let f := | (0 x : u32) -> 7");
+    let _    := receive c;
+    let here := line_span 0 12 13;
+    let zero := quantity_edits head 14 15 " @ 0";
+    let _    := exact (fix_request c "5" here) (outline_result "5" zero);
+    let none := outline_result "6" (literal "[]");
+    let _    := exact (fix_request c "6" (line_span 0 14 15)) none;
+    let _    := move_quantity c 10 14 15 " @ 0";
+    let _    := change c "x" 11 (replacement "let f := | (1  arg : u32) -> arg");
+    let _    := receive c;
+    let once := quantity_edits head 15 18 " @ 1";
+    let _    := exact (fix_request c "7" here) (outline_result "7" once);
+    let _    := move_quantity c 12 15 18 " @ 1";
+    let kept := "let f := | (0 // keep\\n  x : u32) -> 7";
+    let _    := change c "x" 13 (replacement kept);
+    let _    := receive c;
+    let _    := exact (fix_request c "8" here) (outline_result "8" (literal "[]"));
+    let _    := change c "x" 14 (replacement "let v := (0 x : u32)");
+    let _    := receive c;
+    let end  := outline_result "9" (literal "[]");
+    exact (fix_request c "9" (line_span 0 10 11)) end
+  )
+
+let move_quantity : client -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | c version left end text -> (
+    let insert := patch (point (0, end)) (point (0, end))  text;
+    let remove := patch (point (0, 12))  (point (0, left)) "";
+    let _      := change c "x" version (cat insert (literal ",") remove);
+    next_errors (receive c) 0 0
+  )
+
+let quantity_edits : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | title left end text -> (
+    let named  := cat (literal "[{\"title\":\"") (literal title) (literal "\",");
+    let start  := literal "{\"range\":";
+    let empty  := literal ",\"newText\":\"\"}";
+    let first  := cat start (line_span 0 12 left) empty;
+    let tail   := cat (literal ",\"newText\":\"") (literal text) (literal "\"}");
+    let second := cat start (line_span 0 end end) tail;
+    next_edit_pair named first second
+  )
+
 // The item of a checker verdict within a line: N30 with severity 1 for a
 // rejection, N31 with 4 for an unsupported unit, N32 and N33 with 2 for a
 // limit and no verdict.
@@ -175,13 +222,18 @@ let next_quote_pair : u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | true  -> literal " and double the last backslash"
       | false -> literal "";
     let named := cat title suffix (literal "\",");
-    let kind  := literal "\"kind\":\"quickfix\",\"isPreferred\":true,";
-    let edits := literal "\"edit\":{\"changes\":{\"x\":[";
     let first := next_quote (line_span 0 open close) (literal "");
     let slash := match double with
       | true  -> literal "\\\\"
       | false -> literal "";
     let second := next_quote (line_span 0 quote end) slash;
+    next_edit_pair named first second
+  )
+
+let next_edit_pair : u32 -> u32 -> u32 -> u32 :=
+  | named first second -> (
+    let kind  := literal "\"kind\":\"quickfix\",\"isPreferred\":true,";
+    let edits := literal "\"edit\":{\"changes\":{\"x\":[";
     cat (cat named kind edits) (cat first (literal ",") second) (literal "]}}}]")
   )
 

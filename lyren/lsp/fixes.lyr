@@ -44,7 +44,8 @@ let fix_walk :
             let next := match next_sibling b node with
               | 0       -> after
               | sibling -> sibling;
-            let _ := offer b uri state cursor node parent next;
+            let _ := store_word state (editor_path + depth * 4) node;
+            let _ := offer b uri state cursor node parent next depth;
             writing next
           );
         let first := first_child b node;
@@ -60,8 +61,8 @@ let fix_limit := 64
 // start before the range and still hold a backslash or an open hole in it. A char has
 // the kind of a number once lyren/elaborate/leaves.lyr has read it, so its quote tells
 // it apart.
-let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b uri state cursor node parent next -> (
+let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent next depth -> (
     let at := node_start b node;
     match node_kind b node with
       | 3  -> backslash_fixes b uri state cursor node
@@ -71,7 +72,9 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 4 when source_byte b at = 34          -> hole_fix b uri state cursor at node
       | _ when fix_limit = load_word state 12 -> 0
       | 5 -> missing_fix b uri state cursor node parent at next
-      | _ when outside_fix state at -> 0
+      | _ when outside_fix state at   -> 0
+      | 4 when node_detail b node = 2 ->
+        quantity_fix b uri state cursor node parent depth
       | 4 when clause_arrow b node parent -> (
         let _ := fix_opening state;
         let _ := say_text "Replace => with ->" 0;
@@ -103,6 +106,27 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 4 -> invalid_fix b uri state cursor node at
       | _ -> 0
   )
+
+// Keep the name in place and write both edits in source order.
+let quantity_fix :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent depth ->
+    match quantity_name state b node parent depth with
+      | 0    -> 0
+      | name -> (
+        let start := node_start b node;
+        let end   := node_end   b name;
+        let text  := match source_byte b start with
+          | 48 -> " @ 0"
+          | _  -> " @ 1";
+        let _ := fix_opening state;
+        let _ := say_text "Move the quantity after the name" 0;
+        let _ := edits_opening uri state;
+        let _ := say_edit b cursor start (node_start b name) "";
+        let _ := write 44;
+        let _ := say_edit b cursor end end text;
+        say_text "]}}}" 0
+      )
 
 // A backslash that starts no escape, as in C:\data or C:\users, mostly stands for one
 // in the text, which the checker rejects. Its fix doubles the backslash. A raw string
@@ -605,8 +629,8 @@ let twin_text : u32 -> bytes :=
 
 // The state of a fix walk: the start and end of the range, the length of
 // the URI, the fixes written, the nodes visited and the quote range and
-// token start of the last run without a partner, see run_fix.
-let fix_state := 32
+// token start of the last run without a partner, see run_fix. The path
+// uses the same slots as the diagnostic walk for prefix_quantity.
 
 // Quick fixes for request A: the range's ends, then its URI as JSON of at
 // most 4,096 bytes, then the image. A longer URI gets no fix.
@@ -619,7 +643,7 @@ let fix_reply : bytes -> u32 -> u32 :=
       | _ when 4096 < after_stop -> drain after_stop
       | _                        -> read_into uri 0 after_stop;
     let root   := load_tree b;
-    let state  := alloc fix_state;
+    let state  := alloc editor_output_start;
     let _      := store_word state 0 start;
     let _      := store_word state 4 stop;
     let _      := store_word state 8 kept;

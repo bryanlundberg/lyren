@@ -487,9 +487,9 @@ InvalidParams. A parse limit or a configuration gives `null`.
 A fix can insert `->`, `)`, `]`, `}` for a group or hole, `:=`, a comma for a one-field
 product or `;` after a step. It replaces `=` with `:=` at a binding. In `(1 ]` it replaces
 `]` with `)`, keeping spaces and comments. In `([1)` it inserts `]` before the outer `)`.
-It can delete a final closer if that is the only error, as in `1]`. It removes a
-trailing `;` on a clause or declaration, leaving a space in `1;let`. Missing headers,
-bodies, operands and values need an author, as does `with` if the subject took a bar.
+It deletes a lone final closer in `1]` and a trailing `;`, leaving a space in `1;let`.
+It moves a prefix quantity across spaces or tabs, as in `(0 x : a)` to `(x @ 0 : a)`.
+The author supplies headers, bodies, operands, values and `with` if a subject took a bar.
 In the text of a string, outside its holes and unless it is raw, a backslash
 that starts no escape, as in `"C:\data"` or `"C:\users"`, gets `Double the
 backslash`, which keeps it in the text, and so does `\x` without two hex digits.
