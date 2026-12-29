@@ -27,10 +27,10 @@ let written_through : bytes -> u32 -> bytes -> u32 -> u32 :=
 let written_widely : bytes -> u32 -> u32 -> u32 :=
   | writer target module -> match module with
     | 0 -> 0
-    | _ -> match end_of (run_image (tool writer) (append module (wide_turn 0))) with
+    | _ -> match coda_request writer "" [module, wide_turn 0] with
       | finished answer -> answer
       | stopped why     -> match length why with
-        | 0 -> through_coda target writer module
+        | 0 -> through_coda target writer [module]
         | _ -> no_answer target writer why
 
 let wide_turn : u32 -> u32 :=
@@ -51,8 +51,7 @@ let lifted_module : u32 -> u32 -> bytes -> bytes -> u32 :=
     match entry with
       | fetched module -> restored_module module
       | _ -> (
-        let module := append (literal request) image
-          |> through_coda target "lift"
+        let module := through_coda target "lift" [literal request, image]
           |> improved target passes;
         keep_module entry module
       )
@@ -92,7 +91,7 @@ let wasm_output : bytes -> u32 -> u32 -> u32 -> u32 :=
     let module := lifted_module target image "FES" "small\n";
     match module with
       | 0 -> 0
-      | _ -> append world module |> through_coda target writer
+      | _ -> through_coda target writer [world, module]
   )
 
 // Use the first patch of each preview. Only 0.3 includes sockets here.
@@ -145,8 +144,7 @@ let all_written : bytes -> u32 -> u32 -> u32 -> u32 :=
   | writer target module answer -> match answer with
     | 0 -> 0
     | _ when starts answer "[" ->
-      append module answer
-        |> through_coda target writer
+      through_coda target writer [module, answer]
         |> all_written writer target module
     | _                        -> answer
 
@@ -158,40 +156,42 @@ let optimizer_tools : bytes -> bytes -> [u32] :=
 let improved : u32 -> bytes -> u32 -> u32 :=
   | target passes module -> match module with
     | 0 -> 0
-    | _ -> improved_widely target (append (literal passes) module)
+    | _ -> improved_widely target [literal passes, module]
 
 // The boot gives `optimize` the budget for requests behind `wide`. In a boot without Coda
 // it has less, and if that is not enough it ends without a word. Then the usual requests do
 // the same in more steps.
-let improved_widely : u32 -> u32 -> u32 :=
-  | target request -> (
-    let wide := append (literal "wide ") request;
-    match end_of (run_image (tool "optimize") wide) with
-      | finished answer -> match starts answer "CODA" with
-        | true  -> answer
-        | false -> improved_widely target answer
-      | stopped why     -> match length why with
-        | 0 -> all_improved target request
-        | _ -> no_answer target "optimize" why
-  )
+let improved_widely : u32 -> [u32] -> u32 :=
+  | target request -> match coda_request optimize_tool "wide " request with
+    | finished answer -> match starts answer "CODA" with
+      | true  -> answer
+      | false -> improved_widely target [answer]
+    | stopped why     -> match length why with
+      | 0 -> all_improved target request
+      | _ -> no_answer target optimize_tool why
 
-let all_improved : u32 -> u32 -> u32 :=
+let all_improved : u32 -> [u32] -> u32 :=
   | target request -> (
     let answer := through_coda target optimize_tool request;
     match answer with
       | 0 -> 0
       | _ when starts answer "CODA" -> answer
-      | _                           -> all_improved target answer
+      | _                           -> all_improved target [answer]
   )
 
-// What a program of Coda makes of its input, or 0 if it refuses it. Without an input
-// it is 0, too. Without a target nobody hears why.
-let through_coda : u32 -> bytes -> u32 -> u32 :=
-  | target program input -> match input with
-    | 0 -> 0
-    | _ -> match end_of (run_image (tool program) input) with
-      | finished answer -> answer
-      | stopped why     -> no_answer target program why
+// Each continuation already contains the next request. Write its records in
+// order to the tool's stdin and keep the originals for a narrower retry.
+let through_coda : u32 -> bytes -> [u32] -> u32 :=
+  | target program parts -> match coda_request program "" parts with
+    | finished answer -> answer
+    | stopped why     -> no_answer target program why
+
+// Keep the packaged identity check even when there is no shared cache.
+let coda_request : bytes -> bytes -> [u32] -> filter_end :=
+  | program prefix parts -> (
+    let _ := tool program;
+    ask program prefix parts
+  )
 
 let no_answer : u32 -> bytes -> u32 -> u32 :=
   | target program why -> (
