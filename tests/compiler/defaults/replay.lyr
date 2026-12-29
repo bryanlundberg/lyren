@@ -6,7 +6,7 @@
 // lyren/.x/tests/defaults.jsonl or the adjacent cases, and its listing
 // must match rows.txt. Each pinned program is checked and, once accepted,
 // run the same way, and those lines must match pins.txt.
-let env.core.bool.(bool, false, true)
+let env.core.bool.(false)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
@@ -58,23 +58,30 @@ let build_programs : bytes -> bytes -> u32 :=
     let binder   := wide_binder dir;
     let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
     let tools    := (collect, generate, binder, runtime);
-    let _        := build_program dir buffer tools "check"    "defaults-compare"  false;
-    let _        := build_program dir buffer tools "request"  "defaults-prefix"   false;
-    let _        := build_program dir buffer tools "controls" "defaults-controls" true;
-    build_program dir buffer tools "observe" "defaults-run" true
+    let _        := build_program dir buffer tools "check"    "defaults-compare"  basic;
+    let _        := build_program dir buffer tools "request"  "defaults-prefix"   files;
+    let _        := build_program dir buffer tools "controls" "defaults-controls" jobs;
+    build_program dir buffer tools "observe" "defaults-run" jobs
   )
 
-// The controls and the observation pipeline use env.std.process.
+// Keep the process and filesystem imports in separate parser inputs.
+let library := (
+  | basic
+  | files
+  | jobs
+)
+
 let build_program :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> bool -> u32 :=
-  | dir buffer (collect, generate, binder, runtime) name exe processes -> (
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> library -> u32 :=
+  | dir buffer (collect, generate, binder, runtime) name exe imports -> (
     let input := append_bytes dir "defaults-source";
     let fd    := checked (open_file input 577 384) input;
     let _     := write_part fd "I" 0 1;
     let _     := source_parts fd buffer "lyren/std/next/" "cmp list host" 0;
-    let _     := match processes with
-      | false -> 0
-      | true  -> process_sources fd buffer;
+    let _     := match imports with
+      | basic -> 0
+      | files -> file_sources fd buffer
+      | jobs  -> process_sources fd buffer;
     let _       := source_parts fd buffer "tests/compiler/defaults/" name 0;
     let _       := checked (host_close fd) input;
     let image   := append_bytes dir "defaults-tree";
@@ -93,6 +100,18 @@ let build_program :
   )
 
 // Unlike the modules of std/next, these package files need closing headers.
+let file_sources : u32 -> bytes -> u32 :=
+  | fd buffer -> (
+    let text := "text/utf8 text/normal/forms text/normal text";
+    let path := "\nlet env.module := env.std.fs.path\n\n";
+    let fs   := "\nlet env.module := env.std.fs\n\n";
+    let _    := source_parts fd buffer "lyren/std/next/" text 0;
+    let _    := source_part fd buffer "lyren/std/fs/path.lyr";
+    let _    := write_part fd path 0 (size path);
+    let _    := source_part fd buffer "lyren/std/fs/fs.lyr";
+    write_part fd fs 0 (size fs)
+  )
+
 let process_sources : u32 -> bytes -> u32 :=
   | fd buffer -> (
     let calendar := "\nlet env.module := env.std.time.calendar\n\n";
@@ -150,14 +169,6 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
       | _ -> expect_exit pid 0 "defaults tools"
   )
 
-// Both pairs of filters run under the full pipeline program.
-let pipeline : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir id first second input output -> (
-    let exe  := append_bytes dir "defaults-run";
-    let args := arg (exe, arg (first, arg (second, no_args)));
-    capture dir args input output id
-  )
-
 // Write the fixture's tree image with the parse filter, run the checker's
 // filter on it with request C and write its verdict to the open listing
 // after the fixture's id. When the checker accepted a scenario program,
@@ -166,12 +177,10 @@ let pipeline : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
 // that its observer prints follows the verdict on the line.
 let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 :=
   | dir buffer use listing id path -> (
-    let image   := append_bytes dir "defaults-image";
-    let prefix  := append_bytes dir "defaults-prefix";
-    let parse   := append_bytes dir "defaults-parse";
-    let _       := pipeline dir id prefix parse path image;
+    let exe     := append_bytes dir "defaults-run";
+    let args    := arg (exe, arg ("--check", arg (dir, no_args)));
     let verdict := append_bytes dir "defaults-verdict";
-    let _       := check_image dir buffer "defaults" image verdict;
+    let _       := capture dir args path verdict id;
     let said    := alloc 256;
     let n       := checked (read_file verdict said) verdict;
     match observation use said n "accepted" with
@@ -182,11 +191,13 @@ let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 
       )
       | with_run stop     -> (
         let _         := write_verdict listing id said stop;
+        let image     := append_bytes dir "defaults-image";
         let observed  := append_bytes dir "defaults-observed";
         let running   := solved_request dir buffer "defaults" image;
         let evaluator := append_bytes dir "defaults-evaluate";
         let observer  := append_bytes dir "defaults-observe";
-        let _         := pipeline dir id evaluator observer running observed;
+        let pair      := arg (exe, arg (evaluator, arg (observer, no_args)));
+        let _         := capture dir pair running observed id;
         let _         := write_part listing " " 0 1;
         source_part listing buffer observed
       )

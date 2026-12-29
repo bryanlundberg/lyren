@@ -1,6 +1,5 @@
-// Suite 39. Pipe a fixture's image request to the parser or the evaluator's
-// binary trace to the observer. Only the second filter writes to stdout.
-// Failure of either filter fails the pipeline.
+// Suite 39. Pipe fixture requests into the parser and both checker filters.
+// Only the second filter writes to stdout. Either filter can fail the pair.
 let env.core.(
   effect.(diverge, fail),
   failure.(oom),
@@ -8,10 +7,14 @@ let env.core.(
   option.(some),
   result.(err, ok),
   task.(async),
+  text.(str, string),
 )
 
 let env.std.(
-  host.(argument, exit, failure, program, success),
+  host.(
+    argument, command, exit, failure, program, success, with_argument, with_input_from,
+    with_output_to
+  ),
   list.(cons, nil),
   process,
 )
@@ -19,10 +22,46 @@ let env.std.(
 let main : () -> exit / alloc, async, diverge, fail oom, io, process :=
   | () -> match (argument 0, argument 1) with
     | (some first, some second) -> (
-      let pipeline := cons (program first, cons (program second, nil));
-      match process.pipe pipeline with
-        | ok 0    -> success
-        | ok code -> failure code
-        | err _   -> failure 1
+      match string.view first with
+        | "--check" -> check (string.view second)
+        | _         -> pipe (program first) (program second)
     )
     | _                         -> failure 1
+
+// Keep the tree and the checker's image for solving an accepted fixture.
+// The directory passed by the driver ends with a slash.
+let check : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let prefix := "${dir}defaults-prefix";
+    let image  := "${dir}defaults-image";
+    let parse  := program "${dir}defaults-parse" |> with_output_to image;
+    match pipe (program prefix) parse with
+      | success      -> check_image dir (string.view image)
+      | failure code -> failure code
+  )
+
+let check_image : str -> str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir image -> (
+    let known   := "${dir}next-checked";
+    let request := program "${dir}defaults-prefix" |> with_argument  "C";
+    let checker := program "${dir}defaults-check"  |> with_output_to known;
+    match pipe (request |> with_input_from "${image}") checker with
+      | failure code -> failure code
+      | success      -> settle dir image known
+  )
+
+let settle : str -> str -> string -> exit / alloc, async, diverge, fail oom, process :=
+  | dir image known -> (
+    let input :=
+      program "${dir}defaults-prefix"
+        |> with_argument "C"
+        |> with_argument "${image}"
+        |> with_input_from known;
+    pipe input (program "${dir}defaults-settle")
+  )
+
+let pipe : command -> command -> exit / alloc, async, diverge, fail oom, process :=
+  | first second -> match process.pipe (cons (first, cons (second, nil))) with
+    | ok 0    -> success
+    | ok code -> failure code
+    | err _   -> failure 1

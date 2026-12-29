@@ -29,6 +29,14 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
+For each fixture the driver runs `observe --check DIR/` with the source
+on stdin. The program writes the tree to `defaults-image` and the checked
+image to `next-checked` under that directory. The first `C` request carries
+the tree. The second carries the checked image followed by the same tree,
+read in chunks through [`env.std.fs`](../../../lyren/std/fs/README.md).
+Each pipeline must succeed before the next one starts. The settling
+filter prints the verdict. Both images remain available for request `E`.
+
 The driver imports the [observation plan](plan/plan.lyr) through
 [`next_module`](../../../lyren/modules/README.md). The plan takes the
 fixture group, the verdict buffer and the number of bytes the checker
@@ -268,6 +276,11 @@ printf I | cat - "$fixture" | "$tools/lsp_parse" > "$w/expected-tree"
 "$w/observe" "$w/request" "$tools/lsp_parse" < "$fixture" > "$w/tree"
 cmp "$w/expected-tree" "$w/tree"
 printf C | cat - "$w/tree" | "$tools/lsp_check" > "$w/known"
+"$w/request" C < "$w/tree" | "$tools/lsp_check" > "$w/checked"
+cmp "$w/known" "$w/checked"
+printf C | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/expected-verdict"
+"$w/request" C "$w/tree" < "$w/known" | "$tools/lsp_settle" > "$w/verdict"
+cmp "$w/expected-verdict" "$w/verdict"
 printf E | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/resolutions"
 printf L | cat - "$w/tree" "$w/resolutions" > "$w/run-input"
 "$tools/next_run" < "$w/run-input" | "$tools/next_observe" > "$w/reference"
