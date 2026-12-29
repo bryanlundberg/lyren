@@ -128,10 +128,16 @@ value (2, 2, 7, 11)
   [general turn](runtime_turns.lyr) moves bytes. When the right part of a
   `turn` has 4 to 16 bytes, the runtime saves its ends in locals and shifts the
   left part backwards from the end. Otherwise it sets aside the shorter part.
-  A left part of 4 to 8 bytes fits in two locals. Other parts use the 200 bytes
-  for printing a number. When neither part fits, the runtime exchanges
-  disjoint ranges in blocks of 200 bytes using that same space and turns the
-  remainder. [Packed bytes](../../tests/next/vecs/turns.lyr) check unaligned
+  A left part of 4 to 8 bytes fits in two locals. Other parts can use the 200
+  bytes for printing a number. A [program](program_vecs.lyr) can also set
+  aside up to 65,536 bytes in its output buffer when that buffer is empty.
+  A turn never pauses or prints, and workers have separate buffers. The
+  [test machine](runtime_events.lyr) has only the space for a number.
+  When neither part fits, the runtime exchanges disjoint ranges in blocks
+  of 200 bytes using that space and turns the remainder.
+  [Large turns](../../tests/compiler/program/placed_vecs.lyr) check both
+  directions at the size of the output buffer and the fallback above it.
+  [Packed bytes](../../tests/next/vecs/turns.lyr) check unaligned
   starts, overlapping words, partial blocks and the bytes on either side of the turn.
   A `pour` asks for all slots at once, as an append does, and copies one block.
 - **Writing.** `xs[i] := e;` checks i before it runs e, so a failure of either leaves
