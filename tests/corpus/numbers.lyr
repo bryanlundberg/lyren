@@ -4,6 +4,7 @@ let env.core.bool.(bool, false)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.corpus.rounding.division.(decimal_division, first_digit)
 
 let number_sign := (
   | positive
@@ -94,52 +95,27 @@ let digit_count : bytes -> u32 :=
   | a -> size a - significant a 0
 
 let significant : bytes -> u32 -> u32 :=
-  | a i -> match i with
-    | _ when i = size a     -> i
-    | _ when get (a, i) = 0 -> significant a (i + 1)
-    | _                     -> i
+  | a i -> first_digit a i (size a)
 
-// Truncation gives the dividend sign to rem. Floor division gives
-// the divisor sign to mod and increments the negative quotient magnitude.
-let signed_division : u32 -> bytes -> bytes -> number_sign -> number_sign -> u32 :=
-  | op q d left right -> match digit_count d with
-    | 0 -> answer rejected
-    | _ -> (
-      let r    := alloc (size d);
-      let _    := divmod q r d 0;
-      let sign := quotient_sign left right;
-      match op with
-        | 1 -> signed_value q sign
-        | 2 -> signed_value r left
-        | 3 when rounds_down sign r -> (
-          let _ := plus_one q (size q);
-          signed_value q sign
-        )
-        | 3 -> signed_value q sign
-        | _ when rounds_down sign r -> (
-          let _ := difference_into r d r (size d) 0;
-          signed_value r right
-        )
-        | _                         -> signed_value r right
-    )
+// Truncation gives the dividend sign to rem. For opposite signs,
+// div and mod round down and give the divisor sign to the remainder.
+let signed_division : u32 -> bytes -> number_sign -> number_sign -> u32 :=
+  | op b left right -> (
+    let sign  := quotient_sign left right;
+    let floor := match sign with
+      | positive -> false
+      | negative -> 2 < op;
+    let (valid, cut) := decimal_division b floor;
+    let _ := require valid;
+    match cut with
+      | 0     -> answer rejected
+      | split -> match op with
+        | 2 -> signed_value b split (size b / 2) left
+        | 4 -> signed_value b split (size b / 2) right
+        | _ -> signed_value b 0 split sign
+  )
 
-let divmod : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | q r d i -> match i with
-    | _ when i = size q -> 0
-    | _ -> (
-      let _ := put_digit r 0 (get (q, i));
-      let _ := put (q, i, divide_digit r d 0);
-      divmod q r d (i + 1)
-    )
-
-let put_digit : bytes -> u32 -> u32 -> u32 :=
-  | a i digit -> match i with
-    | _ when i + 1 = size a -> put (a, i, digit)
-    | _ -> (
-      let _ := put (a, i, get (a, i + 1));
-      put_digit a (i + 1) digit
-    )
-
+// The floating-point converter extracts a bit from two separate buffers.
 let divide_digit : bytes -> bytes -> u32 -> u32 :=
   | r d n -> match compare_digits r d 0 with
     | 0 -> n
@@ -166,40 +142,26 @@ let quotient_sign : number_sign -> number_sign -> number_sign :=
       | positive -> negative
       | negative -> positive
 
-let signed_value : bytes -> number_sign -> u32 :=
-  | a sign -> (
+let signed_value : bytes -> u32 -> u32 -> number_sign -> u32 :=
+  | a start stop sign -> (
     let _ := value_start 0;
-    match digit_count a with
-      | 0 -> emit "0\"}\n"
-      | _ -> (
+    match first_digit a start stop with
+      | i when i = stop -> emit "0\"}\n"
+      | i -> (
         let _ := match sign with
           | positive -> 0
           | negative -> write 45;
-        emit_digits a (significant a 0)
+        emit_digits a i stop
       )
   )
 
-let emit_digits : bytes -> u32 -> u32 :=
-  | a i -> match i with
-    | _ when i = size a -> emit "\"}\n"
+let emit_digits : bytes -> u32 -> u32 -> u32 :=
+  | a i stop -> match i with
+    | _ when i = stop -> emit "\"}\n"
     | _ -> (
       let _ := write (48 + get (a, i));
-      emit_digits a (i + 1)
+      emit_digits a (i + 1) stop
     )
-
-// Floor division moves a negative quotient with a remainder one further.
-let rounds_down : number_sign -> bytes -> bool :=
-  | sign r -> match sign with
-    | positive -> false
-    | negative -> nonzero r
 
 let nonzero : bytes -> bool :=
   | a -> 0 < digit_count a
-
-let plus_one : bytes -> u32 -> u32 :=
-  | a i -> match get (a, i - 1) with
-    | 9 -> (
-      let _ := put (a, i - 1, 0);
-      plus_one a (i - 1)
-    )
-    | _ -> put (a, i - 1, (get (a, i - 1)) + 1)

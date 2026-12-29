@@ -1,0 +1,110 @@
+// Two equally wide, zero-padded decimal magnitudes share one buffer.
+// The dividend starts with at least two spare digits. Return the split
+// between the quotient and remainder in the first half. Zero means a
+// zero divisor. A malformed workspace or broken invariant gives none.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+
+let {pub} decimal_division : mut (slice u8) -> bool -> option u32 / state, diverge :=
+  | b floor -> (
+    let n     := div (slice.len b) 2;
+    let a     := first_digit b 0 n;
+    let d     := first_digit b n (slice.len b);
+    let split := d - n;
+    match n with
+      | _ when 4097 < n            -> none
+      | _ when 2 * n < slice.len b -> none
+      | _ when d = slice.len b     -> some 0
+      | _ when 1 < a ∧ n < d -> (
+        let width := n - split;
+        match long_division b (a + width) n (d - 1) with
+          | false -> none
+          | true  -> corrected b split n floor
+      )
+      | _                    -> none
+  )
+
+let {pub} first_digit : ref (slice u8) -> u32 -> u32 -> u32 / diverge :=
+  | b i end when i < end ∧ i < slice.len b ∧ (b[i] = 0) -> first_digit b (i + 1) end
+  | _ i _ -> i
+
+// Each step appends one unread digit to a remainder below the divisor.
+// The window needs only the divisor width and one carry digit. After
+// subtraction that digit is zero and can hold the next quotient digit.
+let long_division : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | b end n start when end ≤ n -> (
+    let at    := end - (slice.len b - start);
+    let digit := divide_window b at end start 0;
+    match digit with
+      | _ when digit < 10 ∧ at < slice.len b -> (
+        b[at] := u8 digit;
+        long_division b (end + 1) n start
+      )
+      | _                                    -> false
+  )
+  | _ _ _ _ -> true
+
+let divide_window :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state, diverge :=
+  | b at end start digit -> match below b at start with
+    | true -> digit
+    | false when digit < 9 -> (
+      match subtract b end (slice.len b) start 0 false with
+        | true  -> divide_window b at end start (digit + 1)
+        | false -> 10
+    )
+    | false -> 10
+
+let below : ref (slice u8) -> u32 -> u32 -> bool / diverge :=
+  | b i j when i < slice.len b ∧ j < slice.len b -> (
+    match b[i] with
+      | x when x < b[j] -> true
+      | x when b[j] < x -> false
+      | _               -> below b (i + 1) (j + 1)
+  )
+  | _ _ _ -> false
+
+// Floor correction reverses the operands, replacing r by d - r.
+let subtract :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> bool / state, diverge :=
+  | b i j start borrow reverse
+    when start < j ∧ 0 < i ∧ i - 1 < slice.len b ∧ j - 1 < slice.len b -> (
+      let x    := u32 b[i - 1];
+      let y    := u32 b[j - 1];
+      let diff := match reverse with
+        | true  -> 10 + y - x - borrow
+        | false -> 10 + x - y - borrow;
+      b[i - 1] := u8 (mod diff 10);
+      subtract b (i - 1) (j - 1) start (1 - div diff 10) reverse
+    )
+  | _ _ j start 0 _ when start = j -> true
+  | _ _ _ _ _ _ -> false
+
+let corrected : mut (slice u8) -> u32 -> u32 -> bool -> option u32 / state, diverge :=
+  | _ split _ false -> some split
+  | b split n true  -> (
+    let first := first_digit b split n;
+    match first with
+      | _ when first = n -> some split
+      | _ ->
+        match increment b split ∧ subtract b n (slice.len b) (n + split) 0 true with
+          | true  -> some split
+          | false -> none
+  )
+
+let increment : mut (slice u8) -> u32 -> bool / state, diverge :=
+  | b i when 0 < i ∧ i - 1 < slice.len b -> (
+    let next := u32 b[i - 1] + 1;
+    b[i - 1] := u8 (mod next 10);
+    match next with
+      | 10 -> increment b (i - 1)
+      | _  -> true
+  )
+  | _ _ -> false

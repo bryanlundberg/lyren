@@ -25,7 +25,16 @@ of 1. The [process contract](../README.md) describes the other fields.
 The [report](../../.x/coverage.md#rules-and-their-evidence) reads it and
 fails if a full run passes other ones.
 
-Integer operations use decimal digit arrays. The [decimal scanner](rounding/decimal.lyr)
+Integer operations use decimal digit arrays. The [division
+model](rounding/division.lyr) puts the dividend and divisor in two equal
+halves of a single buffer. Each step compares just the divisor width and
+a carry digit. The remainder then fits without that digit, leaving room
+for the quotient in the same buffer. For opposite signs and a nonzero
+remainder, `div` increases the quotient magnitude by one and `mod` uses
+the difference from the divisor. The 1,024-digit negative dividend in
+[edges.lyr](edges.lyr) exercises the native execution budget.
+
+The [decimal scanner](rounding/decimal.lyr)
 takes either `e` or `E` followed by an optional sign and at least one digit,
 as in [the lexer](../../lyren/syntax/names.lyr). An incomplete exponent
 is unsupported. The scanner caps its magnitude at 5,000. Even a 4,096-byte
