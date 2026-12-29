@@ -31,7 +31,10 @@ source and body counts separately, including the overload split, the
 single root beyond the named locals and the exact byte ceiling.
 
 The [fragment counter](core/fragments.lyr) checks every possible start
-in the bytes read, including overlapping matches. The prefix check also
+in the bytes read, including overlapping matches. Both printers use the
+same end for their four counts. A named local counts as a binding too.
+The contract checks for one more binding than locals before reporting
+the root, steps, joins, locals and body length. The prefix check also
 stops at the end of the input. Run the [boundary cases](core/check_fragments.lyr)
 with `"$lyr" exec --dialect full .x/bench/specialization/core/check_fragments.lyr`
 using the packed `lyr` below.
