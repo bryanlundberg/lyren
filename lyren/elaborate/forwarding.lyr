@@ -17,15 +17,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// In the sole clause | f x -> f x of a binding without a signature,
-// the call contributes exactly the effects of f. Give f a row before
-// checking the call, so the usual effect checks also see that row.
-// The parser puts a bare pipeline stage in the same call shape.
+// Give a callback its own row when the clause calls it directly. Its
+// argument can be computed, as in f (x + 1), or another call, as in
+// f (f x). Each invocation still counts separately in calls.lyr.
 let forwarded_row : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e top at -> (
     // A local supplies its own row only while bind_unwritten checks its
     // clause value. A declaration checked on demand can have another root.
-    let local := match load_word e bound_root with
+    let local := match load_word e local_clauses with
       | 0 -> 0
       | root when node_kind b root = tree_clauses ->
         match first_pattern b root = load_word e untold_name with
@@ -43,36 +42,34 @@ let forwarded_row : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let inputs := first_child b clause;
         let f      := first_child b inputs;
-        let x      := next_sibling b f;
-        let call   := unwrapped b (next_sibling b inputs);
+        let body   := unwrapped b (next_sibling b inputs);
         match true with
           | _ when opposite (f = load_word e untold_name) -> 0
           | _ when opposite (node_kind b f = tree_name)   -> 0
-          | _ when opposite (node_kind b x = tree_name)   -> 0
-          | _ when 0 < next_sibling b x       -> 0
-          | _ when repeats_input b e f x call -> introduce_effect e f at
-          | _                                 -> 0
+          | _ when invokes_input b f body at              -> introduce_effect e f at
+          | _                                             -> 0
       )
   )
 
-// A chain f (f x) has the same row as a single f x. Count each call as
-// usual in applied_input and calls.lyr. Only the row is shared.
-let repeats_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e f x call -> (
+// Match the very call that applied_input found, including a bare pipeline
+// stage. The first step of a sequence runs now too, even if a let keeps
+// its result. Do not descend into another function or a delayed computation.
+let invokes_input : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f body at -> (
+    let first := match node_kind b body = tree_sequence with
+      | true  -> first_child b body
+      | false -> body;
+    let call := match node_kind b first = tree_binding with
+      | true  -> unwrapped b (declaration_body b (first_child b first))
+      | false -> unwrapped b first;
     let head := first_child b call;
     let arg  := next_sibling b head;
     match true with
       | _ when opposite (node_kind b call = tree_apply) -> false
+      | _ when opposite (node_start b head = at)        -> false
       | _ when arg = 0                -> false
       | _ when 0 < next_sibling b arg -> false
-      | _ when opposite (names_input b f (forwarded_name b head)) -> false
-      | _ -> (
-        let inner := forwarded_name b arg;
-        match true with
-          | _ when names_input b x inner -> true
-          | _ when opposite (elaborate_step e (node_start b inner)) -> false
-          | _ -> repeats_input b e f x inner
-      )
+      | _                             -> names_input b f (forwarded_name b head)
   )
 
 // A use of a declaration has given its parameters, from this one on, their unknowns.

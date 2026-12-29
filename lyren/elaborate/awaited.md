@@ -172,6 +172,12 @@ one row in `(a -> a / e) -> a -> a / e`. Each call still counts, so a callback
 that can run only once is rejected. See
 [INF.NAME.082 and 237–238](../.x/tests/inference/names/functions.lyr) and
 [INF.NAME.239–240](../.x/tests/inference/names/locals.lyr).
+The first input can also take a computed argument, as in
+`| f x -> f (x + (u32 1))`, or a fixed one, as in `| f -> f (u32 4)`.
+The first step of a sequence can make this call and bind its result.
+The check uses the actual head of the first call in the sole clause,
+so an inner function or an unrelated name cannot supply the row.
+See [INF.NAME.243–262](../.x/tests/inference/names/callbacks.lyr).
 Other inferred callbacks still need a written row to admit effects.
 
 A local function takes
