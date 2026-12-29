@@ -70,6 +70,20 @@ the rows in windows so that the report does not need a second copy of every
 claim in its arena. The watch test links every case in reverse order, then
 adds an unknown ID and checks that the previous snapshot survives.
 
+The [indexer](issues.lyr) also reads the test file links and inclusive rule
+ranges under `Scope` in the [decision queue](../../lyren/.x/spec/39-open.md),
+and the issue links in the [handoff](../../.github/START_HERE.md#current-handoff).
+An issue about a file appears once for that file. Only direct associations
+count as linked cases. Closing an issue leaves all claims unchanged.
+
+`./x progress` and CI collect these links offline. Use `./x progress --github`
+with `jq` and an authenticated `gh` to look up titles and states for just the
+linked numbers. The query is read-only. If it fails, the last snapshot stays
+in place. A later offline refresh drops the metadata. The viewers label issues
+without a recorded state **Unverified**.
+
+### Check the collector
+
 The [claim reader](parse/claims.lyr) pairs a phase with a complete
 `pass` or `pending` word before a space, semicolon or LF in a T row.
 For example, `a passed b pass; c pending` contributes only `b` and `c`.
@@ -84,31 +98,23 @@ puts it at byte offset 8 after mixing.
 The [full-dialect reader](parse/links.lyr) splits the issue list into batches
 of 128 nonempty rows and reads the decimal numbers in each source of links.
 The collector supplies the final zero byte and reports the reason for an
-invalid number. Check the batch boundary, an unterminated row and all three
-number errors with the packed driver, then exercise the joined collector.
+invalid number.
+
+The [field scanner](parse/fields.lyr) leaves ordinary UTF-8 runs intact.
+It distinguishes quotes, backslashes, tabs and carriage returns from the
+other control bytes below 32, which fail collection.
+
+Run the focused full-dialect checks with the packed driver, then exercise
+the joined collector.
 
 ```sh
 lyr=$(cat .work/boot-path)
-"$lyr" build --dialect full .x/progress/parse/check_links.lyr --out .work/check_links
-.work/check_links
-"$lyr" build --dialect full .x/progress/parse/check_cases.lyr --out .work/check_cases
-.work/check_cases
-"$lyr" build --dialect full .x/progress/parse/check_claims.lyr --out .work/check_claims
-.work/check_claims
+for source in .x/progress/parse/check_*.lyr; do
+    "$lyr" build --dialect full "$source" --out .work/check_progress || exit 1
+    .work/check_progress || exit 1
+done
 ./x progress
 ```
-
-The [indexer](issues.lyr) also reads the test file links and inclusive rule
-ranges under `Scope` in the [decision queue](../../lyren/.x/spec/39-open.md),
-and the issue links in the [handoff](../../.github/START_HERE.md#current-handoff).
-An issue about a file appears once for that file. Only direct associations
-count as linked cases. Closing an issue leaves all claims unchanged.
-
-`./x progress` and CI collect these links offline. Use `./x progress --github`
-with `jq` and an authenticated `gh` to look up titles and states for just the
-linked numbers. The query is read-only. If it fails, the last snapshot stays
-in place. A later offline refresh drops the metadata. The viewers label issues
-without a recorded state **Unverified**.
 
 ### JSON version 1
 
