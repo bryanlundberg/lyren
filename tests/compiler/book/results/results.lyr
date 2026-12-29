@@ -2,7 +2,7 @@
 // Skip only translated text, never an intervening tag.
 let env.core.(
   array.(slice),
-  bool.(bool, decide_bool, false),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge),
   num.(u32),
   option.(none, option, some),
@@ -58,3 +58,93 @@ let panel_body :
         | none    -> false
     )
   | _ _ _ _ _ -> false
+
+// Walk the result list and the rule cards together. Both numbers on
+// each side must be the expected ordinal, even when titles repeat.
+let {pub} result_list :
+  bytes -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> bytes ->
+    u32 -> u32 -> bool / diverge :=
+  | html row heading close first index when first < index ∧ index ≤ slice.len html ->
+    results html row heading close first index index 1
+  | _ _ _ _ _ _ -> false
+
+let results :
+  bytes -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> bytes ->
+    u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | html _ heading close i j index 270 -> (
+    let (card, _, _, _) := heading;
+    match next_span card html j with
+      | none -> is_at close html i ∧ decide_bool (i + slice.len close = index)
+      | _    -> false
+  )
+  | html row heading close i j index ordinal when i < index -> (
+    match result_pair html row heading i j ordinal with
+      | some (a, b) -> results html row heading close a b index (ordinal + 1)
+      | none        -> false
+  )
+  | _ _ _ _ _ _ _ _ -> false
+
+let result_pair :
+  bytes -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> u32 -> u32 ->
+    u32 -> option (u32, u32) / diverge :=
+  | html row heading i j ordinal -> (
+    let (card, _, _, tail) := heading;
+    let (_, _, _, end) := row;
+    let link  := numbered html row i ordinal;
+    let title := next_card html heading card j ordinal;
+    names html link title end tail
+  )
+
+let numbered : bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 -> option u32 :=
+  | html (open, middle, gap, _) at n when is_at open html at -> (
+    let id      := at + slice.len open;
+    let visible := id + 3 + slice.len middle;
+    match id with
+      | _
+        when number html id n
+          ∧ is_at middle html (id + 3)
+          ∧ number html visible n
+          ∧ is_at gap html (visible + 3) -> some (visible + 3 + slice.len gap)
+      | _ -> none
+  )
+  | _ _ _ _ -> none
+
+let number : bytes -> u32 -> u32 -> bool :=
+  | html i n when i < slice.len html ∧ 3 ≤ slice.len html - i -> (
+    let a := u32 html[i];
+    let b := u32 html[i + 1];
+    let c := u32 html[i + 2];
+    match a with
+      | _ when 48 ≤ a ∧ a ≤ 57 ∧ 48 ≤ b ∧ b ≤ 57 ∧ 48 ≤ c ∧ c ≤ 57 ->
+        decide_bool ((a - 48) * 100 + (b - 48) * 10 + (c - 48) = n)
+      | _                                                          -> false
+  )
+  | _ _ _ -> false
+
+let next_card :
+  bytes -> (bytes, bytes, bytes, bytes) -> bytes -> u32 -> u32 -> option u32 :=
+  | html heading card j ordinal -> (
+    match next_span card html j with
+      | some (at, _) -> numbered html heading at ordinal
+      | none         -> none
+  )
+
+let names :
+  bytes -> option u32 -> option u32 -> bytes -> bytes -> option (u32, u32) / diverge :=
+  | html (some i) (some j) end tail -> (
+    let a     := text_end html i (slice.len html);
+    let b     := j + (a - i);
+    let equal := same_name html i j a;
+    match a with
+      | _ when i < a ∧ is_at end html a ∧ is_at tail html b ∧ equal ->
+        some (a + slice.len end, b + slice.len tail)
+      | _                                                           -> none
+  )
+  | _ _ _ _ _ -> none
+
+let same_name : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ i _ end when i = end -> true
+  | html i j end
+    when i < slice.len html ∧ j < slice.len html ∧ decide_bool (html[i] = html[j]) ->
+      same_name html (i + 1) (j + 1) end
+  | _ _ _ _ -> false
