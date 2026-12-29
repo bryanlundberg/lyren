@@ -213,9 +213,9 @@ expected answers.
   id on a source header such as `// row x: example`, but `x:accepted`
   cannot supply the verdict for `x`.
 
-In `controls --suite` the comparator receives `--suite` for the collected
-input. Each nonblank row must supply exactly one nonempty `scenario`
-or `neighbor`. Without this check, deleting `neighbor` from `byte`
+In `controls --suite` the comparator receives [`--catalog`](listings.md#fixture-groups)
+for the collected input. Each nonblank row must supply exactly one nonempty
+`scenario` or `neighbor`. Without this check, deleting `neighbor` from `byte`
 still prints `byte rejected type` and skips the link to `scalar`.
 Before printing the listing the comparator checks each `neighbor`
 against a whole scenario id. The scenario can be pending. For instance,

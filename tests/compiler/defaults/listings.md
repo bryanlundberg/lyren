@@ -149,3 +149,20 @@ every run. Warm each program once, then time `compare --suite` with the
 input on stdin, alternating the order in each pair. This measures the
 comparison including process startup. It excludes fixture collection,
 the pin checks and the cost of building the programs.
+
+## Fixture groups
+
+For the collected input, `controls --suite` invokes `compare --catalog`.
+The comparator checks the same links as `compare --suite`, then checks
+each role against the names printed by `compare cases`. The group runner
+uses this list to check adjacent programs without evaluating them.
+Each listed id in the rows must have a neighbor and a fixture header.
+Other rows describe scenarios, including those still awaiting fixtures.
+
+For example, changing `neighbor` to `scenario` for `byte` used to print the
+same rejection and skip its link to `scalar`. The [controls](groups.lyr)
+require a failure before the listing starts. They keep `bytex` distinct
+from `byte` and check that only the scenario can be pending.
+
+For synthetic names, `compare --suite` checks the links within the input
+alone. Without arguments the comparator also allows omitted targets.

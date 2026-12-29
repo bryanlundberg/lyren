@@ -20,16 +20,23 @@ let room := arena 1048576
 
 let limit : u32 := 196608
 
+let mode := (
+  | subset
+  | linked
+  | catalog
+)
+
 let main : () -> exit / alloc, fail oom, io, state, diverge :=
   | () -> match argument 0 with
-    | some mode when string.view mode = "--suite" -> compare true
+    | some arg when string.view arg = "--suite"   -> compare linked
+    | some arg when string.view arg = "--catalog" -> compare catalog
     | some group -> fixtures (string.view group)
-    | none       -> compare false
+    | none       -> compare subset
 
-let compare : bool -> exit / alloc, fail oom, io, state, diverge :=
-  | complete -> (
+let compare : mode -> exit / alloc, fail oom, io, state, diverge :=
+  | scope -> (
     let data := mut (vec.empty_in room ());
-    read_rows data complete
+    read_rows data scope
   )
 
 // The driver uses the same ordered names for the verdicts and the sources.
@@ -46,12 +53,12 @@ let names : str -> exit / io :=
     | err _ -> failure 1
 
 // At the limit, ask for one more byte to distinguish EOF from overflow.
-let read_rows : mut (vec u8) -> bool -> exit / alloc, fail oom, io, state, diverge :=
+let read_rows : mut (vec u8) -> mode -> exit / alloc, fail oom, io, state, diverge :=
   | data _ when limit < vec.len data -> refused "input: longer than 196608 bytes"
-  | data complete -> match read_input_into ((limit + 1) - vec.len data) data with
+  | data scope -> match read_input_into ((limit + 1) - vec.len data) data with
     | err _ -> refused "input: read failed"
-    | ok 0  -> replay (vec.view data) complete
-    | ok _  -> read_rows data complete
+    | ok 0  -> replay (vec.view data) scope
+    | ok _  -> read_rows data scope
 
 let refused : str -> exit / io :=
   | why -> (
@@ -63,8 +70,8 @@ let refused : str -> exit / io :=
 
 // Index nonempty verdicts and rows, then each fixture id. Lookups need
 // only spans into the input, even when the fixtures are out of order.
-let replay : bytes -> bool -> exit / alloc, io, state, diverge :=
-  | input complete -> (
+let replay : bytes -> mode -> exit / alloc, io, state, diverge :=
+  | input scope -> (
     // At most 98304 nonempty lines fit. Allow for the growth of
     // the vector as well as its final capacity of 131072 pairs.
     let space := arena 2097152;
@@ -73,7 +80,7 @@ let replay : bytes -> bool -> exit / alloc, io, state, diverge :=
       | err _ -> refused "input: cannot index lines"
       | ok (first, last) -> (
         let lines := vec.view spans;
-        match with attempt (compare_rows input complete first last lines) with
+        match with attempt (compare_rows input scope first last lines) with
           | ok ()   -> success
           | err why -> refused why
       )
@@ -94,14 +101,18 @@ let index_input :
   )
 
 let compare_rows :
-  bytes -> bool -> u32 -> u32 -> slice (u32, u32) -> () / io, fail str, diverge :=
-  | input complete first last spans when first ≤ last ∧ last ≤ slice.len spans -> (
+  bytes -> mode -> u32 -> u32 -> slice (u32, u32) -> () / io, fail str, diverge :=
+  | input scope first last spans when first ≤ last ∧ last ≤ slice.len spans -> (
     let verdicts := spans[0..first];
     let rows     := spans[first..last];
     let headers  := spans[last..slice.len spans];
-    match complete with
-      | true  -> links input rows 0
-      | false -> ();
+    match scope with
+      | subset  -> ()
+      | linked  -> links input rows 0
+      | catalog -> (
+        links input rows 0;
+        roles input rows headers 0
+      );
     let matched := check_rows input rows verdicts headers 0 0;
     match slice.len headers - matched with
       | 0 when first = matched ->
@@ -110,6 +121,39 @@ let compare_rows :
       | _ -> fail "fixtures: a fixture has no row or two rows"
   )
   | _ _ _ _ _ -> fail "input: cannot index rows"
+
+// The same adjacent names select --adjacent in the group program.
+// A rejected fixture could otherwise trade its neighbor for a scenario
+// description without changing a byte of the listing.
+let roles :
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> u32 -> () / io, fail str, diverge :=
+  | input rows headers at when at < slice.len rows -> (
+    let (i, end) := rows[at];
+    let id := first_field input (bytes "\"id\"") i end;
+    let (start, stop) := first_field input (bytes "\"neighbor\"") i end;
+    match adjacent_name input id (str.bytes neighbors) 0 with
+      | true when start = stop  -> bad_link input i end "rows: expected a neighbor"
+      | false when start < stop -> bad_link input i end "rows: expected a scenario"
+      | true  -> (
+        match has_source input headers 0 id with
+          | true  -> ()
+          | false -> bad_link input i end "rows: missing adjacent fixture"
+      )
+      | false -> ();
+    roles input rows headers (at + 1)
+  )
+  | _ _ _ _ -> ()
+
+let adjacent_name : bytes -> (u32, u32) -> bytes -> u32 -> bool / diverge :=
+  | input (first, last) names i when i < slice.len names -> (
+    let end  := part_end names verdict_word i (slice.len names);
+    let n    := end - i;
+    let fits := decide_bool (0 < n ∧ (n = last - first));
+    match fits ∧ bytes_match input first names i n with
+      | true  -> true
+      | false -> adjacent_name input (first, last) names (end + 1)
+  )
+  | _ _ _ _ -> false
 
 // A standalone replay can omit the related scenario. In the complete
 // suite the target must be a scenario row, even if it has no fixture.
