@@ -134,6 +134,10 @@ expected answers.
   let a second row for `x` mask an unclaimed fixture for `xy`, or even
   a second header for `x`. Both inputs must fail after the second verdict,
   including when a pending row separates the two claims.
+  Each fixture also requires exactly one verdict. A second line for
+  the same id fails even if both agree. Taking only the first line
+  previously let a later acceptance of `byte` go unnoticed after its
+  expected rejection. A longer id with the same prefix stays distinct.
 
 ## Adjacent cases
 
