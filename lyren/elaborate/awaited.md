@@ -178,6 +178,12 @@ The first step of a sequence can make this call and bind its result.
 The check uses the actual head of the first call in the sole clause,
 so an inner function or an unrelated name cannot supply the row.
 See [INF.NAME.243–264](../.x/tests/inference/names/callbacks.lyr).
+
+In `let via := | f x -> twice f x` the type of `f` can come from this use of
+`twice`. When its effect row is still open, [call_name](rows.lyr) keeps the
+same letter for the effects of the call. Each use of `via` then opens that
+letter once, so a pure call and a logging call can occur in either order.
+See [INF.NAME.265–286](../.x/tests/inference/names/forwarded.lyr).
 Other inferred callbacks still need a written row to admit effects.
 
 A local function takes
