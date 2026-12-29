@@ -209,7 +209,10 @@ done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
 ## Check non-closing marks in Markdown
 
 A run of backticks or tildes can be code. A matching closing fence
-ends the block before L8 checks the line. Otherwise, the marks already
+ends the block before L8 checks the line. As in the [formatter](../../lyren/fmt/markdown.lyr),
+spaces can follow the closing marks. If text follows those spaces,
+[the rule test](../../tests/compiler/tooling/layout.lyr) checks that
+the first code byte keeps its original column. The marks already
 read while testing the fence count exactly as they do in a source file.
 Report the first excess mark even before a comment or the end of a file.
 A run starting after 89 spaces first reports at column 90.
