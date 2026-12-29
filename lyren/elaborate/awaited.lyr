@@ -152,42 +152,55 @@ let holds_payload : bytes -> bytes -> u32 -> clause_goal -> bool :=
 // The value of a declaration, and perhaps the verdict on an input in it that still waits
 // for a type. If the function itself takes the input and a part of the type is open now,
 // every type fits there. A type that its clause proves is its type, once a call of the
-// function itself has met it, see told_inputs.lyr. Otherwise the calls may tell more.
+// function itself has met it, see told_inputs.lyr. Its number may stay open for the
+// calls, unless the function calls itself. Otherwise the calls may tell more.
 let elaborate_awaiting : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e index written -> (
     let around := own_lock e;
     let (kind, found) := elaborate_declaration b e index written;
-    let _     := check_sort b e index kind found;
-    let value := declaration_value e index;
-    let at    := load_word e untold_at;
-    let name  := load_word e untold_name;
-    let _     := restore_lock e around;
-    let _     := match declaration_type e index with
+    let _      := check_sort b e index kind found;
+    let value  := declaration_value e index;
+    let at     := load_word e untold_at;
+    let name   := load_word e untold_name;
+    let checks := load_word e untold_checks;
+    let _      := restore_lock e around;
+    let _      := match declaration_type e index with
       | 0             -> true
       | _ when at = 0 -> true
       | _ when 0 < written        -> true
       | _ when elaborate_failed e -> true
       | _                         -> unify e (declaration_type e index) found;
-    match waits_in b e value at name found with
-      | false -> (kind, told_inputs b e (unwrapped b value) found)
-      | true  -> generalized b e index (kind, found)
+    let widths := match declaration_state e index with
+      | 3 -> whole_types
+      | _ -> open_widths;
+    let checked := match waits_in b e value at name found widths with
+      | false -> (kind, told_inputs b e (unwrapped b value) found widths)
+      | true  -> generalized b e index (kind, found);
+    let _ := match at with
+      | 0 -> 0
+      | _ -> hold_numbers e found checks;
+    checked
   )
 
 // Whether the input that waits at the offset, counted from one, belongs to the first
-// clause of the value, and a letter may stand for its type or, where no number waits,
-// for that of another input of the clause, see free_input.
-let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e value at name found -> (
+// clause of the value, and a letter may stand for its type or for that of another input
+// of the clause, see free_input. A number beside it needs a proof, as one alone does.
+let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_widths -> bool :=
+  | b e value at name found widths -> (
     let clause := first_child b (unwrapped b value);
+    let doubts := match widths with
+      | whole_types -> 1
+      | open_widths -> load_word e untold_unsure + load_word e untold_borrow;
     match true with
       | _ when elaborate_failed e          -> false
       | _ when at < node_start b value + 1 -> false
       | _ when node_end b value < at       -> false
       | _ when 0 < load_word e untold_open -> false
       | _ when opposite (clause_around b e name (name + 20) = clause) -> false
-      | _ when leaves_letter e (load_word e untold_type)              -> true
-      | _ when holds_numeral e found -> false
-      | _ -> free_input b e (first_child b (first_child b clause)) found
+      | _ when 0 < doubts -> match holds_numeral e found with
+        | true  -> false
+        | false -> free_input b e (first_child b (first_child b clause)) found
+      | _                 -> free_input b e (first_child b (first_child b clause)) found
   )
 
 // A declaration whose inputs stay free gets type parameters for them, see letters.lyr,
@@ -240,6 +253,7 @@ let close_awaited : bytes -> bytes -> u32 -> u32 :=
 let elaborate_whole : bytes -> bytes -> u32 -> u32 :=
   | b e root -> (
     let _       := elaborate_nested b e root;
+    let _       := close_held b e 0;
     let blocked := match 1 < load_word e untold_open with
       | true  -> is_open e (resolve e (load_word e untold_type))
       | false -> false;

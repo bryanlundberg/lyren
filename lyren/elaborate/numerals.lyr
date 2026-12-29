@@ -43,6 +43,15 @@ let asks_sharing := 10
 
 let in_local     := 11
 
+// The last byte of the first word says that the calls of a declaration may still fix the
+// number, see hold_numbers. No declaration closes such a one before the unit ends.
+let held_open := 3
+
+let stays_held : bytes -> u32 -> bool :=
+  | e open -> match load_word e held_checks with
+    | 0 -> false
+    | _ -> open_asks e open held_open
+
 let ask_open : bytes -> u32 -> u32 -> u32 :=
   | e open asked -> put (e, open + asked, 1)
 
@@ -85,6 +94,7 @@ let meet_type : bytes -> u32 -> u32 -> bool :=
 let join_open : bytes -> u32 -> u32 -> bool :=
   | e later earlier -> (
     let _ := pass_asked e later earlier asks_integer;
+    let _ := pass_asked e later earlier held_open;
     let _ := keep_rank e earlier (get (e, later + asks_width));
     let _ := ask_fraction e earlier (match fraction_asked e later with
       | 3     -> fraction_only
@@ -115,6 +125,21 @@ let shares_numeral : bytes -> u32 -> bool :=
     | 50 when open_asks e ty asks_sharing -> true
     | _ when stands e ty -> shares_numeral e (type_first e ty)
     | _                  -> false
+
+// Whether a part of the type of a declared function is a number that all its uses share,
+// see hold_numbers.
+let shares_part : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when shares_numeral e ty        -> true
+      | _ when opposite (holds_part kind) -> false
+      | _ when opposite (branch e 0)      -> false
+      | _ when ascended e (shares_part e (type_first e t)) -> true
+      | _ when holds_second kind -> shares_part e (type_second e t)
+      | _                        -> false
+  )
 
 // Whether a number type has what the uses of an open type ask. A fin takes no
 // sum, and no numeral is a pattern of one or of a floating type.
@@ -311,7 +336,9 @@ let still_open : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
       let _ := ask_open e t asks_sharing;
       check_closed b e t
     )
-    | take_default -> stand_for e t (last_choice e t)
+    | take_default -> match stays_held e t with
+      | true  -> 0
+      | false -> stand_for e t (last_choice e t)
 
 // Full Lyren computes with exact numbers where nothing says a width. Here
 // default_exact has already settled the supported exact computations. Any other
@@ -329,7 +356,8 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
       | _ when opposite (numeral_node b numeral) -> 0
       | _ when divides_exactly e t ty ->
         reject_because e reason_divisor 0 rule_type at
-      | _ when is_open e ty -> match true with
+      | _ when stays_held e ty -> 0
+      | _ when is_open e ty    -> match true with
         | _ when 0 < fraction_asked e ty -> match open_asks e ty asks_integer with
           | true  -> unsupported e missing_expression at
           | false -> 0

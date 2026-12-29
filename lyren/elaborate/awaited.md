@@ -3,10 +3,11 @@
 An input without a type takes the one that a signature, the function around it or
 [a polymorphic use](declarations.md#polymorphic-inputs) gives there. Where none does,
 [its own clause may prove one](#what-the-clause-proves), as `| n -> n + a` does for
-`a : u32`. Where the clause leaves the type open and the calls agree, as in
-`let twice := | x -> x * 2`, the source has to write it, and the unit is
-`unsupported binder` at the first such input. [awaited.lyr](awaited.lyr) finds out which
-type to write, so that the [message](../lsp/README.md#an-input-without-a-type) can say it.
+`a : u32`. Where the clause proves only a number, as in `let twice := | x -> x * 2`,
+[the calls fix it](#a-number-that-the-calls-fix). Where neither tells the type, the
+source has to write it, and the unit is `unsupported binder` at the first such input.
+[awaited.lyr](awaited.lyr) finds out which type to write, so that the
+[message](../lsp/README.md#an-input-without-a-type) can say it.
 
 The clauses of a declaration of the unit without a signature are
 [one function](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) if their inputs
@@ -102,8 +103,9 @@ at each call. A product is still one input. An input that the body proves keeps 
 type beside one that stays free: for `limit : u32`, `let left := | n m -> n + limit` is
 `u32 -> m -> u32`, so `(left 1 true, left 2 "b")` is `(8, 9)`, and
 `let app := | n f -> f (n + limit)` is `u32 -> (u32 -> f) -> f`, see
-[INF.NAME.188–195](../.x/tests/inference/names/inferred.lyr). Where a number waits, as in
-`| n m -> n * 2`, the free one waits with it.
+[INF.NAME.188–195](../.x/tests/inference/names/inferred.lyr). So does an input that the
+body proves a number: in `let dbl := | n m -> n * 2` the letter of `m` stands beside a
+number that the calls fix.
 
 What the body asked of an unknown goes to its parameter: `| x -> (x, x)` copies, so by
 [copied.lyr](copied.lyr) no use may put an owner there, and while the body is read
@@ -123,8 +125,8 @@ parameters of its own the same way, see [local_types.lyr](local_types.lyr), and 
 takes over what its value asks of them, as for a declaration, so a local
 `twice := | x -> (x, x)` takes no owner, see INF.NAME.069 in
 [inferred.lyr](../.x/tests/inference/names/inferred.lyr) and 183–187 in
-[locals.lyr](../.x/tests/inference/names/locals.lyr). A number whose type a
-use may tell and a first input that a call borrows still need a written type for now, see
+[locals.lyr](../.x/tests/inference/names/locals.lyr). A first input that a call
+borrows still needs a written type for now, see
 [INF.NAME.053–072](../.x/tests/inference/names/inferred.lyr) and
 [INF.NAME.073–086](../.x/tests/inference/names/functions.lyr).
 
@@ -174,9 +176,8 @@ check. So `| a b -> a + b + bonus` and `| n -> 2 * n + a` have their inputs, see
 nothing, so `p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it
 waiting. So do a pattern in the place of a name, an overload set that waits for the
 type, a hole of a text and a conversion. A number that stays open, as in `| n -> n * 2`,
-waits in the value of a declaration, whose calls come after it has closed its numerals,
-see [INF.NAME.195](../.x/tests/inference/names/inferred.lyr). The value of a local keeps
-it as the type of its input, since every number is copied and lends nothing, and a
+is the type of its input, since every number is copied and lends nothing. In a
+declaration [the calls fix it](#a-number-that-the-calls-fix). In a local a
 later use fixes it as it fixes a numeral of the local: in `let twice := | n -> 2 * n`
 the call `twice (u32 4)` makes `n` a `u32`, and the numerals are checked where the
 declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr). An input
@@ -189,6 +190,33 @@ Each later verdict still refuses an input that waits, so an error in the clause,
 second move of the input, is `unsupported binder`, see
 [told_owner_twice](../../tests/soundness/ownership/told_owner_twice.lyr). So is a
 function that calls itself, whose recursion needs a signature as before.
+
+## A number that the calls fix
+
+The number of `n` in `let dbl := | n m -> n * 2` stays open past the end of `dbl`, see
+hold_numbers in [told_inputs.lyr](told_inputs.lyr). A call may stand before or behind the
+declaration, and its argument or its result fixes the number. So does a number that only
+the result has, as in `let one := | x -> 1`. No declaration gives such a number its
+default, and a numeral that meets it, as `3` in `dbl 3 true`, stays open with it. Once
+the unit was read, close_held checks the digits of every numeral against the type found.
+See [INF.NAME.206–216](../.x/tests/inference/names/numbers.lyr).
+
+| Uses of `dbl` | Verdict |
+| --- | --- |
+| `dbl (u32 3) true` and `dbl 4 "b"` | Accepted, with a letter for `m` at each call |
+| `dbl true true` | A type error at the first `true` |
+| None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width |
+| `dbl (u32 3) true` and `dbl (u16 4) true` | `unsupported generic`, also from two declarations |
+
+Full Lyren generalizes the number, so the last two rows are limits of this checker and no
+type errors. All uses share one number here, and share_declared counts each use of such a
+function, so that a second width is never taken for a mistake. A numeral out of the range
+of the number found is `unsupported generic` for the same reason, see
+[number_held_past_range](../../tests/soundness/types/number_held_past_range.lyr).
+A computation with an open number asks for a fixed width, so no call makes it a `nat`,
+whose product would allocate after the effects were read, see
+[number_held_requests](../../tests/soundness/types/number_held_requests.lyr). A function
+that calls itself, or whose uses only suggest the number, still needs the written type.
 
 ## A clause applied where it stands
 
