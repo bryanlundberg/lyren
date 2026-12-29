@@ -52,6 +52,10 @@ The page still lists three items. In a title, `Tea<?edit keep?>house`
 prints as `Teahouse`. Comments and processing instructions inside CDATA
 are literal text, so `<![CDATA[<!-- visible -->]]>` is visible on the page.
 
+A literal CR or CRLF in a title becomes one LF, including in CDATA.
+A reference such as `&#13;` still gives a CR. In `A` followed by a CR,
+`<!-- note -->`, an LF and `B`, the two line breaks stay separate.
+
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
 name cookie and splits the form before decoding it, so `%26` in a message stays
