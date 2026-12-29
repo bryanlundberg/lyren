@@ -105,3 +105,51 @@ sinks from `env.std.iter`.
 The [full protocol](../../.x/spec/43-operations.md#one-traversal-protocol)
 also describes automatic traversal selection, lending and exact extents.
 Those remain outside this module.
+
+## Combining two sources
+
+For [`left |> zip right`](../../../tests/next/iter/zipped.lyr) the two
+sources can have different states, items and effects. Each step asks
+each side at most once.
+
+- A left skip leaves the right side untouched. A left emission starts
+  a pair. If the right skips, the next step asks only the right again.
+- A right emission completes the pair in left-to-right order. Either
+  end stops traversal. A right end or failure drops the
+  [unmatched item](../../../tests/next/iter/unmatched.lyr).
+- [`left |> chain right`](../../../tests/next/iter/chained.lyr) takes two
+  sources of the same item type. A left skip stays on the left. The step
+  that observes the left end asks the right for its first step. Only the
+  right remains after that.
+
+Both stages wait for a pull. The consumer must admit
+[effects from either side](../../../tests/next/iter/chain_effect.lyr).
+
+## Filling the free slots
+
+`source |> fill_into xs` takes ownership of a growable vec and returns
+`(out, added, rest)`. It appends after the existing items. The difference
+in lengths gives `added`. A skip consumes no slot.
+
+| Stop | Remainder |
+| --- | --- |
+| No free slot, even at entry | `some source` at the next unobserved step |
+| Observed `done` | `none` |
+
+Even an exact fit leaves the end unobserved. Make room in the returned
+vec before filling it again, or [fold the rest](../../../tests/next/iter/resumed.lyr).
+Use the returned source if the [original moved](../../../tests/next/iter/fill_twice.lyr).
+A [source failure](../../../tests/next/iter/fill_failed.lyr) propagates
+and drops the owned vec with its initialized items.
+
+The [three-slot example](../../../tests/next/iter/filled.lyr) starts with 9,
+appends 4 and 2 and stops before reading 1. After two pops it appends 1 and
+observes the end. The capacity test precedes each pull and the source has
+no access to the vec. The generic `vec.push` still contributes `alloc` to
+the type, even though the free slot rules out a growth request.
+
+The native generator limits the words in a function frame. For example,
+in `after_left` in [resumed.lyr](../../../tests/next/iter/resumed.lyr),
+inserting `zip (from read (u32 3))` before the final fold and folding
+each pair `(a, b)` as `100 * acc + 10 * a + b` gives 2312 in the evaluator.
+That larger state currently reaches N39 in native code.

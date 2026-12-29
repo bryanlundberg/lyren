@@ -77,6 +77,64 @@ let taken : (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) 
     | skip later      -> skip (n, later)
     | emit (x, later) -> emit (x, (n - 1, later))
 
+// Advance left first. A right skip keeps the item and the successor of left.
+let {pub} zip :
+  (t, t -> step t b / e) -> (s, s -> step s a / e) ->
+    (
+      ((s, s -> step s a / e), (t, t -> step t b / e), option a),
+      (
+        (s, s -> step s a / e),
+        (t, t -> step t b / e),
+        option a
+      ) -> step ((s, s -> step s a / e), (t, t -> step t b / e), option a) (a, b) / e
+    ) :=
+  | right left -> ((left, right, none), zipped)
+
+let zipped :
+  ((s, s -> step s a / e), (t, t -> step t b / e), option a) ->
+    step ((s, s -> step s a / e), (t, t -> step t b / e), option a) (a, b) / e :=
+  | (left, right, some x) -> pair_right left x right
+  | (left, right, none)   -> match next left with
+    | done            -> done
+    | skip later      -> skip (later, right, none)
+    | emit (x, later) -> pair_right later x right
+
+let pair_right :
+  l -> a -> (t, t -> step t b / e) ->
+    step (l, (t, t -> step t b / e), option a) (a, b) / e :=
+  | left x right -> match next right with
+    | done            -> done
+    | skip later      -> skip (left, later, some x)
+    | emit (y, later) -> emit ((x, y), (left, later, none))
+
+// Forget the first source as soon as it ends.
+let {pub} chain :
+  (t, t -> step t a / e) -> (s, s -> step s a / e) ->
+    (
+      (option (s, s -> step s a / e), (t, t -> step t a / e)),
+      (
+        option (s, s -> step s a / e),
+        (t, t -> step t a / e)
+      ) -> step (option (s, s -> step s a / e), (t, t -> step t a / e)) a / e
+    ) :=
+  | right left -> ((some left, right), chained)
+
+let chained :
+  (option (s, s -> step s a / e), (t, t -> step t a / e)) ->
+    step (option (s, s -> step s a / e), (t, t -> step t a / e)) a / e :=
+  | (none, right) -> chain_right right
+  | (some left, right) -> match next left with
+    | done            -> chain_right right
+    | skip later      -> skip (some later, right)
+    | emit (x, later) -> emit (x, (some later, right))
+
+let chain_right :
+  (t, t -> step t a / e) -> step (option l, (t, t -> step t a / e)) a / e :=
+  | right -> match next right with
+    | done            -> done
+    | skip later      -> skip (none, later)
+    | emit (x, later) -> emit (x, (none, later))
+
 let {pub} fold : b -> (b -> a -> b / e) -> (s, s -> step s a / e) -> b / diverge, e :=
   | acc join source -> match next source with
     | done            -> acc
@@ -96,6 +154,36 @@ let {pub} any : (ref a -> bool / e) -> (s, s -> step s a / e) -> bool / diverge,
   | test source -> match find test source with
     | some _ -> true
     | none   -> false
+
+// Return the destination, the number appended and the remaining source.
+// A full vec leaves even the end of its source unobserved.
+let {pub} fill_into :
+  vec a -> (s, s -> step s a / e) ->
+    (vec a, u32, option (s, s -> step s a / e)) / alloc, diverge, e :=
+  | xs (start, advance) -> (
+    let before := vec.len xs;
+    let (out, rest) := filled xs advance start;
+    let n := vec.len out - before;
+    (out, n, rest)
+  )
+
+let filled :
+  vec a -> (s -> step s a / e) -> s ->
+    (vec a, option (s, s -> step s a / e)) / alloc, diverge, e :=
+  | prev advance cursor -> (
+    let xs := mut prev;
+    match vec.len xs < vec.capacity xs with
+      | false -> (xs, some (cursor, advance))
+      | true  -> match advance cursor with
+        | done       -> (xs, none)
+        | skip later -> filled xs advance later
+        | emit (x, later) -> (
+          // The source cannot touch this owner. The slot is still free,
+          // so push cannot grow or refuse the item.
+          let _ := vec.push x xs;
+          filled xs advance later
+        )
+  )
 
 let {pub} collect : (s, s -> step s a / e) -> vec a / alloc, fail oom, diverge, e :=
   | source -> gathered source (vec.empty ())

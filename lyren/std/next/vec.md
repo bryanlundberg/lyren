@@ -13,7 +13,8 @@ selects `r`. Both start at capacity zero. To copy a slice into a new vec
 use `vec.collect part` or `vec.collect_in r part`, also available from
 [env.std.iter](iter.md#collecting-into-a-vec). For an unknown number of
 items, [env.std.iter.pull](iter.md#pulling-one-step-at-a-time) grows the
-vec as the source emits them.
+vec as the source emits them. To use only the free slots and keep the
+remaining source, [fill the vec](iter.md#filling-the-free-slots) instead.
 
 Both execution modes run the named imports of `fixed`, `try_push`, `pop`,
 `view`, `push`, `reserve`, `spare`, `write`, `put` and `finish`. See the
