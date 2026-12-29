@@ -161,7 +161,7 @@ import type { HostImports as ByteImports } from './byteOnly.d.ts'
 const readBytesChunk = byteChunks(async ({ signal }) => {
   const response = await fetch('./data', { signal })
   return response.ok ? response.body : { errno: response.status }
-}, { chunkSize: 1024 })
+}, { chunkSize: 1024, coalesce: true })
 const byteImports: ByteImports = { read_chunk: readBytesChunk }
 const received: Promise<string> = readBytes({ imports: byteImports })
 const fromWorkerBytes: typeof readBytesChunk = workerBytes(() => null)
@@ -171,5 +171,7 @@ readBytes({ imports: { read_chunk } })
 stream({ imports: byteImports })
 // @ts-expect-error The limit is a byte count.
 byteChunks(() => null, { chunkSize: '512' })
+// @ts-expect-error Coalescing takes an explicit boolean.
+byteChunks(() => null, { coalesce: 'false' })
 // @ts-expect-error A manual host supplies its own adapter.
 type BareReader = typeof import('./byteOnly.d.ts').byteChunks

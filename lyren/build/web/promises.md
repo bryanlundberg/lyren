@@ -219,10 +219,19 @@ limit helps when the guest arena is small. Leave space for vector growth
 if a short piece arrives before a full one. An allocation failure returns
 `err 12`. The example stops on error.
 
+By default, `byteChunks` returns a short read as soon as bytes arrive.
+For bulk transfers, use `byteChunks(open, { coalesce: true })` to wait for
+`chunkSize` bytes or EOF. The last piece can be short. The next call
+returns zero bytes. A read that loses a race keeps its partial buffer for
+the next call. Leave coalescing off if the sender waits for a response
+before sending more bytes.
+
 Streaming bounds the size of each reply. The
 [instruction budget](../../compiler/backends/wasm/README.md#poll-module)
 still applies across all polls in the run. How much data fits depends
-on the work per byte and the number of requests.
+on the work per byte and the number of requests. The
+[copy test](../../../tests/compiler/wasm/poll/write.test.mjs) combines
+32,768 inputs of 256 bytes into 2,048 writes of 4096 bytes in one run.
 
 For a [manual host](#supply-a-host), the Wasm is identical.
 
@@ -262,7 +271,9 @@ import { readFile } from 'node:fs/promises'
 import { byteChunks, byteSink, run } from './write.js'
 
 const wasm = await readFile('./write.wasm')
-const read_chunk = byteChunks(() => new Response(new Uint8Array(70001)).body)
+const read_chunk = byteChunks(
+  () => new Response(new Uint8Array(70001)).body, { coalesce: true },
+)
 const sink = byteSink(() => {
   let received = 0
   return new WritableStream({

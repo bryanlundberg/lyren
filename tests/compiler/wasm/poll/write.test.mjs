@@ -47,6 +47,31 @@ test('a reusable guest vector copies eight MiB within the poll budget', async ()
   }
 })
 
+test('coalescing 256-byte reads copies eight MiB within the poll budget', async () => {
+  const data = new Uint8Array(8 * 1024 * 1024)
+  for (let i = 0; i < data.length; i++) data[i] = i + (i >>> 8) + (i >>> 16)
+  let offset = 0, copied = 0, writes = 0, closed = false
+  const read_chunk = host.byteChunks(() => new ReadableStream({
+    pull(controller) {
+      if (offset === data.length) return controller.close()
+      controller.enqueue(data.subarray(offset, offset + 256))
+      offset += 256
+    },
+  }), { coalesce: true })
+  const sink = host.byteSink(() => new WritableStream({
+    write(chunk) {
+      assert.deepEqual(chunk, data.subarray(copied, copied + chunk.length))
+      copied += chunk.length
+      writes++
+    },
+    close() { closed = true },
+  }))
+  assert.equal(await host.send(sink, { read_chunk }), 'value ok 8388608\n')
+  assert.equal(copied, data.length)
+  assert.equal(writes, 2048)
+  assert.equal(closed, true)
+})
+
 test('writes and close apply backpressure', { timeout: 5000 }, async () => {
   const started = Promise.withResolvers(), blocked = Promise.withResolvers()
   const closing = Promise.withResolvers(), flushed = Promise.withResolvers()

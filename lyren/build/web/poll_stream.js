@@ -1,34 +1,36 @@
 
 export function textChunks(open) {
   // A previous slice may end with up to three bytes of a scalar.
-  return streamChunks(open, 4096 - 3,
-    () => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }))
+  return streamChunks(open, { chunkSize: 4096 - 3, decodeText: true })
 }
 
-export function byteChunks(open, { chunkSize = 4096 } = {}) {
+export function byteChunks(open, { chunkSize = 4096, coalesce = false } = {}) {
   if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > maxReplyBytes) {
     throw new RangeError('chunkSize must be an integer from 1 to ' + maxReplyBytes)
   }
-  return streamChunks(open, chunkSize)
+  if (typeof coalesce !== 'boolean') throw new TypeError('coalesce must be a boolean')
+  return streamChunks(open, { chunkSize, coalesce })
 }
 
 // A reader belongs to one run. The host may use the same adapter in
 // simultaneous runs, each of which opens its own source on the first pull.
-function streamChunks(open, size, makeDecoder) {
+function streamChunks(open, options) {
   const streams = new WeakMap()
   return async ({ signal, lifetime }) => {
     lifetime.throwIfAborted()
     signal.throwIfAborted()
     let stream = streams.get(lifetime)
     if (!stream) {
-      stream = chunkReader(open, lifetime, size, makeDecoder?.())
+      stream = chunkReader(open, lifetime, options)
       streams.set(lifetime, stream)
     }
     return stream(signal)
   }
 }
 
-function chunkReader(open, lifetime, size, decoder) {
+function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
+  const decoder = decodeText
+    ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) : null
   const empty = decoder ? '' : new Uint8Array()
   let reader, bytes, last
   let end = false
@@ -59,6 +61,8 @@ function chunkReader(open, lifetime, size, decoder) {
       }
       reader = source.getReader()
     }
+    // A losing race leaves this pull pending, including any bytes already copied.
+    let batch, used = 0
     for (;;) {
       if (!bytes) {
         const result = await reader.read()
@@ -72,10 +76,19 @@ function chunkReader(open, lifetime, size, decoder) {
           bytes = result.value
         }
       }
-      const chunk = bytes?.subarray(0, size)
-      bytes = bytes?.length > size ? bytes.subarray(size) : undefined
-      // A view would also expose the unread part through chunk.buffer.
-      if (!decoder) return end ? empty : new Uint8Array(chunk)
+      const room = chunkSize - used
+      const chunk = bytes?.subarray(0, room)
+      bytes = bytes?.length > room ? bytes.subarray(room) : undefined
+      if (!decoder) {
+        if (end) return batch ? batch.slice(0, used) : empty
+        // A view would also expose the unread part through chunk.buffer.
+        if (!coalesce || chunk.length === chunkSize) return new Uint8Array(chunk)
+        batch ??= new Uint8Array(chunkSize)
+        batch.set(chunk, used)
+        used += chunk.length
+        if (used === chunkSize) return batch
+        continue
+      }
       // Flush at EOF so a truncated scalar cannot look like clean EOF.
       try {
         if (end) return decoder.decode()

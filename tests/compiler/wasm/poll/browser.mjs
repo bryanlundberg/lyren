@@ -79,14 +79,16 @@ for (const engine of [chromium, firefox, webkit]) {
       const imports = { read_chunk: from('/text') }
       const single = await stream.run({ imports })
       const pair = await parallel.run({ imports })
-      const read_chunk = from('/bytes', bytes.byteChunks)
+      const read_chunk = from('/bytes', open =>
+        bytes.byteChunks(open, { coalesce: true }))
       const raw = await bytes.run({ imports: { read_chunk } })
       const copy = await import('/write.js')
-      let size = 0, closed = false
+      let size = 0, writes = 0, closed = false
       const output = new WritableStream({
         write(chunk) {
           if (!chunk.every(b => b === 255)) throw new Error('Corrupt output')
           size += chunk.length
+          writes++
         },
         close() { closed = true },
       })
@@ -108,13 +110,14 @@ for (const engine of [chromium, firefox, webkit]) {
         } },
       })
       const cancelled = await task.catch(error => error === stop.signal.reason)
-      return [single, pair, raw, copied, size, closed, output.locked,
+      return [single, pair, raw, copied, size, writes, closed, output.locked,
         missing, cancelled, lifetime.aborted]
     })
     assert.deepEqual(results, [
       'value ok ' + data.length + '\n', 'value (42, ok ' + data.length + ')\n',
       'value ok ' + binary.length + '\n', 'value ok ' + binary.length + '\n',
-      binary.length, true, false, 'value err 404\n', true, true,
+      binary.length, Math.ceil(binary.length / 4096), true, false,
+      'value err 404\n', true, true,
     ])
     assert.deepEqual(children, ['/parallel.worker.js'])
   })

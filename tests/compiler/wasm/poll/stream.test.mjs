@@ -70,8 +70,30 @@ test('an eight MiB read fits the poll instruction budget', async () => {
   assert.equal(await raw.read(next), 'value ok 8388608\n')
 })
 
+test('coalescing fills each reply and flushes a short tail at EOF', async () => {
+  const open = () => bytes(
+    Uint8Array.of(0), new Uint8Array(),
+    Uint8Array.of(1, 2, 3, 4, 5, 6), Uint8Array.of(7, 8),
+  )
+  for (const options of [{ chunkSize: 4 }, { chunkSize: 4, coalesce: true }]) {
+    const next = raw.byteChunks(open, options)
+    const parts = []
+    const result = await raw.read(async request => {
+      const part = await next(request)
+      assert.equal(part.buffer.byteLength, part.length)
+      parts.push([...part])
+      return part
+    })
+    assert.equal(result, 'value ok 9\n')
+    assert.deepEqual(parts, options.coalesce
+      ? [[0, 1, 2, 3], [4, 5, 6, 7], [8], []]
+      : [[0], [1, 2, 3, 4], [5, 6], [7, 8], []])
+  }
+})
+
 test('byte chunk sizes respect the reply limit and the guest arena', async () => {
   const { byteChunks } = raw
+  assert.throws(() => byteChunks(assert.fail, { coalesce: 'false' }), TypeError)
   for (const chunkSize of [0, -1, 1.5, 16385, NaN]) {
     assert.throws(() => byteChunks(assert.fail, { chunkSize }), RangeError)
   }
@@ -86,7 +108,7 @@ test('byte chunk sizes respect the reply limit and the guest arena', async () =>
   assert.equal(await raw.read(byteChunks(() => ({ errno: 5 }))), 'value err 5\n')
 })
 
-test('a cancelled byte read resumes at the same offset and releases the stream', async () => {
+function buildByteRace() {
   const program = binary.slice(0, binary.indexOf('    receive 0 data'))
     .replace('async, future', 'async, future, race') + `
     let get := future (read_chunk data);
@@ -104,19 +126,66 @@ let timeout : () -> result u32 u32 :=
 
 let read_chunk : mut (vec u8) -> result u32 u32 / alloc, async, net, state
 `
-  const host = await build('byteRace', program)
+  return build('byteRace', program)
+}
+
+const byteRace = await buildByteRace()
+
+test('a cancelled byte read resumes at the same offset and unlocks', async () => {
   let controller, cancelled = 0, calls = 0
   const stream = new ReadableStream({
     start(c) { controller = c },
     cancel() { cancelled++ },
   })
-  const next = host.byteChunks(() => stream, { chunkSize: 1 })
-  const output = await host.read(options => {
+  const next = byteRace.byteChunks(() => stream, { chunkSize: 1 })
+  const output = await byteRace.read(options => {
     if (++calls === 2) controller.enqueue(Uint8Array.of(255, 0, 17))
     return next(options)
   }, undefined, async () => {})
   assert.equal(output, 'value (err 125, ok 1, ok 1, some 0, some 255)\n')
   assert.equal(cancelled, 1)
+  assert.equal(stream.locked, false)
+})
+
+test('a coalesced read that loses a race keeps its partial reply', async () => {
+  const waiting = Promise.withResolvers()
+  let controller
+  const split = new ReadableStream({
+    start(c) {
+      controller = c
+      c.enqueue(Uint8Array.of(255))
+    },
+    pull() { waiting.resolve() },
+  }, { highWaterMark: 0 })
+  const fill = byteRace.byteChunks(() => split, { chunkSize: 2, coalesce: true })
+  let requests = 0
+  const resumed = await byteRace.read(options => {
+    if (++requests === 2) {
+      controller.enqueue(Uint8Array.of(0))
+      controller.close()
+    }
+    return fill(options)
+  }, undefined, () => waiting.promise)
+  assert.equal(resumed, 'value (err 125, ok 2, ok 0, some 0, some 255)\n')
+  assert.equal(split.locked, false)
+})
+
+test('aborting during a coalesced read unlocks the source', async () => {
+  const waiting = Promise.withResolvers()
+  const stop = new AbortController()
+  const reason = new Error('stop')
+  let cancelled
+  const stream = new ReadableStream({
+    start(c) { c.enqueue(Uint8Array.of(42)) },
+    pull() { waiting.resolve() },
+    cancel(error) { cancelled = error },
+  }, { highWaterMark: 0 })
+  const next = raw.byteChunks(() => stream, { coalesce: true })
+  const task = raw.read(next, stop.signal)
+  await waiting.promise
+  stop.abort(reason)
+  await assert.rejects(task, error => error === reason)
+  assert.equal(cancelled, reason)
   assert.equal(stream.locked, false)
 })
 

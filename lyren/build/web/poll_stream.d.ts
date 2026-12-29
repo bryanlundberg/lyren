@@ -9,7 +9,10 @@ type ReadChunk<T> = (options: {
 /** Open one UTF-8 stream per run. Empty text marks EOF. */
 export function textChunks(open: OpenStream): ReadChunk<string>
 
-/** Return up to chunkSize bytes per pull (1–16384, default 4096). Empty means EOF. */
+/**
+ * Return up to chunkSize bytes per pull (1–16384, default 4096). Empty means EOF.
+ * Set coalesce to wait for a full chunk or EOF. Short reads normally return at once.
+ */
 export function byteChunks(
-  open: OpenStream, options?: { chunkSize?: number }
+  open: OpenStream, options?: { chunkSize?: number, coalesce?: boolean }
 ): ReadChunk<Uint8Array>
