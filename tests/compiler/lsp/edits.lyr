@@ -16,9 +16,11 @@ let main : u32 -> u32 :=
     let _      := edits_in_order server;
     let _      := joined_breaks server;
     let _      := past_the_line server;
+    let _      := same_line server;
     let _      := refused_edits server;
     let _      := largest_text server;
     let _      := long_batches server;
+    let _      := long_line    server;
     out (literal "LSP edit tests passed.\n")
   )
 
@@ -113,6 +115,31 @@ let past_the_line : bytes -> u32 :=
     edited server "ab\ncd\ne" across "ab\ne"
   )
 
+// Columns on one line count UTF-16 units from the text left by the last edit.
+// This includes a clipped column, a move back over a pair and a split pair.
+let same_line : bytes -> u32 :=
+  | server -> (
+    let text   := "a\xf0\x9f\x98\x83b\r\nc";
+    let mark   := insertion 0 9 "x";
+    let after  := batch (mark,  insertion 0 5 "y");
+    let before := batch (after, insertion 0 1 "z");
+    let _      := edited server text before "az\xf0\x9f\x98\x83bxy\r\nc";
+    let _      := refused server text (batch (after, insertion 0 2 "z"));
+    let _      := refused server text (batch (mark,  insertion 0 2 "z"));
+    let back   := batch (insertion 0 4 "x", insertion 0 2 "y");
+    let pair   := "ab\xf0\x9f\x98\x83c";
+    let _      := edited server pair back "aby\xf0\x9f\x98\x83xc";
+    let wrong  := patch (point (0, 9)) (point (0, 8)) "";
+    let _      := refused server text (batch (mark, wrong));
+    let reset  := batch (mark, replacement "ab");
+    let _      := edited server text (batch (reset, insertion 0 1 "z")) "azb";
+    let up     := batch (insertion 1 1 "!", insertion 0 2 "p");
+    let _      := edited server "ab\r\ncd" up "abp\r\nc!d";
+    let join   := patch (point (1, 0)) (point (1, 2)) "";
+    let edits  := batch (insertion 1 1 "z", batch (join, insertion 1 0 "p"));
+    edited server "a\rb\nc" edits "a\r\npc"
+  )
+
 // One edit without a place refuses the whole notification.
 let refused_edits : bytes -> u32 :=
   | server -> (
@@ -175,3 +202,23 @@ let line_edits : order -> u32 -> u32 -> u32 :=
         | downwards -> batch (upper, lower)
         | upwards   -> batch (lower, upper)
     )
+
+// Repeated insertions near the end of a long line must fit one notification.
+let long_line : bytes -> u32 :=
+  | server -> (
+    let prefix := next_repeat "x" 10000;
+    let text   := next_bytes (append prefix (literal "z"));
+    let mark   := insertion 0 10000 "y";
+    let more   := next_bytes (append (literal ",") mark);
+    let edits  := append mark (next_repeat more 255);
+    let result := cat prefix (next_repeat "y" 256) (literal "z");
+    let _      := edited server text edits (next_bytes result);
+    // A move to the start of this line must not scan it backwards.
+    let far    := patch (point (0, 10000)) (point (0, 10001)) "a";
+    let near   := patch (point (0, 0))     (point (0, 1))     "b";
+    let pair   := batch (far, near);
+    let again  := next_bytes (append (literal ",") pair);
+    let jumps  := append pair (next_repeat again 127);
+    let wanted := cat (literal "b") (next_repeat "x" 9999) (literal "a");
+    edited server text jumps (next_bytes wanted)
+  )

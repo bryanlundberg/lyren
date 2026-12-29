@@ -522,12 +522,11 @@ batch exceeding that bound leaves the snapshot unchanged. These limits
 keep the message, the rows that [`encoding.json`](../std/encoding/README.md#json)
 makes of it and the region for the edits in 1 MiB.
 
-An edit costs the lines between it and the one before it and the text from
-the start of its line to its end, but not the whole text. So the largest
-batch from the top down or from the bottom up fits the instruction budget of
-the process if no line is longer than 500 bytes. A hundred edits in no order,
-or all in one long line, may exceed it. That also leaves the snapshot
-unchanged.
+Edits on the same line search from the previous edit's starting column
+or from the start of the line, whichever is nearer. The largest batch from
+the top down or from the bottom up fits the instruction budget if no line
+is longer than 500 bytes. Repeated jumps across a long line or between
+distant lines can still exhaust the budget and leave the snapshot unchanged.
 
 [join.sh](../../.x/join.sh) builds both S0 filters with the UTF-16 coordinates,
 hover ranges and framing of `common.lyr` and `response.lyr`. The full-dialect
