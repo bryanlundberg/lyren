@@ -56,8 +56,16 @@ more than one instruction in these cases:
   the dividend instead, unless the divisor is another literal.
 
 A comparison leaves its answer in the condition code for the branch behind it, or for an
-instruction that writes 1. Each [branch](branches.lyr) has six bytes and gets 4 GiB far.
-There is a shorter one that gets 64 KiB far, which this directory does not use yet.
+instruction that writes 1. A [branch](branches.lyr) within −65,536 to +65,534
+bytes can use a four-byte `brc`. The longer `brcl`, calls and addresses take
+six bytes. All distances count halfwords from the instruction itself.
+
+The [first pass](../../machine/nearby.lyr) measures forward branches. Only
+the second records a reference to a later function. Each pending long
+instruction holds the previous link in its last four bytes. A short branch
+keeps the distance back to that link in its last two bytes. If the distance
+does not fit, the branch stays long. See the [instruction
+cases](../../../tests/compiler/coda/machine/words.s390x.txt) for both limits.
 
 ## Floats
 

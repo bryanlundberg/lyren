@@ -1,9 +1,15 @@
-// Branches of s390x as numbers, and how one gets its distance. The last four bytes of a
-// branch hold that, counted in half words from its own first byte. So it gets to any place
-// in the code. The number is the condition, see encoder.lyr, or 16 for a call.
+// A long branch holds a signed halfword distance in its last four bytes.
+// A short branch fits in four bytes including its own opcode. Both count
+// from the start of the instruction. A number is the condition mask, 16
+// for a call or 17 plus the destination register for an address.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
+
+let env.package.graph.places
+
+let env.package.graph.text
 
 let env.package.arch.encoder
 
@@ -24,11 +30,16 @@ let {pub} jump_if : u32 -> u32 :=
 let {pub} unless : u32 -> u32 :=
   | w -> 15 - w
 
-// No branch has a form that is shorter, see nearby.lyr.
-let {pub} short_reach := 0
+// Only a conditional or unconditional branch can take the short form.
+// nearby.lyr measures forward distances with the long instructions.
+let {pub} short_reach := 65536
+
+let short             := 256
 
 let {pub} short_form : u32 -> u32 :=
-  | w -> w
+  | w -> match w < call with
+    | true  -> short + w
+    | false -> w
 
 // Everything in front of the distance.
 let start : bytes -> u32 -> u32 -> u32 :=
@@ -37,17 +48,46 @@ let start : bytes -> u32 -> u32 -> u32 :=
     | _ when call < w -> encoder.address b (w - 17) to
     | _               -> encoder.jump_if b w to
 
-// Write a branch that waits for its target with a number.
-let {pub} wait : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b w link to -> start b w to |> encoder.word b link
+// jumps.lyr numbers the last four bytes from one, in halfwords.
+let number : u32 -> u32 :=
+  | at -> (at - places.other_code) / step + 1
 
-// Give the branch whose distance stands here its target, and return the number that it
-// had.
+// A long branch keeps the previous number directly. A short one keeps
+// the gap to that number, or zero for no predecessor. Fall back to the
+// long instruction if even the unsigned gap does not fit.
+let {pub} wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w link to -> match w < short with
+    | true  -> start b w to |> encoder.word b link
+    | false -> (
+      let mask := w - short;
+      let gap  := match link with
+        | 0 -> 0
+        | _ -> number to - link;
+      match gap < 65536 with
+        | true  -> encoder.short_branch b mask gap to
+        | false -> start b mask to |> encoder.word b link
+    )
+
+// The last four bytes of BRC start with A7. A long link is a number
+// within the code buffer, too small to have that first byte.
 let {pub} aim : bytes -> u32 -> u32 -> u32 :=
   | b at target -> (
     let link := number_at b at;
-    let _    := distance (at - 2) target |> fill b at;
-    link
+    match link / 16777216 with
+      | 167 -> (
+        let count := distance at target;
+        let mask  := link / 1048576 % 16;
+        let _     := match encoder.is_short count with
+          | true  -> encoder.short_branch b mask count at
+          | false -> text.stop "unsupported size";
+        match link % 65536 with
+          | 0   -> 0
+          | gap -> number at - gap
+      )
+      | _   -> (
+        let _ := distance (at - 2) target |> fill b at;
+        link
+      )
   )
 
 let fill : bytes -> u32 -> u32 -> u32 :=
@@ -68,6 +108,12 @@ let distance : u32 -> u32 -> u32 :=
 // The target is code that is already there.
 let {pub} back : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b w target to -> (
-    let at := start b w to;
-    distance (at - 2) target |> fill b at
+    let code  := w % short;
+    let count := distance to target;
+    let near  := match code < call with
+      | true  -> encoder.is_short count
+      | false -> false;
+    match near with
+      | true  -> encoder.short_branch b code count to
+      | false -> fill b (start b code to) count
   )

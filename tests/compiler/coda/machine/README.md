@@ -130,7 +130,11 @@ requires a fresh jump.
 The inputs give the distance back to the first jump, the distance to the
 second destination, an offset for the first destination and a mode. Mode 0
 writes normally, 1 measures, 2 starts a fresh function and 3 leaves it.
-LLVM 22.1.8 assembled the expected words for these requests.
+On s390x, `short_if` gives a condition, origin, destination and a link gap
+in halfwords. The last four bytes include the opcode for a short branch.
+The encoder checks the previous link before it reports the patched bytes.
+LLVM 22.1.8 assembled the expected instructions for these requests and
+the s390x branch boundaries.
 
 The code for the other requests comes from
 an assembler: Apple clang 17.0.0, and GNU as 2.42 for the five others. GNU as 2.38 gave the
