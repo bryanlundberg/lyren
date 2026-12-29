@@ -17,6 +17,7 @@ let main : u32 -> u32 :=
     let _      := proof_cases driver (copy_fixture work "modules" "single proof");
     let _      := rule_cases driver (copy_fixture work "modules" "single rule");
     let _      := large_cases driver (copy_fixture work "modules" "single large");
+    let _      := common_leaf (under (arg 1) "interfaces");
     out (literal "File checks passed.\n")
   )
 
@@ -200,3 +201,45 @@ let filled : bytes -> u32 -> bytes :=
       let _ := put (b, i, 45);
       filled b (i + 1)
     )
+
+// A single-file request appends a record on the first miss. Alternating
+// paths ending in value used to evict one another, exhausting the budget
+// after printing the two right answers. Require successful completion.
+let common_leaf : u32 -> u32 :=
+  | tool -> (
+    let rows := append (literal "?") (known_files 1 513);
+    let pair := literal "let env.package.q0.value\nlet env.deps.kit.q1.value\n";
+    let more := literal "let env.deps.kit.q0.value\nlet env.package.q1.value\n";
+    let code := append (repeat_pair pair 11) more;
+    let _    := wanted_paths tool rows code "kit\tq0/value\nkit\tq1/value\n";
+
+    // Even the complete paths of q0.value and q176.value share a slot.
+    let one := literal "let env.package.q0.value\nlet env.package.q176.value\n";
+    let two := literal "let env.deps.kit.q0.value\nlet env.deps.kit.q176.value\n";
+    wanted_paths tool rows (append one two) "kit\tq0/value\nkit\tq176/value\n"
+  )
+
+let known_files : u32 -> u32 -> u32 :=
+  | i end -> match end - i with
+    | 1 -> (
+      let id   := digits i;
+      let head := cat id (literal "\t0\t%kit:p") id;
+      append head (literal ".lyr\n0\n")
+    )
+    | _ -> (
+      let mid := (i + end) / 2;
+      append (known_files i mid) (known_files mid end)
+    )
+
+let repeat_pair : u32 -> u32 -> u32 :=
+  | pair n -> match n with
+    | 0 -> pair
+    | _ -> repeat_pair (append pair pair) (n - 1)
+
+let wanted_paths : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | tool rows code expected -> (
+    let file  := append rows (literal "0\t0\t%kit:main.lyr\n");
+    let count := append (digits (length code)) (literal "\n");
+    let found := run_filter tool (cat file count code);
+    ensure (is found expected) "Wrong missing module paths.\n"
+  )
