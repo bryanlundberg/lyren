@@ -397,7 +397,9 @@ three to leave two for a fixed loop address. A sum of loaded words can
 stand between loads. A remainder still ends the run. The model checks
 all four bytes for an immediate load from x15, including when the bits
 go directly to a float register. A displacement of 252 reaches the last
-word or runs one byte past it in the two boundary cases.
+word or runs one byte past it in the two boundary cases. The next
+distance of 256 would wrap the marker to the one for the base, so
+that load keeps its addition.
 
 The first line for the model names its way and the size of the file.
 
