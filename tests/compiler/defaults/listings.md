@@ -125,3 +125,27 @@ so a missing closing quote has its own diagnostic.
 Run `groups DIR/ --controls` after building the comparator and the
 request filter. This includes `groups DIR/ --copies`, which can also run
 on its own without the comparator.
+
+## Indexing the input
+
+The [comparator](check.lyr) keeps pairs of byte offsets into the input.
+Two cuts divide this vector into nonempty verdict lines, nonempty rows and
+fixture ids in source order. A lookup can skip all program bodies and
+does not need to search again for line breaks. The searches for earlier
+claims and duplicate verdicts still compare whole ids. Keeping repeated
+spans ensures that a second verdict or an unclaimed header still counts.
+
+At most 98304 nonempty lines fit in the 196608-byte input. Each needs
+at least one byte and all but the last need LF. A separate 2 MiB arena
+allows the vector to grow to 131072 pairs of 32-bit offsets. Refusal to
+grow stops the comparison. The [group controls](groups.lyr) fill the input
+with single-letter replies and require the unmatched reply diagnostic.
+They also fill it with blank lines and require a successful empty replay.
+
+For a paired measurement, build the two comparators with the same tools
+and use the same [collected input](README.md#run-on-apple-silicon).
+Check stdout against `rows.txt` and require zero exit and empty stderr for
+every run. Warm each program once, then time `compare --suite` with the
+input on stdin, alternating the order in each pair. This measures the
+comparison including process startup. It excludes fixture collection,
+the pin checks and the cost of building the programs.
