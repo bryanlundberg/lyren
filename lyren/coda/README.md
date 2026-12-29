@@ -504,8 +504,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     now takes O(N + R) work for membership and duplicate checks. Each nested
     lambda has its own scan.
     Registration searches a chain of tags by declaration id, lambda and
-    enclosing instance, or partial target and supplied arity. A target can
-    be a declaration or a tag with the same number. Check the full key on
+    enclosing instance, or partial target, supplied arity and failure status.
+    A target can be a declaration or a tag with the same number. Check the full key on
     every hit. [`fn_targets`](../../tests/compiler/coda/next/closure_programs.txt)
     exercises both targets in one bucket. Each new entry takes the next tag
     and goes at the head of its chain. Each dispatcher stores its argument

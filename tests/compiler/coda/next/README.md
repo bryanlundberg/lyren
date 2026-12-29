@@ -356,6 +356,9 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    [partial_programs.txt](partial_programs.txt) hands on functions that can fail and have
    only their first inputs, numbers or a text. A handler catches the failure in
    `failing_partials`, and in `failing_partials_end` it ends the program.
+   In `partial_value_first` and `partial_callback_first`, two partial applications
+   of the same function need different wrappers. Only the callback returns a
+   status. In either order, adding three twice to one and then five gives 12.
    [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
    has divisors of one word and of two on both sides of a number, and `long_numbers`
    numerals and patterns that take more than 64 bits.
