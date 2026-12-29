@@ -199,7 +199,7 @@ and sockets remain unsupported.
 
 [Coda](../../../coda/graph/poll.md) makes the module from the program and the parts of its
 [runtime](../../generate/turns.md#a-program-that-rests) that it reaches. The example above takes
-2,577 bytes, and 1,538 with gzip. A program with tasks, `join` and `race` that all wait takes
+2,399 bytes, and 1,456 with `gzip -n`. A program with tasks, `join` and `race` that all wait takes
 about 11 KiB.
 
 Nothing counts the steps of the program or the depth of its calls. A program that does not end
