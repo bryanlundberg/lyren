@@ -3,6 +3,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.corpus.rounding.binary.(binary32, read_bits)
 
 // Decimal point position is biased by 10000 to avoid signed arithmetic.
 // Discarding leading zeroes does not change the denominator.
@@ -118,7 +119,7 @@ let result_bits : bytes -> u32 -> u32 :=
     let _ := value_start 0;
     let _ := emit "0x";
     match width with
-      | 32 -> emit_bits (binary32 bits) 0
+      | 32 -> emit_word (binary32 bits) 268435456
       | _  -> emit_bits bits 0
   )
 
@@ -130,44 +131,11 @@ let emit_bits : bytes -> u32 -> u32 :=
       emit_bits bits (i + 4)
     )
 
-// The adapter converts the decimal to binary64 first, then rounds that
-// value to binary32. Include the implicit bit when entering subnormal range.
-let read_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | bits i end n -> match i with
-    | _ when i = end -> n
-    | _              -> read_bits bits (i + 1) end (n * 2 + get (bits, i))
-
-let binary32 : bytes -> bytes :=
-  | bits -> (
-    let dst  := alloc 33;
-    let _    := put (dst, 0, get (bits, 0));
-    let bias := read_bits bits 1 12 0;
-    let _    := match bias with
-      | _ when bias < 873  -> 0
-      | _ when 1150 < bias -> exponent_bits dst 8 255
-      | _ when bias < 897  -> narrow_fraction dst bits 9 (897 - bias)
-      | _ -> (
-        let _ := exponent_bits dst 8 (bias - 896);
-        narrow_fraction dst bits 9 0
-      );
-    dst
-  )
-
-let narrow_fraction : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | dst bits i shift -> match i with
-    | 33 -> nearest_even dst 31 (sticky_tail bits (36 - shift))
-    | _  -> (
-      let index := i + 3;
-      let bit   := match index with
-        | _ when index < 11 + shift -> 0
-        | _ when index = 11 + shift -> 1
-        | _                         -> get (bits, index - shift);
-      let _ := put (dst, i, bit);
-      narrow_fraction dst bits (i + 1) shift
+// Start at 16^7 so a small value still has eight hexadecimal digits.
+let emit_word : u32 -> u32 -> u32 :=
+  | word place -> match place with
+    | 0 -> value_end 0
+    | _ -> (
+      let _ := hex_out (word / place % 16);
+      emit_word word (place / 16)
     )
-
-let sticky_tail : bytes -> u32 -> bool :=
-  | bits i -> match i with
-    | 64 -> false
-    | _ when (get (bits, i)) = 1 -> true
-    | _                          -> sticky_tail bits (i + 1)

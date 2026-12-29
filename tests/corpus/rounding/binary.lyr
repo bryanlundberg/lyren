@@ -1,0 +1,56 @@
+// The first 64 bytes of the adapter's buffer hold the rounded binary64
+// value, one bit per byte. Byte 64 was its guard bit and is no longer part
+// of the value. Decimal literals can overflow to infinity but never NaN.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} binary32 : ref (slice u8) -> u32 :=
+  | bits -> (
+    let sign := read_bits bits 0 1  0;
+    let bias := read_bits bits 1 12 0;
+    sign * 2147483648 + narrow_magnitude bits bias
+  )
+
+// Biases 1023 and 127 differ by 896. A normal result keeps 23 fraction
+// bits. Below that range each smaller exponent loses one bit, starting
+// with the implicit one as the leading bit of the subnormal fraction.
+let narrow_magnitude : ref (slice u8) -> u32 -> u32 :=
+  | _ bias when 1150 < bias        -> 2139095040
+  | bits bias when 897 ≤ bias      -> rounded bits 35 (bias - 896)
+  | bits bias when 874 ≤ bias      -> rounded bits (12 + (bias - 874)) 1
+  // At half the least subnormal the implicit one is itself the guard.
+  | bits 873 when tail_set 52 bits -> 1
+  | _ _ -> 0
+
+let rounded : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | bits guard prefix -> (
+    let kept := read_bits bits 12 guard prefix;
+    match read_bits bits guard (guard + 1) 0 with
+      | 0 -> kept
+      | _ when (kept & 1) = 1             -> kept + 1
+      | _ when tail_set (63 - guard) bits -> kept + 1
+      | _                                 -> kept
+  )
+
+// Include the least significant bit. Exclude the old guard.
+let tail_set : u32 -> ref (slice u8) -> bool :=
+  | 0 _ -> false
+  | left bits when 64 - left < slice.len bits -> (
+    match bits[64 - left] with
+      | 1 -> true
+      | _ -> tail_set (left - 1) bits
+  )
+  | _ _ -> false
+
+let {pub} read_bits : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | bits at end prefix -> collect (end - at) bits at prefix
+
+let collect : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | 0 _ _ n -> n
+  | left bits at n when at < slice.len bits ->
+    collect (left - 1) bits (at + 1) (2 * n + u32 bits[at])
+  | _ _ _ _ -> 0

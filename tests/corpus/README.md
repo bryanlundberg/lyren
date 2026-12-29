@@ -28,7 +28,14 @@ fails if a full run passes other ones.
 Integer operations use decimal digit arrays. Floating-point conversion
 normalizes a decimal ratio, rounds to binary64 with ties to even, and
 rounds that result to binary32 when requested. This preserves the
-two conversions of the initial adapter. [Boundary tests](edges.lyr)
+two conversions of the initial adapter. [The full Lyren module](rounding/binary.lyr)
+reads the rounded 64 bits and omits the extra bit used for the first rounding.
+Two inputs near 1 distinguish a tie in binary64 from
+a nonzero last bit. At 1 + 2⁻²⁴ + 2⁻⁵³ the first rounding gives 1 + 2⁻²⁴
+and the second gives 1. Adding 2⁻⁵² instead keeps the last bit of the
+binary64 fraction and tips the second rounding upwards.
+
+[Boundary tests](edges.lyr)
 include normal and subnormal numbers, ties, overflow, signed zero and
 division errors. Replace adapter.lyr with edges.lyr and compare the
 program output with [edges.jsonl](edges.jsonl) to run them separately.
