@@ -35,8 +35,7 @@ let lease_store_option : u32 -> u32 :=
     | false -> next
     | true  -> (
       let dir := option 4;
-      let _   := ensure (starts dir "/") "Expected an absolute lease store.";
-      let _   := ensure (standing_kind dir = 4) "Expected an existing lease store.";
+      let _   := check_lease_dir dir;
       let _   := worker_setting store_cell dir;
       option 3
     )
@@ -57,6 +56,9 @@ let worker_unit : u32 -> u32 -> u32 :=
       let start := trace_time 0;
       match dispatch_unit path unit start with
         | 0     -> (
+          let _ := match load_word (scratch 0) store_cell with
+            | 0    -> 0
+            | root -> io_result (host_close (active_store root start 0));
           let _ := trace_event "worker.fallback" start 0;
           c0_unit target unit
         )
@@ -92,7 +94,10 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
         let temp := match state with
           | 0 -> 0
           | _ -> stage_lease state key n image;
-        match ms with
+        let gate := match state with
+          | 0 -> 0
+          | _ -> active_store (load_word (scratch 0) store_cell) start temp;
+        let result := match ms with
           | 0 -> accepted_worker image start
           | _ when lease_live issued (host_monotonic 0) ms -> (
             let _ := match temp with
@@ -109,7 +114,11 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
               | _ -> io_result (remove_file temp);
             let _ := trace_event "worker.expired" start 0;
             0
-          )
+          );
+        let _ := match state with
+          | 0 -> 0
+          | _ -> io_result (host_close gate);
+        result
       )
   )
 

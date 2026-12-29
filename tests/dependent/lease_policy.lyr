@@ -1,0 +1,91 @@
+// Use the lease and reply definitions as in lyren/build/leases.md.
+// A store is one generation. Serialize a stop with a delivery at the
+// coordinator, after staging the image.
+let reason : type 0 := (
+  | cancelled
+  | policy_changed
+)
+
+let store : type 0 := (
+  | running state
+  | closed  reason
+)
+
+let operation : type 0 := (
+  | stop  reason
+  | reply delivery
+)
+
+// Publishing requires an open generation and all the original evidence
+// for the exact delivery. There is no operation to reopen a closed store.
+let authorized :=
+  | (s : store) (op : operation) (r : receipt) : type 0 -> (
+    x : state,
+    (m : delivery, (s = running x, (op = reply m, admitted x m r)))
+  )
+
+let decision :=
+  | (s : store) (op : operation) : type 0 ->
+    change store (y : receipt, authorized s op y)
+
+let decide_reply :=
+  | (x : state) (m : delivery) : decision (running x) (reply m) ->
+    elim (
+      | (v : reply_edge x m) -> decision (running x) (reply m)
+    ) (| (y : state) -> pending (running y)) (
+      | (p : (y : receipt, admitted x m y)) ->
+        committed (p.0, (x, (m, (refl, (refl, p.1)))))
+    ) (receive x m)
+
+let decide : machine store operation receipt authorized :=
+  | s op ->
+    elim (| (v : store) -> decision v op) (
+      | (x : state) ->
+        elim (
+          | (msg : operation) -> decision (running x) msg
+        ) (
+          | (why : reason) -> pending (closed why)
+        ) (| (m : delivery) -> decide_reply x m) op
+    ) (| (why : reason) -> pending (closed why)) s
+
+let apply := advance store operation receipt authorized decide
+
+let blocked :=
+  | (why : reason) : ledger store receipt -> (pending (closed why), 0)
+
+let stop_live :=
+  | (x : state) (why : reason)
+    : apply (pending (running x), 0) (stop why) = blocked why -> refl
+
+let stays_closed :=
+  | (why : reason) (op : operation) : apply (blocked why) op = blocked why -> refl
+
+let winner_stays := terminal store operation receipt authorized decide
+
+// A fixed pending state survives every finite suffix of operations.
+let chain := opaque
+  | (a : type 0) (x y z : a) (h : x = y) (k : y = z) : x = z ->
+    elim (| (w : a) (q : y = w) -> x = w) h k
+
+let idle :=
+  | (s r : type 0) (x : s) : ledger s r -> (pending x, 0)
+
+let closed_history := opaque
+  | (s e r : type 0) (ok : s -> e -> r -> type 0) (step : machine s e r ok) (x : s)
+    (fixed : ∀ (op : e) -> advance s e r ok step (idle s r x) op = idle s r x)
+    (xs : history e) : run s e r ok step x xs = idle s r x ->
+      elim (| (ys : history e) -> run s e r ok step x ys = idle s r x) refl (
+        | (p : (history e, e)) (ih : run s e r ok step x p.0 = idle s r x) ->
+          chain (ledger s r) (
+            advance s e r ok step (run s e r ok step x p.0) p.1
+          ) (advance s e r ok step (idle s r x) p.1) (idle s r x) (
+            | i -> advance s e r ok step (ih i) p.1
+          ) (fixed p.1)
+      ) xs
+
+let never_reopens :=
+  | (why : reason) (xs : history operation)
+    : run store operation receipt authorized decide (closed why) xs = blocked why ->
+      closed_history store operation receipt authorized decide (closed why) (
+        stays_closed why
+      ) xs

@@ -118,6 +118,57 @@ and atomic same-directory rename. There is no flush for power loss, remote
 preemption, multi-host failover or cleanup policy. The single decision is
 for a worker request. Client builds can each install the same result.
 
+## Stop a generation
+
+From another process, run `lyr --stop-leases DIR cancel` to cancel pending
+leases, or `lyr --stop-leases DIR policy-change` before switching to a new
+policy. Give the same absolute store directory to every participant.
+Both commands permanently close that generation. Repeating the same
+reason succeeds. A different reason fails and preserves the first one.
+Use a fresh directory to start again.
+
+After boot, run this in Bash from the repository root.
+
+```bash
+lyr=$(cat .work/boot-path)
+trial=$(mktemp -d "$PWD/.work/lease-stop.XXXXXXXX")
+mkdir "$trial/store"
+cp -R lyren/build/tests/packages "$trial/writer"
+(cd "$trial/writer" && "$lyr" --b0-worker "$lyr" --lease-ms 60000 \
+  --lease-store "$trial/store" build //app:run)
+"$lyr" --stop-leases "$trial/store" policy-change
+cp -R lyren/build/tests/packages "$trial/blocked"
+if (cd "$trial/blocked" && "$lyr" --b0-worker "$lyr" --lease-ms 60000 \
+    --lease-store "$trial/store" --build-trace "$trial/blocked.jsonl" \
+    build //app:run); then
+  echo 'unexpected replay' >&2
+  exit 1
+fi
+grep lease.policy_changed "$trial/blocked.jsonl"
+test ! -e "$trial/blocked/.work/dev/app/run.b0"
+```
+
+Expect `B0 lease policy changed.` and a `lease.policy_changed` event.
+Cancellation reports `lease.cancelled`. The original image remains intact.
+
+The stop command takes the store directory lock exclusively and writes
+`stopped` with the exact reason and no newline. An empty, unreadable or
+invalid record also prevents use. Keep this file for the life of the
+store. A client takes the request lock first and a shared store lock for
+claim or replay. It releases the store lock while waiting for the worker
+and staging its response. It reacquires the shared lock before checking
+the stop record and sampling the deadline, then holds it through rename.
+The stop command never needs the request lock.
+
+If a stop wins, the pending worker cannot commit. The driver discards
+staged bytes and fails the request. It also checks for a stop before
+starting a local fallback after a failed worker. If commit or replay wins
+first, that decision stands. Later clients cannot replay from the closed
+store. The command does not kill a child, undo an authorized installation,
+interrupt local work, or invalidate local, shared or checkpoint hits.
+Operators must signal a policy change explicitly. A new policy must also
+select suitable inputs, tools and cache permissions.
+
 ## Checked transitions
 
 [commit_machine.lyr](../../tests/dependent/commit_machine.lyr) uses the
@@ -166,8 +217,9 @@ the store enabled. It has no renewal channel.
 
 ## Replay the checks
 
-After boot, run all three groups of examples against the same transition
-function. Separate units bound the dependent checker's conversion work.
+After boot, check the examples against the same transition function.
+Separate units bound the dependent checker's conversion work. The policy
+proof needs only the definitions before the sample histories.
 
 ```bash
 lyr=$(cat .work/boot-path)
@@ -177,12 +229,19 @@ for example in commit renew reply; do
     "tests/dependent/lease_$example.lyr" > "$trial/$example.lyr"
   "$lyr" check --dependent "$trial/$example.lyr" || exit 1
 done
+{
+  cat tests/dependent/commit_machine.lyr
+  sed '/^let initial :/,$d' tests/dependent/cache_lease.lyr
+  sed '/^let deliver :=/,$d' tests/dependent/lease_reply.lyr
+  cat tests/dependent/lease_policy.lyr
+} > "$trial/policy.lyr"
+"$lyr" check --dependent "$trial/policy.lyr" || exit 1
 cat lyren/std/proof/{numbers,words}.lyr tests/dependent/lease_clock.lyr \
   > "$trial/clock.lyr"
 "$lyr" check --dependent "$trial/clock.lyr"
 ```
 
-Expect four successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
+Expect five successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
 expire attempt 1 at tick 2. Its delayed answer cannot displace attempt 2.
 [Control examples](../../tests/dependent/lease_renew.lyr) cover renewal,
 cancellation, rollback, restart and stale requests. The `takeover` proof
@@ -197,6 +256,14 @@ the local dispatch. Even when both match, the original machine must permit
 the finish. This rules out a matching pair for a revoked assignment.
 The proof assumes a checked binding to this request and image. It treats
 nonces as abstract values and assumes no uniqueness theorem about the host.
+
+[lease_policy.lyr](../../tests/dependent/lease_policy.lyr) wraps that
+reply machine. Publication requires evidence for a running generation
+and the exact delivery. `stop_live` closes any pending state. By induction
+on any finite sequence of subsequent deliveries and stops, `never_reopens`
+retains the first reason with zero publications. `winner_stays` preserves
+a prior commit. The store lock implements the assumed ordering. The proof
+does not model filesystem calls or the admission of unrelated cache hits.
 
 [lease_clock.lyr](../../tests/dependent/lease_clock.lyr) checks the arithmetic
 of [lease_live](lease.lyr). For normalized seconds and nanoseconds, forward
@@ -215,7 +282,8 @@ replays the observed attempt numbers with abstract ticks and a symbol for
 the byte-checked image. It feeds an expired reply to the next attempt
 and to another run with the same number. The checker sees the actual
 attempt numbers and whether the 16-byte nonces agree. A separate test
-changes only the tag on an old reply. Two clients also exercise the same
-request concurrently.
+changes only the tag on an old reply. Two clients exercise the same
+request concurrently. A worker also closes the store before returning
+a valid image or exiting with a failure. Neither may install a product.
 These tests leave host clock correctness, the compiler, storage atomicity,
 concurrency and eventual progress outside the proof.

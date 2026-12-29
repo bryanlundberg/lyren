@@ -13,12 +13,14 @@ let main : u32 -> u32 :=
     let _        := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
     let driver   := under copy "lyr";
     let _        := check_leases driver work;
+    let _        := check_policy driver work;
     let _        := clock_cases driver work;
     let cut      := cut_driver tools work copy (is (arg 3) "darwin");
     let producer := copy_fixture work "packages" "handoff producer";
     let _        := try_cuts cut producer work 1;
     let _        := check_store driver cut copy work;
     let _        := competing_clients driver copy work;
+    let _        := stop_cases driver copy work;
     let _        := check_worker driver copy work;
     let _        := replay_replies driver work;
     out (literal "Build handoff passed.\n")
@@ -181,7 +183,60 @@ let competing_clients : u32 -> u32 -> u32 -> u32 :=
     let logs  := append left (file (under work "right.jsonl"));
     let _     := reports logs "lease.committed";
     let _     := reports logs "lease.replayed";
-    compare_output a b
+    let _     := compare_output a b;
+    let state := state_file dir;
+    let won   := file state;
+    let stop  := cat driver (literal "\t--stop-leases\t") dir;
+    let _     := refuses stop work "\tresume" "Expected cancel or policy-change.";
+    let _     := prints stop work "\tpolicy-change" "";
+    let _     := prints stop work "\tpolicy-change" "";
+    let _     := refuses stop work "\tcancel" "already closed";
+    let other := copy_fixture work "packages" "closed reader";
+    let _     := refuses cmd other args "B0 lease policy changed.";
+    let _     := ensure (same won (file state)) "Stop changed an earlier decision.\n";
+    let _     := save (under dir "stopped") (literal "");
+    refuses cmd other args "Invalid lease stop record."
+  )
+
+// The worker asks a second driver to close the generation after it has
+// a valid image but before returning it. No sleep or polling is needed.
+let stop_cases : u32 -> u32 -> u32 -> u32 :=
+  | driver copy work -> (
+    let ctx := (driver, under copy "stop-worker", work);
+    let ok  := "/bin/cat reply\n";
+    let _   := stop_case ctx "cancel" "cancelled" "lease.cancelled" ok;
+    let _   := stop_case ctx "policy-change" "changed" "lease.policy_changed" ok;
+    stop_case ctx "cancel" "failed" "lease.cancelled" "exit 1\n"
+  )
+
+let stop_case : (u32, u32, u32) -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | (driver, exe, work) reason name event finish -> (
+    let peer := copy_fixture work "packages" name;
+    let dir  := under peer "store";
+    let _    := system_call "mkdir\t" dir;
+    let head := literal "#!/bin/sh\nset -e\nlyr=\"${0%/*}/lyr\"\n";
+    let run  := literal "\"$lyr\" \"$@\" >reply\n";
+    let stop := literal "\"$lyr\" --stop-leases \"$PWD/store\" ";
+    let tail := cat (literal reason) (lf 0) (literal finish);
+    let _    := save_mode exe (append (cat head run stop) tail) 448;
+    let cmd  := store_command driver exe dir;
+    let args := "\tbuild\t//app:run";
+    let (_, err) := answered (trace_to cmd peer "stop.jsonl") peer args 1;
+    let _   := reports err "B0 lease";
+    let _   := reports (file (under peer "reply")) "LB0";
+    let log := file (under peer "stop.jsonl");
+    let _   := reports log "lease.claimed";
+    let _   := reports log event;
+    let _   := ensure (length log < text_at (buffer log) "worker.fallback" 0)
+      "Stopped work fell back to C0.\n";
+    let state := state_file dir;
+    let _     := ensure (length (file state) = 68) "Committed after stop.\n";
+    let _     := match file_exists (append state (literal ".next")) with
+      | true  -> fail "Left a staged reply after stop.\n"
+      | false -> 0;
+    match file_exists (under peer ".work/dev/app/run.b0") with
+      | true  -> fail "Installed after stop.\n"
+      | false -> 0
   )
 
 let store_command : u32 -> u32 -> u32 -> u32 :=
@@ -512,4 +567,29 @@ let reject_tag : u32 -> u32 -> u32 :=
     let _    := ensure (capture_in cmd path dir = 1) "Accepted attempt zero.\n";
     let _    := reports (stream 2) "Invalid B0 attempt.";
     ensure (length (stream 1) = 0) "Unexpected tagged reply.\n"
+  )
+
+// Use only the machine definitions for this induction. The examples
+// above have their own conversion budget.
+let check_policy : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let lease := lease_model 0;
+    let reply := file (literal "tests/dependent/lease_reply.lyr");
+    let spec  := file (literal "tests/dependent/lease_policy.lyr");
+    let base  := definitions lease "let initial :";
+    let model := cat base (definitions reply "let deliver :=") spec;
+    let _     := check_model driver work model;
+    let _     := reject_model driver work model
+      "s = running x" "s = closed cancelled" "error[E37]";
+    let _ := reject_model driver work model
+      "pending (closed why)" "pending (running x)" "error[E38]";
+    reject_model driver work model
+      "pending (closed why)) s" "pending (closed cancelled)) s" "error[E38]"
+  )
+
+let definitions : u32 -> bytes -> u32 :=
+  | src end -> (
+    let n := text_at (buffer src) end 0;
+    let _ := ensure (n < length src) "Missing lease proof boundary.\n";
+    slice src 0 n
   )

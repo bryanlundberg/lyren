@@ -4,6 +4,45 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc)
 
+let cancel_reason := "cancel"
+
+let policy_reason := "policy-change"
+
+let stop_leaf     := "/stopped"
+
+// Close this generation permanently. A new policy needs a fresh store.
+// The exclusive root lock orders a stop with every claim, replay and
+// commit. It never needs a request lock or waits for a worker to return.
+let stop_leases : u32 -> u32 -> u32 :=
+  | dir reason -> (
+    let _ := nothing_at 4;
+    let _ := check_lease_dir dir;
+    let _ := match reason with
+      | _ when matches reason cancel_reason -> 0
+      | _ when matches reason policy_reason -> 0
+      | _                                   -> fail "Expected cancel or policy-change.";
+    let lock := lease_lock dir 2;
+    let path := append dir (literal stop_leaf);
+    let _    := match path_status path with
+      | absent_path -> checkpoint_file path reason
+      | _ -> ensure (same (read_slot (buffer path) 13) reason)
+        "Lease store already closed with another reason.";
+    io_result (host_close lock)
+  )
+
+let check_lease_dir : u32 -> u32 :=
+  | dir -> (
+    let _ := ensure (starts dir "/") "Expected an absolute lease store.";
+    ensure (standing_kind dir = 4) "Expected an existing lease store."
+  )
+
+let lease_lock : u32 -> u32 -> u32 :=
+  | dir mode -> (
+    let fd := io_result (host_open (133120, 0, buffer dir));
+    let _  := io_result (host_lock (fd, mode));
+    fd
+  )
+
 // Each caller gets a fresh file description. No child keeps this lock
 // across exec. On takeover the old attempt can no longer write or reply
 // to the new owner. Never recover a clock reading from another process.
@@ -11,16 +50,47 @@ let coordinate : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | root path request key start -> (
     let dir   := join root key;
     let _     := host_make_folder (448, buffer dir);
-    let lock  := io_result (host_open (133120, 0, buffer dir));
-    let _     := io_result (host_lock (lock, 2));
-    let image := under_lease dir path request key start;
-    let _     := io_result (host_close lock);
+    let lock  := lease_lock dir 2;
+    let gate  := active_store root start 0;
+    let state := append dir (literal "/state");
+    let (n, result) := claim_lease dir state key start;
+    let _     := io_result (host_close gate);
+    let image := match result with
+      | 0 -> leased_unit path request key start (state, n)
+      | _ -> result;
+    let _ := io_result (host_close lock);
     image
   )
 
-let under_lease : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | dir path request key start -> (
-    let state  := append dir (literal "/state");
+// Always take the request lock first. Hold this shared lock through the
+// decision it authorizes. A torn or unreadable stop record also closes
+// the store. Never turn a stop into permission to retry locally.
+let active_store : u32 -> u32 -> u32 -> u32 :=
+  | root start temp -> (
+    let gate := lease_lock root 1;
+    let path := append root (literal stop_leaf);
+    match path_status path with
+      | absent_path -> gate
+      | _ -> (
+        let _ := match temp with
+          | 0 -> 0
+          | _ -> io_result (remove_file temp);
+        let reason := read_slot (buffer path) 13;
+        match reason with
+          | _ when matches reason cancel_reason -> (
+            let _ := trace_event "lease.cancelled" start 0;
+            fail "B0 leases cancelled."
+          )
+          | _ when matches reason policy_reason -> (
+            let _ := trace_event "lease.policy_changed" start 0;
+            fail "B0 lease policy changed."
+          )
+          | _                                   -> fail "Invalid lease stop record."
+      )
+  )
+
+let claim_lease : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | dir state key start -> (
     let marker := append dir (literal "/issued");
     let (last, result) := lease_record state marker (lease_prefix key);
     match result with
@@ -36,11 +106,11 @@ let under_lease : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> 0
           | _ -> trace_event "lease.revoked" start 0;
         let _ := trace_event "lease.claimed" start 0;
-        leased_unit path request key start (state, n)
+        (n, 0)
       )
       | image -> (
         let _ := trace_event "lease.replayed" start (length image);
-        image
+        (last, image)
       )
   )
 

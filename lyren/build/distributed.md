@@ -118,6 +118,8 @@ has `action.exact` and no worker event. The option applies to `build`, `test`,
 path to reject replies at or after the client's monotonic deadline.
 Follow it with [`--lease-store DIR`](leases.md#recover-a-local-decision)
 to serialize identical requests and recover committed results on one host.
+Use [`--stop-leases DIR`](leases.md#stop-a-generation) to close that
+generation on cancellation or a policy change.
 Only a binary or suite that still needs C0 after the enabled
 reuse checks can start a worker. Linking, specialization, suite expansion,
 diagnostics, publication and execution of tests stay with the client.
@@ -451,6 +453,7 @@ when none is reported. Avoid summing nested events as network transfers.
 | `worker.mismatch` | The reply did not echo the current dispatch tag. The driver discards the bytes and falls back locally. |
 | `lease.revoked`, `lease.claimed` | A new owner revoked an unfinished attempt or recorded a new claim before dispatch. |
 | `lease.committed`, `lease.replayed` | The coordinator published an image or reused a verified winner without dispatch. Durations include lock wait. |
+| `lease.cancelled`, `lease.policy_changed` | The driver observed a closed lease store and stopped the request. |
 | `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
 | `checkpoint.saved`, `checkpoint.sealed` | One object was written or the manifest was published. |
 | `checkpoint.opened`, `checkpoint.invalid` | The reader accepted the inventory or ignored it. Inventory events count row bytes. |
@@ -608,8 +611,9 @@ nor a speedup.
 3. The [trusted process](#delegate-a-b0-compilation) handles a single request.
    The [local coordinator](leases.md#recover-a-local-decision) exercises
    expiry, lost acknowledgments and restart. The [dispatch tag](leases.md#identify-one-dispatch)
-   rejects old replies even when the input is unchanged. Before adding a
-   network worker, test policy changes during upload. Require at most
+   rejects old replies even when the input is unchanged. The [stop command](leases.md#stop-a-generation)
+   closes the generation while a worker runs. Before adding a network
+   worker, authenticate the assignment and policy owner. Require at most
    one commit per node and no installation after revocation. Deny unapproved
    reads, writes and platform mismatches. Keep remote execution opt-in.
 4. Add parallel workers, then complete Coda checkpoints, then eligible suite
