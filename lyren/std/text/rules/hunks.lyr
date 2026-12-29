@@ -128,21 +128,31 @@ let gap_end : ref (slice u8) -> u32 -> u32 -> u32 :=
 // the complete run. Each sign closes that gap by one byte. After
 // the last sign, the rest of the line is already in place.
 let {pub} mark_lines : mut (slice u8) -> u8 -> u32 -> () / state :=
-  | out sign lines when 0 < lines ∧ lines < slice.len out -> (
-    out[0] := sign;
-    mark_after_break out sign lines 1
-  )
-  | _ _ _ -> ()
+  | out sign lines -> mark_block out sign lines 0 (slice.len out)
 
-let mark_after_break : mut (slice u8) -> u8 -> u32 -> u32 -> () / state :=
-  | out sign from at when at < from ∧ from < slice.len out -> (
+// Limit the shift to this block, even when more output follows it.
+// Each LF consumes one reserved byte. The last line stays in place.
+let {pub} mark_block : mut (slice u8) -> u8 -> u32 -> u32 -> u32 -> () / state :=
+  | out sign lines start stop
+    when start < stop
+      ∧ stop ≤ slice.len out
+      ∧ start < slice.len out
+      ∧ 0 < lines
+      ∧ lines < stop - start -> (
+        out[start] := sign;
+        mark_after_break out sign (start + lines) (start + 1) stop
+      )
+  | _ _ _ _ _ -> ()
+
+let mark_after_break : mut (slice u8) -> u8 -> u32 -> u32 -> u32 -> () / state :=
+  | out sign from at stop when at < from ∧ from < stop ∧ from < slice.len out -> (
     let byte := out[from];
     out[at] := byte;
     match byte with
       | 10 when at + 1 < slice.len out -> (
         out[at + 1] := sign;
-        mark_after_break out sign (from + 1) (at + 2)
+        mark_after_break out sign (from + 1) (at + 2) stop
       )
-      | _                              -> mark_after_break out sign (from + 1) (at + 1)
+      | _ -> mark_after_break out sign (from + 1) (at + 1) stop
   )
-  | _ _ _ _ -> ()
+  | _ _ _ _ _ -> ()

@@ -17,12 +17,11 @@ let env.package.encoding.little
 let env.package.num.digits
 
 let env.package.text.copy
-let env.package.text.list
 let env.package.text.rules.byte_runs.(line_count)
 let env.package.text.rules.diagonals
 let env.package.text.rules.diagonals.(box, needs_split, slide_down, slide_up)
 let env.package.text.rules.hunks.(
-  compare_prefix, from_gap, identical, line_after, mark_lines, next_gap, search,
+  compare_prefix, from_gap, identical, line_after, mark_block, next_gap, search,
   separate, tail_change, tail_only, window,
 )
 let {pub} env.package.text.rules.hunks.(change, span)
@@ -322,19 +321,27 @@ let {pub} unified : u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes :=
         let edits := match kind with
           | tail_only -> [tail_change (count_of one) (count_of two)]
           | _         -> between one two
-        let head := ["\n", new_name, "+++ ", "\n", old_name, "--- "]
-        hunks_from context one two edits head
+        hunks_from context one two edits [titles (old_name, new_name)]
+
+// Remember slices of the original texts until the size is known.
+// The last block comes first, so fill the result from the end.
+let piece := (
+  | titles  (bytes, bytes)
+  | heading (span, span)
+  | block   (bytes, bytes, u32, u32, u32)
+  | remark
+)
 
 // Changes with few lines between them share a hunk. Those lines and the ones around
 // the hunk stay.
-let hunks_from : u32 -> side -> side -> [change] -> [bytes] -> bytes :=
+let hunks_from : u32 -> side -> side -> [change] -> [piece] -> bytes :=
   | context one two left done -> match left with
-    | [] -> list.reversed done |> copy.concat
+    | [] -> assembled done
     | [first, ..rest] ->
       let (last, others) := hunk_of context first rest
       let change (before := above, after := below) :=
         window context (count_of one) first last
-      let head := [" @@\n", ranged below, " +", ranged above, "@@ -", ..done]
+      let head := [heading (above, below), ..done]
       let body := body_from one two (line_of above) (line_after above) left head
       hunks_from context one two others body
 
@@ -350,15 +357,7 @@ let hunk_of : u32 -> change -> [change] -> (change, [change]) :=
           | true  -> (last, rest)
           | false -> hunk_of context next later
 
-// A span as a hunk names it. Lines count from 1 there, and a span without lines
-// has the number of the line in front of it.
-let ranged : span -> bytes :=
-  | (span (line := line, count := count)) -> match count with
-    | 0 -> copy.append (digits.decimal line) ",0"
-    | 1 -> digits.decimal (line + 1)
-    | _ -> copy.concat [digits.decimal (line + 1), ",", digits.decimal count]
-
-let body_from : side -> side -> u32 -> u32 -> [change] -> [bytes] -> [bytes] :=
+let body_from : side -> side -> u32 -> u32 -> [change] -> [piece] -> [piece] :=
   | one two line stop left done -> match left with
       | [] -> put_lines " " one line stop done
       | [first, ..rest] ->
@@ -378,19 +377,73 @@ let before_of : change -> span :=
 let after_of : change -> span :=
   | (change (after := it, ..)) -> it
 
-// Lines with the same sign occupy one block. Leave the first byte of
-// each line to mark_lines, and keep the missing-break remark separate.
-let put_lines : bytes -> side -> u32 -> u32 -> [bytes] -> [bytes] :=
+// Keep the missing-break remark separate from the signed lines.
+let put_lines : bytes -> side -> u32 -> u32 -> [piece] -> [piece] :=
   | sign from line stop done -> match line with
     | _ when line = stop -> done
     | _ ->
       let side (text := text, starts := starts, ..) := from
       let start := little.load starts (4 * line)
       let end   := little.load starts (4 * stop)
-      let count := stop - line
-      let block := alloc (end - start + count)
-      let _     := copy.part_into block text start end count
-      let _     := mark_lines block (get (sign, 0)) count
+      let run   := block (sign, text, start, end, stop - line)
       match get (text, end - 1) with
-        | 10 -> [block, ..done]
-        | _  -> ["\n\\ No newline at end of file\n", block, ..done]
+        | 10 -> [run, ..done]
+        | _  -> [remark, run, ..done]
+
+let no_break := "\n\\ No newline at end of file\n"
+
+let assembled : [piece] -> bytes :=
+  | pieces ->
+    let length := measured pieces 0
+    let out    := alloc length
+    let _      := emit out pieces length
+    out
+
+let measured : [piece] -> u32 -> u32 :=
+  | pieces length -> match pieces with
+    | []              -> length
+    | [first, ..rest] -> measured rest (length + width first)
+
+let width : piece -> u32 :=
+  | part -> match part with
+    | titles (a, b)  -> 10 + size a + size b
+    | heading (a, b) -> 10 + range_width a + range_width b
+    | block (_, _, start, end, count) -> end - start + count
+    | remark -> size no_break
+
+// A span without lines names the preceding line. Nonempty spans
+// count from one and omit the count when it is one.
+let range_width : span -> u32 :=
+  | (span (line := line, count := count)) -> match count with
+    | 0 -> digits.places 1 10 line + 2
+    | 1 -> digits.places 1 10 (line + 1)
+    | _ -> digits.places 1 10 (line + 1) + 1 + digits.places 1 10 count
+
+let emit : bytes -> [piece] -> u32 -> u32 :=
+  | out pieces stop -> match pieces with
+    | [] -> stop
+    | [first, ..rest] ->
+      let at := stop - width first
+      let _  := write_piece out first at stop
+      emit out rest at
+
+let write_piece : bytes -> piece -> u32 -> u32 -> u32 :=
+  | out part at stop -> match part with
+    | titles (a, b)  ->
+      copy.into out "--- " at |> copy.into out a |> copy.into out "\n+++ "
+        |> copy.into out b |> copy.into out "\n"
+    | heading (a, b) ->
+      copy.into out "@@ -" at |> write_range out a |> copy.into out " +"
+        |> write_range out b |> copy.into out " @@\n"
+    | block (sign, text, start, end, count) ->
+      let _ := copy.part_into out text start end (at + count)
+      let _ := mark_block out (get (sign, 0)) count at stop
+      stop
+    | remark -> copy.into out no_break at
+
+let write_range : bytes -> span -> u32 -> u32 :=
+  | out (span (line := line, count := count)) at -> match count with
+    | 0 -> digits.put_decimal out line at |> copy.into out ",0"
+    | 1 -> digits.put_decimal out (line + 1) at
+    | _ -> digits.put_decimal out (line + 1) at
+      |> copy.into out "," |> digits.put_decimal out count
