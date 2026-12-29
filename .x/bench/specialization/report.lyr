@@ -233,14 +233,18 @@ let scale_case :
     let output := stage_file dir "body.lyr" body;
     let units  := (dir, build, sources);
     let (stats, size, blocks) := scale_check units request (file input) body;
-    let disk    := scale_disk output;
-    let _       := ensure (fits_body_disk disk) "Emitted S0 exceeded 64 KiB on disk.\n";
-    let samples := scale_measure pass input body bytes_id data;
-    let prefix  := cat id (literal ",") stats;
-    let len     := case_fields (size, blocks, disk) samples data;
-    let _       := ensure (0 < len) "Incomplete specialization row.\n";
-    let _ := extend "specialization.csv" (append prefix (record_bytes data 0 len));
-    body
+    let disk := scale_disk output;
+    let _    := ensure (fits_body_disk disk) "Emitted S0 exceeded 64 KiB on disk.\n";
+    match scale_measure pass input body bytes_id data with
+      | incomplete_times -> fail "Incomplete specialization timing row.\n"
+      | peak_exceeded    -> fail "Specializer peak exceeded 16 MiB.\n"
+      | report_times samples -> (
+        let prefix := cat id (literal ",") stats;
+        let len    := case_fields (size, blocks, disk) samples data;
+        let _      := ensure (0 < len) "Incomplete specialization row.\n";
+        let _ := extend "specialization.csv" (append prefix (record_bytes data 0 len));
+        body
+      )
   )
 
 let scale_check :
@@ -271,13 +275,10 @@ let scale_program : u32 -> u32 -> scale_sources -> u32 -> (u32, u32, u32) :=
     (sample, bytes_used, scale_disk exe)
   )
 
-let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> (u32, u32, u32, u32) :=
+let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> timing_result :=
   | pass input body id t -> (
     let _ := scale_samples t pass input body (begin_samples id 0);
-    let (valid, (middle, first, last, peak)) := scale_readings t;
-    let _ := ensure valid "Incomplete specialization timing row.\n";
-    let _ := ensure (fits_pass_peak peak) "Specializer peak exceeded 16 MiB.\n";
-    (middle, first, last, peak)
+    finish_times (scale_readings t)
   )
 
 // One table row has a spare word, peak KiB and five sorted times. Use a
