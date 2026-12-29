@@ -207,7 +207,7 @@ Each input takes one pass. The two modes emit the same text.
 At 050ceb5af4 the first pause saved one word and each later pause saved
 two more. With 21 calls the largest frame saved 41 words and the output
 was 366,031 bytes. The 22nd call reached the binding and group limit.
-The [placement case](../../tests/compiler/placement/values/turn_sequence.lyr)
+The [placement case](../../tests/compiler/placement/values/turn_chain.lyr)
 also checks a child that pauses again before it logs its result.
 
 ## Read a trace

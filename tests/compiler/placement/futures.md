@@ -34,7 +34,7 @@ and the evaluator say of them.
 | task_alone | A spawn without a scope. | unsupported handler at `spawn` |
 | turn_arms | Tasks that pause in the arms of a match. | `log a`, `log c`, `log b`, `log a`, `log b`, `log x`, then `value (12, 7, 10)` |
 | turn_words | Frames and results of several words, and pauses between two functions that call each other. | `value ((20000000000, "t", 5000000000), 8, 4, 98)` |
-| turn_sequence | A caller keeps one input across 32 unit calls, each of which pauses twice. | 32 times `log done`, then `value 6` |
+| turn_chain | A caller keeps one input across 32 unit calls, each of which pauses twice. | 32 times `log done`, then `value 6` |
 | turn_scopes | A scope in the body of another one, both of which pause. | `log in`, `log b1`, `log b2`, `log six`, `log end`, then `value 10` |
 | turn_owners | A failure that ends two tasks at a pause within two attempts, and a run whose attempts catch failures after a pause. | `value (9, 11)`, and no live array |
 | turn_provider | Each task keeps the provider that it installed over a pause. | `low+1 heap+5 log a low-1 heap+6 heap-6 heap-5`, then `value 3` |
@@ -73,6 +73,6 @@ task_outlives, task_wrapped and task_component at the same offsets and leaves
 task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
-turn_words, turn_sequence, turn_scopes, turn_table, turn_times, turn_race, turn_join,
+turn_words, turn_chain, turn_scopes, turn_table, turn_times, turn_race, turn_join,
 turn_joins_failed, turn_join_nested, turn_race_tasks, turn_nested and turn_loop. A provider
 and an operand around a pause are unsupported there, and so is turn_arena.
