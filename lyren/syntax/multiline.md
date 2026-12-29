@@ -28,8 +28,23 @@ text behind it does, and so does such a blank beside characters that no source m
 hold. The run is one error token, and the lines below it stay code. Its width waits for
 a run alone on a later line, behind its indentation and right before the line break.
 One of as many quotes closes what the first run would have opened, so it opens nothing
-either, and the code below it keeps its tree. Any other run ends the wait. A run in a
-hole keeps no width, so it pairs with no run outside the hole.
+either, and the code below it keeps its tree. One of fewer quotes is text of that
+string, as it would be had the string opened, so it is an error token too and the
+width still waits. So the declaration after a string of four quotes whose text holds a
+line of three keeps its tree even with a blank, shown as `␠`, behind the first run:
+
+```text
+let s := """"␠
+  a
+  """
+  """"
+
+let g := 2
+```
+
+The three runs are error tokens, and the editor reports each. A run alone with more
+quotes still opens a string, and any other run ends the wait. A run in a hole keeps no
+width, so it pairs with no run outside the hole.
 
 ## Holes
 
@@ -47,5 +62,5 @@ closing line, and the declaration after it keeps its tree.
 embedded string must carry the closing indentation of the outer one too.
 
 The [token cases](../../tests/compiler/syntax/tokens.md#cases) check each of these rules
-token by token, and the cases from SYN.LIT.780 to SYN.LIT.784 of the
+token by token, and the cases from SYN.LIT.780 to SYN.LIT.785 of the
 [corpus](../.x/tests/syntax/literals/) check the trees that a blank behind a run leaves.
