@@ -10,6 +10,7 @@ let env.core.(
   num.(u32),
   text.(str, string),
 )
+
 let env.std.io.(println)
 
 let book := (
