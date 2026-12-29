@@ -1,0 +1,98 @@
+// Request fields are byte spans inside the JSON arena. A decoded source
+// need not be UTF-8. The literal scanner keeps one extra byte after it.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+
+// Check the span and measure the result before allocating. Empty input
+// has no final quartet. Validate the symbols while copying below.
+let {pub} source_size : ref (slice u8) -> u32 -> u32 -> option u32 :=
+  | b i n when i ≤ slice.len b ∧ n ≤ slice.len b - i -> (
+    match mod n 4 with
+      | 0 -> some (div n 4 * 3 - fillers b i (i + n))
+      | _ -> none
+  )
+  | _ _ _ -> none
+
+let fillers : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i end when i < end ∧ end - 1 < slice.len b ∧ (b[end - 1] = 61) -> (
+    match end with
+      | _ when i + 1 < end ∧ end - 2 < slice.len b ∧ (b[end - 2] = 61) -> 2
+      | _                                                              -> 1
+  )
+  | _ _ _ -> 0
+
+// Decode in place. Each output byte follows at least two input symbols,
+// so the write cursor always trails the next symbol to read.
+let {pub} read_source : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | b i n -> match source_size b i n with
+    | some _ -> read_symbols b i (i + n - fillers b i (i + n)) i 64 0
+    | _      -> false
+
+// The first symbol of each four contributes only carry. Each later
+// symbol finishes one byte and leaves four, two or zero unused bits.
+// The final filler cannot stand for a nonzero bit.
+let read_symbols : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | b i end at scale carry when i < end ∧ i < slice.len b -> (
+    match source_digit (u32 b[i]) with
+      | some d when scale = 64 -> read_symbols b (i + 1) end at 16 d
+      | some d when at < slice.len b ∧ 0 < scale -> (
+        let value := carry * 64 + d;
+        match div value scale with
+          | octet when octet < 256 -> (
+            b[at] := u8 octet;
+            let next := match scale with
+              | 1 -> 64
+              | _ -> div scale 4;
+            read_symbols b (i + 1) end (at + 1) next (mod value scale)
+          )
+          | _                      -> false
+      )
+      | _                                        -> false
+  )
+  | _ _ _ _ _ carry -> decide_bool (carry = 0)
+
+// The runner and both adapters use the standard padded alphabet only.
+let source_digit : u32 -> option u32 :=
+  | 43                 -> some 62
+  | 47                 -> some 63
+  | c when c - 65 < 26 -> some (c - 65)
+  | c when c - 97 < 26 -> some (c - 71)
+  | c when c - 48 < 10 -> some (c + 4)
+  | _                  -> none
+
+// The runner reuses a larger file buffer. Only the first n bytes are
+// source. The caller streams these four symbols without another buffer.
+let {pub} source_quartet : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b i n when i < n ∧ n ≤ slice.len b ∧ i < slice.len b -> (
+    let a      := u32 b[i];
+    let c      := source_octet b (i + 1) n;
+    let d      := source_octet b (i + 2) n;
+    let first  := source_symbol (div a 4);
+    let second := source_symbol (mod a 4 * 16 + div c 16);
+    let third  := match n - i with
+      | 1 -> 61
+      | _ -> source_symbol (mod c 16 * 4 + div d 64);
+    let fourth := match n - i with
+      | left when left < 3 -> 61
+      | _                  -> source_symbol (mod d 64);
+    (first, second, third, fourth)
+  )
+  | _ _ _ -> (0, 0, 0, 0)
+
+let source_octet : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i n when i < n ∧ i < slice.len b -> u32 b[i]
+  | _ _ _ -> 0
+
+let source_symbol : u32 -> u32 :=
+  | 62            -> 43
+  | 63            -> 47
+  | n when n < 26 -> n + 65
+  | n when n < 52 -> n + 71
+  | n             -> n - 4

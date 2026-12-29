@@ -12,7 +12,7 @@ in [the bootstrap guide](../../lyren/bootstrap/c0/core/).
 
 ```
 bash .x/join.sh lyren/lsp/{common,json}.lyr \
-  tests/corpus/{numbers,float,literals,adapter}.lyr > "$work/adapter.lyr"
+  tests/corpus/{numbers,float,literals,source,adapter}.lyr > "$work/adapter.lyr"
 "$work/c0" < "$work/adapter.lyr" > "$work/adapter.b0"
 "$seed" < "$work/adapter.b0" > "$work/literals"
 chmod 700 "$work/literals"
@@ -47,6 +47,14 @@ binary64 fraction and tips the second rounding upwards.
 include normal and subnormal numbers, ties, overflow, signed zero and
 division errors. Replace adapter.lyr with edges.lyr and compare the
 program output with [edges.jsonl](edges.jsonl) to run them separately.
+
+The runner and both adapters use the [same full Lyren module](transport/transport.lyr)
+for standard padded Base64. The writer uses the number of bytes read from
+the file, even when the buffer is larger. After reading the other fields,
+each adapter decodes in place inside the JSON arena. [The copy](source.lyr)
+keeps every byte, including zero and invalid UTF-8. Only the literal scanner
+gets an extra zero. The boundary program checks both copies, the alphabet
+and padding, and refuses nonzero unused bits.
 
 ## Native conformance runner
 
@@ -127,7 +135,7 @@ checker rejects. Expressions are unsupported.
 ```
 n=lyren/compiler/backends/native
 bash .x/join.sh "$n"/{process,host_process}.lyr lyren/build/native/host.lyr \
-  lyren/lsp/{common,json}.lyr tests/corpus/compiler.lyr |
+  lyren/lsp/{common,json}.lyr tests/corpus/{source,compiler}.lyr |
   "$work/bind" | "$work/link" > "$work/compiler"
 chmod 700 "$work/compiler"
 "$work/runner" "$work" --adapter "$work/compiler" dependent "$work/lyr" "$work"
