@@ -80,65 +80,35 @@ let emit_float_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match float_storage ty = type_f32 with
       | true  -> emit_text g "f32_"
       | false -> emit_text g "f64_";
-    let _ := emit_text g name;
-    let _ := emit_float_words g b ty first;
-    emit_float_words g b ty second
+    let _     := emit_text g name;
+    let words := words_of ty;
+    let _     := emit_values g b first words;
+    emit_values g b second words
   )
 
-let emit_float_words : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b ty operand -> match float_storage ty = type_f32 with
-    | false -> emit_halves g b operand
-    | true  -> (
-      let _ := emit_byte g 32;
-      emit_operand g b operand
-    )
-
-// Start the step that names a number of the format, and give its variable.
 let begin_float : bytes -> u32 -> u32 -> u32 :=
-  | g ty at -> match float_storage ty = type_f32 with
-    | true  -> (
-      let word := fresh_variable g at;
-      let _    := emit_binding g word;
-      word
-    )
-    | false -> (
-      let (low, _) := begin_pair g at;
-      low
-    )
+  | g ty at -> begin_words g (words_of ty) at
 
 // The value of two numbers of one format under an operator, rounded once.
 let float_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operator first second at -> (
     let result := begin_float g ty at;
-    let _      := match operator with
-      | 43 -> emit_float_call g b "sum"        ty first second
-      | 45 -> emit_float_call g b "difference" ty first second
-      | 42 -> emit_float_call g b "product"    ty first second
-      | _  -> emit_float_call g b "quotient"   ty first second;
+    let name   := match operator with
+      | 43 -> "sum"
+      | 45 -> "difference"
+      | 42 -> "product"
+      | _  -> "quotient";
+    let _ := emit_float_call g b name ty first second;
     let _ := emit_byte g 59;
     (ty, result)
   )
 
-// The operators that wrap integers are none of these. Only / has a meaning, and
-// it divides floating numbers alone: div and quot divide integers. A zero
-// divisor needs no evidence, since it gives an infinity or a NaN.
-let lower_quotient : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b node -> (
-    let left := first_child b node;
-    let at   := node_start b node;
-    match node_detail b node with
-      | 47 -> (
-        let ((left_type, first), (right_type, second)) := lower_operands g b left;
-        match true with
-          | _ when generation_failed g             -> (0, 0)
-          | _ when opposite (float_type left_type) -> not_lowered g at
-          | _ when right_type = left_type ->
-            float_operation g b left_type 47 first second at
-          | _ ->
-            failed_pair (mismatched g b (sibling_of b left) right_type left_type)
-        )
-      | _  -> not_lowered g at
-  )
+// Division by / is only defined for floats. The zero divisor case then
+// gives an infinity or a NaN, so it needs no evidence.
+let whole_quotient : u32 -> u32 -> bool :=
+  | operator ty -> match operator with
+    | 47 -> opposite (float_type ty)
+    | _  -> false
 
 // fma x y z, which is x * y + z rounded once. The operands run left to right, but the
 // input of a pipeline, which is z, runs first. So does any z after two numerals, which
@@ -198,7 +168,7 @@ let fused_numbers :
       | _ -> (
         let result := begin_float g ty at;
         let _      := emit_float_call g b "fused" ty x y;
-        let _      := emit_float_words g b ty z;
+        let _      := emit_values g b z (words_of ty);
         let _      := emit_byte g 59;
         (ty, result)
       )
@@ -213,14 +183,14 @@ let operator_equal := 61
 // the other way round. Both are in variables by now.
 let float_compared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operator first second at -> (
-    let result := fresh_variable g at;
-    let _      := emit_binding g result;
-    let _      := match operator with
-      | 60 -> emit_float_call g b "below"   ty first  second
-      | 62 -> emit_float_call g b "below"   ty second first
-      | 61 -> emit_float_call g b "equal"   ty first  second
-      | 15 -> emit_float_call g b "at_most" ty first  second
-      | _  -> emit_float_call g b "at_most" ty second first;
+    let result := begin_words g 1 at;
+    let (name, x, y) := match operator with
+      | 60 -> ("below", first,  second)
+      | 62 -> ("below", second, first)
+      | 61 -> ("equal",   first,  second)
+      | 15 -> ("at_most", first,  second)
+      | _  -> ("at_most", second, first);
+    let _ := emit_float_call g b name ty x y;
     let _ := emit_byte g 59;
     (type_bool, result)
   )
