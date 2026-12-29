@@ -27,10 +27,29 @@ let {pub} step : bytes -> u32 -> u32 -> u32 :=
   | m w at -> (
     let _ := match state.field w 24 6 with
       | 8 -> alone_or_missed m w
-      | _ -> load_base m w |> based m w;
+      | 57 when state.field w 30 2 = 0 -> byte_at_offset m w
+      | _                              -> load_base m w |> based m w;
     match cells.load4 m state.faulted with
       | 0 -> at + 4
       | _ -> state.behind_fault
+  )
+
+// A byte with an immediate displacement can now reach the reserved
+// pages too. Do the full addition before deciding whether it faults,
+// including a carry from the low word or a high base to start with.
+let byte_at_offset : bytes -> u32 -> u32 :=
+  | m w -> (
+    let _ := way_of (state.field w 22 2);
+    let (base, high) := state.first w |> state.load_any m 1;
+    let far   := base + state.field w 10 12;
+    let upper := match far < base with
+      | true  -> high + 1
+      | false -> high;
+    match lands m (far, upper) 1 with
+      | missed -> 0
+      | hit    -> match upper with
+        | 0 -> one m w far
+        | _ -> out_of_reach far
   )
 
 let alone_or_missed : bytes -> u32 -> u32 :=

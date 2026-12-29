@@ -38,6 +38,8 @@ let env.package.machine.rotations
 
 let env.package.arch.forms
 
+let env.package.arch.outside
+
 // Two bytes for each value: how many read it, up to 2. Nobody has a wish yet. needs.lyr
 // takes the same room next, and wishes.lyr clears it before the first wish.
 let reads : u32 -> u32 :=
@@ -137,8 +139,13 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
           | k -> k;
         combine b start (at + 6) stop
       )
+      | 27 -> (
+        let _ := byte_run b at stop;
+        combine b start (at + 4) stop
+      )
       | 33 -> (
         let _ := narrow b start (at + 4) 256;
+        let _ := byte_run b at stop;
         combine b start (at + 6) stop
       )
       | 42 -> (
@@ -150,6 +157,91 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
         combine b start (at + 6) stop
       )
       | _                          -> combine b start (code.after b at) stop
+
+// The first byte must be in memory before the next is reached. Leave its
+// fault in place. If the memory is short of 4 GiB by at least one page,
+// adding up to 253 to that address cannot wrap. Where the code itself
+// checks bounds, require an existing proof on every access in the run.
+let byte_run : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match code.type b at with
+    | k when 1 < k          -> 0
+    | _ when stop - at < 24 -> 0
+    | _ when cells.load4 b places.memory = 65536 -> 0
+    | _ when is_literal b (at + 2)               -> 0
+    | 0 -> match outside.found_by b with
+      | outside.the_code   -> 0
+      | outside.the_system -> group b at stop
+    | _ -> group b at stop
+
+// The upper byte holds 2 for the first access and 2 plus the displacement
+// thereafter. All have the same operation and proof byte before marking.
+// Look ahead for two more accesses before marking any of them.
+let group : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> (
+    let cell := cells.load b at;
+    let base := cells.load b (at + 2);
+    let next := code.after b at;
+    match follow b cell base next stop 0 with
+      | 0 -> 0
+      | _ -> (
+        let _ := put (b, at + 1, 2);
+        follow b cell base next stop 2
+      )
+  )
+
+// Replacing the only read of each sum leaves the add without a result.
+// Only instructions that leave x15 untouched may separate the accesses.
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b cell base at stop found -> match at with
+    | _ when at = stop      -> 0
+    | _ when plain b at     -> follow b cell base (code.after b at) stop found
+    | _ when stop - at < 10 -> 0
+    | _ when cells.load b at = 1 ->
+      match displacement b cell base at with
+        | 0 -> 0
+        | n -> match found with
+          | 0 -> follow b cell base (code.after b (at + 6)) stop 1
+          | 1 -> 1
+          | _ -> (
+            let _ := put (b, at + 7, n + 2);
+            let _ := cells.store b (at + 8) base;
+            follow b cell base (code.after b (at + 6)) stop 2
+          )
+    | _                          -> 0
+
+// Word literals, products, bitwise AND and OR and left shifts spare x15.
+// A remainder can use it for the quotient. Follow the actual immediate
+// form here: even a divisor of one, a power of two, has no mask.
+let plain : bytes -> u32 -> bool :=
+  | b at -> match cells.load b at with
+    | 0  -> true
+    | 3  -> true
+    | 8  -> true
+    | 9  -> true
+    | 11 -> true
+    | 5  -> match forms.of b at (at + 4) with
+      | forms.lowest _ -> true
+      | _              -> false
+    | _  -> false
+
+let displacement : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b cell base at -> match cells.load b (at + 6) with
+    | op when op = cell -> (
+      let v := cells.load b (at + 8);
+      match constants.definition b v with
+        | from when from = at -> distance b base at v
+        | _                   -> 0
+    )
+    | _                 -> 0
+
+let distance : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base at v -> match cells.load b (reads v) with
+    | 1 when cells.load b (at + 2) = base -> match is_literal b (at + 4) with
+      | true  -> match cells.load b (at + 4) |> constants.low b with
+        | n when n < 254 -> n
+        | _              -> 0
+      | false -> 0
+    | _                                   -> 0
 
 // The place of an i32 mask or unsigned remainder. Leave a shifted
 // operand alone, since it already stands for an extraction.

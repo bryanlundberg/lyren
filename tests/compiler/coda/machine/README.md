@@ -360,6 +360,14 @@ handler the program goes on with the registers that stand on the stack then. An 
 is neither in the memory nor in what is reserved stops the run, and so does a fault without
 a handler.
 
+[Byte runs](../graph/modules/byte_runs.coda) exercise displacements from
+a shared base in x15. The first access can fault too. A later load without
+a reader at the end of memory must still fault. A counted program needs
+a proof for each access before using this form. A remainder using x15 for
+its quotient ends a run, even for a divisor of one. See the selection in
+[scales.lyr](../../../../coda/arch/aarch64/scales.lyr) and the reserved
+pages in [memory.lyr](memory.lyr).
+
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |

@@ -1,5 +1,5 @@
-// How aarch64 gets to the memory of a program. An address is a literal that the
-// instruction holds, or a register that it adds to x28.
+// An address uses a base and an immediate displacement, or a register
+// that the instruction adds to x28.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -31,78 +31,82 @@ let env.package.machine.widths.(beyond, eight, four, one, sixteen, two, width)
 
 let env.package.machine.widths.(end_for, is_inside)
 
-// Where an access goes: to a number that the instruction holds, or to the
-// sum of x28 and a register.
+// Use a base and a displacement or the sum of x28 and a register.
 let {pub} place := (
-  | number   u32
+  | relative (u32, u32)
   | register u32
 )
+
+let number : u32 -> place :=
+  | n -> relative (bank.memory, n)
 
 let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b d many from to -> match many with
       | one     -> match from with
-        | number n   -> encoder.load_byte    b d bank.memory n to
-        | register x -> encoder.load_byte_at b d bank.memory x to
+        | relative (base, n) -> encoder.load_byte b d base n to
+        | register x         -> encoder.load_byte_at b d bank.memory x to
       | two     -> match from with
-        | number n   -> encoder.load_quarter b d bank.memory (n / 2) to
-        | register x -> encoder.load_quarter_at b d bank.memory x to
+        | relative (base, n) -> encoder.load_quarter b d base (n / 2) to
+        | register x         -> encoder.load_quarter_at b d bank.memory x to
       | four    -> match from with
-        | number n   -> encoder.load_half b d bank.memory (n / 4) to
-        | register x -> encoder.load_half_at b d bank.memory x to
+        | relative (base, n) -> encoder.load_half b d base (n / 4) to
+        | register x         -> encoder.load_half_at b d bank.memory x to
       | eight   -> match from with
-        | number n   -> encoder.load b d bank.memory (n / 8) to
-        | register x -> encoder.load_at b d bank.memory x to
+        | relative (base, n) -> encoder.load b d base (n / 8) to
+        | register x         -> encoder.load_at b d bank.memory x to
       | sixteen -> match from with
-        | number n   -> packed.load b d bank.memory (n / 16) to
-        | register x -> packed.load_at b d bank.memory x to
+        | relative (base, n) -> packed.load b d base (n / 16) to
+        | register x         -> packed.load_at b d bank.memory x to
 
 // If the system finds the accesses outside of the memory, a load has to happen for that,
 // even if nobody reads its result. Register 31 keeps nothing, and the one for a float is
 // free between two instructions of the module. A fixed place is known already.
 let {pub} unread : bytes -> width -> place -> u32 -> u32 :=
-  | b many from to -> match from with
-    | number _   -> to
-    | register _ -> match outside.found_by b with
-      | outside.the_code   -> to
-      | outside.the_system -> load b 31 many from to
+  | b many from to -> match outside.found_by b with
+    | outside.the_code   -> to
+    | outside.the_system -> match from with
+      | register _ -> load b 31 many from to
+      | relative (base, _) -> match base with
+        | _ when base = bank.memory -> to
+        | _                         -> load b 31 many from to
 
 let {pub} store : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b x many target to -> match many with
       | one     -> match target with
-        | number n   -> encoder.store_byte    b x bank.memory n to
-        | register y -> encoder.store_byte_at b x bank.memory y to
+        | relative (base, n) -> encoder.store_byte b x base n to
+        | register y         -> encoder.store_byte_at b x bank.memory y to
       | two     -> match target with
-        | number n   -> encoder.store_quarter b x bank.memory (n / 2) to
-        | register y -> encoder.store_quarter_at b x bank.memory y to
+        | relative (base, n) -> encoder.store_quarter b x base (n / 2) to
+        | register y         -> encoder.store_quarter_at b x bank.memory y to
       | four    -> match target with
-        | number n   -> encoder.store_half b x bank.memory (n / 4) to
-        | register y -> encoder.store_half_at b x bank.memory y to
+        | relative (base, n) -> encoder.store_half b x base (n / 4) to
+        | register y         -> encoder.store_half_at b x bank.memory y to
       | eight   -> match target with
-        | number n   -> encoder.store b x bank.memory (n / 8) to
-        | register y -> encoder.store_at b x bank.memory y to
+        | relative (base, n) -> encoder.store b x base (n / 8) to
+        | register y         -> encoder.store_at b x bank.memory y to
       | sixteen -> match target with
-        | number n   -> packed.store b x bank.memory (n / 16) to
-        | register y -> packed.store_at b x bank.memory y to
+        | relative (base, n) -> packed.store b x base (n / 16) to
+        | register y         -> packed.store_at b x bank.memory y to
 
 // The same for a word of 4 or 8 bytes that is the bits of a float, so d and x are
 // registers for floats, see carried.lyr of the machine.
 let {pub} load_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b d many from to -> match many with
       | four -> match from with
-        | number n   -> encoder.load_single b d bank.memory (n / 4) to
-        | register x -> encoder.load_single_at b d bank.memory x to
+        | relative (base, n) -> encoder.load_single b d base (n / 4) to
+        | register x         -> encoder.load_single_at b d bank.memory x to
       | _    -> match from with
-        | number n   -> encoder.load_double b d bank.memory (n / 8) to
-        | register x -> encoder.load_double_at b d bank.memory x to
+        | relative (base, n) -> encoder.load_double b d base (n / 8) to
+        | register x         -> encoder.load_double_at b d bank.memory x to
 
 let {pub} store_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b x many target to -> match many with
       | four -> match target with
-        | number n   -> encoder.store_single b x bank.memory (n / 4) to
-        | register y -> encoder.store_single_at b x bank.memory y to
+        | relative (base, n) -> encoder.store_single b x base (n / 4) to
+        | register y         -> encoder.store_single_at b x bank.memory y to
       | _    -> match target with
-        | number n   -> encoder.store_double b x bank.memory (n / 8) to
-        | register y -> encoder.store_double_at b x bank.memory y to
+        | relative (base, n) -> encoder.store_double b x base (n / 8) to
+        | register y         -> encoder.store_double_at b x bank.memory y to
 
 // In a store register 31 is a zero.
 let {pub} stored : bytes -> u32 -> u32 -> (u32, u32) :=
@@ -127,7 +131,22 @@ let {pub} loop_word := 28 + 2 * 256
 let {pub} reach : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
   | b at v many to -> match cells.load b at with
     | cell when cell = loop_word -> loop_load b v many to
+    | cell when 1 < cell / 256   -> match cell % 256 with
+      | 27 -> consecutive b v (cell / 256 - 2) to
+      | 33 -> consecutive b v (cell / 256 - 2) to
+      | _  -> ordinary b at v many to
     | _                          -> ordinary b at v many to
+
+// A run marked by scales.lyr keeps its native base in x15, out of the
+// way of x16 and x17 used for operands and slots. An unread byte here
+// can still fault, unlike a fixed displacement from bank.memory.
+let consecutive : bytes -> u32 -> u32 -> u32 -> (place, u32) :=
+  | b v n to -> match n with
+    | 0 -> (
+      let (x, next) := bring.value b v bank.spare to;
+      (relative (15, 0), encoder.add b 1 15 bank.memory x next)
+    )
+    | _ -> (relative (15, n), to)
 
 let loop_load : bytes -> u32 -> width -> u32 -> (place, u32) :=
   | b v many to -> match constants.is_known b v with
