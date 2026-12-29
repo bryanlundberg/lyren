@@ -165,7 +165,11 @@ bytes. With an adapter each access compares its address, see
 
 The modules in [glue](glue) stand between the program and the streams of the host. Their
 text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
-[WASI checks](../../.x/wasi_tests.lyr) assemble the text and look for it in a component.
+[WASI checks](../../.x/wasi_tests.lyr) assemble the text and compare it with a
+complete core module section, including the section kind and length. When the
+body fits in one literal, [the writer](part.lyr) knows the length up front
+and writes the header and body directly. It still buffers modules built in
+pieces or specialized to the program.
 With WASI 0.2 they do this:
 
 - `read` asks the host for up to 4,096 bytes and gives them one by one. The end is -1, and

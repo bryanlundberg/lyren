@@ -1,7 +1,7 @@
 // Coda fixtures and vectors in Wasmtime for the driver in wasi_tests.lyr.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // Assemble once in the copied workspace. Hold the text to the printer and the
 // bytes to what the former Wire v1 inputs were as Wire v2 (see wasi/README.md).
@@ -374,3 +374,38 @@ let start_line : bytes -> bytes -> u32 :=
 
 let append_text : bytes -> u32 -> u32 :=
   | text start -> append start (literal text)
+
+// Walk complete sections after the eight-byte component header. The file
+// buffers end with an extra NUL that belongs to neither binary.
+let has_module : bytes -> bytes -> u32 -> bool :=
+  | code piece at -> match true with
+    | _ when size code < at + 3 -> false
+    | _ -> (
+      let (start, n) := section_length code (at + 1) 0 1;
+      match true with
+        | _ when size code - 1 - start < n -> false
+        | _ when is_module code at start n piece -> true
+        | _ -> has_module code piece (start + n)
+    )
+
+let section_length : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | code i n scale -> match true with
+    | _ when size code < i + 2 -> (i, size code)
+    | _ -> (
+      let byte  := get (code, i);
+      let value := n + scale * (byte % 128);
+      match true with
+        | _ when byte < 128 -> (i + 1, value)
+        | _ -> section_length code (i + 1) value (scale * 128)
+    )
+
+let is_module : bytes -> u32 -> u32 -> u32 -> bytes -> bool :=
+  | code at start n piece -> match get (code, at) with
+    | 1 when n = size piece - 1 -> agrees code start piece 0
+    | _ -> false
+
+let agrees : bytes -> u32 -> bytes -> u32 -> bool :=
+  | code i piece j -> match size piece - j with
+      | 1 -> true
+      | _ when get (code, i) = get (piece, j) -> agrees code (i + 1) piece (j + 1)
+      | _                                     -> false
