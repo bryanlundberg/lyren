@@ -103,6 +103,12 @@ let mapped : case.table -> form -> bytes -> bytes :=
     | title -> case.title table text
     | fold  -> case.fold  table text
 
+// Use raw bytes so a damaged sequence cannot be repaired by the test reader.
+let raw_match : form -> bytes -> bytes -> u32 :=
+  | to before after -> match same (mapped (case.prepare 0) to before) after with
+    | true  -> 1
+    | false -> 0
+
 // No code point from here on has another case.
 let last_case := 131072
 
@@ -217,6 +223,15 @@ let written_end : u32 -> u32 :=
 // Two words per row, with keys 1, 256 and 65536.
 let ordered := "\x01\x00\x00xyz\x00\x01\x00abc\x00\x00\x01def"
 
+// Zero for unchanged, one for a simple uppercase mapping, two for
+// a listed one. No other action should be chosen for these hints.
+let selected_action : case_rules.operation -> u32 -> u32 -> u32 :=
+  | to code hint -> match case_rules.select to code hint with
+    | case_rules.unchanged -> 0
+    | case_rules.large     -> 1
+    | case_rules.expanded  -> 2
+    | _                    -> 3
+
 // Two words per action would exhaust the eight MiB arena.
 let uncased : u32 -> u32 :=
   | left -> match left with
@@ -292,11 +307,23 @@ env.test (
   | it "knows which code points have a case and which do not count"
     | expect (case.prepare 0 |> hint_sum) to_be 48975744
 
+  | it "keeps damaged bytes between case mappings"
+    | expect (raw_match lower "A\xff\xce\xa3" "a\xff\xcf\x83") to_be 1
+    | expect (raw_match upper "\xc3\x9f\x80z" "SS\x80Z") to_be 1
+    | expect (raw_match fold "\xc4\xb0\xc0\xdf" "i\xcc\x87\xc0\xdf") to_be 1
+
   | it "maps texts"
     | expect (wrong_row (case.prepare 0) lower lower_rows 1) to_be 0
     | expect (wrong_row (case.prepare 0) upper upper_rows 1) to_be 0
     | expect (wrong_row (case.prepare 0) title title_rows 1) to_be 0
     | expect (wrong_row (case.prepare 0) fold  fold_rows  1) to_be 0
+
+  | it "checks the cased bit before exceptions or expansion hints"
+    | expect (selected_action case_rules.lowering 304  2) to_be 0
+    | expect (selected_action case_rules.folding  7838 4) to_be 0
+    | expect (selected_action case_rules.raising  223  3) to_be 1
+    | expect (selected_action case_rules.raising  223  4) to_be 0
+    | expect (selected_action case_rules.raising  223  5) to_be 2
 
   | it "retains no mapping record for an uncased letter"
     | expect (uncased 1048576) to_be 1
