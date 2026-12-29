@@ -1,0 +1,203 @@
+// env.std.math.wave: the sine, the cosine and the tangent of env.std.math.angle in
+// single numbers, for the angles where one f64 is sure to be the nearest to the
+// answer. As in env.std.math.single an answer is a sum hi + lo and a doubt, and none
+// where the doubt reaches the next f64. Nothing here owns, allocates or fails.
+let env.core.(
+  arith.(bits),
+  array.(array),
+  num.(f64, u32, u64),
+  option.(option),
+)
+let env.std.(math.single)
+
+// The sine of q quarter turns and the pair r, which env.std.math.angle.quarters
+// gives: r is at most an eighth of a turn in size, and off by less than 2^-87 of
+// itself or else by less than 2^-120. After an odd count of quarter turns it is the
+// cosine of r, and after two more the other way about.
+let {pub} sine : (u32, (f64, f64)) -> option f64 :=
+  | (q, r) -> match q & 3 with
+    | 0 -> single.sure (wave 0 r) |> single.times (side r)
+    | 1 -> single.sure (wave 1 r)
+    | 2 -> single.sure (wave 0 r) |> single.times (0 - side r)
+    | _ -> single.sure (wave 1 r) |> single.times (-1)
+
+// 1 with the sign of the first number of r.
+let side : (f64, f64) -> f64 :=
+  | (r, _) -> bits.f64 (bits.u64 r & 0x8000000000000000 | 0x3ff0000000000000)
+
+// The sine of the size of the pair r + w, or for an i of 1 its cosine, as hi + lo
+// and its doubt. With t = k / 64, the sixty-fourth nearest to the size, the size
+// is t + x for an x of at most 2^-7. It is exact in its first number, of which h
+// has the first 26 bits.
+let wave : u32 -> (f64, f64) -> (f64, f64, f64) :=
+  | i (r, w) -> (
+    let g := side (r, w);
+    let s := g * r * 64 + 0x1.8p52;
+    let d := g * r - (s - 0x1.8p52) * 0x1p-6;
+    let h := single.upper d;
+    bent (spot i (u32 (bits.u64 s & 63))) h (d - h + g * w) (d + g * w)
+  )
+
+// The sine of t + x for an x of h + e, with the sine of t in a + b and its cosine in
+// c + f, or else its cosine, with the cosine in a + b and the sine below zero in
+// c + f.
+let bent : (f64, f64, f64, f64) -> f64 -> f64 -> f64 -> (f64, f64, f64) :=
+  | t h e x ->
+    rise t h e x (x * x * cosine_tail (x * x)) (x * x * x * sine_tail (x * x))
+
+// a + b + (c + f) x + (a + b) u + (c + f) v for an x of h + e, a u of cos x - 1 and
+// a v of sin x - x.
+//
+// a and c have no bit below 2^-27, so c h is exact, and a is zero or above it, so
+// hi and what the sum leaves are exact too. Of the rest the term with u is the
+// greatest: it is half of x^2 times a + b, at most 2^-15 of it, and rounds four
+// times, and the sums that hold it three times more. The term with v is a sixth of
+// x^3. The series and the table leave out less than 2^-71 of the answer. The answer
+// is half of a + b or more, or else x itself. So it is off by less than 2^-64 of
+// itself, and the doubt is twice that and what r may be off by.
+let rise : (f64, f64, f64, f64) -> f64 -> f64 -> f64 -> f64 -> f64 -> (f64, f64, f64) :=
+  | (a, b, c, f) h e x u v -> (
+    let p  := c * h;
+    let hi := a + p;
+    let w  := (a + b) * u + (c + f) * v;
+    (hi, p - (hi - a) + (c * e + (b + f * x) + w), hi * 0x1p-63 + 0x1p-118)
+  )
+
+// (cos x - 1) / x^2 and (sin x - x) / x^3 for the square z of an x up to 2^-7, from
+// the terms of their series up to x^6 and x^7. The terms left out are below 2^-56
+// and 2^-57 of them. Their own roundings are among those that rise counts.
+let cosine_tail : f64 -> f64 :=
+  | z -> z * (0x1.5555555555555p-5 - z * 0x1.6c16c16c16c17p-10) - 0.5
+
+let sine_tail : f64 -> f64 :=
+  | z -> z * (0x1.1111111111111p-7 - z * 0x1.a01a01a01a01ap-13) - 0x1.5555555555555p-3
+
+// For the sine: the sine of k / 64 and then its cosine, for a whole k up to 50,
+// each as the multiple of 2^-27 nearest to it and the rest. For the cosine: the
+// cosine and then the sine below zero. No angle up to an eighth of a turn has a
+// greater k, and the table would answer for a k of zero.
+let spot : u32 -> u32 -> (f64, f64, f64, f64) :=
+  | i k -> match i with
+    | 0 -> sines k
+    | _ -> cosines k
+
+let sines : u32 -> (f64, f64, f64, f64) :=
+  | k -> match k with
+    | _ when k < 51 -> (
+      spots[4 * k],
+      spots[4 * k + 1],
+      spots[4 * k + 2],
+      spots[4 * k + 3]
+    )
+    | _             -> (0, 0, 1, 0)
+
+let cosines : u32 -> (f64, f64, f64, f64) :=
+  | k -> match k with
+    | _ when k < 51 -> (
+      spots[4 * k + 2],
+      spots[4 * k + 3],
+      0 - spots[4 * k],
+      0 - spots[4 * k + 1]
+    )
+    | _             -> (1, 0, 0, 0)
+
+let spots : array f64 204 := [
+  0, 0, 1, 0, 0x1.fffabp-7, -0x1.544444ac4aad9p-29, 0x1.fffp-1, 0x1.55549f4a28a28p-29,
+  0x1.ffeaa8p-6, 0x1.77774374657f2p-29, 0x1.ffc0014p-1, 0x1.5527d2b12aedbp-29,
+  0x1.7fdcp-5, 0x1.032fba8a99908p-29, 0x1.ff7006cp-1, -0x1.033098b3b5606p-36,
+  0x1.ffaabp-5, -0x1.112b1254b45b5p-29, 0x1.ff00154p-1, 0x1.49f4d34ca0e1fp-29,
+  0x1.3facb2p-4, -0x1.a5d154ac90c8bp-29, 0x1.fe7034p-1, 0x1.29ef6ee340bcdp-29,
+  0x1.7f701p-4, 0x1.92a8720d7e169p-31, 0x1.fdc06cp-1, -0x1.0328c96737ea5p-30,
+  0x1.bf1b78p-4, 0x1.5a0e475e91842p-30, 0x1.fcf0c8p-1, 0x1.d33623d47af0ep-34,
+  0x1.feaaeep-4, 0x1.d0ddc6b940d35p-29, 0x1.fc01554p-1, -0x1.82a42c925c32cp-29,
+  0x1.1f0d3dp-3, 0x1.ebf3aba9106afp-29, 0x1.faf2228p-1, -0x1.c3b42d0a95671p-29,
+  0x1.3eb313p-3, -0x1.d14c9a5705333p-30, 0x1.f9c340cp-1, -0x1.833bd78e9253ep-29,
+  0x1.5e44fdp-3, -0x1.7b64356f44306p-33, 0x1.f874c3p-1, -0x1.e1130a7194538p-29,
+  0x1.7dc103p-3, -0x1.14352ba952bc7p-33, 0x1.f706bep-1, -0x1.84c791698c80cp-31,
+  0x1.9d252dp-3, 0x1.9d86246710f6p-32, 0x1.f57948cp-1, 0x1.fecf2e3c741a8p-30,
+  0x1.bc6f85p-3, -0x1.239e6698f96a5p-31, 0x1.f3cc7c4p-1, -0x1.30ba484868eb5p-31,
+  0x1.db9e16p-3, -0x1.2968c132e20d7p-33, 0x1.f20073p-1, 0x1.0cc93e6e50106p-30,
+  0x1.faaeedp-3, 0x1.3cc55daea277bp-29, 0x1.f0154ap-1, -0x1.0422bd161f0b3p-30,
+  0x1.0cd00dp-2, -0x1.0c9bca67ec283p-30, 0x1.ee0b1fcp-1, -0x1.f8772037fa47p-32,
+  0x1.1c37d68p-2, -0x1.9ca3c4d73f12p-29, 0x1.ebe215p-1, -0x1.1220b0817cf89p-30,
+  0x1.2b8ddc8p-2, -0x1.e0a5b06eaac76p-29, 0x1.e99a4c4p-1, -0x1.60c9f52264b1cp-31,
+  0x1.3ad1298p-2, -0x1.2c584ffefc2abp-31, 0x1.e733eap-1, 0x1.93d3fa6f5d32bp-33,
+  0x1.4a00c98p-2, 0x1.879e90304774dp-29, 0x1.e4af14cp-1, -0x1.ab76c8b465017p-30,
+  0x1.591bcap-2, -0x1.7429a341c5a2ap-32, 0x1.e20bf48p-1, 0x1.acd6c0f4cfa8ap-29,
+  0x1.6821388p-2, 0x1.1c6bfb44eedcp-29, 0x1.df4ab4p-1, -0x1.4278a278b62ap-29,
+  0x1.7710258p-2, -0x1.44def616ead73p-29, 0x1.dc6b7ecp-1, -0x1.9a9bb7d699371p-31,
+  0x1.85e7a1p-2, 0x1.4134a4b1481d3p-29, 0x1.d96e83p-1, -0x1.1cac47004f215p-30,
+  0x1.94a6be8p-2, 0x1.f546c4a58c7bp-30, 0x1.d653f08p-1, -0x1.837f80bb11b22p-30,
+  0x1.a34c92p-2, -0x1.9d799b0d18872p-29, 0x1.d31bf8cp-1, 0x1.8d7c063cc1ba6p-29,
+  0x1.b1d8308p-2, -0x1.66f4f4b5c4859p-29, 0x1.cfc6cfcp-1, -0x1.ad52609d292acp-29,
+  0x1.c048b18p-2, -0x1.3afd737300cc5p-32, 0x1.cc54aa4p-1, -0x1.4d68d1eb11e9dp-29,
+  0x1.ce9d2ep-2, 0x1.ea528f6d0375fp-29, 0x1.c8c5bf8p-1, 0x1.9c35086acf468p-30,
+  0x1.dcd4c18p-2, -0x1.66b1b2de56724p-29, 0x1.c51a48cp-1, -0x1.d3a28846eed0fp-31,
+  0x1.eaee878p-2, -0x1.da7d080bc4da2p-29, 0x1.c152808p-1, -0x1.a482b06248445p-29,
+  0x1.f8e99e8p-2, -0x1.2a86d1cc4d5eap-31, 0x1.bd6ea3p-1, 0x1.0294f52637799p-29,
+  0x1.0362938p-1, 0x1.c69954b49cca2p-29, 0x1.b96eefp-1, -0x1.4ef7e3eba5c34p-30,
+  0x1.0a4022p-1, -0x1.61efff5bd90e8p-29, 0x1.b553a4p-1, 0x1.0c104e0c7fbcap-29,
+  0x1.110d0c4p-1, 0x1.6d3876ec8c4ccp-30, 0x1.b11d04p-1, 0x1.62a4c623baac4p-29,
+  0x1.17c8e6p-1, -0x1.a2249fd94351ep-30, 0x1.accb528p-1, -0x1.09621a9c1255dp-29,
+  0x1.1e73434p-1, -0x1.c9a8b3dbab80bp-29, 0x1.a85ed44p-1, -0x1.183fa5cc83f39p-30,
+  0x1.250bb94p-1, -0x1.0ee8898570bf7p-30, 0x1.a3d7d04p-1, -0x1.5a8462b46dd76p-30,
+  0x1.2b91decp-1, -0x1.77bde27e8dc77p-29, 0x1.9f368ecp-1, 0x1.912f84b8b7fcfp-29,
+  0x1.32054bp-1, 0x1.48bc4f7dad082p-29, 0x1.9a7b5a4p-1, -0x1.2b35d746e981ap-30,
+  0x1.3865974p-1, 0x1.58a0ab778292bp-31, 0x1.95a67ep-1, 0x1.963f97a0812efp-34,
+  0x1.3eb25d4p-1, -0x1.26558c1be570ep-30, 0x1.90b8478p-1, 0x1.376bdb780a77bp-31,
+  0x1.44eb38p-1, 0x1.cf386ab04a4f8p-29, 0x1.8bb105cp-1, -0x1.a236ff9e707fp-29,
+  0x1.4b0fc48p-1, -0x1.55489efef25fbp-29, 0x1.869108cp-1, 0x1.77a6c62671ffcp-29,
+  0x1.511f9fcp-1, 0x1.7b351ba8fc5e8p-29, 0x1.8158a3p-1, 0x1.916d5ce21746fp-29,
+  0x1.571a698p-1, -0x1.92a64cf1bde26p-29, 0x1.7c0828p-1, -0x1.ec356238e7adbp-30,
+  0x1.5cffc18p-1, -0x1.4070f29a4d324p-29, 0x1.769fec8p-1, -0x1.aadee11827d5dp-29,
+  0x1.62cf498p-1, 0x1.21ac7884899ebp-29, 0x1.712047p-1, -0x1.62261ebda4f5bp-31,
+  0x1.6888a5p-1, -0x1.ecb4d15adf4dep-29, 0x1.6b898fcp-1, -0x1.6104a2dd4a70fp-29
+]
+
+// The tangent of q quarter turns and the pair r: the sine over the cosine, or after
+// an odd count of quarter turns the cosine over the sine, turned about.
+let {pub} tangent : (u32, (f64, f64)) -> option f64 :=
+  | (q, (r, w)) -> (
+    let g := side (r, w);
+    let s := g * r * 64 + 0x1.8p52;
+    let d := g * r - (s - 0x1.8p52) * 0x1p-6;
+    let h := single.upper d;
+    let t := sines (u32 (bits.u64 s & 63));
+    slope q g (pair t h (d - h + g * w) (d + g * w))
+  )
+
+let slope : u32 -> f64 -> ((f64, f64, f64), (f64, f64, f64)) -> option f64 :=
+  | q g (n, m) -> match q & 1 with
+    | 0 -> single.sure (ratio n m) |> single.times g
+    | _ -> single.sure (ratio m n) |> single.times (0 - g)
+
+// The sine and the cosine of t + x from the sine of t in a + b and its cosine in
+// c + f, with one pass over the two series.
+let pair :
+  (f64, f64, f64, f64) -> f64 -> f64 -> f64 -> ((f64, f64, f64), (f64, f64, f64)) :=
+  | t h e x ->
+    both t h e x (x * x * cosine_tail (x * x)) (x * x * x * sine_tail (x * x))
+
+let both :
+  (f64, f64, f64, f64) -> f64 -> f64 -> f64 -> f64 -> f64 ->
+    ((f64, f64, f64), (f64, f64, f64)) :=
+  | t h e x u v -> (rise t h e x u v, fall t h e x u v)
+
+// c + f - (a + b) x + (c + f) u - (a + b) v, as rise has the sine. c is above 0.7
+// and a h below 2^-7.
+let fall : (f64, f64, f64, f64) -> f64 -> f64 -> f64 -> f64 -> f64 -> (f64, f64, f64) :=
+  | (a, b, c, f) h e x u v -> (
+    let o  := a * h;
+    let hi := c - o;
+    let w  := (c + f) * u - (a + b) * v;
+    (hi, c - hi - o + (f - b * x - a * e + w), hi * 0x1p-63 + 0x1p-118)
+  )
+
+// n over d with their doubts, for an n and a d above zero of which one is above
+// 0.7. The quotient is off by what n is, over d, and by what d is, times itself
+// over d. Where d is the small one, 1 / d is below 1.5 times the quotient.
+let ratio : (f64, f64, f64) -> (f64, f64, f64) -> (f64, f64, f64) :=
+  | (n, m, u) (d, f, v) -> match single.over (n, m) (d + f, f - (d + f - d)) with
+    | (q, l) -> (q, l, (u + q * v) * (1 + q) * 0x1.8p0 + q * 0x1p-100)
+
+let env.module := env.std.math.wave
