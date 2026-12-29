@@ -306,7 +306,8 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | cell_word | A word for a loan of a cell. | rejected type at `1` |
 | cell_loan | A cell moves into an argument beside its loan. | rejected ownership at `c` |
 | cell_moved | A cell moves into its own new contents. | rejected ownership at `c` |
-| cell_result | A function gives a loan back. | unsupported expression at `c` |
+| cell_result | A function gives a loan of the caller's cell back. | `value 6` |
+| cell_result_temporary | The call would drop the cell before its returned loan is read. | unsupported expression at `same` |
 | cell_region_escape | Contents of a local arena for an older cell. | unsupported expression at `leaf` |
 | cell_order | A cell made for a call after an owned argument. | unsupported expression at `cell` |
 | cell_nested | A cell in a cell. | unsupported expression at `cell` |
@@ -599,17 +600,16 @@ runs give the same values, and float_guess, whose run gives `true`. It rejects
 float_mixed and float_wider at the same offsets and float_whole_quotient, and
 leaves float_pattern and float_bounded unsupported.
 
-The checker accepts cell_region, cell_second, cell_give, cell_contents, cell_named,
-cell_unmade, cell_piped and cell_piped_write, whose runs give the same values
-and logs. It also accepts cell_result, cell_nested, cell_entry and cell_hidden,
-whose run gives 3. It rejects cell_type, cell_word and cell_wide at the
-generator's offsets, cell_guard for effect at
-`bump` and cell_loan and cell_moved for ownership at the `c` that moves, where
-the generator names the lent one. It does not read `with (alloc r)` around
-these trees, so the events of cell_owned, cell_temporary, cell_failure,
-cell_tail and cell_piped_fails follow from the evaluator's rule that a write
-drops the old contents in the running call, worked out by hand. Nor does it
-read the recursion of cell_cycle.
+Runs agree for cell_region, cell_second, cell_give, cell_contents, cell_named,
+cell_unmade, cell_piped, cell_piped_write, cell_result and cell_hidden (3).
+The checker accepts cell_nested and cell_entry. It leaves cell_result_temporary
+unsupported for region. It rejects cell_type, cell_word and cell_wide at the
+generator's offsets, cell_guard for effect at `bump` and cell_loan and cell_moved
+for ownership at the moved `c`, where the generator names the lent one.
+It does not read `with (alloc r)` around these trees, so the events of cell_owned,
+cell_temporary, cell_failure, cell_tail and cell_piped_fails follow from the
+evaluator's rule that a write drops the old contents in the running call, worked
+out by hand. Nor does it read the recursion of cell_cycle.
 
 Of the generic cases in this table, the checker leaves tail, turn, growth, cycle, moved, foreign, declared, imported, prelude and all five shadow cases unsupported. It rejects region, unbound, disagree, sort and short_sort and accepts the rest.
 The evaluator agrees on same, signed, unit, option, names, unused, unread, product, named, braces, callback, wrapped, deep, piped, cell, plain, lent, field, guessed, key and none.
