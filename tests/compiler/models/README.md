@@ -11,8 +11,8 @@ nobody would miss stops the suite. The whole listing is pinned.
 The [full Lyren scanner](scan/scan.lyr) locates a single nonempty
 replacement target. A second match, even one overlapping the first,
 makes the mutation ambiguous. The suite uses the returned offset to
-edit the model. A failed claim must have both a timeline and a claim
-name. An orphaned or incomplete failure stops the replay.
+edit the model. A failed claim must have both a timeline and a nonblank
+claim name. An orphaned or incomplete failure stops the replay.
 
 | Model | Rules | Listing |
 | --- | --- | --- |
