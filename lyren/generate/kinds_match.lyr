@@ -41,7 +41,12 @@ let refine_ctor_inner : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         | true  -> refine_unary g b ctor_cell first (cell_held g ty) at
       | 8  -> match ty - first < type_primitive_end with
         | false -> (0, 0)
-        | true  -> refine_ptr g b first second (ty - first) at
+        | true  -> (
+          let (ref_inner, arg) := refine_ctor g b second (ty - first) at;
+          match ref_inner with
+            | 0 -> (0, 0)
+            | _ -> (intern_ctor g ctor_ptr first ref_inner 0 at, arg)
+        )
       | 9  -> refine_applied g b first second third ty at
       | 10 -> refine_product g b first second third ty at
       | _  -> (0, 0)
@@ -53,14 +58,6 @@ let refine_unary : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     match ref_inner with
       | 0 -> (0, 0)
       | _ -> (intern_ctor g kind ref_inner 0 0 at, arg)
-  )
-
-let refine_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b base inner ty at -> (
-    let (ref_inner, arg) := refine_ctor g b inner ty at;
-    match ref_inner with
-      | 0 -> (0, 0)
-      | _ -> (intern_ctor g ctor_ptr base ref_inner 0 at, arg)
   )
 
 let refine_outcome : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -114,8 +111,8 @@ let refine_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, 
   | g b owner start count ty at -> match is_product ty with
       | false -> (0, 0)
       | true  -> match true with
-        | _ when opposite (record_owner g ty = owner) -> (0, 0)
-        | _ when opposite (part_count g ty = count)   -> (0, 0)
+        | _ when 0 < record_owner g ty - owner -> (0, 0)
+        | _ when 0 < part_count g ty - count   -> (0, 0)
         | _ -> (
           let mark := ctor_wait_mark g;
           let (ok, arg) := refine_product_parts g b start count 0 ty 0 at;
@@ -154,9 +151,9 @@ let merge_ctor : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g left right at -> match true with
     | _ when left = right                 -> left
     | _ when ctor_kind g left = ctor_open -> right
-    | _ when ctor_kind g right = ctor_open -> left
-    | _ when opposite (ctor_kind g left = ctor_kind g right) -> 0
-    | _ -> merge_same_kind g left right at
+    | _ when ctor_kind g right = ctor_open            -> left
+    | _ when 0 < ctor_kind g left - ctor_kind g right -> 0
+    | _                                               -> merge_same_kind g left right at
 
 let merge_same_kind : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g left right at -> (
@@ -285,18 +282,15 @@ let split_last_ctor : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         (intern_ctor g ctor_ptr type_pointer_base hole 0 at, ty - type_pointer_base)
       | _ when is_writer ty  ->
         (intern_ctor g ctor_ptr type_writer_base  hole 0 at, ty - type_writer_base)
-      | _ when 0 < template_of g ty -> split_template_last g b ty hole at
+      | _ when 0 < template_of g ty -> (
+        let template := template_of g ty - 1;
+        let first    := declared_meaning g template;
+        let (count, last) := push_template_last g b ty first hole 0 at;
+        match count with
+          | 0 -> (0, 0)
+          | _ -> (close_ctor_list g ctor_applied template count at, last)
+      )
       | _                           -> (0, 0)
-  )
-
-let split_template_last : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b ty hole at -> (
-    let template := template_of g ty - 1;
-    let first    := declared_meaning g template;
-    let (count, last) := push_template_last g b ty first hole 0 at;
-    match count with
-      | 0 -> (0, 0)
-      | _ -> (close_ctor_list g ctor_applied template count at, last)
   )
 
 let push_template_last :
@@ -464,8 +458,8 @@ let anti_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b r1 t1 r2 t2 at -> match is_product r2 with
     | false -> 0
     | true  -> match true with
-      | _ when opposite (record_owner g r1 = record_owner g r2) -> 0
-      | _ when opposite (part_count g r1 = part_count g r2)     -> 0
+      | _ when 0 < record_owner g r1 - record_owner g r2 -> 0
+      | _ when 0 < part_count g r1 - part_count g r2     -> 0
       | _ -> (
         let count := part_count g r1;
         let mark  := ctor_wait_mark g;

@@ -639,64 +639,24 @@ let constructor_layout : u32 -> u32 :=
 let constructor_sum : u32 -> u32 :=
   | meaning -> meaning / 65536
 
-let cleanup_arrow : bytes -> u32 -> u32 :=
-  | b ty -> (
-    let inner := first_child b ty;
-    match node_kind b ty with
-      | _ when ty = 0 -> 0
-      | 6 -> match node_detail b ty with
-        | 10 -> ty
-        | 47 -> cleanup_arrow b inner
-        | _  -> 0
-      | 8 when node_detail b ty = 40 -> cleanup_arrow b inner
-      | _                            -> 0
-  )
-
-// A checked cleanup has one declared receiver in its defining module.
-let counted_destructor : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b owner name value -> match true with
-    | _ when opposite (node_kind b value = tree_clauses)         -> false
-    | _ when opposite (node_fact b value = cleanup_type)         -> false
-    | _ when opposite (name_module b owner = name_module b name) -> false
-    | _ -> (
-      let after    := next_sibling b name;
-      let receiver := match node_kind b after with
-        | 19 -> match cleanup_arrow b (first_child b after) with
-          | 0     -> 0
-          | arrow -> first_child b arrow
-        | 12 -> input_type b (first_child b (first_child b (first_child b after)))
-        | _  -> 0;
-      match node_kind b receiver = tree_name with
-        | false -> false
-        | true  -> one_spelling b (node_start b owner) (node_end b owner)
-          (node_start b receiver) (node_end b receiver)
-    )
-
 // A kind_nominal declaration with a planned destructor stores its
 // destructor declaration index plus one in declared_meaning.
+let owner_drop : bytes -> u32 -> u32 :=
+  | g owner -> match true with
+    | _ when opposite (owner - 1 < declared_count g)        -> 0
+    | _ when 0 < declared_kind g (owner - 1) - kind_nominal -> 0
+    | _ -> declared_meaning g (owner - 1)
+
 let nominal_drop_index : bytes -> u32 -> u32 :=
   | g ty -> match true with
     | _ when opposite (is_product ty) -> 0
     | _ when shows_product ty         -> 0
-    | _ -> (
-      let owner := record_owner g ty;
-      match true with
-        | _ when opposite (owner - 1 < declared_count g)               -> 0
-        | _ when opposite (declared_kind g (owner - 1) = kind_nominal) -> 0
-        | _ -> declared_meaning g (owner - 1)
-    )
+    | _                               -> owner_drop g (record_owner g ty)
 
 let entry_mark : bytes -> u32 -> u32 -> u32 :=
-  | g place stop -> (
-    let owner  := load_word g (product_word (place + 1));
-    let custom := match true with
-      | _ when opposite (owner - 1 < declared_count g)               -> false
-      | _ when opposite (declared_kind g (owner - 1) = kind_nominal) -> false
-      | _ -> 0 < declared_meaning g (owner - 1);
-    match custom with
-      | true  -> owner_mark
-      | false -> mark_between g (place + 2) stop
-  )
+  | g place stop -> match owner_drop g (load_word g (product_word (place + 1))) with
+    | 0 -> mark_between g (place + 2) stop
+    | _ -> owner_mark
 
 // A constructor without a payload, whose first field type is zero.
 let nullary : bytes -> u32 -> bool :=
