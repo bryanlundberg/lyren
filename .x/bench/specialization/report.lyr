@@ -1,4 +1,5 @@
 // Measure construction, source generation and specialization separately.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get)
 
@@ -191,26 +192,33 @@ let scale_depth : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
     let pid := io_result (host_fork 0);
     match pid with
       | 0 -> (
-        let _ := scale_modes dir build gen pass depth;
+        let _ := scale_modes (dir, build, gen, pass) (get (depth, 0)) 0 0;
         process_exit 0
       )
       | _ -> finish_part pid "Specialization cases failed.\n"
   )
 
-let scale_modes : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | dir build gen pass depth -> (
-    let repeated := scale_case dir build gen pass "r" depth 0;
-    let _        := scale_case dir build gen pass "R" depth repeated;
-    let distinct := scale_case dir build gen pass "d" depth 0;
-    let _        := scale_case dir build gen pass "D" depth distinct;
-    let _        := scale_case dir build gen pass "O" depth distinct;
-    let fixed    := scale_case dir build gen pass "u" depth 0;
-    scale_case dir build gen pass "U" depth fixed
-  )
+let scale_modes : (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | tools depth column twin -> match column with
+    | 7 -> 0
+    | _ -> (
+      let bytes_id := alloc 2;
+      let (valid, generic_case) := case_id column depth bytes_id;
+      let _    := ensure valid "Invalid specialization case.\n";
+      let next := match generic_case with
+        | false -> scale_case tools bytes_id 0
+        | true  -> (
+          let _ := scale_case tools bytes_id twin;
+          twin
+        );
+      scale_modes tools depth (column + 1) next
+    )
 
-let scale_case : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | dir build gen pass mode depth twin -> (
-    let id       := append (literal mode) (literal depth);
+// Keep the two-byte label for the export index. A copy through buffer
+// would include the host's trailing NUL.
+let scale_case : (u32, u32, u32, u32) -> bytes -> u32 -> u32 :=
+  | (dir, build, gen, pass) bytes_id twin -> (
+    let id       := record_bytes bytes_id 0 2;
     let request  := append id (lf 0);
     let _        := out request;
     let selector := stage_file dir "case.in" request;
@@ -224,7 +232,7 @@ let scale_case : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
     let (stats, size, blocks) := scale_check dir build request (file input) body;
     let disk    := scale_disk output;
     let _       := ensure (disk < 65) "Emitted S0 exceeded 64 KiB on disk.\n";
-    let samples := scale_measure pass input body mode depth;
+    let samples := scale_measure pass input body bytes_id;
     let prefix  := cat id (literal ",") stats;
     let data    := alloc 78;
     let len     := case_fields (size, blocks, disk) samples data;
@@ -261,11 +269,10 @@ let scale_program : u32 -> u32 -> u32 -> (u32, u32, u32) :=
     (sample, bytes_used, scale_disk exe)
   )
 
-let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> (u32, u32, u32, u32) :=
-  | pass input body mode depth -> (
-    let code := 10 * get (mode, 0) + (get (depth, 0) - 48);
-    let t    := alloc 28;
-    let _    := scale_samples t pass input body (10 * code) 0;
+let scale_measure : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, u32) :=
+  | pass input body id -> (
+    let t := alloc 28;
+    let _ := scale_samples t pass input body id 0;
     let (valid, (middle, first, last, peak)) := scale_readings t;
     let _ := ensure valid "Incomplete specialization timing row.\n";
     let _ := ensure (peak < 16385) "Specializer peak exceeded 16 MiB.\n";
@@ -274,12 +281,14 @@ let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> (u32, u32, u32, u32) 
 
 // One table row has a spare word, peak KiB and five sorted times. Use a
 // distinct Hyperfine export index for every case and repetition.
-let scale_samples : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | t pass input body base i -> match i with
+let scale_samples : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | t pass input body id i -> match i with
     | 5 -> 0
     | _ -> (
-      let ns := timed_run pass input body (base + i);
+      let (valid, index) := export_index id i;
+      let _  := ensure valid "Invalid specialization sample.\n";
+      let ns := timed_run pass input body index;
       let _  := ensure (keep_time t 4 (i + 1) ns) "Missing specialization sample.\n";
       let _  := record_peak t 0 pass input body;
-      scale_samples t pass input body base (i + 1)
+      scale_samples t pass input body id (i + 1)
     )

@@ -154,6 +154,10 @@ a bad trailing declaration and an incorrect key before sampling.
   supplies the reference for five single-run Hyperfine launches and five
   separate RSS launches. Each output must match. JSON indices for
   `scale-pass-INDEX.json` are 100 × ASCII letter code + 10 × depth + 0 through 4.
+  The [schedule check](core/check_schedule.lyr) covers the 105 names and
+  the order `r R d D O u U` at each depth. Both `D` and `O` use the body of
+  `d` for comparison. Run it from the root after boot with
+  `"$(cat .work/boot-path)" exec --dialect full .x/bench/specialization/core/check_schedule.lyr`.
 * Zero reported RSS is NA. Initial guards allow 16 MiB for the pass,
   64 KiB allocated for the S0 file and 32 KiB plus 20 bytes per S0 byte
   for the executable. Disk columns measure individual files with `du -sk`.
