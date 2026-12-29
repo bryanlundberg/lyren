@@ -438,23 +438,17 @@ $ lyr build total.lyr --out total
 Without `--out` it is `.work/next/total` in the current directory, named after
 the last file of the command. `--out` never replaces a source file, neither one whose name ends
 in `.lyr` nor one of the unit.
-`.work/next/.cache` keeps the program of each unit under the digest of its
-source, the tools and, on a Mac, the SDK and its linker. The `.key` beside it has
-the whole source and names the others. A unit is `Reused` only if all of that is
-the same, since two sources can have
-[one digest](../../tests/next/twins/README.md). Builds at the same time do not
-disturb each other, also those of one unit: the first one makes the program, and
-the others wait for it.
-The [cache budget](README.md#budget-of-the-cache) applies here too.
-File commands use the budget of the enclosing workspace if dialect discovery
-found it, otherwise 512 MiB. An explicit `--dialect` skips that
-discovery. Pass `--cache SIZE` before the command to override either budget.
-A successful build can evict the cached pair after publishing its output,
-but leaves the pair containing the requested output in place, even if
-that path belonged to a different program.
-Before `run` or `exec` replaces the driver, it keeps the program about to
-start and its key even at zero budget. A later command can evict them.
+A unit is `Reused` from `.work/next/.cache` only if its source, tools and, on a
+Mac, SDK and linker match the `.key` beside it. The key includes the whole source
+since two units can have [one digest](../../tests/next/twins/README.md).
+Concurrent builds of one unit wait for the first to finish.
 You can delete the directory when no build runs.
+
+File commands use the [workspace budget](README.md#budget-of-the-cache) found
+during dialect discovery or 512 MiB if none was found. An explicit `--dialect`
+skips discovery. Pass `--cache SIZE` before the command to override the budget.
+Even at zero, eviction keeps the pair containing the requested output or the
+program about to run. A later command can evict it.
 
 `optimize.log` in the same place has [what the passes of Coda made of each
 function](../../coda/graph/memo.md) in the last builds, at most 5 MB. A unit that has changed so
