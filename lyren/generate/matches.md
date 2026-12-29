@@ -15,9 +15,12 @@ the subject. [Guards](guards.md) have a page of their own.
   checker checks each arm against the result that earlier arms fixed.
   A `none` that nothing typed fixes no type, so the next arm with a value
   tells what it holds: `| false -> none | true -> some n` gives an option of
-  the type of `n`. Such a none is as many zeros as one of a word, so that
-  type must have a payload of one word that copies and holds nothing; any
-  other is unsupported.
+  the type of `n`. Such a none is as many zeros as one of a word, which a
+  payload of one word that copies and holds nothing takes as well. Any other
+  option, of a text, a box or a pair, needs other words for the none, so the
+  arms are lowered a second time against that option, as for the values that
+  arms take below. A match whose arms own what its function holds before the
+  first pass stays unsupported then.
   After an arm of `string`, an arm of `str` is unsupported: the checker
   accepts it where a `str` is expected around the match, which the
   generator does not see, and rejects it anywhere else. The value

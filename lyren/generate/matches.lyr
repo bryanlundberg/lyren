@@ -291,7 +291,10 @@ let constructs : bytes -> u32 -> u32 -> bool :=
 // nothing to check them against, so both registers get back what they had.
 //
 // The first pass over the arms finds what they move from outside the match. If they
-// move something, the second one starts where the first did, see given.lyr.
+// move something, the second one starts where the first did, see given.lyr. So it does
+// where an arm told what the nones before it hold, and then each arm is checked against
+// that option, see after_nones. Places given before the first pass are not given again,
+// so such a match stays unsupported.
 let select_arm :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b subject scrutinee operand first at number -> (
@@ -308,11 +311,24 @@ let select_arm :
     let held      := load_word g generate_attempt;
     let reached   := pause_register g 4;
     let past      := pause_register g 8;
+    let went_on   := load_word g 104;
+    let outer     := load_word g generate_arms_told;
+    let _         := store_word g generate_arms_told 0;
     let gave      := give_places g at;
-    let once      := lower_choice g b subject scrutinee operand first at number;
-    let again     := match gave with
+    let once      := lower_choice g b subject scrutinee operand first at number 0;
+    let told      := load_word g generate_arms_told;
+    let _         := store_word g generate_arms_told outer;
+    let rows      := match gave with
       | true  -> false
       | false -> give_rows g;
+    let _ := match told with
+      | 0           -> 0
+      | _ when gave -> lacking g lacking_expression at
+      | _           -> 0;
+    let again := match true with
+      | _ when generation_failed g -> false
+      | _ when rows                -> true
+      | _                          -> 0 < told;
     let (ty, value) := match again with
       | false -> once
       | true  -> (
@@ -323,7 +339,9 @@ let select_arm :
         let _ := store_word g generate_flat_words flat;
         let _ := store_word g generate_call_rooms rooms;
         let _ := store_word g generate_attempt    held;
-        let (ty, value) := lower_choice g b subject scrutinee operand first at number;
+        let _ := store_word g 104 went_on;
+        let (ty, value) :=
+          lower_choice g b subject scrutinee operand first at number told;
         let _ := match handing g with
           | true  -> take_back g (given_word g 4) at
           | false -> clear_watched_rows g (given_word g 4);
@@ -333,15 +351,21 @@ let select_arm :
     (ty, value)
   )
 
+// The option that the arms of the match being lowered told the nones before them, or
+// zero. The arena keeps this word for it, see arena.lyr.
+let generate_arms_told := 49324
+
+// told is the option that a first pass found for the arms, or zero.
 let lower_choice :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b subject scrutinee operand first at number -> (
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b subject scrutinee operand first at number told -> (
     let marked  := load_word g 100;
     let written := load_word g 112;
     let whole   := marked = first;
-    let checked := match whole with
-      | true  -> written
-      | false -> 0;
+    let checked := match true with
+      | _ when 0 < told -> told
+      | _ when whole    -> written
+      | _               -> 0;
     let direct := match true with
       | _ when handing g      -> false
       | _ when opposite whole -> false
