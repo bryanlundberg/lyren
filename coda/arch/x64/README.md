@@ -487,6 +487,16 @@ in the program behind it 5 percent slower, although each instruction was the sam
 2 to 3 percent larger. The [measurements](../../../.x/bench/optimizer.md#where-functions-begin--2026-12-27)
 have both.
 
+A conditional edge with moves has a branch around the moves and the jump to
+the target. [The lowerer](lower.lyr) uses a two-byte branch when the function
+has no late NaN repairs and the edge has at most three moves. A cycle takes
+one extra step and needs at least two moves, so there are at most four
+steps. Each takes at most 24 bytes, enough for two stores of a literal to
+a stack slot or a vector load and store. The payment of units takes at
+most 13 bytes, the change of room 7 and the jump 5. Together these take at
+most 121 bytes of the 127 that the branch can skip. Longer plans and
+functions that can need repairs keep the four-byte displacement.
+
 On a backward jump to a pure two-way `switch` header (at most a fused comparison and
 eight unspotted literals, with no fuel charges) whose back-edge into the loop needs
 no moves or room changes, [lower.lyr](lower.lyr) can repeat the test in place of the
