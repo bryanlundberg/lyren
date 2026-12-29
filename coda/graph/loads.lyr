@@ -40,6 +40,8 @@ let env.package.graph.stand.(is_constant, operand)
 
 let env.package.graph.joined
 
+let env.package.graph.affine
+
 // The facts of a block stand behind those of the block above it. Ten bytes for each: the
 // width of the access, the value with the address, the one that stands there, the state,
 // and the fact before this one in the list of the address.
@@ -79,6 +81,13 @@ let unread_room := 4
 
 let unread_next := unread + 4 * unread_room
 
+// The last distance for each of 32 buckets, behind unread_next.
+// Use the high bits of the product for the bucket and compare both
+// value numbers. A collision only loses a hit.
+let gaps      := unread_next + 4
+
+let gap_count := 32
+
 // The state of a block whose edges bring several.
 let mixed := 1
 
@@ -92,6 +101,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := cells.clear b lists (lists + 2 * (literals + values));
       let _ := cells.store4 b height 0;
+      let _ := cells.clear b gaps (gaps + 8 * gap_count);
       let _ := open_states b reached count;
       let _ := joined.begin b count;
       let _ := ask_all b reached 1;
@@ -441,8 +451,8 @@ let overwrite_from : bytes -> u32 -> u32 -> u32 :=
         | _ -> overwrite_from b at (k + 1)
     )
 
-// A store to a literal address leaves the words beside it as they were. The last facts about
-// other literal addresses that hold in front of it hold behind it, too.
+// Take the last facts through a store when their bytes are disjoint
+// from its word. Keep the same bound on both queries and new facts.
 let most_carried := 4
 
 let carried_from : u32 -> u32 :=
@@ -458,7 +468,7 @@ let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let addr := cells.load b (slot + 2);
       let _    := match cells.load b (slot + 6) = state with
         | false -> 0
-        | true  -> match is_beside b addr (operand b (at + 2)) with
+        | true  -> match is_beside b addr (operand b (at + 2)) (cells.load b slot) with
           | false -> 0
           | true  -> (
             let known := cells.load b (slot + 4);
@@ -467,19 +477,38 @@ let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       carry b at state after count (k + 1)
     )
 
-// Whether both are literals and no word at one shares a byte with one at the other.
-let is_beside : bytes -> u32 -> u32 -> bool :=
-  | b x y -> match is_constant b x with
-    | false -> false
-    | true  -> match is_constant b y with
-      | false -> false
-      | true  -> (
-        let low  := stand.resolve b x |> stand.low b;
-        let high := stand.resolve b y |> stand.low b;
-        match low - high < 4 with
-          | true  -> false
-          | false -> 3 < high - low
+// An access at x of width w and a store of four bytes at y overlap
+// only if y - x is in [-3, w - 1]. Shift this interval past the wrap
+// before comparing the distance. The actual store can still trap.
+let is_beside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y kind -> match x = y with
+    | true  -> false
+    | false -> (
+      let last := match kind = byte8 with
+        | true  -> 3
+        | false -> 6;
+      last < shifted_gap b x y
+    )
+
+// The definitions of both operands dominate the accesses. Later
+// substitutions cannot change them. Zero cannot prove separation.
+let shifted_gap : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let key  := 1 + x + 65536 * y;
+    let slot := gaps + 8 * ((key * 2654435769) / (4294967295 / gap_count + 1));
+    match cells.load4 b slot = key with
+      | true  -> cells.load4 b (slot + 4)
+      | false -> (
+        let a   := affine.address b y;
+        let c   := affine.address b x;
+        let gap := match affine.difference b a c with
+          | affine.fixed d -> d + 3
+          | affine.unknown -> 0;
+        let _ := cells.store4 b slot key;
+        let _ := cells.store4 b (slot + 4) gap;
+        gap
       )
+  )
 
 // What a store tells. Return the number of facts then.
 let on_store8 : bytes -> u32 -> u32 -> u32 -> u32 :=
