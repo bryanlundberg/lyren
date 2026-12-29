@@ -327,7 +327,8 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | generic_wrapped | Parentheses inside a borrowed pair preserve its type. A parameter of kind `type -> type` takes `option`. | `value 7` |
 | generic_disagree | The signature says `option item` and the clause says `ref item`. | unsupported expression at `take` |
 | generic_sort, generic_short_sort | A parameter of kind `type` cannot take `u32` as an argument. | unsupported expression at `take` |
-| generic_declared, generic_imported, generic_prelude, generic_shadow | A later declaration, renamed import, prelude type or second binder uses the same name. | unsupported expression at `take` |
+| generic_declared, generic_imported, generic_prelude | A later declaration, renamed import or prelude type has the same name. | unsupported expression at `take` |
+| generic_shadow, generic_shadow_effect, generic_shadow_index | A type binder shares its name with a later index, an earlier effect or an earlier index. | unsupported expression at `take` |
 | generic_unbound | The braces bind `item`, but the signature uses `other`. | rejected scope at `other` |
 | generic_deep | Thirteen nested calls. | `value 1` |
 | generic_lent | `greet (same "hey")` for a `str` input, which tells the instance. | `value "hey"` |
@@ -610,8 +611,7 @@ cell_tail and cell_piped_fails follow from the evaluator's rule that a write
 drops the old contents in the running call, worked out by hand. Nor does it
 read the recursion of cell_cycle.
 
-The checker leaves generic_tail, turn, growth, cycle, moved, foreign, declared, imported, prelude and shadow unsupported.
-It rejects region, unbound, disagree, sort and short_sort and accepts the rest.
+The checker leaves generic_tail, turn, growth, cycle, moved, foreign, declared, imported, prelude and all three shadow cases unsupported. It rejects region, unbound, disagree, sort and short_sort and accepts the rest.
 The evaluator agrees on same, signed, unit, option, names, unused, unread, product, named, braces, wrapped, deep, piped, cell, plain, lent, field and guessed.
 It gives values for none, result, many, literal and loan, whose verdicts are the generator's own.
 It gives 9 for owned and fails with `oom` for failure. Both traces follow [lowering](../../../lyren/generate/lowering.md).
