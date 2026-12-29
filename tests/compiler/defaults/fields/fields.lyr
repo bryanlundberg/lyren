@@ -100,6 +100,29 @@ let {pub} check_expect :
     members input start stop at 0 false (status, rule, feature)
   )
 
+// A pending scenario still supplies an id and may be the target of a
+// neighbor. Do not require a verdict or interpret its expected result.
+let {pub} check_pending : bytes -> u32 -> u32 -> () / fail str, diverge :=
+  | input start stop -> members input start stop (stop + 1) 0 false (stop, stop, stop)
+
+// The three names are reserved on the row. A quoted value with the
+// same spelling has no colon and cannot introduce a field.
+let identity_key : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | input first last stop -> (
+    let colon := spaces_end input (last + 1) stop;
+    match colon < stop ∧ colon < slice.len input with
+      | true when input[colon] = 58 -> reserved input first (last - first)
+      | _                           -> false
+  )
+
+let reserved : bytes -> u32 -> u32 -> bool / diverge :=
+  | input first 2 -> bytes_match input first (bytes "id") 0 2
+  | input first 8 -> (
+    let target := bytes_match input first (bytes "neighbor") 0 8;
+    target ∨ bytes_match input first (bytes "scenario") 0 8
+  )
+  | _ _ _ -> false
+
 // Depth one is the row. Only the object opened at expect can
 // supply values at depth two. Skip quoted braces and brackets.
 let members :
@@ -113,8 +136,10 @@ let members :
         let named := decide_bool (
           (first = status) ∨ (first = rule) ∨ (first = feature)
         );
+        let misplaced := 1 < depth ∧ identity_key input first last stop;
         match named with
-          | false -> ()
+          | _ when misplaced -> fail "rows: misplaced identity"
+          | false            -> ()
           | true when stop < at ∧ (depth = 1)          -> ()
           | true when inside ∧ decide_bool (depth = 2) -> ()
           | _ -> fail "rows: misplaced expectation";

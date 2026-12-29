@@ -197,6 +197,21 @@ used to pass just like `"rule":"type"`. Adding `"rule":"entries"` to
 listing unchanged. The [controls](probes/probes.lyr) keep the verdict
 fixed and check the omitted, correct, swapped and combined keys.
 
+## Row identity
+
+The [field reader](fields/fields.lyr) takes `id`, `scenario` and
+`neighbor` only on the row itself. Moving any one of them into another
+object, even inside an array, used to keep the same listing. A pending
+row can be a link target, so check its keys too. A key in the wrong
+place fails after printing the id, before printing the verdict or
+`pending`. Earlier lines stay on stdout. The same words as string
+values in a description are harmless.
+
+The [group controls](groups.lyr) run each input, status and expected
+output through the same asynchronous call. Keeping these checks in a
+loop leaves room under [generator limit 8](../../../lyren/generate/limits.md).
+Extend the loop bound when adding a field case.
+
 ## Reading an expected result
 
 The [field reader](fields/fields.lyr) checks the scope of the verdict

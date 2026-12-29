@@ -54,7 +54,7 @@ let suite_controls : str -> () / async, diverge, fail str, process :=
     repeated_fields dir;
     catalog_roles     dir;
     catalog_scenarios dir;
-    expectations dir;
+    field_cases dir 0;
     dense_input dir;
     dense_rows  dir
   )
@@ -94,74 +94,111 @@ let catalog_scenarios : str -> () / async, fail str, process :=
     catalog_check dir extra 1 "directx replay FAIL rows: unlisted scenario fixture\n"
   )
 
-// A field from a sibling object or from the outer row would give the
-// same final listing as one read from the expected result.
-let byte_result : str -> string -> u8 -> str -> () / async, fail str, process :=
-  | dir fields code result -> (
-    let head := "byte rejected type@3\n{\"id\":\"byte\",\"neighbor\":\"p\",";
-    let tail := "}\n{\"id\":\"p\",\"scenario\":\"expect\"}\n// row byte\n";
-    catalog_check dir "${head}${fields}${tail}" code "byte ${result}\n"
+// Keep one asynchronous call site for the verdict and identity controls.
+// Repeating it per row exhausts the generator's output buffer.
+let field_cases : str -> u32 -> () / async, diverge, fail str, process :=
+  | _ 19  -> ()
+  | dir i -> (
+    let (input, code, expected) := field_case i;
+    catalog_check dir input code expected;
+    field_cases dir (i + 1)
   )
 
-let expectations : str -> () / async, fail str, process :=
-  | dir -> (
+let field_case : u32 -> (string, u8, string) / fail str :=
+  | i when i < 12 -> (
+    let head := "byte rejected type@3\n{\"id\":\"byte\",\"neighbor\":\"p\",";
+    let tail := "}\n{\"id\":\"p\",\"scenario\":\"expect\"}\n// row byte\n";
+    let (fields, code, result) := expectation i;
+    ("${head}${fields}${tail}", code, "byte ${result}\n")
+  )
+  | 12            -> expected_feature 0
+  | 13            -> expected_feature 1
+  | i when i < 17 -> identity_case i
+  | i             -> pending_identity i
+
+let valid :
+  str := "rejected type\np pending\ndefaults: every fixture checked against its row"
+
+let expectation : u32 -> (string, u8, str) / fail str :=
+  | i when i < 5 -> (
     let key   := "\"expect\"\u{9}: ";
     let verb  := "\"status\":\"rejected\"";
     let rule  := "\"rule\":\"type\"";
     let twice := "replay FAIL rows: duplicate field";
     let note  := "\"note\":\"}{[]\"";
     let value := "${key}{${note},${verb},${rule}}";
-    byte_result
-      dir "${value}" 0
-      "rejected type\np pending\ndefaults: every fixture checked against its row";
-    byte_result dir "${value},${key}{}" 1 twice;
-    byte_result dir "${key}{},${value}" 1 twice;
-    byte_result dir "${value},${rule}"  1 twice;
-    byte_result dir "${verb},${value}"  1 twice;
-    misplaced dir
+    match i with
+      | 0 -> (value, 0, valid)
+      | 1 -> ("${value},${key}{}", 1, twice)
+      | 2 -> ("${key}{},${value}", 1, twice)
+      | 3 -> ("${value},${rule}",  1, twice)
+      | _ -> ("${verb},${value}",  1, twice)
   )
-
-let misplaced : str -> () / async, fail str, process :=
-  | dir -> (
+  | i -> (
     let key   := "\"expect\":";
     let verb  := "\"status\":\"rejected\"";
     let rule  := "\"rule\":\"type\"";
     let wrong := "replay FAIL rows: misplaced expectation";
-    byte_result
-      dir "${key}null,${verb},${rule}" 1 "replay FAIL rows: expected an object";
-    byte_result dir "${key}{},${verb},${rule}" 1 wrong;
-    byte_result dir "${verb},${key}{${rule}}"  1 wrong;
-    byte_result dir "${key}{${verb}},${rule}"  1 wrong;
-    nested_fields dir
+    match i with
+      | 5  -> ("${key}null,${verb},${rule}", 1, "replay FAIL rows: expected an object")
+      | 6  -> ("${key}{},${verb},${rule}",   1, wrong)
+      | 7  -> ("${verb},${key}{${rule}}",    1, wrong)
+      | 8  -> ("${key}{${verb}},${rule}",    1, wrong)
+      | 9  -> ("${key}{${verb}},\"other\":{${rule}}",   1, wrong)
+      | 10 -> ("${key}{${verb},\"other\":[{${rule}}]}", 1, wrong)
+      | 11 -> ("\"other\":{${key}{${verb},${rule}}}",   1, wrong)
+      | _  -> fail "missing expectation control"
   )
 
-let nested_fields : str -> () / async, fail str, process :=
-  | dir -> (
-    let key   := "\"expect\":";
-    let verb  := "\"status\":\"rejected\"";
-    let rule  := "\"rule\":\"type\"";
-    let wrong := "replay FAIL rows: misplaced expectation";
-    byte_result dir "${key}{${verb}},\"other\":{${rule}}"   1 wrong;
-    byte_result dir "${key}{${verb},\"other\":[{${rule}}]}" 1 wrong;
-    byte_result dir "\"other\":{${key}{${verb},${rule}}}"   1 wrong;
-    expected_feature dir
+let expected_feature : u32 -> (string, u8, string) :=
+  | i -> (
+    let head   := "generalized unsupported generic@3\n";
+    let row    := "{\"id\":\"generalized\",\"neighbor\":\"p\",";
+    let verb   := "\"status\":\"unsupported\"";
+    let name   := "\"feature\":\"generic\"";
+    let end    := "}\n{\"id\":\"p\",\"scenario\":\"expect\"}\n// row generalized\n";
+    let prefix := "generalized replay FAIL rows: ";
+    match i with
+      | 0 -> (
+        let both := "\"expect\":{${verb},${name}}";
+        ("${head}${row}${both},${name}${end}", 1, "${prefix}duplicate field\n")
+      )
+      | _ -> (
+        let outer := "\"expect\":{${verb}},${name}";
+        ("${head}${row}${outer}${end}", 1, "${prefix}misplaced expectation\n")
+      )
   )
 
-let expected_feature : str -> () / async, fail str, process :=
-  | dir -> (
-    let head := "generalized unsupported generic@3\n";
-    let row  := "{\"id\":\"generalized\",\"neighbor\":\"p\",";
-    let verb := "\"status\":\"unsupported\"";
-    let name := "\"feature\":\"generic\"";
-    let both := "\"expect\":{${verb},${name}}";
-    let end  := "}\n{\"id\":\"p\",\"scenario\":\"expect\"}\n// row generalized\n";
-    catalog_check
-      dir "${head}${row}${both},${name}${end}" 1
-      "generalized replay FAIL rows: duplicate field\n";
-    let outer := "\"expect\":{${verb}},${name}";
-    catalog_check
-      dir "${head}${row}${outer}${end}" 1
-      "generalized replay FAIL rows: misplaced expectation\n"
+// Quoted descriptions cannot supply a key. Try the same move in a
+// pending target, where the previous verdict must already have printed.
+let identity_case : u32 -> (string, u8, string) / fail str :=
+  | i -> (
+    let id    := "\"id\":\"byte\"";
+    let link  := "\"neighbor\":\"p\"";
+    let note  := "\"note\":[\"id\",\"scenario\",\"neighbor\"]";
+    let wrong := "replay FAIL rows: misplaced identity";
+    let (fields, code, message) := match i with
+      | 14 -> ("${id},${note},${link}",       u8 0, valid)
+      | 15 -> ("\"other\":{${id}},${link}",   u8 1, wrong)
+      | 16 -> ("${id},\"other\":[{${link}}]", u8 1, wrong)
+      | _  -> fail "missing identity control";
+    let result := "\"expect\":{\"status\":\"rejected\",\"rule\":\"type\"}";
+    let start  := "byte rejected type@2\n{${fields},${result}}\n";
+    let target := "{\"id\":\"p\",\"scenario\":\"pending\"}\n";
+    ("${start}${target}// row byte\n", code, "byte ${message}\n")
+  )
+
+let pending_identity : u32 -> (string, u8, string) / fail str :=
+  | i -> (
+    let row     := "{\"id\":\"byte\",\"neighbor\":\"p\",";
+    let details := "\"status\":\"rejected\",\"rule\":\"type\"}\n";
+    let first   := "byte rejected type@2\n${row}${details}";
+    let target  := match i with
+      | 17 -> "{\"id\":\"p\",\"other\":[{\"scenario\":\"next\"}]}\n"
+      | 18 -> "{\"other\":{\"id\":\"p\"},\"scenario\":\"next\"}\n"
+      | _  -> fail "missing pending control";
+    let why := "byte rejected type\np replay FAIL rows: misplaced identity\n";
+    ("${first}${target}// row byte\n", 1, "${why}")
   )
 
 let catalog_check : str -> string -> u8 -> string -> () / async, fail str, process :=
