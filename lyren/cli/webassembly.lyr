@@ -1,10 +1,14 @@
+
+
 // The WebAssembly of a target whose source is in the full dialect: a command module for a
 // wasip1 profile and a component for wasip2 and wasip3. next_coda writes the module, as it
 // does for a program of the host. A unit that it refuses goes through the generator, bind
 // and lift. Either way the passes make it short. Nothing else can write one, so a profile
 // gets the same with `optimize` and without.
 let env.core.bool.(bool, false, true)
+
 let env.core.num.(u32)
+
 let env.s0.mem.(alloc)
 
 let wasm_form := (
@@ -24,11 +28,6 @@ let wasm_form_of : u32 -> wasm_form :=
     | 51 -> preview3_component
     | 71 -> preview3_component
     | _  -> other_system
-
-let wasm_writer : wasm_form -> bytes :=
-  | form -> match form with
-    | command_module -> "compile_wasi"
-    | _              -> "compile_component"
 
 let full_wasm : wasm_form -> u32 -> u32 -> u32 -> (u32, product_state) :=
   | form dir path target -> (
@@ -89,6 +88,11 @@ let wasm_input : wasm_form -> u32 -> [u32] :=
     let texts := own_tools [source, ..runtime];
     named_tools coda (named_tools makers (named_tools checks texts))
   )
+
+let wasm_writer : wasm_form -> bytes :=
+  | form -> match form with
+    | command_module -> "compile_wasi"
+    | _              -> "compile_component"
 
 let wasm_unit : wasm_form -> u32 -> bytes -> u32 -> (u32, product_state) :=
   | form target files source -> (
@@ -214,7 +218,24 @@ let short_wasm : wasm_form -> u32 -> u32 :=
     | 0 -> 0
     | _ -> match improved_coda 0 module "small\n" with
       | 0     -> 0
-      | ready -> coda_ask (wasm_writer form) (wasm_line form) (wasm_texts form ready)
+      | ready -> written_wasm form ready
+
+let written_wasm : wasm_form -> u32 -> u32 :=
+  | form ready -> (
+    let writer := wasm_writer form;
+    match ask writer (wasm_line form) (wasm_texts form ready) with
+      | finished wasm   -> wasm
+      | stopped verdict -> match lacks_files form verdict with
+        | true  -> 0
+        | false -> coda_refusal writer verdict
+  )
+
+// next_coda does not know that WASI 0.2 has no files, so its module may ask for functions that
+// the world lacks. Then the way through the generator says what is missing.
+let lacks_files : wasm_form -> u32 -> bool :=
+  | form verdict -> match form with
+    | preview2_component -> starts verdict "W9@"
+    | _                  -> false
 
 // A module of next_coda leaves the first bytes of its memory to the host, and that of the
 // generator has a cell there, see ../../coda/graph/webassembly.md.

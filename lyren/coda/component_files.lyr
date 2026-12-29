@@ -1,0 +1,495 @@
+
+
+// The files of a command in a component of WASI 0.3. The parts of files_rt.lyr, folders_rt.lyr
+// and file_paths.lyr are the same for both hosts, and what they ask of WASI Preview 1 is a
+// function here. It calls `wasi_filesystem`, see "Files of WASI 0.3" in
+// ../../coda/component/README.md, and answers the number that Linux has for an error, or 0.
+//
+// The host answers in the first page of the memory from 1,024 on and puts names behind that.
+// So a program with files has its texts, its frames and its heap from the second page on, and
+// this in front of the answers:
+//
+//   20     the bytes that wait, 964 of them at most
+//   984    the file that a part reads: its handle, and the place in it as an i64 at 992
+//   1000   the same for one that a part writes
+//   1016   the address of the list with the folders of the host, and how many there are
+//
+// A file that the program opens has such a record in a block of the heap. The host has no
+// place in a file, so each call says where it reads or writes. A place below 0 is the end.
+let env.core.bool.(bool, false, true)
+
+let env.core.num.(u32)
+
+let env.s0.mem.(bytes)
+
+let host_page_waits  := 964
+
+let file_read_record := 984
+
+let file_fill_record := 1000
+
+let file_folders_at  := 1016
+
+let file_answer      := 1024
+
+// The numbers of these parts go on behind those of files.lyr. The imports come last, and a
+// module that has one of them has more_folders too.
+let more_first       := 99
+
+let rt_told          := 99
+
+let rt_kept          := 100
+
+let rt_listed        := 101
+
+let more_folders     := 102
+
+let more_open        := 103
+
+let more_make_folder := 104
+
+let more_drop        := 105
+
+let more_drop_folder := 106
+
+let more_move        := 107
+
+let more_link        := 108
+
+let more_point       := 109
+
+let more_facts       := 110
+
+let more_read_link   := 111
+
+let more_list        := 112
+
+let more_read        := 113
+
+let more_write       := 114
+
+let more_next        := 115
+
+let more_end         := 116
+
+let more_forget      := 117
+
+// An import needs a name beside that of the host.
+let more_part_name : u32 -> bytes :=
+  | id -> match id with
+    | 99  -> "rt_told"
+    | 100 -> "rt_kept"
+    | 101 -> "rt_listed"
+    | 102 -> "call_folders"
+    | 103 -> "call_open"
+    | 104 -> "call_make_folder"
+    | 105 -> "call_drop"
+    | 106 -> "call_drop_folder"
+    | 107 -> "call_move"
+    | 108 -> "call_link"
+    | 109 -> "call_point"
+    | 110 -> "call_facts"
+    | 111 -> "call_read_link"
+    | 112 -> "call_list"
+    | 113 -> "call_read"
+    | 114 -> "call_write"
+    | 115 -> "call_next"
+    | 116 -> "call_end"
+    | _   -> "call_forget"
+
+let more_import_types : u32 -> (bytes, bytes) :=
+  | id -> match id with
+    | 102 -> ("i",        "")
+    | 103 -> ("iiiiiii",  "")
+    | 107 -> ("iiiiiii",  "")
+    | 108 -> ("iiiiiiii", "")
+    | 109 -> ("iiiiii",   "")
+    | 110 -> ("iiiii",    "")
+    | 112 -> ("ii",       "")
+    | 113 -> ("ilii", "i")
+    | 114 -> ("ilii", "i")
+    | 115 -> ("i",    "i")
+    | 116 -> ("ii",   "i")
+    | 117 -> ("i",    "")
+    | _   -> ("iiii", "")
+
+let more_origin : u32 -> host_origin :=
+  | id -> match id with
+    | 102 -> host_folders ("wasi_filesystem", more_import_name id)
+    | _ when id - more_open < 15 -> host_wasi (more_import_name id)
+    | _                          -> host_own
+
+// What the module `wasi_filesystem` calls an import, see ../../coda/component/file_calls.lyr.
+let more_import_name : u32 -> bytes :=
+  | id -> match id with
+    | 102 -> "get_directories"
+    | 103 -> "descriptor_open_at"
+    | 104 -> "descriptor_create_directory_at"
+    | 105 -> "descriptor_unlink_file_at"
+    | 106 -> "descriptor_remove_directory_at"
+    | 107 -> "descriptor_rename_at"
+    | 108 -> "descriptor_link_at"
+    | 109 -> "descriptor_symlink_at"
+    | 110 -> "descriptor_stat_at"
+    | 111 -> "descriptor_readlink_at"
+    | 112 -> "descriptor_read_directory"
+    | 113 -> "descriptor_read"
+    | 114 -> "descriptor_write"
+    | 115 -> "descriptor_next"
+    | 116 -> "descriptor_end"
+    | _   -> "descriptor_drop"
+
+let component_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match in_component f with
+    | false -> 0
+    | true  -> (
+      let _ := match host_is_needed o file_close with
+        | true  -> component_emit_close b e o f
+        | false -> 0;
+      let _ := match host_is_needed o file_open with
+        | true  -> component_emit_open b e o f
+        | false -> 0;
+      let _ := component_emit_calls b e o f file_make_folder;
+      match host_is_needed o rt_told with
+        | true  -> component_emit_told b e o f
+        | false -> 0
+    )
+
+// The parts from this one on up to file_read_link that each are one call of the host.
+let component_emit_calls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match file_read_link < id with
+    | true  -> 0
+    | false -> (
+      let _ := match host_is_needed o id with
+        | true  -> component_emit_call b e o f id
+        | false -> 0;
+      component_emit_calls b e o f (id + 1)
+    )
+
+// rt_told(at) -> i32: how the last call of the host ended. The byte at file_answer says
+// whether it failed, and the one at `at` why.
+let component_emit_told : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let at     := ir_begin_words e f 1 1;
+    let lost   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let failed := emit_load8 e f (emit_const32 e f file_answer 0) 0;
+    let _      := host_when e f failed lost good;
+    let _      := ir_enter_block f good;
+    let _      := host_return e f (emit_const32 e f 0 0);
+    let _      := ir_enter_block f lost;
+    let place  := data_intern_bytes e f component_reasons 0 37 0;
+    let table  := emit_const32 e f place 0;
+    let row    := emit_binary e f op_add table (emit_load8 e f at 0) 0;
+    let _      := host_return e f (emit_load8 e f row 0);
+    file_print b e o f rt_told
+  )
+
+// The number that Linux has for each error of the host, in its order. The last one is any
+// other error, which is EIO.
+let component_reasons : bytes :=
+  "\x0d\x72\x09\x10\x23\x7a\x11\x1b\x54\x73\x04\x16\x05\x15\x28\x1f\x5a\x24\x13\x02\x25\x0c\x1c\x14\x27\x83\x5f\x19\x06\x4b\x01\x20\x1e\x1d\x1a\x12\x05"
+
+// The parts have the inputs of the calls of Preview 1. That has the text of a new link in
+// front of the folder.
+let component_emit_call : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> (
+    let (import, count, folder, other, behind) := component_call id;
+    let first := ir_begin_words e f count 1;
+    let _     := component_guard e f (first + folder) (first + other) false;
+    let vl    := match id = file_point with
+      | false -> (
+        let own := ir_vlist_start f;
+        let _   := ir_vlist_push_seq e f first count 0;
+        own
+      )
+      | true  -> (
+        let own := ir_vlist_push e f (first + 2) 0;
+        let _   := ir_vlist_push_seq e f first 2 0;
+        let _   := ir_vlist_push_seq e f (first + 3) 2 0;
+        own
+      );
+    let _ := ir_vlist_push e f (emit_const32 e f file_answer 0) 0;
+    let _ := emit_rt_call_n e f import vl (count + 1) 0 0;
+    let _ := host_return e f (component_told e f behind);
+    file_print b e o f id
+  )
+
+// What a part does with one call of the host: which one that is, how many inputs the part
+// has, where its two folders are among them and where the error is in the answer.
+let component_call : u32 -> (u32, u32, u32, u32, u32) :=
+  | id -> match id with
+    | 72 -> (more_make_folder, 3, 0, 0, 4)
+    | 73 -> (more_drop_folder, 3, 0, 0, 4)
+    | 74 -> (more_drop,        3, 0, 0, 4)
+    | 75 -> (more_move,        6, 0, 3, 4)
+    | 76 -> (more_link,        7, 0, 4, 4)
+    | 77 -> (more_point,       5, 2, 2, 4)
+    | 78 -> (more_facts,     4, 0, 0, 8)
+    | _  -> (more_read_link, 3, 0, 0, 4)
+
+// A path in no folder ends a part here, since the host has no number for that folder and
+// would trap. If `other` is a second folder, that may be none either.
+let component_guard : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | e f folder other negative -> (
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let both := match folder = other with
+      | true  -> folder
+      | false -> emit_binary e f op_or folder other 0;
+    let none := emit_binary e f op_eq both (emit_const32 e f 4294967295 0) 0;
+    let _    := host_when e f none lost good;
+    let _    := ir_enter_block f lost;
+    let why  := emit_load32 e f (emit_const32 e f file_why_at 0) 0;
+    let _    := match negative with
+      | true  -> host_return e f (file_minus e f why)
+      | false -> host_return e f why;
+    ir_enter_block f good
+  )
+
+// The error of a call that has it so many bytes behind file_answer.
+let component_told : bytes -> bytes -> u32 -> u32 :=
+  | e f behind -> (
+    let place := emit_const32 e f (file_answer + behind) 0;
+    emit_rt_call_n e f rt_told (ir_vlist_push e f place 0) 1 1 0
+  )
+
+// file_open(folder, follow, from, count, made, access) -> i32: the handle of what has been
+// opened, or 0 minus the number of an error.
+let component_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let folder := ir_begin_words e f 6 1;
+    let _      := component_guard e f folder folder true;
+    let vl     := ir_vlist_start f;
+    let _      := ir_vlist_push_seq e f folder 6 0;
+    let _      := ir_vlist_push e f (emit_const32 e f file_answer 0) 0;
+    let _      := emit_rt_call_n e f more_open vl 7 0 0;
+    let why    := component_told e f 4;
+    let lost   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let _      := host_when e f why lost good;
+    let _      := ir_enter_block f lost;
+    let _      := host_return e f (file_minus e f why);
+    let _      := ir_enter_block f good;
+    let handle := emit_load32 e f (emit_const32 e f (file_answer + 4) 0) 0;
+    let _      := host_return e f handle;
+    file_print b e o f file_open
+  )
+
+// rt_open(path, follow, made, access, behind, record) -> i32: the address of the record.
+let component_emit_opening : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path   := ir_begin_words e f 6 1;
+    let record := path + 5;
+    let place  := file_push_place e f path 0;
+    let vl     := ir_vlist_push e f (ir_vlist_at f place) 0;
+    let _      := ir_vlist_push e f (path + 1) 0;
+    let _      := ir_vlist_push_range e f (place + 1) 2 0;
+    let _      := ir_vlist_push_seq   e f (path  + 2) 2 0;
+    let handle := emit_rt_call_n e f file_open vl 6 1 0;
+    let lost   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let _      := host_when e f (file_below_zero e f handle) lost good;
+    let _      := ir_enter_block f lost;
+    let _      := host_return e f handle;
+    let _      := ir_enter_block f good;
+    let _      := emit_store32 e f record handle 0;
+    let long   := emit_unary e f op_extend_u (path + 4) 0;
+    let start  := emit_binary e f op_shl long (emit_const64 e f 63 0 0) 0;
+    let _      := emit_store64 e f (component_place e f record) start 0;
+    let _      := host_return e f record;
+    file_print b e o f rt_open
+  )
+
+let component_place : bytes -> bytes -> u32 -> u32 :=
+  | e f record -> file_plus e f record 8
+
+// rt_next(record, to, count) -> i32: the next bytes of a file, and how many they are.
+let component_emit_next : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let record := ir_begin_words e f 3 1;
+    let (came, at) :=
+      component_moved e f more_read record (record + 1) (record + 2);
+    let some := ir_new_block e f 0 0 0;
+    let none := ir_new_block e f 0 0 0;
+    let _    := host_when e f came some none;
+    let _    := ir_enter_block f none;
+    let _    := host_return e f (file_minus e f (component_told e f 4));
+    let _    := ir_enter_block f some;
+    let _    := component_move_on e f record at came;
+    let _    := host_return e f came;
+    file_print b e o f rt_next
+  )
+
+// Read to a range or write one, at the place where the file is. The values are how many bytes
+// went and the place before that.
+let component_moved : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f import record from count -> (
+    let at := emit_load64 e f (component_place e f record) 0;
+    let vl := ir_vlist_push e f (emit_load32 e f record 0) 0;
+    let _  := ir_vlist_push e f at    0;
+    let _  := ir_vlist_push e f from  0;
+    let _  := ir_vlist_push e f count 0;
+    (emit_rt_call_n e f import vl 4 1 0, at)
+  )
+
+// Go on in a file behind so many bytes.
+let component_move_on : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f record at count -> (
+    let more := emit_unary e f op_extend_u count 0;
+    let next := emit_binary e f op_add at more 0;
+    emit_store64 e f (component_place e f record) next 0
+  )
+
+// rt_store(record, from, count) -> i32: give all bytes to a file. A host that takes nothing
+// without an error is EIO.
+let component_emit_store : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let record := ir_begin_words e f 3 1;
+    let loop   := ir_new_i32_block e f 2;
+    let some   := ir_new_block e f 0 0 0;
+    let all    := ir_new_block e f 0 0 0;
+    let went   := ir_new_block e f 0 0 0;
+    let none   := ir_new_block e f 0 0 0;
+    let _      := ir_end_jump f loop (command_pair e f (record + 1) (record + 2)) 2;
+    let _      := ir_enter_block     f loop;
+    let from   := ir_blk_args_vstart f loop;
+    let left   := from + 1;
+    let _      := host_when e f left some all;
+    let _      := ir_enter_block f all;
+    let _      := host_return e f (emit_const32 e f 0 0);
+    let _      := ir_enter_block f some;
+    let (taken, at) := component_moved e f more_write record from left;
+    let _    := host_when e f taken went none;
+    let _    := ir_enter_block f went;
+    let _    := component_move_on e f record at taken;
+    let next := command_pair e f (emit_binary e f op_add from taken 0)
+      (emit_binary e f op_sub left taken 0);
+    let _    := ir_end_jump f loop next 2;
+    let _    := ir_enter_block f none;
+    let why  := component_told e f 4;
+    let lost := emit_const32 e f host_no_progress 0;
+    let _    := host_return e f (host_either e f why why lost);
+    file_print b e o f rt_store
+  )
+
+// rt_kept(path) -> i32: open a file for the program, whose record is a block of the heap.
+let component_emit_kept : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path  := ir_begin_words e f 1 1;
+    let block := req_emit_alloc e f 1 8 0;
+    let some  := ir_new_block e f 0 0 0;
+    let none  := ir_new_block e f 0 0 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let good  := ir_new_block e f 0 0 0;
+    let _     := host_when e f block some none;
+    let _     := ir_enter_block f none;
+    let _     := host_return e f (emit_const32 e f (0 - 12) 0);
+    let _     := ir_enter_block f some;
+    let vl    := ir_vlist_push e f path 0;
+    let _     := file_push_ways e f 0 1 0;
+    let _     := component_push_record e f (emit_const32 e f 0 0) block;
+    let file  := emit_rt_call_n e f rt_open vl 6 1 0;
+    let _     := host_when e f (file_below_zero e f file) lost good;
+    let _     := ir_enter_block f lost;
+    let _     := req_emit_free e f block 1 8 0;
+    let _     := ir_end_jump f good 0 0;
+    let _     := ir_enter_block f good;
+    let _     := host_return e f file;
+    file_print b e o f rt_kept
+  )
+
+// The last inputs of rt_open here: whether each write goes behind the end, and where the
+// record of the file is.
+let component_push_record : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f behind record -> (
+    let _ := ir_vlist_push e f behind 0;
+    ir_vlist_push e f record 0
+  )
+
+// file_close(record) -> i32: the end of a file that the program has opened, which cannot
+// fail.
+let component_emit_close : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let record := ir_begin_words e f 1 1;
+    let _      := component_forget e f (emit_load32 e f record 0);
+    let _      := req_emit_free e f record 1 8 0;
+    let _      := host_return e f (emit_const32 e f 0 0);
+    file_print b e o f file_close
+  )
+
+let component_forget : bytes -> bytes -> u32 -> u32 :=
+  | e f handle ->
+    emit_rt_call_n e f more_forget (ir_vlist_push e f handle 0) 1 0 0
+
+// rt_listed(handle, to) -> i32, see folders_rt.lyr. The host gives one name after the other
+// and never those with only dots.
+let component_emit_listed : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let handle  := ir_begin_words e f 2 1;
+    let first   := ir_vlist_push e f (handle + 1) 0;
+    let answer  := emit_const32 e f file_answer 0;
+    let _       := emit_rt_call_n e f more_list (command_pair e f handle answer) 2 0 0;
+    let stream  := emit_load32 e f answer 0;
+    let future  := emit_load32 e f (file_plus e f answer 4) 0;
+    let loop    := ir_new_i32_block e f 1;
+    let some    := ir_new_block e f 0 0 0;
+    let fits    := ir_new_block e f 0 0 0;
+    let ended   := ir_new_i32_block e f 2;
+    let _       := ir_end_jump f loop first 1;
+    let _       := ir_enter_block     f loop;
+    let to      := ir_blk_args_vstart f loop;
+    let came    := emit_rt_call_n e f more_next (ir_vlist_push e f stream 0) 1 1 0;
+    let zero    := emit_const32 e f 0  0;
+    let fifteen := emit_const32 e f 15 0;
+    let _       := ir_end_test e f (emit_binary e f op_lt_u fifteen came 0) some 0 0
+      ended (command_pair e f to zero) 2;
+    let _    := ir_enter_block f some;
+    let name := emit_load32 e f (file_plus e f answer 16) 0;
+    let long := emit_load32 e f (file_plus e f answer 20) 0;
+    let end  := emit_binary e f op_add (file_plus e f to 1) long 0;
+    let full := command_pair e f to (emit_const32 e f 12 0);
+    let _    := ir_end_test e f
+      (emit_binary e f op_lt_u end (file_heap_end e o f) 0) fits 0 0 ended full 2;
+    let _    := ir_enter_block f fits;
+    let kind := emit_load8 e f answer 0;
+    let _    := emit_store8 e f to (folder_letter e f kind "oodolfo?") 0;
+    let _    := emit_copy e f (file_plus e f to 1) name long 0;
+    let _    := emit_store8 e f end zero 0;
+    let next := file_plus e f end 1;
+    // The last name may come together with the end of the stream.
+    let over := emit_binary e f op_and came fifteen 0;
+    let _    := ir_end_test e f over ended (command_pair e f next zero) 2
+      loop (ir_vlist_push e f next 0) 1;
+    let _     := ir_enter_block     f ended;
+    let stop  := ir_blk_args_vstart f ended;
+    let _     := emit_rt_call_n e f more_end (command_pair e f stream future) 2 1 0;
+    let told  := component_told e f 4;
+    let cause := host_either e f (stop + 1) (stop + 1) told;
+    let given := host_either e f cause (file_minus e f cause) stop;
+    let _     := host_return e f given;
+    file_print b e o f rt_listed
+  )
+
+// Open the folder that the inputs of rt_drop_below name, to list it and to change what is in
+// it, or go to `lost` with the number of an error. A link is ELOOP for the host, but no
+// folder for the program.
+let component_open_below : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f above lost -> (
+    let vl     := ir_vlist_push e f above 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 0 0) 0;
+    let _      := ir_vlist_push_seq e f (above + 1) 2 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 2  0) 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 33 0) 0;
+    let handle := emit_rt_call_n e f file_open vl 6 1 0;
+    let shut   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let _      := host_when e f (file_below_zero e f handle) shut good;
+    let _      := ir_enter_block f shut;
+    let why    := file_minus e f handle;
+    let link   := emit_binary e f op_eq why (emit_const32 e f 40 0) 0;
+    let told   := host_either e f link (emit_const32 e f 20 0) why;
+    let _      := ir_end_jump f lost (ir_vlist_push e f told 0) 1;
+    let _      := ir_enter_block f good;
+    handle
+  )

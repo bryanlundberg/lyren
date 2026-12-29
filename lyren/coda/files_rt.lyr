@@ -25,13 +25,22 @@ let files_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
         | true  -> files_emit_save b e o f
         | false -> 0;
       let _ := match host_is_needed o rt_store with
-        | true  -> files_emit_store b e o f
+        | true  -> match in_component f with
+          | true  -> component_emit_store b e o f
+          | false -> files_emit_store b e o f
         | false -> 0;
       let _ := match host_is_needed o rt_next with
-        | true  -> files_emit_next b e o f
+        | true  -> match in_component f with
+          | true  -> component_emit_next b e o f
+          | false -> files_emit_next b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_kept with
+        | true  -> component_emit_kept b e o f
         | false -> 0;
       let _ := match host_is_needed o rt_open with
-        | true  -> files_emit_open b e o f
+        | true  -> match in_component f with
+          | true  -> component_emit_opening b e o f
+          | false -> files_emit_open b e o f
         | false -> 0;
       let _ := match host_is_needed o rt_reason with
         | true  -> files_emit_reason b e o f
@@ -39,7 +48,8 @@ let files_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
       let _ := match host_is_needed o rt_drawn with
         | true  -> figures_emit_drawn b e o f
         | false -> 0;
-      paths_emit_parts b e o f
+      let _ := paths_emit_parts b e o f;
+      component_emit_parts b e o f
     )
 
 // rt_load(path) -> i32: the text of a file. The bytes come where the heap has never been, so
@@ -107,9 +117,23 @@ let file_minus : bytes -> bytes -> u32 -> u32 :=
 let file_below_zero : bytes -> bytes -> u32 -> u32 :=
   | e f value -> emit_binary e f op_lt_s value (emit_const32 e f 0 0) 0
 
+// Close a file that a part has opened. The value is the number of an error of the host.
 let file_close_now : bytes -> bytes -> u32 -> u32 :=
-  | e f file ->
-    emit_rt_call_n e f file_close (ir_vlist_push e f file 0) 1 1 0
+  | e f file -> file_close_number e f (file_number e f file)
+
+let file_close_number : bytes -> bytes -> u32 -> u32 :=
+  | e f number -> match in_component f with
+    | false -> emit_rt_call_n e f file_close (ir_vlist_push e f number 0) 1 1 0
+    | true  -> (
+      let _ := component_forget e f number;
+      emit_const32 e f 0 0
+    )
+
+// The number that the host has for an open file.
+let file_number : bytes -> bytes -> u32 -> u32 :=
+  | e f file -> match in_component f with
+    | true  -> emit_load32 e f file 0
+    | false -> file
 
 let file_plus : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f value more -> emit_binary e f op_add value (emit_const32 e f more 0) 0
@@ -142,22 +166,34 @@ let file_print : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 // rt_link_text(path) -> i32: the path that a link keeps. That has 4,096 bytes at most.
 let files_emit_link : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let path   := ir_begin_words e f 1 1;
-    let vl     := file_push_place e f path 0;
-    let buffer := emit_const32 e f file_buffer 0;
-    let _      := ir_vlist_push e f buffer 0;
-    let _      := ir_vlist_push e f (emit_const32 e f command_waits 0) 0;
-    let told   := emit_const32 e f file_told_at 0;
-    let _      := ir_vlist_push e f told 0;
-    let error  := emit_rt_call_n e f file_read_link vl 6 1 0;
-    let lost   := ir_new_block e f 0 0 0;
-    let good   := ir_new_block e f 0 0 0;
-    let _      := host_when e f error lost good;
-    let _      := ir_enter_block f lost;
-    let _      := host_return e f (file_minus e f (file_reason_of e f error 0));
-    let _      := ir_enter_block f good;
-    let stop   := emit_binary e f op_add buffer (emit_load32 e f told 0) 0;
-    let _ := ir_end_tail f (rt_fn_base + rt_text_made) (command_pair e f buffer stop) 2;
+    let path := ir_begin_words e f 1 1;
+    let vl   := file_push_place e f path 0;
+    let more := match in_component f with
+      | true  -> 0
+      | false -> (
+        let _ := ir_vlist_push e f (emit_const32 e f file_buffer   0) 0;
+        let _ := ir_vlist_push e f (emit_const32 e f command_waits 0) 0;
+        let _ := ir_vlist_push e f (emit_const32 e f file_told_at  0) 0;
+        3
+      );
+    let error := emit_rt_call_n e f file_read_link vl (3 + more) 1 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let good  := ir_new_block e f 0 0 0;
+    let _     := host_when e f error lost good;
+    let _     := ir_enter_block f lost;
+    let _     := host_return e f (file_minus e f (file_reason_of e f error 0));
+    let _     := ir_enter_block f good;
+    let (from, count) := match in_component f with
+      | true  -> (
+        let place := emit_const32 e f (file_answer + 4) 0;
+        (emit_load32 e f place 0, emit_load32 e f (file_plus e f place 4) 0)
+      )
+      | false -> (
+        let told := emit_load32 e f (emit_const32 e f file_told_at 0) 0;
+        (emit_const32 e f file_buffer 0, told)
+      );
+    let stop := emit_binary e f op_add from count 0;
+    let _ := ir_end_tail f (rt_fn_base + rt_text_made) (command_pair e f from stop) 2;
     let _ := host_needs_part f rt_text_made;
     file_print b e o f rt_link_text
   )
@@ -235,7 +271,7 @@ let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _      := ir_end_jump f loop 0 0;
     let _      := ir_enter_block f tight;
     let buffer := emit_const32 e f file_buffer 0;
-    let few    := file_next e f file buffer (emit_const32 e f command_waits 0);
+    let few    := file_next e f file buffer (emit_const32 e f (waiting_most f) 0);
     let _      := ir_end_test e f (emit_binary e f op_lt_s zero few 0) more 0 0
       last (ir_vlist_push e f few 0) 1;
     let _    := ir_enter_block f more;
@@ -271,23 +307,28 @@ let files_emit_save : bytes -> bytes -> bytes -> bytes -> u32 :=
     let bits := emit_binary e f op_shl how (emit_const32 e f 2 0) 0;
     let made := emit_binary e f op_and (emit_binary e f op_shr_u ways bits 0)
       (emit_const32 e f 15 0) 0;
-    let vl   := ir_vlist_push e f path 0;
-    let _    := ir_vlist_push e f two  0;
-    let _    := ir_vlist_push e f made 0;
-    let _    := ir_vlist_push e f (emit_const32 e f 64 0) 0;
-    let _    := ir_vlist_push e f one 0;
-    let file := emit_rt_call_n e f rt_open vl 5 1 0;
-    let lost := ir_new_block e f 0 0 0;
-    let good := ir_new_block e f 0 0 0;
-    let _    := host_when e f (file_below_zero e f file) lost good;
-    let _    := ir_enter_block f lost;
-    let _    := host_return e f (file_minus e f file);
-    let _    := ir_enter_block f good;
-    let from := ir_vlist_push e f file 0;
-    let _    := ir_vlist_push e f (path + 1) 0;
-    let _    := ir_vlist_push e f (path + 2) 0;
-    let why  := emit_rt_call_n e f rt_store from 3 1 0;
-    let _    := file_end_closed e f file why;
+    let (rights, more) := match in_component f with
+      | true  -> (2, 1)
+      | false -> (64, 0);
+    let record := emit_const32 e f file_fill_record 0;
+    let vl     := ir_vlist_push e f path 0;
+    let _      := ir_vlist_push e f two  0;
+    let _      := ir_vlist_push e f made 0;
+    let _      := ir_vlist_push e f (emit_const32 e f rights 0) 0;
+    let _      := ir_vlist_push e f one 0;
+    let _      := ir_vlist_push_seq e f record more 0;
+    let file   := emit_rt_call_n e f rt_open vl (5 + more) 1 0;
+    let lost   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let _      := host_when e f (file_below_zero e f file) lost good;
+    let _      := ir_enter_block f lost;
+    let _      := host_return e f (file_minus e f file);
+    let _      := ir_enter_block f good;
+    let from   := ir_vlist_push e f file 0;
+    let _      := ir_vlist_push e f (path + 1) 0;
+    let _      := ir_vlist_push e f (path + 2) 0;
+    let why    := emit_rt_call_n e f rt_store from 3 1 0;
+    let _      := file_end_closed e f file why;
     file_print b e o f rt_save
   )
 

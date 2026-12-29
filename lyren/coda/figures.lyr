@@ -1,11 +1,11 @@
 // The time and the random bytes of a command. A module of Preview 1 imports
 // `clock_time_get` and `random_get`, which write to the memory. A component has a function
-// for each number instead, see "Time and random bits" in ../../coda/component/README.md. It
-// has no function for files here, so a program that needs those is refused.
+// for each number instead, see "Time and random bits" in ../../coda/component/README.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// The word at fr_files_off is this for a component, and 1 more for a command with files.
 let figure_component := 2
 
 // Tell the lowering that the command is for a component.
@@ -43,8 +43,37 @@ let lower_time : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
+// When a file has changed. A component has the seconds and the rest of them apart, and in
+// front of both whether the host knows them at all. If not, they are 0.
+let file_changed : bytes -> bytes -> u32 -> (u32, u32) :=
+  | e f at -> match in_component f with
+    | false -> (
+      let place := emit_const32 e f (file_record + 48) at;
+      file_seconds e f (emit_load64 e f place at) at
+    )
+    | true  -> (
+      let known   := emit_load8  e f (emit_const32 e f (file_answer + 64) at) at;
+      let seconds := emit_load64 e f (emit_const32 e f (file_answer + 72) at) at;
+      let rest    := emit_load32 e f (emit_const32 e f (file_answer + 80) at) at;
+      let long    := emit_unary e f op_extend_u known at;
+      (emit_binary e f op_mul seconds long at, emit_binary e f op_mul rest known at)
+    )
+
+// Nanoseconds as seconds, which are an i64, and the rest of them.
+let file_seconds : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f whole at -> (
+    let second  := emit_const64 e f 1000000000 0 at;
+    let seconds := emit_binary e f op_div_u whole second at;
+    let rest    := emit_binary e f op_rem_u whole second at;
+    (seconds, emit_unary e f op_wrap rest at)
+  )
+
 let in_component : bytes -> bool :=
-  | f -> load_word f fr_files_off = figure_component
+  | f -> 1 < load_word f fr_files_off
+
+// Whether the host has most of the first page, see component_files.lyr.
+let keeps_host_page : bytes -> bool :=
+  | f -> load_word f fr_files_off = figure_component + 1
 
 // Fill a range with random bytes. The answer is the number of an error or 0.
 let figure_drawn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

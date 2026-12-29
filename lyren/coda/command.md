@@ -22,6 +22,9 @@ it runs.
 | 4,160 | The texts of the source, and its [tables](tables.lyr) |
 | Behind these | The heads of the heap, the frames, and the heap up to the end of the memory |
 
+A [component](files.md#a-component) with files keeps 964 bytes waiting and has the texts and what
+follows from 65,536 on, since the host answers in the first page.
+
 ## Output
 
 A call of the host costs about as much as writing a hundred bytes to the memory, but the code
@@ -93,8 +96,8 @@ A form without a lowering is `unsupported` with its place, as elsewhere, and the
 compiler that could take over. So this list matters more here than for a program of a
 processor:
 
-- `process` and `net`, whose effects a command does not have, files in a
-  [component](files.md#a-component), and handlers that the program writes for its own effects.
+- `process` and `net`, whose effects a command does not have, and handlers that the program
+  writes for its own effects.
 - A closure that owns something, and a lambda that captures the name of a [function that can
   fail](#functions-that-can-fail).
 - `div` and `rem` of `i128`, and the checked operations of `u128` and `i128`.

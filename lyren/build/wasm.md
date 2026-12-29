@@ -127,9 +127,9 @@ read note.txt -: hello
 
 A module has only the parts of this that its program calls. With `wasip1`, where
 [`next_coda`](../coda/files.md) lowers them, a program that shows the time has 422 bytes, one
-that writes a file and reads it again 3,146, and the one above, which does everything, 13,672.
-With `wasip3` files go through the generator, and the component says each type of the interface
-that it uses. So the second one has 12,487 bytes there.
+that writes a file and reads it again 3,070, and the one above, which does everything, 13,676.
+With `wasip3` they have 1,239, 5,998 and 18,608 bytes. There the component also says each type
+of the interface that it uses, and has the modules that join a file to a stream.
 
 #### Timers
 

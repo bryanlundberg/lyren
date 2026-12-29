@@ -1,6 +1,7 @@
 // What a command of WASI asks of its host beside the streams and the arguments: files, the
 // time and random bytes, for which see figures.lyr. Here are the calls. The functions behind
-// them are in files_rt.lyr and folders_rt.lyr, and files.md says what they promise.
+// them are in files_rt.lyr and folders_rt.lyr, and files.md says what they promise. In a
+// component the parts from file_close on are no imports, see component_files.lyr.
 //
 // The number of an error is the one that Linux has, see file_reasons, since `named` of
 // env.std.host knows those. A part that answers a number or an address gives 0 minus the
@@ -149,7 +150,8 @@ let file_part_name : u32 -> bytes :=
     | 95 -> "rt_copy_file"
     | 96 -> "rt_drop_tree"
     | 97 -> "rt_drop_below"
-    | _  -> "rt_drawn"
+    | 98 -> "rt_drawn"
+    | _  -> more_part_name id
 
 // The inputs of an import in the letters of host_types_of. Each gives the number of an error.
 let file_import_types : u32 -> bytes :=
@@ -175,30 +177,30 @@ let file_import_types : u32 -> bytes :=
 // texts of the parts, once, and an owner for a text that nobody had before.
 let file_note_word : bytes -> bytes -> u32 -> u32 :=
   | b f node -> (
-    let (is_file, gives_text) := file_word b node;
+    let (is_file, gives_text) := file_word b f node;
     let _ := match gives_text with
       | true  -> text_note_join f
       | false -> 0;
     match is_file with
       | false -> 0
-      | true  -> match load_word f fr_files_off with
+      | true  -> match load_word f fr_files_off % 2 with
         | 0 -> (
-          let _ := store_word f fr_files_off 1;
+          let _ := store_word f fr_files_off (load_word f fr_files_off + 1);
           store_word f fr_text_room_off (fr_text_room f + data_record_size 100)
         )
         | _ -> 0
   )
 
 // Whether a name is an operation that may meet one of the errors of file_reasons, and
-// whether it gives a text that nobody had before.
-let file_word : bytes -> u32 -> (bool, bool) :=
-  | b node -> match word_code b node with
-    | 210 -> (true,  true)
-    | 212 -> (true,  true)
-    | 213 -> (true,  true)
-    | code when code - 196 < 3 -> (true,  false)
-    | 202 -> (true,  false)
-    | 208 -> (true,  false)
+// whether it gives a text that nobody had before. Random bytes have no error in a component.
+let file_word : bytes -> bytes -> u32 -> (bool, bool) :=
+  | b f node -> match word_code b node with
+    | 210 -> (true, true)
+    | 212 -> (true, true)
+    | 213 -> (true, true)
+    | code when code - 196 < 3 -> (true, false)
+    | 202 -> (true, false)
+    | 208 -> (opposite (in_component f), false)
     | code when code - 211 < 15 -> (true,  false)
     | _                         -> (false, false)
 
@@ -213,7 +215,7 @@ let lower_command_operation :
       | op_pour_open   -> lower_filled b e f fill_file   arg at
       | op_pour_random -> lower_filled b e f fill_random arg at
       | op_take_time   -> lower_time b e f arg at
-      | op_open_file   -> lower_file b e f arg rt_open at
+      | op_open_file   -> lower_file b e f arg (file_opening f) at
       | op_close_file  -> lower_closed b e f arg at
       | op_pour_file   -> lower_file b e f arg rt_pour      at
       | op_take_text   -> lower_file b e f arg rt_load      at
@@ -234,6 +236,11 @@ let lower_command_operation :
       | op_take_folder -> lower_working b e f arg at
       | _              -> (unsupported e missing_expression at, 0)
   )
+
+let file_opening : bytes -> u32 :=
+  | f -> match in_component f with
+    | true  -> rt_kept
+    | false -> rt_open
 
 // A part that takes a path, and behind it the vec for what the file holds.
 let lower_file : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -272,11 +279,16 @@ let file_signed : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // What the pages of the module are counted by has to know of the heap in time.
 let file_take_room : bytes -> u32 -> u32 -> u32 :=
   | f part at -> match part with
-    | 86 -> 0
-    | _  -> text_take_room f at
+    | 86  -> 0
+    | 100 -> (
+      let _ := text_need f req_bit_alloc;
+      text_need f req_bit_free
+    )
+    | _   -> text_take_room f at
 
 // How a file opens: 1 to go along a link, what may be made and lost, the rights that some
-// hosts hold it to, and 1 to write behind the end.
+// hosts hold it to, and 1 to write behind the end. A component asks for reading with 1 and
+// for writing with 2 in place of the rights, and has the address of a record at the end.
 let file_way := (
   | way_to_read
   | way_to_fill
@@ -284,14 +296,28 @@ let file_way := (
 
 let file_push_way : bytes -> bytes -> file_way -> u32 -> u32 :=
   | e f way at -> (
-    let (made, rights) := match way with
-      | way_to_read -> (0, 16386)
-      | way_to_fill -> (9, 64);
-    let _ := ir_vlist_push e f (emit_const32 e f 1      at) at;
-    let _ := ir_vlist_push e f (emit_const32 e f made   at) at;
-    let _ := ir_vlist_push e f (emit_const32 e f rights at) at;
-    let _ := ir_vlist_push e f (emit_const32 e f 0      at) at;
-    4
+    let (made, rights, access, record) := match way with
+      | way_to_read -> (0, 16386, 1, file_read_record)
+      | way_to_fill -> (9, 64, 2, file_fill_record);
+    match in_component f with
+      | false -> (
+        let _ := file_push_ways e f made rights at;
+        let _ := ir_vlist_push e f (emit_const32 e f 0 at) at;
+        4
+      )
+      | true  -> (
+        let _    := file_push_ways e f made access at;
+        let zero := emit_const32 e f 0 at;
+        let _    := component_push_record e f zero (emit_const32 e f record at);
+        5
+      )
+  )
+
+let file_push_ways : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f made rights at -> (
+    let _ := ir_vlist_push e f (emit_const32 e f 1    at) at;
+    let _ := ir_vlist_push e f (emit_const32 e f made at) at;
+    ir_vlist_push e f (emit_const32 e f rights at) at
   )
 
 let lower_closed : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -331,8 +357,11 @@ let file_push_place : bytes -> bytes -> u32 -> u32 -> u32 :=
     first
   )
 
+// The parts of a component give the number of Linux themselves.
 let file_reason_of : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f error at -> emit_rt_call_n e f rt_reason (ir_vlist_push e f error at) 1 1 at
+  | e f error at -> match in_component f with
+    | true  -> error
+    | false -> emit_rt_call_n e f rt_reason (ir_vlist_push e f error at) 1 1 at
 
 // The words of a result with nothing in it.
 let file_done : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -421,7 +450,8 @@ let lower_saved : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   )
 
 // `take_facts follow path`: the mode as Linux has it, without anybody's rights, the
-// nanoseconds, the size and the seconds. The host puts 64 bytes at file_record.
+// nanoseconds, the size and the seconds. The host puts 64 bytes at file_record, or 104 at
+// file_answer in a component.
 let lower_facts : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> (
     let follow := lower_scalar b e f arg at;
@@ -431,16 +461,18 @@ let lower_facts : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | true  -> (
         let why  := file_look e f path follow at;
         let fine := emit_binary e f op_eq why (emit_const32 e f 0 at) at;
-        let kind := emit_load8 e f (emit_const32 e f (file_record + 16) at) at;
-        let long := emit_binary e f op_shl kind (emit_const32 e f 2 at) at;
         // Four bits for each kind, from the lowest ones on.
+        let (record, behind, modes) := match in_component f with
+          | true  -> (file_answer, 8, 210375718)
+          | false -> (file_record, 16, 2898805344);
+        let kind := emit_load8 e f (emit_const32 e f (record + behind) at) at;
+        let long := emit_binary e f op_shl kind (emit_const32 e f 2 at) at;
         let mode := emit_binary e f op_and
-          (emit_binary e f op_shr_u (emit_const32 e f 2898805344 at) long at)
+          (emit_binary e f op_shr_u (emit_const32 e f modes at) long at)
           (emit_const32 e f 15 at) at;
-        let place := emit_const32 e f (file_record + 48) at;
-        let (seconds, rest) := file_seconds e f (emit_load64 e f place at) at;
+        let (seconds, rest) := file_changed e f at;
         let high := emit_binary e f op_shr_u seconds (emit_const64 e f 32 0 at) at;
-        let size := file_record + 32;
+        let size := record + 32;
         let out  := ir_vlist_push e f fine at;
         let _    := ir_vlist_push e f
           (emit_binary e f op_shl mode (emit_const32 e f 12 at) at) at;
@@ -461,17 +493,12 @@ let file_look : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let vl    := ir_vlist_push e f (ir_vlist_at f place) at;
     let _     := ir_vlist_push e f follow at;
     let _     := ir_vlist_push_range e f (place + 1) 2 at;
-    let _     := ir_vlist_push e f (emit_const32 e f file_record at) at;
-    file_reason_of e f (emit_rt_call_n e f file_facts vl 5 1 at) at
-  )
-
-// Nanoseconds as seconds, which are an i64, and the rest of them.
-let file_seconds : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | e f whole at -> (
-    let second  := emit_const64 e f 1000000000 0 at;
-    let seconds := emit_binary e f op_div_u whole second at;
-    let rest    := emit_binary e f op_rem_u whole second at;
-    (seconds, emit_unary e f op_wrap rest at)
+    match in_component f with
+      | true  -> emit_rt_call_n e f file_facts vl 4 1 at
+      | false -> (
+        let _ := ir_vlist_push e f (emit_const32 e f file_record at) at;
+        file_reason_of e f (emit_rt_call_n e f file_facts vl 5 1 at) at
+      )
   )
 
 // EOPNOTSUPP: Preview 1 has no word for who may do what with a file.

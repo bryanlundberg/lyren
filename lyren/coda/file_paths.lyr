@@ -55,11 +55,14 @@ let paths_emit_place : bytes -> bytes -> bytes -> bytes -> u32 :=
     let empty := emit_binary e f op_eq from stop 0;
     let _     := ir_end_test e f empty ended lost 2 begin 0 0;
     let _     := ir_enter_block f begin;
-    let _     := path_emit_folders e f (path_root e f from stop) stop ended;
-    let _     := ir_enter_block     f ended;
-    let best  := ir_blk_args_vstart f ended;
-    let rest  := path_root e f (best + 1) stop;
-    let _     := path_end_place e f best rest stop;
+    let start := path_root e f from stop;
+    let _     := match in_component f with
+      | true  -> path_emit_listed  e f start stop ended
+      | false -> path_emit_folders e f start stop ended;
+    let _    := ir_enter_block     f ended;
+    let best := ir_blk_args_vstart f ended;
+    let rest := path_root e f (best + 1) stop;
+    let _    := path_end_place e f best rest stop;
     file_print b e o f rt_place
   )
 
@@ -92,7 +95,6 @@ let path_emit_folders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let loop   := ir_new_i32_block e f 3;
     let named  := ir_new_block e f 0 0 0;
     let read   := ir_new_block e f 0 0 0;
-    let behind := ir_new_i32_block e f 1;
     let later  := ir_new_i32_block e f 2;
     let zero   := emit_const32 e f 0 0;
     let first  := ir_vlist_push e f (emit_const32 e f path_first_folder 0) 0;
@@ -116,16 +118,70 @@ let path_emit_folders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _      := ir_vlist_push e f count  0;
     let _      := emit_rt_call_n e f file_folder_name vl 3 1 0;
     let end    := emit_binary e f op_add buffer count 0;
-    let from   := path_root e f buffer end;
+    let _      := path_emit_tried e f start stop buffer end folder most old later;
+    path_end_folder e f later loop folder 1
+  )
+
+// The same with the list that a component gets of all folders. The host counts each question
+// for it as new handles, so it is asked once.
+let path_emit_listed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f start stop ended -> (
+    let loop  := ir_new_i32_block e f 3;
+    let ask   := ir_new_block e f 0 0 0;
+    let known := ir_new_i32_block e f 1;
+    let some  := ir_new_block e f 0 0 0;
+    let later := ir_new_i32_block e f 2;
+    let list  := emit_const32 e f file_folders_at 0;
+    let many  := emit_const32 e f (file_folders_at + 4) 0;
+    let count := emit_load32 e f many 0;
+    let _     := ir_end_test e f count known (ir_vlist_push e f count 0) 1 ask 0 0;
+    let _     := ir_enter_block f ask;
+    let _     := emit_rt_call_n e f more_folders (ir_vlist_push e f list 0) 1 0 0;
+    let asked := emit_load32 e f many 0;
+    let _     := ir_end_jump f known (ir_vlist_push e f asked 0) 1;
+    let _     := ir_enter_block     f known;
+    let all   := ir_blk_args_vstart f known;
+    let row   := emit_load32 e f list 0;
+    let size  := emit_binary e f op_mul all (emit_const32 e f 12 0) 0;
+    let over  := emit_binary e f op_add row size 0;
+    let first := ir_vlist_push e f row 0;
+    let _     := ir_vlist_push e f (emit_const32 e f 4294967295 0) 0;
+    let _     := ir_vlist_push e f start 0;
+    let _     := ir_end_jump f loop first 3;
+    let _     := ir_enter_block     f loop;
+    let place := ir_blk_args_vstart f loop;
+    let most  := place + 2;
+    let old   := command_pair e f (place + 1) most;
+    let _     := ir_end_test e f (emit_binary e f op_eq place over 0) ended old 2
+      some 0 0;
+    let _      := ir_enter_block f some;
+    let folder := emit_load32 e f place 0;
+    let name   := emit_load32 e f (file_plus e f place 4) 0;
+    let long   := emit_load32 e f (file_plus e f place 8) 0;
+    let end    := emit_binary e f op_add name long 0;
+    let _      := path_emit_tried e f start stop name end folder most old later;
+    path_end_folder e f later loop place 12
+  )
+
+// Compare the name of a folder with the path and go to `later` with the better one.
+let path_emit_tried :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f start stop name end folder most old later -> (
+    let behind := ir_new_i32_block e f 1;
+    let from   := path_root e f name end;
     let _      := path_emit_name e f start stop from end behind later old;
     let _      := ir_enter_block     f behind;
     let place  := ir_blk_args_vstart f behind;
     let mine   := command_pair e f folder place;
-    let _      := ir_end_test e f (emit_binary e f op_lt_u place most 0) later old 2
-      later mine 2;
+    ir_end_test e f (emit_binary e f op_lt_u place most 0) later old 2 later mine 2
+  )
+
+// Go on with the next folder, which is so far from this one.
+let path_end_folder : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f later loop folder step -> (
     let _    := ir_enter_block     f later;
     let best := ir_blk_args_vstart f later;
-    let next := ir_vlist_push e f (file_plus e f folder 1) 0;
+    let next := ir_vlist_push e f (file_plus e f folder step) 0;
     let _    := ir_vlist_push_seq e f best 2 0;
     ir_end_jump f loop next 3
   )

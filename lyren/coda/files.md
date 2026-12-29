@@ -2,10 +2,11 @@
 
 [`next_coda`](README.md) · [Commands of WASI](command.md)
 
-A command of WASI Preview 1 answers the effects `fs.read`, `fs.write`, `clock` and `random` of
-[`env.std.host`](../std/next/host.md) and [`env.std.fs`](../std/fs/README.md) itself. Each
-operation is a call of a function that the module has only if something calls it. So a program
-that reads the time takes 422 bytes, and one that writes a file and reads it again 3,146.
+A command of WASI Preview 1 or 0.3 answers the effects `fs.read`, `fs.write`, `clock` and
+`random` of [`env.std.host`](../std/next/host.md) and [`env.std.fs`](../std/fs/README.md)
+itself. Each operation is a call of a function that the module has only if something calls it.
+So a program for Preview 1 that reads the time takes 422 bytes, and one that writes a file and
+reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 and 5,998.
 
 | | |
 | --- | --- |
@@ -15,6 +16,7 @@ that reads the time takes 422 bytes, and one that writes a file and reads it aga
 | [folders_rt.lyr](folders_rt.lyr) | Listing a folder, removing one with all that is in it, and copying a file |
 | [file_paths.lyr](file_paths.lyr) | Which folder of the host a path stands in |
 | [kept_files.lyr](kept_files.lyr) | A file that is open while a function runs |
+| [component_files.lyr](component_files.lyr) | What the four above ask of the host in a component |
 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
@@ -26,7 +28,7 @@ of Preview 1 and in a component of WASI 0.3.
 An operation answers the number that Linux has for an error, since `named` of `env.std.host`
 knows those. WASI has other numbers. A table of 77 bytes in the module translates them, once
 for each program that can meet one, and gives 5 for those that no name of `io_error` tells
-apart.
+apart. The errors of WASI 0.3 have other numbers again, and a component a table of 37 bytes.
 
 A function that answers a length or an address gives 0 minus the number of an error. So a
 call has one result, and one comparison finds the failure.
@@ -59,5 +61,25 @@ caught and the body may fail in ways that only its caller knows.
 A component of WASI 0.2 or 0.3 has a [function for the
 time](../../coda/component/README.md#time-and-random-bits) and one that gives eight random bytes,
 and no import that fills a range. A `J` in place of the `I` of the [request](command.md) asks for
-those. Files are other interfaces there, so a program with `fs.read` or `fs.write` is refused with
-`unsupported effects`, and `lyr build` takes the way through the generator.
+those.
+
+Files are other interfaces there, which only WASI 0.3 has. The module imports the functions of
+[`wasi_filesystem`](../../coda/component/README.md#files-of-wasi-03), and
+[component_files.lyr](component_files.lyr) puts one function in front of each. That takes the
+inputs of the function of Preview 1 with the same task and answers the number that Linux has
+for an error. So reading, saving, listing, copying and the search for a folder are written once
+for both hosts.
+
+- **The program keeps the place in a file.** The host has none, and each call says where it
+  reads or writes. A record of 16 bytes has the handle and the place. That of `fs.open` is a
+  block of the heap, and without room for it the operation fails with the number 12. All other
+  operations need two records at most, one to read and one to write, which are in the first page.
+- **The first page belongs to the host**, which answers there from 1,024 on. So the texts, the
+  frames and the heap of a program with files begin at the second page, and what a program
+  writes waits in 964 bytes in place of 4,096.
+- **A listing comes one entry at a time** and not in records behind each other. `rt_listed` makes
+  the same list of both.
+
+`next_coda` does not know the version of WASI. A program with files for WASI 0.2 becomes a module
+too, but its world has none of these functions, so `compile_component` ends with `W9`. `lyr build`
+then takes the way through the generator, which says that `wasip2` has no files.
