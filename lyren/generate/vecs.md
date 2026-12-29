@@ -91,7 +91,8 @@ value (2, 2, 7, 11)
   by `save empty`, the generator finds the initializer of `save` and
   resolves its names in the scope of that initializer. A later binding
   of `rows` cannot change which vec receives the type. The index runs
-  only when the function is saved.
+  only when the function is saved. If `save empty` itself needs another
+  input, the type reaches the row before that function value is made.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
