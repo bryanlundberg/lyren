@@ -30,7 +30,7 @@ let env.std.io.print
 let env.std.text.copy
 let env.std.text.find
 
-// The first byte is the state of the session, 0 to 2, or 16 to 79 once
+// The first byte is the state of the session, 0 to 2, or 16 to 143 once
 // initialize set flags. The host also sends completed formatter and S0 type
 // queries here for their JSON-RPC replies.
 let main : u32 -> u32 :=
@@ -43,8 +43,8 @@ let main : u32 -> u32 :=
       | 11 -> tool_reply (alloc 830000) tag
       | 12 -> tool_reply (alloc 830000) tag
       | 13 -> tool_reply (alloc 830000) tag
-      | _ when tag - 16 < 64 -> client_message running (tag - 16)
-      | _                    -> client_message running 0
+      | _ when tag - 16 < 128 -> client_message running (tag - 16)
+      | _                     -> client_message running 0
   )
 
 // The formatter's text or error comes back as operation 10 or 11, and
@@ -569,7 +569,11 @@ let capabilities : message -> u32 -> u32 :=
     let related := related_flag request;
     let symbols := "/params/capabilities/textDocument/documentSymbol";
     let nested  := copy.append symbols "/hierarchicalDocumentSymbolSupport";
-    let flags   := rich + hinted + dialect + related + flag_when nested request 32;
+    let tokens  := "/params/capabilities/textDocument/semanticTokens";
+    let updates := copy.append tokens "/requests/full/delta";
+    let delta   := flag_when updates request 64;
+    let extras  := flag_when nested request 32 + delta;
+    let flags   := rich + hinted + dialect + related + extras;
     let _       := write (session_state flags);
     let _       := envelope request;
     let _       := print.text ",\"result\":{\"capabilities\":{";
@@ -586,7 +590,11 @@ let capabilities : message -> u32 -> u32 :=
     let _ := print.text ",\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[";
     let _ := print.text "\"variable\",\"function\",\"type\",\"enumMember\",";
     let _ := print.text "\"property\",\"namespace\"],\"tokenModifiers\":[";
-    let _ := print.text "\"declaration\"]},\"full\":true,\"range\":true}";
+    let _ := print.text "\"declaration\"]},\"full\":";
+    let _ := match delta with
+      | 0 -> print.text "true"
+      | _ -> print.text "{\"delta\":true}";
+    let _ := print.text ",\"range\":true}";
     let _ := match hinted with
       | 0 -> 0
       | _ -> print.text ",\"inlayHintProvider\":true";
@@ -629,7 +637,7 @@ let related_flag : message -> u32 :=
 // inlay hints, flag 2, by setting initializationOptions.inlayHints to true. With
 // initializationOptions.dialect it sets flag 16, and flag 4 for the full dialect.
 // Without that choice the host sets flag 4 for each document. Flag 32 asks
-// for children in document symbols.
+// for children in document symbols. Flag 64 enables semantic token deltas.
 let session_state : u32 -> u32 :=
   | flags -> match flags with
     | 0 -> 1

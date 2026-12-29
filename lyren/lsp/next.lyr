@@ -38,7 +38,7 @@ let is_config : bytes -> bool :=
 
 // The flags are 1 for Markdown hover, 2 for inlay hints, 4 for a source in the full
 // dialect, 8 for related information in diagnostics and 16 for a client that chose
-// the dialect itself. Flag 32 requests child symbols.
+// the dialect itself. Flags 32 and 64 ask for child symbols and token deltas.
 let session : message -> bool :=
   | (message (flags := flags, ..)) -> flags / 4 % 2 = 1
 
@@ -56,6 +56,7 @@ let outline_form := (
   | folds
   | tokens
   | token_range
+  | token_delta
   | selections
   | fixes
   | local_rename
@@ -71,6 +72,7 @@ let {package} offers_outline : message -> bool :=
     | folds        -> true
     | tokens       -> true
     | token_range  -> true
+    | token_delta  -> true
     | selections   -> true
     | fixes        -> true
     | local_rename -> true
@@ -79,16 +81,17 @@ let {package} offers_outline : message -> bool :=
 
 let outline_of : message -> outline_form :=
   | request -> match true with
-    | _ when about "semanticTokens/range" request -> token_range
-    | _ when about "semanticTokens/full" request  -> tokens
-    | _ when about "documentSymbol" request       -> symbols
-    | _ when about "foldingRange" request         -> folds
-    | _ when about "selectionRange" request       -> selections
-    | _ when about "codeAction" request           -> fixes
-    | _ when about "typeDefinition" request       -> type_target
-    | _ when about "prepareRename" request        -> local_rename
-    | _ when about "rename" request               -> local_rename
-    | _                                           -> no_outline
+    | _ when about "semanticTokens/full/delta" request -> token_delta
+    | _ when about "semanticTokens/range" request      -> token_range
+    | _ when about "semanticTokens/full" request       -> tokens
+    | _ when about "documentSymbol" request            -> symbols
+    | _ when about "foldingRange" request              -> folds
+    | _ when about "selectionRange" request            -> selections
+    | _ when about "codeAction" request                -> fixes
+    | _ when about "typeDefinition" request            -> type_target
+    | _ when about "prepareRename" request             -> local_rename
+    | _ when about "rename" request -> local_rename
+    | _                             -> no_outline
 
 let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
   | request dialect text uri -> (
@@ -123,7 +126,8 @@ let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
   | request form points uri text -> match form with
     | symbols      -> symbol_request request
     | folds        -> tree_head 82 request
-    | tokens       -> tree_head 84 request
+    | tokens       -> full_tokens request (alloc 0)
+    | token_delta  -> delta_tokens request
     | local_rename -> rename request text uri
     | type_target  -> send_name 90 request text uri
     | token_range -> (
@@ -144,6 +148,33 @@ let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
         json.print_source (doc_of request) uri
       )
     | no_outline -> 0
+
+// Result IDs are decimal strings of at most ten digits. Any other
+// string can only name an unknown result, so send a fresh full list.
+let delta_tokens : message -> u32 :=
+  | request -> match string_at "/params/previousResultId" request with
+    | json.missing  -> failure request 32602 "Expected a previous result ID"
+    | json.found id -> (
+      let doc := doc_of request;
+      match json.text_width doc id < 11 with
+        | true  -> full_tokens request (json.text_of doc id)
+        | false -> full_tokens request (alloc 0)
+    )
+
+// Operation 27 carries the length and bytes of the previous result ID,
+// then the JSON-encoded request ID. Zero length asks for all tokens.
+let full_tokens : message -> bytes -> u32 :=
+  | request prior -> (
+    let message (flags := flags, ..) := request;
+    match flags / 64 % 2 with
+      | 0 -> tree_head 84 request
+      | _ -> (
+        let _ := write 27;
+        let _ := write (size prior);
+        let _ := print.text prior;
+        identifier request
+      )
+  )
 
 // S keeps the old packet for a flat outline. A tab and 1 ask for children.
 let symbol_request : message -> u32 :=

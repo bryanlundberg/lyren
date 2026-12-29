@@ -580,8 +580,8 @@ the lifecycle state and carry a response. Initialize may instead start
 its reply with 16 plus the session flags: 1 for Markdown hover, 2 for
 inlay hints, 8 for related information in diagnostics and 16 for a client
 that chose the dialect, with 4 for the full one. Flag 32 requests children
-in document symbols. The host keeps that state
-across replies that start with 1 and passes it back as the state byte.
+in document symbols. Flag 64 enables [semantic token deltas](native/#semantic-tokens)
+via operation 27. The host retains flags across replies starting with 1.
 Without flag 16 it sets flag 4 itself for each replay, as the document needs it.
 Operations 3 and 4 exit after
 or before shutdown. Operations 6–8 carry new snapshots and select the S0,

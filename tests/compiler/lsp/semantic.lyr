@@ -54,7 +54,8 @@ let semantic_names : bytes -> u32 :=
     let _  := open_names s0 "let a := 1" "" "";
     let _  := exact (asked_tokens s0) (named_reply 0);
     let _  := exact (range_tokens s0 (0, 4) (0, 5)) (named_reply 0);
-    finish s0 0
+    let _  := finish s0 0;
+    token_deltas path
   )
 
 let semantic_change : client -> u32 -> bytes -> bytes -> u32 :=
@@ -97,4 +98,60 @@ let long_tokens : client -> u32 -> u32 :=
     let head := cat (literal "1,4,1,1,1,0,20,") (number n) (literal ",0,1,0,");
     let tail := cat (number (n + 4)) (literal ",") (number n);
     token_data c (next_bytes (cat head tail (literal ",0,0")))
+  )
+
+// Match complete integers at either end of the array. A range request
+// leaves the full result available even across document slot movement.
+let token_deltas : bytes -> u32 :=
+  | path -> (
+    let c     := launch path;
+    let head  := literal "{\"textDocument\":{\"semanticTokens\":{\"requests\":";
+    let full  := literal "{\"full\":{\"delta\":true}}}}}";
+    let caps  := next_bytes (append head full);
+    let hello := next_session_with c caps "{\"dialect\":\"full\"}";
+    let _     := contains hello "\"full\":{\"delta\":true},\"range\":true";
+    let _     := open_document c "other" "1" (literal "let a := 1");
+    let _     := receive c;
+    let _     := open_names c "let a := 1" "" "";
+    let first := literal "{\"resultId\":\"1\",\"data\":[0,4,1,0,1]}";
+    let _     := exact (asked_tokens c) (named_reply first);
+    let _     := close_document c "other";
+    let _     := range_data c (0, 4) (0, 5) "0,4,1,0,1";
+    let same  := literal "{\"resultId\":\"2\",\"edits\":[]}";
+    let _     := exact (delta_reply c "\"\\u0031\"") (named_reply same);
+    let _     := semantic_change c 2 "let abcdefghijk := 1" "";
+    let _     := expect_delta c "2" "3" "2" "1" "11";
+    let _     := semantic_change c 3 "let abcdefghijk := 1" "\\nlet b := 2";
+    let _     := expect_delta c "3" "4" "5" "0" "1,4,1,0,1";
+    let _     := semantic_change c 4 "let abcdefghijk := 1" "";
+    let _     := expect_delta c "4" "5" "5" "5" "";
+    let _     := contains (delta_reply c "5") "\"code\":-32602";
+    let stale := literal "{\"resultId\":\"6\",\"data\":[0,4,11,0,1]}";
+    let _     := exact (delta_reply c "\"1\"") (named_reply stale);
+    let _     := close_document c "x";
+    let _     := open_names c "let a := 2" "" "";
+    let fresh := literal "{\"resultId\":\"7\",\"data\":[0,4,1,0,1]}";
+    let _     := exact (delta_reply c "\"6\"") (named_reply fresh);
+    let _     := semantic_change c 2 "let bad := (" "";
+    let _     := exact (delta_reply c "\"7\"") (named_reply 0);
+    finish c 0
+  )
+
+let expect_delta : client -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | c prior id start count data -> (
+    let old    := cat (literal "\"") (literal prior) (literal "\"");
+    let head   := cat (literal "{\"resultId\":\"") (literal id) (literal "\",");
+    let edits  := append (literal "\"edits\":[{\"start\":") (literal start);
+    let drop   := append (literal ",\"deleteCount\":") (literal count);
+    let values := cat (literal ",\"data\":[") (literal data) (literal "]}]}");
+    let result := cat head edits (append drop values);
+    exact (delta_reply c (next_bytes old)) (named_reply result)
+  )
+
+let delta_reply : client -> bytes -> u32 :=
+  | c prior -> (
+    let head := document ("semanticTokens/full/delta", "x", "\"id\":7,");
+    let args := append head (literal "},\"previousResultId\":");
+    let _    := submit c (cat args (literal prior) (literal "}}"));
+    receive c
   )

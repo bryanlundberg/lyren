@@ -1,11 +1,12 @@
 // Scratch offsets 4 and 8 hold the end of the dense document index and the
 // size of its live records. After the transfer window come the total size of
-// the trees, the current dialect, a byte per URI and four handles per document.
+// the trees, the current dialect, a byte per URI, the token
+// comparison windows and four handles per document.
 // The URI marks must stay outside the index. During compaction copy_live
 // treats every non-zero word in it as a record handle.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put)
+let env.s0.mem.(bytes, get, put, size)
 
 let trees_word   := 32784
 
@@ -13,17 +14,89 @@ let dialect_word := 32788
 
 let marks_start  := 32792
 
-let index_start  := 65560
+// Compare two compact JSON arrays without allocating per request. The
+// serial alternates between the windows. A slot of zero has no result.
+// These bytes are separate from both the transfer window and the live
+// handles that compaction moves.
+let token_slot   := 65560
 
-let entry_size   := 16
+let token_serial := 65564
+
+let token_end    := 65568
+
+let token_base   := 65572
+
+let token_limit  := 524288
+
+// C0 retains a literal for the life of the host. Copy the fixed JSON
+// fragments once at startup. Each slot holds a length and up to 28 bytes.
+// The slots lie outside the document index, so compaction skips them.
+let rpc_id       := token_base + 2 * token_limit
+
+let rpc_result   := rpc_id     + 32
+
+let null_result  := rpc_result + 32
+
+let close_result := null_result + 32
+
+let full_array   := close_result + 32
+
+let data_key     := full_array + 32
+
+let result_key   := data_key + 32
+
+let after_key    := result_key + 32
+
+let no_edits     := after_key + 32
+
+let edit_start   := no_edits + 32
+
+let delete_key   := edit_start + 32
+
+let edit_data    := delete_key + 32
+
+let close_edit   := edit_data + 32
+
+// The document index follows the last fragment.
+let index_start := close_edit + 32
+
+let entry_size  := 16
 
 let initialize_documents : u32 -> u32 :=
   | _ -> (
     let _ := initialize_driver (index_start - trees_word + 32768 * entry_size);
     let b := scratch 0;
-    let _ := store_word b trees_word 0;
+    let _ := store_word b trees_word   0;
+    let _ := store_word b token_slot   0;
+    let _ := store_word b token_serial 0;
+    let _ := token_pieces b;
     store_word b 4 index_start
   )
+
+let token_pieces : bytes -> u32 :=
+  | b -> (
+    let _ := keep_piece b rpc_id       "{\"jsonrpc\":\"2.0\",\"id\":";
+    let _ := keep_piece b rpc_result   ",\"result\":";
+    let _ := keep_piece b null_result  "null}";
+    let _ := keep_piece b close_result "}}";
+    let _ := keep_piece b full_array   "{\"data\":";
+    let _ := keep_piece b data_key     "\"data\":";
+    let _ := keep_piece b result_key   "{\"resultId\":\"";
+    let _ := keep_piece b after_key    "\",";
+    let _ := keep_piece b no_edits     "\"edits\":[]";
+    let _ := keep_piece b edit_start   "\"edits\":[{\"start\":";
+    let _ := keep_piece b delete_key   ",\"deleteCount\":";
+    let _ := keep_piece b edit_data    ",\"data\":[";
+    keep_piece b close_edit "]}]"
+  )
+
+let keep_piece : bytes -> u32 -> bytes -> u32 :=
+  | b at text -> match size text with
+    | n when n < 29 -> (
+      let _ := store_word b at n;
+      copy_into b text (at + 4) 0 n
+    )
+    | _             -> io_fail "Long token reply fragment.\n"
 
 let lookup : u32 -> (u32, u32) :=
   | uri -> (
@@ -204,11 +277,15 @@ let forget : u32 -> u32 -> u32 :=
       let removed := record_size uri + record_size previous + tree;
       let _       := store_word b 8 (load_word b 8 - removed);
       let _       := store_word b trees_word (load_word b trees_word - tree);
-      let _       := put (b, mark_at slot, get (b, mark_at last));
-      let _       := store_word b slot (load_word b last);
-      let _       := store_word b (slot + 4)  (load_word b (last + 4));
-      let _       := store_word b (slot + 8)  (load_word b (last + 8));
-      let _       := store_word b (slot + 12) (load_word b (last + 12));
+      let _       := match load_word b token_slot with
+        | owner when owner = slot -> store_word b token_slot 0
+        | owner when owner = last -> store_word b token_slot slot
+        | _                       -> 0;
+      let _ := put (b, mark_at slot, get (b, mark_at last));
+      let _ := store_word b slot (load_word b last);
+      let _ := store_word b (slot + 4)  (load_word b (last + 4));
+      let _ := store_word b (slot + 8)  (load_word b (last + 8));
+      let _ := store_word b (slot + 12) (load_word b (last + 12));
       store_word b 4 last
     )
 
@@ -244,3 +321,76 @@ let copy_live : u32 -> u32 -> u32 -> u32 -> u32 :=
       let _    := store_word b i at;
       copy_live dst (i + 4) end next
     )
+
+// V writes [n,n,...] with no whitespace. In the comparison windows
+// replace both brackets by commas. A matched comma completes an integer
+// even if the other array has more entries. The empty array has a single
+// delimiter. All offsets below point to delimiters in the two windows.
+let token_window : u32 -> u32 :=
+  | serial -> token_base + serial % 2 * token_limit
+
+let load_tokens : bytes -> u32 -> u32 -> u32 :=
+  | b at data -> (
+    let n := length data;
+    let _ := read_store (data + 4) b at n;
+    let _ := put (b, at, 44);
+    let _ := put (b, at + n - 1, 44);
+    match n with
+      | 2 -> 0
+      | _ -> n - 1
+  )
+
+// Count equal integers from the front, then compare from the back down
+// to that delimiter. Neither pass splits a number, even for 1 versus 11.
+let token_edit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b old fresh end past -> (
+    let bound := chunk (end, past);
+    let (kept, start) := token_front b old fresh 1 bound 0 0;
+    match true with
+      | _ when kept = end -> match kept = past with
+        | true  -> token_piece no_edits
+        | false -> token_change b fresh kept past start 0
+      | _ -> (
+        let back := token_back b (old + end) (fresh + past) 1 (bound - kept) 0;
+        let gone := removed_tokens b (old + kept) (old + end - back) 0;
+        token_change b fresh kept (past - back) start gone
+      )
+  )
+
+let token_piece : u32 -> u32 :=
+  | at -> (
+    let b := scratch 0;
+    record_bytes b (at + 4) (at + 4 + load_word b at)
+  )
+
+let token_front : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b old fresh i bound kept count -> match true with
+    | _ when bound < i -> (kept, count)
+    | _ when get (b, old + i) = get (b, fresh + i) -> match get (b, old + i) with
+      | 44 -> token_front b old fresh (i + 1) bound i (count + 1)
+      | _  -> token_front b old fresh (i + 1) bound kept count
+    | _                                            -> (kept, count)
+
+let token_back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b old fresh i bound kept -> match true with
+    | _ when bound < i -> kept
+    | _ when get (b, old - i) = get (b, fresh - i) -> match get (b, old - i) with
+      | 44 -> token_back b old fresh (i + 1) bound i
+      | _  -> token_back b old fresh (i + 1) bound kept
+    | _                                            -> kept
+
+let removed_tokens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end count -> match i with
+    | _ when i = end         -> count
+    | _ when get (b, i) = 44 -> removed_tokens b (i + 1) end (count + 1)
+    | _                      -> removed_tokens b (i + 1) end count
+
+let token_change : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b fresh kept past start gone -> (
+    let head := append (token_piece edit_start) (digits start);
+    let drop := cat (token_piece delete_key) (digits gone) (token_piece edit_data);
+    let data := match kept = past with
+      | true  -> 0
+      | false -> record_bytes b (fresh + kept + 1) (fresh + past);
+    cat (append head drop) data (token_piece close_edit)
+  )

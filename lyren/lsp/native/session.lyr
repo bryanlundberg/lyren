@@ -93,12 +93,12 @@ let dispatch : service -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           | 3 -> (process_exit 0, 0)
           | 4 -> (io_fail "exit before shutdown\n", 0)
           | 5 -> (state, resume host b n state data)
-          // Preserve the session flags that initialize set (16 to 79): the
-          // hover format, inlay hints, related information, dialect and outline.
-          | _ when op - 16 < 64 -> (op,    data)
-          | 1 when 15 < state   -> (state, data)
-          | _ when op < 3       -> (op,    data)
-          | _                   -> (io_fail "Invalid initial LSP operation.\n", 0)
+          // Preserve the session flags that initialize set (16 to 143): the
+          // hover format, inlay hints, diagnostics, dialect, outline and token deltas.
+          | _ when op - 16 < 128 -> (op,    data)
+          | 1 when 15 < state    -> (state, data)
+          | _ when op < 3        -> (op,    data)
+          | _                    -> (io_fail "Invalid initial LSP operation.\n", 0)
       )
 
 let resume : service -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -120,10 +120,66 @@ let answer : u32 -> u32 -> u32 -> u32 -> service -> u32 :=
       let op   := first_byte action;
       let data := consume action 1;
       match op with
-        | 1  -> data
-        | 22 -> forget_dialects index_start
-        | _  -> perform op data uri slot doc host
+        | 1               -> data
+        | 22              -> forget_dialects index_start
+        | 27 when 0 < doc -> token_reply host data slot doc
+        | _               -> perform op data uri slot doc host
     )
+
+// Operation 27 keeps one full token array for a client that accepts
+// deltas. V reads the same image as T but leaves the envelope to the host.
+let token_reply : service -> u32 -> u32 -> u32 -> u32 :=
+  | host data slot doc -> (
+    let service (server, _, label, _) := host;
+    let image := match tree_of slot with
+      | 0    -> output_of (next_on_text server label next_parse_tool 73 doc)
+      | tree -> tree;
+    let fd    := io_result (host_memfd label);
+    let _     := send_byte fd 86;
+    let _     := emit_data fd image;
+    let array := required (invoke_next server label next_names_tool fd);
+    let cut   := 1 + first_byte data;
+    let prior := slice data 1 cut;
+    let id    := consume data cut;
+    let begin := token_piece rpc_id;
+    let head  := cat begin id (token_piece rpc_result);
+    match first_byte array with
+      | 110 -> append head (token_piece null_result)
+      | 91  -> cat head (cached_tokens slot prior array) (token_piece close_result)
+      | _   -> io_fail "Invalid semantic token array.\n"
+  )
+
+// Only an exact ID from this open document permits a delta. Another
+// document, a stale ID or a fresh full request receives the whole array.
+// Larger replies bypass the cache. The serial never wraps within a session.
+let cached_tokens : u32 -> u32 -> u32 -> u32 :=
+  | slot prior array -> (
+    let b      := scratch 0;
+    let serial := load_word b token_serial;
+    match true with
+      | _ when token_limit < length array -> append (token_piece full_array) array
+      | _ when serial = 4294967295        -> append (token_piece full_array) array
+      | _ -> (
+        let fresh := token_window (serial + 1);
+        let past  := load_tokens b fresh array;
+        let end   := load_word b token_end;
+        let part  := match use_tokens b slot prior serial with
+          | false -> append (token_piece data_key) array
+          | true  -> token_edit b (token_window serial) fresh end past;
+        let _     := store_word b token_slot slot;
+        let _     := store_word b token_serial (serial + 1);
+        let _     := store_word b token_end past;
+        let id    := digits (serial + 1);
+        let first := cat (token_piece result_key) id (token_piece after_key);
+        append first part
+      )
+  )
+
+let use_tokens : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b slot prior serial -> match length prior with
+    | 0 -> false
+    | _ when load_word b token_slot = slot -> same prior (digits serial)
+    | _                                    -> false
 
 // Run the host operation that the router asked for, then the stage that
 // renders its reply. The service fills much of a native frame, so this

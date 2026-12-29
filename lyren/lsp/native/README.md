@@ -356,6 +356,29 @@ The first delta counts from the beginning of the document. An empty range
 has no tokens. A reversed range or a position inside a surrogate pair is
 an invalid request (`-32602`).
 
+When a client sets
+`textDocument.semanticTokens.requests.full.delta` to true in its
+capabilities, the server advertises `full: { "delta": true }`. Full results
+can then include a string `resultId`. A client passes it as
+`previousResultId` to `textDocument/semanticTokens/full/delta`. A missing
+ID or a value of the wrong type is invalid. A stale ID gets a full result.
+
+The host keeps one result per session, tied to an open document. It compares
+the two arrays of integers, skipping the common prefix and suffix. A newline
+before the first declaration changes just the first integer. The reply for
+an insertion there can be
+`{"resultId":"2","edits":[{"start":0,"deleteCount":1,"data":[1]}]}`.
+An unchanged array has no edits. A range request leaves the result ID
+alone. Closing the owning document invalidates it.
+
+Operation 27 carries a byte count, that many bytes of a decoded previous
+ID (zero for a full request or an ID longer than ten bytes), then the
+encoded request ID. The host sends V and the current tree image to
+`lsp_names`. The filter computes the same array as T and writes just that
+array or `null`. Two alternating 512 KiB windows in the host hold the
+compact arrays across record compactions. A larger array travels in full
+without an ID.
+
 [relative]: https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens
 
 ## Resource and failure behavior
