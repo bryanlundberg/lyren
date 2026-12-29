@@ -130,6 +130,11 @@ compares each one with those before. For more it keeps
 If two of these hashes meet, somebody chose the names for that. Then the names go into a
 [tree](tree.md), and n of them take n log n comparisons at most.
 
+Compact encoding (`encode`, `indented 0` and `add 0`) merges adjacent delimiters, quotes
+and literal tokens into single builder appends rather than writing them byte by byte. A
+caller-provided builder may therefore grow in larger steps when storage is tight, while a
+refused append still fails with `oom` and leaves a prefix of the text.
+
 ```text
 parse (encode x) = x, if x has finite numbers, no name twice and at most 128 levels
 encode (parse (encode x)) = encode x, with such an x

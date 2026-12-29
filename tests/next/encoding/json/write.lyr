@@ -4,7 +4,7 @@ let env.core.(
   bool.(false, true),
   effect.(attempt, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut),
+  mem.(alloc, arena, mut, ref),
   num.(f64, u32),
   option.(none, some),
   result.(err, ok),
@@ -47,13 +47,17 @@ let main :=
     with it "writes compact objects and arrays across value positions"
       let last_a := "[{\"a\":null},{\"a\":true},{\"a\":false},{\"a\":[]},"
       let last_b := "{\"a\":{}},{\"a\":\"\\n\"},{\"a\":null},{\"a\":[\"x\",\"y\"]},"
-      let last_c := "{\"a\":{\"k\":\"v\"}}]"
+      let last_c := "{\"a\":{\"k\":\"v\"}},{\"a\":[{}]}]"
       expect (json.encode (compact_last_cases ())) "${last_a}${last_b}${last_c}"
       let mid_a := "{\"a\":null,\"b\":true,\"c\":false,\"d\":[],\"e\":{},"
-      let mid_b := "\"f\":\"\\n\",\"g\":null,\"h\":[\"x\",1,\"y\",{},{\"k\":2}],"
+      let mid_b :=
+        "\"f\":\"\\n\",\"g\":null,\"h\":[\"x\",{\"k\":1},1,\"y\",{},{\"k\":2}],"
       let mid_c := "\"i\":{\"k\":3},\"j\":2.0}"
       expect (json.encode (compact_mid_cases ())) "${mid_a}${mid_b}${mid_c}"
-      expect (parse_empty_keys ()) "dup:ok|9|none"
+      let one_obj := items (cons (members nil, nil))
+      expect (json.encode one_obj) "[{}]"
+      expect (parse_empty_keys ()) "has a second value for a name at offset 6:ok|9|none"
+      expect (add_oom_prefix   ()) "oom:{\"a\":null,\"|ok:{\"a\":null,\"b\":1}"
 
 let lines : str := raw """
   {
@@ -123,7 +127,9 @@ let compact_last_cases : () -> json / alloc, fail oom :=
     let nan_v : f64 := 0.0 / 0.0;
     let obj_k  := members (cons (("k", text "v"), nil));
     let arr_xy := items (cons (text "x", cons (text "y", nil)));
-    let tail   := cons (single obj_k,  nil);
+    let arr_ob := items (cons (members nil, nil));
+    let tail   := cons (single arr_ob, nil);
+    let tail   := cons (single obj_k,  tail);
     let tail   := cons (single arr_xy, tail);
     let tail   := cons (single (number  nan_v), tail);
     let tail   := cons (single (text    "\n"),  tail);
@@ -137,10 +143,11 @@ let compact_last_cases : () -> json / alloc, fail oom :=
 let compact_mid_cases : () -> json / alloc, fail oom :=
   | () -> (
     let inf_v : f64 := 1.0 / 0.0;
+    let obj_k1   := members (cons (("k", whole 1), nil));
     let obj_k2   := members (cons (("k", whole 2), nil));
     let obj_k3   := members (cons (("k", whole 3), nil));
     let arr_tail := cons (members nil, cons (obj_k2, nil));
-    let arr_mid  := cons (whole 1, cons (text "y", arr_tail));
+    let arr_mid  := cons (obj_k1, cons (whole 1, cons (text "y", arr_tail)));
     let arr      := items (cons (text "x", arr_mid));
     let fs : list (string, json) := cons (("j", number 2.0), nil);
     let fs := cons (("i", obj_k3), fs);
@@ -171,8 +178,26 @@ let parse_empty_keys : () -> string / alloc, fail oom :=
       )
       | err _ -> "err";
     let dup_s := match with (attempt json.problem) (json.parse "{\"\":1,\"\":2}") with
-      | err _ -> "dup"
+      | err p -> json.message p
       | ok _  -> "ok";
     match ok_s with
       | s -> "${dup_s}:${s}"
+  )
+
+let add_oom_prefix : () -> string / alloc, fail oom :=
+  | () -> (
+    let rest : list (string, json) := cons (("b", whole 1), nil);
+    let v     := members (cons (("a", null), rest));
+    let small := add_in 30 v;
+    let ample := add_in 64 v;
+    "${small}|${ample}"
+  )
+
+let add_in : u32 -> ref json -> string / alloc, fail oom :=
+  | room_size x -> (
+    let room := arena room_size;
+    let page := mut (builder.empty_in room);
+    match with (attempt oom) (json.add 0 0 x page) with
+      | ok () -> "ok:${builder.view page}"
+      | err _ -> "oom:${builder.view page}"
   )
