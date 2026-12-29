@@ -164,6 +164,10 @@ expected answers.
   A rejection or unsupported verdict uses a space before the detail.
   The standalone comparator used to accept `rejected@type@39` and
   `accepted type@39` even though both changed the final listing.
+- A scenario can leave the rule unspecified. The checker still has to
+  name it. For example, the row for `apply_scalar` requires a rejection,
+  and the listing records `rejected type`. A bare `rejected` or
+  `rejected @39` has no rule to record and fails the comparison.
 - The listing omits offsets. If a rule or feature ends in `@`, the
   [checker](../../../lyren/elaborate/report.lyr) supplies a decimal
   offset after it. The comparator accepts a bare rule, `type@0` and
