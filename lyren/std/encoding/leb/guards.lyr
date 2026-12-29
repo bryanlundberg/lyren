@@ -195,6 +195,42 @@ let {package} incomplete : loaded -> u32 :=
 let {package} too_big : loaded -> u32 :=
   | got -> returns too_large got
 
+// Start at each of four offsets in the same row. Every preceding group
+// contributes zero and multiplies the last byte's weight by 128.
+let {package} short_endings : mut (slice u8) -> u32 / state :=
+  | row when slice.len row = 4 -> (
+    row[0] := 128;
+    row[1] := 128;
+    row[2] := 128;
+    try_short row 0
+  )
+  | _                          -> 0
+
+let try_short : mut (slice u8) -> u32 -> u32 / state :=
+  | row code when code < 256 ∧ 3 < slice.len row -> (
+    row[3] := u8 code;
+    let one   := ending_at row code 3 1;
+    let two   := ending_at row code 2 128;
+    let three := ending_at row code 1 16384;
+    let four  := ending_at row code 0 2097152;
+    match one * two * three * four with
+      | 1 -> try_short row (code + 1)
+      | _ -> code
+  )
+  | _ code -> code
+
+// A continuation before group five needs another byte, even at EOF.
+let ending_at : ref (slice u8) -> u32 -> u32 -> u32 -> u32 / state :=
+  | row code at unit when code < 128 -> (
+    let signed := match code with
+      | _ when code < 64 -> code
+      | _                -> code - 128;
+    let natural := number (word := code * unit,   stop := 4);
+    let integer := number (word := signed * unit, stop := 4);
+    read_both row at natural integer
+  )
+  | row _ at _ -> read_both row at cut cut
+
 // A five-byte word can fit in one interpretation or in both.
 let {package} ending := (
   | both          u32
