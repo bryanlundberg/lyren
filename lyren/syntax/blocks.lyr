@@ -129,28 +129,34 @@ let block_token : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match start < load_word b block_repaired with
       | true  -> block_return b kind (block_line b start start 0)
       | false -> 0;
-    let entry := load_word b block_innermost;
-    let armed := load_word b block_armed;
-    let line  := match kind with
-      | 12  -> block_line b start start 0
-      | 124 -> block_line b start start 0
-      | _ when 0 < armed + block_column b entry -> block_line b start start 0
-      | _                                       -> 0;
-    let _     := store_word b block_armed   0;
-    let _     := store_word b block_reached start;
-    let place := block_stand b kind line armed;
+    let entry      := load_word b block_innermost;
+    let armed      := load_word b block_armed;
+    let around     := block_column b entry;
+    let needs_line := match kind with
+      | 12  -> true
+      | 124 -> true
+      | _   -> 0 < armed + around;
+    let line := match needs_line with
+      | true  -> block_line b start start 0
+      | false -> 0;
+    let _ := store_word b block_armed   0;
+    let _ := store_word b block_reached start;
     match kind with
       | 12  -> block_add b kind start end (block_short b entry line)
       | 124 -> block_add b kind start end (block_bar   b entry line)
       | _   -> (
+        let place := match line with
+          | 0 -> step_inside
+          | _ -> block_stand b kind line armed around;
         let margin := match armed with
           | 0 -> 0
           | _ -> block_short b entry line;
-        let _ := block_follow b kind place;
+        let _ := match kind with
+          | _ when kind - 1 < 4 -> 0
+          | _                   -> block_follow b kind place;
         match place with
-          | step_inside -> block_add b kind       start end margin
-          | step_first  -> block_add b kind       start end margin
-          | step_lost   -> block_add b token_lost start end 0
+          | step_lost -> block_add b token_lost start end 0
+          | _         -> block_add b kind start end margin
       )
   )
 
@@ -250,13 +256,10 @@ let block_line : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A line behind an arrow or a := that stands further right than the block
 // around it opens a block. Any other is compared with the open ones.
-let block_stand : bytes -> u32 -> u32 -> u32 -> block_place :=
-  | b kind line armed -> (
+let block_stand : bytes -> u32 -> u32 -> u32 -> u32 -> block_place :=
+  | b kind line armed around -> (
     let column := line - 1;
-    let entry  := load_word b block_innermost;
-    let around := block_column b entry;
     match line with
-      | 0 -> step_inside
       | _ when block_continues kind -> step_inside
       | _ when block_tab < line     -> step_lost
       | _ when armed = 0            -> block_align b kind column step_inside
@@ -328,19 +331,14 @@ let block_next : bytes -> u32 -> u32 :=
 // are the most frequent kinds and change none of them.
 let block_follow : bytes -> u32 -> block_place -> u32 :=
   | b kind place -> (
-    let entry  := load_word b block_innermost;
-    let count  := token_count b;
-    let before := match count with
-      | 0 -> 59
-      | _ -> token_kind b (count - 1);
+    let entry := load_word b block_innermost;
     match kind with
-      | 0 -> match block_unclosed b (syntax_node_base + block_entry_size) with
+      | 0   -> match block_unclosed b (syntax_node_base + block_entry_size) with
         | true  -> 0
         | false -> block_close b syntax_node_base
-      | _ when kind - 1 < 4 -> 0
-      | 5   -> block_let b entry before place
+      | 5   -> block_let b entry (block_before b) place
       | 6   -> block_set_head b entry head_subject
-      | 7   -> block_with     b entry before
+      | 7   -> block_with b entry (block_before b)
       | 8   -> block_guard  b entry
       | 9   -> block_define b entry
       | 10  -> block_arrow  b entry
@@ -354,6 +352,13 @@ let block_follow : bytes -> u32 -> block_place -> u32 :=
       | 125 -> block_leave b entry 123
       | _   -> 0
   )
+
+// Only let, with and a bar need the previous token. The start of the
+// source acts like a semicolon, just as a new step does.
+let block_before : bytes -> u32 :=
+  | b -> match token_count b with
+    | 0     -> 59
+    | count -> token_kind b (count - 1)
 
 // Note the outermost open group at the end of a declaration, unless its source was read
 // again already.
@@ -453,19 +458,15 @@ let block_leave : bytes -> u32 -> u32 -> u32 :=
 // patterns of a clause the arrow is missing, which the parser reports.
 let block_bar : bytes -> u32 -> u32 -> u32 :=
   | b entry line -> (
-    let count  := token_count b;
-    let before := match count with
-      | 0 -> 59
-      | _ -> token_kind b (count - 1);
     match line with
-      | _ when block_lists before -> (
+      | _ when block_lists (block_before b)     -> (
         let margin := block_margin b entry;
         let _      := put (b, entry + 9, 1);
         block_clause b entry margin line
       )
       | _ when block_head b entry = head_clause -> 0
-      | _ when 0 < block_head b entry           -> block_short b entry line
-      | 0 when block_listed b entry -> block_clause b entry (block_bars b entry) 0
+      | _ when 0 < block_head b entry -> block_short b entry line
+      | 0 when block_listed b entry   -> block_clause b entry (block_bars b entry) 0
       | 0 when opposite (block_yields_bar b entry) -> 0
       | _                                          -> block_sibling b entry line
   )

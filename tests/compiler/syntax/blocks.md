@@ -12,8 +12,11 @@ a step behind it, a stray semicolon, or a bar, a pipe or a body further left
 than what it continues. The tree of such a line shows the column to reach and
 holds what stands there. The program itself writes the sources with tabs, one
 with columns above 255, and a bar in the hole of a string, which must not take
-the column of a bar that the arena held before. The summary, such as
-`blocks: 25 programs read as their signs, 24 recovered`, must have the numbers of
+the column of a bar that the arena held before. Two sources start with
+a bar or a handler, so the first token has no predecessor. A handler behind
+a step follows the implicit semicolon, while the `with` behind a subject
+starts its arms. The summary, such as
+`blocks: 27 programs read as their signs, 26 recovered`, must have the numbers of
 the lines that start a case, which the runner counts. Each kind of token that
 starts no step has a line here that fails without its rule.
 
