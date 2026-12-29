@@ -86,6 +86,12 @@ A label that the product lacks is a type error at the member, and no function in
 scope fills the gap, as [selections.lyr](../.x/tests/types/products/selections.lyr)
 shows.
 
+The same list tells an immediately applied clause the type of its input.
+In `(| n -> n + 1) p.value`, a field of `packet u8` gives the clause
+a byte even if another call reads a `packet u16`. Reading the type leaves
+the projection to check the loan and any move at the argument. See
+[INF.APP.416–420](../.x/tests/inference/application/loans.lyr).
+
 Inside a [packed record](layouts.md#explicit-layouts), a path such as `t.q.b`
 may copy the value of `b`. A `ref` or `mut` input may borrow it only when its
 written type has alignment one. The checker follows the selection to the
