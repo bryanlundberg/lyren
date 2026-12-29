@@ -40,6 +40,14 @@ place in another one. [links.lyr](links.lyr) reads the imports of each file and 
 name the module that it has there. In a file without imports any declaration can be
 meant.
 
+The [full Lyren resolver](names/names.lyr) reads the three fields of each
+line before it enters the path table. A file number is still the byte
+offset of its path. Only the complete first segment `package` refers to
+the importing file's package. For example, in package `q`, a reference to
+`env.package.a` selects `q.a`, while `env.pack.a` and `env.packets.a`
+keep their absolute names. The small units give the two modules different
+addresses so a wrong choice can both hide and invent an overlap.
+
 Two numbers may be equal if they belong to different states. So the search also goes
 from the variable of the state up to the callers that first hold it. Two places are in
 one state if they share such a variable.

@@ -1,0 +1,97 @@
+// The file number is the start of a line from join.sh --files.
+// Each line holds a path, a module name and its package.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+let env.std.text.rules.substrings.(is_at)
+
+// An absolute import compares its whole name. Only a complete first
+// segment of package refers to the package of the importing file.
+// Resolve that prefix once, outside the search through the files.
+let {pub} resolve :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | m base used file start stop root
+    when base ≤ file
+      ∧ file < used
+      ∧ used ≤ slice.len m
+      ∧ start < stop
+      ∧ stop ≤ slice.len m -> (
+        let after := start + slice.len root;
+        match after with
+          | _ when after ≤ stop ∧ is_at root m start ∧ boundary m after stop -> (
+            let name := path_end m file used + 1;
+            let own  := path_end m name used + 1;
+            let end  := path_end m own used;
+            match own with
+              | _ when own < end ∧ end < used ->
+                search m base used own (end - own) after stop
+              | _                             -> 0
+          )
+          | _ -> search m base used 0 0 start stop
+      )
+  | _ _ _ _ _ _ _ -> 0
+
+let boundary : bytes -> u32 -> u32 -> bool :=
+  | _ i stop when i = stop     -> true
+  | m i _ when i < slice.len m -> decide_bool (u32 m[i] = 46)
+  | _ _ _ -> false
+
+// Compare the prefix and suffix in place. Scan each field once per
+// candidate and keep the next file at the start of its own line.
+let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | m file used own lead start stop when file < used -> (
+    let name := path_end m file used + 1;
+    let end  := path_end m name used;
+    let next := path_end m (end + 1) used + 1;
+    let size := stop - start;
+    match next with
+      | _ when used < next -> 0
+      | _
+        when decide_bool (end = name + lead + size)
+          ∧ equal m name own lead
+          ∧ equal m (name + lead) start size -> file
+      | _ -> search m next used own lead start stop
+  )
+  | _ _ _ _ _ _ _ -> 0
+
+let equal : bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | m i j n when i < slice.len m ∧ j < slice.len m -> (
+    match decide_bool (m[i] = m[j]) with
+      | true  -> equal m (i + 1) (j + 1) (n - 1)
+      | false -> false
+  )
+  | _ _ _ _ -> false
+
+// Validate the delimiters before a row joins the shared text. Imported
+// units must not borrow a field from a following file.
+let {pub} valid_row : bytes -> bool / diverge :=
+  | row -> (
+    let stop   := slice.len row;
+    let first  := path_end row 0 stop;
+    let second := path_end row (first  + 1) stop;
+    let last   := path_end row (second + 1) stop;
+    match first with
+      | _
+        when 0 < first
+          ∧ first + 1 < second
+          ∧ second + 1 < stop
+          ∧ first < slice.len row
+          ∧ second < slice.len row ->
+            decide_bool (u32 row[first] = 32)
+              ∧ decide_bool (u32 row[second] = 32)
+              ∧ decide_bool (last = stop)
+      | _ -> false
+  )
+
+let {pub} path_end : bytes -> u32 -> u32 -> u32 :=
+  | m i stop when i < stop ∧ i < slice.len m -> (
+    match u32 m[i] with
+      | c when 32 < c -> path_end m (i + 1) stop
+      | _             -> i
+  )
+  | _ i _ -> i
