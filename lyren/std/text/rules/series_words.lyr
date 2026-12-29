@@ -103,3 +103,45 @@ let {pub} mapping : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> mapping_step :
       )
   )
   | _ _ _ _ _ -> incomplete
+
+// Each of 8192 slots stores one big-endian entry number. Zero means
+// unoccupied. Insertion and lookup follow the same circular order.
+let {pub} slot_of : u32 -> u32 -> u32 :=
+  | first second -> mod (first * 7 + second * 131) 8192
+
+let {pub} following : u32 -> u32 :=
+  | slot -> mod (slot + 1) 8192
+
+let {pub} entry_at : ref (slice u8) -> u32 -> option u32 :=
+  | slots slot when slot < 8192 -> (
+    match slot * 2 with
+      | at when at < slice.len slots ∧ at + 1 < slice.len slots ->
+        some (u32 slots[at] * 256 + u32 slots[at + 1])
+      | _                                                       -> none
+  )
+  | _ _ -> none
+
+// Each mapping needs at most two slots in the prepared table.
+// Even a full table stops after a single turn.
+let {pub} insert : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
+  | slots entry slot when 0 < entry ∧ entry < 65536 ∧ slot < 8192 ->
+    probe slots entry slot 8192
+  | _ _ _ -> none
+
+let probe : mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
+  | slots entry slot left when 0 < left ∧ entry < 65536 -> (
+    let high := u8 (div entry 256);
+    let low  := u8 (mod entry 256);
+    match slot * 2 with
+      | at when at < slice.len slots ∧ at + 1 < slice.len slots -> (
+        match u32 slots[at] * 256 + u32 slots[at + 1] with
+          | 0 -> (
+            slots[at] := high;
+            slots[at + 1] := low;
+            some slot
+          )
+          | _ -> probe slots entry (following slot) (left - 1)
+      )
+      | _                                                       -> none
+  )
+  | _ _ _ _ -> none

@@ -2,7 +2,7 @@ let env.memory := 8
 
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.cmp.(same)
 let env.package.text.copy
 let env.package.text.rules.series_words
@@ -247,6 +247,22 @@ let step : bytes -> u32 :=
     | series_words.member (first,  next) -> first * 10 + next
     | series_words.incomplete            -> 0
 
+// 0x1234 at the last slot and 0x5678 at the same starting position.
+// The second insert must wrap without overwriting the first.
+let collision : u32 -> u32 :=
+  | index ->
+    let slots := alloc 16384
+    let _     := series_words.insert slots 4660  8191
+    let _     := series_words.insert slots 22136 8191
+    get (slots, index)
+
+let rejected : bytes -> u32 -> u32 -> u32 :=
+  | slots number at ->
+    let (placed, _) := series_words.insert slots number at
+    match placed with
+      | true  -> 0
+      | false -> 1
+
 // A program that shares no code with this package has made the sums from the files
 // UnicodeData.txt, DerivedCombiningClass.txt and DerivedNormalizationProps.txt.
 env.test (
@@ -260,6 +276,19 @@ env.test (
     | expect (step "[")  to_be 0
     | expect (step "!^") to_be 0
     | expect (step "^")  to_be 0
+
+  | it "wraps a collision at the final slot and keeps both entries"
+    | expect (collision 16382) to_be 18
+    | expect (collision 16383) to_be 52
+    | expect (collision 0)     to_be 86
+    | expect (collision 1)     to_be 120
+    | expect (collision 2)     to_be 0
+
+  | it "refuses a full index, a short slot and invalid entry numbers"
+    | expect (rejected (copy.filled 1 16384) 1 8191) to_be 1
+    | expect (rejected (alloc 1) 1     0) to_be 1
+    | expect (rejected (alloc 2) 0     0) to_be 1
+    | expect (rejected (alloc 2) 65536 0) to_be 1
 
   | it "gives the forms of the rows of NormalizationTest.txt"
     | expect (wrong_row (normal.prepare 0) official 1) to_be 0

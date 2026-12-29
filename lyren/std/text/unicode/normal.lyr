@@ -10,7 +10,9 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.cmp.(larger, same)
 let env.package.text.copy
 let env.package.text.rules.hangul
-let env.package.text.rules.series_words.(group, incomplete, mapping, member, skip)
+let env.package.text.rules.series_words.(
+  entry_at, following, group, incomplete, insert, mapping, member, skip, slot_of,
+)
 let env.package.text.scalar
 let env.package.text.unicode.pages
 let env.package.text.unicode.series
@@ -54,21 +56,14 @@ let mappings_into : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -
           mappings_into list slots text next (entry + 1) (code + 1) start second
         )
 
-// A mapping has a slot for its own code point, and one for the two that it stands
-// for. If a slot is taken, the next free one serves.
-let slot_of : u32 -> u32 -> u32 :=
-  | first second -> (first * 7 + second * 131) % 8192
-
+// The mapping table is prepared with room for both directions.
+// An invalid table still fails at the storage boundary.
 let claim : bytes -> u32 -> u32 -> u32 :=
-  | slots entry slot -> match entry_in slots slot with
-    | 0 -> (
-      let _ := put (slots, slot * 2, entry / 256);
-      put (slots, slot * 2 + 1, entry % 256)
-    )
-    | _ -> claim slots entry ((slot + 1) % 8192)
-
-let entry_in : bytes -> u32 -> u32 :=
-  | slots slot -> get (slots, slot * 2) * 256 + get (slots, slot * 2 + 1)
+  | slots entry slot ->
+    let (placed, _) := insert slots entry slot
+    match placed with
+      | true  -> entry % 256
+      | false -> put (slots, size slots, 0)
 
 // The Canonical_Combining_Class. It is 0 for a letter, and accents with the same
 // class stand at the same place of it.
@@ -121,13 +116,14 @@ let {pub} compose : table -> u32 -> u32 -> composed :=
 // The mapping of a code point, whose second number is 0 here, or of the two that
 // it stands for. Entry 0 is empty and stands for none.
 let entry_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | list slots first second slot -> (
-    let entry := entry_in slots slot;
-    match true with
-      | _ when entry = 0 -> 0
-      | _ when is_about list (entry * 3) first second -> entry
-      | _ -> entry_of list slots first second ((slot + 1) % 8192)
-  )
+  | list slots first second slot ->
+    let (found, entry) := entry_at slots slot
+    match found with
+      | false -> get (slots, size slots)
+      | true  -> match entry with
+        | 0 -> 0
+        | _ when is_about list (entry * 3) first second -> entry
+        | _ -> entry_of list slots first second (following slot)
 
 let is_about : bytes -> u32 -> u32 -> u32 -> bool :=
   | list place first second -> match second with
