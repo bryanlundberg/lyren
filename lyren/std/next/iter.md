@@ -32,8 +32,7 @@ distinguishes records by serial number. For a pair, `ordered order x y` keeps
 both values. `equivalent order x y` compares their keys.
 
 The [laws](../../.x/spec/46-library-laws.md#fold-consumers) specify when a
-consumer can use [monoids](algebra.md). The current implementation takes an
-explicit fold and does not require a pull iterator or automatic instance search.
+consumer can use [monoids](algebra.md). These consumers take an explicit fold.
 
 ## Collecting into a vec
 
@@ -51,3 +50,58 @@ each item by value. The accumulator grows on demand. For example,
 arena slots across buffers of one, two and four slots. A refused insertion
 raises `fail oom` in the step, so the fold unwinds before the next item.
 The private vec and any uninserted item are dropped on failure.
+
+## Pulling one step at a time
+
+Use [env.std.iter.pull](iter/pull.lyr) when the consumer decides how far to
+read. Supply the initial state and one function `advance : s -> step s a / e`.
+A call to `next` consumes the source and gives one of three answers.
+
+| Answer | What the caller owns | What `collect` does |
+| --- | --- | --- |
+| `done` | No more work | Return the prefix |
+| `skip later` | A successor to advance or drop | Keep length and capacity |
+| `emit (x, later)` | One item and the successor | Insert before the next pull |
+
+The [pipeline test](../../../tests/next/iter/pull.lyr) builds this source
+before it writes `start`. Only `collect` begins reading.
+
+```text
+let env.std.iter.pull.(step, done, skip, emit, from, filter, map, take, collect)
+
+let first_two : u32 -> vec u8 / log, alloc, fail oom, diverge :=
+  | start -> (
+    let items := start |> from countdown |> filter small |> map double |> take 2;
+    log "start";
+    items |> collect
+  )
+```
+
+With `first_two 5` the countdown emits 5 and 4, skips 3 and emits 2.
+The predicate rejects 5. Only 4 and 2 reach `double`. The vec holds 8 and 4
+in that order. This call never reads 1. A `take 0` asks for nothing, even
+from a source that would skip.
+The [other consumers](../../../tests/next/iter/terminals.lyr) use the same
+steps. `fold initial join` visits emissions from left to right. `find test`
+returns the first matched item and `any test` reports whether one matched.
+Both stop on that match.
+
+`collect` takes the current provider and `collect_in room` selects one.
+[Both](../../../tests/next/iter/refused.lyr) grow only on an emission that
+needs space. A failure of the source propagates. A refused push raises
+`fail oom` before another pull. The [owned example](../../../tests/next/iter/cleanup.lyr)
+starts from a boxed handle 9. On refusal of the second push,
+[cleanup](../../.x/spec/43-operations.md#sinks-and-costs)
+releases the returned box 2, the handle 9 and then the stored box 3 and the
+buffer. Keeping the builder outside the step gives this order.
+
+The pair of advance function and state carries the effects of a pull.
+The sink must [admit those effects](../../../tests/next/iter/silent.lyr).
+It also admits `diverge` since skips can continue forever. A source with
+owned state [moves once](../../../tests/next/iter/twice.lyr).
+The [checker](../../elaborate/declarations.md) does not yet support generic
+overload sets, so import these sinks from `env.std.iter.pull` and the slice
+sinks from `env.std.iter`.
+The [full protocol](../../.x/spec/43-operations.md#one-traversal-protocol)
+also describes automatic traversal selection, lending and exact extents.
+Those remain outside this module.

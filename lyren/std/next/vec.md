@@ -11,7 +11,9 @@ the module.
 `vec.empty ()` keeps the current allocation provider. `vec.empty_in r ()`
 selects `r`. Both start at capacity zero. To copy a slice into a new vec
 use `vec.collect part` or `vec.collect_in r part`, also available from
-[env.std.iter](iter.md#collecting-into-a-vec).
+[env.std.iter](iter.md#collecting-into-a-vec). For an unknown number of
+items, [env.std.iter.pull](iter.md#pulling-one-step-at-a-time) grows the
+vec as the source emits them.
 
 Both execution modes run the named imports of `fixed`, `try_push`, `pop`,
 `view`, `push`, `reserve`, `spare`, `write`, `put` and `finish`. See the

@@ -203,7 +203,7 @@ addition. Report surviving buffers, calls, checks, task costs and scalar tails i
 
 See the [traversal fixtures](../tests/operations/traversal/) and [model
 boundaries](../tests/models.md#traversal-models). These are full-language obligations.
-The [word library](../../std/iter/) implements a stage-specific subset.
+[S0](../../std/iter/) and the [next dialect](../../std/next/iter.md) implement subsets.
 
 ## Functions
 
