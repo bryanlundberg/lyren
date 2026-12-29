@@ -1,7 +1,8 @@
 # Proofs
 
-Proofs that a program can pass on as values. The files about paths, propositions, sets,
-subsets and quotients are modules for the [dependent checker](../../compiler/dependent/modules.md).
+Proofs that a program can pass on as values. The files about paths, propositions,
+sets, subsets, quotients and natural numbers are modules for the
+[dependent checker](../../compiler/dependent/modules.md).
 A proof imports them by name:
 
 ```lyren
@@ -20,8 +21,8 @@ let only_once : ∀ (x : member (roots 9)) -> x.0 = 3 -> x = three :=
   | x p -> same (roots 9) x three p
 ```
 
-The files about numbers and words are no modules yet. Put them in front of a program,
-as [below](#laws-of-machine-words).
+The files about machine words still share a unit with the laws of natural numbers.
+[Join them](#laws-of-machine-words) before checking a program that uses them.
 
 ## Proofs about paths
 
@@ -135,6 +136,14 @@ no general way to recover a witness of `r`.
 
 [numbers.lyr](numbers.lyr) holds the laws of natural numbers that need induction. The
 dependent checker [adds up orders](../../compiler/dependent/numbers.md) by itself.
+Import the laws with `let env.std.proof.numbers.(compare, compared, same)`.
+Importing `compared` brings both constructors into scope. Induction steps
+such as `next_quotient` stay private.
+
+The [page example](../../../tests/dependent/library/pages.lyr) uses `cut_twice`
+to split a position into a page number and a byte offset. Dividing by four
+twice gives the page number. The first remainder counts bytes within a word
+and the second counts words within the page.
 
 | Name | What it gives |
 | --- | --- |
