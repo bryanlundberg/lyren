@@ -327,17 +327,19 @@ let explain : bytes -> u32 -> u32 :=
     | 0 -> fail "The checker gave no verdict."
     | _ -> match reader_of_unit 0 with
       | a_server   -> (
-        let _ := editor_rows files (joined_parts files) rows 0 0;
+        let _ := editor_rows files (joined_parts files) (buffer rows) 0 0;
         process_exit 1
       )
       | a_terminal -> (
-        let _ := explain_files files (joined_parts files) rows 0 0;
+        let _ := explain_files files (joined_parts files) (buffer rows) 0 0;
         process_exit (row_status (record_byte rows 1) (record_byte rows 2))
       )
 
+// Share one buffer across the files. A copy of all diagnostics for each
+// file could exhaust the arena before the last file got its messages.
 // The file in the row at starts at start in the unit. What closes it and the LF after
 // that still belong to it, and a finding there is shown at its end.
-let explain_files : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let explain_files : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | files parts rows at start -> (
     let path := load_word files at;
     match path with
@@ -346,7 +348,7 @@ let explain_files : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let source := load_word files (at + 4);
         let texts  := texts_of source (load_word parts (at + 4));
         let end    := part_end files parts at start;
-        let found  := file_rows rows (buffer rows) from_file_start start end texts;
+        let found  := file_rows rows from_file_start start end texts;
         let _      := match length found with
           | 0 -> 0
           | _ -> diagnostic path source (append (literal "\x02") found);
@@ -362,24 +364,34 @@ let part_end : bytes -> bytes -> u32 -> u32 -> u32 :=
 // The rows from i on whose offset lies in the file, counted from its start. texts has
 // the file and what of it stands in the unit. Most rows stand in the order of their
 // places, so the search for a line goes on from that of the row before.
-let file_rows : u32 -> bytes -> (u32, line_starts) -> u32 -> u32 -> file_texts -> u32 :=
-  | rows b (i, from) start end texts -> match get (b, i) with
+let file_rows : bytes -> (u32, line_starts) -> u32 -> u32 -> file_texts -> u32 :=
+  | b (i, from) start end texts -> match get (b, i) with
     | 0 -> literal ""
     | _ -> (
       let place  := byte_after b i 64;
       let text   := byte_after b place 32 - 1;
       let next   := line_end b i + 1;
-      let offset := read_count (slice rows place text) 0 0 - start;
+      let offset := row_offset b place text 0 - start;
       match offset with
         | _ when end - start < offset ->
-          file_rows rows b (next, from) start end texts
+          file_rows b (next, from) start end texts
         | _ -> (
           let (shown, line) := place_in_file texts from offset;
-          let later := file_rows rows b (next, line) start end texts;
-          let moved := append (slice rows i place) (digits shown);
-          cat moved (slice rows text next) later
+          let later := file_rows b (next, line) start end texts;
+          let moved := append (record_bytes b i place) (digits shown);
+          cat moved (record_bytes b text next) later
         )
     )
+
+// As in read_count, only a decimal number of at most nine digits counts.
+// Read it where it stands, even for rows that belong to another file.
+let row_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end n -> match end - i with
+    | 0 -> n
+    | left when 9 < left -> 0
+    | _ -> match get (b, i) - 48 with
+      | digit when digit < 10 -> row_offset b (i + 1) end (n * 10 + digit)
+      | _                     -> 0
 
 // The first row, before a search for a line.
 let from_file_start : (u32, line_starts) := (0, line_starts (0, 0))
