@@ -227,8 +227,8 @@ remainder by the next power of two.
 Look for an unsigned remainder by a known k, or either operand of
 AND equal to k - 1. Compare the upper bound on r with k. Require
 the [remainder mask](#bit-slices) of p by k to be zero. That test
-also requires a power of two. A mask with holes, a varying divisor
-or a zero modulus gives no such identity. Keep the general
+also requires a power of two. Use [bit selection](#separated-bits)
+for other masks. Keep the general
 [record test](#fields-of-a-record) for other strides.
 
 In [packed_fields](../../tests/compiler/coda/graph/modules/packed_fields.coda)
@@ -242,6 +242,19 @@ to 8388607 and the high mask to -8388608. Give it 8388607 turns and
 vary the second argument. Check the low word of 8388607 × 8388606 / 2.
 Compare both module size and time. Fewer Wasm instructions do not
 guarantee a faster loop after a second compiler lowers it.
+
+### Separated bits
+
+For any other mask m, let a and b be the possible bits of the two
+operands. If `a & m = a` and `b & m = 0`, masking their sum, OR or
+XOR with m recovers the first operand. Try both orders. No bit of
+one can also be set in the other, so no bit can carry.
+
+In [masked_parts](../../tests/compiler/coda/graph/modules/masked_parts.coda)
+`base` clears an address tag, and `scattered` separates alternating
+bits. In `missing` one selected bit is absent, and in `extra` one bit
+of the other operand passes. To time `loop`, widen its trip mask to
+8388607. For n turns the low word of the sum is that of 4 × n × (n - 1).
 
 ### Packed indices
 

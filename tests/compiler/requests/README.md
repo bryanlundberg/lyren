@@ -42,7 +42,7 @@ words of negative numbers, `signed_sum` adds one to the greatest number, and
 programs come last.
 
 Seven more processes check the [rules of the optimizer](../../../coda/rules/README.md)
-behind the laws of words, and 24 [rewrites](../../dependent/rules/) that are wrong. The
+behind the laws of words, and 25 [rewrites](../../dependent/rules/) that are wrong. The
 texts of a process have room for 64 KiB together, so the replay leaves the comments of laws
 and rules out and each space that keeps no two words apart.
 
@@ -64,6 +64,7 @@ and rules out and each space that keeps no two words apart.
 | `wrapped_field` | Adding a field offset to a product that fits can wrap |
 | `high_tag` | Three bits cannot hold a tag of 8 |
 | `lost_index` | Packing 2^29 above three tag bits loses the index |
+| `stray_bit` | Letting one bit of the other operand pass can change the result |
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
 | `sign_lost` | `shr_s` as `shr_u` for a word that can have the sign |

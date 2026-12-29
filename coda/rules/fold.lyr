@@ -220,6 +220,116 @@ let index_of_xor :
     (one_is (s + w) r (p * two s) 0 (r + p * two s)
       (both_apart (s + w) r p s small) refl)
 
+// Separate any set of bits by its mask. At the low bit, c * u = c
+// and d * u = 0 imply c * d = 0. The sum has no carry at this bit,
+// so the same argument applies to the two halves.
+let mask_cut :
+  ∀ (w x m v : nat) -> meet (w + 1) x m = v ->
+    cuts v 2 (meet w (quotient x 2) (quotient m 2)) (remainder x 2 * remainder m 2) :=
+  | w x m v h -> cutting (h, remainder x 2 * (halves m).1 + (halves x).1)
+
+let selected_bits : nat -> nat -> nat -> nat -> type 0 :=
+  | w x y m -> (meet w (x + y) m = x, meet w x y = 0)
+
+let selected_word :
+  ∀ (a c d u x : nat) {z : nat} -> 2 * a + c = x -> c * u = c -> d * u = 0 -> z = a ->
+    2 * z + (c + d) * u = x := opaque
+  | a c d u x e keep drop h -> same_number (2 * z + (c + d) * u) x
+    (2 * at_most h + at_most keep + at_most drop + at_most e)
+    (2 * at_least h + at_least keep + at_least drop + at_least e)
+
+let mask_step :
+  ∀ (w x y m a b n c d u : nat) -> part x 2 a c -> part y 2 b d -> part m 2 n u ->
+    c * u = c -> d * u = 0 -> c * d = 0 -> selected_bits w a b n ->
+    selected_bits (w + 1) x y m := opaque
+  | w x y m a b n c d u e f g keep drop clear prev -> (
+    chained (meet_step w (x + y) m (a + b) n (c + d) u
+      (joined e.0 f.0, two_bits c d e.1 f.1 + at_most clear) g)
+      (selected_word a c d u x e.0 keep drop prev.0),
+    chained (meet_step w x y a b c d e f)
+      (same_number (2 * meet w a b + c * d) 0 (2 * at_most prev.1 + at_most clear) refl)
+  )
+
+let selects : nat -> type 0 :=
+  | w -> ∀ (x y m : nat) -> meet w x m = x -> meet w y m = 0 -> selected_bits w x y m
+
+let no_shared_bit : ∀ (c d u : nat) -> c * u = c -> d * u = 0 -> c * d = 0 :=
+  | c d u keep drop -> same_number (c * d) 0 (d * at_least keep + c * at_most drop) refl
+
+let mask_halves :
+  ∀ (w x y m a b n c d u : nat) -> selects w -> part x 2 a c -> part y 2 b d ->
+    part m 2 n u -> meet w a n = a -> meet w b n = 0 -> c * u = c -> d * u = 0 ->
+    selected_bits (w + 1) x y m := opaque
+  | w x y m a b n c d u prev e f g h k keep drop ->
+    mask_step w x y m a b n c d u e f g keep drop (no_shared_bit c d u keep drop)
+      (prev a b n h k)
+
+let split_mask :
+  ∀ (w x y m : nat) -> selects w ->
+    cuts x 2 (meet w (quotient x 2) (quotient m 2)) (remainder x 2 * remainder m 2) ->
+    cuts 0 2 (meet w (quotient y 2) (quotient m 2)) (remainder y 2 * remainder m 2) ->
+    selected_bits (w + 1) x y m := opaque
+  | w x y m prev left right ->
+    mask_halves w x y m (quotient x 2) (quotient y 2) (quotient m 2)
+      (remainder x 2) (remainder y 2) (remainder m 2) prev
+      (halves x) (halves y) (halves m)
+      (back (quotient_is left))
+      (same_number (meet w (quotient y 2) (quotient m 2)) 0 (cut_most right) refl)
+      (back (remainder_is left))
+      (same_number (remainder y 2 * remainder m 2) 0 (cut_most right) refl)
+
+let next_mask : ∀ (w : nat) -> selects w -> selects (w + 1) := opaque
+  | w prev x y m h k ->
+    split_mask w x y m prev (mask_cut w x m x h) (mask_cut w y m 0 k)
+
+let zero_mask : selects 0 :=
+  | x y m h k -> (h, k)
+
+let every_mask : ∀ (w : nat) -> selects w := opaque
+  | w -> elim selects zero_mask next_mask w
+
+// All three operations agree with the sum when the mask separates the inputs.
+let separated : nat -> nat -> nat -> nat -> type 0 :=
+  | w x y m -> (both w (x + y) m = x, both w x y = 0)
+
+let mask_result :
+  ∀ (w x y m : nat) -> selected_bits w x y m -> separated w x y m := opaque
+  | w x y m h -> (
+    chained (both_meets w (x + y) m) h.0,
+    chained (both_meets w x y) h.1
+  )
+
+let mask_meets : ∀ (w x m v : nat) -> both w x m = v -> meet w x m = v := opaque
+  | w x m v h -> chained (back (both_meets w x m)) h
+
+let separates :
+  ∀ (w x y m : nat) -> both w x m = x -> both w y m = 0 -> separated w x y m := opaque
+  | w x y m h k -> mask_result w x y m (every_mask w x y m
+    (mask_meets w x m x h) (mask_meets w y m 0 k))
+
+let mask_equal :
+  ∀ (w m x z v : nat) -> z = v -> both w v m = x -> both w z m = x := opaque
+  | w m x z v same h -> (
+    | (e : both w z m = both w v m) -> chained e h
+  ) (| i -> both w (same i) m)
+
+let mask_of_sum :
+  ∀ (w x y m : nat) -> x < two w -> y < two w -> separated w x y m ->
+    both w (add w x y) m = x := opaque
+  | w x y m a b h -> mask_equal w m x (add w x y) (x + y)
+    (wrap_same w (x + y) (at_least (any_law w x y) + at_most h.1 + any_below w x y a b))
+    h.0
+
+let mask_of_or :
+  ∀ (w x y m : nat) -> separated w x y m -> both w (any w x y) m = x := opaque
+  | w x y m h -> mask_equal w m x (any w x y) (x + y)
+    (any_is w x y 0 (x + y) h.1 refl) h.0
+
+let mask_of_xor :
+  ∀ (w x y m : nat) -> separated w x y m -> both w (one w x y) m = x := opaque
+  | w x y m h -> mask_equal w m x (one w x y) (x + y)
+    (one_is w x y 0 (x + y) h.1 refl) h.0
+
 // If x and y agree with a and b on s bits, their sum does too.
 let low_sum :
   ∀ (s w x y a b : nat) -> stands s x a 0 -> stands s y b 0 ->
