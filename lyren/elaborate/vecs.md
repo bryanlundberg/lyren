@@ -372,7 +372,12 @@ is ignored. A completed earlier guard on a fixed owner spends its writes.
 An unfinished one restores the previous bound when its scope ends. Another
 use with unknown effects loses the bound, including a captured insertion
 that a function may repeat. The scan can overcount writes on separate paths.
-See [INF.VEC](../.x/tests/operations/storage/room.lyr).
+A loop or clause can run the same write again. The guard must be fresh
+on each turn. The fixed owner must also be fresh, since finishing the
+guard publishes its writes. A reservation inside the loop can establish
+new room for a growable owner. See
+[straight-line uses](../.x/tests/operations/storage/room.lyr)
+and [repeated uses](../.x/tests/operations/storage/guards.lyr).
 
 ## Not yet
 

@@ -16,12 +16,29 @@ let require_room : bytes -> bytes -> u32 -> u32 -> u32 :=
     let spent := private_writes b e name use 0;
     let room  := match true with
       | _ when bound = 0 -> 0
+      | _ when repeated_use b e name use (use + 20)       -> 0
       | _ when first_child b (first_child b bound) = name -> free_slots b e name bound
       | _                                                 -> 0;
     match spent < room with
       | true  -> 0
       | false -> reject_rule e rule_evidence at
   )
+
+// A loop body and a clause value can both run again. Nodes follow
+// their children, so look ahead for the innermost clause list that
+// contains this use. A binding inside it is fresh on every invocation.
+// A binding outside it cannot pay for arbitrarily many writes.
+let repeated_use : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e name use node -> match true with
+    | _ when opposite (node < load_word b 20) -> false
+    | _ when opposite (elaborate_step e 0)    -> true
+    | _ when node_start b use < node_start b node ->
+      repeated_use b e name use (node + 20)
+    | _ when opposite (node_start b use < node_end b node)    ->
+      repeated_use b e name use (node + 20)
+    | _ when opposite (node_start b name < node_start b node) -> false
+    | _ when node_kind b node = tree_clauses -> true
+    | _                                      -> repeated_use b e name use (node + 20)
 
 // Nodes follow their children. A use inside a closed function may repeat
 // arbitrarily often. The binder itself signals an unknown number of writes.
@@ -30,8 +47,14 @@ let previous_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when name = 0        -> 0
     | _ when node < name + 1 -> 0
     | _ when opposite (elaborate_step e 0)   -> name
-    | _ when node_kind b node = tree_clauses ->
-      previous_use b e (node - 20) name (node_start b node)
+    | _ when node_kind b node = tree_clauses -> (
+      // A nested function must not hide the start of the outer one.
+      let start := node_start b node;
+      let first := match start < inside with
+        | true  -> start
+        | false -> inside;
+      previous_use b e (node - 20) name first
+    )
     | _ when node_kind b node = tree_name    -> match local_binder e node = name with
       | false -> previous_use b e (node - 20) name inside
       | true  ->
@@ -89,10 +112,11 @@ let free_slots : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when owner = 0 -> 0
       | _ -> (
         let ty := marked_type b e owner;
-        match true with
-          | _ when type_kind e ty = 89 ->
-            fixed_slots b e owner use (type_second e ty)
-          | _                          -> reserved_slots b e owner (name - 20) bound
+        match type_kind e ty with
+          | 89 -> match repeated_use b e owner use (use + 20) with
+            | true  -> 0
+            | false -> fixed_slots b e owner use (type_second e ty)
+          | _  -> reserved_slots b e owner (name - 20) bound
       )
   )
 
