@@ -148,10 +148,12 @@ test('byte lessons stop at LF and expose invalid UTF-8 in hex', async () => {
     ['ex-pair', 'ABCDE\n', 'BADCE\n', [
       ['ABCDEF', 'BADCFE\n'], ['BADCE', 'ABCDE\n'], ['', '\n'], ['\nnext', '\n'],
       ['A', 'A\n'], ['AB\nC', 'BA\n'], ['é', 'A9C3\n'],
+      ['A😀B', 'F041989F4280\n'],
       ['1234567890123456789', '2143658709214365879\n']
     ]],
     ['ex-buffer', 'straw\n', 'warts\n', [
       ['', '\n'], ['q', 'q\n'], ['abc\ndef', 'cba\n'], ['abcd', 'dcba\n'], ['é', 'A9C3\n'],
+      ['0123456789abcdeé', 'C3656463626139383736353433323130\n'],
       ['abcdefghijklmnop', 'ponmlkjihgfedcba\n'], ['abcdefghijklmnopq', 'ponmlkjihgfedcba\n']
     ]]
   ])

@@ -82,6 +82,8 @@ Try `"abcdefghijklmnopq"`. Will the output start with `q` or `p`?
 You get `ponmlkjihgfedcba` and a newline. The byte at index 15 is `p`. At index 16 the capacity check stops `fill` before it reads `q`.
 :::
 
+Try `"0123456789abcdeé"`. The first 15 bytes leave one slot for `é`. Only `C3` fits, so the reversed bytes start with `C3 65`. The program prints `C3656463626139383736353433323130`.
+
 ## Sources {#section-4}
 
 :::sources
