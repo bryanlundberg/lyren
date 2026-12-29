@@ -13,7 +13,7 @@ let arrow_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let clauses := first_child b (code_value g code);
-      let (picked, last) := meeting_clauses g b clauses 0 0 0;
+      let (picked, last, _) := meeting_clauses g b clauses 0 0 0 false;
       match true with
         | _ when picked = 0    -> 0
         | _ when picked = last -> declared_overload g b code picked 0 at
@@ -25,10 +25,12 @@ let arrow_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // callee writes for its input chooses before the value exists, as apply : (seconds ->
 // u32) -> u32 takes the clause of seconds alone from apply (| (m : meters) : u32 -> 1
 // | (s : seconds) : u32 -> 2). The value keeps the clauses of that type, and its span
-// shrinks to them, so it holds no local that only another clause names. Where they
-// follow each other, their guards choose among them as in any group, see
-// clause_groups.lyr. Where clauses of another type stand between them, or one writes no
-// type, the value stays as it is. It is lowered as before, so this gives zero.
+// shrinks to them, so it holds no local that only another clause names. Their guards
+// choose among them in source order as in any group, see clause_groups.lyr, also where
+// clauses of another type stand between them: the value leaves those out. The span
+// still covers them, so where one of them names a local around the value, or a clause
+// writes no type, the value stays as it is. It is lowered as before, so this gives
+// zero.
 let chosen_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b row node pattern -> (
     let first  := first_child b node;
@@ -39,32 +41,35 @@ let chosen_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> match known_type g b row domain with
         | 0 -> 0
         | wanted -> (
-          let (picked, last) := meeting_clauses g b first wanted 0 0;
-          chosen_run b node picked last
+          let (picked, last, split) := meeting_clauses g b first wanted 0 0 false;
+          chosen_run g b node picked last split wanted
         )
   )
 
 // The clauses from this one on whose first input meets what is wanted, an arrow for
-// zero or else that type, as the first and the last of them. Zeros where none does,
-// where another one meets apart from them, or where a first input writes no type or a
-// letter, which a function or any type may meet.
-let meeting_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b clause wanted first last -> match clause with
-    | 0 -> (first, last)
+// zero or else that type, as the first and the last of them, and whether others stand
+// between them. Zeros where none does, where one that stands between them names a
+// local, or where a first input writes no type or a letter, which a function or any
+// type may meet.
+let meeting_clauses :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | g b clause wanted first last split -> match clause with
+    | 0 -> (first, last, split)
     | _ -> (
       let input   := first_child b (first_child b clause);
       let written := input_written b input;
       let next    := next_sibling b clause;
       match true with
-        | _ when input = 0   -> (0, 0)
-        | _ when written = 0 -> (0, 0)
-        | _ when names_parameter g b written -> (0, 0)
+        | _ when input = 0   -> (0, 0, false)
+        | _ when written = 0 -> (0, 0, false)
+        | _ when names_parameter g b written -> (0, 0, false)
         | _ when opposite (input_meets g b written wanted) ->
-          meeting_clauses g b next wanted first last
-        | _ when first = 0 -> meeting_clauses g b next wanted clause clause
+          meeting_clauses g b next wanted first last split
+        | _ when first = 0 -> meeting_clauses g b next wanted clause clause false
         | _ when next_sibling b last = clause ->
-          meeting_clauses g b next wanted first clause
-        | _                                   -> (0, 0)
+          meeting_clauses g b next wanted first clause split
+        | _ when holds_locals g b (next_sibling b last) clause -> (0, 0, false)
+        | _ -> meeting_clauses g b next wanted first clause true
     )
 
 let input_meets : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -72,21 +77,57 @@ let input_meets : bytes -> bytes -> u32 -> u32 -> bool :=
     | 0 -> 0 < aliased_arrow g b written
     | _ -> known_type g b 0 written = wanted
 
-// The value keeps the run that its type chose, unless the run is all of its clauses,
+// Whether a clause from this one up to stop names a local around the value, which the
+// value would hold, since hold_names in closures.lyr reads the names in its span.
+let holds_locals : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b clause stop -> match true with
+    | _ when clause = stop -> false
+    | _ when mentions_local g b (first_child b clause) -> true
+    | _ -> holds_locals g b (next_sibling b clause) stop
+
+let mentions_local : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match true with
+    | _ when node = 0 -> false
+    | _ when mentions_local g b (first_child b node) -> true
+    | _ when node_kind b node = tree_name -> match find_local g b node with
+      | 0 -> mentions_local g b (next_sibling b node)
+      | _ -> true
+    | _                                   -> mentions_local g b (next_sibling b node)
+
+// The value keeps the clauses that its type chose, unless they are all of its clauses,
 // which stay the group that clause_groups.lyr joins.
-let chosen_run : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b node picked last -> match true with
+let chosen_run : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b node picked last split wanted -> match true with
     | _ when picked = 0 -> 0
+    | _ when split      -> kept_clauses g b node picked last wanted
     | _ when picked = first_child b node -> match next_sibling b last with
       | 0 -> 0
-      | _ -> kept_clauses b node picked last
-    | _                                  -> kept_clauses b node picked last
+      | _ -> kept_clauses g b node picked last wanted
+    | _                                  -> kept_clauses g b node picked last wanted
 
-let kept_clauses : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b node first last -> (
+let kept_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node first last wanted -> (
     let _ := store_word b (node + 12) first;
-    let _ := store_word b (last + 16) 0;
+    let _ := link_meeting g b first last wanted;
     let _ := store_word b (node + 4) (node_start b first);
     let _ := store_word b (node + 8) (node_end   b last);
     0
+  )
+
+// Link each kept clause from this one on to the next one that meets what is wanted.
+let link_meeting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause last wanted -> match clause = last with
+    | true  -> store_word b (last + 16) 0
+    | false -> (
+      let next := next_meeting g b (next_sibling b clause) wanted;
+      let _    := store_word b (clause + 16) next;
+      link_meeting g b next last wanted
+    )
+
+let next_meeting : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause wanted -> (
+    let written := input_written b (first_child b (first_child b clause));
+    match input_meets g b written wanted with
+      | true  -> clause
+      | false -> next_meeting g b (next_sibling b clause) wanted
   )
