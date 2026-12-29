@@ -17,7 +17,8 @@ let env.package.text.list.(reversed)
 let env.package.text.rules.glob_signs.(
   character_next, class_open, class_start, ending, escaped_size, character, stands,
   missing, item_at, items_end, literal, read_range, dangling_escape, reversed_range,
-  bounds, name_next, nothing, question, recursive_name, sign_at, star, write_literal,
+  bounds, name_next, nothing, question, recursive_name, retry_character, retry_name,
+  sign_at, star, write_literal,
 )
 let env.package.text.scan
 
@@ -158,8 +159,8 @@ let joined : [characters.range] -> [characters.range] -> [characters.range] :=
 // Whether a pattern stands for all of a text.
 let {pub} matches : glob -> bytes -> bool :=
   | pattern text -> match pattern with
-    | whole items -> covers text (size text) items 0 straight
-    | path names  -> leads text names 0 direct
+    | whole items -> covers text (size text) items 0 [] (size text)
+    | path names  -> leads text names 0 [] (size text + 1)
 
 // The texts that a pattern stands for, in their order.
 let {pub} chosen : glob -> [bytes] -> [bytes] :=
@@ -172,101 +173,63 @@ let chosen_from : glob -> [bytes] -> [bytes] -> [bytes] :=
       | true  -> chosen_from pattern rest [first, ..done]
       | false -> chosen_from pattern rest done
 
-// Where to go on when a character does not fit: with the items behind the last
-// *, which takes one character more than before. An earlier * need not take
-// more, since the last one can take all that it would.
-let retry := (
-  | straight
-  | behind (items : [item], from : u32)
-)
-
-// Whether the items stand for the text from an index up to stop.
-let covers : bytes -> u32 -> [item] -> u32 -> retry -> bool :=
-  | text stop items at back -> match step_of text stop items at with
-      | complete   -> true
-      | too_long   -> false
-      | opens rest -> covers text stop rest at (behind (items := rest, from := at))
-      | moves (rest := rest, after := after) -> covers text stop rest after back
-      | differs -> match back with
-        | straight -> false
-        | behind (items := rest, from := from) ->
-          let (_, after) := characters.decode text from
-          covers text stop rest after (behind (items := rest, from := after))
-
-// How the next item goes with the character at an index. If the text has ended
-// and an item needs a character, no other way through the pattern helps.
-let step := (
-  | complete
-  | too_long
-  | differs
-  | opens [item]
-  | moves (rest : [item], after : u32)
-)
-
-let step_of : bytes -> u32 -> [item] -> u32 -> step :=
-  | text stop items at -> match items with
-    | [] -> match at with
-      | _ when at = stop -> complete
-      | _                -> differs
+// A star may take one character more on a mismatch. Keep the items
+// behind the latest star and the start of that attempt as arguments.
+// A sum holding the list and the offset would allocate at every step.
+// Before the first star the offset is stop, so no retry is possible.
+let covers : bytes -> u32 -> [item] -> u32 -> [item] -> u32 -> bool :=
+  | text stop items at back from -> match items with
+    | [] -> match at = stop with
+      | true  -> true
+      | false -> try_character text stop back from
     | [first, ..rest] -> match first with
-      | run     -> opens rest
-      | one set -> match at with
-        | _ when at = stop -> too_long
-        | _                -> step_over text set rest at
+      | run     -> covers text stop rest at rest at
+      | one set -> cover_one text stop set rest at back from
 
-let step_over : bytes -> characters.set -> [item] -> u32 -> step :=
-  | text set rest at ->
-    let (code, after) := characters.decode text at
-    match characters.has set code with
-      | true  -> moves (rest := rest, after := after)
-      | false -> differs
+let cover_one :
+  bytes -> u32 -> characters.set -> [item] -> u32 -> [item] -> u32 -> bool :=
+  | text stop set rest at back from -> match at = stop with
+    | true  -> false
+    | false ->
+      let (code, after) := characters.decode text at
+      match characters.has set code with
+        | true  -> covers text stop rest after back from
+        | false -> try_character text stop back from
 
-// The same for the names of a path: ** is the * there, and a name takes the
-// place of a character.
-let detour := (
-  | direct
-  | past (names : [name], from : u32)
-)
+let try_character : bytes -> u32 -> [item] -> u32 -> bool :=
+  | text stop back from ->
+    let (more, next) := retry_character text stop from
+    match more with
+      | false -> false
+      | true  -> covers text stop back next back next
 
-// Whether the names stand for the path from an index on, where a name starts.
-// Behind the last name the index is one more than the size of the path.
-let leads : bytes -> [name] -> u32 -> detour -> bool :=
-  | text names at back -> match turn_of text names at with
-      | arrived     -> true
-      | lost        -> false
-      | passes rest -> leads text rest at (past (names := rest, from := at))
-      | enters (rest := rest, after := after) -> leads text rest after back
-      | astray -> match back with
-        | direct -> false
-        | past (names := rest, from := from) ->
-          let after := scan.until 47 text from + 1
-          leads text rest after (past (names := rest, from := after))
+// A double star works the same way with names in place of characters.
+// One past the end is both the end of the path and the initial retry
+// offset. A final double star still needs a name to match.
+let leads : bytes -> [name] -> u32 -> [name] -> u32 -> bool :=
+  | text names at back from -> match names with
+    | [] -> match size text < at with
+      | true  -> true
+      | false -> try_name text back from
+    | [first, ..rest] -> match size text < at with
+      | true  -> false
+      | false -> match first with
+        | several      -> leads text rest at rest at
+        | single items -> enter_name text items rest at back from
 
-let turn := (
-  | arrived
-  | lost
-  | astray
-  | passes [name]
-  | enters (rest : [name], after : u32)
-)
-
-let turn_of : bytes -> [name] -> u32 -> turn :=
-  | text names at -> match names with
-    | [] -> match at with
-      | _ when size text < at -> arrived
-      | _                     -> astray
-    | [first, ..rest] -> match at with
-      | _ when size text < at -> lost
-      | _ -> match first with
-        | several      -> passes rest
-        | single items -> enter_name text items rest at
-
-let enter_name : bytes -> [item] -> [name] -> u32 -> turn :=
-  | text items rest at ->
+let enter_name : bytes -> [item] -> [name] -> u32 -> [name] -> u32 -> bool :=
+  | text items rest at back from ->
     let stop := scan.until 47 text at
-    match covers text stop items at straight with
-      | true  -> enters (rest := rest, after := stop + 1)
-      | false -> astray
+    match covers text stop items at [] stop with
+      | true  -> leads text rest (stop + 1) back from
+      | false -> try_name text back from
+
+let try_name : bytes -> [name] -> u32 -> bool :=
+  | text back from ->
+    let (more, next) := retry_name text from
+    match more with
+      | false -> false
+      | true  -> leads text back next back next
 
 // The pattern that stands for one text alone, with a \ before each sign that
 // would mean something else.

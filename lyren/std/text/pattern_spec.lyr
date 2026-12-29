@@ -239,6 +239,20 @@ let hard : u32 -> u32 :=
         | true  -> 1
         | false -> 0
 
+// Reading the pattern may allocate. Matching it repeatedly, including
+// retries at the same star, must fit in the original one MiB arena.
+let reused : pattern.reading -> bytes -> u32 :=
+  | reading text -> match reading with
+    | pattern.wrong  _    -> 0
+    | pattern.parsed glob -> match_again glob text 32768
+
+let match_again : pattern.glob -> bytes -> u32 -> u32 :=
+  | glob text left -> match left with
+    | 0 -> 1
+    | _ -> match pattern.matches glob text with
+      | true  -> match_again glob text (left - 1)
+      | false -> 0
+
 env.test (
   let env.test.(expect, to_be);
 
@@ -324,6 +338,10 @@ env.test (
     | expect (alone "plain") to_be 1
     | expect (pattern.escape "" |> is "") to_be 1
     | expect (short_write ()) to_be 1
+
+  | it "matches a parsed pattern repeatedly without retaining retry records"
+    | expect (reused (pattern.for_text "*ab") "\xff\xc3\xa9ab") to_be 1
+    | expect (reused (pattern.for_path "**/x") "a//b/x") to_be 1
 
   | it "takes no longer for a pattern with many stars"
     | expect (hard 40) to_be 0
