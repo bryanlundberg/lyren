@@ -171,7 +171,7 @@ let {pub} closes : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // After a comment or the first finding, only the line ending matters.
 // A bare CR leaves the next byte for the following line. Keep the
-// break cases inline in scan_byte too. A call on every CR exhausts
+// break cases inline in scan_bytes too. A call on every CR exhausts
 // the instruction budget earlier on dense CRLF input.
 let {pub} tail_byte : u32 -> u32 -> mode :=
   | x ahead -> match x with
@@ -180,13 +180,31 @@ let {pub} tail_byte : u32 -> u32 -> mode :=
     | 10                 -> newline
     | _                  -> ignore
 
-// Only CRLF consumes the lookahead as part of the break. Return
-// the values beside the step to avoid a variant allocation per byte.
+let {pub} scan_action := (
+  | advance
+  | advance_pair
+  | skip_comment
+  | report_here
+  | keep_next
+  | finish_crlf
+)
+
+// The one-byte interface reports the width before the second byte.
+// A paired ASCII byte adds one column and a continuation adds none.
 let {pub} scan_byte : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, bool) :=
+  | state x ahead before limit -> (
+    let (after, width, step) := scan_bytes state x ahead before limit;
+    match step with
+      | advance_pair when ahead < 128 -> (code, width - 1, false)
+      | report_here -> (after, width, true)
+      | _           -> (after, width, false)
+  )
+
+let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_action) :=
   | state x ahead before limit -> match x with
-    | 13 when ahead = 10 -> (crlf,    0, false)
-    | 13                 -> (newline, 0, false)
-    | 10                 -> (newline, 0, false)
+    | 13 when ahead = 10 -> (crlf,    0, finish_crlf)
+    | 13                 -> (newline, 0, keep_next)
+    | 10                 -> (newline, 0, keep_next)
     | _ -> (
       // Continuations add no column. Leading bytes from 227 count twice.
       let width := match x - 128 < 64 with
@@ -197,34 +215,45 @@ let {pub} scan_byte : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, bool) :=
             | false -> before + 2
         );
       match state with
-        | crlf    -> (crlf,    0, false)
-        | newline -> (newline, 0, false)
+        | crlf    -> (crlf,    0, finish_crlf)
+        | newline -> (newline, 0, keep_next)
         | code    -> (
           match x with
-            | 47 when ahead = 47 -> (ignore,    width, false)
-            | 34                 -> (string,    width, false)
-            | 39                 -> (character, width, false)
-            | 9  -> (code,      width, false)
-            | 32 -> (code,      width, false)
-            | _ when limit < width -> (ignore,    width, true)
-            | _                    -> (code,      width, false)
+            | 47 when ahead = 47 -> (ignore,    width, skip_comment)
+            | 34                 -> (string,    width, advance)
+            | 39                 -> (character, width, advance)
+            | _ when width < limit -> lookahead ahead width
+            | 9  -> (code,   width, advance)
+            | 32 -> (code,   width, advance)
+            | _ when limit < width -> (ignore, width, report_here)
+            | _                    -> (code,   width, advance)
         )
-        | ignore  -> (ignore,    width, false)
-        | string_escape    -> (string,    width, false)
-        | character_escape -> (character, width, false)
+        | ignore  -> (ignore,    width, skip_comment)
+        | string_escape    -> (string,    width, advance)
+        | character_escape -> (character, width, advance)
         | string    -> (
           match x with
-            | 34 -> (code, width, false)
-            | 92 -> (string_escape, width, false)
-            | _  -> (string, width, false)
+            | 34 -> (code, width, advance)
+            | 92 -> (string_escape, width, advance)
+            | _  -> (string, width, advance)
         )
         | character -> (
           match x with
-            | 39 -> (code, width, false)
-            | 92 -> (character_escape, width, false)
-            | _  -> (character, width, false)
+            | 39 -> (code, width, advance)
+            | 92 -> (character_escape, width, advance)
+            | _  -> (character, width, advance)
         )
     )
+
+// Only plain code can consume the lookahead. With one free column,
+// a tab, space, ASCII byte from 48 or continuation fits. This excludes
+// NUL, line breaks, quotes, slash and every multibyte leading byte.
+let lookahead : u32 -> u32 -> (mode, u32, scan_action) :=
+  | x width when x - 48  < 80 -> (code, width + 1, advance_pair)
+  | x width when x - 128 < 64 -> (code, width, advance_pair)
+  | 9 width  -> (code, width + 1, advance_pair)
+  | 32 width -> (code, width + 1, advance_pair)
+  | _ width  -> (code, width, advance)
 
 // Diagnostic literals cannot contain NUL. Reserve zero for their end.
 let {pub} literal_byte : ref (slice u8) -> u32 -> u32 :=

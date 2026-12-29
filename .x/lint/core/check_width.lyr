@@ -9,11 +9,12 @@ let env.core.(
   text.(str),
 )
 let env.width.(
-  source_start, end_file, line_break, padding, scan_code, finishes_pair, open_fence,
-  prose_line, read_tag, foreign_block, block_line, check_line, closes, leave_block,
-  skip_line, code, crlf, ignore, newline, scan_byte, tail_byte, consume, content,
-  indent, fence_byte, fence_start, foreign, lyren, lyren_byte, more, opened, tag_byte,
-  file_kind, input, markdown, other, program, literal_byte, rule_input
+  advance, advance_pair, report_here, scan_bytes, skip_comment, source_start, end_file,
+  line_break, padding, scan_code, finishes_pair, open_fence, prose_line, read_tag,
+  foreign_block, block_line, check_line, closes, leave_block, skip_line, code, crlf,
+  ignore, newline, scan_byte, tail_byte, consume, content, indent, fence_byte,
+  fence_start, foreign, lyren, lyren_byte, more, opened, tag_byte, file_kind, input,
+  markdown, other, program, literal_byte, rule_input
 )
 let env.std.host.(exit, failure, success)
 
@@ -177,10 +178,43 @@ let lines : () -> exit :=
     match (pair, cr, lf) with
       | ((crlf, _, _), (newline, _, _), (newline, _, _)) -> (
         match (slash, comment) with
-          | ((ignore, 89, true), (ignore, 89, false)) -> tails ()
+          | ((ignore, 89, true), (ignore, 89, false)) -> pairs 256
           | _                                         -> failure 5
       )
       | _                                                -> failure 6
+  )
+
+// Test each possible lookahead with one free column. A continuation
+// consumes a byte but adds no width. The one-byte view always stops at 87.
+let pairs : u32 -> exit :=
+  | 0    -> last_column ()
+  | left -> (
+    let x      := left - 1;
+    let single := scan_byte  code 97 x 86 88;
+    let both   := scan_bytes code 97 x 86 88;
+    match single with
+      | (code, 87, false) -> (
+        match (x, both) with
+          | (9,  (code, 88, advance_pair)) -> pairs x
+          | (32, (code, 88, advance_pair)) -> pairs x
+          | (_, (code, 87, advance)) when x < 48 ∧ ¬(x = 9) ∧ ¬(x = 32) -> pairs x
+          | (_, (code, 88, advance_pair)) when 48  ≤ x ∧ x < 128        -> pairs x
+          | (_, (code, 87, advance_pair)) when 128 ≤ x ∧ x < 192        -> pairs x
+          | (_, (code, 87, advance)) when 192 ≤ x -> pairs x
+          | _                                     -> failure 20
+      )
+      | _                 -> failure 21
+  )
+
+let last_column : () -> exit :=
+  | () -> (
+    let last    := scan_bytes code 97 98 87 88;
+    let wide    := scan_bytes code 98 99 88 88;
+    let comment := scan_bytes code 47 47 88 88;
+    match (last, wide, comment) with
+      | ((code, 88, advance), (ignore, 89, report_here), (ignore, 89, skip_comment)) ->
+        tails ()
+      | _ -> failure 22
   )
 
 let tails : () -> exit :=

@@ -72,6 +72,27 @@ for byte in ' ' $'\t' $'\r'; do
 done
 ```
 
+## Replay dense source lines
+
+The [full scanner](core/width.lyr) can consume two code bytes when the
+second fits and cannot change how the line is parsed. The next byte after
+a pair can still start a comment or trigger a finding. Run this in Bash
+to exercise both outcomes at column 89 after 375 files in one process.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v line 'let input := readonly_key item 800\n%.0s' {1..285}
+{
+  for i in {1..375}; do printf 'a.lyr\0%s\0' "$line"; done
+  printf 'end.lyr\0%86sxy//ok\n%86sxy/\0' '' ''
+} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  printf '\0%.0s' {1..375}
+  printf 'L8@2:89 Code exceeds 88 columns\t'
+  printf 'Break the expression at an argument boundary.\n\0'
+)
+```
+
 ## Replay long comment batches
 
 After a comment or the first finding, L8 only needs to find the next
