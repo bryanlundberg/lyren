@@ -52,6 +52,11 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | S0 bodies | [bodies.in](bodies.in), its layout and a CRLF copy, in S0 | [bodies.out](bodies.out), the same again, and CRLF |
 | S0 blocks | [sequences.in](sequences.in), its layout and a CRLF copy, with `--blocks`, then the layout without it | [sequences.out](sequences.out), the same again, and CRLF. C0 gives one image for both files |
 | S0 comment run | 20,000 comment lines before a declaration, after one whose first clause leaves its line, in S0 | A layout within fuel that formats to itself |
+| S0 inline arms | A single line with 4,500 match arms | Each arm starts a new line two spaces in. The complete layout is 49,525 bytes |
+| S0 gaps | A clause and two comments with CRLF, spaces and tabs, formatted twice | The clause starts a new line two spaces in. The second comment gains two leading spaces on its own line. Both runs keep the spaces inside the first comment and the final tab and space |
+| S0 indentation | Eight arms on each of 110 lines, each match indented by 230 spaces | All 238,936 bytes of the layout, including the 232 spaces before each arm |
+| S0 output page | The indentation case with two more comments | The first comment ends the 262,144-byte page. The next four bytes follow it in order |
+| S0 write at the fuel limit | A match indented by 230 spaces with 890 inline arms, formatted with `--write` | A complete layout and the path on success. If the filter runs out of fuel, the file stays unchanged, stdout stays empty and stderr names the file |
 
 A limit or a refused argument exits with status 1, prints nothing on
 stdout and one line on stderr, and the next run succeeds.
