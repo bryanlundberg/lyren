@@ -45,6 +45,10 @@ let main :=
   | () -> pick (inr 4)
 ```
 
+For a single input, `| inl x ->` and `| inr y ->` may leave out the parentheses,
+as `ok` and `err` may. If the signature takes two inputs, `| inl x ->` binds two
+names. Write `| (inl x) y ->` to test the first input and name the second.
+
 All that this page says of the values of a result holds for such a sum: what its
 constructors leave open, the patterns and their coverage, a side of type `never`, the
 copies and the moves. But the two are different types. `ok` makes no sum, `inl` matches
