@@ -589,11 +589,12 @@ have the rules for [guards and patterns](guards.md) and for
   sides name a local, the input is checked before the stage: what it moves is
   gone for the stage, as in `h |> keep (read h)`, and a loan that ends with it
   does not stop the stage from moving the place, as in `read h |> keep h`.
-  Such a stage has to call a function by its name: a group, an overload set or
-  a type there is unsupported. In every other pipeline the order shows in no
-  verdict, so the call is checked as `f a x`, where the arguments of a generic
-  stage give a numeral its type. A mismatch of the input is reported at the
-  stage. [INF.PIPE](../.x/tests/inference/pipelines/order.lyr) shows these.
+  Such a stage can call a named function or the prelude's `cell.set` or
+  `slice.get`. In `vec.view xs |> slice.get i`, the view borrows `xs` before
+  `i` runs, so the index cannot pop from `xs`. A group, an overload set or a
+  type there is unsupported. Otherwise the checker uses `f a x` so the
+  arguments of a generic stage give a numeral its type. An input mismatch is
+  reported at the stage. See [INF.PIPE](../.x/tests/inference/pipelines/order.lyr).
 - **Kept loans.** A value may keep a loan past the call that took it. A
   name whose loan a later move or exclusive loan of the owner ended is an
   ownership error if it is used again, see [loans.md](loans.md).

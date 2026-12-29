@@ -493,3 +493,137 @@ let inferred_input_mismatch := (
     message := "The piped input of the stage must be a bool.",
   ),
 )
+
+// The prelude's slice.get takes the piped view last. Both the view
+// and the index name a local, so the checker visits the view first.
+let view_and_index := (
+  id := "INF.PIPE.090",
+  law := "R073",
+  source := raw """
+    let r := arena 15
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        vec.push 9 xs;
+        let i    := u32 1;
+        let kept := vec.view xs |> slice.get i;
+        let read := match kept with
+          | some n -> n + 1
+          | none   -> 0;
+        vec.push 3 xs;
+        (read, vec.len xs)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(10, 3)", native := pass),
+)
+
+// In a direct lookup the pop finishes before the view starts.
+let index_before_view := (
+  id := "INF.PIPE.091",
+  law := "R143",
+  source := raw """
+    let r := arena 4
+
+    let step : mut (vec u32) -> u32 / state :=
+      | xs -> (
+        let _ := vec.pop xs;
+        0
+      )
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        vec.push 9 xs;
+        match slice.get (step xs) (vec.view xs) with
+          | some _ -> vec.len xs
+          | none   -> 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// In the pipeline the same pop would change a vec already on loan.
+let view_before_index := (
+  id := "INF.PIPE.092",
+  source := raw """
+    let r := arena 4
+
+    let step : mut (vec u32) -> u32 / state :=
+      | xs -> (
+        let _ := vec.pop xs;
+        0
+      )
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        vec.push 9 xs;
+        match vec.view xs |> slice.get (step xs) with
+          | some _ -> vec.len xs
+          | none   -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 14, text := "step xs"),
+    message := "The view borrows xs before step asks to change it.",
+  ),
+)
+
+let wrong_slice_index := (
+  id := "INF.PIPE.093",
+  source := raw """
+    let present : slice u32 -> bool -> bool :=
+      | xs i -> match xs |> slice.get i with
+        | some _ -> true
+        | none   -> false
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := domain_mismatch,
+    at := (line := 2, text := "i with"),
+    message := "The index of slice.get must be a u32.",
+  ),
+)
+
+// Moving the push before the last read of kept breaks the loan.
+let lookup_keeps_view := (
+  id := "INF.PIPE.094",
+  law := "R073",
+  source := raw """
+    let r := arena 15
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        vec.push 9 xs;
+        let i    := u32 1;
+        let kept := vec.view xs |> slice.get i;
+        vec.push 3 xs;
+        let read := match kept with
+          | some n -> n + 1
+          | none   -> 0;
+        (read, vec.len xs)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "vec.push 3 xs"),
+    message := "The element in kept still borrows xs when the push runs.",
+  ),
+)
