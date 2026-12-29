@@ -64,6 +64,11 @@ let malformed_transport : bytes -> u32 :=
     let _         := reject_frame path "Content-Length: 1\r\n";
     let _         := reject_frame path "Type: unknown\r\n\r\n";
     let _         := reject_frame path "No colon\r\n\r\n";
+    // Each byte of an otherwise ASCII word must be checked.
+    let _ := reject_frame path "X: ok\xffabc\r\nContent-Length: 0\r\n\r\n";
+    let _ := reject_frame path "X: oka\xffbc\r\nContent-Length: 0\r\n\r\n";
+    let _ := reject_frame path "X: okab\xffc\r\nContent-Length: 0\r\n\r\n";
+    let _ := reject_frame path "X: okabc\xff\r\nContent-Length: 0\r\n\r\n";
     reject_frame path "X: \xff\r\nContent-Length: 0\r\n\r\n"
   )
 
@@ -110,17 +115,24 @@ let bad_then_good : bytes -> u32 :=
     let _      := write_padding c spaces 16;
     let _      := raw (c, "\xff");
     let _      := contains (receive c) "-32700";
-    // The leading byte of the emoji ends the first 512 KiB window.
-    let _ := raw (c, "Content-Length: 524291\r\n\r\n");
-    let _ := write_padding c spaces 15;
-    let _ := raw (c, alloc 32767);
-    let _ := raw (c, "\xf0\x9f\x98\x83");
-    let _ := contains (receive c) "-32600";
-    let _ := raw (c, "X: ok\r\ncOnTent-Le");
+    // Both leads end the first window. The next byte distinguishes
+    // an oversized message from an invalid scalar.
+    let _ := split_scalar c spaces "\xf0\x9f\x98\x83" "-32600";
+    let _ := split_scalar c spaces "\xf0\x8f\x98\x83" "-32700";
+    let _ := raw (c, "X: ok\r\nY: abc\xc3\xa9z\r\ncOnTent-Le");
     let _ := raw (c, "ngth:\t+046 \r\n\r\n{\"jsonrpc\":");
     let _ := raw (c, "\"2.0\",\"id\":1,\"method\":\"initialize\"}");
     let _ := contains (receive c) "\"capabilities\":";
     notify_exit c 1
+  )
+
+let split_scalar : client -> bytes -> bytes -> bytes -> u32 :=
+  | c spaces scalar code -> (
+    let _ := raw (c, "Content-Length: 524291\r\n\r\n");
+    let _ := write_padding c spaces 15;
+    let _ := raw (c, alloc 32767);
+    let _ := raw (c, scalar);
+    contains (receive c) code
   )
 
 let write_padding : client -> bytes -> u32 -> u32 :=
@@ -141,13 +153,13 @@ let max_frame : bytes -> u32 :=
     finish c 0
   )
 
-// One instruction budget lasts the host for a whole session. A header line
-// of 8,000 bytes takes 14 million instructions, so these lines take more
-// than the five billion of a program that asks for no memory.
+// The host keeps one instruction budget for a whole session. With about
+// nine million steps per 8,000-byte field, 640 requests still take more
+// than the five billion steps of a single MiB.
 let long_session : bytes -> u32 :=
   | path -> (
     let c := launch path;
-    let _ := repeat_header c (fill (alloc 8000) 8000 97) 360;
+    let _ := repeat_header c (fill (alloc 8000) 8000 97) 640;
     finish c 0
   )
 

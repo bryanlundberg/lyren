@@ -83,8 +83,8 @@ tests/compiler/lsp/main.lyr
 For `lsp_transport_tests`, append `client.lyr` and
 [transport.lyr](../../../tests/compiler/lsp/transport.lyr) to another copy of
 the prefix. It sends malformed JSON, malformed frames, messages at the size
-limits and a session that takes more than five billion instructions of the
-host. It prints `LSP transport tests passed.`
+limits and a session of 640 long headers that takes more than five billion
+instructions of the host. It prints `LSP transport tests passed.`
 
 For `lsp_next_tests`, append `client.lyr`, `documents.lyr`, the session
 helpers in [next_client.lyr](../../../tests/compiler/lsp/next_client.lyr),
@@ -264,11 +264,12 @@ and recovery after incremental edits.
 ## Resource and failure behavior
 
 The host reads through CRLF without reading into the next frame. It reuses
-a 256 KiB body window with six bytes of router prefix. A router child checks
+a 512 KiB body window with six bytes of router prefix. A router child checks
 UTF-8 before exec. For larger bodies the parent drains the entire frame
-and forks a validator per window, retaining any partial scalar. Invalid
-UTF-8 takes precedence over the router's size error. A failed phase-one
-edit discards the whole batch.
+and forks a validator per window, retaining any partial scalar. The validator
+can skip four ASCII bytes together only within a window and between complete
+scalars. Invalid UTF-8 takes precedence over the router's size error. A failed
+phase-one edit discards the whole batch.
 
 The [record store](../../build/native/records.lyr) holds packets in an anonymous
 file. The dense index retains four offsets per open document: its URI, its
@@ -316,6 +317,7 @@ reason.
 
 One instruction budget lasts the parent process for a whole session. It grows
 with the memory of a program, so [memory.lyr](memory.lyr) asks for 15 MiB, the
-most that C0 allows. That brings 75 billion instructions. An edit takes about
-610,000 of them in the next dialect and 430,000 in S0, so a session ends after
-some 120,000 or 170,000 edits. A header line costs about 1,800 for each byte.
+most that C0 allows. That brings at least 75 billion instructions. An edit
+takes about 610,000 of them in the next dialect and 430,000 in S0, so a session
+ends after some 120,000 or 170,000 edits. The transport test's long ASCII
+header costs about nine million instructions per request on macOS.
