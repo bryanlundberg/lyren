@@ -1,0 +1,67 @@
+// Read the requests that lyren/.x/runner/cases.lyr writes for the cases of
+// some shards, after row_read has taken them from standard input. A request
+// is a kind byte, then texts of two bytes of length, low first, and their
+// bytes: the ID, the source and the tree, context or model. Kind r, a source
+// rejected at parse, adds two bytes, the end of its finding.
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// A request and the offset of the one behind it. A source that parses has no
+// finding, so its end is zero there.
+let request := new (
+  status  : parse_status,
+  id      : bytes,
+  source  : bytes,
+  wanted  : bytes,
+  finding : u32,
+  next    : u32,
+)
+
+// The request that starts at i. A request that ends past the requests fails.
+let request_at : bytes -> u32 -> request :=
+  | requests i -> (
+    let status := match get (requests, i) with
+      | 114 -> recovers
+      | _   -> parses;
+    let id        := request_text requests (i + 1);
+    let source_at := i + 3 + size id;
+    let source    := request_text requests source_at;
+    let wanted_at := source_at + 2 + size source;
+    let wanted    := request_text requests wanted_at;
+    let after     := wanted_at + 2 + size wanted;
+    let (finding, next) := match status with
+      | parses   -> (0, after)
+      | recovers -> (request_number requests after, after + 2);
+    request (
+      status  := status,
+      id      := id,
+      source  := source,
+      wanted  := wanted,
+      finding := finding,
+      next    := next,
+    )
+  )
+
+let request_text : bytes -> u32 -> bytes :=
+  | requests i -> (
+    let length := request_number requests i;
+    let ends   := i + 2 + length;
+    let _      := check_require "requests" (ends < size requests + 1) "cut short";
+    let text   := alloc length;
+    let _      := request_copy text requests (i + 2) 0;
+    text
+  )
+
+let request_number : bytes -> u32 -> u32 :=
+  | requests i -> (
+    let _ := check_require "requests" (i + 1 < size requests) "cut short";
+    get (requests, i) + 256 * get (requests, i + 1)
+  )
+
+let request_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text requests start j -> match j with
+    | _ when j < size text -> (
+      let _ := put (text, j, get (requests, start + j));
+      request_copy text requests start (j + 1)
+    )
+    | _                    -> j

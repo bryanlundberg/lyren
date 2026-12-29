@@ -65,7 +65,7 @@ Track implementation and differential replay against the [acceptance cases](../t
 
 [Clause boundaries](05-bars.md) and [pure guards](06-guards.md) are settled.
 The [syntax tests](../../../tests/compiler/syntax/README.md) replay all
-[bar cases](../tests/bars.jsonl).
+[bar cases](../tests/syntax/bars/).
 For [operator groups](02-language.md#declaring-operator-groups)
 with no order between them, the [group cases](../tests/inference/operators/groups.lyr)
 reject the second operator in either declaration order (INF.GROUP.006 and

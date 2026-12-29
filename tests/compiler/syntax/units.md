@@ -12,9 +12,9 @@ builds them with the [wide compiler](../../../lyren/bootstrap/c0/core/README.md#
 
 | Program | Additional sources | Standard input |
 | --- | --- | --- |
-| Replay | [rewrite.lyr](rewrite.lyr), [breaks.lyr](breaks.lyr), [rename.lyr](rename.lyr), [rows.lyr](rows.lyr), [bars.lyr](bars.lyr), without the layout | [bars.jsonl](../../../lyren/.x/tests/bars.jsonl) |
-| Layouts | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [levels.lyr](levels.lyr), [laid.lyr](laid.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [layouts.lyr](layouts.lyr), without the observation | [bars.jsonl](../../../lyren/.x/tests/bars.jsonl) |
-| Relaid | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [breaks.lyr](breaks.lyr), [relaid.lyr](relaid.lyr), without the observation | [bars.jsonl](../../../lyren/.x/tests/bars.jsonl) |
+| Replay | [rewrite.lyr](rewrite.lyr), [breaks.lyr](breaks.lyr), [rename.lyr](rename.lyr), [rows.lyr](rows.lyr), [requests.lyr](requests.lyr), [bars.lyr](bars.lyr), without the layout | The requests of the [bars](../../../lyren/.x/tests/syntax/bars/) shards |
+| Layouts | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [levels.lyr](levels.lyr), [laid.lyr](laid.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [requests.lyr](requests.lyr), [layouts.lyr](layouts.lyr), without the observation | The requests of the [bars](../../../lyren/.x/tests/syntax/bars/) shards |
+| Relaid | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [breaks.lyr](breaks.lyr), [requests.lyr](requests.lyr), [relaid.lyr](relaid.lyr), without the observation | The requests of the [bars](../../../lyren/.x/tests/syntax/bars/) shards |
 | Handlers | [rewrite.lyr](rewrite.lyr), [trees.lyr](trees.lyr), [rows.lyr](rows.lyr), [breaks.lyr](breaks.lyr), [steady.lyr](steady.lyr), [handlers.lyr](handlers.lyr), without the layout | [handlers.jsonl](../../../lyren/.x/tests/placement/handlers.jsonl) |
 | Settled | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [levels.lyr](levels.lyr), [laid.lyr](laid.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [settled.lyr](settled.lyr), without the observation | [handlers.jsonl](../../../lyren/.x/tests/placement/handlers.jsonl) |
 | Scopes | [rewrite.lyr](rewrite.lyr), [trees.lyr](trees.lyr), [rows.lyr](rows.lyr), [breaks.lyr](breaks.lyr), [steady.lyr](steady.lyr), [scopes.lyr](scopes.lyr), without the layout | None |
@@ -43,7 +43,7 @@ builds them with the [wide compiler](../../../lyren/bootstrap/c0/core/README.md#
 | Edits | [rewrite.lyr](rewrite.lyr), [trees.lyr](trees.lyr), [rows.lyr](rows.lyr), [edits.lyr](edits.lyr), without the layout | None |
 | Constructors | [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [constructors.lyr](constructors.lyr) | None |
 | Effects | [rewrite.lyr](rewrite.lyr), [trees.lyr](trees.lyr), [rows.lyr](rows.lyr), [effects.lyr](effects.lyr), without the layout | None |
-| Corpora | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [levels.lyr](levels.lyr), [laid.lyr](laid.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [corpora.lyr](corpora.lyr), without the observation | The requests of the [usage](../../../lyren/.x/tests/types/usage/), [erasure](../../../lyren/.x/tests/types/erasure/), [rank](../../../lyren/.x/tests/inference/rank/), [runtime index](../../../lyren/.x/tests/types/indices/), [binding](../../../lyren/.x/tests/syntax/bindings/), [relation](../../../lyren/.x/tests/evidence/relations/), [name](../../../lyren/.x/tests/inference/names/), [term](../../../lyren/.x/tests/types/terms/), [identity](../../../lyren/.x/tests/types/identity/), [usage inference](../../../lyren/.x/tests/inference/usage/) or [view](../../../lyren/.x/tests/inference/views/) shards, per run |
+| Corpora | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [levels.lyr](levels.lyr), [laid.lyr](laid.lyr), [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [requests.lyr](requests.lyr), [corpora.lyr](corpora.lyr), without the observation | The requests of the [usage](../../../lyren/.x/tests/types/usage/), [erasure](../../../lyren/.x/tests/types/erasure/), [rank](../../../lyren/.x/tests/inference/rank/), [runtime index](../../../lyren/.x/tests/types/indices/), [binding](../../../lyren/.x/tests/syntax/bindings/), [relation](../../../lyren/.x/tests/evidence/relations/), [name](../../../lyren/.x/tests/inference/names/), [term](../../../lyren/.x/tests/types/terms/), [identity](../../../lyren/.x/tests/types/identity/), [usage inference](../../../lyren/.x/tests/inference/usage/) or [view](../../../lyren/.x/tests/inference/views/) shards, per run |
 
 ## Room
 
@@ -157,22 +157,25 @@ library grows.
 ## Run on Apple silicon
 
 Build each program like any C0 unit. Most programs are over C0's 122,879
-source bytes, so trim them with
-[trim.lyr](../../../lyren/build/trim/trim.lyr) first, as the
-runner's `trim` step does:
+source bytes, so the runner compiles them with the
+[wide compiler](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens), as
+here with `c0_wide`, `lower` and `cases`, the case reader, built as
+[the cases by hand](../../../lyren/.x/tests/reproduce.md) say:
 
 ```text
 bash .x/join.sh lyren/syntax/{memory.lyr,parser.files,output.lyr,observe.lyr} \
-  tests/compiler/syntax/{checks,rewrite,breaks,rename,rows,bars}.lyr > bars.lyr
-trim < bars.lyr > trimmed.lyr
-c0 < trimmed.lyr > bars.b0
+  tests/compiler/syntax/{checks,rewrite,breaks,rename,rows,requests,bars}.lyr > bars.lyr
+c0_wide < bars.lyr > bars.b0
 lower < bars.b0 > bars.o
 ld -arch arm64 -platform_version macos 13.0 13.0 \
   -syslibroot "$sdk" -lSystem -o bars bars.o
-./bars < lyren/.x/tests/bars.jsonl
+for shard in infix clauses recovery; do
+  printf R | cat - "lyren/.x/tests/syntax/bars/$shard.lyr" | cases
+done > bars.requests
+./bars < bars.requests
 ```
 
-It prints `bars: 21 rows, 5 rewrites each`. The other programs take the
+It prints `bars: 21 cases, 5 rewrites each`. The other programs take the
 sources the table at the top lists, in that order. C0 rejects a trimmed
 unit over its limit with `E1@122879`, so measure the trimmed size of each
 program before adding to the library or the shared helpers. A native

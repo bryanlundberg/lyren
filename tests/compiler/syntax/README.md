@@ -16,14 +16,17 @@ that comes back unchanged and a depth failure.
 
 ## Replay
 
-The replay decodes the id, source and status of each row. It looks up a
-tree written from the rules before the parser ran, and the parser never
-sees an id. A parse row needs a complete tree. A recover row needs a
-recovered tree whose missing nodes sit at the expected offsets, as in
-`(missing body@6)` after `| x ->`.
+The cases of the [bars shards](../../../lyren/.x/tests/syntax/bars/) give each
+source with the tree written from the rules before the parser ran, and the
+parser never sees an ID. [bars.lyr](bars.lyr) reads the requests that the
+[case reader](../../../lyren/.x/runner/cases.lyr) writes for them, through
+[requests.lyr](requests.lyr). A complete case needs a complete tree. A
+recovered case needs a recovered tree whose missing nodes have no width and
+sit at the end of its finding, as `(missing body)` does at 6 after `| x ->`
+in SYN.BAR.020.
 
 Each source is then rewritten five ways outside its literals and
-comments. Every tree must stay the same apart from those offsets.
+comments. Every tree must stay the same.
 
 1. A line break before every token, using the token table of the parse.
 2. Every space becomes LF.
@@ -31,15 +34,15 @@ comments. Every tree must stay the same apart from those offsets.
 4. Every space becomes a line comment `// | x -> y` on its own line.
 5. Every name gains `_renamed`, compared by shape with names as `#`.
 
-All 21 rows must appear exactly once.
+All 21 cases must come. The case reader requires each ID once.
 
 ## Layout
 
-[layouts.lyr](layouts.lyr) formats each row in a process of its own. A
-recover row that is an expression must not be laid out. The `next` row is
-a unit, so its complete `g` is laid out and its broken `f` keeps its
-bytes. It and each of the 16 parse rows must match a layout written from
-the layout rules, as in the `resume` row:
+[layouts.lyr](layouts.lyr) formats each case in a process of its own. A
+recovered source that is an expression must not be laid out. The source of
+SYN.BAR.021 is a unit, so its complete `g` is laid out and its broken `f`
+keeps its bytes. It and each of the 16 complete sources must match a layout
+written from the layout rules, as for SYN.BAR.014:
 
 ```text
 match a with
@@ -50,16 +53,16 @@ match a with
   | z -> 1
 ```
 
-The layout must parse to the tree of the row's source, which the replay
+The layout must parse to the tree of the case's source, which the replay
 pins, and format to itself, as [laid.lyr](laid.lyr) checks. It prints
-`layouts: 21 bars rows, 17 at a fixed point`.
+`layouts: 21 bars cases, 17 at a fixed point`.
 
-[relaid.lyr](relaid.lyr) rewrites each complete row in another process.
+[relaid.lyr](relaid.lyr) rewrites each complete source in another process.
 The line break and LF rewrites must give the same bytes, and the CRLF
 rewrite the same layout with CRLF. The comment rewrite must keep the tree
 and reach a fixed point after one pass. It prints
 `relaid: 16 bars layouts under four rewrites`. A copy whose layout
-ignores CRLF fails on the `plain` row. [blocks.md](blocks.md) describes the
+ignores CRLF fails on SYN.BAR.001. [blocks.md](blocks.md) describes the
 sources that spell a sequence by its columns.
 
 ## Broken declarations

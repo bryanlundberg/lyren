@@ -224,6 +224,11 @@ let syntax_rows : u32 -> u32 :=
     append rewrites (literal "tests/compiler/syntax/rows.lyr\t")
   )
 
+// Then the reader of the requests that the case reader writes for shards, for
+// the programs that take cases on standard input.
+let syntax_requests : u32 -> u32 :=
+  | list -> append list (literal "tests/compiler/syntax/requests.lyr\t")
+
 // layouts.lyr, settled.lyr and corpora.lyr settle the rows that they read.
 let syntax_printless : u32 -> u32 :=
   | _ -> syntax_rows (syntax_settling 0)
@@ -237,25 +242,28 @@ let syntax_rewrites :=
 
 // The bars replay compares trees only, so its unit carries the parser and
 // the observation without the layout or format.lyr, and only it renames.
-// layouts.lyr lays the same rows out in a process of its own, and relaid.lyr
-// rewrites them with breaks.lyr in another, both without the printer.
-let syntax_bars_suite : u32 -> u32 :=
-  | tools -> (
+// layouts.lyr lays the same cases out in a process of its own, and relaid.lyr
+// rewrites them with breaks.lyr in another, both without the printer. The
+// three read the requests that the case reader writes for the bars shards.
+let syntax_bars_suite : u32 -> u32 -> u32 :=
+  | tools cases -> (
+    let (bars, _)    := shard_requests cases "syntax/bars/" "infix clauses recovery";
     let rewrites     := syntax_rewrites 0;
     let breaks       := literal "tests/compiler/syntax/breaks.lyr\t";
     let broken       := append rewrites breaks;
     let renaming     := append broken   (literal "tests/compiler/syntax/rename.lyr\t");
-    let unformatted  := append renaming (literal "tests/compiler/syntax/rows.lyr\t");
-    let bars_input   := literal "lyren/.x/tests/bars.jsonl";
+    let rowed        := append renaming (literal "tests/compiler/syntax/rows.lyr\t");
+    let unformatted  := syntax_requests rowed;
     let replay       := program tools unformatted "tests/compiler/syntax/bars.lyr";
-    let _            := out (must_run replay bars_input 0);
-    let printless    := syntax_printless 0;
+    let _            := out (run_filter replay bars);
+    let printless    := syntax_requests (syntax_printless 0);
     let layouts      := "tests/compiler/syntax/layouts.lyr";
     let bars_layouts := program tools printless layouts;
-    let _            := out (must_run bars_layouts bars_input 0);
-    let rewritten    := append (syntax_rows (syntax_reparsed 0)) breaks;
+    let _            := out (run_filter bars_layouts bars);
+    let reparsed     := append (syntax_rows (syntax_reparsed 0)) breaks;
+    let rewritten    := syntax_requests reparsed;
     let relaid       := program tools rewritten "tests/compiler/syntax/relaid.lyr";
-    out (must_run relaid bars_input 0)
+    out (run_filter relaid bars)
   )
 
 // The replay requests of shards in one directory below lyren/.x/tests/, as
@@ -306,7 +314,7 @@ let shard_corpus : u32 -> (u32, u32) -> u32 :=
 let syntax_corpora_suite : u32 -> u32 -> u32 :=
   | tools cases -> (
     let corpora := "tests/compiler/syntax/corpora.lyr";
-    let settler := program tools (syntax_printless 0) corpora;
+    let settler := program tools (syntax_requests (syntax_printless 0)) corpora;
     let binders := shard_requests cases "types/usage/" "annotations rejections";
     let _       := shard_corpus settler binders;
     let erasure := shard_requests cases "types/erasure/" "inputs evidence interfaces";
@@ -462,7 +470,8 @@ let syntax_suite : u32 -> u32 :=
     let layouts   := cat treed format settle;
     let trees     := append checked (literal "tests/compiler/syntax/trees.lyr\t");
     let formatted := cat trees format settle;
-    let _         := syntax_bars_suite tools;
+    let cases     := case_reader tools;
+    let _         := syntax_bars_suite tools cases;
     let _         := every_shard_listed 0;
     let unlaid    := syntax_unlaid 0;
     let edits     := program tools unlaid "tests/compiler/syntax/edits.lyr";
@@ -480,7 +489,7 @@ let syntax_suite : u32 -> u32 :=
     let _         := syntax_names_suite tools;
     let _         := syntax_brackets_suite     tools formatted;
     let _         := syntax_constructors_suite tools formatted;
-    let _         := syntax_corpora_suite tools (case_reader tools);
+    let _         := syntax_corpora_suite      tools cases;
     syntax_filter tools (program tools library "lyren/syntax/main.lyr")
   )
 

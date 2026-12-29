@@ -73,8 +73,9 @@ around an inner match before outer siblings. Indent sibling bars one level
 under their owner. Formatting, changing line endings and renaming operands
 must preserve association. A recovered tree never counts as acceptance.
 
-The [parser suite](../../../tests/compiler/syntax/) replays the
-[syntax cases](../tests/bars.jsonl). Parse
+The [parser suite](../../../tests/compiler/syntax/) replays the syntax cases of
+[infix bars](../tests/syntax/bars/infix.lyr), [clause bars](../tests/syntax/bars/clauses.lyr)
+and [recovery](../tests/syntax/bars/recovery.lyr). Parse
 each source as a standalone expression unless it starts with let. Compare
 the observation before name resolution and again after formatting valid
 inputs. Recovery cases compare missing nodes and surviving siblings.
