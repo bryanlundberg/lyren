@@ -134,9 +134,10 @@ value (2, 2, 7, 11)
   A turn never pauses or prints, and workers have separate buffers. The
   [test machine](runtime_events.lyr) has only the space for a number.
   When neither part fits, the runtime exchanges disjoint ranges in blocks
-  of 200 bytes using that space and turns the remainder.
+  as large as the available buffer and turns the remainder. Each full block
+  holds a whole number of words. The final exchange can end within a word.
   [Large turns](../../tests/compiler/program/placed_vecs.lyr) check both
-  directions at the size of the output buffer and the fallback above it.
+  directions at the size of the output buffer and across multiple blocks.
   [Packed bytes](../../tests/next/vecs/turns.lyr) check unaligned
   starts, overlapping words, partial blocks and the bytes on either side of the turn.
   A `pour` asks for all slots at once, as an append does, and copies one block.

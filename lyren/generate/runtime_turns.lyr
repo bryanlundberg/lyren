@@ -81,16 +81,19 @@ let turn_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _      := put4 (m, at + right - 4, fourth);
       0
     )
-    | _ when right < left  -> match turn_space m right with
-      | 0     -> (
-        let _ := trade_bytes m at (at + left) right;
-        turn_bytes m (at + right) (left - right) right
-      )
-      | place -> (
-        let _ := turn_forward m (at + left) place right;
-        let _ := shift_right m at left right;
-        turn_forward m place at right
-      )
+    | _ when right < left  -> (
+      let (place, room) := turn_space m right;
+      match room < right with
+        | true  -> (
+          let _ := trade_bytes m at (at + left) right place room;
+          turn_bytes m (at + right) (left - right) right
+        )
+        | false -> (
+          let _ := turn_forward m (at + left) place right;
+          let _ := shift_right m at left right;
+          turn_forward m place at right
+        )
+    )
     | _ when left - 4 < 5  -> (
       let low  := get4 (m, at);
       let high := get4 (m, at + left - 4);
@@ -99,17 +102,20 @@ let turn_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _    := put4 (m, at + right + left - 4, high);
       0
     )
-    | _ -> match turn_space m left with
-      | 0 when left < right -> (
-        let _ := trade_bytes m at (at + right) left;
-        turn_bytes m at left (right - left)
-      )
-      | 0     -> trade_bytes m at (at + left) left
-      | place -> (
-        let _ := turn_forward m at place left;
-        let _ := turn_forward m (at + left) at right;
-        turn_forward m place (at + right) left
-      )
+    | _ -> (
+      let (place, room) := turn_space m left;
+      match true with
+        | _ when left < room + 1 -> (
+          let _ := turn_forward m at place left;
+          let _ := turn_forward m (at + left) at right;
+          turn_forward m place (at + right) left
+        )
+        | _ when left < right    -> (
+          let _ := trade_bytes m at (at + right) left place room;
+          turn_bytes m at left (right - left)
+        )
+        | _                      -> trade_bytes m at (at + left) left place room
+    )
 
 // The destination starts earlier or the ranges are disjoint. For a partial
 // word, save the last four bytes before the move. They include the tail
@@ -168,21 +174,22 @@ let copy_words_back : bytes -> u32 -> u32 -> u32 -> u32 :=
       copy_words_back m (from - 4) (to - 4) (count - 1)
     )
 
-// The two ranges share no byte. Use the same scratch space for each full
-// block, then copy only the remaining bytes, even for a partial word.
-let trade_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m one other count -> match count with
+// The two ranges share no byte. Both scratch buffers hold a whole
+// number of words. Use all of the chosen buffer for each full block,
+// then copy only the remaining bytes, even for a partial word.
+let trade_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m one other count place room -> match count with
     | 0 -> 0
-    | _ when count < turn_room -> (
-      let _ := turn_forward m one machine_number_base count;
-      let _ := turn_forward m other one count;
-      turn_forward m machine_number_base other count
+    | _ when count < room -> (
+      let _ := turn_forward m one   place count;
+      let _ := turn_forward m other one   count;
+      turn_forward m place other count
     )
     | _ -> (
-      let _ := copy_words m one machine_number_base (turn_room / 4);
-      let _ := copy_words m other one (turn_room / 4);
-      let _ := copy_words m machine_number_base other (turn_room / 4);
-      trade_bytes m (one + turn_room) (other + turn_room) (count - turn_room)
+      let _ := copy_words m one   place (room / 4);
+      let _ := copy_words m other one   (room / 4);
+      let _ := copy_words m place other (room / 4);
+      trade_bytes m (one + room) (other + room) (count - room) place room
     )
 
 // A failure keeps its own words where the second word of a result goes.
