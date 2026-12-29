@@ -9,7 +9,7 @@
 // 2^400 make the answers NaN or infinite. The median is not here, since it has to
 // keep the numbers. Two samples can be combined without replaying their inputs.
 let env.core.(
-  arith.(bits, checked),
+  arith.(bits, checked, ieee),
   mem.(ref),
   num.(f64, u64),
   option.(none, option, some),
@@ -35,8 +35,18 @@ let {pub} extent := (
 let {pub} empty : () -> sample :=
   | () -> of_sums 0 (0, 0) (0, 0)
 
+// A bin of n equal observations. Ignore an empty bin even if x is not
+// finite. A nonempty bin has zero spread unless x is a NaN or infinite.
+let {pub} repeated : u64 -> f64 -> sample :=
+  | 0 _ -> empty ()
+  | n x -> of_sums n (wide.times (wide.of_u64 n) (x, 0)) (x - x, 0)
+
 // The sample with one more number, as in stats.empty () |> stats.add 3.
 let {pub} add : f64 -> ref sample -> sample :=
+  | x s when (0x20000000000000 ≤ s.count) ∧ ieee.equal s.spread 0 -> (
+    let a := (s.sum, s.sum_low);
+    pooled_bins s.count (near_divide s.count a) 1 x (plus_one x a)
+  )
   | x s -> (
     let sum    := plus_one x (s.sum, s.sum_low);
     let spread := (s.spread, s.spread_low) |> wide.plus (grown s.count x sum);
@@ -92,6 +102,13 @@ let {pub} combine : ref sample -> ref sample -> option sample :=
     | none -> none
     | some _ when a.count = 0 -> some (copy b)
     | some _ when b.count = 0 -> some (copy a)
+    | some n
+      when (0x20000000000000 < n) ∧ ieee.equal a.spread 0 ∧ ieee.equal b.spread 0 -> (
+        let x   := near_divide a.count (a.sum, a.sum_low);
+        let y   := near_divide b.count (b.sum, b.sum_low);
+        let sum := wide.plus (a.sum, a.sum_low) (b.sum, b.sum_low);
+        some (pooled_bins a.count x b.count y sum)
+      )
     | some n -> (
       let x      := (a.sum, a.sum_low);
       let y      := (b.sum, b.sum_low);
@@ -101,6 +118,31 @@ let {pub} combine : ref sample -> ref sample -> option sample :=
       let across := wide.times (square gap) (weight a.count b.count n);
       some (of_sums n sum (wide.plus within across))
     )
+
+// Above 2^53 observations a count times a reading can need 117 bits.
+// For zero spread the reading itself is the mean. Recover that single
+// number before taking the difference, so equal readings stay equal.
+let pooled_bins : u64 -> f64 -> u64 -> f64 -> (f64, f64) -> sample :=
+  | m x n y sum -> match x with
+    | _ when ieee.equal x y -> repeated (m + n) x
+    | _ -> (
+      let spread := wide.times (square (diff x y)) (weight m n (m + n));
+      let total  := match (bits.u64 x ^ bits.u64 y) >> 63 with
+        | 0 -> sum
+        | _ -> opposite m x n y;
+      of_sums (m + n) total spread
+    )
+
+// When the signs differ, combine high products before adding the count
+// remainders. Nearly equal frequencies of x and -x keep their excess.
+let opposite : u64 -> f64 -> u64 -> f64 -> (f64, f64) :=
+  | m x n y -> (
+    let (a, b) := wide.of_u64 m;
+    let (c, d) := wide.of_u64 n;
+    let hi := wide.plus (wide.product a x) (wide.product c y);
+    let lo := wide.plus (wide.product b x) (wide.product d y);
+    wide.plus hi lo
+  )
 
 let copy : ref sample -> sample :=
   | s -> of_sums s.count (s.sum, s.sum_low) (s.spread, s.spread_low)

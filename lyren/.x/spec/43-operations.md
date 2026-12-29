@@ -394,9 +394,8 @@ root x * root x ≤ x < (root x + 1) * (root x + 1)
 digits x ≤ n + 1 if and only if x < power (n + 1) 10
 ```
 
-The [laws](../../../tests/next/num/unsigned_laws.lyr) of the
-[modules](../../std/next/README.md#numbers) run on every pair of a u8 and,
-[with a sign](../../../tests/next/num/signed_laws.lyr), of an i8.
+The [modules](../../std/next/README.md#numbers) have laws for every pair of
+[u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) values.
 
 ## Storage, text and services
 
@@ -433,6 +432,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |
+| [stats.repeated](../../std/next/stats.md#frequency-counts) | u64 n, f64 x | sample, empty for zero, otherwise n copies of x with zero spread in range or NaN for nonfinite x |
 | [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
 | proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
 

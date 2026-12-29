@@ -26,7 +26,8 @@ value (some 4, some 5)
 | Function | Answer |
 | --- | --- |
 | `empty ()` | A sample of no number |
-| `add x s` | The sample with one more number |
+| `add x s` | The sample with one more number when the count fits in a u64 |
+| `repeated n x` | A sample of `n` copies of `x`, the empty sample for zero |
 | `combine b a` | Both batches together, or `none` if their counts overflow `u64` |
 | `mean s` | The mean, or `none` for an empty sample |
 | `variance extent s` | The mean of the squared distances to the mean |
@@ -60,6 +61,27 @@ low parts too. Rounding can differ from adding the readings one at a time.
 Combining takes constant space and work, with no allocation. A nonfinite reading
 still gives NaN. Only [count overflow](../../../tests/next/stats/combine_limits.lyr)
 gives `none`, before any floating arithmetic.
+
+## Frequency counts
+
+Use `stats.repeated n x` for a value `x` observed `n` times. Combine one
+such sample per bin of a histogram. In
+[frequencies.lyr](../../../tests/next/stats/frequencies.lyr), two ratings
+of 1, four of 3 and two of 5 have mean 3 and variance 2 for the whole.
+The work depends on the number of bins, even for counts above 2^53.
+
+The count is a `u64`. Zero gives the empty sample even for a NaN or infinity.
+A positive count of a finite reading in range gives that mean and zero spread.
+For a nonfinite reading the mean and spread are NaN. The usual minimum counts
+for queries still apply. To check room for one more observation, use
+`s |> stats.combine (stats.repeated 1 x)`.
+
+A large frequency times a reading can need 117 bits. For two constant bins
+the spread uses the readings themselves. For opposite signs the high parts
+of the products cancel before the low parts are added. This keeps the one
+excess reading in a nearly balanced pair of opposite ratings. A pair of
+numbers still has limited precision. With nearly equal counts of adjacent
+ratings, the stored sum can give a mean at either neighbor.
 
 ## Checks
 
