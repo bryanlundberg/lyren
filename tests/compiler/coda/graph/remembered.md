@@ -41,3 +41,13 @@ has to discard this log and produce the same module.
 A module needs some more bytes than its small functions have, since the optimizer leaves
 the log alone if there is [little room](../../../../coda/graph/memo.md#what-it-remembers). The
 function `fills` in the modules is there for that.
+
+## Short records
+
+With the index limited to 512 records, run `all lanes` on
+[remembered](modules/remembered.coda) and [wrapped_gaps](modules/wrapped_gaps.coda).
+Together they use more than 384 records with ample room for their bytes.
+The second request must drop unused records. Otherwise the next module,
+[wrapped_gaps_less](modules/wrapped_gaps_less.coda), can fill the index
+before the pass results are saved. Ask twice. The answers must match
+the run without a log and the last request must give `more 0`.

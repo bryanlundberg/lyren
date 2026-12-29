@@ -440,7 +440,7 @@ Price each pass for its worst case. If it carries something from one function to
 next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [reuse](../coda/graph/memo.md), add any new dependency outside a function to its
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
-[kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
+[kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation. Suite 89 checks [short records](../tests/compiler/coda/graph/remembered.md#short-records) in the shared log.
 
 `fold` shares [product bits](../coda/graph/bounds.md#bits-of-a-word) and [repeated operands](../tests/compiler/coda/graph/modules/repeated_bits.coda) with `ranges` and [nested masks](../tests/compiler/coda/graph/dependences.md#nested-masks) with `affine`.
 `ranges` uses [doubled indices](../coda/graph/bounds.md#scalar-evolution), [affine products](../coda/graph/bounds.md#products-of-affine-forms),
