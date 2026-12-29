@@ -1,7 +1,7 @@
 // Facts that belong to an SSA definition, including a block input. Only
 // the bounds in notes may change along the dominator walk. A narrower
 // bound can inform a new result or an edge, never change its operand here.
-let env.core.bool.(false, true)
+let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -9,6 +9,8 @@ let env.package.graph.places
 let env.package.graph.cells
 
 let env.package.graph.stand
+
+let env.package.graph.number
 
 let env.package.graph.bounds
 
@@ -155,25 +157,53 @@ let {pub} difference : bytes -> u32 -> u32 -> (u32, u32) -> (u32, (u32, u32)) :=
     )
     | _ -> bit_facts.difference (bits b x) (bits b y) known
 
-// For (p /u k) * k return p plus one as a value number, or zero.
+// A multiplier is a word. A shift still needs the bits of its count.
+let {pub} scaling := (
+  | multiplier u32
+  | left_shift u32
+)
+
+// For (p /u k) * k or matching shifts return p plus one as a value
+// number, or zero. Look at the count only for a candidate.
 // The path to the product can fix the divisor even if the division
 // precedes the guard. Only replace the product on this path.
-let {pub} unscaled : bytes -> u32 -> u32 -> u32 :=
-  | b q k -> match stand.meaning_of q with
+let {pub} unscaled : bytes -> u32 -> scaling -> u32 :=
+  | b q how -> match stand.meaning_of q with
     | stand.known -> 0
     | stand.other_value -> (
       let at := stand.definition b q;
-      // The full instruction cell specifies unsigned division at i32.
-      match stand.is_operation b at 4 with
-        | false -> 0
-        | true  -> (
-          let d := cells.load b (at + 4) |> stand.resolve b;
-          let (low, high) := notes.endpoints b d;
-          match high - low with
-            | 0 when low = k -> aligned b at k
-            | _              -> 0
+      match divisor b at with
+        | 0 -> 0
+        | k -> (
+          let factor := match how with
+            | multiplier m -> m
+            | left_shift y -> shift_unit b y;
+          match factor - k with
+            | 0 -> aligned b at k
+            | _ -> 0
         )
     )
+
+// Match the whole cell for unsigned i32 operations. Zero is never
+// a valid divisor, so it also stands for an unknown one.
+let divisor : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | 0 -> 0
+    | _ -> match cells.load b at with
+      | 4  -> (
+        let d := cells.load b (at + 4) |> stand.resolve b;
+        let (low, high) := notes.endpoints b d;
+        match high - low with
+          | 0 -> low
+          | _ -> 0
+      )
+      | 12 -> shift_unit b (cells.load b (at + 4) |> stand.resolve b)
+      | _  -> 0
+
+let shift_unit : bytes -> u32 -> u32 :=
+  | b y -> match bit_facts.shift_count (count_bits b y) with
+    | 32 -> 0
+    | n  -> number.power n
 
 // A multiple of k at the top of an interval is not enough. The
 // remainder mask must exclude every nonzero low part.
@@ -215,12 +245,17 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
       refine b v low high (bit_facts.sum (bits b x) (bits b y))
     | _                            -> (low, high)
 
+let count_bits : bytes -> u32 -> (u32, u32) :=
+  | b y -> (
+    let (a, z) := notes.endpoints b y;
+    match a with
+      | _ when a = z -> (a, z)
+      | _            -> bits b y
+  )
+
 let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b op v x y low high -> (
-    let (a, z) := notes.endpoints b y;
-    let count := match a with
-      | _ when a = z -> (a, z)
-      | _            -> bits b y;
+    let count := count_bits b y;
     let (least, _) := count;
     let moved := bit_facts.shift op (bits b x) count;
     match op with

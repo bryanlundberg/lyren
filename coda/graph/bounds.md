@@ -130,10 +130,11 @@ wrap. Since the unwrapped product equals p, wrapping the product has
 no further effect.
 
 Before applying the [scale rule](#scaled-indices), look for a product
-with one known i32 operand k on either side. The
-other must come from an unsigned i32 division. At the product, require
-the divisor to have the same single value k. Use the [remainder
-mask](#bit-slices) to check that p has no possible nonzero remainder.
+with one known i32 operand k on either side or a left shift with a
+known factor k. The other operand must come from an unsigned division
+or an unsigned right shift. At the use, require the divisor to have
+the same single value k. Use the [remainder mask](#bit-slices) to
+check that p has no possible nonzero remainder.
 This test covers powers of two. Checking only that `may` itself divides
 evenly would be unsafe for other divisors. For example, `x & -16` can
 be 16 even though its possible mask 4294967280 is a multiple of 12.
@@ -144,6 +145,21 @@ both incoming addresses in `joined` are multiples of four. The step of
 only one arm fixes the divisor at 8. Replace the product there and
 leave the earlier division in place. The other arm can still see a
 different divisor, and zero must still trap before the switch.
+
+### Matching shifts
+
+An unsigned right shift divides by 2^n. A left shift multiplies by
+2^n with word wrap. For each i32 shift, n is the count modulo 32.
+Use the same [count bits](bit_facts.lyr) for both the shift result
+and its factor. Keep an unknown factor distinct from a shift by zero,
+whose factor is one. Division by zero must still trap.
+
+In [aligned_shifts](../../tests/compiler/coda/graph/modules/aligned_shifts.coda)
+the right shift by 35 in `joined` divides by 8. Both incoming words
+are multiples of 8, so the left shift by 3 restores each word.
+In `counts` the two shift counts can have different high bits, but both
+end in 00101. In `variable` the right shift can instead be by 2 or 3.
+For an input of 8 the final result can be 16 or 8. Keep both shifts.
 
 ## Scaled indices
 

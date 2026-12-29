@@ -69,6 +69,7 @@ not zero, since the program stops there otherwise.
 | `(x + y) - y` and `(x - y) + y`, also if the first one wraps | fold | `sum_undone`, `gap_undone` |
 | `(p / 4) * 4` when the low two bits of p are zero | fold | `word_address` |
 | `(p / k) * k` for a positive k dividing the unsigned word p | ranges | `aligned_address` |
+| `(p shr_u a) shl b` for equal effective counts and zero bits shifted out | ranges | `aligned_shifts` |
 | Low bits after wrapping, adding and scaling by a multiple of 2^t | [bit facts](../graph/bit_facts.lyr) | [`keep_low`, `low_sum`, `low_scale`](fold.lyr) |
 | Low bits of a product with both factors variable | [product masks](../graph/bounds.md#bits-of-a-word) | [`low_product`](fold.lyr) |
 | Low bits when both factors are affine in the same value | [affine products](../graph/bounds.md#products-of-affine-forms) | [`low_quadratic`](fold.lyr) |
