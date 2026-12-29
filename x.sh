@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 
-CDPATH='' cd -P "$(dirname "$0")"
+# Avoid starting dirname on every launch. Keep the slash for /x and use . for sh x.
+case $0 in
+    */*) CDPATH='' cd -P -- "${0%/*}/" ;;
+    *)   CDPATH='' cd -P . ;;
+esac
 if [ "${1-}" = dev ]; then
     shift
     # libgit2 cannot open SHA-256 checkouts. Use the pinned shell without importing the tree.
