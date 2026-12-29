@@ -39,19 +39,27 @@ let {pub} mode := (
   | ignore
 )
 
+// Return the mark and count beside the step. A variant carrying them
+// allocates on each space in the joined rule and exhausts its arena.
 let {pub} prefix_step := (
-  | consume (u32, u32)
+  | indent
+  | consume
   | content
 )
 
 // A space counts as indentation only before the first mark. Leave
 // the first different byte for the tag or the line scanner.
-let {pub} fence_byte : u32 -> u32 -> u32 -> prefix_step :=
-  | 0 0 32  -> consume (0,   0)
-  | 0 0 96  -> consume (96,  1)
-  | 0 0 126 -> consume (126, 1)
-  | mark n x when 0 < n ∧ (x = mark) -> consume (mark, n + 1)
-  | _ _ _ -> content
+let {pub} fence_byte : u32 -> u32 -> u32 -> (prefix_step, u32, u32) :=
+  | mark n x -> match n with
+    | 0 -> (
+      match x with
+        | 32  -> (indent, 0, 0)
+        | 96  -> (consume, 96,  1)
+        | 126 -> (consume, 126, 1)
+        | _   -> (content, 0, 0)
+    )
+    | _ when x = mark -> (consume, mark, n + 1)
+    | _               -> (content, mark, n)
 
 let {pub} language := (
   | lyren
@@ -59,20 +67,20 @@ let {pub} language := (
 )
 
 let {pub} tag_step := (
-  | more   u32
-  | opened language
+  | more
+  | opened
 )
 
 // Start immediately after the fence. Only a complete tag followed by
 // whitespace or the end of the file selects the Lyren scanner.
-let {pub} tag_byte : ref (slice u8) -> u32 -> u32 -> tag_step :=
+let {pub} tag_byte : ref (slice u8) -> u32 -> u32 -> (tag_step, u32, language) :=
   | tag i x when i < slice.len tag -> (
     match u32 tag[i] with
-      | expected when x = expected -> more (i + 1)
-      | _                          -> opened foreign
+      | expected when x = expected -> (more, i + 1, foreign)
+      | _                          -> (opened, 0, foreign)
   )
-  | tag i x when (i = slice.len tag) ∧ x < 33 -> opened lyren
-  | _ _ _ -> opened foreign
+  | tag i x when (i = slice.len tag) ∧ x < 33 -> (opened, 0, lyren)
+  | _ _ _ -> (opened, 0, foreign)
 
 // A closing fence repeats the opening mark at least as many times.
 let {pub} closes : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
