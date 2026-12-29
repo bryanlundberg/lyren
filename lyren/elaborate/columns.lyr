@@ -117,11 +117,8 @@ let word_meaning : bytes -> u32 -> name_meaning :=
 
 let takes_payload : bytes -> u32 -> bool :=
   | b name -> match meaning_of b name with
-    | binds_value     -> false
-    | binds_nothing   -> false
-    | names_outcome   -> false
-    | lacks_payload   -> false
     | carries_payload -> true
+    | _               -> false
 
 // What a clause says of the value at an input: nothing, how it names it or
 // what a match has to test.
@@ -410,33 +407,37 @@ let other_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _                             -> other_type b next ty k count first told
     )
 
-// Whether every clause gives its one input a head through a constructor alone.
-let constructor_patterns : bytes -> u32 -> bool :=
-  | b clause -> match clause with
-    | 0 -> true
-    | _ -> (
-      let atom := atom_at b clause 0;
-      match true with
-        | _ when 0 < input_type b atom       -> false
-        | _ when pattern_head b atom 0 1 = 0 -> false
-        | _ -> constructor_patterns b (next_sibling b clause)
-    )
-
-// A constructor tells the type. A column of names alone can leave it
-// open, as when all the clauses use the same name. The match binds the
-// names separately. join_untyped already requires a tested column.
-let heads_or_names : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b clause k left -> match clause with
+// Splitting an overload needs a constructor in every clause. For one
+// untyped function, names and numerals can leave the type open to calls.
+// join_untyped already requires a tested column.
+let inferred_column : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b clause k left strict -> match clause with
     | 0 -> true
     | _ -> (
       let atom := atom_at b clause k;
-      let next := next_sibling b clause;
-      match true with
+      let ok   := match true with
         | _ when 0 < input_type b atom          -> false
-        | _ when 0 < pattern_head b atom 0 left -> heads_or_names b next k left
-        | _ when names_input b atom             -> heads_or_names b next k left
-        | _                                     -> false
+        | _ when 0 < pattern_head b atom 0 left -> true
+        | _ when strict             -> false
+        | _ when names_input b atom -> true
+        | _                         -> counts_pattern b atom;
+      match ok with
+        | false -> false
+        | true  -> inferred_column b (next_sibling b clause) k left strict
     )
+
+// As in counting_node, a minus belongs to the numeral and a character is separate.
+let counts_pattern : bytes -> u32 -> bool :=
+  | b atom -> (
+    let place := input_place b atom;
+    match node_kind b place with
+      | 2 -> opposite (spells_char b (node_start b place))
+      | 8 when place = atom -> false
+      | 8 -> counts_pattern b place
+      | 27 when node_detail b place = 45 ->
+        node_kind b (first_child b place) = tree_number
+      | _                                -> false
+  )
 
 let pattern_head : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b atom ty left -> match heads_payload b atom left with
@@ -451,10 +452,7 @@ let told_type : bytes -> u32 -> u32 -> u32 :=
     let place   := input_place b atom;
     let written := input_type  b place;
     match node_kind b place with
-      | _ when 0 < written -> match true with
-        | _ when ty = 0                 -> type_head b written
-        | _ when letter_heads b written -> 0
-        | _                             -> type_head b written
+      | _ when 0 < written          -> written_head b written ty
       | 1 when names_result b place -> 0
       | 1 -> constructor_type b place
       | 7 -> constructor_type b (first_child b place)
@@ -465,26 +463,18 @@ let told_type : bytes -> u32 -> u32 -> u32 :=
 
 let names_result : bytes -> u32 -> bool :=
   | b name -> match meaning_of b name with
-    | binds_value     -> false
-    | binds_nothing   -> false
-    | names_outcome   -> true
-    | lacks_payload   -> false
-    | carries_payload -> false
+    | names_outcome -> true
+    | _             -> false
 
-let type_head : bytes -> u32 -> u32 :=
-  | b ty -> match node_kind b ty with
-    | 1 -> denoted_name b ty
-    | 7 -> type_head b (first_child b ty)
-    | 8 -> type_head b (first_child b ty)
+// Under a signature a parameter letter does not select an overload.
+let written_head : bytes -> u32 -> u32 -> u32 :=
+  | b written signature -> match node_kind b written with
+    | 1 when signature = 0              -> denoted_name b written
+    | 1 when parameter_letter b written -> 0
+    | 1 -> denoted_name b written
+    | 7 -> written_head b (first_child b written) signature
+    | 8 -> written_head b (first_child b written) signature
     | _ -> 0
-
-// Whether a written type is a parameter letter or applies one.
-let letter_heads : bytes -> u32 -> bool :=
-  | b written -> match node_kind b written with
-    | 1 -> parameter_letter b written
-    | 7 -> letter_heads b (first_child b written)
-    | 8 -> letter_heads b (first_child b written)
-    | _ -> false
 
 // The codes of option, bool and result.
 let constructor_type : bytes -> u32 -> u32 :=
@@ -553,9 +543,9 @@ let split_constructors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when arrow = 0                -> 0
       | _ when next_sibling b first = 0 -> 0
-      | _ when opposite (one_matrix b first ty 1)      -> 0
-      | _ when opposite (constructor_patterns b first) -> 0
-      | _ when opposite (overloaded b first ty 1 0)    -> 0
+      | _ when opposite (one_matrix b first ty 1)          -> 0
+      | _ when opposite (inferred_column b first 0 1 true) -> 0
+      | _ when opposite (overloaded b first ty 1 0)        -> 0
       | _ -> (
         let domain := first_child b arrow;
         let input  := match input_type b domain with
@@ -568,6 +558,9 @@ let split_constructors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ -> separate_matches b declaration set head
       )
   )
+
+let type_head : bytes -> u32 -> u32 :=
+  | b ty -> written_head b ty 0
 
 let domain_head : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b unit head steps -> match true with
