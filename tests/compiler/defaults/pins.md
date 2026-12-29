@@ -87,6 +87,13 @@ first initializer constructs left. When the final initializer fails,
 [cleanup](../../../lyren/.x/spec/07-defaults.md#products) must reverse
 each order. The failure value is always dropped last.
 
+With three owners, a failing explicit argument leaves only the earlier
+arguments for `main` to drop. If the last initializer fails instead,
+`packet` drops the filled fields before the supplied ones. With only
+`c` supplied, `a` then `b` are filled. With `a` and `c` supplied, only
+`b` is filled. The frame lists coincide but the last two owners switch
+places in the destruction trace.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -162,3 +169,6 @@ each order. The failure value is always dropped last.
 | [unwind_fill](pins/unwind_fill.lyr) | failure | Drop right before left. |
 | [unwind_given](pins/unwind_given.lyr) | failure | Drop left before supplied right. |
 | [unwind_both](pins/unwind_both.lyr) | failure | Reverse explicit acquisition. |
+| [unwind_arg](pins/unwind_arg.lyr) | failure | Drop the two arguments in main. |
+| [unwind_gap](pins/unwind_gap.lyr) | failure | Drop the filled middle owner first. |
+| [unwind_last](pins/unwind_last.lyr) | failure | Drop supplied c last in packet. |
