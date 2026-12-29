@@ -26,6 +26,13 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
+The driver imports the [observation plan](plan/plan.lyr) through
+[`next_module`](../../../lyren/modules/README.md). The plan takes the
+fixture group, the verdict buffer and the number of bytes the checker
+wrote. It gives the length without the final LF and says whether to run
+the evaluator. A short read cannot use the rest of the buffer to complete
+`accepted`. An empty verdict stops the replay.
+
 With one argument, `rows`, `cases` or `pins`, the comparator writes that
 group's fixture ids in replay order. The driver reads each group once.
 It uses the same names to run the filters and append the corresponding

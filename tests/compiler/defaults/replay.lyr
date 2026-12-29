@@ -6,10 +6,26 @@
 // lyren/.x/tests/defaults.jsonl or the adjacent cases, and its listing
 // must match rows.txt. Each pinned program is checked and, once accepted,
 // run the same way, and those lines must match pins.txt.
-//
 let env.core.bool.(false)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
+let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
+let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
+let env.deps.driver.native.host.(append_bytes, arg, exited, failed, no_args)
+let env.deps.driver.native.host.(open_file, read_file, signaled, spawn, wait_process)
+let env.package.compiler.defaults.plan.(empty_verdict, fixture_use, observation)
+let env.package.compiler.defaults.plan.(
+  only_checked, run_if_accepted, verdict_only, with_run
+)
+let env.package.compiler.native.checker.(bare_id_refused, check_image, joined_checkers)
+let env.package.compiler.native.checker.(joined_tool, next_filter, next_filters)
+let env.package.compiler.native.checker.(settle_image, solved_request)
+let env.package.compiler.native.checks.(checked, expect, expect_exit, fail, identical)
+let env.package.compiler.native.checks.(path_arg, require, show)
+let env.package.compiler.native.run.(compile_wide, make_program, run)
+let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
+let env.package.compiler.native.units.(append_files, join_unit, source_part)
+let env.package.compiler.native.units.(source_parts, source_paths, write_part)
 
 // Ask for each group once. The same bytes select the runs and the sources
 // that follow them in the comparator's input.
@@ -20,7 +36,8 @@ let fixture_names : bytes -> bytes -> bytes -> bytes :=
     let error := append_bytes dir "stderr";
     let args  := arg (exe, arg (group, no_args));
     let pid   := spawn args "/dev/null" out error false;
-    let _     := expect_quiet group error pid 0;
+    let _     := expect_exit pid 0 group;
+    let _     := expect group error (alloc 0);
     let n     := checked (read_file out buffer) out;
     let _     := require (0 < n) "empty fixture group";
     slice buffer 0 n
@@ -115,18 +132,6 @@ let request_input : bytes -> bytes -> bytes -> bytes -> bytes :=
     file
   )
 
-// Adjacent cases are only checked. A scenario program and a pin also run
-// once the checker accepts them.
-let fixture_use := (
-  | only_checked
-  | run_if_accepted
-)
-
-let next_for : fixture_use -> bytes -> u32 -> after_verdict :=
-  | use said n -> match use with
-    | only_checked    -> line_ends
-    | run_if_accepted -> next_on_line said n
-
 // Write the fixture's tree image with the parse filter, run the checker's
 // filter on it with request C and write its verdict to the open listing
 // after the fixture's id. When the checker accepted a scenario program,
@@ -142,13 +147,14 @@ let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 
     let _       := check_image dir buffer "defaults" image verdict;
     let said    := alloc 256;
     let n       := checked (read_file verdict said) verdict;
-    let _       := require (0 < n) "empty verdict";
-    let _       := write_part listing id 0 (size id);
-    let _       := write_part listing " " 0 1;
-    let _       := write_part listing said 0 (n - 1);
-    match next_for use said n with
-      | line_ends   -> write_part listing "\n" 0 1
-      | run_follows -> (
+    match observation use said n "accepted" with
+      | empty_verdict     -> fail "empty verdict"
+      | verdict_only stop -> (
+        let _ := write_verdict listing id said stop;
+        write_part listing "\n" 0 1
+      )
+      | with_run stop     -> (
+        let _         := write_verdict listing id said stop;
         let traced    := append_bytes dir "defaults-trace";
         let observed  := append_bytes dir "defaults-observed";
         let running   := solved_request dir buffer "defaults" image;
@@ -159,6 +165,13 @@ let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 
         let _         := write_part listing " " 0 1;
         source_part listing buffer observed
       )
+  )
+
+let write_verdict : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | listing id said stop -> (
+    let _ := write_part listing id 0 (size id);
+    let _ := write_part listing " " 0 1;
+    write_part listing said 0 stop
   )
 
 let run_fixtures :
