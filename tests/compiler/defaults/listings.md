@@ -151,6 +151,17 @@ put a malformed id after a pending scenario and a neighbor. A link to the
 scenario lets both rows print before the error. A link to an absent id
 reaches the error before either row prints.
 
+The [dense row controls](groups.lyr) put 65536 extra replies before
+a neighbor and its target. This grows the line vector to its largest
+capacity. The forward link must still resolve. A second claim after
+the target must still fail before the unmatched replies are reported.
+
+A row reaches verdict lookup only after its id matches a fixture header.
+That id has no spaces, so its length gives the only possible end of the
+first word on a matching verdict line. Check for a space or line end
+there, then compare the bytes. A bare id reaches the status check.
+A longer id with the same prefix does not claim the verdict.
+
 For a paired measurement, build the two comparators with the same tools
 and use the same [collected input](README.md#run-on-apple-silicon).
 Check stdout against `rows.txt` and require zero exit and empty stderr for
