@@ -36,10 +36,10 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.package.capacity.entries.(
-  below, by_name, compare_use, count_start, deep, delimiter, entry_suffix, field_ends,
-  file_lines, foreign, kept, left_first, mark_note, may_go, named, names_in_order,
-  note_marked, note_parts, path_note, place_of, product_note, raw_span, right_first,
-  root_rows, row_span, settled, standing, stays, top, view, whole_graph,
+  below, by_name, compare_use, count_start, deep, delimiter, entry_suffix,
+  file_lines, foreign, graph_end, graph_row, kept, left_first, mark_note, may_go, named,
+  names_in_order, note_marked, note_parts, path_note, place_of, product_note, raw_span,
+  right_first, root_rows, row_span, settled, standing, stays, top, view, whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(same, same_run)
@@ -62,16 +62,18 @@ let main : u32 -> u32 :=
 let answer : bytes -> u32 :=
   | input -> (
     let (_, rows) := raw_span input 0;
-    let (graph, notes) := input_rows input rows [];
-    let (used, last) := input_rows input (notes + 1) [];
+    let (valid, end) := graph_end input rows;
+    let _ := match valid with
+      | true  -> 0
+      | false -> write 256;
+    let (used, last) := input_rows input (end + 1) [];
     let files   := last + 1;
     let budget  := decimal_at input 0;
     let root    := slice (delimiter 9 input 0 + 1) (rows - 1) input;
     let entries := file_lines input files |> table_for input;
     let _       := add_files entries root files;
     let limit   := add_notes entries used 1;
-    let _       := add_graph entries graph [] "";
-    let seen    := view_of graph;
+    let seen    := add_graph entries rows end [] "" root_rows;
     let (open, sum)  := weighed entries budget seen 0 [] 0;
     let (count, kib) := sorted entries open |> released entries budget sum 0 0;
     let _ := print.decimal count;
@@ -253,38 +255,42 @@ let output := new (profile : bytes, ending : bytes)
 
 // The graph names the products of each target in each profile, and the rows of
 // each module. Its profiles come before its packages.
-let add_graph : table -> [bytes] -> [output] -> bytes -> u32 :=
-  | entries graph outputs package -> match graph with
-      | [] -> 0
-      | [row, ..rest] -> (
-        let (first, second, third) := field_ends row;
-        let kind := take first row;
-        let name := slice (first + 1) second row;
-        match size kind with
-          | _ when same kind "profile" -> (
-            let backend := slice (second + 1) third row;
-            let made    := output (profile := name, ending := ending_of backend);
-            add_graph entries rest [made, ..outputs] package
-          )
-          | _ when same kind "package" -> (
-            let flat := replace "/" "+" name;
-            let _    := append ".config/" flat |> mark entries in_graph 1;
-            add_graph entries rest outputs flat
-          )
-          | _ when same kind "library" -> (
-            let _ := add_libraries entries outputs package name;
-            add_graph entries rest outputs package
-          )
-          | _ when same kind "binary"  -> (
-            let _ := add_programs entries outputs package name;
-            add_graph entries rest outputs package
-          )
-          | _ when same kind "suite"   -> (
-            let _ := add_programs entries outputs package name;
-            add_graph entries rest outputs package
-          )
-          | _                          -> add_graph entries rest outputs package
-      )
+let add_graph : table -> u32 -> u32 -> [output] -> bytes -> view -> view :=
+  | entries at end outputs package seen -> match at with
+    | _ when at = end -> seen
+    | _ -> (
+      let table (input := input, ..) := entries;
+      let (first, second, third, stop, next) := graph_row input at;
+      let name := slice (first + 1) second input;
+      match first with
+        | _ when is_slice "profile" input at first -> (
+          let backend := slice (second + 1) third input;
+          let made    := output (profile := name, ending := ending_of backend);
+          add_graph entries next end [made, ..outputs] package seen
+        )
+        | _ when is_slice "package" input at first -> (
+          let flat := replace "/" "+" name;
+          let _    := append ".config/" flat |> mark entries in_graph 1;
+          // Only a package row with a tab proves the graph is complete.
+          let scope := match first with
+            | _ when first < stop -> whole_graph
+            | _                   -> seen;
+          add_graph entries next end outputs flat scope
+        )
+        | _ when is_slice "library" input at first -> (
+          let _ := add_libraries entries outputs package name;
+          add_graph entries next end outputs package seen
+        )
+        | _ when is_slice "binary" input at first  -> (
+          let _ := add_programs entries outputs package name;
+          add_graph entries next end outputs package seen
+        )
+        | _ when is_slice "suite" input at first   -> (
+          let _ := add_programs entries outputs package name;
+          add_graph entries next end outputs package seen
+        )
+        | _ -> add_graph entries next end outputs package seen
+    )
 
 // A native program has no ending.
 let ending_of : bytes -> bytes :=
@@ -369,13 +375,6 @@ let name_of : table -> u32 -> bytes :=
     let start := cell entries row name_start;
     slice start (start + cell entries row name_size) input
   )
-
-let view_of : [bytes] -> view :=
-  | graph -> match graph with
-    | [] -> root_rows
-    | [row, ..rest] -> match size row with
-      | _ when is_at "package\t" row 0 -> whole_graph
-      | _                              -> view_of rest
 
 // Merge sort in the order in which entries go.
 let sorted : table -> [u32] -> [u32] :=

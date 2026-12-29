@@ -63,11 +63,22 @@ let {pub} note_parts : ref (slice u8) -> note :=
 // A product note has a label, a profile and a suffix. The graph reader
 // needs at most the first three fields of each row as well.
 let {pub} field_ends : ref (slice u8) -> (u32, u32, u32) :=
-  | row -> (
-    let first  := delimiter 9 row 0;
-    let second := delimiter 9 row (first + 1);
-    (first, second, delimiter 9 row (second + 1))
+  | row -> fields_in row 0 (slice.len row)
+
+let fields_in : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
+  | input at stop -> (
+    let first  := tab_before input at stop;
+    let second := tab_before input (first + 1) stop;
+    (first, second, tab_before input (second + 1) stop)
   )
+
+let tab_before : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | input at stop when at < stop ∧ at < slice.len input -> (
+    match input[at] with
+      | 9 -> at
+      | _ -> tab_before input (at + 1) stop
+  )
+  | _ _ stop -> stop
 
 // A shallow path needs its slash. A deeper one needs just the bounds of
 // its package name. Both refer to the original bytes of the entry.
@@ -102,6 +113,29 @@ let {pub} delimiter : u8 -> ref (slice u8) -> u32 -> u32 :=
       | _               -> delimiter code row (at + 1)
   )
   | _ row _ -> slice.len row
+
+// Only a bare LF ends the graph. CR LF at the start of a row
+// represents an empty row. The notes must have a start.
+let {pub} graph_end : ref (slice u8) -> u32 -> option u32 :=
+  | input start -> separator input start true
+
+let separator : ref (slice u8) -> u32 -> bool -> option u32 :=
+  | input at fresh when at < slice.len input -> (
+    match input[at] with
+      | 10 when fresh -> some at
+      | 10            -> separator input (at + 1) true
+      | _             -> separator input (at + 1) false
+  )
+  | _ _ _ -> none
+
+// Keep offsets in the request. A missing field ends at the row end,
+// even if the next row has a tab.
+let {pub} graph_row : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32) :=
+  | input at -> (
+    let (stop, next) := row_span input at;
+    let (first, second, third) := fields_in input at stop;
+    (first, second, third, stop, next)
+  )
 
 // The graph and notes have LF or CR LF between rows. A final CR
 // without LF is part of the field. Return the end and the next start.
