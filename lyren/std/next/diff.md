@@ -83,7 +83,10 @@ round, until the two ways meet. The point where they meet lies on a shortest way
 the search goes on in the two parts of the box. Lines that are the same at the start
 and at the end of a box cost one comparison each.
 
-- The search owns 16 bytes for each line of both texts, in an arena that it gives back.
+- The space for the search grows with the number of lines in both texts. Each
+  operation uses one arena for the line starts, marks and diagonals. The vectors
+  can have spare capacity. To write the hunks, `unified` reads the same two tables
+  of line starts that the search used.
 - Its time grows with the lines times the changes among them. Two texts of 120,000
   lines with five lines that differ take a [moment](../../../tests/next/text/diff/long.lyr).
 - Two lines are compared by their lengths first, and by their bytes if those are equal.
@@ -96,7 +99,12 @@ The [cases](../../../tests/next/text/diff/cases.lyr) are those of the
 [library in S0](../text/README.md#differences), with the example of the paper by
 Myers, and 30 pairs of drawn texts. A program in Python checked for each pair that the
 changes lead from the first text to the second and that no way has fewer lines, by a
-table of the longest common subsequence. The [cases of the format](../../../tests/next/text/diff/hunks.lyr) are the texts that
-`diff -U` writes for the files of the library in S0, with 0, 3 and 4 lines around a
-change. The [transcript](../../../tests/next/text/diff/transcript.txt) runs all of them
-with the evaluator and as a native program.
+table of the longest common subsequence.
+
+The [cases of the format](../../../tests/next/text/diff/hunks.lyr) check the output of
+`diff -U` with 0, 1, 3 and 4 lines around a change. They include repeated lines at
+different byte offsets on the two sides. The
+[transcript](../../../tests/next/text/diff/transcript.txt) runs these cases with the
+evaluator and as a native program. A
+[native test](../../../tests/next/text/diff/rooms.lyr) leaves one local provider for
+the search and the writer together.

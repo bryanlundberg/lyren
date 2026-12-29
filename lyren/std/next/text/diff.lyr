@@ -2,7 +2,7 @@
 //
 // The answer has as few lines removed and added as possible. The search of Myers goes
 // from both ends of a box of lines until the two ways meet, and then through the two
-// parts of the box. It owns 16 bytes for each line of both texts, and its time grows
+// parts of the box. Its space grows with the lines of both texts, and its time grows
 // with the lines times the changes among them. A line holds its break, so a last line
 // without one differs from the same line with it.
 // unified writes the changes as diff -u does.
@@ -11,7 +11,7 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut),
+  mem.(alloc, arena, mut, provider),
   num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes, str, string),
@@ -43,14 +43,26 @@ let {pub} change := (
 let {pub} changes : str -> str -> list change / alloc, fail oom, diverge :=
   | before after when text.equal before after -> nil
   | before after -> (
-    let room   := arena 4294967295;
+    let room := arena 4294967295;
+    let (first, _, kept) := matching room before after;
+    edits (vec.len first - 1) (vec.view kept)
+  )
+
+let edits : u32 -> bytes -> list change / alloc, fail oom, diverge :=
+  | rows kept -> gathered kept rows rows (slice.len kept) nil
+
+// The writer needs the line starts after the search. Keep the tables and marks
+// in the caller's arena so either operation needs only one local provider.
+let matching :
+  provider -> str -> str -> (vec u32, vec u32, vec u8) / alloc, fail oom, diverge :=
+  | room before after -> (
     let first  := mut (vec.empty_in room ());
     let second := mut (vec.empty_in room ());
     let kept   := mut (vec.empty_in room ());
     let down   := mut (vec.empty_in room ());
     let up     := mut (vec.empty_in room ());
-    starts_of before 0 first;
-    starts_of after  0 second;
+    starts_of (str.bytes before) 0 first;
+    starts_of (str.bytes after)  0 second;
     let rows    := vec.len first  - 1;
     let columns := vec.len second - 1;
     fill (rows + columns) marks kept;
@@ -65,7 +77,7 @@ let {pub} changes : str -> str -> list change / alloc, fail oom, diverge :=
     solve before after (vec.view first) (vec.view second) flags lower upper (
       cons (whole, nil)
     );
-    gathered (vec.view kept) rows rows (rows + columns) nil
+    (first, second, kept)
   )
 
 // The changes as the unified format of diff -u, with some lines around them that
@@ -74,28 +86,22 @@ let {pub} changes : str -> str -> list change / alloc, fail oom, diverge :=
 // stands in one line, so it must not hold a break.
 let {pub} unified :
   u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, diverge :=
+  | _ (_, before) (_, after) when text.equal before after -> ""
   | context (old_name, before) (new_name, after) -> (
-    match changes before after with
+    let room := arena 4294967295;
+    let (first, second, kept) := matching room before after;
+    match edits (vec.len first - 1) (vec.view kept) with
       | nil   -> ""
-      | found -> written context (old_name, before) (new_name, after) found
-  )
-
-let written :
-  u32 -> (str, str) -> (str, str) -> list change -> string / alloc, fail oom, diverge :=
-  | context (old_name, before) (new_name, after) found -> (
-    let room   := arena 4294967295;
-    let first  := mut (vec.empty_in room ());
-    let second := mut (vec.empty_in room ());
-    let page   := mut (builder.empty_in room);
-    starts_of before 0 first;
-    starts_of after  0 second;
-    builder.add "--- "   page;
-    builder.add old_name page;
-    builder.add "\n+++ " page;
-    builder.add new_name page;
-    builder.add "\n"     page;
-    hunks context (before, after) (vec.view first) (vec.view second) found page;
-    builder.text page
+      | found -> (
+        let page := mut (builder.empty_in room);
+        builder.add "--- "   page;
+        builder.add old_name page;
+        builder.add "\n+++ " page;
+        builder.add new_name page;
+        builder.add "\n"     page;
+        hunks context (before, after) (vec.view first) (vec.view second) found page;
+        builder.text page
+      )
   )
 
 // Changes with few lines between them share a hunk. Those lines and the ones around
@@ -232,17 +238,11 @@ let box := (
 
 // The end of the text stands one past the last line start, even for an empty text.
 let starts_of :
-  str -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
-  | source at starts when at < str.len source -> (
-    push at starts;
-    starts_of source (line_end (str.bytes source) at) starts
-  )
-  | _ at starts -> push at starts
-
-let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
-  | x xs -> match vec.push x xs with
-    | ok _  -> ()
+  bytes -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | data at starts -> match vec.push at starts with
     | err _ -> fail (oom ())
+    | ok _ when at < slice.len data -> starts_of data (line_end data at) starts
+    | ok _ -> ()
 
 // The offset behind the next line feed, or the end.
 let line_end : bytes -> u32 -> u32 :=
