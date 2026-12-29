@@ -20,12 +20,7 @@ let {package} place := (
 
 // Follow a pointer from the whole message to the position.
 let {package} locate_at : bytes -> message -> bytes -> place :=
-  | pointer request text -> match value_at pointer request with
-      | json.missing     -> malformed
-      | json.found value -> locate text (doc_of request) value
-
-let {package} locate : bytes -> json.document -> u32 -> place :=
-  | text doc value -> match point_of doc value with
+  | pointer request text -> match requested_point pointer request with
       | no_point                -> malformed
       | point_at (line, column) -> place_of text line column
 
@@ -34,6 +29,11 @@ let {package} point := (
   | point_at (u32, u32)
   | no_point
 )
+
+let requested_point : bytes -> message -> point :=
+  | pointer request -> match value_at pointer request with
+      | json.missing     -> no_point
+      | json.found value -> point_of (doc_of request) value
 
 let {package} point_of : json.document -> u32 -> point :=
   | doc value -> match count_of "line" doc value with
@@ -61,6 +61,19 @@ let {package} locations := (
 // Each position carries its slot in the reply. Locate up to 64 in
 // document order, even when the client needs them in a different order.
 let wanted := new (u32, u32, u32)
+
+// A range must already be in document order. Sorting the endpoints
+// would turn a reversed range into a valid one.
+let {package} locate_range : message -> bytes -> locations :=
+  | request text -> match requested_point "/params/range/start" request with
+    | no_point -> invalid
+    | point_at (line, column) ->
+      match requested_point "/params/range/end" request with
+        | no_point -> invalid
+        | point_at (row, col) -> (
+          let ends := [wanted (line, column, 0), wanted (row, col, 4)];
+          walk text (alloc 8) ends lines.top 0
+        )
 
 let {package} locate_many : bytes -> json.document -> u32 -> u32 -> locations :=
   | text doc item last -> collect text doc item last [] 0
@@ -100,6 +113,8 @@ let walk : bytes -> bytes -> [wanted] -> lines.place -> u32 -> locations :=
         | _ when row < line -> match lines.down text cursor line with
           | lines.missing    -> invalid
           | lines.found next -> walk text out points next 0
+        | _ when line < row -> invalid
+        | _ when column < before -> invalid
         | _ -> match on_line text from (column - before) with
           | column_at at -> (
             let _    := save out slot at;

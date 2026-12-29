@@ -71,7 +71,32 @@ let selection_routes : bytes -> u32 :=
     // A source in S0 has no tree but must still reject the bad position.
     let null := literal "\x01{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}";
     let _    := selection_route server plain text good null;
-    selection_route server plain text bad fault
+    let _    := selection_route server plain text bad  fault;
+    action_routes server first fault null
+  )
+
+// After a CR LF, the four bytes of the face take two columns. A range
+// keeps its order, unlike positions in a selection.
+let action_routes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server text fault null -> (
+    let full  := "\x14\x01";
+    let plain := "\x10\x01";
+    let head  := point (0, 1);
+    let face  := point (1, 0);
+    let half  := point (1, 1);
+    let z     := point (1, 2);
+    let end   := point (1, 3);
+    let same  := literal "\x10A1\t7\t7\t\"x\"";
+    let tail  := literal "\x10A1\t7\t8\t\"x\"";
+    let both  := literal "\x10A1\t1\t7\t\"x\"";
+    let _     := action_route server full  text (span (z,    z))    same;
+    let _     := action_route server full  text (span (z,    end))  tail;
+    let _     := action_route server full  text (span (head, z))    both;
+    let _     := action_route server full  text (span (end,  z))    fault;
+    let _     := action_route server full  text (span (face, head)) fault;
+    let _     := action_route server full  text (span (face, half)) fault;
+    let _     := action_route server plain text (span (z,    end))  null;
+    action_route server plain text (span (half, end)) fault
   )
 
 let repeated_points : u32 -> u32 -> u32 :=
@@ -81,14 +106,27 @@ let repeated_points : u32 -> u32 -> u32 :=
 
 let selection_route : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | server header text positions expected -> (
-    let c      := launch server;
-    let _      := raw (c, header);
-    let start  := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":";
     let method := literal "\"textDocument/selectionRange\",\"params\":{";
     let doc    := literal "\"textDocument\":{\"uri\":\"x\"},\"positions\":[";
-    let query  := cat (cat start method doc) positions (literal "]}}");
-    let _      := send_packet (c, query);
-    let _      := send_packet (c, text);
+    let body   := cat method doc (append positions (literal "]}}"));
+    outline_route server header text body expected
+  )
+
+let action_route : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server header text range expected -> (
+    let method := literal "\"textDocument/codeAction\",\"params\":{";
+    let doc    := literal "\"textDocument\":{\"uri\":\"x\"},\"range\":";
+    let rest   := literal ",\"context\":{\"diagnostics\":[]}}}";
+    outline_route server header text (cat method doc (append range rest)) expected
+  )
+
+let outline_route : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server header text body expected -> (
+    let c     := launch server;
+    let _     := raw (c, header);
+    let start := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":";
+    let _     := send_packet (c, append start body);
+    let _     := send_packet (c, text);
     expect_raw c expected
   )
 
