@@ -23,6 +23,18 @@ let completion_locals : u32 := completion_base + 12
 
 let completion_size : u32 := 12 + elaborate_binding_limit * 4
 
+// The skipped candidates form a stack, with positions counted from one.
+// A spelling records its most recent position amongst the names looked up.
+let skipped         := completion_base + completion_size
+
+let skipped_links   := skipped + 4
+
+let candidate_limit := elaborate_binding_limit + elaborate_declaration_limit
+
+let marked_rows     := skipped_links + candidate_limit * 2
+
+let marked_size     := marked_rows + (syntax_node_limit + 1) * 2
+
 let completion_result : bytes -> u32 -> u32 -> u32 :=
   | b request left -> (
     let (cursor, behind) := read_number left 0;
@@ -30,7 +42,7 @@ let completion_result : bytes -> u32 -> u32 -> u32 :=
     let _     := drain rest;
     let root  := load_tree b;
     let e     := alloc elaborate_shared;
-    let g     := alloc (completion_base + completion_size);
+    let g     := alloc marked_size;
     let _     := store_word g completion_base cursor;
     let known := match true with
       | _ when root = 0                 -> false
@@ -130,21 +142,44 @@ let offered : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let length := node_end b name - from;
     let typed  := cursor - start;
     match true with
-      | _ when length < typed  -> false
-      | _ when wildcard b name -> false
-      | _ when opposite (same_source b from start typed 0)     -> false
-      | _ when opposite (spells_name b from (node_end b name)) -> false
-      | _ -> opposite (hidden_before b e g (spelling b e name) i)
+      | _ when length < typed  -> skip_candidate g i
+      | _ when wildcard b name -> skip_candidate g i
+      | _ when opposite (same_source b from start typed 0)     -> skip_candidate g i
+      | _ when opposite (spells_name b from (node_end b name)) -> skip_candidate g i
+      | _ -> (
+        let mark  := candidate_mark b e name;
+        let left  := look_back b e g mark (load_word g skipped);
+        let _     := store_word g skipped left;
+        let fresh := load_half g mark = 0;
+        let _     := store_half g mark (i + 1);
+        fresh
+      )
   )
 
-let hidden_before : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e g row i -> match i with
-    | 0 -> false
-    | _ -> (
-      let inner := candidate_name e g (load_word g (completion_base + 4)) (i - 1);
-      match spelling b e inner = row with
-        | true  -> true
-        | false -> hidden_before b e g row (i - 1)
+let skip_candidate : bytes -> u32 -> bool :=
+  | g i -> (
+    let _ := store_half g (skipped_links + i * 2) (load_word g skipped);
+    let _ := store_word g skipped (i + 1);
+    false
+  )
+
+// Two bytes for each eight-byte row, including row zero at a lookup limit.
+let candidate_mark : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> marked_rows + (spelling b e name - spelled_rows) / 4
+
+// First lookups can cost checker steps. Visit skipped names backwards down to
+// the nearest match. An older name must not move a more recent mark back.
+let look_back : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g mark i -> match load_half g mark < i with
+    | false -> i
+    | true  -> (
+      let locals := load_word g (completion_base + 4);
+      let name   := candidate_name e g locals (i - 1);
+      let at     := candidate_mark b e name;
+      let _      := match load_half g at < i with
+        | true  -> store_half g at i
+        | false -> 0;
+      look_back b e g mark (load_half g (skipped_links + (i - 1) * 2))
     )
 
 // Say the words of the prelude. A row of core_words.lyr has the name of a module and
