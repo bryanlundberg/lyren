@@ -161,6 +161,26 @@ Check the last stored word or the result of the early exit in
 [remaining_actions.txt](remaining_actions.txt) and [vectors.txt](vectors.txt).
 The last check in `test` fails for a limit of 18 and passes for 19.
 
+## Relative gaps
+
+Compare [relative_gaps](modules/relative_gaps.coda) with
+[the result](modules/relative_gaps_less.coda) of `ahead abreast`.
+See [the edits](remaining.txt), [original actions](remaining_actions.txt)
+and [vector runs](vectors.txt).
+
+- In `separate` the addresses are `8*x` and `9*x + 16` for x in 0..127.
+  They stay at least sixteen bytes apart. In `later` the gap can
+  be as small as four bytes. Keep one guard for the forward order and
+  in `prior` one for the reverse. At an offset of -1 the gap can cross
+  zero. Keep both directions.
+- For stream i in `shared` the start is `(24 + i)*x + 16*i + i*i`.
+  Consecutive streams are at least seventeen bytes apart. No pair
+  needs a test. Run 1,024 turns at x = 0 and 127. The returned first
+  word must be 1 at both ends.
+- For x in 0..3, `shorter` has x + 4 rounds and `down` has 7 - x.
+  Neither reaches eight. Keep a copy for x + 5 in `longer`. At most
+  three rounds reach the early exit test of `stop`.
+
 ## Bounded addresses
 
 Compare [bounded_lanes](modules/bounded_lanes.coda) before and

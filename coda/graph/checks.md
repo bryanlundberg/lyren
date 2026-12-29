@@ -272,8 +272,13 @@ wrap to the greatest word.
 
 Subtract the least possible lower end from the greatest possible
 upper end, stopping at zero. From `x | 8` to `y & 15` this gives
-at most seven rounds. A fixed difference larger than this bound
-cannot occur in an entered loop, so there are zero rounds.
+at most seven rounds.
+
+With a shared base also bound the [difference](affine.lyr) directly.
+For example, from `8*x` to `9*x + 4` with x in 0..3, the separate
+ends allow 31 rounds. Subtracting first leaves `x + 4`, at most seven.
+Every entered loop must fit both bounds. When the least difference
+exceeds the separate upper bound, the loop cannot enter.
 
 For four to seven possible rounds, the wide tests in front of the loop can
 cost more than the checks they save. The pass leaves checks to

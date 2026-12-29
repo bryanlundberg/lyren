@@ -171,6 +171,13 @@ the loop.
   need 33 bits. Overlap between the intervals can still give equal
   starts without a hazard in one direction.
 
+  With a shared base use the interval of the [difference](affine.lyr)
+  too. Subtract scales and offsets modulo 2^32 before taking bounds.
+  For y - x, keep the forward order only if that interval intersects
+  1..15. Keep the reverse order only if it meets the greatest 15
+  words. In [these examples](../../tests/compiler/coda/graph/loops.md#relative-gaps)
+  the individual ranges overlap even when both orders are safe.
+
   Save two words per stream in the 128 bytes that the writer later
   uses for 32 pending stores. All pairs are settled before the first
   store waits. See [bounded addresses](../../tests/compiler/coda/graph/loops.md#bounded-addresses).
