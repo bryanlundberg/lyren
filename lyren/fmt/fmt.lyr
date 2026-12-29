@@ -12,7 +12,7 @@ let env.package.align
 let env.package.blocks
 let env.package.gaps.(
   arm_code, arm_line, blank_line, clause_line, gap, gap_code, gap_of, line_end,
-  margin_line, newline_between, next_code, no_space, one_space, source_gap,
+  margin_line, newline_between, next_code, next_gap, no_space, one_space, source_gap,
 )
 let env.package.imports
 let env.package.reordering
@@ -407,13 +407,21 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
       )
   )
 
+// The last byte of the page has to go through align.push to flush it.
 let push_part : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | text b i end -> match i = end with
-    | true  -> 0
-    | false -> (
-      let _ := align.push text (get (b, i));
-      push_part text b (i + 1) end
-    )
+  | text b i end -> (
+    let n := little.load text table.text_limit;
+    match true with
+      | _ when end - i < table.text_limit - n -> (
+        let _ := little.store text (copy.part_into text b i end n) table.text_limit;
+        0
+      )
+      | _ when n = table.text_limit -> print.part b i end
+      | _ -> (
+        let _ := align.push text (get (b, i));
+        push_part text b (i + 1) end
+      )
+  )
 
 // A line break in the input's convention, then the next line's indentation.
 let new_line : bytes -> u32 -> bool -> u32 :=
@@ -427,26 +435,23 @@ let new_line : bytes -> u32 -> bool -> u32 :=
 
 // A source line that moves with its first clause takes two more spaces, and so
 // does each arm that the layout breaks out of it.
-let shift_at : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b edits pos i -> (
-    let _ := match newline_between b pos i with
+let shift_at : bytes -> u32 -> bool -> u32 :=
+  | edits i starts -> (
+    let _ := match starts with
       | true  -> put (edits, line_state, get (edits, shift_base + i))
       | false -> 0;
     2 * get (edits, line_state)
   )
 
-// The whitespace before the token at i, which the source spells from pos.
+// Source gaps have already been copied. They can still move with a clause.
 let gap_text : bytes -> bytes -> bytes -> u32 -> u32 -> gap -> bool -> u32 :=
-  | text b edits pos i spacing crlf -> (
-    let starts := newline_between b pos i;
-    let shift  := shift_at b edits pos i;
+  | text b edits at i spacing crlf -> (
+    let starts := newline_between b at i;
+    let shift  := shift_at edits i starts;
     match spacing with
-      | source_gap  -> (
-        let _ := push_part text b pos i;
-        match starts with
-          | true  -> indent_by text shift
-          | false -> 0
-      )
+      | source_gap  -> match starts with
+        | true  -> indent_by text shift
+        | false -> 0
       | blank_line  -> (let _ := new_line text 0 crlf; new_line text 0 crlf)
       | clause_line -> new_line text 2 crlf
       | margin_line -> new_line text 0 crlf
@@ -457,12 +462,19 @@ let gap_text : bytes -> bytes -> bytes -> u32 -> u32 -> gap -> bool -> u32 :=
 
 let render : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
   | text b edits pos crlf -> (
-    let i := scan.past_layout b pos;
-    let _ := gap_text text b edits pos i (gap_of (get (edits, i))) crlf;
-    let x := get (b, i);
-    match x = 0 with
-      | true  -> 0
-      | false -> (
+    let at      := next_gap b edits pos;
+    let i       := scan.past_layout b at;
+    let spacing := gap_of (get (edits, i));
+    // An edit replaces the whole gap. Both scans agree on layout because
+    // the reader rejects vertical tabs and form feeds.
+    let stop := match spacing with
+      | source_gap -> i
+      | _          -> scan.back_past_spaces b at;
+    let _ := push_part text b pos stop;
+    let _ := gap_text text b edits at i spacing crlf;
+    match get (b, i) with
+      | 0 -> 0
+      | x -> (
         let _ := align.push text x;
         render text b edits (i + 1) crlf
       )
@@ -471,7 +483,7 @@ let render : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
 // The column of the token at i in the layout, or zero inside a line.
 let laid_column : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b edits pos i -> (
-    let shift := shift_at b edits pos i;
+    let shift := shift_at edits i (newline_between b pos i);
     match gap_of (get (edits, i)) with
       | source_gap  -> (
         let place := steps.column b i 1;
