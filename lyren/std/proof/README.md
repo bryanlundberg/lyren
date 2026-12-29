@@ -225,6 +225,14 @@ values. See [the key](../../../tests/dependent/library/classes.lyr) and
 | `quotient_is_set a r` | Any two paths between the same classes are equal |
 | `lift a r b h f respects` | A map from the quotient into `b`, given `h : is_set b` and a proof that `f` takes related elements to equal values |
 | `lift_mk a r b h f respects x` | The lifted map on `mk a r x` computes to `f x` by `refl` |
+| `induction a r p h f` | A proof of `p z` for every class, given that each `p z` is a proposition and `f` proves it on representatives |
+| `ext a r b h f g` | Two maps into a set are equal if they agree on representatives |
+
+For example, writing back a key with a zero value restores the original
+class. [The proof](../../../tests/dependent/library/classes.lyr) applies
+`induction` to the equation for an arbitrary class. On a representative it
+computes to the path given by `sound`. The same file uses `ext` to show
+that reading the key is the unique map with its values on representatives.
 
 The target can live at [another level](../../../tests/dependent/library/large_classes.lyr).
 The [circle construction](../../compiler/dependent/cubical.md#quotients) makes
