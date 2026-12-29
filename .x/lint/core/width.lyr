@@ -205,7 +205,7 @@ let {pub} closes : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | leave_block -> true
     | _           -> false
 
-// After a comment or the first finding, only the line ending matters.
+// After a comment or inside a text body, only the line ending matters.
 // A bare CR leaves the next byte for the following line. Keep the
 // break cases inline in scan_bytes too. A call on every CR exhausts
 // the instruction budget earlier on dense CRLF input.
@@ -238,7 +238,33 @@ let {pub} tail_pair : u32 -> u32 -> tail_step :=
       | 13 -> pending_cr
       | _  -> skip_pair
 
+// The rule consumes a maximal run once the first two quotes are known.
+// Only a line break directly behind at least three quotes opens text.
+let {pub} text_width : u32 -> u32 -> u32 -> u32 :=
+  | n 10 _  when 2 < n -> n
+  | n 13 10 when 2 < n -> n
+  | _ _ _              -> 0
+
+// Keep the closing punctuation for the rest of the code line.
+let {pub} ends_text : u32 -> u32 -> u32 -> bool :=
+  | width n x when width = n -> (
+    match x with
+      | 0   -> true
+      | 9   -> true
+      | 10  -> true
+      | 13  -> true
+      | 32  -> true
+      | 41  -> true
+      | 44  -> true
+      | 59  -> true
+      | 93  -> true
+      | 125 -> true
+      | _   -> false
+  )
+  | _ _ _ -> false
+
 let {pub} scan_action := (
+  | count_quotes
   | advance
   | advance_pair
   | skip_comment
@@ -281,6 +307,7 @@ let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_acti
         | code    -> (
           match x with
             | 47 when ahead = 47 -> (ignore, width, skip_comment)
+            | 34 when ahead = 34 -> (code, width + 1, count_quotes)
             | 34                 -> quoted string    ahead width
             | 39                 -> quoted character ahead width
             | _ when width < limit -> lookahead ahead width

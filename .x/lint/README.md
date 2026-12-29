@@ -182,11 +182,11 @@ printf -v quoted '"%77s"\n' {1..125}
 
 ## Replay long comment batches
 
-After a comment or the first finding, L8 only needs to find the next
-line. The [full scanner](core/width.lyr) consumes the comment opener
-and skips pairs of bytes. A CR in the second position needs another
-byte to distinguish a single CR from a CRLF. A file delimiter in that
-position must leave the next path unread.
+After a finding L8 still looks for a multiline opening run. Only the
+matching width after indentation can resume code inside the same file
+or Markdown block. After a comment the [scanner](core/width.lyr) skips
+pairs of bytes. A second CR needs lookahead for CRLF. A file delimiter
+in that position must leave the next path unread.
 
 Run this in Bash. Each of the 1,000 files has 125 CRLF comments,
 one overlong line ending in CR and a comment without a final newline.

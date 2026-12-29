@@ -20,6 +20,7 @@ let env.x.lint.core.width.(code, mode, scan_bytes)
 let env.x.lint.core.width.(tail_pair, keep_ahead, read_line, pending_cr, skip_pair)
 let env.x.lint.core.width.(advance, advance_pair, finish_crlf, keep_next)
 let env.x.lint.core.width.(report_here, skip_comment)
+let env.x.lint.core.width.(count_quotes, string, text_width, ends_text)
 let env.x.lint.core.width.(language, lyren_byte, more, opened)
 
 let limit := 88
@@ -48,7 +49,7 @@ let files : warning -> bytes -> u32 -> u32 :=
     | _ -> (
       let n := read_path name x 0;
       let _ := match rule_input name n with
-        | program  -> source notice (input_byte (read 0)) 1
+        | program  -> source notice (input_byte (read 0)) 1 0
         | markdown -> prose notice (input_byte (read 0)) 1
         | other    -> skip (input_byte (read 0));
       let _ := write 0;
@@ -69,26 +70,26 @@ let skip : u32 -> u32 :=
 
 // A run of breaks advances the line number. A run of spaces or tabs
 // advances the column instead. Keep the first different byte in both cases.
-let source : warning -> u32 -> u32 -> u32 :=
-  | notice x line -> (
+let source : warning -> u32 -> u32 -> u32 -> u32 :=
+  | notice x line delimiter -> (
     let step := source_start x;
     match step with
       | end_file   -> 0
       | line_break -> (
         let (after, count) := run x 1;
         match finishes_pair x after with
-          | true  -> source notice (input_byte (read 0)) (line + count)
-          | false -> source notice after (line + count)
+          | true  -> source notice (input_byte (read 0)) (line + count) delimiter
+          | false -> source notice after (line + count) delimiter
       )
       | _ -> (
         let (first, col) := match step with
           | padding -> run x 2
           | _       -> (x, 1);
-        let (below, column) := scan code first col (col - 1);
+        let (below, column, next) := code_line delimiter first col;
         let _ := match column with
           | 0 -> 0
           | _ -> report notice line column;
-        source notice below (line + 1)
+        source notice below (line + 1) next
       )
   )
 
@@ -110,19 +111,19 @@ let prose : warning -> u32 -> u32 -> u32 :=
       let (after, count) := run x 1;
       match open_fence count after with
         | prose_line    -> prose notice (rest after) (line + 1)
-        | foreign_block -> block notice x count foreign (rest after) (line + 1)
+        | foreign_block -> block notice x count foreign (rest after) (line + 1) 0
         | read_tag -> (
           let (holds, below) := marked (input_byte (read 0)) 1;
-          block notice x count holds below (line + 1)
+          block notice x count holds below (line + 1) 0
         )
     )
 
-let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
-  | notice mark count holds x line -> match x with
+let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 -> u32 :=
+  | notice mark count holds x line delimiter -> match x with
     | 0  -> 0
     | 10 -> (
       let (after, lines) := run x 1;
-      block notice mark count holds after (line + lines)
+      block notice mark count holds after (line + lines) delimiter
     )
     | _  -> (
       let (found, n, first, end) := fence x 1;
@@ -133,18 +134,17 @@ let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
         | _  -> (first, end);
       match block_line holds mark count found n after with
         | leave_block -> prose notice (rest after) (line + 1)
-        | skip_line   -> block notice mark count holds (rest after) (line + 1)
+        | skip_line   -> block notice mark count holds (rest after) (line + 1) 0
         | check_line  -> (
-          let overflow := match n with
-            | 0 -> 0
-            | _ -> mark_column n end limit;
-          let (below, column) := match overflow with
-            | 0  -> scan code after col (col - 1)
-            | at -> (tail after, at);
+          let (below, column, next) := match n with
+            | 0 -> code_line delimiter after col
+            | _ when delimiter = 0 ->
+              scan code after col (col - 1) (mark_column n end limit)
+            | _                    -> (tail after, 0, delimiter);
           let _ := match column with
             | 0 -> 0
             | _ -> report notice line column;
-          block notice mark count holds below (line + 1)
+          block notice mark count holds below (line + 1) next
         )
     )
 
@@ -188,29 +188,70 @@ let rest : u32 -> u32 :=
   | 4294967295 -> 0
   | _          -> rest (read 0)
 
-// Return the next byte and the first offending column or zero. This keeps
-// the line number and message out of the loop. Read lookahead directly
-// here and in the two skip loops to stay within the fuel budget.
-// Only code can enter a comment here. Both slashes are consumed. Neither
-// skip_comment nor report_here recurs into scan with the ignore state.
-// One byte of lookahead distinguishes a slash at column 89 from a comment.
-// The byte 0 ends the file, so nothing looks behind it. CR ends a line too.
-let scan : mode -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | state x col before -> match x with
-    | 0 -> (0, 0)
+// The file or Markdown fence owns the delimiter. Only a matching
+// run after horizontal indentation resumes code on this same line.
+let code_line : u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | delimiter x col -> match delimiter with
+    | 0 -> scan code x col (col - 1) 0
+    | _ -> match x with
+      | 34 -> (
+        let (after, n) := run x 1;
+        match ends_text delimiter n after with
+          | true  -> scan code after (col + n) (col + n - 1) 0
+          | false -> (tail after, 0, delimiter)
+      )
+      | _  -> match source_start x with
+        | padding -> (
+          let (after, end) := run x (col + 1);
+          code_line delimiter after end
+        )
+        | _       -> (tail x, 0, delimiter)
+
+// Return the next byte, first offending column and opening width.
+// A multiline string can start even after a finding. Only a comment
+// lets us ignore the rest of the line without checking for quotes.
+let scan : mode -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | state x col before found -> match x with
+    | 0 -> (0, found, 0)
     | _ -> (
       let ahead := match read 0 with
         | 4294967295 -> 0
         | byte       -> byte;
       let (after, width, step) := scan_bytes state x ahead before limit;
       match step with
-        | advance      -> scan after ahead (col + 1) width
-        | advance_pair -> scan after (input_byte (read 0)) (col + 2) width
-        | finish_crlf  -> (input_byte (read 0), 0)
-        | keep_next    -> (ahead, 0)
-        | skip_comment -> (tail (input_byte (read 0)), 0)
-        | report_here  -> (tail ahead, col)
+        | advance      -> scan after ahead (col + 1) width found
+        | advance_pair -> scan after (input_byte (read 0)) (col + 2) width found
+        | finish_crlf  -> (input_byte (read 0), found, 0)
+        | keep_next    -> (ahead, found, 0)
+        | skip_comment -> (tail (input_byte (read 0)), found, 0)
+        | count_quotes -> quotes col before found
+        | report_here -> (
+          let first := match found with
+            | 0 -> col
+            | _ -> found;
+          scan code ahead (col + 1) 0 first
+        )
     )
+
+let quotes : u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | col before found -> (
+    let (after, n) := run 34 2;
+    match after with
+      | 10 -> (input_byte (read 0), found, text_width n after 0)
+      | 13 -> (
+        let ahead   := input_byte (read 0);
+        let opening := text_width n after ahead;
+        match ahead with
+          | 10 -> (input_byte (read 0), found, opening)
+          | _  -> (ahead, found, opening)
+      )
+      | _  -> (
+        let state := match n % 2 with
+          | 0 -> code
+          | _ -> string;
+        scan state after (col + n) (before + n) found
+      )
+  )
 
 // Keep the first byte of the next line unless it finishes a CRLF.
 let tail : u32 -> u32 :=
