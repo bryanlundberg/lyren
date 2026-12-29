@@ -33,6 +33,7 @@ let task_order : bytes -> u32 :=
     let names   := append_bytes (check_steps "") "check\n";
     let _       := observe dir tasks (append_bytes "\n" rows) 0 names;
     let _       := task_errors dir tasks plan;
+    let _       := task_suggestions dir tasks;
     let _       := many_tasks dir tasks;
     let _       := task_collisions dir tasks;
     let _       := shared_prerequisite dir tasks;
@@ -40,6 +41,46 @@ let task_order : bytes -> u32 :=
     let quoted  := concat "show\n" rows (append_bytes "task\t" printed);
     let _       := observe dir tasks quoted 0 printed;
     observe dir tasks (append_bytes "?" quoted) 0 (case_data "explain_argv")
+  )
+
+// A swap costs one edit, as does a replacement. Ignore a root task
+// under -r and keep the first member in a tie.
+let task_suggestions : bytes -> bytes -> u32 :=
+  | dir tasks -> (
+    let start := "#chekc\n\ntask\tchekc\tgroup\ntask\tapp#check\tgroup\n";
+    let other := "task\tlib#cheka\tgroup\n";
+    let first := "No member has a task named chekc. `lyr tasks` lists them.";
+    let want  := append_bytes first " Did you mean `lyr task -r check`?";
+    let _     := observe dir tasks (append_bytes start other) 1 want;
+    let _     := suggestion_limit dir tasks;
+    long_suggestion dir tasks
+  )
+
+// This request allows four edits. Five replacements miss. Two
+// adjacent swaps and two insertions reach the limit exactly.
+let suggestion_limit : bytes -> bytes -> u32 :=
+  | dir tasks -> (
+    let miss := "package_debug_linux\n\ntask\tpackage_debug_macos\tgroup\n";
+    let none := "No task is named package_debug_linux. `lyr tasks` lists them.";
+    let _    := observe dir tasks miss 1 none;
+    let rows := append_bytes miss "task\tpackgae_deubg_lnu\tgroup\n";
+    let hint := " Did you mean `lyr task packgae_deubg_lnu`?";
+    observe dir tasks rows 1 (append_bytes none hint)
+  )
+
+// The longest request leaves no spare column. Reject a distant name
+// before finding a swap near the start of the next one.
+let long_suggestion : bytes -> bytes -> u32 :=
+  | dir tasks -> (
+    let tail   := fill_with (alloc 9997) "t" 0 9997;
+    let name   := append_bytes "ba" tail;
+    let task   := append_bytes "ab" tail;
+    let far    := fill_with (alloc 9999) "z" 0 9999;
+    let start  := concat name "\n\ntask\t" far;
+    let rows   := concat "\tgroup\ntask\t"   task "\tgroup\n";
+    let reason := concat "No task is named " name ". `lyr tasks` lists them.";
+    let want   := concat " Did you mean `lyr task " task "`?";
+    observe dir tasks (append_bytes start rows) 1 (append_bytes reason want)
   )
 
 // The CI reader checks the whole plan, then emits it with every edge.

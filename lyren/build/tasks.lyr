@@ -251,7 +251,7 @@ let unlisted : bytes -> u32 -> u32 :=
       | _ when 0 < size command     -> asked command b end  end
       | _ when is_label b name      -> asked "test " b name end
       | _ when is_source b name end -> asked "run "  b name end
-      | _                           -> suggested_task b start (1 + (end - name) / 6);
+      | _                           -> suggested_task b start (end - name);
     write 256
   )
 
@@ -296,27 +296,27 @@ let suggestion := (
 )
 
 let suggested_task : bytes -> u32 -> u32 -> u32 :=
-  | b start limit -> (
+  | b start length -> (
     let run := match get (b, start) with
       | 35 -> "task -r "
       | _  -> "task ";
-    match nearest_task b 1 start limit no_task with
+    match nearest_task b 1 start length no_task with
       | no_task            -> 0
       | near_task (row, _) -> asked run b row (task_name_end b row)
   )
 
 let nearest_task : bytes -> u32 -> u32 -> u32 -> suggestion -> suggestion :=
-  | b i start limit found -> match get (b, i) with
+  | b i start length found -> match get (b, i) with
       | 0 -> found
       | _ when is b i "task" -> (
         let name := request_name b start;
         let own  := own_name b start i;
         let next := match own with
           | 0 -> found
-          | _ -> nearer found b name own limit;
-        nearest_task b (row_end b i) start limit next
+          | _ -> nearer found b name own length;
+        nearest_task b (row_end b i) start length next
       )
-      | _                    -> nearest_task b (row_end b i) start limit found
+      | _                    -> nearest_task b (row_end b i) start length found
 
 // The name that a task row can be asked by: with -r the one that a member
 // gives its task, or 0 for a task of the root.
@@ -326,54 +326,158 @@ let own_name : bytes -> u32 -> u32 -> u32 :=
     | _  -> row + 5
 
 let nearer : suggestion -> bytes -> u32 -> u32 -> u32 -> suggestion :=
-  | found b name own limit -> (
+  | found b name own length -> (
     let bound := match found with
-      | no_task            -> limit
+      | no_task            -> 1 + length / 6
       | near_task (_, old) -> old - 1;
-    let count := edits b name own bound;
+    let count := edits b name own length (task_name_end b own - own) bound;
     match count with
       | _ when bound < count -> found
       | _                    -> near_task (own, count)
   )
 
-// How many letters to drop, insert, change or swap with their neighbor so
-// that the name at i becomes the name at j. When that takes more than left,
-// the result is above left.
-let edits : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i j left -> (
-    let x := letter b i;
-    let y := letter b j;
-    match left with
-      | _ when x + y = 0 -> 0
-      | _ when x = y     -> edits b (i + 1) (j + 1) left
-      | 0                -> 1
-      | _ -> (
-        let next     := after_letter i x;
-        let onward   := after_letter j y;
-        let dropped  := edits b next j      (left - 1);
-        let inserted := edits b i    onward (left - 1);
-        let changed  := edits b next onward (left - 1);
-        let turned   := letter b next * 256 + letter b onward;
-        let swapped  := match turned - (y * 256 + x) with
-          | 0 -> edits b (next + 1) (onward + 1) (left - 1)
-          | _ -> left;
-        1 + least (least dropped inserted) (least changed swapped)
-      )
+// Drop the common prefix and rule out a length gap beyond the budget.
+let edits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y n m limit -> match n with
+    | 0            -> m
+    | _ when m = 0 -> n
+    | _ when n + limit < m           -> limit + 1
+    | _ when m + limit < n           -> limit + 1
+    | _ when get (b, x) = get (b, y) -> edits b (x + 1) (y + 1) (n - 1) (m - 1) limit
+    | _ -> (
+      let names := (b, x, y, n, m);
+      // A one- or two-edit band is already narrow enough for a direct scan.
+      match limit with
+        | _ when limit < 3                 -> search_edits names limit limit
+        | _ when too_different names limit -> limit + 1
+        | _                                -> search_edits names 2 limit
+    )
+
+// A long name often has a single typo. Widen only after ruling out
+// every smaller distance, up to the original suggestion threshold.
+let search_edits : (bytes, u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | names width limit -> (
+    let (b, x, y, n, m) := names;
+    let _    := empty_row b 0 (least n (width + 1));
+    let cost := match n with
+      | _ when n + width < m -> width + 1
+      | _ when m + width < n -> width + 1
+      | _                    -> edit_rows (b, x, y, n, m, width) 1;
+    match width with
+      | _ when width = limit -> cost
+      | _ when width < cost  -> search_edits names (least limit (width * 2)) limit
+      | _                    -> cost
   )
 
-// The letter of a task name at i, or 0 after its end.
-let letter : bytes -> u32 -> u32 :=
-  | b i -> (
-    let x := get (b, i);
-    match x with
-      | _ when task_byte x -> x
-      | _                  -> 0
+let empty_row : bytes -> u32 -> u32 -> u32 :=
+  | b i last -> match i with
+    | _ when last < i -> 0
+    | _ -> (
+      let _ := put4 (b, edit_row 0 + i * 4, i);
+      empty_row b (i + 1) last
+    )
+
+// An unlisted task will never use the index or visit states again.
+// Reuse that space for three rows of distances. The request has at most
+// 9999 bytes, so each row, including column zero, fits in 40000 bytes.
+let edit_row : u32 -> u32 :=
+  | i -> 120000 + i % 3 * 40000
+
+// Only cells within limit of the diagonal can contribute. Set both
+// outside neighbors before the next row can see old values there.
+let edit_rows : (bytes, u32, u32, u32, u32, u32) -> u32 -> u32 :=
+  | pair i -> (
+    let (b, _, _, n, m, limit) := pair;
+    let row := edit_row i;
+    let low := match limit < i with
+      | true  -> i - limit
+      | false -> 1;
+    let high := least n (i + limit);
+    let _    := put4 (b, row + (low - 1) * 4, least i (limit + 1));
+    let _    := match high < n with
+      | true  -> put4 (b, row + (high + 1) * 4, limit + 1)
+      | false -> 0;
+    let best := edit_cells pair i low high (limit + 1);
+    match i with
+      | _ when i = m        -> get4 (b, row + n * 4)
+      | _ when limit < best -> best
+      | _                   -> edit_rows pair (i + 1)
   )
 
-let after_letter : u32 -> u32 -> u32 :=
-  | i x -> match x with
-    | 0 -> i
-    | _ -> i + 1
+// Dropping, inserting and changing read adjacent cells. A swap reads
+// two rows back on the same diagonal, so it never crosses the band.
+let edit_cells :
+  (bytes, u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | pair i j high best -> match j with
+    | _ when high < j -> best
+    | _ -> (
+      let (b, x, y, _, _, _) := pair;
+      let at   := edit_row i + j * 4;
+      let prev := edit_row (i - 1) + j * 4;
+      let a    := get (b, x + j - 1);
+      let c    := get (b, y + i - 1);
+      let diag := get4 (b, prev - 4);
+      let dist := match a = c with
+        | true  -> diag
+        | false -> (
+          let side := least (get4 (b, at - 4)) (get4 (b, prev));
+          let cost := least side diag;
+          swapped_cost b (x + j) (y + i) i j cost
+        );
+      let _ := put4 (b, at, dist);
+      edit_cells pair i (j + 1) high (least best dist)
+    )
+
+let swapped_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y i j cost -> match least i j with
+    | 1 -> cost + 1
+    | _ when get (b, x - 2) = get (b, y - 1) ->
+      match get (b, y - 2) = get (b, x - 1) with
+        | true  -> 1 + least cost (get4 (b, edit_row (i - 2) + (j - 2) * 4))
+        | false -> cost + 1
+    | _                                      -> cost + 1
+
+// One edit can account for at most one unmatched byte on each side.
+// Count common bytes with multiplicity above the last task link.
+let too_different : (bytes, u32, u32, u32, u32) -> u32 -> bool :=
+  | (b, x, y, n, m) limit -> (
+    let _      := count_letters b x (x + n);
+    let common := shared_letters b y (y + m) 0;
+    let _      := clear_letters b x (x + n);
+    match common + limit < n with
+      | true  -> true
+      | false -> common + limit < m
+  )
+
+let count_letters : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let slot := 312000 + 4 * get (b, i);
+      let _    := put4 (b, slot, get4 (b, slot) + 1);
+      count_letters b (i + 1) end
+    )
+
+let shared_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end n -> match i with
+    | _ when i = end -> n
+    | _ -> (
+      let slot := 312000 + 4 * get (b, i);
+      match get4 (b, slot) with
+        | 0 -> shared_letters b (i + 1) end n
+        | k -> (
+          let _ := put4 (b, slot, k - 1);
+          shared_letters b (i + 1) end (n + 1)
+        )
+    )
+
+let clear_letters : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let _ := put4 (b, 312000 + 4 * get (b, i), 0);
+      clear_letters b (i + 1) end
+    )
 
 let least : u32 -> u32 -> u32 :=
   | x y -> match x with

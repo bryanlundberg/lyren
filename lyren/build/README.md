@@ -198,8 +198,8 @@ an invalid target fails the command before any action. A task can wait
 for a task of another list, such as a root `ci` for `app#check`, when
 exactly one list holds that value. Every task runs in the workspace root.
 A name that no list holds is a mistake on the command line, so its reply
-gives no place in the configuration. It suggests the closest task, or
-`lyr plan` for `lyr task plan`.
+gives no place in the configuration. A swap of neighbors counts as one edit.
+The first closest task wins a tie. For `lyr task plan` it suggests `lyr plan`.
 
 ## Run lyr
 
