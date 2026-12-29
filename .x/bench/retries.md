@@ -7,9 +7,10 @@ next match needs a 33rd retry record or that a single group needs 41 words.
 
 ## Baseline
 
-On 157bec02e6, macOS arm64, one generator process at a time, both requests
-gave these counts. Each pass calls [lower_loaded](../../lyren/generate/taken.lyr)
-once, including the last pass. Each retry is a line before that last pass.
+Measured on macOS arm64 with one generator process at a time. Both
+requests agree on the counts below except where noted. Each pass calls
+[lower_loaded](../../lyren/generate/taken.lyr) once, including the last
+pass. Each retry is a line before that last pass.
 
 | Input | Passes | Peak records | Result |
 | --- | ---: | ---: | --- |
@@ -17,10 +18,17 @@ once, including the last pass. Each retry is a line before that last pass.
 | RUN.UNIT.644 | 2 | 1 | tag |
 | RUN.UNIT.645 | 13 | 12 | six pairs of tag and width 10 |
 | 17x3 | 1 | 0 | success without retry |
-| 16x4 | 33 | 32 | sixteen pairs of tag and width 6 |
-| 17x4 | 33 | 32 | retry-limit at 2920..2958 |
+| 16x4 | 17 | 16 | success |
+| 17x4 | 18 | 17 | success |
+| 25x4 | 52 with drafts, 26 without | 25 | local limit after all 25 tags |
+| 33x4 | 33 | 32 | retry-limit at 5672..5710 |
 | 40 | 4 | 3 | tag, width 40, then early parts |
 | 41 | 2 | 1 | product-limit at 338..516 |
+
+At 157bec02e6 each wide match needed a second retry to learn the width
+of six words. The seventeenth match ran out of retry records. Now
+[the first request](../../lyren/generate/one_of.lyr) saves the widths
+it already knows. RUN.UNIT.645 still widens on later arms.
 
 [choices.lyr](choices.lyr) writes one unit per invocation. In `16x4`, 16
 independent matches return races. One child captures four words on the
@@ -76,12 +84,13 @@ printf 'Probe directory %s\n' "$u"
 ## Replay and compare
 
 The second block compares each exit status and every byte after removing
-the trace. `V` allows drafts and `v` starts without them. Keep the two
+the trace. `V` allows drafts and `v` starts without them. Use distinct
+file names even on case-insensitive file systems. Keep the three
 expected failures separate from successes. When support changes, update
 the corresponding controls below.
 
 ```bash
-for name in 17x3 16x4 17x4 40 41; do
+for name in 17x3 16x4 17x4 25x4 33x4 40 41; do
   "$u/make" "$name" > "$u/$name.lyr"
 done
 src=lyren/.x/tests/evaluation/units/task_results.lyr
@@ -93,14 +102,17 @@ for id in 643 644 645; do
   } > "$u/$id.lyr"
 done
 
-for name in 643 644 645 17x3 16x4 17x4 40 41; do
+for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41; do
   (printf I; cat "$u/$name.lyr") | "$t/lsp_parse" > "$u/image"
   (printf C; cat "$u/image") | "$t/lsp_check" > "$u/check"
   (printf Z; cat "$u/check" "$u/image") | "$t/lsp_settle" | grep -qx accepted
   (printf E; cat "$u/check" "$u/image") | "$t/lsp_settle" > "$u/answers"
   "$t/next_collect" < "$u/image" > "$u/table"
   for mode in V v; do
-    trace="$u/$name.$mode"
+    case "$mode" in
+      V) trace="$u/$name.drafts" ;;
+      v) trace="$u/$name.plain" ;;
+    esac
     (printf %s "$mode"; cat "$u/image" "$u/table" "$u/answers") > "$u/request"
     before=0
     after=0
@@ -108,7 +120,7 @@ for name in 643 644 645 17x3 16x4 17x4 40 41; do
     "$u/probe" < "$u/request" > "$trace" || after=$?
     test "$before" = "$after"
     case "$name" in
-      17x4|41) test "$after" = 1 ;;
+      25x4|33x4|41) test "$after" = 1 ;;
       *) test "$after" = 0 ;;
     esac
     sed '/^retry /d' "$trace" | cmp "$u/plain" -
@@ -117,23 +129,28 @@ for name in 643 644 645 17x3 16x4 17x4 40 41; do
   done
 done
 
-for mode in V v; do
-  for name in 643 644 645 17x3 16x4 40; do
+for mode in drafts plain; do
+  for name in 643 644 645 17x3 16x4 17x4 40; do
     grep -q '^retry pass=.* done$' "$u/$name.$mode"
   done
   grep -q '^retry total passes=1 peak=0 ' "$u/17x3.$mode"
-  grep -q '^retry pass=.* retry-limit .*at=2920\.\.2958$' "$u/17x4.$mode"
+  grep -q '^retry total passes=18 peak=17 ' "$u/17x4.$mode"
+  grep -q '^limit 2@' "$u/25x4.$mode"
+  grep -q '^retry pass=.* retry-limit .*at=5672\.\.5710$' "$u/33x4.$mode"
   grep -q '^retry pass=.* product-limit words=41 at=338\.\.516$' "$u/41.$mode"
 done
+grep -q ' records=0 no-drafts ' "$u/25x4.drafts"
+grep -q '^retry total passes=52 peak=25 ' "$u/25x4.drafts"
+grep -q '^retry total passes=26 peak=25 ' "$u/25x4.plain"
 ```
 
 ## Read a trace
 
-In `$u/17x4.V`, the last two passes are
+In `$u/33x4.drafts`, the last two passes are
 
 ```text
-retry pass=32 records=32 width=6 first=2686 at=2742..2787
-retry pass=33 records=32 retry-limit first=2858 at=2920..2958
+retry pass=32 records=32 tag first=5438 at=5500..5538
+retry pass=33 records=32 retry-limit first=5610 at=5672..5710
 ```
 
 `first` is the start of the first arm. Group lines by this offset to
@@ -144,8 +161,8 @@ record a closure move, a parts policy, a return to the home thread or a
 restart without drafts. A terminal `stopped` leaves the reason to the
 ordinary verdict.
 
-For `16x4.V`, the 32 retries restored 1,957,888 table bytes and 39,424
-mark bytes, cleared 40,433,920 bytes and discarded 185,464 draft bytes.
+For `16x4.drafts`, the 16 retries restored 978,944 table bytes and 19,712
+mark bytes, cleared 20,216,960 bytes and discarded 90,640 draft bytes.
 With `v` only the last figure changed, to zero. These are logical byte
 counts. The initial snapshot is excluded. `peak` includes the count
 before a fallback clears the retry table.

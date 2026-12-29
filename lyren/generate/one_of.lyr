@@ -15,13 +15,6 @@ let keeps_choice := 4
 
 let no_choice    := 0
 
-// A selected group has at most row_words leaves: even an empty future
-// takes a tag. The first retry of a match owns a row of widths in leaf
-// order. Its last byte counts their sum, the key for subsequent retries.
-let choice_stride       := row_words + 1
-
-let generate_choice_end := generate_shown_end + generate_taken_limit * choice_stride
-
 // A first attempt at a group of copyable children carries the syntax
 // node of the first arm. If one child or the whole product does not fit,
 // that node names the match to retry. All syntax nodes lie below the
@@ -30,6 +23,49 @@ let plain_choice : u32 -> bool :=
   | choice -> match choice = no_choice with
     | true  -> false
     | false -> choice < generate_shown_end
+
+// A copyable arm first tries ordinary places. When one child is too
+// wide, remember its width for the first tagged pass. An enclosing
+// match can see the same failure. Only the requesting arm owns the row.
+let remember_arm : bytes -> u32 -> u32 -> u32 :=
+  | g first raw -> match true with
+    | _ when opposite (plain_choice first) -> 0
+    | _ when opposite (is_task raw)        -> 0
+    | _ when opposite (load_word g (generate_taken_base + 4) = first)        -> 0
+    | _ when opposite (load_word g (generate_taken_base + 8) = keeps_choice) -> 0
+    | _ -> (
+      let index  := load_word g generate_taken_base;
+      let task   := raw - type_task_base;
+      let record := task_record task;
+      match true with
+        | _ when index = generate_taken_limit -> 0
+        | _ when opposite (group_state (load_word g (record + 4))) -> 0
+        | _ -> (
+          let slot  := generate_shown_end + index * choice_stride;
+          let count := load_word g (record + 8);
+          first_width g (task + 1) count slot (slot + row_words)
+        )
+    )
+
+// Each concrete future takes one position. Stop at a nested group or
+// queue link where the position can depend on its children. Keep later
+// arms and groups that only exceed the product limit on the usual path.
+let first_width : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g child left slot total -> match true with
+    | _ when left = 0     -> 0
+    | _ when slot = total -> 0
+    | _ -> (
+      let ty    := load_word g (task_record child + 8);
+      let width := words_of ty + 1;
+      match true with
+        | _ when opposite (is_function ty) -> 0
+        | _ when row_words < width         -> 0
+        | _ when place_size g < width -> (
+          let _ := put (g, slot, width);
+          put (g, total, width)
+        )
+        | _ -> first_width g (child + 1) (left - 1) (slot + 1) total
+    )
 
 // Return the width row of the first retry, or zero before any retry.
 let match_choice : bytes -> u32 -> u32 -> u32 :=

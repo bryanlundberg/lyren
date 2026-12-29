@@ -103,9 +103,14 @@ arm that gives a function tells the arrow.
   [one_of.lyr](one_of.lyr) and [taken.lyr](taken.lyr). A match whose arms give one
   function keeps the code of a direct call.
 - The 32 retry records also cover moves into closures and wider captures in
-  [returned groups](turns.md#returned-groups). A match gathers widths from
-  all remaining arms before requesting another record. A request beyond the
-  limit gives unsupported `expression`.
+  [returned groups](turns.md#returned-groups). When an ordinary place
+  cannot hold a concrete future, the first request saves its width if
+  only concrete futures precede it. Later arms can still widen the row.
+  A restart without drafts clears the rows with the retry table.
+  [RUN.UNIT.649](../.x/tests/evaluation/units/task_handles.lyr) fits 17
+  independent selections in 17 records. The [probe](../../.x/bench/retries.md)
+  distinguishes a full table from a group wider than 40 words. Both limits
+  still give unsupported `expression`.
 - What a place does not hold is unsupported here too, see below.
 
 A [selected child of a join or race](turns.md#returned-groups) can own
