@@ -272,6 +272,9 @@ bound to 15 fails both replays (51) and reconstruction (E37).
 digits each for `n` and `k`, then the method. For example, `0807S` asks
 for the shared proof with a bound one too small. The generator writes
 only the body, without a newline, so the runner can count its bytes.
+The [proof runner](run/costs.lyr) also checks an unknown method (`0808X`)
+and a missing one (`0808`). Both must exit with status 1, leave stdout
+empty and print `lyr: The tool stopped early.` to stderr.
 
 `E` adds h repeatedly. `S` passes each partial proof once to a checked
 doubling lemma. Both take a positive power of two for `n`. `R` uses
