@@ -131,47 +131,90 @@ let {pub} sqrt : f64 -> f64 :=
 
 // The cube root, which has the sign of x.
 let {pub} cbrt : f64 -> f64 :=
-  | x -> match f64.split x with
-    | some (a, n) -> (
-      let k := third n;
-      let m := size a * single.two_to (n - 3 * k);
-      cube_root m
-        |> f64.scale k
-        |> like x
-    )
-    | none -> x
+  | x -> match bits.u64 x >> 52 & 2047 with
+    | 2047 -> x
+    | 0 when ieee.equal x 0 -> x
+    | 0 -> normal_cube (bits.u64 (x * 0x1p54)) 359
+    | _ -> normal_cube (bits.u64 x) 341
 
-// On [1, 8), the exponent and fraction together approximate a logarithm.
-// Restore two thirds of the exponent bias, less 1/32 to centre the error.
-let cube_root : f64 -> f64 :=
-  | m -> (
-    let c := bits.f64 (div (bits.u64 m) 3 + 0x2a9f800000000000);
-    cube_from m (closer m c)
+// For exponent 3k+r, take the root of the significand times 2^r.
+// The bias is 3 * 341. A subnormal was lifted by 3 * 18 places.
+// The final power of two always places the result in the normal range.
+let normal_cube : u64 -> u64 -> f64 :=
+  | word bias -> (
+    let n := word >> 52 & 2047;
+    let k := div n 3;
+    let r := n - 3 * k;
+    let d := 0x3ff0000000000000 + (word & 0xfffffffffffff);
+    let m := bits.f64 (d + (r << 52));
+    let c := estimate (bits.f64 d - 1.5) * factor r;
+    let y := bits.u64 (cube_from m c);
+    bits.f64 ((word & 0x8000000000000000) + y + (k << 52) - (bias << 52))
   )
 
-// The single numbers answer from one step, and else a second step and the pairs do.
+// Interpolate the cube root of 1.5 + x at 0, ±0.294, ±0.476. For
+// this polynomial P the Bernstein coefficients of P^3 - (1.5 + x)
+// on each sixteenth of [-0.5,0.5] are below 0.000041 in magnitude.
+// Thus the relative root error is below 2^-16 before truncation.
+let estimate : f64 -> f64 :=
+  | x -> (
+    let a := 0x1.250bfe1b082f5p0 + x * 0x1.0462dc7b78c9ep-2;
+    let b := -0x1.ceab5335c3607p-5 + x * 0x1.701f9ca523399p-6;
+    a + x * x * (b - x * x * 0x1.4b136d664463ap-7)
+  )
+
+// The three significands for 1, the cube root of 2 and that of 4.
+// Add the first difference r times and the second only for r = 2.
+let factor : u64 -> f64 :=
+  | r ->
+    bits.f64 (0x3ff0000000000000 + r * 0x428a2f98d728b + (r >> 1) * 0x114b8b2228927)
+
+// If the series straddles a midpoint, one Halley step reduces the
+// relative error below 2^-43. Correct the residual with a pair to
+// get within one unit and decide between neighbours by exact cubes.
 let cube_from : f64 -> f64 -> f64 :=
   | m c -> match single.cbrt m c with
     | some y -> y
-    | none   ->
-      c
-        |> closer m
-        |> cube_settled m
+    | none   -> nearest_cube m (refined_cube m c)
 
-let closer : f64 -> f64 -> f64 :=
+let refined_cube : f64 -> f64 -> f64 :=
   | m c -> (
-    let p := c * c * c;
-    c - c * ((p - m) / (2 * p + m))
+    let p    := c * c * c;
+    let a    := c - c * ((p - m) / (2 * p + m));
+    let rest := (m, 0) |> wide.less (wide.times (a, 0) (wide.product a a));
+    a + wide.near rest / (3 * a * a)
   )
 
-let cube_settled : f64 -> f64 -> f64 :=
-  | m c -> (
-    let rest := (m, 0) |> wide.less (wide.times (c, 0) (wide.product c c));
-    c + wide.near rest / (3 * c * c)
+// Both m and a midpoint cube are measured in units of 2^-52.
+// The midpoint is an odd integer over 2^53. Its cube always has
+// a nonzero remainder, so equality with its floor favours the lower root.
+let nearest_cube : f64 -> f64 -> f64 :=
+  | m y -> (
+    let w := bits.u64 m;
+    let e := u32 ((w >> 52) - 1023 & 3);
+    let n := (0x10000000000000 + (w & 0xfffffffffffff)) << (e & 3);
+    let a := bits.u64 y - 0x3ff0000000000000;
+    match a with
+      | _ when 0 < a ∧ n ≤ cubed (0x20000000000000 + 2 * a - 1) -> y - 0x1p-52
+      | _ when a < 0x10000000000000 ∧ cubed (0x20000000000001 + 2 * a) < n ->
+        y + 0x1p-52
+      | _                                                                  -> y
   )
 
-let third : i32 -> i32 :=
-  | n -> i32 ((u32 (n + 3072 & 8191) * 0xaaab) >> 17) - 1024
+// Floor of z^3 / 2^107. A digit has 18 bits, so even the middle
+// coefficient of the cube plus its carry fits in 58 bits.
+let cubed : u64 -> u64 :=
+  | z -> (
+    let a := z >> 36;
+    let b := z >> 18 & 0x3ffff;
+    let c := z & 0x3ffff;
+    let p := c * c * c >> 18;
+    let q := (3 * b * c * c + p) >> 18;
+    let r := (3 * c * (a * c + b * b) + q) >> 18;
+    let s := (b * (6 * a * c + b * b) + r) >> 18;
+    let t := (3 * a * (a * c + b * b) + s) >> 18;
+    2 * a * a * a + ((3 * a * a * b + t) >> 17)
+  )
 
 // The length of the way to the point (x, y). It is right also where the square of x
 // or y would be too great or too small, and infinite beside a NaN too if the other
