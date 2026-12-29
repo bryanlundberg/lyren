@@ -238,7 +238,11 @@ It keeps all sixteen bytes of each v register for the single and paired loads
 and stores in [copy](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges).
 For copies of 33 to 64 bytes, both blocks are loaded before either is stored.
 The direction mutations use 65 bytes so that the first store can change the
-next load when the loop runs the wrong way.
+next load when the loop runs the wrong way. Each loop iteration moves
+two blocks. At 96 bytes the saved block exactly covers the rest. At 97
+the copy needs one more block or it misses a byte. Moving that extra
+block at 65 can run past the end of memory. Lengths 129 and 193 need
+two and three iterations, including with a one-byte gap between starts.
 Operations on [vector lanes](../../../../coda/graph/vectors.md) run in the
 [suite for Linux](../linux/README.md) on aarch64.
 

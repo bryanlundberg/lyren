@@ -110,19 +110,46 @@ let short_copy : bytes -> u32 -> u32 -> (u32, u32) :=
 
 // Save the last 32 bytes in copy order before moving whole blocks. They can
 // overlap the last block moved by the loop. Both stores then agree there.
-// After each block count is the distance to the saved block. Continue
-// only on unsigned above, so the last subtraction leaves zero or a deficit
-// of 1 to 31 bytes. Add that difference to the forward store pointer.
+// The forward copy already subtracted 32 to load the saved block.
+// Start both at n - 64. Take pairs of blocks while more than 64
+// bytes remain. The biased count then lies in [-63, 0]. If adding
+// 32 makes it positive, move one more block. In either case the last
+// store needs an adjustment of -31 to 0 bytes in copy order.
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b down to -> (
+    let bias := match down with
+      | 0 -> 32
+      | _ -> 64;
+    let once := encoder.take_number b 1 count count bias to;
+    let loop := branches.wait b (branches.jump_if encoder.not_above) 0 once;
+    let test := block b down loop
+      |> block b down
+      |> encoder.take_number b 1 count count 64
+      |> branches.back b (branches.jump_if encoder.above) loop
+      |> encoder.add_number b 1 count count 32
+      |> encoder.compare_number b 1 count 0;
+    let one := branches.wait b (branches.jump_if encoder.at_most) 0 test
+      |> encoder.sub_number b 1 count count 32;
+    let last := block b down one;
+    let _    := branches.aim b once one;
+    let _    := branches.aim b test last;
+    last
+  )
+
+let block : bytes -> u32 -> u32 -> u32 :=
+  | b down to -> match down with
+    | 0 -> packed.load_next b 29 30 source to
+      |> packed.store_next b 29 30 target
+    | _ -> packed.load_previous b 29 30 source to
+      |> packed.store_previous b 29 30 target
+
 let copy_up : bytes -> u32 -> u32 :=
   | b forward -> (
     let loop := encoder.sub_number b 1 count count 32 forward
       |> encoder.add b 1 0 source count
       |> packed.load b 31 0 0
       |> encoder.load_two b 0 1 0 2;
-    let test := packed.load_next b 29 30 source loop
-      |> packed.store_next b 29 30 target;
-    let last := encoder.take_number b 1 count count 32 test
-      |> branches.back b (branches.jump_if encoder.above) loop;
+    let last := blocks b 0 loop;
     encoder.add b 1 target target count last
       |> packed.store b 31 target 0
       |> encoder.store_two b 0 1 target 2
@@ -136,12 +163,8 @@ let copy_down : bytes -> u32 -> (u32, u32) :=
     let loop := packed.load b 31 source 0 backward
       |> encoder.load_two b 0 1 source 2
       |> encoder.add b 1 target target count
-      |> encoder.add b 1 source source count
-      |> encoder.sub_number b 1 count count 32;
-    let test := packed.load_previous b 29 30 source loop
-      |> packed.store_previous b 29 30 target;
-    let last := encoder.take_number b 1 count count 32 test
-      |> branches.back b (branches.jump_if encoder.above) loop;
+      |> encoder.add b 1 source source count;
+    let last := blocks b 1 loop;
     let next := encoder.operation b words.sub 1 target target count last
       |> encoder.sub_number b 1 target target 32
       |> packed.store b 31 target 0

@@ -347,9 +347,9 @@ Before writing, even for zero bytes, `fill` checks its end in 64 bits and `copy`
 checks the later start plus the common count in 64 bits to cover both ends.
 
 For more than 32 bytes, `copy` saves the final block in copy order in q31, x0
-and x1. The loop loads 32 bytes into q29 and q30 before storing either half.
-It runs backwards when the target starts inside the source. The saved block
-can overlap the last store of the loop, where both write the same bytes.
+and x1. Copy two 32-byte blocks per round, then one if needed. Load each
+block into q29 and q30 before storing it. Work backwards for a target inside
+the source. The saved block and the last store agree wherever they overlap.
 For two to 32 bytes the first and last words of two, four, eight or sixteen
 bytes cover the range. Both loads precede either store. A single byte needs
 just one access on each side. For `fill` the low byte repeats in each word
