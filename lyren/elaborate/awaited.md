@@ -88,10 +88,12 @@ tuple of names. So
 `fold : (b -> a -> b) -> b -> list a -> b`, though the literal `"voters:"` could be a
 `str`, and `(u32 0)` in its place is a type error. A body whose sequence ends in such a
 text tells the same, as `(let id := r.id; "${line} ${id}")` does, since the locals
-before it name no type of the text. A `let _ := with attempt;` before the end hands the
-rest to its handler, so that sequence gives a result and tells nothing. Neither does a
-match whose arms give texts, and a request of a handler takes no such step, see
-[INF.APP.620–633](../.x/tests/inference/application/texts.lyr).
+before it name no type of the text. So does a match with an arm that ends in such a
+text, as `match r.level with | 0 -> line | _ -> "${line} ${r.id}"` does, since every
+arm gives the type of the match. A `let _ := with attempt;` before the end hands the
+rest to its handler, so that sequence gives a result and tells nothing, and a request
+of a handler takes no such step, see
+[INF.APP.620–636](../.x/tests/inference/application/texts.lyr).
 
 An argument can be the first use of a later function. In
 `(| n -> n + 1) (f 3)`, the checker visits the declaration of

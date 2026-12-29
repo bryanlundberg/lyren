@@ -299,9 +299,10 @@ let tell_checked : bytes -> bytes -> u32 -> u32 -> bool :=
 // gives a scored, and one whose body is a text with a hole gives a string, as
 // | line name -> "${line} ${name}" does, since only a hole fixes a text to string, see
 // told_argument. So does a body whose sequence ends in such a text, as
-// (let id := r.id; "${line} ${id}") does, see sequence_end. That meets the result of
-// the function that the clause value fills, after one input for each of its patterns,
-// so neither an input nor an effect is told.
+// (let id := r.id; "${line} ${id}") does, see sequence_end, and a match with an arm
+// that gives one, see holed_end. That meets the result of the function that the clause
+// value fills, after one input for each of its patterns, so neither an input nor an
+// effect is told.
 // A returned input can tell the result from the callback's own domains.
 // Leave other bodies alone. A new binder can hide a name outside the clause,
 // even that of the record itself.
@@ -327,9 +328,7 @@ let tell_result : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let made := match true with
       | _ when 0 < next_sibling b clause -> 0
       | _ when arms -> 0
-      | _ when node_is b ending tree_text     -> match first_child b ending with
-        | 0 -> 0
-        | _ -> prim type_string
+      | _ when holed_end b e ending depth     -> prim type_string
       | _ when node_is_not b given tree_apply ->
         returned_domain b e clauses input depth
       | _ when node_is_not b head tree_name   -> 0
@@ -360,6 +359,26 @@ let sequence_end : bytes -> bytes -> u32 -> u32 :=
       | _ when node_with b whole tree_sequence 0 -> sequence_end b e inner
       | _                                        -> whole
   )
+
+// Whether a value ends in a text with a hole: the text itself, or an arm of a match,
+// since every arm gives the type of the match, as in
+// match r.level with | 0 -> line | _ -> "${line} ${r.id}". Each match takes a level of
+// depth, so a crafted image that holds a match in its own arm stops.
+let holed_end : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e value depth -> match true with
+    | _ when node_is b value tree_text -> 0 < first_child b value
+    | _ when depth = 0                 -> false
+    | _ when node_is b value tree_match -> holed_arm b e (first_arm b value) (depth - 1)
+    | _                                 -> false
+
+// Whether this arm or a later one ends in a text with a hole. An arm ends where the
+// sequence of its pattern, guard and value does.
+let holed_arm : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e arm depth -> match true with
+    | _ when arm = 0 -> false
+    | _ when opposite (elaborate_step e 0) -> false
+    | _ when holed_end b e (sequence_end b e (first_child b arm)) depth -> true
+    | _ -> holed_arm b e (next_sibling b arm) depth
 
 // Whether a pattern of the clause binds the name of the head, so that the body calls an
 // input and makes no record. The parse filter joins a clause whose input is a pattern
