@@ -1,7 +1,7 @@
 // The reports count microseconds. They round each clock reading down
 // before subtracting and reject a difference of 3600 whole seconds.
 let env.core.(
-  arith.(div),
+  arith.(checked, div),
   array.(slice),
   bool.(bool, false, true),
   effect.(diverge),
@@ -10,7 +10,7 @@ let env.core.(
   option.(none, option, some),
 )
 
-let env.std.num.words.(read_decimal, spells)
+let env.std.num.words.(digit_value)
 
 let {pub} elapsed : u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
   | start ns stop end when stop - start < 3600 -> (
@@ -46,32 +46,100 @@ let {pub} finish_construction :
 // The original harness reports e.g. "Sieve: iterations=1 runtime: 71us".
 // Require a space after the second colon, then read the decimal prefix.
 let {pub} reported : ref (slice u8) -> (bool, u32) / diverge :=
-  | text -> seek text 0 (slice.len text) false
+  | text -> read_report text (slice.len text)
 
 // The NUL bounds the decimal prefix even when the rest of the buffer
 // still holds digits from an earlier capture.
 let {pub} reported_capture : ref (slice u8) -> u32 -> (bool, u32) / diverge :=
-  | text used when used < slice.len text ∧ (text[used] = 0) ->
-    seek text 0 (used + 1) false
+  | text used when used < slice.len text ∧ (text[used] = 0) -> read_report text used
   | _ _ -> (false, 0)
 
-let seek : ref (slice u8) -> u32 -> u32 -> bool -> (bool, u32) / diverge :=
-  | text i end seen when i < end ∧ i < slice.len text -> (
-    match text[i] with
-      | 0            -> (false, 0)
-      | 58 when seen -> runtime text (i + 1) end
-      | 58           -> seek text (i + 1) end true
-      | _            -> seek text (i + 1) end seen
-  )
-  | _ _ _ _ -> (false, 0)
+let read_report : ref (slice u8) -> u32 -> (bool, u32) / diverge :=
+  | text size -> match runtime_window text (0, size) size first_colon with
+    | runtime_value us -> (true, us)
+    | _                -> (false, 0)
 
-let runtime : ref (slice u8) -> u32 -> u32 -> (bool, u32) :=
-  | text at end when at < end ∧ at < slice.len text ∧ (text[at] = 32) -> (
-    match read_decimal text (at + 1) with
-      | spells (word := us, stop := stop) when stop ≤ end -> (true, us)
-      | _                                                 -> (false, 0)
+// A colon, its following space and the first digit can each end a
+// window. Keep an explicit zero distinct from an absent first digit.
+let {pub} runtime_prefix := (
+  | first_colon
+  | second_colon
+  | need_space
+  | need_digit
+  | runtime_digits u32
+)
+
+let {pub} runtime_step := (
+  | bad_runtime
+  | more_runtime  runtime_prefix
+  | runtime_value u32
+)
+
+// Only inspect the occupied span. At the record end a decimal prefix
+// needs no terminator. Every other unfinished state lacks a runtime.
+let {pub} runtime_window :
+  ref (slice u8) -> (u32, u32) -> u32 -> runtime_prefix -> runtime_step / diverge :=
+  | text (start, count) left prefix
+    when start ≤ slice.len text
+      ∧ count ≤ slice.len text - start
+      ∧ count ≤ left
+      ∧ (0 < count ∨ (left = 0)) -> (
+        let step := scan_runtime text start (start + count) prefix;
+        match count < left with
+          | true  -> step
+          | false -> end_runtime step
+      )
+  | _ _ _ _ -> bad_runtime
+
+let end_runtime : runtime_step -> runtime_step :=
+  | more_runtime prefix -> (
+    match prefix with
+      | runtime_digits n -> runtime_value n
+      | _                -> bad_runtime
   )
-  | _ _ _ -> (false, 0)
+  | result -> result
+
+let scan_runtime :
+  ref (slice u8) -> u32 -> u32 -> runtime_prefix -> runtime_step / diverge :=
+  | text i end prefix when i < end ∧ i < slice.len text -> (
+    let c := text[i];
+    match prefix with
+      | runtime_digits n -> (
+        match digit_value c with
+          | none -> runtime_value n
+          | some digit -> match grow_runtime n digit with
+            | none       -> bad_runtime
+            | some value -> scan_runtime text (i + 1) end (runtime_digits value)
+      )
+      | first_colon  -> (
+        match c with
+          | 0  -> bad_runtime
+          | 58 -> scan_runtime text (i + 1) end second_colon
+          | _  -> scan_runtime text (i + 1) end first_colon
+      )
+      | second_colon -> (
+        match c with
+          | 0  -> bad_runtime
+          | 58 -> scan_runtime text (i + 1) end need_space
+          | _  -> scan_runtime text (i + 1) end second_colon
+      )
+      | need_space   -> (
+        match c with
+          | 32 -> scan_runtime text (i + 1) end need_digit
+          | _  -> bad_runtime
+      )
+      | need_digit   -> (
+        match digit_value c with
+          | none       -> bad_runtime
+          | some digit -> scan_runtime text (i + 1) end (runtime_digits (u32 digit))
+      )
+  )
+  | _ _ _ prefix -> more_runtime prefix
+
+let grow_runtime : u32 -> u8 -> option u32 :=
+  | n digit -> match checked.mul n 10 with
+    | none         -> none
+    | some shifted -> checked.add shifted (u32 digit)
 
 // The native and specialization reports need only the executable size.
 // Read its entire initial extent through the transfer window so a short

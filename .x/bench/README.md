@@ -117,10 +117,12 @@ buffer across rounds. The AWFY manifest already supplies one line.
 For a three-byte answer like `abc`, the reports need at most four bytes
 from a local capture to tell `abc` from `abcd`. All library columns use
 this comparison. External AWFY harnesses can report a time on a later
-line, so their captures still need every byte. This limits the transfer
-from the record store after timing, leaving the process capture unchanged.
+line. After timing, the [runtime reader](core/timing.lyr) scans their
+records in the same 32 KiB transfer window used for version output.
+Only the position in the grammar and the partial number carry over
+between windows. Process capture stays unchanged.
 
-Warmup and measured launches share a capture buffer across all rows.
+Warmup and measured launches share a local answer buffer across all rows.
 The [reader](core/answers.lyr) asks for at least 32 bytes on first use
 so a longer short answer can fit too. It includes one byte for the
 terminating NUL and restores it when the next program prints less.
@@ -131,8 +133,8 @@ lines while the host retains all previous buffers. Allocation happens
 after the clock stops.
 AWFY keeps the path to `request.json` across rows. Every timed launch
 opens it again and transfers the descriptor to the process launcher.
-A harness time needs a byte after the second colon
-in the current capture, even when an earlier capture had more digits.
+A harness time may straddle two windows. An embedded NUL ends the
+input. Bytes left in the window from a previous read never count.
 AWFY version commands use the same first-line boundary. The host scans
 the captured record in windows of up to 32 KiB, stopping at LF or NUL.
 It keeps a preceding CR and uses the entire record if neither delimiter

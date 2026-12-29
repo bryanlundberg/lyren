@@ -239,8 +239,28 @@ let timed : u32 -> u32 -> (bytes, bytes, u32) -> bytes -> (u32, bytes) :=
       | program_failed      -> fail "A program failed.\n"
       | wall_limit          -> fail "A program took an hour.\n"
       | inspect_output wall -> wall;
-    let text := stream 1;
-    let used := awfy_bytes column limit (length_only text);
+    let text  := stream 1;
+    let total := io_result (length_only text);
+    match plan_output column limit total with
+      | harness_output total -> (
+        let time := read_runtime (text + 4) total first_colon;
+        (time, previous)
+      )
+      | local_output used    -> local_sample text us answer used previous
+  )
+
+let read_runtime : u32 -> u32 -> runtime_prefix -> u32 :=
+  | at left prefix -> (
+    let count := chunk (left, 32768);
+    let start := window_at at 16 count;
+    match runtime_window (scratch 0) (start, count) left prefix with
+      | runtime_value us  -> us
+      | bad_runtime       -> fail "The original gives no time.\n"
+      | more_runtime next -> read_runtime (at + count) (left - count) next
+  )
+
+let local_sample : u32 -> u32 -> bytes -> u32 -> bytes -> (u32, bytes) :=
+  | text us answer used previous -> (
     let data := match next_capture previous used with
       | keep_capture       -> previous
       | grow_capture space -> alloc space
@@ -248,12 +268,9 @@ let timed : u32 -> u32 -> (bytes, bytes, u32) -> bytes -> (u32, bytes) :=
         let _ := fail "Report driver I/O failed.\n";
         previous
       );
-    let _     := read_store (text + 4) data 0 used;
-    let value := match captured_time column us answer data used with
-      | sample_us time -> time
-      | wrong_answer   -> fail "A wrong answer.\n"
-      | no_runtime     -> fail "The original gives no time.\n";
-    (value, data)
+    let _ := read_store (text + 4) data 0 used;
+    let _ := ensure (same_answer answer data) "A wrong answer.\n";
+    (us, data)
   )
 
 // Seven cells of at most 24 bytes each.

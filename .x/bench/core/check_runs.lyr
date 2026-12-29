@@ -12,10 +12,15 @@ let env.x.(
     answer_end, capture_space, grow_capture, invalid_capture, keep_capture,
     next_capture, reuse_capture
   ),
+  bench.core.timing.(
+    bad_runtime, first_colon, second_colon, need_space, need_digit, runtime_digits,
+    more_runtime, runtime_value, runtime_window
+  ),
   bench.core.runs.(
-    answer_bytes, awfy_bytes, captured_time, awfy_time, check_capture, different_answer,
-    hour_limit, inspect_output, library_time, library_us, no_runtime, program_failed,
-    sample_us, wall_limit, wrong_answer
+    harness_output, local_output, plan_output, answer_bytes, awfy_bytes, captured_time,
+    awfy_time, check_capture, different_answer, hour_limit, inspect_output,
+    library_time, library_us, no_runtime, program_failed, sample_us, wall_limit,
+    wrong_answer
   ),
 )
 
@@ -248,8 +253,75 @@ let columns : () -> exit / state, diverge :=
     let last    := awfy_bytes 6 2 70003;
     let invalid := awfy_bytes 0 2 4294967295;
     match (local, first, last, invalid) with
-      | (3, 70003, 70003, 4294967295) -> copied ()
+      | (3, 70003, 70003, 4294967295) -> plans ()
       | _                             -> failure 1
+  )
+
+let plans : () -> exit / state, diverge :=
+  | () -> (
+    let local := plan_output 0 2 70003;
+    let first := plan_output 1 2 70003;
+    let last  := plan_output 6 2 70003;
+    match (local, first, last) with
+      | (local_output 3, harness_output 70003, harness_output 70003) -> windows ()
+      | _                                                            -> failure 1
+  )
+
+// Each span starts after a stale byte. A number can continue even
+// when the whole prefix so far is zero or would fit in a word.
+let windows : () -> exit / state, diverge :=
+  | () -> (
+    let data := str.bytes "!x:: 04294967295";
+    let a    := runtime_window data (1, 1) 15 first_colon;
+    let b    := runtime_window data (2, 1) 14 first_colon;
+    let c    := runtime_window data (3, 1) 13 second_colon;
+    let d    := runtime_window data (4, 1) 12 need_space;
+    let e    := runtime_window data (5, 1) 11 need_digit;
+    let f    := runtime_window data (6, 9) 10 (runtime_digits 0);
+    match (a, b, c, d, e, f) with
+      | (
+        more_runtime first_colon,
+        more_runtime second_colon,
+        more_runtime need_space,
+        more_runtime need_digit,
+        more_runtime (runtime_digits 0),
+        more_runtime (runtime_digits 429496729)
+      ) -> tails ()
+      | _ -> failure 1
+  )
+
+let tails : () -> exit / state, diverge :=
+  | () -> (
+    let data   := str.bytes "!56u\u{0}:: 9";
+    let high   := runtime_digits 429496729;
+    let max    := runtime_window data (1, 1) 1 high;
+    let over   := runtime_window data (2, 1) 1 high;
+    let suffix := runtime_window data (3, 1) 6 (runtime_digits 7);
+    let nul    := runtime_window data (4, 5) 5 first_colon;
+    let zero   := runtime_window data (4, 5) 5 (runtime_digits 0);
+    let empty  := runtime_window data (5, 3) 3 first_colon;
+    match (max, over, suffix, nul, zero, empty) with
+      | (
+        runtime_value 4294967295,
+        bad_runtime,
+        runtime_value 7,
+        bad_runtime,
+        runtime_value 0,
+        bad_runtime
+      ) -> spans ()
+      | _ -> failure 1
+  )
+
+let spans : () -> exit / state, diverge :=
+  | () -> (
+    let data    := str.bytes ":: 7";
+    let past    := runtime_window data (1, 4) 4 first_colon;
+    let clipped := runtime_window data (0, 4) 3 first_colon;
+    let stuck   := runtime_window data (0, 0) 4 first_colon;
+    let wrap    := runtime_window data (4294967295, 1) 1 need_digit;
+    match (past, clipped, stuck, wrap) with
+      | (bad_runtime, bad_runtime, bad_runtime, bad_runtime) -> copied ()
+      | _                                                    -> failure 1
   )
 
 // Simulate the host copying just the selected prefix. With AB expected,
