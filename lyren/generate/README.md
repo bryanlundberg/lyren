@@ -164,7 +164,7 @@ the program with one LF between them and compile the result with C0. If the firs
 of the program says `with floats`, also join the files of [floats.files](floats.files)
 after runtime_quotients.lyr, and if it ends in `with host` the files of a [recorded
 run](../interpret/record.md#who-reads-it) before the program. `P` has no restriction
-either and writes the program of a user, which joins [another runtime](program.md). The
+either. It and the single-worker `C` join [the program runtime](program.md). The
 small letters ask for the same programs without [drafts](drafts.lyr), so a test can
 compare the two. A malformed image, table or answer of `E` is an unsupported tree, and a
 table's links are not checked, as an image's are not. For example, if the table ends
@@ -296,7 +296,7 @@ $ printf V | cat - add_call.image add_call.table | generate > add_call.s0
 
 Where the unit has no `main`, a test runs a top-level value `target` instead, as the
 evaluator does: `let target : bool := e` is lowered as the function `| : bool -> e`. The
-program of a user, request `P`, needs a `main` and is `unsupported entry` without one.
+program of a user, `P` or `C`, needs a `main` and is `unsupported entry` without one.
 
 A unit input binds nothing and takes no parameter, so `lr_main` takes
 the machine alone. Request `V` ends the entry with a report:

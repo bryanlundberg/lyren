@@ -103,11 +103,13 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
 | [Connections and names of hosts](#connections) | With `wasip2` and `wasip3`. `wasip1` refuses a program that uses them |
-| Other programs, workers, channels | Refused with a message, and no file is written |
+| Other programs and channels | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
-A numbered scope that sends tasks to workers needs the host. An unnumbered
-scope can run its tasks in the command itself.
+All scopes of a WASI command use one worker. A [numbered scope](../../tests/next/commands/workers.lyr)
+evaluates its worker count once. This sets an upper bound, so its children can
+run on the parent's worker even when the bound exceeds one. Waiting tasks can
+still yield to one another. CPU work runs sequentially.
 
 The texts that a program writes go to the host as a whole, and not byte by byte.
 

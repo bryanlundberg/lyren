@@ -10,7 +10,13 @@ helper for each type that it shows so, see [debug.lyr](debug.lyr), and all that 
 for the output goes out first. A worker hands both over in its file, where a chunk for
 the error output has the highest bit of its length.
 
-Request `P` asks for it. The entry ends with that value and then the program:
+Request `P` asks for it. A [WASI command](../build/wasm.md#the-full-dialect)
+uses `C` with the same input. Its numbered scopes evaluate the count as usual.
+[Chapter 29](../.x/spec/29-concurrency.md) includes the parent in the budget
+and permits every child to stay on that worker. `C` keeps that choice across
+retries without drafts, so no native worker runtime is needed.
+
+The entry ends with that value and then the program:
 
 ```lyren
 let env.core.num.(u32)
@@ -103,7 +109,7 @@ An arena counts every request and gets no slot back, as
 test. The heap serves as long as a slot is left and fails with `oom` then.
 
 The machine of a program has 256 MiB, or what [`--memory`](../build/next.md#native-programs)
-says, and touches only what it uses, so a small program takes 1.6 MB of a Mac. The byte behind request `P` of the generator says the size as a
+says, and touches only what it uses, so a small program takes 1.6 MB of a Mac. The byte behind `P` or `C` says the size as a
 power of two in bytes, from 24 for 16 MiB to 30 for 1,024. [room.lyr](room.lyr) writes the
 places that depend on it into the program as numbers, so another size costs no
 instruction.

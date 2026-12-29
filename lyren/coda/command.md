@@ -92,7 +92,10 @@ the monotonic clock and waits until the resulting deadline.
 
 [providers.lyr](providers.lyr) runs `(future work).await` directly. It can also run
 [`with scope (spawn (future work)).await`](../../tests/next/commands/rest.lyr) when
-the immediate wait is the whole scope.
+the immediate wait is the whole scope. With a
+[worker count](../../tests/next/commands/numbered.lyr), it evaluates that
+expression first and skips the child if control leaves the scope. A command
+with more work in the scope uses [the generator](../generate/program.md).
 
 For an immediate `join` or `race` of [two timers](../../tests/next/commands/paired.lyr),
 [timers.lyr](timers.lyr) computes both deadlines before waiting. Each child starts
