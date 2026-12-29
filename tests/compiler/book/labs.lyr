@@ -8,6 +8,7 @@ let env.deps.driver.native.host.(append_bytes, read_file)
 let env.package.compiler.book.content.(find_text, reject_change)
 let env.package.compiler.book.directory
 let env.package.compiler.book.downloads.(valid_download)
+let env.package.compiler.book.downloads.titles.(title_ends)
 let env.package.compiler.book.scan.(prefix_at)
 let env.package.compiler.native.checks.(checked, fail, identical, path_arg, require)
 let env.package.compiler.native.run.(compile, observe, run)
@@ -93,45 +94,38 @@ let check_lab_title : bytes -> bytes -> u32 :=
 
 let check_files : bytes -> u32 :=
   | output -> (
-    let html := alloc 131072;
-    let _    := checked (read_file output html) output;
-    let _    := check_index html;
-    let _    := check_downloads 0;
-    let a    := check_file html 0 "json"      "partA1" 6742;
-    let b    := check_file html a "json_fast" "partB1" 2131;
-    let c    := check_file html b "mini"      "p100"   19592;
-    let d    := check_file html c "js_vm"     "partD1" 3731;
-    let e    := check_file html d "jit"       "partE1" 2463;
-    let f    := check_file html e "kernel"    "partF1" 2260;
-    let g    := check_file html f "fft"       "partG1" 3427;
-    let _    := check_file html g "server"    "partH1" 3084;
-    let _    := find_text html "<pre>// C.1  " b;
-
-    let _ := find_text html "\n\n// C.33  " b;
-
-    find_text html "\n\n// H.6  " g
+    let html  := alloc 131072;
+    let _     := checked (read_file output html) output;
+    let list  := find_text html "<ol>\n" 0 + 5;
+    let first := find_text html "<section" 0;
+    let _     := reject_titles "a<b<";
+    let _     := reject_titles "a<a!";
+    let _     := check_downloads 0;
+    let a     := check_file html (list, first) "json" "partA1" 6742;
+    let b     := check_file html a "json_fast" "partB1" 2131;
+    let c     := check_file html b "mini"      "p100"   19592;
+    let d     := check_file html c "js_vm"     "partD1" 3731;
+    let e     := check_file html d "jit"       "partE1" 2463;
+    let f     := check_file html e "kernel"    "partF1" 2260;
+    let g     := check_file html f "fft"       "partG1" 3427;
+    let (last, _) := check_file html g "server" "partH1" 3084;
+    let _ := require (last < first) "Lab index";
+    let _ := require (prefix_at html "</ol>\n</nav>\n" last 0) "Lab index end";
+    let (_, mini) := b;
+    let (_, server) := g;
+    let _ := find_text html "<pre>// C.1  " mini;
+    let _ := find_text html "\n\n// C.33  " mini;
+    find_text html "\n\n// H.6  " server
   )
 
-// The index precedes the first section and keeps draft order.
-let check_index : bytes -> u32 :=
-  | html -> (
-    let list  := find_text html "<ol>\n" 0;
-    let a     := index_entry html "json"      list;
-    let b     := index_entry html "json_fast" a;
-    let c     := index_entry html "mini"      b;
-    let d     := index_entry html "js_vm"     c;
-    let e     := index_entry html "jit"       d;
-    let f     := index_entry html "kernel"    e;
-    let g     := index_entry html "fft"       f;
-    let h     := index_entry html "server"    g;
-    let close := find_text html "</ol>\n</nav>\n" h;
-    require (close < find_text html "<section" 0) "Lab index"
-  )
-
-let index_entry : bytes -> bytes -> u32 -> u32 :=
-  | html stem i -> (
-    let entry := append_bytes "<li><a href=\"#" stem;
-    find_text html (append_bytes entry "\">") i
+// The two titles start at bytes zero and two. They must agree all the
+// way to their closing tags.
+let reject_titles : bytes -> u32 :=
+  | text -> (
+    let (same, _) := title_ends text 0 2;
+    match same with
+      | true  -> fail "Accepted mismatched lab titles"
+      | false -> 0
   )
 
 // A four-character download followed directly by its visible preview.
@@ -152,10 +146,10 @@ let reject_download : bytes -> u32 :=
 
 // The byte counts come from the draft DOM text, including the final LF.
 // Compare the decoded bytes with the preview inside this section.
-let check_file : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | html i stem anchor length -> (
-    let name    := append_bytes stem ".lyr";
-    let heading := lab_section html i stem anchor;
+let check_file : bytes -> (u32, u32) -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | html positions stem anchor length -> (
+    let name := append_bytes stem ".lyr";
+    let (next, heading) := lab_section html positions stem anchor;
     let link    := find_text html "<a download=\"" heading;
     let file    := link + size "<a download=\"";
     let _       := require (prefix_at html name file 0) name;
@@ -165,17 +159,26 @@ let check_file : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
     let payload := start + size data;
     let end     := find_text html "\">" payload;
     let preview := find_text html "<pre>" end + 5;
-    let close   := find_text html "</pre>\n</details>\n</section>" preview;
+    let tail    := "</pre>\n</details>\n</section>\n";
+    let close   := find_text html tail preview;
     let _       := require (valid_download html payload end length preview close) name;
-    close
+    (next, close + size tail)
   )
 
-// The static reader links to each section by its stem. The section then
-// links the first page of its lab in the draft.
-let lab_section : bytes -> u32 -> bytes -> bytes -> u32 :=
-  | html i stem anchor -> (
-    let opening := append_bytes "<section id=\"" stem;
-    let start   := find_text html (append_bytes opening "\">\n<h2>") i;
-    let draft   := append_bytes "</h2>\n<p><a href=\"language-design.html#" anchor;
-    find_text html (append_bytes draft "\">") start
+// Consume one index entry and its section together. Searching ahead for
+// the next expected stem would skip duplicate or unrelated links.
+let lab_section : bytes -> (u32, u32) -> bytes -> bytes -> (u32, u32) :=
+  | html (entry, section) stem anchor -> (
+    let item := append_bytes "<li><a href=\"#" (append_bytes stem "\">");
+    let head := append_bytes "<section id=\""  (append_bytes stem "\">\n<h2>");
+    let _    := require (prefix_at html item entry   0) "Lab index entry";
+    let _    := require (prefix_at html head section 0) "Lab section";
+    let (same, ends) := title_ends html (entry + size item) (section + size head);
+    let _ := require same "Lab title";
+    let (a, b) := ends;
+    let close := "</a></li>\n";
+    let _     := require (prefix_at html close a 0) "Lab index link";
+    let draft := append_bytes "</h2>\n<p><a href=\"language-design.html#" anchor;
+    let _ := require (prefix_at html (append_bytes draft "\">") b 0) "Lab draft link";
+    (a + size close, b)
   )
