@@ -58,6 +58,10 @@ stand together, and the last ones before `exit` name the case that failed.
 For a case outside a table, use `once` of [suite.lyr](suite.lyr) with a number
 or assign the case to a lane. Otherwise every lane answers it.
 
+Suite 89 keeps one log for all the modules it finds. A single lane runs that
+sequence in order, twice per module. The checks with wrong keys and damaged
+logs run alongside it in the original directory, with their own files.
+
 ## One format
 
 Every tool gets modules of [Wire v2](../../../coda/graph/wire.md). Those of the tables are
