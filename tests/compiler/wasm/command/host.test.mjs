@@ -220,6 +220,12 @@ test('a join runs each batch once and returns mixed results in argument order', 
   assert.deepEqual(onTime.waits, [1_000_000n, 299_000_000n])
   assert.equal(onTime.out, 'now\nfirst\nsecond\nlate\n' + value)
 
+  // The second wait wakes early. Keep the three completed children
+  // through the retry, including the 64-bit result of the first tie.
+  const early = timers((delay, i) => i === 1 ? 99_000_000n : delay, 'batches')
+  assert.deepEqual(early.waits, [1_000_000n, 299_000_000n, 200_000_000n])
+  assert.equal(early.out, onTime.out)
+
   const late = timers(() => 300_000_000n, 'batches')
   assert.deepEqual(late.waits, [1_000_000n])
   assert.equal(late.out, 'now\nlate\nfirst\nsecond\n' + value)
