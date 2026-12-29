@@ -8,8 +8,8 @@ let env.core.(
   option.(none, some),
 )
 let env.samples.(
-  measure_executable, native_slots, next_probe, probe_at, remember_probe,
-  warm_executable
+  finish_probe, verify_seed, measure_executable, native_slots, next_probe, probe_at,
+  remember_probe, warm_executable
 )
 let env.std.host.(exit, failure, success)
 
@@ -104,10 +104,43 @@ let rotated : ref (slice u8) -> bool / alloc, fail oom, state, diverge :=
             measure_executable (7, 1, at,  exe)
           ) -> (
             match probe_at plans at exe with
-              | some ((1, 2, 9, 6, 5), (6, 16909060, 8)) -> true
+              | some ((1, 2, 9, 6, 5), (6, 16909060, 8)) -> commit times
               | _                                        -> false
           )
           | _ -> false
       )
       | _   -> false
   )
+
+// The first measured launch is the fourth program. A valid handle
+// from a different row is still wrong for this turn. Check both times
+// and peaks before entering the next seed.
+let commit : mut (vec u8) -> bool / state, diverge :=
+  | data when 144 ≤ vec.len data -> (
+    let bad     := (99, 101);
+    let warm    := finish_probe (mut data[0..144]) (0, 1, 0,   11) bad;
+    let skip    := finish_probe (mut data[0..144]) (1, 1, 36,  0)  bad;
+    let swap    := finish_probe (mut data[0..144]) (1, 3, 0,   11) bad;
+    let stale   := finish_probe (mut data[0..144]) (1, 3, 108, 11) bad;
+    let past    := finish_probe (mut data[0..144]) (1, 7, 108, 44) bad;
+    let cut     := finish_probe (mut data[0..143]) (1, 4, 0,   11) bad;
+    let refused := match (warm, skip, swap, stale, past, cut) with
+      | (none, none, none, none, none, none) -> true
+      | _                                    -> false;
+    let kept := match (data[4], data[8], data[40], data[44], data[112], data[116]) with
+      | (0, 0, 0, 0, 0, 0) -> true
+      | _                  -> false;
+    let next := finish_probe (mut data[0..144]) (1, 3, 108, 44) (7, 9);
+    let end  := finish_probe (mut data[0..144]) (1, 4, 0,   11) (8, 10);
+    match (next, end, data[4], data[8], data[112], data[116]) with
+      | (
+        some (measure_executable (1, 4, 0, 11)),
+        some (verify_seed (2, 1)),
+        10,
+        8,
+        9,
+        7
+      ) -> refused ∧ kept
+      | _ -> false
+  )
+  | _                            -> false

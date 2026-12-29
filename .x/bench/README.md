@@ -48,7 +48,12 @@ before multiplication, and a measured round must fit its own row even
 when the table has room for more words.
 
 Both reports rotate the starting column once per round. An unavailable
-tool keeps its place in that rotation. The row stride includes one
+tool keeps its place in that rotation. The next slot is one past the
+turn just launched. Before writing a result, the selector checks that
+the turn belongs to the supplied row and the program is present.
+For example, with A, a missing program and C, round one skips the
+missing program, runs C and wraps to A. A cursor just past C cannot
+write to A even though both rows fit. The row stride includes one
 handle and one word per measured round, so the selector can recover
 the number of rounds from it. Both reports reject a table size that
 would wrap a 32-bit word before allocating the table.
@@ -164,7 +169,10 @@ The starting slot rotates each round. The selector skips unavailable
 tools and stops at each seed boundary. During warmup the driver saves
 the command handles for each available executable in a separate 36-byte
 row. Measured rounds select the row by its timing slot and check the
-executable handle before reuse. Only the path of `reports/seed` stays
+executable handle before reuse. The [sample writer](core/samples.lyr)
+checks the round, rotation and handle again before storing a time
+and peak together. It returns the next launch or seed request.
+Only the path of `reports/seed` stays
 fixed. The driver replaces the file contents and checks
 the next seed against all three reference programs before another launch.
 Run `"$lyr" exec --dialect full .x/bench/core/check_probes.lyr` to check

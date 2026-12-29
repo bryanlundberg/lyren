@@ -95,18 +95,31 @@ let {pub} begin_rounds : ref (slice u8) -> u32 -> report_action / diverge :=
 
 let {pub} finish_sample :
   mut (slice u8) -> u32 -> (u32, u32, u32) -> u32 -> report_action / state, diverge :=
-  | table stride (round, slot, row) us
-    when 0 < stride ∧ 0 < slot ∧ slot ≤ div (slice.len table) stride -> (
-      match keep_report_time table stride row round us with
-        | false -> missing_slot
-        | true  -> (
-          // The write already verified that stride divides the table.
-          let columns := div (slice.len table) stride;
-          let limit   := div stride 4;
-          launch_action (seek_launch table stride columns limit round slot)
-        )
-    )
+  | table stride cursor us when 0 < stride ∧ whole_rows (slice.len table) stride -> (
+    let (round, next, row) := cursor;
+    let columns := div (slice.len table) stride;
+    let limit   := div stride 4;
+    match round with
+      | _ when round < limit ∧ 0 < launched table stride columns cursor -> (
+        match keep_time table row round us with
+          | true  -> launch_action (seek_launch table stride columns limit round next)
+          | false -> missing_slot
+      )
+      | _                                                               -> missing_slot
+  )
   | _ _ _ _ -> missing_slot
+
+// The returned cursor points one turn past the launch. Check its
+// rotation before writing even when another occupied row also fits.
+// Both callers bound the round and the table before adding the turn.
+let launched : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | table stride columns (round, next, row) when 0 < next ∧ next ≤ columns -> (
+    let column := rem (round + next - 1) columns;
+    match row with
+      | _ when row = column * stride -> word table row
+      | _                            -> 0
+  )
+  | _ _ _ _ -> 0
 
 let launch_action : option (u32, u32, u32, u32, u32) -> report_action :=
   | some (i, slot, column, row, path) -> run_sample (path, column, (i, slot, row))
@@ -454,6 +467,23 @@ let {pub} keep_native_sample :
       | false -> false
       | true  -> keep_peak table slot kib
   )
+
+// Commit a checked native timing and its peak together before
+// choosing another executable or asking the host to verify a new seed.
+let {pub} finish_probe :
+  mut (slice u8) -> (u32, u32, u32, u32) -> (u32, u32) ->
+    option native_step / state, diverge :=
+  | table (round, next, row, exe) sample
+    when 144 ≤ slice.len table
+      ∧ 0 < round
+      ∧ round ≤ 7
+      ∧ 0 < exe
+      ∧ (launched table 36 4 (round, next, row) = exe) -> (
+        match keep_native_sample table row round sample with
+          | true  -> some (next_probe table round next)
+          | false -> none
+      )
+  | _ _ _ -> none
 
 let {pub} keep_scale_sample : mut (slice u8) -> u32 -> (u32, u32) -> bool / state :=
   | table i (ns, kib) -> (
