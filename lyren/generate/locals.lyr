@@ -455,19 +455,39 @@ let keep_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     push_local g b pattern ty operand (entry + flags + owned_flag + shared_flag) at
   )
 
-// Mark a binding as a shared scalar loan only inside a sharer declaration when its RHS
-// is not an exclusive `mut` loan or a non-shared local.
+// Mark a binding as a shared scalar loan when its RHS is a shared local, a call to a
+// `ref`-returning sharer, or a non-`mut` place expression inside a sharer declaration.
 let shared_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b value at -> (
-    let inner := unwrapped b value;
-    let local := named_local g b inner;
-    match true with
-      | _ when opposite (refers_input g b at) -> 0
+    let inner := match true with
+      | _ when opposite (names_addresses g b) -> 0
       | _ when lends_exclusively g b value    -> 0
-      | _ when not_kind b inner tree_name     -> local_shared
-      | _ when local = 0 -> 0
-      | _ when is_shared_place g (local - 1) -> local_shared
-      | _                                    -> 0
+      | _                                     -> unwrapped b value;
+    let kind := match inner with
+      | 0 -> 0
+      | _ -> node_kind b inner;
+    match kind with
+      | 0 -> 0
+      | 1 -> (
+        let local := find_local g b inner;
+        match local with
+          | 0 -> 0
+          | _ when is_shared_place g (local - 1) -> local_shared
+          | _                                    -> 0
+      )
+      | 7 -> (
+        let callee := called_row g b (first_child b inner);
+        match true with
+          | _ when callee = 0 -> match refers_input g b at with
+            | true  -> local_shared
+            | false -> 0
+          | _ when opposite (is_sharer g callee) -> 0
+          | _ when decl_gives_ref g b callee 0   -> local_shared
+          | _                                    -> 0
+      )
+      | _ -> match refers_input g b at with
+        | true  -> local_shared
+        | false -> 0
   )
 
 // Only a bare name can name a local directly. Leave unwrapping to the caller.

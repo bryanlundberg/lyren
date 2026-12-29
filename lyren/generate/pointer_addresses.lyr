@@ -285,30 +285,6 @@ let map_inline_clause :
       )
   )
 
-// Whether `ptr.from_ref name` (or `ptr.from_ref name.field`) stands between
-// `start` and `stop` in the enclosing declaration.
-let referred_in : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b name start stop node -> match node with
-    | 0 -> false
-    | _ when not_kind b node tree_apply ->
-      referred_in b name start stop (node_before b node)
-    | _ when opposite (lies_within b node start stop) ->
-      referred_in b name start stop (node_before b node)
-    | _ -> (
-      let head := first_child b node;
-      let arg  := next_sibling b head;
-      let hit  := match arg with
-        | 0 -> false
-        | _ when not_kind b head tree_select -> false
-        | _ when 0 < next_sibling b arg      -> false
-        | _ -> match pointer_call_of b (first_child b head) with
-          | points_shared -> refers_to_name b name (rooted b arg)
-          | _             -> false;
-      match hit with
-        | true  -> true
-        | false -> referred_in b name start stop (node_before b node)
-    )
-
 let refers_to_name : bytes -> u32 -> u32 -> bool :=
   | b name target -> match target with
     | 0 -> false
@@ -348,82 +324,95 @@ let owned_scalar_mark : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> local_owned
       | false -> 0
 
-let is_owned_scalar_apply : bytes -> bytes -> u32 -> bool :=
+let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
   | g b node -> (
-    let head := first_child b node;
-    match true with
-      | _ when 0 < find_local g b head     -> false
-      | _ when 0 < find_declared g b head  -> false
-      | _ when 0 < number_word b head      -> true
-      | _ when not_kind b head tree_select -> false
-      | _ when opposite (stands_for g b (first_child b head) word_ptr) -> false
-      | _ -> match pointer_call_of b (first_child b head) with
-        | reads_pointer   -> true
-        | reads_unaligned -> true
-        | tells_address   -> true
-        | _               -> false
+    let inner := match node with
+      | 0 -> 0
+      | _ -> unwrapped b node;
+    let kind := match inner with
+      | 0 -> 0
+      | _ -> node_kind b inner;
+    match kind with
+      | 1  -> (
+        let local := find_local g b inner;
+        match true with
+          | _ when true_word b inner  -> true
+          | _ when false_word b inner -> true
+          | _ when local = 0          -> false
+          | _ -> load_word g (local_record (local - 1) + 12) / local_owned % 2 = 1
+      )
+      | 2  -> true
+      | 6  -> true
+      | 7  -> (
+        let head := first_child b inner;
+        let sel  := match true with
+          | _ when not_kind b head tree_select -> 0
+          | _ when opposite (stands_for g b (first_child b head) word_ptr) -> 0
+          | _ -> first_child b head;
+        match true with
+          | _ when 0 < find_local g b head    -> false
+          | _ when 0 < find_declared g b head -> false
+          | _ when 0 < number_word b head     -> true
+          | _ when sel = 0 -> false
+          | _ -> match pointer_call_of b sel with
+            | reads_pointer   -> true
+            | reads_unaligned -> true
+            | tells_address   -> true
+            | _               -> false
+      )
+      | 27 -> true
+      | 37 -> true
+      | _  -> false
   )
 
-let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
-  | g b node -> match node with
-    | 0 -> false
-    | _ -> (
-      let inner := unwrapped b node;
-      match node_kind b inner with
-        | 1  -> (
-          let local := find_local g b inner;
-          match true with
-            | _ when true_word b inner  -> true
-            | _ when false_word b inner -> true
-            | _ when local = 0          -> false
-            | _ ->
-              load_word g (local_record (local - 1) + 12) / local_owned % 2 = 1
-        )
-        | 2  -> true
-        | 6  -> true
-        | 7  -> is_owned_scalar_apply g b inner
-        | 27 -> true
-        | 37 -> true
-        | _  -> false
-    )
-
-// Whether `name` is passed between `start` and `stop` to a sharer declaration or `ref`
-// inside a sharer (so `name` needs a cell-backed place to preserve its address).
+// Whether `name` is passed between `start` and `stop` to `ptr.from_ref` (including
+// `name.field`), a sharer declaration, or `ref` inside a sharer.
 let handed_to_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name start stop node -> match names_addresses g b with
-    | false -> false
-    | true  -> (
-      let _ := find_sharers g b;
-      match 1 < load_word g generate_sharer_base with
-        | false -> false
-        | true  -> hands_to_sharer g b name start stop node
-    )
-
-let hands_to_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name start stop node -> match true with
-    | _ when node = 0 -> false
-    | _ when not_kind b node tree_apply ->
-      hands_to_sharer g b name start stop (node_before b node)
-    | _ when opposite (lies_within b node start stop) ->
-      hands_to_sharer g b name start stop (node_before b node)
-    | _ -> (
-      let head := first_child b node;
-      let hit  := match named_among b name (next_sibling b head) with
-        | false -> false
-        | true  -> (
-          let callee := called_row g b head;
-          match true with
-            | _ when prelude_code b head = word_ref ->
-              refers_input g b (node_start b head)
-            | _ when 0 < callee -> is_sharer g callee
-            | _ when 0 < prelude_code b (called_name b head) -> false
-            | _ when is_kind b head tree_select              -> false
-            | _ -> refers_input g b (node_start b head)
-        );
-      match hit with
-        | true  -> true
-        | false -> hands_to_sharer g b name start stop (node_before b node)
-    )
+  | g b name start stop node -> (
+    let _  := find_sharers g b;
+    let ok := match true with
+      | _ when node = 0 -> false
+      | _ when opposite (1 < load_word g generate_sharer_base) -> false
+      | _                                                      -> true;
+    let apply := match true with
+      | _ when opposite ok                -> false
+      | _ when not_kind b node tree_apply -> false
+      | _                                 -> lies_within b node start stop;
+    let head := match apply with
+      | true  -> first_child b node
+      | false -> 0;
+    let arg := match head with
+      | 0 -> 0
+      | _ -> next_sibling b head;
+    let select := match head with
+      | 0 -> false
+      | _ -> is_kind b head tree_select;
+    let from_ref := match true with
+      | _ when opposite select        -> false
+      | _ when arg = 0                -> false
+      | _ when 0 < next_sibling b arg -> false
+      | _ -> match pointer_call_of b (first_child b head) with
+        | points_shared -> refers_to_name b name (rooted b arg)
+        | _             -> false;
+    let named := match true with
+      | _ when opposite apply -> false
+      | _ when select         -> false
+      | _                     -> named_among b name arg;
+    let callee := match named with
+      | true  -> called_row g b head
+      | false -> 0;
+    let hit := match true with
+      | _ when from_ref       -> true
+      | _ when opposite named -> false
+      | _ when prelude_code b head = word_ref -> refers_input g b (node_start b head)
+      | _ when 0 < callee -> is_sharer g callee
+      | _ when 0 < prelude_code b (called_name b head) -> false
+      | _ -> refers_input g b (node_start b head);
+    match true with
+      | _ when opposite ok -> false
+      | _ when hit         -> true
+      | _                  -> handed_to_sharer g b name start stop (node_before b node)
+  )
 
 let lend_temp_place :
   bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
@@ -451,17 +440,14 @@ let lend_temp_place :
 // `name` inside an inner closure/future, and is provably non-escaping.
 let borrows_shared_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b clause name local -> match true with
-    | _ when opposite (node_kind b clause = tree_clauses) -> false
-    | _ when opposite (names_addresses g b)               -> false
+    | _ when not_kind b clause tree_clauses -> false
+    | _ when opposite (names_addresses g b) -> false
     | _ when opposite (pointed (owned_in (local_type g local))) -> false
     | _ -> (
-      let start := node_start b clause + 1;
-      let stop  := node_end b clause;
-      let last  := nodes_at b start;
-      let needs := match referred_in b name start stop last with
-        | true  -> true
-        | false -> handed_to_sharer g b name start stop last;
-      let local_ok := match needs with
+      let start    := node_start b clause + 1;
+      let stop     := node_end b clause;
+      let last     := nodes_at b start;
+      let local_ok := match handed_to_sharer g b name start stop last with
         | false -> false
         | true  -> uses_stay_local g b name 0 start stop last 0;
       let (parent, child) := match local_ok with
@@ -469,7 +455,7 @@ let borrows_shared_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | true  -> enclosing_node b clause (clause + 20) 0 0 0;
       match true with
         | _ when parent = 0 -> false
-        | _ when node_kind b parent = tree_apply   ->
+        | _ when is_kind b parent tree_apply ->
           call_stays_local g b parent child clause true
         | _ when node_with b parent tree_binding 0 -> (
           let pats := first_child b parent;
@@ -477,11 +463,11 @@ let borrows_shared_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
           let rhs  := last_sibling b pats;
           let rest := next_sibling b parent;
           match true with
-            | _ when opposite (node_kind b pat = tree_name) -> false
-            | _ when 0 < next_sibling b pat                 -> false
-            | _ when wildcard_name b pat    -> false
-            | _ when opposite (rhs = child) -> false
-            | _ when rest = 0               -> false
+            | _ when not_kind b pat tree_name -> false
+            | _ when 0 < next_sibling b pat   -> false
+            | _ when wildcard_name b pat      -> false
+            | _ when opposite (rhs = child)   -> false
+            | _ when rest = 0                 -> false
             | _ -> (
               let b_start := node_start b rest;
               let b_stop  := node_end b (last_sibling b rest);
@@ -506,11 +492,11 @@ let enclosing_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
           | false -> enclosing_node b cur (node + 20) 0 start stop
         | _ when stop = 0 -> match true with
           | _ when opposite (node_with b node tree_group 40) -> (node, cur)
-          | _ when node_kind b cur = tree_sequence           -> (node, cur)
+          | _ when is_kind b cur tree_sequence               -> (node, cur)
           | _ -> enclosing_node b node (node + 20) 0 0 0
         | _ when opposite (lies_within b node start stop) -> (1, 0)
-        | _ when node_kind b node = tree_clauses          -> (0, 0)
-        | _ when node_kind b node = tree_apply ->
+        | _ when is_kind b node tree_clauses              -> (0, 0)
+        | _ when is_kind b node tree_apply ->
           match prelude_code b (first_child b node) = word_future with
             | true  -> (0, 0)
             | false -> enclosing_node b node (node + 20) 0 start stop
@@ -544,34 +530,55 @@ let call_arg : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _                   -> call_arg b (next_sibling b arg) target (i + 1)
 
 // Verify occurrences of `name` in `[start, stop]` stay at direct closure depth
-// (`mode = 0`: depth only; `1`: saturated direct calls only; `2`: direct calls or
-// calls to a verified non-escaping helper).
+// (`mode = 0`: depth only; `1`: saturated direct calls; `2`: direct calls or verified
+// non-escaping helper; `mode >= 3`: with `stop = 0`, walks siblings from `node` until
+// rebinding, then returns `false` if any occurrence reaches a sharer in `clause` at
+// depth `mode - 2`).
 let uses_stay_local :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name clause start stop node mode -> match node with
-    | 0 -> true
+  | g b name clause start stop node mode -> match true with
+    | _ when node = 0 -> true
+    | _ when stop = 0 -> (
+      let next := next_sibling b node;
+      let pat  := match node_with b node tree_binding 0 with
+        | true  -> first_child b (first_child b node)
+        | false -> 0;
+      let done := match true with
+        | _ when next = 0 -> true
+        | _ when pat = 0  -> false
+        | _ when not_kind b pat tree_name -> false
+        | _ when 0 < next_sibling b pat   -> false
+        | _                               -> same_spelling b pat name;
+      match done with
+        | true  -> uses_stay_local g b name clause start (node_end b node)
+          (nodes_at b start) mode
+        | false -> uses_stay_local g b name clause start 0 next mode
+    )
     | _ -> (
       let hit := match true with
-        | _ when opposite (node_kind b node = tree_name)  -> false
+        | _ when not_kind b node tree_name                -> false
         | _ when opposite (lies_within b node start stop) -> false
         | _ when opposite (same_spelling b node name)     -> false
         | _ when spells_field b node (node + 20)          -> false
         | _                                               -> true;
-      let (direct, _) := match hit with
-        | false -> (1, 0)
-        | true  -> enclosing_node b node (node + 20) 0 start stop;
+      let (direct, _) := match true with
+        | _ when opposite hit -> (1, 0)
+        | _ when 2 < mode     -> (1, 0)
+        | _                   -> enclosing_node b node (node + 20) 0 start stop;
       let need_call := match true with
         | _ when opposite hit -> false
         | _ when direct = 0   -> false
+        | _ when 2 < mode     -> false
         | _                   -> 0 < mode;
       let (parent, child) := match need_call with
         | false -> (0, 0)
         | true  -> enclosing_node b node (node + 20) 0 0 0;
       let ok := match true with
         | _ when opposite hit -> true
-        | _ when direct = 0   -> false
-        | _ when mode = 0     -> true
-        | _ when opposite (node_kind b parent = tree_apply) -> false
+        | _ when 2 < mode   -> opposite (ref_reaches_sharer g b node clause (mode - 2))
+        | _ when direct = 0 -> false
+        | _ when mode = 0   -> true
+        | _ when opposite (is_kind b parent tree_apply) -> false
         | _ -> call_stays_local g b parent child clause (mode = 2);
       match ok with
         | false -> false
