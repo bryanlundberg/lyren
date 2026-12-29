@@ -286,10 +286,17 @@ function starts_import(path, row) {
 # Its path starts with the name of a member, which alone means the root file of
 # that package. Outside of the members, the package is a directory of the root,
 # and x is the development directory around the file, if there is one.
-function imported(row, around, dir, path, last, place, own) {
+function imported(row, around) {
     if (row !~ /^let ([{][^}]*[}] )?env[.]/) return ""
     sub(/^let ([{][^}]*[}] )?env[.]/, "", row)
     sub(/[.]?[^a-z0-9_.].*$/, "", row)
+    # All variants are chosen before the first lookup. Keep hits and misses
+    # for this join alone. The same x import can name another local file.
+    if (!((around, row) in resolved)) resolved[around, row] = search(row, around)
+    return resolved[around, row]
+}
+
+function search(row, around, dir, path, last, place, own) {
     last = row
     sub(/.*[.]/, "", last)
     path = row
@@ -327,7 +334,7 @@ function choose(path) {
 
 # Collect the modules that a file imports, each behind its own imports. A
 # listed variant stands for its module.
-function follow(path, row, rows, i, n, file, own, around) {
+function follow(path, row, rows, i, n, file, own, around, found) {
     locate(path)
     own = package
     around = scope
@@ -340,9 +347,12 @@ function follow(path, row, rows, i, n, file, own, around) {
             sub(/env[.]package/, "env." own, row)
             file = imported(row, around)
             if (file == "") continue
-            imports[path, locate(file)] = 1
-            if (locate(file) in known) continue
-            known[locate(file)] = 1
+            # Only the name is shared. Each call of follow sets its own scope.
+            if (!(file in logical)) logical[file] = locate(file)
+            found = logical[file]
+            imports[path, found] = 1
+            if (found in known) continue
+            known[found] = 1
             follow(file)
             unit[++units] = file
         }
@@ -527,15 +537,16 @@ BEGIN {
 }
 
 FNR == 1 {
-    first[++files] = NR
+    flush_lines()
+    first[++files] = blocks + 1
     name[files] = FILENAME
     module[files] = locate(FILENAME)
     top = 1
     depth = 0
 }
 
-# The number of this line stays free, so END prints an empty one.
-!depth && /^[ \t]*\/\// { next }
+# A comment leaves an empty line in its place.
+!depth && /^[ \t]*\/\// { $0 = "" }
 
 # The header that asks for memory opens the unit.
 /^let env[.]memory :=/ {
@@ -565,9 +576,20 @@ listed {
     $0 = ""
 }
 
-depth || /"""/ { follow_strings($0) }
+# Both opening and closing a multiline string take at least three quotes.
+index($0, "\"\"\"") { follow_strings($0) }
 
-{ line[NR] = $0 }
+# The memory header can come from the last file. Keep rows until END in
+# small blocks, flushing at file boundaries to leave room for module markers.
+{
+    pending = pending $0 "\n"
+    if (length(pending) >= 512) flush_lines()
+}
+
+function flush_lines() {
+    if (pending != "") block[++blocks] = pending
+    pending = ""
+}
 
 # A unit has one file for each module, so it holds one variant of a module.
 function check_paths(i) {
@@ -587,7 +609,8 @@ END {
     if (header != "") print header
     if (!open) open = files + 1
     if (modular) check_paths()
-    first[files + 1] = NR + 1
+    flush_lines()
+    first[files + 1] = blocks + 1
     for (i = 1; i <= files; i++) {
         if (!raw_mode && is_full(name[i])) {
             # The writer checks imports against the original full-dialect
@@ -622,7 +645,7 @@ END {
             }
             if (rc < 0 || close(cmd) != 0) exit 1
         } else {
-            for (j = first[i]; j < first[i + 1]; j++) print line[j]
+            for (j = first[i]; j < first[i + 1]; j++) printf "%s", block[j]
         }
         if (modular && i < open) printf "\nlet env.module := env.%s\n\n", module[i]
     }

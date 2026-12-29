@@ -9,6 +9,11 @@ keys. Linux executes generated programs from anonymous files using procfs.
 On Darwin the [builder](../../../.x/darwin_pack.lyr) links Mach-O objects
 with the system linker.
 
+The builder lowers a full-dialect module once for the filters of a build.
+The runtime and process joins then find these modules in `WORK/lowered`.
+The tools copied into suites carry no such cache, so a suite that edits a
+source sees its own version.
+
 ## What the fixture checks
 
 * [diagnostics.lyr](diagnostics.lyr) checks source spans, escaped paths,
@@ -153,7 +158,9 @@ only the write may change it and a second check must succeed silently.
 [join.lyr](join.lyr) joins [one file](join/comments.in) with
 [join.sh](../../../.x/join.sh). Each line that holds only a comment must come out
 empty, so that the others keep their numbers. A multiline string must keep its
-lines, also one that starts with `//`.
+lines, also one that starts with `//`. Two files under different `.x`
+directories import `env.x.shared`. Only the second directory has that module.
+The list of files must name it before the second importer.
 
 [darwin_units.lyr](darwin_units.lyr) compiles on Linux what a boot on Apple
 silicon binds, because few pull requests run on a
