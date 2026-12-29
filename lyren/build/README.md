@@ -298,8 +298,11 @@ exact match. See [timings][library-edits] and the [reuse checks](shared_cache.md
 The task runner keeps the validated plans for one invocation. It reads
 sources and outputs when each action runs, including after a `run` step.
 
-Planning has its own cache. All plans are stored in `.work/.config/plans.key`,
-behind the digests of lyr and of the planner and the whole graph. A command
+Planning has its own cache. The newest plans come first in
+`.work/.config/plans.key`. The driver keeps complete request and plan pairs
+up to 512 KiB, including the shared header. A new plan displaces only the
+oldest pairs that no longer fit. The header holds the digests of lyr and of
+the planner and the whole graph. A command
 compares all of that, since two graphs can have one hash, and then looks for the
 plan of its request. New plans are published with the rows of the modules only
 when the command succeeds, and those of another graph then go. A command reuses

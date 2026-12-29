@@ -398,6 +398,9 @@ reported as if it came alone, before a target is built. Two sources with
 [one hash](../../../tests/next/twins/README.md), and two graphs with one, must not
 get the product or the plan of each other. A key that is cut off or differs in one
 byte, and a product with another byte, must bring back the files of a fresh build.
+When the newest copy of a plan has a bad stamp, a repair goes in front of it.
+A full slot must lose only the last pair to make room for that repair. An
+empty stamp must miss even with another copy of that request behind it.
 In a second workspace, [lanes](lanes/.config.lyr), this program is the linker
 too. It waits until as many targets are linked at once as `--jobs` allows and
 fails if there are more. One run of the planner must be enough for all of them.

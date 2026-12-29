@@ -450,8 +450,45 @@ let repeated_plans : u32 -> u32 -> u32 :=
     let good := file path;
     let _    := ensure (length bad < length good) "Ignored a stale first plan.\n";
     let _    := lacks (built driver dir 0) "Built" 0;
-    ensure (same good (file path)) "Replaced a current first plan.\n"
+    let _    := ensure (same good (file path)) "Replaced a current first plan.\n";
+    let _    := packed_plans driver dir path slot (data, at - 4, mark);
+    save path good
   )
+
+// Fill the slot with copies of the first pair. Its repair fits exactly
+// when the last copy goes. A short stamp must also require a repair,
+// even when a complete plan for the same request follows it.
+let packed_plans :
+  u32 -> u32 -> u32 -> u32 -> (bytes, u32, u32) -> u32 :=
+  | driver dir path slot (data, start, mark) -> (
+    let end  := mark + load_word data (mark - 4);
+    let pair := slice slot start end;
+    let head := slice slot 0     end;
+    let n    := (524288 - length slot) / length pair;
+    let full := append (changed slot mark) (plan_copies pair n);
+    let keep := slice full start (length full - length pair);
+    let _    := save path full;
+    let _    := lacks (built driver dir 0) "Built" 0;
+    let _    := ensure (same (file path) (append head keep)) "Lost a fitting plan.\n";
+
+    let empty := literal "\x00\x00\x00\x00";
+    let tail  := slice slot start (length slot);
+    let short := cat (slice slot start (mark - 4)) empty tail;
+    let _     := save path (append (slice slot 0 start) short);
+    let _     := lacks (built driver dir 0) "Built" 0;
+    ensure (same (file path) (append head short)) "Skipped a short stamp.\n"
+  )
+
+let plan_copies : u32 -> u32 -> u32 :=
+  | pair n -> match n with
+    | 0 -> literal ""
+    | 1 -> pair
+    | _ -> (
+      let rest := plan_copies (append pair pair) (n / 2);
+      match n % 2 with
+        | 0 -> rest
+        | _ -> append pair rest
+    )
 
 // A valid middle request exceeds the transfer window. The short ones on
 // either side must stay in order. The first target is a library, so all

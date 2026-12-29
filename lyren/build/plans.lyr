@@ -94,12 +94,14 @@ let find_plan : bytes -> (u32, u32) -> u32 -> bytes -> u32 -> u32 :=
       | _ -> field_end plans next;
     match end with
       | 0 -> 0
-      | _ when is_field plans i wanted -> (
-        let plan := record_bytes plans (next + 20) end;
-        match equal_chunk plans (next + 4) (key_bytes key request plan) 0 16 with
-          | true  -> plan
-          | false -> 0
-      )
+      | _ when is_field plans i wanted -> match end - next < 20 with
+        | true  -> 0
+        | false -> (
+          let plan := record_bytes plans (next + 20) end;
+          match equal_chunk plans (next + 4) (key_bytes key request plan) 0 16 with
+            | true  -> plan
+            | false -> 0
+        )
       | _                              -> find_plan plans key request wanted end
   )
 
@@ -156,8 +158,8 @@ let kept_plans : u32 -> u32 -> bool -> bytes :=
 let plans_path : u32 -> u32 :=
   | _ -> literal ".work/.config/plans.key"
 
-// Write the slot again if this command has made a plan. Those that were there stay,
-// unless they take too much room.
+// A slot larger than most_plans would miss on the next read. Give new
+// plans the space behind the graph, then keep as many old pairs as fit.
 let stage_plans : planning -> u32 :=
   | planned -> (
     let planning (graph := graph, pending := pending, ..) := planned;
@@ -166,24 +168,54 @@ let stage_plans : planning -> u32 :=
     match n with
       | 0 -> 0
       | _ -> (
-        let start := with_fields 0 (plans_origin graph);
-        let added := with_fields start (fresh_fields (plan_key planned) fresh n);
-        let old   := match size plans < most_plans / 2 with
-          | true  -> size plans - 1
-          | false -> 0;
-        stage pending (plans_path 0) (append added (record_bytes plans 0 old))
+        let start  := with_fields 0 (plans_origin graph);
+        let fields := fresh_fields (plan_key planned) fresh n (length_only start);
+        match fields with
+          | [] -> 0
+          | [_, .._] -> (
+            let added := with_fields start fields;
+            stage pending (plans_path 0) (with_older_plans added plans)
+          )
       )
   )
 
-let fresh_fields : (u32, u32) -> bytes -> u32 -> [u32] :=
-  | key fresh i -> match i with
+// Two field lengths and the stamp take 24 bytes per request. Stop at
+// the first pair that cannot fit, before copying or hashing its plan.
+let fresh_fields : (u32, u32) -> bytes -> u32 -> u32 -> [u32] :=
+  | key fresh i used -> match i with
     | 0 -> []
     | _ -> (
       let request := load_word fresh (i - 4);
       let plan    := load_word fresh i;
-      let entry   := append (literal (key_bytes key request plan)) plan;
-      [request, entry, ..fresh_fields key fresh (i - 8)]
+      let end     := used + 24 + length_only request + length_only plan;
+      match most_plans < end with
+        | true  -> []
+        | false -> (
+          let entry := append (literal (key_bytes key request plan)) plan;
+          [request, entry, ..fresh_fields key fresh (i - 8) end]
+        )
     )
+
+let with_older_plans : u32 -> bytes -> u32 :=
+  | added plans -> (
+    let room := most_plans - length_only added;
+    let end  := match room < size plans - 1 with
+      | true  -> plan_prefix plans 0 room
+      | false -> size plans - 1;
+    match end with
+      | 0 -> added
+      | _ -> append added (record_bytes plans 0 end)
+  )
+
+// Keep complete pairs in their original order. Never skip over a stale
+// first entry to reach an older plan for the same request.
+let plan_prefix : bytes -> u32 -> u32 -> u32 :=
+  | plans i room -> match field_end plans i with
+    | 0    -> i
+    | next -> match field_end plans next with
+      | 0 -> i
+      | end when room < end -> i
+      | end                 -> plan_prefix plans end room
 
 // Resolve N before task execution or cache lookup. M and A require the local
 // Apple toolchain. Explicit Linux ELF output remains cross-compilable.
