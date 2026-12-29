@@ -136,6 +136,12 @@ import calls the same unit entry once and returns a `count`. Each
 rejection points at `count` in the import. This checks access to the
 type itself and leaves the private dictionary case pending.
 
+The `prefix` pins check that grants follow complete module path
+components. The parent scope covers `kit.data.child.run` but stops
+before `kit.datax.run`. A package grant reaches `kit.datax.run`.
+It stops before `kit2.run`, where a public grant succeeds. All five
+clients use the same import and the same renamed unit call.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -237,3 +243,8 @@ type itself and leaves the private dictionary case pending.
 | [reach_package](pins/reach_package.lyr) | alias | The package includes kit.run. |
 | [reach_foreign](pins/reach_foreign.lyr) | private | The app cannot import count. |
 | [reach_public](pins/reach_public.lyr) | alias | The public type reaches the app. |
+| [prefix_child](pins/prefix_child.lyr) | alias | A descendant can call the entry. |
+| [prefix_datax](pins/prefix_datax.lyr) | private | The data grant excludes datax. |
+| [prefix_kit](pins/prefix_kit.lyr) | alias | The kit grant includes datax. |
+| [prefix_kit2](pins/prefix_kit2.lyr) | private | The kit grant excludes kit2. |
+| [prefix_export](pins/prefix_export.lyr) | alias | A public entry reaches kit2. |
