@@ -27,7 +27,7 @@ let main :=
       | none -> println "missing headers"
       | some (head, body) -> (
         let unfolded := unfold head;
-        let kind     := field "Content-Type" (string.view unfolded);
+        let kind := field "Content-Type" (string.view unfolded) |> option.or_value "";
         let boundary := parameter "boundary" (string.view kind);
         parts (string.view boundary) body
       );
@@ -87,28 +87,34 @@ let row := (
   size : string
 )
 
+// An empty first line ends the headers. A later blank line is body text.
+let split_part : str -> option (str, str) :=
+  | part -> match text.drop_start "\r\n" part with
+    | some body -> some ("", body)
+    | none      -> text.cut "\r\n\r\n" part
+
 let read : list row -> str -> list row / alloc, fail oom, diverge :=
-  | rows part -> match text.cut "\r\n\r\n" part with
+  | rows part -> match split_part part with
     | none -> cons (row (name := "", kind := "?", size := "damaged"), rows)
     | some (fields, body) -> (
       let unfolded    := unfold fields;
       let head        := string.view unfolded;
-      let disposition := field "Content-Disposition" head;
+      let disposition := field "Content-Disposition" head |> option.or_value "";
       let name        := parameter "filename" (string.view disposition);
-      let media       := field "Content-Type" head;
+      let media       := field "Content-Type" head |> option.or_value "text/plain";
       let type_name   := match text.cut ";" (string.view media) with
         | some (first, _) -> text.trim first
-        | none when string.view media = "" -> "text/plain"
+        | none when string.view media = "" -> "?"
         | none -> string.view media;
       let kind   := ascii.lower type_name;
-      let coding := field "Content-Transfer-Encoding" head;
+      let coding := field "Content-Transfer-Encoding" head |> option.or_value "7bit";
       let size   := length (string.view coding) body;
       cons (row (name := name, kind := kind, size := size), rows)
     )
 
 // An empty first field is still a match.
-let field : str -> str -> string :=
-  | key head -> text.lines (value key) none head |> option.or_value ""
+let field : str -> str -> option string :=
+  | key head -> text.lines (value key) none head
 
 let value : str -> option string -> str -> option string :=
   | _ (some found) _ -> some found
@@ -174,7 +180,6 @@ let length : str -> str -> string / alloc, diverge :=
       | some n -> "${n}"
       | none   -> "damaged"
   )
-  | "" body -> "${str.len body}"
   | coding body
     when ascii.same "7bit" coding
       ∨ ascii.same "8bit" coding

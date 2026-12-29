@@ -81,6 +81,12 @@ The first header with a given name also wins. Insert an empty
 `Content-Disposition:` line before the attachment's disposition and its
 name column stays empty. Insert it after that field and `menu.csv` stays.
 
+Remove both headers of the first part, leaving the blank line after the
+boundary. With `a\r\n\r\nb` as the body, the row shows `text/plain` and six
+bytes. The second blank line belongs to the body. Only missing headers
+get defaults. An empty `Content-Type:` shows `?` for the type and an empty
+`Content-Transfer-Encoding:` shows `?` for the size.
+
 The two hex escapes in `Caf=C3=A9` contribute
 two bytes and the soft line break contributes none. The text has 14 bytes.
 The CSV attachment has six, including its newline. The example counts Base64
