@@ -28,6 +28,15 @@ words with those of an assembler, which takes no part in a build.
 
 ## Operations
 
+When an i64 sum is smaller in unsigned order than either addend, it
+carried. [scales.lyr](scales.lyr) recognizes a sum, this comparison, a
+zero extension and an addition to the high word, in order in one block.
+If only that addition needs the bit, `adds` sets C and `adc` adds C
+to the high word. The high sum still reads the low one so the flag
+producer survives even when only the high word is returned. The two
+instructions can be separated by spill loads and stores, which leave
+the flags alone. See [the cases](../../../tests/compiler/coda/graph/modules/carry_words.coda).
+
 [forms.lyr](forms.lyr) lets sums, differences and comparisons hold 0 to 4095,
 that many pages of 4096, or −4095 to −1. A negative comparison uses `cmn`.
 Division by zero traps in Coda and gives zero here, so the code checks the

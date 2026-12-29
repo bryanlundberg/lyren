@@ -360,6 +360,13 @@ handler the program goes on with the registers that stand on the stack then. An 
 is neither in the memory nor in what is reserved stops the run, and so does a fault without
 a handler.
 
+[Two-word sums](../graph/modules/carry_words.coda) check carry out of
+bit 63, a carry only out of bit 31, high-word wrap, and the case where
+the low word has no other reader. The model remembers only C from
+`adds` and accepts only `adc` with a zero second operand for that flag.
+The other cases keep a separate use of the bit or the extension, or
+compare with a third operand or in the opposite order.
+
 [Byte runs](../graph/modules/byte_runs.coda) exercise displacements from
 a shared base in x15. The first access can fault too. A later load without
 a reader at the end of memory must still fault. A counted program needs

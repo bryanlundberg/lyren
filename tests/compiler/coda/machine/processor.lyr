@@ -401,6 +401,7 @@ let holds : bytes -> u32 -> bool :=
     let answer := match condition / 2 with
       | _ when cells.load4 m state.compared = state.floating ->
         scalars.relation m (condition / 2)
+      | _ when cells.load4 m state.compared = carry_only     -> state.unknown condition
       | 0 -> relation m eq
       | 1 -> 1 - relation m lt_u
       | 4 -> inverted m lt_u
@@ -476,6 +477,7 @@ let on_registers : bytes -> u32 -> u32 -> u32 :=
       | 10 -> bitwise m w
       | 11 -> sums m w
       | 26 -> match w / 2097152 % 8 with
+        | 0 -> add_carry m w
         | 4 -> select m w
         | 6 -> two_sources m w
         | _ -> state.unknown w
@@ -542,9 +544,38 @@ let sums : bytes -> u32 -> u32 :=
 let plain_sums : bytes -> u32 -> u32 -> u32 :=
   | m w by -> match state.field w 29 2 with
     | 0 when by < 32 * state.type_of w + 32 -> with_shift m w add by
+    | 1 when by = 0 -> flag_sum m w
     | 2 when by = 0 -> on_both m w sub
     | 3 when by = 0 -> compare_both m w
     | _             -> state.unknown w
+
+// The lowerer uses only C from ADDS, and only in ADC with xzr.
+// Keep that bit apart from the comparisons used by branches.
+let carry_only := 4
+
+let flag_sum : bytes -> u32 -> u32 :=
+  | m w -> (
+    let _ := state.need (state.type_of w) 1;
+    let (al, ah) := state.value m 1 (state.first w);
+    let (bl, bh) := state.value m 1 (state.second w);
+    let (low, high) := compute add 1 al ah bl bh;
+    let (bit, _) := compute lt_u 1 low high bl bh;
+    let _ := state.give m (state.target w) low high;
+    let _ := cells.store4 m state.compared carry_only;
+    cells.store4 m (state.compared + 4) bit
+  )
+
+let add_carry : bytes -> u32 -> u32 :=
+  | m w -> (
+    let _ := state.need (state.field w 29 3) 4;
+    let _ := state.need (state.field w 10 6) 0;
+    let _ := state.need (state.second w) 31;
+    let _ := state.need (cells.load4 m state.compared) carry_only;
+    let (al, ah) := state.value m 1 (state.first w);
+    let bit := cells.load4 m (state.compared + 4);
+    let (low, high) := compute add 1 al ah bit 0;
+    state.give m (state.target w) low high
+  )
 
 let with_shift : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m w op by -> (

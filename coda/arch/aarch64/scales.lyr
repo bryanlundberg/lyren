@@ -40,12 +40,12 @@ let env.package.arch.forms
 
 let env.package.arch.outside
 
-// Two bytes for each value: how many read it, up to 2. Nobody has a wish yet. needs.lyr
+// Two bytes for each value: how many read it, up to 3. Nobody has a wish yet. needs.lyr
 // takes the same room next, and wishes.lyr clears it before the first wish.
 let reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
 
-// Look for shifted operands, signed comparisons and narrow stores after
+// Look for shifts, signed comparisons, carries and narrow stores after
 // the first test in zeros.lyr. That walk recorded the relevant definitions.
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
@@ -97,8 +97,8 @@ let all_from : bytes -> u32 -> u32 -> u32 :=
 
 let count_one : bytes -> u32 -> u32 :=
   | b v -> match cells.load b (reads v) with
-    | 0 -> cells.store b (reads v) 1
-    | _ -> cells.store b (reads v) 2
+    | 3 -> 0
+    | n -> cells.store b (reads v) (n + 1)
 
 let edges : bytes -> u32 -> u32 -> u32 :=
   | b way left -> match left with
@@ -156,7 +156,69 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := compare b start at;
         combine b start (at + 6) stop
       )
-      | _                          -> combine b start (code.after b at) stop
+      | 16 -> match carry b start at stop with
+        | 0 -> combine b start (at + 6)  stop
+        | _ -> combine b start (at + 16) stop
+      | _  -> combine b start (code.after b at) stop
+
+// For a sum modulo 2^64, sum <u either addend is the carry out.
+// Match only add, lt_u, extend_u and add together in the same block.
+// The low sum must still be plain. Neither sum may hold a literal.
+let {pub} possible : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match stop - at with
+    | left when left < 16       -> 0
+    | _ when code.type b at = 0 -> 0
+    | _ when code.operation b (at + 6) = 19 -> match cells.load b (at + 10) with
+      | 257 -> 1
+      | _   -> 0
+    | _                                     -> 0
+
+let carry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at stop -> match at - start with
+    | n when n < 6 -> 0
+    | _ when possible b at stop = 0 -> 0
+    | _ when cells.load b (at - 6) = 257 -> (
+      let sum := cells.load b (at + 2);
+      let x   := cells.load b (at + 4);
+      match constants.definition b sum with
+        | from when from = at - 6 -> match x with
+          | _ when x = cells.load b (at - 4) -> private_carry b at sum
+          | _ when x = cells.load b (at - 2) -> private_carry b at sum
+          | _                                -> 0
+        | _                       -> 0
+    )
+    | _                                  -> 0
+
+// zeros.lyr has replaced the extended bit in the high sum by the bit
+// itself. The only two readers must be that sum and the dead extension.
+let private_carry : bytes -> u32 -> u32 -> u32 :=
+  | b at sum -> match cells.load b (at + 8) with
+    | bit when bit = sum + 1 -> match cells.load b (reads bit) with
+      | 2 when cells.load b (reads (bit + 1)) = 0 -> match bit with
+        | _ when is_literal b (at - 4)        -> 0
+        | _ when is_literal b (at - 2)        -> 0
+        | _ when bit = cells.load b (at + 12) -> join_carry b at sum (at + 14)
+        | _ when bit = cells.load b (at + 14) -> join_carry b at sum (at + 12)
+        | _                                   -> 0
+      | _                                         -> 0
+    | _                      -> 0
+
+// Keep a dependency on the low sum even when only the high word is
+// wanted. Nothing reads the comparison or extension now. Between the
+// two sums only slot accesses can remain, which preserve the flags.
+// A right shift by zero has no marker, leaving 129 and 128 for the
+// low and high i64 sums respectively. See operations.lyr.
+let join_carry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at sum other -> match is_literal b other with
+    | true  -> 0
+    | false -> (
+      let _ := put (b, at - 5, 129);
+      let _ := cells.store b (at + 8) sum;
+      let _ := put (b, at + 11, 128);
+      let _ := cells.load b other |> cells.store b (at + 12);
+      let _ := cells.store b (at + 14) sum;
+      1
+    )
 
 // The first byte must be in memory before the next is reached. Leave its
 // fault in place. If the memory is short of 4 GiB by at least one page,
@@ -259,7 +321,7 @@ let {pub} masked : bytes -> u32 -> u32 :=
 let narrow : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start place span -> match masked b place with
     | from when from < start -> 0
-    | _ when cells.load b (reads (cells.load b place)) = 2 -> 0
+    | _ when 1 < cells.load b (reads (cells.load b place)) -> 0
     | from -> match literal_of b from with
       | 0       -> 0
       | literal -> unmask b place span from literal
