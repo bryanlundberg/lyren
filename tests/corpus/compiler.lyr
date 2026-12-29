@@ -15,16 +15,10 @@
 // filter its verdict. Only their verdict words count, so a recovered tree,
 // a missing feature or a limit is unsupported. Each DIR is a private
 // scratch directory.
-let env.core.bool.(bool, false)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
-
-let verdict := (
-  | accepted
-  | rejected
-  | unsupported
-)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -63,11 +57,11 @@ let pipeline := (
 )
 
 // The next-dialect filters read modules only.
-let answer : bytes -> u32 -> verdict :=
+let answer : bytes -> u32 -> compiler_reply :=
   | b root -> match subject_of b root with
-    | nothing_to_check -> unsupported
+    | nothing_to_check -> no_verdict
     | expression   -> match pipeline_named (parameter 1) with
-      | next_filters      -> unsupported
+      | next_filters      -> no_verdict
       | dependent_command -> dependent_answer b root
     | whole_module -> match pipeline_named (parameter 1) with
       | next_filters      -> next_answer b root
@@ -101,10 +95,10 @@ let parameter : u32 -> bytes :=
     value
   )
 
-let dependent_answer : bytes -> u32 -> verdict :=
+let dependent_answer : bytes -> u32 -> compiler_reply :=
   | b root -> checked (parameter 2) (parameter 3) (case_source b root)
 
-let checked : bytes -> bytes -> bytes -> verdict :=
+let checked : bytes -> bytes -> bytes -> compiler_reply :=
   | lyr dir source -> (
     let path        := append_bytes dir "/case.lyr";
     let diagnostics := append_bytes dir "/diagnostics";
@@ -115,38 +109,21 @@ let checked : bytes -> bytes -> bytes -> verdict :=
     let pid         := spawn args "/dev/null" output diagnostics false;
     match wait_process pid with
       | exited code -> match code with
-        | 0 -> accepted
+        | 0 -> accepted_source
         | 1 -> rejection diagnostics
-        | _ -> unsupported
-      | signaled _  -> unsupported
-      | failed _    -> unsupported
+        | _ -> no_verdict
+      | signaled _  -> no_verdict
+      | failed _    -> no_verdict
   )
 
-let rejection : bytes -> verdict :=
+let rejection : bytes -> compiler_reply :=
   | path -> (
     let d := alloc 65536;
     let n := read_file path d;
     match n with
-      | _ when host_error n -> unsupported
-      | _ -> match code_at d 0 n with
-        | 0  -> unsupported
-        | 30 -> unsupported
-        | 31 -> unsupported
-        | 32 -> unsupported
-        | 67 -> accepted
-        | _  -> rejected
+      | _ when host_error n -> no_verdict
+      | _                   -> dependent_reply d n
   )
-
-// The first diagnostic decides. Its code follows the first "code":"E.
-let code_at : bytes -> u32 -> u32 -> u32 :=
-  | d i n -> match i with
-    | _ when n < i + 10 -> 0
-    | _ when equal d i "\"code\":\"E" 0 9 -> (
-      let tens := get (d, i + 9)  - 48;
-      let ones := get (d, i + 10) - 48;
-      tens * 10 + ones
-    )
-    | _                                   -> code_at d (i + 1) n
 
 let case_source : bytes -> u32 -> bytes :=
   | b root -> (
@@ -159,7 +136,7 @@ let case_source : bytes -> u32 -> bytes :=
     source_span b start count 0
   )
 
-let next_answer : bytes -> u32 -> verdict :=
+let next_answer : bytes -> u32 -> compiler_reply :=
   | b root -> (
     let dir     := parameter 2;
     let parser  := append_bytes dir "/next-parse";
@@ -170,19 +147,24 @@ let next_answer : bytes -> u32 -> verdict :=
   )
 
 // The group filter decides first. The checker sees only a unit it accepts.
-let next_checked : bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> verdict :=
+let next_checked :
+  bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> compiler_reply :=
   | dir filters source buf -> (
     let (parser, groups, checker, settler) := filters;
     let image := filtered (parser, dir, 73, source, buf);
     match size image with
-      | 0 -> unsupported
-      | _ -> match read_verdict (filtered (groups, dir, 71, image, buf)) with
-        | rejected    -> rejected
-        | unsupported -> unsupported
-        | accepted    -> (
+      | 0 -> no_verdict
+      | _ -> match filter_reply (filtered (groups, dir, 71, image, buf)) true with
+        | rejected_source -> rejected_source
+        | no_verdict      -> no_verdict
+        | accepted_source -> (
           let known := filtered (checker, dir, 67, image, buf);
-          let both  := append_bytes known image;
-          read_verdict (filtered (settler, dir, 67, both, buf))
+          match size known with
+            | 0 -> no_verdict
+            | _ -> (
+              let both := append_bytes known image;
+              filter_reply (filtered (settler, dir, 67, both, buf)) false
+            )
         )
   )
 
@@ -221,13 +203,7 @@ let first_bytes : bytes -> bytes -> u32 -> u32 -> bytes :=
       first_bytes dst src (i + 1) n
     )
 
-let read_verdict : bytes -> verdict :=
-  | out -> match size out with
-    | _ when starts_with out "accepted"  -> accepted
-    | _ when starts_with out "rejected " -> rejected
-    | _                                  -> unsupported
-
-let status_word : verdict -> bytes :=
-  | accepted    -> "accepted"
-  | rejected    -> "rejected"
-  | unsupported -> "unsupported"
+let status_word : compiler_reply -> bytes :=
+  | accepted_source -> "accepted"
+  | rejected_source -> "rejected"
+  | no_verdict      -> "unsupported"

@@ -1,0 +1,103 @@
+// Verdicts of the two compiler probes. Limits, malformed output and
+// incomplete codes provide no evidence that a source was rejected.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes, str),
+)
+
+let {pub} compiler_reply := (
+  | accepted_source
+  | rejected_source
+  | no_verdict
+)
+
+// The dependent command writes the first diagnostic to a reusable buffer.
+// Stop at its code even if malformed. A later code cannot repair it.
+let {pub} dependent_reply : bytes -> u32 -> compiler_reply / diverge :=
+  | b n when n ≤ slice.len b -> diagnostic_at b n 0
+  | _ _ -> no_verdict
+
+let diagnostic_at : bytes -> u32 -> u32 -> compiler_reply / diverge :=
+  | b n i when i < n ∧ 8 ≤ n - i -> (
+    match has_word b i (str.bytes "\"code\":\"") 0 with
+      | true  -> diagnostic_code b n (i + 8)
+      | false -> diagnostic_at   b n (i + 1)
+  )
+  | _ _ _ -> no_verdict
+
+let has_word : bytes -> u32 -> bytes -> u32 -> bool :=
+  | _ _ word j when j = slice.len word -> true
+  | b i word j when i < slice.len b ∧ j < slice.len word ∧ (b[i] = word[j]) ->
+    has_word b (i + 1) word (j + 1)
+  | _ _ _ _ -> false
+
+let diagnostic_code : bytes -> u32 -> u32 -> compiler_reply :=
+  | b n i
+    when i ≤ n
+      ∧ 4 ≤ n - i
+      ∧ i < slice.len b
+      ∧ i + 1 < slice.len b
+      ∧ i + 2 < slice.len b
+      ∧ i + 3 < slice.len b -> (
+        let tens := u32 b[i + 1] - 48;
+        let ones := u32 b[i + 2] - 48;
+        match b[i] with
+          | 69 when (b[i + 3] = 34) ∧ tens < 10 ∧ ones < 10 -> (
+            match tens * 10 + ones with
+              | 0  -> no_verdict
+              | 30 -> no_verdict
+              | 31 -> no_verdict
+              | 32 -> no_verdict
+              | 67 -> accepted_source
+              | _  -> rejected_source
+          )
+          | _                                               -> no_verdict
+      )
+  | _ _ _ -> no_verdict
+
+// G may append the groups of a module. C emits just the verdict.
+// Both end their single line with LF. Rejections give rule@offset.
+let {pub} filter_reply : bytes -> bool -> compiler_reply / diverge :=
+  | b groups -> (
+    let n := slice.len b;
+    match has_word b 0 (str.bytes "accepted") 0 with
+      | true  -> accepted_tail b groups
+      | false -> match has_word b 0 (str.bytes "rejected ") 0 with
+        | true when 12 < n -> rule_at b 9
+        | _                -> no_verdict
+  )
+
+let accepted_tail : bytes -> bool -> compiler_reply / diverge :=
+  | b _ when (slice.len b = 9) ∧ 8 < slice.len b ∧ (b[8] = 10) -> accepted_source
+  | b true when 10 < slice.len b ∧ (b[8] = 32) ∧ 32 < b[9]     -> group_tail b 9
+  | _ _ -> no_verdict
+
+let group_tail : bytes -> u32 -> compiler_reply / diverge :=
+  | b i when i < slice.len b -> (
+    match b[i] with
+      | 10 when i + 1 = slice.len b -> accepted_source
+      | c when 32 ≤ c               -> group_tail b (i + 1)
+      | _                           -> no_verdict
+  )
+  | _ _ -> no_verdict
+
+let rule_at : bytes -> u32 -> compiler_reply / diverge :=
+  | b i when i < slice.len b -> (
+    match b[i] with
+      | 64 when 9 < i          -> offset_at b (i + 1) false
+      | c when u32 c - 97 < 26 -> rule_at b (i + 1)
+      | _                      -> no_verdict
+  )
+  | _ _ -> no_verdict
+
+let offset_at : bytes -> u32 -> bool -> compiler_reply / diverge :=
+  | b i seen when i < slice.len b -> (
+    match b[i] with
+      | 10 when seen ∧ decide_bool (i + 1 = slice.len b) -> rejected_source
+      | c when u32 c - 48 < 10 -> offset_at b (i + 1) true
+      | _                      -> no_verdict
+  )
+  | _ _ _ -> no_verdict

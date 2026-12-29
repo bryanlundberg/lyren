@@ -137,7 +137,11 @@ unsupported, so a missing feature never passes a negative case. The programs
 have no imports, and `lyr` names a missing one (E67) only once the kernel has
 accepted the module. So E67 is an acceptance. A
 rejection still does not show its reason. `0b102` and `42u32` are
-unsupported: a letter behind digits is a syntax error (E31).
+unsupported because a letter behind digits is a syntax error (E31).
+
+The [verdict reader](response/verdicts.lyr) checks the complete code
+within the bytes that the command wrote. For example, neither `E670` nor
+a truncated `E6` stands for `E67`. The runner tests this during `--verify`.
 
 `compiler next DIR` checks modules with `DIR/next-parse`,
 `DIR/next-groups`, `DIR/next-check` and `DIR/next-settle`. These are links
@@ -145,7 +149,10 @@ to the filters `lsp_parse`, `next_groups`, `lsp_check` and `lsp_settle` in
 the `workspace-tools` of a
 [boot](../../lyren/elaborate/README.md#run-the-filters-by-hand). The parse
 filter writes the image, the group filter must accept it, the
-checker writes a checked image, and the settling filter gives the verdict. Only `accepted` and `rejected` count. A
+checker writes a checked image, and the settling filter gives the verdict.
+An empty checker output stops the pipeline. Both verdicts occupy one line
+ending in LF. The group filter can append group information to `accepted`.
+A rejection needs a rule name and a decimal offset, as in `rejected type@23`. A
 recovered tree, which includes every legacy `let x = e`, a missing
 feature and a limit are unsupported, except for a broken
 [rule of operators](../../lyren/elaborate/notation.md#what-the-errors-say) that the
@@ -154,7 +161,7 @@ checker rejects. Expressions are unsupported.
 ```
 n=lyren/compiler/backends/native
 bash .x/join.sh "$n"/{process,host_process}.lyr lyren/build/native/host.lyr \
-  lyren/lsp/{common,json}.lyr tests/corpus/{source,compiler}.lyr |
+  lyren/lsp/{common,json}.lyr tests/corpus/{source,response/verdicts,compiler}.lyr |
   "$work/bind" | "$work/link" > "$work/compiler"
 chmod 700 "$work/compiler"
 "$work/runner" "$work" --adapter "$work/compiler" dependent "$work/lyr" "$work"

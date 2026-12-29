@@ -4,6 +4,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.corpus.response.(agrees, boundary)
+let env.package.corpus.response.verdicts.(
+  accepted_source, compiler_reply, dependent_reply, filter_reply, rejected_source,
+  no_verdict
+)
 
 let probe_policy : u32 -> u32 :=
   | _ -> (
@@ -13,10 +17,40 @@ let probe_policy : u32 -> u32 :=
     let bad    := "{\"status\":\"rejected\"}";
     let probes := (extra, crash, ok, bad);
     let b      := alloc 305000;
+    let _      := compiler_probes 0;
     let _      := trace_probes b;
     let _      := decoded_probes b;
     probe_rows b probes 0
   )
+
+// A partial verdict must not let a negative or positive case pass.
+// The diagnostic buffer may contain a full code beyond the read count.
+let compiler_probes : u32 -> u32 :=
+  | _ -> (
+    let bad   := "{\"code\":\"E670\"}";
+    let first := "{\"code\":\"E32\"}\n{\"code\":\"E38\"}";
+    let _     := check_verdict (dependent_reply bad   (size bad))   0;
+    let _     := check_verdict (dependent_reply first (size first)) 0;
+    let _     := check_verdict (dependent_reply "\"code\":\"E67\"" 10)    0;
+    let _     := check_verdict (dependent_reply "\"code\":\"E67\"" 11)    0;
+    let _     := check_verdict (dependent_reply "\"code\":\"E67\"" 12)    1;
+    let _     := check_verdict (dependent_reply "\"code\":\"E38\"" 12)    2;
+    let _     := check_verdict (dependent_reply "\"code\":\"E3x\"" 12)    0;
+    let _     := check_verdict (filter_reply    "accepted\n"       false) 1;
+    let _     := check_verdict (filter_reply "accepted total a,b\n" true)  1;
+    let _     := check_verdict (filter_reply "accepted total a,b\n" false) 0;
+    let _     := check_verdict (filter_reply "acceptedly\n"         true)  0;
+    let _     := check_verdict (filter_reply "accepted\nlimit steps@0\n" false) 0;
+    let _     := check_verdict (filter_reply "rejected type@23\n" false) 2;
+    let _     := check_verdict (filter_reply "rejected type@\n" true) 0;
+    check_verdict (filter_reply "rejected " false) 0
+  )
+
+let check_verdict : compiler_reply -> u32 -> u32 :=
+  | reply n -> match reply with
+    | no_verdict      -> require (n = 0)
+    | accepted_source -> require (n = 1)
+    | rejected_source -> require (n = 2)
 
 // Compare independently parsed strings and arrays. Count records only
 // after agreement, so strict checking cannot mask an error or a skip.
