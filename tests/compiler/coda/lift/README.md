@@ -8,7 +8,8 @@ Coda, as it is and after all passes.
 
 The two runs have to agree in the output and in the end. If the program halts
 they also spend the same units, and with fewer units both run out. The head of
-[replay.lyr](replay.lyr) says what holds for the other ends.
+[replay.lyr](replay.lyr) says what holds for the other ends. [edits.lyr](edits.lyr)
+changes the bytes of an image.
 
 The suite also asks for modules without a budget, with
 the pages of a request and with the imports of a process. Four programs of
