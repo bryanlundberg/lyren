@@ -14,7 +14,27 @@ let main := | () -> (let count := 1; coun
 
 The editor offers `count` and `counter`, just as it would with a closing
 parenthesis behind the cursor. A name that introduces something has no
-list, and neither has the label or the member of a record.
+list. A label that declares a field has none either.
+
+A dot triggers [field completion](member_completion.lyr) on a simple name
+whose annotation resolves to a record in this document.
+
+```text
+let person := (name : u32, nation : u32, age : u32)
+
+let f := | (p : person) -> p.na
+```
+
+At `p.` the editor offers all three fields. After `na` it offers `name`
+and `nation`. It skips an exact match unless the edit removes a suffix.
+Each field costs a step even when its name fails the prefix test.
+The receiver can also take its annotation from the input of a function
+signature. A shadowing local without an annotation, an imported type or a
+chain of selections gives no fields.
+
+For a missing member just behind a dot the host tries a temporary name
+past the cursor. It never enters the replacement range or the document.
+Other requests still see the syntax error until the client supplies a name.
 
 When the parser reports only missing closing delimiters at the end of the
 name under the cursor, the host asks `lsp_names` for a trial source with X.
@@ -52,8 +72,8 @@ counter type
 ```
 
 A line has a name and what it is: `local`, `function`, `constructor`, `type`, `value`,
-`import` or `word`. A note on stderr says if the steps ran out, and the exit status is 0
-all the same.
+`import`, `field` or `word`. A note on stderr says if the steps ran out. The command
+still exits successfully.
 
 ## Math symbols
 

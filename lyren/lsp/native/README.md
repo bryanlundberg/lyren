@@ -131,6 +131,7 @@ For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
 [type_definition.lyr](../../../tests/compiler/lsp/type_definition.lyr),
 [renames.lyr](../../../tests/compiler/lsp/renames.lyr),
 [signature_help.lyr](../../../tests/compiler/lsp/signature_help.lyr),
+[member_completion.lyr](../../../tests/compiler/lsp/member_completion.lyr),
 [semantic.lyr](../../../tests/compiler/lsp/semantic.lyr) and
 [names.lyr](../../../tests/compiler/lsp/names.lyr) to another copy of the prefix. It
 asks for definitions, references and highlights of locals, declarations, operations,

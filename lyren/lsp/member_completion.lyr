@@ -1,0 +1,138 @@
+// A selected field does not participate in ordinary name lookup. Offer
+// only fields of the receiver's explicit local type. In particular, the
+// spelling of an unrelated declaration cannot reveal its fields.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let member_completion : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e g request cursor steps -> match member_at b cursor syntax_node_base with
+    | 0 -> say_no_candidates request
+    | receiver -> (
+      let fields := receiver_fields b e g (node_start b receiver);
+      match fields with
+        | 0 -> say_no_candidates request
+        | _ -> (
+          let name   := next_sibling b receiver;
+          let start  := node_start b name;
+          let prefix := match cursor < start with
+            | true  -> cursor
+            | false -> start;
+          let _ := match cursor < start with
+            | true  -> 0
+            | false -> keep_span b g request start cursor (node_end b name);
+          let whole := offer_fields b e g request fields prefix cursor steps;
+          match load_word g (completion_base + 8) with
+            | 0 when whole -> say_no_candidates request
+            | 0 -> (
+              let _ := say_opening request;
+              say_closing request false
+            )
+            | _ -> say_closing request whole
+        )
+    )
+
+// A trial source can put a blank and a name behind an empty dot. The
+// name then starts past the cursor and supplies no text to replace.
+let member_at : bytes -> u32 -> u32 -> u32 :=
+  | b cursor node -> match node with
+    | _ when node = load_word b 20 -> 0
+    | _ -> (
+      let first := first_child b node;
+      let name  := next_sibling b first;
+      let found := match true with
+        | _ when opposite (node_with b node 26 46)        -> false
+        | _ when opposite (node_kind b first = tree_name) -> false
+        | _ when opposite (node_kind b name = tree_name)  -> false
+        | _ when cursor < node_start b name -> match node_end b first + 1 = cursor with
+          | true  -> source_byte b (cursor - 1) = 46
+          | false -> false
+        | _                                 -> cursor < node_end b name + 1;
+      match found with
+        | true  -> first
+        | false -> member_at b cursor (node + 20)
+    )
+
+// Resolve the binder before its type. Merely naming a record type does
+// not make that name a value of the type.
+let receiver_fields : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g at -> match stands_at g at with
+    | false -> 0
+    | true  -> (
+      let origin := origin_of g at;
+      let name   := type_of_origin b e g origin;
+      match true with
+        | _ when name = 0 -> 0
+        | _ when node_start b name = origin -> 0
+        | _ -> (
+          let value := declaration_body b name;
+          match nominal_form b value with
+            | true  -> record_first b (next_sibling b (first_child b value))
+            | false -> record_first b value
+        )
+    )
+
+// One step per field in declaration order, including a rejected prefix.
+// Delay opening the list until there is a match or the budget runs out.
+let offer_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e g request node start cursor steps -> match node with
+    | 0                -> true
+    | _ when steps = 0 -> false
+    | _ -> (
+      let name := field_name b node;
+      let _    := match offers_field b e g name start cursor with
+        | false -> 0
+        | true  -> (
+          let _ := match load_word g (completion_base + 8) with
+            | 0 -> say_opening request
+            | _ -> 0;
+          let _ := say_candidate b g request name candidate_field;
+          store_word g (completion_base + 8) 1
+        );
+      offer_fields b e g request (next_sibling b node) start cursor (steps - 1)
+    )
+
+let offers_field : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e g name start cursor -> (
+    let from  := node_start b name;
+    let end   := node_end   b name;
+    let typed := cursor - start;
+    match true with
+      | _ when name = 0           -> false
+      | _ when end - from < typed -> false
+      | _ when already_typed g typed (end - from) -> false
+      | _ when wildcard b name -> false
+      | _ when opposite (same_source b from start typed 0) -> false
+      | _ when opposite (spells_name b from end)           -> false
+      | _ -> (
+        let mark := candidate_mark b e name;
+        let seen := load_half g mark;
+        let _    := store_half g mark 1;
+        seen = 0
+      )
+  )
+
+// An exact match is useful only if it removes a suffix from the edit.
+let already_typed : bytes -> u32 -> u32 -> bool :=
+  | g typed width -> match typed = width with
+    | false -> false
+    | true  -> load_word g (replacement_range + 8) = 0
+
+// Only the missing selector of a direct name permits a trial. A dot in
+// a number, string or comment cannot supply that node.
+let missing_member : bytes -> u32 -> u32 -> bool :=
+  | b cursor node -> match true with
+    | _ when node = load_word b 20 -> false
+    | _ when opposite (source_byte b (cursor - 1) = 46) -> false
+    | _ -> (
+      let first := first_child b node;
+      let last  := next_sibling b first;
+      match true with
+        | _ when opposite (node_with b node 26 46)   ->
+          missing_member b cursor (node + 20)
+        | _ when opposite (node_end b node = cursor) ->
+          missing_member b cursor (node + 20)
+        | _ when opposite (node_kind b first = tree_name) -> false
+        | _ when opposite (node_end b first + 1 = cursor) -> false
+        | _                                               -> node_with b last 5 8
+    )

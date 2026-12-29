@@ -1,0 +1,76 @@
+// Ordinary completion never finds the members of a record. A dot can
+// ask for them from the type of the name immediately before it.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let field_completions : bytes -> u32 -> u32 :=
+  | path dir -> (
+    let c      := launch path;
+    let hello  := next_initialize c "{\"dialect\":\"full\"}";
+    let _      := contains hello "\"triggerCharacters\":[\"\\\\\",\".\"]";
+    let record := "let person := (name : u32, nation : u32, age : u32)\\r\\n";
+    let f      := "let f := | (p : person) -> p.";
+    let report := open_names c record f "";
+    let _      := contains report "\"severity\":1";
+    let name   := offered_name "name"   "5";
+    let nation := offered_name "nation" "5";
+    let two    := comma name nation;
+    let all    := candidates (comma two (offered_name "age" "5")) "false";
+    let _      := completed c (1, 29) all;
+    let _      := defined c (1, 27) 0;
+    let at     := point (1, 29);
+    let _      := change c "x" 2 (patch at at "na");
+    let _      := receive c;
+    let _      := completed c (1, 31) (candidates two "false");
+    let _      := defined c (1, 27) (spot 1 12 13);
+    let _      := field_updates c record all;
+    let _      := finish c 0;
+    field_steps dir
+  )
+
+let field_updates : client -> bytes -> u32 -> u32 :=
+  | c record all -> (
+    let glyph  := "\\\"\\ud83d\\ude00\\\"";
+    let body   := "let f := | (p : person) -> (let _ := ";
+    let text   := joined (joined body glyph) "; p.naX)";
+    let _      := type_text c 3 record text;
+    let name   := replacing "name"   "5" 1 45 48;
+    let nation := replacing "nation" "5" 1 45 48;
+    let _      := completed c (1, 47) (candidates (comma name nation) "false");
+    let shadow := "let f := | (p : person) -> (let p := 0; p.na)";
+    let _      := type_text c 4 record shadow;
+    let _      := completed c (1, 44) 0;
+    let _      := type_text c 5 record "let f := | (p : person) -> p.name";
+    let _      := completed c (1, 33) 0;
+    let _      := type_text c 6 record "let f : person -> u32 := | p -> (p.";
+    let _      := completed c (1, 35) all;
+    let pair   := "let pair := | t -> (one : t, other : t)\\n";
+    let _      := type_text c 7 pair "let r := | (p : pair u32) -> p.o";
+    let one    := offered_name "one"   "5";
+    let other  := offered_name "other" "5";
+    completed c (1, 32) (candidates (comma one other) "false")
+  )
+
+// N is the exact request of lyr complete. A nonmatching field still
+// costs one step and a partial answer still ends with a plus.
+let field_steps : u32 -> u32 :=
+  | dir -> (
+    let record := literal "let p := new (age : u32, name : u32, note : u32)\n";
+    let text   := append record (literal "let f := | (x : p) -> x.n");
+    let image  := next_filter (tool (dir, "lsp_parse")) (append (literal "I") text);
+    let cursor := append (number (length text)) (literal "\t");
+    let path   := tool (dir, "lsp_names");
+    let _      := field_lines path image cursor "1" "+";
+    let _      := field_lines path image cursor "2" "name field\n+";
+    field_lines path image cursor "3" "name field\nnote field\n."
+  )
+
+let field_lines : bytes -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | path image cursor steps expected -> (
+    let c := launch path;
+    let client (_, writer, _, _) := c;
+    let _ := raw (c, "N");
+    let _ := send_packet (c, append cursor (literal steps));
+    let _ := emit_data writer image;
+    expect_raw c (literal expected)
+  )

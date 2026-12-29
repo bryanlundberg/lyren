@@ -2,7 +2,7 @@
 // scope there that starts with the letters already written, and then the words of the
 // prelude. The walk of the group filter has the locals of a place in scope when it
 // meets a name, so it keeps them for the name at the cursor. A name that introduces
-// something, and the label or member of a record, becomes none of these.
+// something or labels a field is no candidate. See member_completion.lyr.
 //
 // Request C of the editor holds the encoded ID, the byte offset of the cursor and a
 // number of steps, each after a tab. Request N of lyr complete has no ID. Each name
@@ -56,9 +56,12 @@ let completion_result : bytes -> u32 -> u32 -> u32 :=
       | true  -> name_before g cursor (cursor - 1)
       | false -> no_name;
     match written with
-      | no_name -> say_no_candidates request
+      | no_name -> match known with
+        | true  -> member_completion b e g request cursor steps
+        | false -> say_no_candidates request
       | name_at start -> (
-        let _     := keep_range b g request start cursor;
+        let end   := start + length_at g start;
+        let _     := keep_span b g request start cursor end;
         let _     := say_opening request;
         let whole := offer b e g request start cursor 0 steps;
         say_closing request whole
@@ -67,19 +70,16 @@ let completion_result : bytes -> u32 -> u32 -> u32 :=
 
 // Only a cursor inside the name leaves a suffix. Count UTF-16 units once
 // for the whole list, including the part behind the cursor.
-let keep_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b g request start cursor -> (
-    let end := start + length_at g start;
-    match request with
-      | 67 when cursor < end -> (
-        let (_, line, from) := advance b 0 start 0 0;
-        let (_, _, to)      := advance b start end line from;
-        let _ := store_word g replacement_range line;
-        let _ := store_word g (replacement_range + 4) from;
-        store_word g (replacement_range + 8) to
-      )
-      | _                    -> 0
-  )
+let keep_span : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b g request start cursor end -> match request with
+    | 67 when cursor < end -> (
+      let (_, line, from) := advance b 0 start 0 0;
+      let (_, _, to)      := advance b start end line from;
+      let _ := store_word g replacement_range line;
+      let _ := store_word g (replacement_range + 4) from;
+      store_word g (replacement_range + 8) to
+    )
+    | _                    -> 0
 
 // The name that ends at the cursor or holds it, unless it introduces something.
 let name_before : bytes -> u32 -> u32 -> found_name :=
@@ -289,7 +289,9 @@ let hides_word : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
         | false -> hides_word b e g row at (i - 1)
     )
 
-// The kind of a local, beside the forms of the declarations.
+// Completion-only kinds, beside the forms of declarations.
+let candidate_field : u32 := 254
+
 let candidate_local : u32 := 255
 
 // The editor gets a list in the terms of LSP and lyr complete a line for each name.
@@ -374,9 +376,10 @@ let say_row : bytes -> u32 -> u32 -> u32 :=
     )
 
 // What a person reads, and CompletionItemKind of LSP: Variable, Function, EnumMember,
-// Reference, Class and Constant. A word of the prelude is a Keyword, 14.
+// Reference, Class, Field and Constant. A word of the prelude is a Keyword, 14.
 let candidate_kind : u32 -> (bytes, u32) :=
   | kind -> match kind with
+    | 254 -> ("field", 5)
     | 255 -> ("local", 6)
     | 1   -> ("function", 3)
     | 3   -> ("constructor", 20)
@@ -387,9 +390,9 @@ let candidate_kind : u32 -> (bytes, u32) :=
     | 6   -> ("type", 7)
     | _   -> ("value", 21)
 
-// X reads the same request as C. Only a name that ends where the parser
-// wants each missing close can gain completions. The cursor may be inside
-// it, so its suffix still counts in the edit.
+// X reads the same request as C. Complete a name where the parser
+// expects every missing close, or a dot whose field is still missing.
+// The cursor may be inside a name, so its suffix still counts in the edit.
 let completion_source : bytes -> u32 :=
   | b -> (
     let left := after_completion_id (read_image_word 0);
@@ -397,21 +400,26 @@ let completion_source : bytes -> u32 :=
     let _    := drain rest;
     let root := load_tree b;
     match true with
-      | _ when root = 0           -> 0
-      | _ when cursor = 0         -> 0
-      | _ when 63 < repairs b - 1 -> 0
-      | _ when syntax_source_limit < node_end b root + repairs b -> 0
+      | _ when root = 0                 -> 0
+      | _ when cursor = 0               -> 0
+      | _ when node_end b root < cursor -> 0
+      | _ when 63 < repairs b - 1       -> 0
       | _ -> (
-        let at := completing_word b cursor syntax_node_base;
-        match at with
-          | 0 -> 0
-          | _ when node_end b root < at -> 0
+        let dot := missing_member b cursor syntax_node_base;
+        let end := node_end b root;
+        let (at, count, extra) := match dot with
+          | true  -> (cursor, repairs b - 1, 2)
+          | false -> (completing_word b cursor syntax_node_base, repairs b, 0);
+        match true with
+          | _ when at = 0   -> 0
+          | _ when end < at -> 0
+          | _ when syntax_source_limit < end + count + extra -> 0
           | _ -> (
-            let groups := alloc (repairs b * 4);
+            let groups := alloc (count * 4);
             let used   := open_groups b at groups syntax_node_base 0;
             match used = size groups with
               | false -> 0
-              | true  -> trial_source b groups at (node_end b root)
+              | true  -> trial_source b groups at end dot
           )
       )
   )
@@ -476,10 +484,17 @@ let order_group : bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 // A scratch snapshot starts with a version word, just like a live one.
-let trial_source : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b groups at end -> (
+let trial_source : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b groups at end dot -> (
     let _ := write_word 0;
     let _ := write_arena_bytes b syntax_source_base (syntax_source_base + at);
+    // Put the placeholder beyond the cursor, outside the replacement.
+    let _ := match dot with
+      | false -> 0
+      | true  -> (
+        let _ := write 32;
+        write 120
+      );
     let _ := trial_closes b groups 0;
     write_arena_bytes b (syntax_source_base + at) (syntax_source_base + end)
   )

@@ -57,8 +57,9 @@ and later start `lyr lsp` for every Lyren buffer, with the nearest
 answers hover requests (`K`), completes math mnemonics such as `\forall`
 and formats a whole document (`:lua vim.lsp.buf.format()`). The plugin
 turns on Neovim's built-in LSP completion with `autotrigger` for the
-`lyren` client only, so the menu opens when you type a backslash, the
-server's only trigger character, and `<C-y>` accepts an item. The omnifunc
+`lyren` client only. Type a backslash for math mnemonics or a dot after
+an annotated record variable for [its fields](../lsp/completion.md) in the
+full dialect. Use `<C-y>` to accept an item. The omnifunc
 (`<C-x><C-o>`) works too. Other languages keep their own completion. The
 server offers [semantic highlighting](../lsp/native/README.md#semantic-tokens)
 of resolved names and [local rename](../lsp/rename.md) in the full dialect.
