@@ -36,6 +36,11 @@ To check the end of the stream, send 65,534 copies of `a` followed by
 empty final chunk. Expect all 65,535 bytes and exit zero. Repeat with a NUL
 after the slash. Expect only the 65,534 copies of `a` and exit one.
 
+A block with no output can still need more input. Send `//`, then 65,533
+copies of `x`, followed by LF and `b`. Expect just LF and `b` and exit
+zero. Change that LF to a NUL. Expect no output and exit one, even though
+the first full block was a comment.
+
 Check all four output remainders with `abcde`, `abcdef`, `abcdefg` and
 `abcdefgh`. Append `//x` without LF to each input. Only the letters
 before the slashes should appear, in order, with exit zero. Repeat with
