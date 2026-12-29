@@ -249,9 +249,9 @@ component.
 
 The component names only the functions that the module calls and the types that these need.
 [files.coda](../../tests/compiler/coda/graph/modules/files.coda), which writes, appends, reads
-and lists, takes 3,737 bytes, and
+and lists, takes 3,751 bytes, and
 [folders.coda](../../tests/compiler/coda/graph/modules/folders.coda), which only makes a folder,
-takes 1,370.
+takes 1,384.
 
 ## Connections of WASI 0.3
 
