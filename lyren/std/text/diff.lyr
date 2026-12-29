@@ -272,11 +272,6 @@ let clear : bytes -> u32 -> u32 -> u32 :=
       let _ := little.store reached (size reached) (8 * diagonal + 4)
       clear reached (diagonal + 1) stop
 
-let meeting := (
-  | met (u32, u32)
-  | apart
-)
-
 // A row and a column on a shortest way through a box. Each round takes one change
 // more, first from the start and then from the end, until the two ways meet. They
 // meet in the middle, so both parts are smaller than the box.
@@ -285,41 +280,49 @@ let meet : bytes -> bytes -> box -> u32 -> u32 -> u32 -> (u32, u32) :=
     let box (top := top, bottom := bottom, left := left, right := right) := part
     let base := left + middle - top
     let (first, last) := diagonals.limits middle (right - left) (bottom - top) round
-    match sweep_down names reached base bottom right last first with
-      | met place -> place
-      | apart     ->
+    let (met, point) := sweep_down names reached base bottom right last first
+    match met with
+      | true  -> point
+      | false ->
         let (low, high) := diagonals.limits far (bottom - top) (right - left) round
-        match sweep_up names reached base top left high low with
-          | met place -> place
-          | apart     -> meet names reached part middle far (round + 1)
+        let (found, place) := sweep_up names reached base top left high low
+        match found with
+          | true  -> place
+          | false -> meet names reached part middle far (round + 1)
 
 // Take one more change to every second diagonal, from the neighbor that has come
 // further, and all lines behind it that are the same.
-let sweep_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> meeting :=
+let sweep_down :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, (u32, u32)) :=
   | names reached base bottom right last diagonal -> match last < diagonal with
-      | true  -> apart
+      | true  -> (false, (0, 0))
       | false ->
         let above  := little.load reached (8 * diagonal - 8)
         let across := little.load reached (8 * diagonal + 8)
         let start  := diagonals.forward above across
         let row    := slide_down names start (start + base - diagonal) bottom right
         let _      := little.store reached row (8 * diagonal)
-        match row < little.load reached (8 * diagonal + 4) with
-          | true  -> sweep_down names reached base bottom right last (diagonal + 2)
-          | false -> met (row, row + base - diagonal)
+        let back   := little.load reached (8 * diagonal + 4)
+        let (met, point) := diagonals.down_crossing row back base diagonal
+        match met with
+          | true  -> (true, point)
+          | false -> sweep_down names reached base bottom right last (diagonal + 2)
 
-let sweep_up : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> meeting :=
+let sweep_up :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, (u32, u32)) :=
   | names reached base top left last diagonal -> match last < diagonal with
-      | true  -> apart
+      | true  -> (false, (0, 0))
       | false ->
         let below  := little.load reached (8 * diagonal + 12)
         let across := little.load reached (8 * diagonal - 4)
         let start  := diagonals.backward below across
         let row    := slide_up names start (start + base - diagonal) top left
         let _      := little.store reached row (8 * diagonal + 4)
-        match little.load reached (8 * diagonal) < row with
-          | true  -> sweep_up names reached base top left last (diagonal + 2)
-          | false -> met (row, row + base - diagonal)
+        let front  := little.load reached (8 * diagonal)
+        let (met, point) := diagonals.up_crossing front row base diagonal
+        match met with
+          | true  -> (true, point)
+          | false -> sweep_up names reached base top left last (diagonal + 2)
 
 // The changes as the unified format of diff -u, with some lines around them that
 // stay. Each text comes with a name for the head, such as ("a/main.lyr", text). Equal
