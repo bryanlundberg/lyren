@@ -32,6 +32,12 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `components` | The test of the watcher, which waits most of its time, beside the other steps |
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
+On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
+and `commands`, and 33 for `boots` and `documents`. So `boots` also runs the
+[build scenarios](../../lyren/.x/tests/build/README.md) in their own clean roots,
+and `documents` checks the [formatter](../../tests/compiler/fmt/README.md) after
+both halves of the document suite finish.
+
 ## Renew the history
 
 [fetch.lyr](fetch.lyr) saves the logs of these jobs from the last 50 completed runs, of
