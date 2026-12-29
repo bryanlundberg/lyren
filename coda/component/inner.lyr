@@ -1,0 +1,276 @@
+// The core module of a command that leaves the first 12 bytes of its memory to the host. Its
+// memory is a module of its own, so the host can read and write there at once, and nothing
+// has to be copied through a page between them:
+//
+//   send S X N     the host writes up to 4,096 bytes from X on to the stream S and flushes it
+//   fd_read        the host puts what it reads where the list of the program says
+//
+// `run` asks for each stream before it calls `main` and keeps it in a global. The module
+// takes all of this from `e`: the memory `m`, a function for each stream, `o`, `e` or `i`,
+// then `w` to write, `r` to read and `x` to stop.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.graph.signatures
+
+let env.package.graph.slots
+
+let env.package.graph.words
+
+let env.package.graph.pool
+
+let env.package.graph.binary
+
+let env.package.graph.table
+
+let env.package.graph.truths
+
+let env.package.graph.room_inputs
+
+let env.package.graph.wasm_types
+
+let env.package.graph.wasm
+
+let env.package.graph.host_type
+
+let env.package.graph.setting
+
+let env.package.graph.core_module
+
+// Note for `setting.sends_to` which of the two outputs the program uses, since `run` asks
+// for them. A stream that no literal names can be both, and with `front` it is no other.
+let {pub} note_streams : bytes -> u32 :=
+  | b -> imports.stop b |> functions_from b
+
+let functions_from : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let list := code.blocks b at;
+      blocks_from b (cells.load b list) (list + 2) 0 |> functions_from b
+    )
+
+// The place behind the blocks. V is the next value. A block stands behind those that make
+// its values, so the row of each literal is there before a use of it.
+let blocks_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b left at v -> match left with
+    | 0 -> at
+    | _ -> (
+      let first := v + cells.load b at;
+      let _     := no_literals b v first;
+      let (end, next) := code.after_list b at |> steps b first;
+      blocks_from b (left - 1) (code.after_ending b end) next
+    )
+
+let no_literals : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := slots.set_place b v 0;
+      no_literals b (v + 1) stop
+    )
+
+let steps : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v at -> (
+    let (next, after) := code.step b at v;
+    let op := code.operation b at;
+    match next with
+      | _ when next = at -> (at, v)
+      | _ when op = 0    -> (
+        let _ := slots.set_place b v at;
+        steps b after next
+      )
+      | _ -> (
+        let _ := no_literals b v after;
+        let _ := match is_send op with
+          | true  -> cells.load b (at + 2) |> literal b |> setting.note_stream b
+          | false -> 0;
+        steps b after next
+      )
+  )
+
+let is_send : u32 -> bool :=
+  | op -> match words.form_of op with
+    | words.acting -> match words.action_of op with
+      | words.sending -> true
+      | _             -> false
+    | _            -> false
+
+let literal : bytes -> u32 -> u32 :=
+  | b v -> match slots.place b v with
+    | 0    -> 0
+    | from -> cells.load4 b (from + 2)
+
+// Lay out the module like core_module.lyr. READS is 1 if its only import is `fd_read`,
+// which becomes a function of the module here, and else 0.
+let {pub} plan : bytes -> u32 -> u32 -> u32 :=
+  | b reads count -> (
+    let _        := room_inputs.choose b core_module.sizes count;
+    let _        := truths.choose b core_module.sizes count;
+    let outs     := setting.sends_to b 1;
+    let errs     := setting.sends_to b 2;
+    let sends    := setting.has_send b;
+    let stops    := setting.has_stop b;
+    let streams  := outs + errs + reads;
+    let handles  := setting.globals b;
+    let _        := pool.choose b (handles + streams);
+    let imported := streams + sends + reads + stops;
+    let sender   := imported + count;
+    let reader   := sender + sends;
+    let run      := reader + reads;
+    let _        := setting.set_ends b sender (imported - 1);
+    let _        := host_type.number b reader;
+    let types    := places.other_code;
+    let to_write := count + 1;
+    let to_read  := to_write + 2 * sends;
+    let to_stop  := to_read  + 2 * reads;
+    let kinds    := to_stop + stops;
+    let _        := wasm_types.first_place types
+      |> room_inputs.function_types b core_module.sizes imported count
+      |> binary.text b "\x60\x00\x01\x7f"
+      |> core_module.maybe_plain b sends
+        "\x60\x04\x7f\x7f\x7f\x7f\x00\x60\x03\x7f\x7f\x7f\x01\x7f"
+      |> core_module.maybe_plain b reads
+        "\x60\x03\x7f\x7e\x7f\x00\x60\x04\x7f\x7f\x7f\x7f\x01\x7f"
+      |> core_module.maybe_plain b stops "\x60\x01\x7f\x00"
+      |> table.types b kinds;
+    let foreign   := wasm_types.section b (kinds + signatures.number b) types;
+    let functions := binary.number b (1 + imported) (setting.checked foreign)
+      |> memory_import b
+      |> core_module.maybe_import b outs  "e" "o" count
+      |> core_module.maybe_import b errs  "e" "e" count
+      |> core_module.maybe_import b reads "e" "i" count
+      |> core_module.maybe_import b sends "e" "w" to_write
+      |> core_module.maybe_import b reads "e" "r" to_read
+      |> core_module.maybe_import b stops "e" "x" to_stop;
+    let defined  := count + sends + reads + 1;
+    let memories := binary.number b defined functions
+      |> core_module.indices b 0 count
+      |> core_module.maybe_index b sends (to_write + 1)
+      |> core_module.maybe_index b reads (to_read + 1)
+      |> core_module.maybe_index b 1 count;
+    let exports := setting.checked memories |> table.section b;
+    let _       := core_module.own_globals b |> flags b streams |> pool.globals b;
+    let filling := binary.text b "\x01" (setting.checked exports)
+      |> core_module.short_name b 0
+      |> binary.byte   b 0
+      |> binary.number b run;
+    let codes := setting.checked filling |> table.elements b;
+    let slot  := count + sends;
+    let write := streams;
+    let _     := wasm.bodies b (imports.stop b) core_module.sizes codes
+      |> sender_body b sends count handles (outs + errs) write
+      |> reader_body b reads slot (handles + outs + errs) (write + sends)
+      |> run_body b (defined - 1) handles streams;
+    // The memory comes from outside, so there is no section for it.
+    core_module.lay b types foreign functions memories exports exports filling codes
+      defined
+  )
+
+let memory_import : bytes -> u32 -> u32 :=
+  | b to -> (
+    let pages := cells.load4 b places.memory;
+    binary.text b "\x01e\x01m\x02\x01" to
+      |> binary.number b pages
+      |> binary.number b pages
+  )
+
+let flags : bytes -> u32 -> u32 -> u32 :=
+  | b left to -> match left with
+    | 0 -> to
+    | _ -> core_module.maybe_flag b 1 to |> flags b (left - 1)
+
+// The host takes 4,096 bytes at most, and the caller goes on with the rest. The answer is
+// how many it took, or -1. The byte at 0 says whether the host failed.
+//
+//   (func $send (param $stream i32) (param $at i32) (param $count i32) (result i32)
+//     (call $w
+//       (select (global.get $o) (global.get $e) (i32.eq (local.get $stream) (i32.const 1)))
+//       (local.get $at)
+//       (local.tee $count (select (i32.const 4096) (local.get $count)
+//         (i32.lt_u (i32.const 4096) (local.get $count))))
+//       (i32.const 0))
+//     (select (i32.const -1) (local.get $count) (i32.load8_u (i32.const 0))))
+//
+// A program with one output has only that in the place of the first `select`.
+let sender_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present slot handle streams write to -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 0 (setting.checked to)
+        |> binary.byte   b 35
+        |> binary.number b handle
+        |> chosen b (streams - 1) (handle + 1)
+        |> binary.text   b "\x20\x01\x41\x80\x20\x20\x02\x41\x80\x20\x20\x02\x49\x1b"
+        |> binary.text   b "\x22\x02\x41\x00\x10"
+        |> binary.number b write
+        |> binary.text   b "\x41\x7f\x20\x02\x41\x00\x2d\x00\x00\x1b\x0b"
+        |> core_module.counted b slot to
+
+// The error output for a stream that is not 1.
+let chosen : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b both handle to -> match both with
+    | 0 -> to
+    | _ ->
+      binary.byte b 35 to
+        |> binary.number b handle
+        |> binary.text   b "\x20\x00\x41\x01\x46\x1b"
+
+// The inputs are those of `fd_read`: the stream, the list, how many ranges it has and where
+// to say how many bytes came. The list has one range, as `front` says. Its address goes to
+// the word at 4, since the host asks for that before it writes there. A closed stream gives
+// no bytes, and any other failure gives a 1.
+//
+//   (func $read (param $stream i32) (param $list i32) (param i32) (param $came i32)
+//     (result i32)
+//     (call $r (global.get $i) (i64.load32_u offset=4 (local.get $list))
+//       (i32.store offset=4 (i32.const 0) (i32.load (local.get $list)))
+//       (i32.const 0))
+//     (i32.store (local.get $came)
+//       (select (i32.const 0) (i32.load offset=8 (i32.const 0)) (i32.load8_u (i32.const 0))))
+//     (i32.and (i32.load8_u (i32.const 0)) (i32.eqz (i32.load8_u offset=4 (i32.const 0)))))
+let reader_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present slot handle fill to -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 0 (setting.checked to)
+        |> binary.byte   b 35
+        |> binary.number b handle
+        |> binary.text   b "\x20\x01\x35\x02\x04"
+        |> binary.text   b "\x41\x00\x20\x01\x28\x02\x00\x36\x02\x04\x41\x00\x10"
+        |> binary.number b fill
+        |> binary.text   b "\x20\x03\x41\x00\x41\x00\x28\x02\x08"
+        |> binary.text   b "\x41\x00\x2d\x00\x00\x1b\x36\x02\x00"
+        |> binary.text   b "\x41\x00\x2d\x00\x00\x41\x00\x2d\x00\x04\x45\x71\x0b"
+        |> core_module.counted b slot to
+
+// (func $run (result i32)
+//   (global.set $o (call $o)) .. (call $main) (i32.const 0))
+let run_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slot handle streams to ->
+    binary.byte b 0 (setting.checked to)
+      |> asks b 0 streams handle
+      |> binary.byte   b 16
+      |> binary.number b (names.exported b 0 |> names.mark b)
+      |> binary.text   b "\x41\x00\x0b"
+      |> core_module.counted b slot to
+
+let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count handle to -> match n with
+    | _ when n = count -> to
+    | _ ->
+      binary.byte b 16 to
+        |> binary.number b n
+        |> binary.byte   b 36
+        |> binary.number b (handle + n)
+        |> asks b (n + 1) count handle

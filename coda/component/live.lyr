@@ -38,6 +38,8 @@ let env.package.graph.setting
 
 let env.package.graph.uncalled
 
+let env.package.graph.preview1
+
 let env.package.component.room
 
 let env.package.component.world
@@ -444,6 +446,43 @@ let {pub} must_be_given : bytes -> u32 :=
     let _ := must_have b (setting.has_read  b) world.stdin  "read";
     let _ := must_have b (setting.has_write b) world.stdout "write";
     given_from b imports.first
+  )
+
+// How the module of a command works with the host at once: 0 if it does not, 1 if it writes
+// and 2 if it reads as well. It has `run` alone and passes no single bytes, and its only
+// import can be `fd_read` of WASI Preview 1.
+let {pub} command : bytes -> u32 :=
+  | b -> match has_nothing_else b with
+    | false -> 0
+    | true  -> match imports.count b with
+      | 0 -> setting.has_send b
+      | 1 -> match is_input b imports.first with
+        | false -> 0
+        | true  -> (
+          let _ := preview1.must_have_all b;
+          let _ := must_have b 1 world.stdin "fd_read";
+          2
+        )
+      | _ -> 0
+
+let has_nothing_else : bytes -> bool :=
+  | b -> match world.has_front b with
+    | false -> false
+    | true  -> match world.has b world.run with
+      | false -> false
+      | true  ->
+        world.count b world.exported + setting.has_read b + setting.has_write b = 0
+
+let is_input : bytes -> u32 -> bool :=
+  | b at -> (
+    let module := host_type.module_name b at;
+    let origin := copied b module room.buffer;
+    match names.spells b origin "wasi_snapshot_preview1" 0 with
+      | false -> false
+      | true  -> (
+        let name := copied b (code.after_list b module) (room.buffer + 8192);
+        names.spells b name "fd_read" 0
+      )
   )
 
 // The same for `send` and `stop`. Which streams a `send` can mean is only known when its code

@@ -38,10 +38,9 @@ let {pub} has_streams : bytes -> u32 :=
 
 // Ask for the interfaces of the streams. Return the instances of the streams, of the standard
 // input, of the standard output and of the error output, where a number without a meaning
-// is 0.
-let {pub} interfaces : bytes -> (u32, u32, u32, u32) :=
-  | b -> (
-    let reads  := setting.has_read b;
+// is 0. READS is 1 for a program that reads.
+let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b reads -> (
     let writes := prints b;
     let errors := types_of b 1
       |> exported b "error"
@@ -232,29 +231,8 @@ let {pub} connect : bytes -> (u32, u32, u32, u32) -> u32 :=
     let send := match sends with
       | 0 -> 0
       | _ -> glue.send b;
-    let _ := part.text b "\x01\x00" part.open
-      |> binary.number b page
-      |> binary.byte   b 0
-      |> part.close b part.core_instance;
-    let shared := part.fresh b part.a_core_instance 1;
+    let (shared, host) := reached b page reads (streams, stdin, stdout, stderr);
     let flush  := prints b;
-    let count  := 2 * reads + out + err + flush;
-    let _      := binary.number b (1 + reads + count) part.open
-      |> core_export b 2 shared "m"
-      |> reading_names  b reads shared stdin streams
-      |> maybe_function b out   stdout  "get-stdout"
-      |> maybe_function b err   stderr  "get-stderr"
-      |> maybe_function b flush streams write_name
-      |> part.close b part.alias;
-    let _     := part.fresh b part.a_core_memory   1;
-    let room  := part.fresh b part.a_core_function reads;
-    let given := part.fresh b part.a_function      count;
-    let _     := binary.number b count part.open
-      |> lower_read    b reads given room
-      |> lower_getters b (given + 2 * reads) (out + err)
-      |> lower_write   b flush (given + 2 * reads + out + err)
-      |> part.close b part.canon;
-    let host   := part.fresh b part.a_core_function count;
     let getter := host + 2 * reads;
     let parts  := reads + writes + sends;
     let _      := binary.number b (1 + parts) part.open
@@ -281,6 +259,60 @@ let {pub} connect : bytes -> (u32, u32, u32, u32) -> u32 :=
       |> maybe_core_function b sends  last "f"
       |> part.close b part.alias;
     part.fresh b part.a_core_function (parts + sends)
+  )
+
+// Make an instance of the module with the memory and lower what the host has for the
+// streams. Return the instance and the first core function: those to read, one for each
+// output and the one to write, as many as there are.
+let {pub} reached :
+  bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32) :=
+  | b page reads (streams, stdin, stdout, stderr) -> (
+    let out := has_output b;
+    let err := has_errors b;
+    let _   := part.text b "\x01\x00" part.open
+      |> binary.number b page
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let shared := part.fresh b part.a_core_instance 1;
+    let flush  := prints b;
+    let count  := 2 * reads + out + err + flush;
+    let _      := binary.number b (1 + reads + count) part.open
+      |> core_export b 2 shared "m"
+      |> reading_names  b reads shared stdin streams
+      |> maybe_function b out   stdout  "get-stdout"
+      |> maybe_function b err   stderr  "get-stderr"
+      |> maybe_function b flush streams write_name
+      |> part.close b part.alias;
+    let _     := part.fresh b part.a_core_memory   1;
+    let room  := part.fresh b part.a_core_function reads;
+    let given := part.fresh b part.a_function      count;
+    let _     := binary.number b count part.open
+      |> lower_read    b reads given room
+      |> lower_getters b (given + 2 * reads) (out + err)
+      |> lower_write   b flush (given + 2 * reads + out + err)
+      |> part.close b part.canon;
+    let host := part.fresh b part.a_core_function count;
+    (shared, host)
+  )
+
+// An instance with the memory and all that the module of inner.lyr takes, by its names.
+let {pub} shared_functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reads host stopper at -> (
+    let out    := has_output b;
+    let err    := has_errors b;
+    let flush  := prints b;
+    let stops  := setting.has_stop b;
+    let getter := host + 2 * reads;
+    binary.byte b 1 at
+      |> binary.number b (1 + 2 * reads + out + err + flush + stops)
+      |> part.name     b "m"
+      |> part.text     b "\x02\x00"
+      |> named_function b reads "i" host
+      |> named_function b reads "r" (host + 1)
+      |> named_function b out   "o" getter
+      |> named_function b err   "e" (getter + out)
+      |> named_function b flush "w" (getter + out + err)
+      |> named_function b stops "x" stopper
   )
 
 // Name an export of a core instance: a function is of the sort 0 and a memory of the sort 2.

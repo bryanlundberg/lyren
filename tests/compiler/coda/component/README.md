@@ -54,7 +54,10 @@ interpreter. The engine of the Wasm suite has 256 frames, so the suite names the
 programs that nest deeper and leaves them out.
 
 That engine knows nothing of components. The [WASI checks](../../../../.x/wasi_tests.lyr)
-validate components with wasm-tools, read their world back and run them in Wasmtime.
+validate components with wasm-tools, read their world back and run them in Wasmtime. The world
+`front` has a program that [shares its memory](../../../../coda/component/README.md#a-memory-for-both)
+with the host. The engine takes no memory from outside, so calls.txt has no line with that
+world, and the WASI checks run [front_input.coda](../graph/modules/front_input.coda).
 
 ## Change a refusal
 

@@ -49,6 +49,9 @@ type, and one that is no character traps. The inputs of a function take up to 16
 it has one result at most. A world has up to 512 imported and 512 exported functions, and its
 names take up to 64 KiB.
 
+The word `front` in front of the world says that the program leaves the first 12 bytes of its
+memory [to the host](#a-memory-for-both).
+
 Everything else of WIT is refused, so no world says more than its component does: lists,
 records, resources, `use`, interfaces of your own and comments that start with `/*`.
 
@@ -155,6 +158,27 @@ text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
   version that every host has.
 - The exchange has a page of its own. The program cannot reach it.
 
+## A memory for both
+
+A program behind the word `front` keeps nothing of its own in its first 12 bytes, and
+`next_coda` gives it buffers of its own. So the host can write and read there at once, and no
+byte has to go through an exchange. If the program has `run` as its only export and neither
+`read` nor `write`, [inner.lyr](inner.lyr) makes one module of it and what stands between it
+and the host:
+
+- `run` asks for each output that a `send` names, and for the input if the program reads. A
+  stream that no literal names can be both outputs. Then it calls `main`.
+- `send` gives up to 4,096 bytes from where they lie to the host and has them flushed. A
+  failure of any kind is -1.
+- `fd_read` of WASI Preview 1 is the only import that the module can have. It gives the
+  number of bytes that the host has put into the first range of its list. The end of the input
+  is 0 bytes, and a failure is 1.
+
+The memory is a small module of its own, since the host has to know it before the program
+can take `send` from it. Any other module goes through the exchange even with that word.
+The six bytes of [front.coda](../../tests/compiler/coda/graph/modules/front.coda) take a
+component of 734 bytes this way and one of 1,028 without the word.
+
 ## Calls
 
 The host keeps an instance between two calls. Each call starts with all of the `room`, and
@@ -193,6 +217,7 @@ world.
 | [live.lyr](live.lyr) | What stays, and whether the world has what that asks for |
 | [outer.lyr](outer.lyr) | The sections around the module |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
+| [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |
 
 [abi]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md

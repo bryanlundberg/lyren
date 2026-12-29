@@ -103,6 +103,14 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
     let _       := wasm.bodies b (imports.stop b) sizes codes
       |> entry_bodies b 0 count
       |> sender_body  b (count + added);
+    lay b types foreign functions memories tables exports filling codes defined
+  )
+
+// Note where each section starts. The code stands behind them, and `sizes` has the length
+// of each function.
+let {pub} lay :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b types foreign functions memories tables exports filling codes defined -> (
     let _ := set_bound b 0 types;
     let _ := set_bound b 1 foreign;
     let _ := set_bound b 2 functions;
@@ -135,7 +143,7 @@ let section_id : u32 -> u32 :=
     | 7 -> 9
     | _ -> k + 1
 
-let indices : bytes -> u32 -> u32 -> u32 -> u32 :=
+let {pub} indices : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n count to -> match n with
     | _ when n = count -> to
     | _ ->
@@ -150,12 +158,12 @@ let import_types : bytes -> u32 -> u32 :=
       |> maybe_plain b (setting.has_send b) sending.types
       |> maybe_type  b (setting.has_stop b) 1 0
 
-let maybe_plain : bytes -> u32 -> bytes -> u32 -> u32 :=
+let {pub} maybe_plain : bytes -> u32 -> bytes -> u32 -> u32 :=
   | b present text to -> match present with
     | 0 -> to
     | _ -> setting.checked to |> binary.text b text
 
-let maybe_index : bytes -> u32 -> u32 -> u32 -> u32 :=
+let {pub} maybe_index : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b present type to -> match present with
     | 0 -> to
     | _ -> binary.number b (wasm_types.of b type) to
@@ -203,7 +211,7 @@ let is_inside : audience -> bool :=
     | component            -> true
     | component_with_texts -> true
 
-let maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let {pub} maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b present from field type_index to -> match present with
       | 0 -> to
       | _ ->
@@ -225,15 +233,13 @@ let memory_section : bytes -> u32 -> u32 :=
   )
 
 let global_section : bytes -> u32 :=
-  | b -> (
-    let has_room  := setting.has_room  b;
-    let has_spend := setting.has_spend b;
-    let running   := nonzero (setting.running b);
-    maybe_room_global b has_room (pool.section + 1)
-      |> maybe_spend_global b has_spend
-      |> maybe_flag         b running
-      |> pool.globals       b
-  )
+  | b -> own_globals b |> maybe_flag b (setting.running b |> nonzero) |> pool.globals b
+
+// Those for the room and for `spend`, which stand in front of all others.
+let {pub} own_globals : bytes -> u32 :=
+  | b ->
+    maybe_room_global b (setting.has_room b) (pool.section + 1)
+      |> maybe_spend_global b (setting.has_spend b)
 
 let maybe_room_global : bytes -> u32 -> u32 -> u32 :=
   | b present to -> match present with
@@ -262,7 +268,7 @@ let nonzero : u32 -> u32 :=
     | _ -> 1
 
 // An i32 that starts as 0.
-let maybe_flag : bytes -> u32 -> u32 -> u32 :=
+let {pub} maybe_flag : bytes -> u32 -> u32 -> u32 :=
   | b present to -> match present with
     | 0 -> to
     | _ ->
@@ -367,19 +373,23 @@ let entry_bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k count to -> match library.functions b - k with
     | 0 -> to
     | _ -> (
-      let end := library.body b k to;
-      let _   := cells.store4 b (sizes + 4 * (count + k)) (end - to);
+      let end := library.body b k to |> counted b (count + k) to;
       entry_bodies b (k + 1) count end
     )
+
+// Note how long the function is that stands from FROM to END. Return its end.
+let {pub} counted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot from end -> (
+    let _ := cells.store4 b (sizes + 4 * slot) (end - from);
+    end
+  )
 
 let sender_body : bytes -> u32 -> u32 -> u32 :=
   | b slot to -> match setting.has_send b with
     | 0 -> to
     | _ -> (
       let first := setting.has_read b + setting.has_write b;
-      let end   := setting.checked to |> sending.body b first;
-      let _     := cells.store4 b (sizes + 4 * slot) (end - to);
-      end
+      setting.checked to |> sending.body b first |> counted b slot to
     )
 
 let total : bytes -> u32 -> u32 -> u32 -> u32 :=

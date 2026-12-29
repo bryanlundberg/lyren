@@ -34,7 +34,7 @@ let {pub} write_all : bytes -> u32 :=
     let _       := sections.text "\x00asm\x0d\x00\x01\x00";
     let streams := match wasi.has_streams b with
       | 0 -> (0, 0, 0, 0)
-      | _ -> wasi.interfaces b;
+      | _ -> setting.has_read b |> wasi.interfaces b;
     let stopper := wasi.ending b;
     let taken   := needed b 0 (world.count b world.imported) 0;
     let given   := world.count b world.exported;
@@ -52,6 +52,32 @@ let {pub} write_all : bytes -> u32 :=
     let ends     := count_ends b 0 given 0;
     let core     := name_functions b given runs ends instance;
     lift b given runs core (types + taken) |> give b given runs
+  )
+
+// The same for the module of inner.lyr, which has a memory outside of it and only `run` as
+// an export. READS is 1 if the program reads.
+let {pub} write_command : bytes -> u32 -> u32 :=
+  | b reads -> (
+    let _       := sections.text "\x00asm\x0d\x00\x01\x00";
+    let streams := wasi.interfaces b reads;
+    let stopper := wasi.ending b;
+    let types   := declare b 0 0 1;
+    let page    := glue.shared b (cells.load4 b places.memory) reads;
+    let (first, host) := wasi.reached b page reads streams;
+    let code     := module b;
+    let instance := part.fresh b part.a_core_instance 2 + 1;
+    let _        := binary.byte b 2 part.open
+      |> wasi.shared_functions b reads host stopper
+      |> binary.byte   b 0
+      |> binary.number b code
+      |> binary.byte   b 1
+      |> argument      b 1 "e" (first + 1)
+      |> part.close b part.core_instance;
+    let _ := binary.byte b 1 part.open
+      |> wasi.core_export b 0 instance "0"
+      |> part.close b part.alias;
+    let run := part.fresh b part.a_core_function 1;
+    lift b 0 1 run types |> give b 0 1
   )
 
 // The number of the export `main`, which live.lyr made sure of.
