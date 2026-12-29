@@ -102,7 +102,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | [Files](#files) | All three profiles, in folders opened by the host |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
-| [Connections and names of hosts](#connections) | With `wasip3`. `wasip1` and `wasip2` refuse a program that uses them |
+| [Connections and names of hosts](#connections) | With `wasip2` and `wasip3`. `wasip1` refuses a program that uses them |
 | Other programs, workers, channels | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
