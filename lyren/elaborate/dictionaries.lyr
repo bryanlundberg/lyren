@@ -221,9 +221,11 @@ let gather_locals : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> (
         let name := binding_name e index;
         let ty   := binding_type e index;
-        let fits := match node_fact b name = name_dictionary with
-          | true  -> may_stand e ty wanted
-          | false -> false;
+        let fits := match true with
+          | _ when opposite (node_fact b name = name_dictionary) -> false
+          | _ when waits_for_type e ty     -> same_protocol e ty wanted
+          | _ when waits_for_type e wanted -> same_protocol e ty wanted
+          | _                              -> same_type     e ty wanted;
         let next := match true with
           | _ when opposite fits -> found
           // A function input can own a field. The call takes this argument
@@ -240,12 +242,6 @@ let gather_locals : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         gather_locals b e wanted (index + 1) at next
       )
 
-let may_stand : bytes -> u32 -> u32 -> bool :=
-  | e ty wanted -> match true with
-    | _ when waits_for_type e ty     -> same_protocol e ty wanted
-    | _ when waits_for_type e wanted -> same_protocol e ty wanted
-    | _                              -> same_type     e ty wanted
-
 let waits_for_type : bytes -> u32 -> bool :=
   | e ty -> match holds_kind e ty type_meta with
     | true  -> true
@@ -259,26 +255,22 @@ let same_protocol : bytes -> u32 -> u32 -> bool :=
 // default, since a numeral chooses nothing. Without one the place waits for
 // check_dictionaries.
 let choose_local : bytes -> bytes -> u32 -> u32 :=
-  | b e row -> match elaborate_failed e with
-    | true  -> 0
-    | false -> match load_word e (row + 8) with
-      | 0 -> choose_among b e row
-      | _ -> 0
-
-let choose_among : bytes -> bytes -> u32 -> u32 :=
-  | b e row -> (
-    let at     := node_start b (load_word e row);
-    let asked  := load_word e (row + 4);
-    let wanted := type_first e asked;
-    let count  := count_locals e (type_second e asked) wanted 0;
-    match true with
-      | _ when holds_kind e wanted type_numeral -> reject_rule e rule_ambiguous at
-      | _ when holds_kind e wanted type_meta    -> unsupported e missing_generic at
-      | _ when count = 0 -> 0
-      | _ when 1 < count ->
-        reject_because e reason_two_dictionaries wanted rule_ambiguous at
-      | _ -> store_word e (row + 8) (chosen_local e (type_second e asked) wanted)
-  )
+  | b e row -> match true with
+    | _ when elaborate_failed e        -> 0
+    | _ when 0 < load_word e (row + 8) -> 0
+    | _ -> (
+      let at     := node_start b (load_word e row);
+      let asked  := load_word e (row + 4);
+      let wanted := type_first e asked;
+      let count  := count_locals e (type_second e asked) wanted 0;
+      match true with
+        | _ when holds_kind e wanted type_numeral -> reject_rule e rule_ambiguous at
+        | _ when holds_kind e wanted type_meta    -> unsupported e missing_generic at
+        | _ when count = 0 -> 0
+        | _ when 1 < count ->
+          reject_because e reason_two_dictionaries wanted rule_ambiguous at
+        | _ -> store_word e (row + 8) (chosen_local e (type_second e asked) wanted)
+    )
 
 let count_locals : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e list wanted count -> match list with
@@ -375,18 +367,16 @@ let refuse_library : bytes -> bytes -> u32 -> u32 :=
         | _ when written = 0 -> 0
         | _ when opposite (node_kind b written = tree_apply) -> 0
         | _ when opposite (prelude_head b e head word_sized) -> 0
-        | _ -> refuse_sized b e (next_sibling b head) (node_start b name);
+        | _ -> (
+          let ty := resolve e (type_of_tree b e (next_sibling b head));
+          let at := node_start b name;
+          match type_kind e ty with
+            | 6  -> unsupported e missing_generic at
+            | 43 -> unsupported e missing_generic at
+            | _  -> reject_because e reason_foreign_dictionary ty rule_evidence at
+        );
       refuse_library b e (index + 1)
     )
-
-let refuse_sized : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e argument at -> (
-    let ty := resolve e (type_of_tree b e argument);
-    match type_kind e ty with
-      | 6  -> unsupported e missing_generic at
-      | 43 -> unsupported e missing_generic at
-      | _  -> reject_because e reason_foreign_dictionary ty rule_evidence at
-  )
 
 // Fill the places that are still open, and return how many there were.
 let fill_places : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -529,13 +519,9 @@ let leads_back : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
         | _                                  -> 0;
       match true with
         | _ when next = target + 1 -> true
-        | _ when leads_below b e visited node below target -> true
+        | _ when below = 0 -> leads_back b e visited (next_sibling b node) target
+        | _ when opposite (descend e (node_start b node)) ->
+          leads_back b e visited (next_sibling b node) target
+        | _ when ascended e (leads_back b e visited below target) -> true
         | _ -> leads_back b e visited (next_sibling b node) target
     )
-
-let leads_below : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e visited node below target -> match below with
-      | 0 -> false
-      | _ when descend e (node_start b node) ->
-        ascended e (leads_back b e visited below target)
-      | _                                    -> false

@@ -19,17 +19,8 @@ let endpoint_value : bytes -> bytes -> u32 -> u32 :=
     | false -> index_value b e written
     | true  -> computed_term b e 0 written (node_start b (unwrapped b written))
 
-// What the head of a call names: succ, a declared function by its place or a function
-// that is a local, by its binding. An unfolded body sees no local of the caller, and a
-// name that an input has there is none of the others.
-let term_callee := (
-  | calls_nothing
-  | calls_successor
-  | calls_local    u32
-  | calls_function u32
-)
-
-// Whether a term calls a function.
+// What the head of a call names: 0 = nothing, 1 = succ, index * 2 + 2 = local,
+// index * 2 + 3 = declared function.
 let unfolds_call : bytes -> bytes -> u32 -> bool :=
   | b e written -> (
     let node  := unwrapped b written;
@@ -39,15 +30,11 @@ let unfolds_call : bytes -> bytes -> u32 -> bool :=
         match ascended e (unfolds_call b e first) with
           | true  -> true
           | false -> unfolds_call b e (next_sibling b first)
-      | 7 -> match called_term b e 0 first with
-        | calls_nothing    -> false
-        | calls_successor  -> true
-        | calls_local _    -> true
-        | calls_function _ -> true
+      | 7 -> 0 < called_term b e 0 first
       | _ -> false
   )
 
-let called_term : bytes -> bytes -> u32 -> u32 -> term_callee :=
+let called_term : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e given head -> (
     let named := node_kind b head = tree_name;
     let local := match named with
@@ -60,17 +47,17 @@ let called_term : bytes -> bytes -> u32 -> u32 -> term_callee :=
       | _ when 0 < local      -> 0
       | _                     -> find_declaration b e head;
     match declared with
-      | _ when opposite named -> calls_nothing
+      | _ when opposite named -> 0
       | _ when 0 < local -> match given with
         | 0 when is_arrow e (resolve e (binding_type e (local - 1))) ->
-          calls_local (local - 1)
-        | _                                                          -> calls_nothing
+          (local - 1) * 2 + 2
+        | _                                                          -> 0
       | 0 -> match spells_successor b head with
-        | true  -> calls_successor
-        | false -> calls_nothing
+        | true  -> 1
+        | false -> 0
       | _ -> match node_kind b (unwrapped b (declaration_value e (declared - 1))) with
-        | 12 -> calls_function (declared - 1)
-        | _  -> calls_nothing
+        | 12 -> (declared - 1) * 2 + 3
+        | _  -> 0
   )
 
 // The index that a term of type nat computes to. given holds what the call passed to
@@ -84,7 +71,12 @@ let computed_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> (
         let value := match node_kind b node with
           | 1 -> named_term b e given node at
-          | 2 when word_numeral b node -> counted_term b e given node at
+          | 2 when word_numeral b node -> (
+            let _ := match given with
+              | 0 -> note_numerals b e node
+              | _ -> 0;
+            term_number e (word_value b node) at
+          )
           | 6 -> joined_term b e given node at
           | 7 -> applied_term b e given node at
           | _ -> unsupported e missing_type_form at;
@@ -113,21 +105,21 @@ let named_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < passed -> type_second e passed
       | _ when 0 < input  -> index_at e input
       | _ when hidden     -> refused_term b e name at
-      | _ when opposite (declares_nat b e declared) -> match given with
+      | _ when declared = 0 -> match given with
         | 0 -> refused_term b e name at
         | _ -> unsupported e missing_type_form at
-      | _ -> term_number e (declared_index b e (declared - 1) at) at
+      | _ -> (
+        let ty := resolve e (check_declaration b e (declared - 1));
+        let ok := match declaration_kind e (declared - 1) with
+          | 3 -> integer_form e ty = integer_exact
+          | _ -> false;
+        match ok with
+          | true  -> term_number e (declared_index b e (declared - 1) at) at
+          | false -> match given with
+            | 0 -> refused_term b e name at
+            | _ -> unsupported e missing_type_form at
+      )
   )
-
-let declares_nat : bytes -> bytes -> u32 -> bool :=
-  | b e declared -> match declared with
-    | 0 -> false
-    | _ -> (
-      let ty := resolve e (check_declaration b e (declared - 1));
-      match declaration_kind e (declared - 1) with
-        | 3 -> integer_form e ty = integer_exact
-        | _ -> false
-    )
 
 // An index finds the error in most names that are no nat, as in one that nothing binds.
 let refused_term : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -136,26 +128,21 @@ let refused_term : bytes -> bytes -> u32 -> u32 -> u32 :=
     unsupported e missing_type_form at
   )
 
-// Whether a function does more than to compute a number.
+// Whether a function does more than to compute a number. A row that asks for the
+// storage of digits and nothing else does not run more.
 let runs_more : bytes -> u32 -> bool :=
   | e row -> match row with
     | 0 -> false
-    | _ -> opposite (stores_digits_alone e row)
-
-// Whether a row asks for the storage of digits and nothing else. A box asks for the
-// same, but no term has one.
-let stores_digits_alone : bytes -> u32 -> bool :=
-  | e row -> (
-    let digits := storage_row e;
-    let names  := names_of row;
-    match effect_bits row = effect_bits digits with
-      | false -> false
-      | true  -> match names with
-        | 0 -> false
-        | _ -> match later_names e names with
-          | 0 -> covers e digits (first_name e names)
-          | _ -> false
-  )
+    | _ -> (
+      let digits := storage_row e;
+      let names  := names_of row;
+      let alone  := match true with
+        | _ when opposite (effect_bits row = effect_bits digits) -> false
+        | _ when names = 0               -> false
+        | _ when 0 < later_names e names -> false
+        | _                              -> covers e digits (first_name e names);
+      opposite alone
+    )
 
 // What the call passed for a name, or zero: a record with the name, the index and the
 // record of the next input.
@@ -172,14 +159,6 @@ let term_given : bytes -> bytes -> u32 -> u32 -> u32 :=
         | true  -> given
         | false -> term_given b e (type_effects e given) name
     )
-
-let counted_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e given node at -> (
-    let _ := match given with
-      | 0 -> note_numerals b e node
-      | _ -> 0;
-    term_number e (word_value b node) at
-  )
 
 // The words from index_open on stand for records of types. A number among them would be
 // one of these, which conversion may take for any other number.
@@ -211,34 +190,30 @@ let applied_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let head     := first_child b node;
     let argument := next_sibling b head;
     match called_term b e given head with
-      | calls_nothing     -> match given with
+      | 0 -> match given with
         | 0 when effectful_index_call b e node -> reject_rule e rule_type at
         | _                                    -> unsupported e missing_type_form at
-      | calls_local index -> neutral_term b e index argument at
-      | calls_successor   -> match next_sibling b argument with
+      | 1 -> match next_sibling b argument with
         | 0 when 0 < argument -> (
           let place := term_place b given argument at;
           added_index e (computed_term b e given argument place) 1
         )
         | _                   -> unsupported e missing_type_form at
-      | calls_function index -> unfolded_term b e given index argument at
-  )
-
-// A call of an input. Only a number stands for the function in a type, see
-// number_function, and a local that some expression made has none.
-let neutral_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index argument at -> (
-    let ty       := resolve e (binding_type e index);
-    let function := input_function e index;
-    match true with
-      | _ when runs_in_call b e ty argument -> reject_rule e rule_type at
-      | _ when function = 0                 -> unsupported e missing_type_form at
-      | _ -> (
-        let values := term_values b e 0 argument ty at;
-        match elaborate_failed e with
-          | true  -> 0
-          | false -> term_index (call_of e function values)
+      | found when found % 2 = 0 -> (
+        let index    := (found - 2) / 2;
+        let ty       := resolve e (binding_type e index);
+        let function := input_function e index;
+        match true with
+          | _ when runs_in_call b e ty argument -> reject_rule e rule_type at
+          | _ when function = 0                 -> unsupported e missing_type_form at
+          | _ -> (
+            let values := term_values b e 0 argument ty at;
+            match elaborate_failed e with
+              | true  -> 0
+              | false -> term_index (call_of e function values)
+          )
       )
+      | found -> unfolded_term b e given ((found - 3) / 2) argument at
   )
 
 let runs_in_call : bytes -> bytes -> u32 -> u32 -> bool :=

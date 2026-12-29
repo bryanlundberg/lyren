@@ -46,11 +46,19 @@ let made_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when meant_word b e head = word_box         -> type_second e ty
       | _ when makes_vec b e head -> type_second e ty
       | _                         -> 0;
-    match true with
-      | _ when ends_surely e region end -> region
-      | _ when puts_together b e head   ->
-        sure_among b e (first_argument b head) end depth
-      | _                               -> 0
+    match ends_surely e region end with
+      | true  -> region
+      | false -> (
+        let puts := match meant_word b e head with
+          | 1  -> true
+          | 22 -> true
+          | 45 -> true
+          | 0  -> means_constructor b e (unwrapped b head)
+          | _  -> false;
+        match puts with
+          | true  -> sure_among b e (first_argument b head) end depth
+          | false -> 0
+      )
   )
 
 let ends_surely : bytes -> u32 -> u32 -> bool :=
@@ -84,15 +92,6 @@ let meant_word : bytes -> bytes -> u32 -> u32 :=
       | _ when meaning_mark e node = prelude_mark -> word_code b node
       | _                                         -> 0
   )
-
-// Whether a call only puts its arguments into the value that it gives.
-let puts_together : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match meant_word b e head with
-    | 1  -> true
-    | 22 -> true
-    | 45 -> true
-    | 0  -> means_constructor b e (unwrapped b head)
-    | _  -> false
 
 let means_constructor : bytes -> bytes -> u32 -> bool :=
   | b e node -> (
@@ -189,14 +188,14 @@ let let_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when opposite (first_child b (first_child b node) = name) ->
       let_value b e name (node + 20) use
     | _ when 0 < next_sibling b name -> 0
-    | _ -> without_mut b e (unwrapped b (last_sibling b (first_child b node)))
-
-let without_mut : bytes -> bytes -> u32 -> u32 :=
-  | b e value -> match node_is b value tree_apply with
-    | false -> value
-    | true  -> match meant_word b e (first_child b value) = word_mut with
-      | true  -> next_sibling b (first_child b value)
-      | false -> value
+    | _ -> (
+      let value := unwrapped b (last_sibling b (first_child b node));
+      match node_is b value tree_apply with
+        | false -> value
+        | true  -> match meant_word b e (first_child b value) = word_mut with
+          | true  -> next_sibling b (first_child b value)
+          | false -> value
+    )
 
 // Whether the place of a local, counted from one, has no other name up to this use of it.
 // Every earlier use of the local only wrote there, in the steps that lead to this one.
@@ -215,12 +214,18 @@ let one_name : bytes -> bytes -> u32 -> u32 -> bool :=
 // as each node here ends before the use.
 let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e node name target around -> (
-    let start := node_start b node;
-    let named := written_local b e node name;
+    let start    := node_start b node;
+    let named    := written_local b e node name;
+    let in_place := match node_kind b node with
+      | 8  -> true
+      | 10 -> true
+      | 22 -> true
+      | 28 -> serves_scope b e node
+      | _  -> false;
     let first := match true with
-      | _ when runs_in_place b e node -> around
-      | _ when start < around         -> start
-      | _                             -> around;
+      | _ when in_place       -> around
+      | _ when start < around -> start
+      | _                     -> around;
     match true with
       | _ when node < name + 1               -> true
       | _ when opposite (elaborate_step e 0) -> false
@@ -230,14 +235,6 @@ let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when opposite (start < around) -> false
       | _ -> only_written b e (node - 20) name named first
   )
-
-let runs_in_place : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match node_kind b node with
-    | 8  -> true
-    | 10 -> true
-    | 22 -> true
-    | 28 -> serves_scope b e node
-    | _  -> false
 
 // The use of the local that a write names as its place, or zero for any other node.
 let written_local : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -286,20 +283,18 @@ let input_reaches : bytes -> u32 -> u32 -> bool :=
       | _ when j < from -> input_reaches e found from
       | _ when opposite (j < binding_count e) -> false
       | _ when opposite (elaborate_step e 0)  -> true
-      | _ when j + 1 = found               -> input_reaches e found (j + 1)
-      | _ when may_be_lent e j (j < found) -> true
-      | _                                  -> input_reaches e found (j + 1)
-  )
-
-// before tells whether the local stood there before the input did.
-let may_be_lent : bytes -> u32 -> bool -> bool :=
-  | e j before -> (
-    let ty := binding_type e j;
-    match true with
-      | _ when type_kind e (resolve e ty) = type_mut -> false
-      | _ when opposite (reaches_cell e ty)          -> false
-      | _ when loan_free e ty -> before
-      | _                     -> opposite (keeps_any e (j + 1) 0)
+      | _ when j + 1 = found -> input_reaches e found (j + 1)
+      | _ -> (
+        let ty   := binding_type e j;
+        let lent := match true with
+          | _ when type_kind e (resolve e ty) = type_mut -> false
+          | _ when opposite (reaches_cell e ty)          -> false
+          | _ when loan_free e ty -> j < found
+          | _                     -> opposite (keeps_any e (j + 1) 0);
+        match lent with
+          | true  -> true
+          | false -> input_reaches e found (j + 1)
+      )
   )
 
 // Whether a node uses the local. Another one of the same spelling has another mark. A
@@ -341,31 +336,28 @@ let written_value : bytes -> bytes -> u32 -> u32 :=
       let call  := target + 20;
       let head  := first_child b call;
       let value := next_sibling b head;
+      let push  := match member_of b (next_sibling b (first_child b head)) with
+        | pushes -> true
+        | _      -> false;
       match true with
         | _ when node_is_not b call tree_apply              -> 0
         | _ when opposite (family_word b e head = word_vec) -> 0
-        | _ when opposite (pushes_element b head)           -> 0
-        | _ when next_sibling b value = target              -> value
-        | _                                                 -> 0
+        | _ when opposite push                 -> 0
+        | _ when next_sibling b value = target -> value
+        | _                                    -> 0
     )
-    | value -> match node_kind b (value + 20) with
-      | 7 when next_sibling b (first_child b (value + 20)) = target ->
-        match writes_cell b e (first_child b (value + 20)) with
-          | true  -> value
-          | false -> 0
-      | 25 when opposite (node_detail b (value + 20) = role_update) -> 0
-      | 25 when first_child b (value + 20) = target -> value
-      | _                                           -> 0
-
-let writes_cell : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match family_word b e head = word_cell with
-    | false -> false
-    | true  -> word_code b (next_sibling b (first_child b head)) = 23
-
-let pushes_element : bytes -> u32 -> bool :=
-  | b head -> match member_of b (next_sibling b (first_child b head)) with
-    | pushes -> true
-    | _      -> false
+    | value -> (
+      let call := value + 20;
+      let head := first_child b call;
+      match node_kind b call with
+        | 7 when next_sibling b head = target -> match true with
+          | _ when opposite (family_word b e head = word_cell)            -> 0
+          | _ when word_code b (next_sibling b (first_child b head)) = 23 -> value
+          | _                                                             -> 0
+        | 25 when opposite (node_detail b call = role_update) -> 0
+        | 25 when head = target -> value
+        | _                     -> 0
+    )
 
 // Where a use of a place has to start so that it comes before the end of the arena of a
 // region. The arena that a local owns ends with the scope of the local, which the first
@@ -393,19 +385,17 @@ let arena_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // the provider leaves, and the arena ends with its own scope.
 let stays_named : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e node name stop -> match true with
-    | _ when opposite (elaborate_step e 0) -> false
-    | _ when node_start b node < stop      -> true
-    | _ when node_is_not b node tree_name     ->
-      stays_named b e (node + 20) name stop
+    | _ when opposite (elaborate_step e 0)    -> false
+    | _ when node_start b node < stop         -> true
+    | _ when node_is_not b node tree_name     -> stays_named b e (node + 20) name stop
     | _ when opposite (same_name b node name) -> stays_named b e (node + 20) name stop
-    | _ when lends_provider b e node -> stays_named b e (node + 20) name stop
-    | _                              -> false
-
-let lends_provider : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
-    let head := node - 20;
-    match true with
-      | _ when opposite (next_sibling b head = node) -> false
-      | _ when prelude_head b e head word_alloc      -> true
-      | _                                            -> vec_head b e head
-  )
+    | _ -> (
+      let head  := node - 20;
+      let lends := match true with
+        | _ when opposite (next_sibling b head = node) -> false
+        | _ when prelude_head b e head word_alloc      -> true
+        | _                                            -> vec_head b e head;
+      match lends with
+        | true  -> stays_named b e (node + 20) name stop
+        | false -> false
+    )

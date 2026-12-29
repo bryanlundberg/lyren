@@ -297,10 +297,13 @@ let read_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let found := match node_kind b place = tree_name with
       | true  -> find_local b e place
       | false -> 0;
+    let keep := match true with
+      | _ when found = 0                -> false
+      | _ when opposite (copyable e ty) -> false
+      | _ when how = use_shared         -> opposite (keeps_array e ty)
+      | _                               -> true;
     match true with
-      | _ when found = 0                -> 0
-      | _ when opposite (copyable e ty) -> 0
-      | _ when stays_lent e ty how      -> 0
+      | _ when opposite keep -> 0
       | _ when opposite (numeral_path b e node) -> 0
       | _ -> (
         let _ := cross_part e rows (found - 1) ty how (node_start b node);
@@ -310,42 +313,36 @@ let read_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let stays_lent : bytes -> u32 -> u32 -> bool :=
-  | e ty how -> match how = use_shared with
-    | true  -> keeps_array e ty
-    | false -> false
-
 // Whether each index and each bound in the path to a part is a numeral. Any other
 // one may select any element, so it reads the whole. So does an index into a
 // vec, which fails if the body runs when there is no such element.
 let numeral_path : bytes -> bytes -> u32 -> bool :=
   | b e node -> (
     let whole := lent_node b e node;
-    match true with
-      | _ when opposite (projects b whole)   -> true
-      | _ when opposite (names_part b whole) -> false
-      | _ when selects_grown b e whole       -> false
-      | _ when elaborate_step e 0            -> numeral_path b e (first_child b whole)
-      | _                                    -> false
-  )
-
-let selects_grown : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match node_kind b node = tree_index with
-    | false -> false
-    | true  -> (
-      let holder := lent_node b e (first_child b node);
-      type_kind e (lent_type e (selected_type b e holder)) = type_vec
-    )
-
-let names_part : bytes -> u32 -> bool :=
-  | b node -> (
-    let (from, to) := range_bounds b node;
-    let index := first_child b (next_sibling b (first_child b node));
-    match true with
-      | _ when opposite (node_kind b node = tree_index) -> true
-      | _ when from = 0 -> numeral_node b (unwrapped b index)
-      | _ when numeral_node b (unwrapped b from) -> numeral_node b (unwrapped b to)
-      | _                                        -> false
+    match projects b whole with
+      | false -> true
+      | true  -> (
+        let indexed := node_kind b whole = tree_index;
+        let (from, to) := range_bounds b whole;
+        let index := first_child b (next_sibling b (first_child b whole));
+        let named := match true with
+          | _ when opposite indexed -> true
+          | _ when from = 0         -> numeral_node b (unwrapped b index)
+          | _ when numeral_node b (unwrapped b from) -> numeral_node b (unwrapped b to)
+          | _                                        -> false;
+        let grown := match true with
+          | _ when opposite named   -> false
+          | _ when opposite indexed -> false
+          | _ -> (
+            let holder := lent_node b e (first_child b whole);
+            type_kind e (lent_type e (selected_type b e holder)) = type_vec
+          );
+        match true with
+          | _ when opposite named     -> false
+          | _ when grown              -> false
+          | _ when elaborate_step e 0 -> numeral_path b e (first_child b whole)
+          | _                         -> false
+      )
   )
 
 // Whether a selection from a local gives a shared loan that the field

@@ -153,17 +153,6 @@ let follow_links : bytes -> u32 -> u32 -> bool :=
         | false -> follow_links e (type_second e link) parameter
     )
 
-// Whether an unknown may stand for this type, which takes over its notes.
-let keeps_free : bytes -> u32 -> u32 -> bool :=
-  | e unknown ty -> match has_note e unknown note_free with
-    | true  -> asks_free e ty
-    | false -> true
-
-let keeps_unbound : bytes -> u32 -> u32 -> bool :=
-  | e unknown ty -> match has_note e unknown note_unbound with
-    | true  -> asks_unbound e ty
-    | false -> true
-
 // Whether this type may not stand for an unknown because of its notes. Each question may
 // give notes itself, so nobody asks one twice. The unit of code stands for none, see
 // code_types.lyr.
@@ -181,17 +170,22 @@ let hand_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e noted ty at -> match keeps_low e noted ty with
     | lives_above   -> reject_because e reason_high ty rule_type at
     | lives_unknown -> unsupported e missing_generic at
-    | lives_low     -> hand_use_notes e noted ty at
+    | lives_low     -> match true with
+      | _ when opposite (keeps_copied e noted ty) -> refuse_copy e ty at
+      | _ when has_note e noted note_free -> match asks_free e ty with
+        | false -> unclear_region e reason_free_type at
+        | true  -> hand_tail_notes e noted ty at
+      | _                                 -> hand_tail_notes e noted ty at
 
-// The notes on how a body uses its values.
-let hand_use_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
+let hand_tail_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e noted ty at -> match true with
-    | _ when opposite (keeps_copied e noted ty)  -> refuse_copy e ty at
-    | _ when opposite (keeps_free e noted ty)    -> unclear_region e reason_free_type at
-    | _ when opposite (keeps_unbound e noted ty) ->
-      unclear_region e reason_bound_type at
-    | _ when opposite (keeps_sent e noted ty)    -> unsupported e missing_effect_set at
-    | _                                          -> 0
+    | _ when has_note e noted note_unbound    -> match asks_unbound e ty with
+      | false -> unclear_region e reason_bound_type at
+      | true  -> match keeps_sent e noted ty with
+        | true  -> 0
+        | false -> unsupported e missing_effect_set at
+    | _ when opposite (keeps_sent e noted ty) -> unsupported e missing_effect_set at
+    | _                                       -> 0
 
 // A type parameter that a callback gives holds no loan of the callback's own region: in
 // lend : (ref t -> a) -> a nothing that a stands for can name the region of that ref. So

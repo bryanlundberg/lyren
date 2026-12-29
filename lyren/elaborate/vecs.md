@@ -61,7 +61,8 @@ let main :=
   and drops the elements behind the first `n`, a `u32`. It gives `()`, and an element of
   any type may go. The element of a pop, or of a push that the provider refused, may hold
   a loan that lay in the vec, but none of the vec, since no type that anybody writes
-  for an element can name that one. So `xs` is free again at once, see `end_vec_loan`.
+  for an element can name that one. So `xs` is free again at once, see `end_call` in
+  [passing](passing.lyr).
 - **Moving.** `vec.turn from middle to xs` takes three `u32` and then lends `xs`
   exclusively. It gives `()`. `vec.pour n ys xs` takes a `u32`, lends `ys` and then
   `xs`, both exclusively, and gives a `result () alloc_error`. The two have elements of one

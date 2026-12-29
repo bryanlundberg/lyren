@@ -19,18 +19,10 @@ let assign_place : bytes -> bytes -> u32 -> u32 :=
       | 26 when in_vec b e place -> write_in_element b e node place
       | 26 -> write_place      b e node place
       | 30 when in_vec b e (first_child b place) -> write_in_element b e node place
-      | 9 -> refuse_together b e node
+      | 9 -> match node_fact b node = places_overlap with
+        | true  -> reject_because e reason_twice 0 rule_ownership (node_start b node)
+        | false -> unsupported e missing_expression (node_start b node)
       | _ -> assign_element b e node
-  )
-
-// The parse filter splits (x, y) := e; into a write for each place, see together.lyr.
-// What is left here has places that overlap, or one that it does not read yet.
-let refuse_together : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let at := node_start b node;
-    match node_fact b node = places_overlap with
-      | true  -> reject_because e reason_twice 0 rule_ownership at
-      | false -> unsupported e missing_expression at
   )
 
 // The parse filter compares the names of these places. A name can also be a mut loan of
@@ -112,19 +104,32 @@ let write_place : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> checked_as b e (next_sibling b (first_child b node)) ty;
+    // Only a mutable local in the current function is our own place; mut inputs
+    // and captured locals may outlast the function stored there.
     let bare := match true with
-      | _ when elaborate_failed e           -> false
-      | _ when opposite (own_place e owner) -> false
-      | _                                   -> brings_nothing e base (loan_count e);
+      | _ when elaborate_failed e            -> false
+      | _ when owner - 1 < capture_floor e   -> false
+      | _ when opposite (is_mutable e owner) -> false
+      | _                                    -> brings_nothing e base (loan_count e);
     let _ := end_value e base held_by_value false;
     let _ := check_replaced b e root (next_sibling b (first_child b node)) ty bare at;
     let _ := ask_step b e node ty at;
     let _ := match place = root with
+      | false -> fill_part b e (owner - 1) place at
       | true  -> (
-        let _ := fill_again e (owner - 1);
-        check_filled e (owner - 1) at
-      )
-      | false -> fill_part b e (owner - 1) place at;
+        // A place moved away on some path holds a value again after a whole write,
+        // except one captured by a clause value or future, which stays empty.
+        let idx := owner - 1;
+        let _   := match true with
+          | _ when elaborate_failed e          -> 0
+          | _ when idx < capture_floor e       -> 0
+          | _ when opposite (left_empty e idx) -> 0
+          | _                                  -> hold_again e idx;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when left_empty e idx   -> unsupported e missing_expression at
+          | _                         -> 0
+      );
     match elaborate_failed e with
       | true  -> 0
       | false -> (
@@ -344,14 +349,6 @@ let check_replaced :
       )
   )
 
-// Whether the function being checked has the place itself. What a mut input lends may
-// outlast the function that goes there, and a place around a clause value or a future
-// what an input of that brings.
-let own_place : bytes -> u32 -> bool :=
-  | e owner -> match true with
-    | _ when owner - 1 < capture_floor e -> false
-    | _                                  -> is_mutable e owner
-
 // Whether no loan from row i on belongs to the value that was just computed. No type
 // tells what a function retains, but the loans of its value do, as for a name.
 let brings_nothing : bytes -> u32 -> u32 -> bool :=
@@ -403,24 +400,6 @@ let only_in_fields : bytes -> u32 -> bool :=
         | true  -> only_in_fields e (next_field e field)
         | false -> false
     )
-
-// A place that moved away on some path holds a value on all of them after the write,
-// chapter 26. e ran before, so a failure of it finds the place as it was. What a clause
-// value or a future captured stays as it is, since it moved into that.
-let fill_again : bytes -> u32 -> u32 :=
-  | e index -> match true with
-    | _ when elaborate_failed e            -> 0
-    | _ when index < capture_floor e       -> 0
-    | _ when opposite (left_empty e index) -> 0
-    | _                                    -> hold_again e index
-
-// A place that is still empty is one that a function value or a future took along. Its
-// body cannot fill that yet.
-let check_filled : bytes -> u32 -> u32 -> u32 :=
-  | e index at -> match true with
-    | _ when elaborate_failed e -> 0
-    | _ when left_empty e index -> unsupported e missing_expression at
-    | _                         -> 0
 
 // A mut input that moved away is a loan, and nothing fills that again.
 let left_empty : bytes -> u32 -> bool :=
@@ -477,9 +456,15 @@ let bind_after : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e binding previous -> (
     let open  := copies_open b e binding previous;
     let index := bind_element b e binding;
-    let _     := match open with
-      | true  -> open_copy b e binding index
-      | false -> 0;
+    let _     := match true with
+      | _ when opposite open      -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (index < binding_count e) -> 0
+      | _ when opposite (binding_name e index =
+          first_child b (first_child b binding))   -> 0
+      | _ when integer_form e (resolve e (binding_type e index)) = integer_exact ->
+        note_zero e (index + 1) 1
+      | _                                                                        -> 0;
     index
   )
 
@@ -502,13 +487,3 @@ let copies_open : bytes -> bytes -> u32 -> u32 -> bool :=
         | _ when opposite (integer_form e ty = integer_exact) -> false
         | _                                                   -> zero_state e input = 1
     )
-
-let open_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e binding index -> match true with
-    | _ when elaborate_failed e                 -> 0
-    | _ when opposite (index < binding_count e) -> 0
-    | _ when opposite (binding_name e index = first_child b (first_child b binding)) ->
-      0
-    | _ when integer_form e (resolve e (binding_type e index)) = integer_exact ->
-      note_zero e (index + 1) 1
-    | _                                                                        -> 0

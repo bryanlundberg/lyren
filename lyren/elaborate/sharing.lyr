@@ -39,21 +39,14 @@ let sent_parts := (
 // fill later has no open content, see vecs.md.
 let sent_parts_of : u32 -> sent_parts :=
   | kind -> match kind with
-    | 0  -> holds_none
-    | 1  -> holds_none
-    | 2  -> holds_none
-    | 3  -> holds_none
-    | 4  -> holds_none
-    | 5  -> holds_none
-    | 7  -> holds_first
-    | 11 -> holds_none
-    | 18 -> holds_none
+    | _ when kind < 6 -> holds_none
+    | 7               -> holds_first
+    | 11              -> holds_none
+    | 18              -> holds_none
     | _ when kind - 19 < 8 -> holds_none
     | 27 -> holds_first
-    | 29 -> holds_first
-    | 30 -> holds_first
-    | 31 -> holds_none
-    | 32 -> holds_none
+    | _ when kind - 29 < 2 -> holds_first
+    | _ when kind - 31 < 2 -> holds_none
     | 33 -> holds_both
     | _ when kind - 36 < 6 -> holds_none
     | 42 -> holds_none
@@ -62,8 +55,7 @@ let sent_parts_of : u32 -> sent_parts :=
     | 46 -> holds_first
     | 50 -> holds_none
     | 52 -> holds_first
-    | 53 -> holds_none
-    | 54 -> holds_none
+    | _ when kind - 53 < 2 -> holds_none
     | 56 -> holds_none
     | 58 -> holds_first
     | 65 -> holds_none
@@ -177,8 +169,17 @@ let own_futures : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match type_kind e t with
+      | 10 -> match walk_into e nowhere with
+        | false -> ty
+        | true  -> (
+          let result := type_second e t;
+          let own    := own_futures e result;
+          let made   := match own = result with
+            | true  -> ty
+            | false -> arrow_with_row e t own (type_effects e t) nowhere;
+          ascend_by e 2 made
+        )
       | 7  -> own_parts e ty t
-      | 10 -> own_given e ty t
       | 14 -> own_parts e ty t
       | 29 -> own_parts e ty t
       | 33 -> own_parts e ty t
@@ -186,18 +187,6 @@ let own_futures : bytes -> u32 -> u32 :=
       | 44 -> own_parts e ty t
       | _  -> ty
   )
-
-let own_given : bytes -> u32 -> u32 -> u32 :=
-  | e ty t -> match walk_into e nowhere with
-    | false -> ty
-    | true  -> (
-      let result := type_second e t;
-      let own    := own_futures e result;
-      let made   := match own = result with
-        | true  -> ty
-        | false -> arrow_with_row e t own (type_effects e t) nowhere;
-      ascend_by e 2 made
-    )
 
 // A result and a product have two parts, the others one. A sum without a parameter and
 // the end of a product have none.
@@ -215,11 +204,13 @@ let own_parts : bytes -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ when holds_second kind -> own_futures e second
         | _                        -> second;
-      let made := match true with
-        | _ when kind = type_future        -> remade e t left right nowhere
-        | _ when opposite (left = first)   -> remade e t left right nowhere
-        | _ when opposite (right = second) -> remade e t left right nowhere
-        | _                                -> ty;
+      let same := match true with
+        | _ when kind = type_future      -> false
+        | _ when opposite (left = first) -> false
+        | _                              -> right = second;
+      let made := match same with
+        | true  -> ty
+        | false -> remade e t left right nowhere;
       ascend_by e 2 made
     )
 
@@ -229,13 +220,13 @@ let own_parts : bytes -> u32 -> u32 -> u32 :=
 // The same goes for a raw pointer, which nothing ties to its place.
 let record_stay : bytes -> u32 -> u32 -> u32 :=
   | e index at -> (
-    let ty   := resolve e (binding_type e index);
-    let kind := type_kind e ty;
-    match true with
-      | _ when kind = type_mutex   -> add_crossing e index captures_stay 0
-      | _ when kind - type_rc < 5  -> add_crossing e index captures_stay 0
-      | _ when kind - type_ptr < 2 -> add_crossing e index captures_stay 0
-      | _                          -> add_crossing e index captures_stay at
+    let kind := type_kind e (resolve e (binding_type e index));
+    let site := match true with
+      | _ when kind = type_mutex   -> 0
+      | _ when kind - type_rc < 5  -> 0
+      | _ when kind - type_ptr < 2 -> 0
+      | _                          -> at;
+    add_crossing e index captures_stay site
   )
 
 // Whether a type has a function or a future that waits, in any of its parts, or one
@@ -318,20 +309,15 @@ let handle_operation : bytes -> u32 -> u32 -> counted_member -> u32 :=
       )
       | makes_weak    -> changes_count e family at false
       | tries_strong  -> changes_count e family at true
-      | views_payload -> payload_view e family at
+      | views_payload -> (
+        let part   := fresh_meta e at;
+        let strong := new_type e family part 0 0 at;
+        let region := fresh_region e;
+        let input  := new_type e type_ref strong region 0 at;
+        let result := new_type e type_ref part   region 0 at;
+        new_type e type_arrow input result 0 at
+      )
       | no_count -> unsupported e missing_expression at
-
-// Both references name the same region. A view borrows this particular
-// strong handle and leaves the count unchanged.
-let payload_view : bytes -> u32 -> u32 -> u32 :=
-  | e family at -> (
-    let part   := fresh_meta e at;
-    let strong := new_type e family part 0 0 at;
-    let region := fresh_region e;
-    let input  := new_type e type_ref strong region 0 at;
-    let result := new_type e type_ref part   region 0 at;
-    new_type e type_arrow input result 0 at
-  )
 
 let changes_count : bytes -> u32 -> u32 -> bool -> u32 :=
   | e family at upgrade -> (
@@ -372,11 +358,21 @@ let counted_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match member with
       | makes_strong  -> (
         let payload := type_first e callee;
+        let failed  := elaborate_failed e;
+        let ok_free := match failed with
+          | true  -> true
+          | false -> asks_free e payload;
+        let move_ok := match true with
+          | _ when failed           -> true
+          | _ when opposite ok_free -> true
+          | _ when holds_kind e payload type_parameter -> asks_unbound e payload
+          | _ when holds_kind e payload type_meta      -> asks_unbound e payload
+          | _                                          -> true;
         match true with
-          | _ when elaborate_failed e                -> 0
-          | _ when opposite (asks_free e payload)    -> unsupported e missing_region at
-          | _ when opposite (letters_move e payload) -> unsupported e missing_region at
-          | _ when contains e payload content_guard  -> unsupported e missing_region at
+          | _ when failed           -> 0
+          | _ when opposite ok_free -> unsupported e missing_region at
+          | _ when opposite move_ok -> unsupported e missing_region at
+          | _ when contains e payload content_guard -> unsupported e missing_region at
           | _ when has_duty e payload -> unsupported e missing_expression at
           | _ when node_fact b node = cleanup_counted ->
             check_counted_cleanup b e (destroyed_index e (resolve e payload)) at true
@@ -398,15 +394,6 @@ let counted_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     result
   )
 
-// Whether no type parameter and no unknown in a payload stands for a guard, a linear
-// value or anything else that keeps its place. Those get the note, see loanless.lyr.
-let letters_move : bytes -> u32 -> bool :=
-  | e ty -> match holds_kind e ty type_parameter with
-    | true  -> asks_unbound e ty
-    | false -> match holds_kind e ty type_meta with
-      | true  -> asks_unbound e ty
-      | false -> true
-
 // Whether a value of this type may lead to a place outside of it that has room for
 // storage: through a loan or a function, or through a counted handle, whose clones lead
 // there too. Such a place may outlast the value. Nobody here can look into a value of a
@@ -424,9 +411,12 @@ let shares_within : bytes -> u32 -> u32 -> bool :=
     let t     := resolve e ty;
     let kind  := type_kind  e t;
     let first := type_first e t;
+    let apart := match loan_free e t with
+      | true  -> opposite (reaches_cell e t)
+      | false -> false;
     match kind with
-      | _ when keeps_apart e t -> false
-      | _ when depth = 0       -> true
+      | _ when apart     -> false
+      | _ when depth = 0 -> true
       | _ when opposite (elaborate_step e 0) -> true
       | 6  -> shares_declared e t first depth
       | 16 -> shares_field e first (depth - 1)
@@ -447,12 +437,6 @@ let shares_within : bytes -> u32 -> u32 -> bool :=
       | _ when holds_kind e first type_applied   -> true
       | _                                        -> holds_kind e first type_meta
   )
-
-// Most values hold no loan and have no room for storage behind a handle.
-let keeps_apart : bytes -> u32 -> bool :=
-  | e t -> match loan_free e t with
-    | true  -> opposite (reaches_cell e t)
-    | false -> false
 
 // The types whose value owns all that its one part leads to: an option, a cell, a box,
 // a vec, an array, a linear, a refined value and either lock.
@@ -492,8 +476,12 @@ let shares_declared : bytes -> u32 -> u32 -> u32 -> bool :=
       | 3 -> false
       | _ when opposite (constructors_known e t) -> true
       | _ -> (
-        let outer  := enter_walk e place shared_digit;
-        let found  := shares_parts e t index (depth - 1);
+        let outer := enter_walk e place shared_digit;
+        let found := match type_kind e t = type_sum with
+          | false -> shares_within e (type_second e t) (depth - 1)
+          | true  -> match family_record e index with
+            | true  -> shares_field e (declared_first e index) (depth - 1)
+            | false -> shares_payload e index (first_constructor e index) (depth - 1);
         let answer := match found with
           | false -> 3
           | true  -> match depth = shared_levels with
@@ -503,13 +491,6 @@ let shares_declared : bytes -> u32 -> u32 -> u32 -> bool :=
         found
       )
   )
-
-let shares_parts : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e t index depth -> match type_kind e t = type_sum with
-    | false -> shares_within e (type_second e t) depth
-    | true  -> match family_record e index with
-      | true  -> shares_field e (declared_first e index) depth
-      | false -> shares_payload e index (first_constructor e index) depth
 
 let shares_field : bytes -> u32 -> u32 -> bool :=
   | e field depth -> match field with

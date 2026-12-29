@@ -21,13 +21,39 @@ let end_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             check_raising b e head argument base callee
           );
         let _ := match found with
-          | 0 -> call_callbacks b e head argument callee
+          | 0 -> (
+            let (declared, given) := declared_function b e head 0;
+            match declared with
+              | 0 -> 0
+              | _ -> ask_inputs e declared callee given
+                (count_arguments b argument 0) (node_start b head)
+          )
           | _ -> 0;
+        // An element from pop or a refused push may hold what the vec held, but no
+        // loan of the vec itself.
+        let vec_arg := match vec_head b e head with
+          | false -> 0
+          | true  -> match member_of b (next_sibling b (first_child b head)) with
+            | pushes -> 2
+            | pops   -> 1
+            | _      -> 0;
         let _ := match true with
           | _ when loan_free e result -> 0
           | _ when makes -> (
-            let _ := end_vec_loan b e head base;
-            let _ := hold_part e base (made_place b e head callee);
+            let _ := match vec_arg with
+              | 0 -> 0
+              | _ -> end_taken_loans e base vec_arg;
+            let place := match true with
+              | _ when builds_record e callee         -> whole_value
+              | _ when prelude_head b e head 1        -> whole_value
+              | _ when prelude_head b e head word_ok  -> into_part 1
+              | _ when prelude_head b e head word_err -> into_part 2
+              | _ when prelude_head b e head word_inl -> into_part 1
+              | _ when prelude_head b e head word_inr -> into_part 2
+              // Only acquisition can return a loan. Either guard keeps the same one.
+              | _ when locks b e head                 -> into_part path_any
+              | _                                     -> hidden_place;
+            let _ := hold_part e base place;
             turn_owners e base leaves_owner
           )
           | _            -> pass_call b e head argument base callee result found;
@@ -38,29 +64,6 @@ let end_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ -> await_drops b e base head;
         end_value_of e base held_by_value result
       )
-
-// What stands for the type parameters that the callbacks give, now that the arguments
-// are known. See loanless.lyr.
-let call_callbacks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e head argument callee -> (
-    let (declared, given) := declared_function b e head 0;
-    match declared with
-      | 0 -> 0
-      | _ ->
-        ask_inputs e declared callee given (count_arguments b argument 0)
-          (node_start b head)
-  )
-
-// An element that pop or a refused push gives may hold what the vec held, but no loan
-// of the vec itself: whoever says what the element is cannot name that one. A view is
-// such a loan.
-let end_vec_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head base -> match vec_head b e head with
-    | false -> 0
-    | true  -> match member_of b (next_sibling b (first_child b head)) with
-      | pushes -> end_taken_loans e base 2
-      | pops   -> end_taken_loans e base 1
-      | _      -> 0
 
 // The loans of the places that the argument with this number lends itself.
 let end_taken_loans : bytes -> u32 -> u32 -> u32 :=
@@ -90,16 +93,26 @@ let pass_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
       | 0 -> mark_region - 1
       | _ -> 0;
     let partial := partial_call b e head found argument;
-    let (gives, kept) := kept_result e left partial;
+    let (gives, kept) := match type_kind e left with
+      | 10 when partial -> (final_result e left, loan_retained)
+      | 10              -> (final_result e left, loan_retained + loan_doubtful)
+      | 14              -> (type_first   e left, loan_retained + loan_owing)
+      | _               -> (left, 0);
     let hides     := mask_has (marks_of e result marks_result) mark_hidden;
     let gives_one := opposite (free_of e result a_function);
     let _         := release_loans e base loan_retained gives_one;
-    let _         := release_owed e base callee result;
-    let stop      := loan_count e;
-    let _         := open_rooms e whole before callee gives 0 1;
-    let last      := loan_count e;
-    let _         := pass_raised e base stop whole before callee left fixed;
-    let _         :=
+    // A limited callee runs or drops its owed future in this call; a returned
+    // future keeps those owed loans as doubtful.
+    let _ := match limited e callee with
+      | false -> 0
+      | true  ->
+        release_loans e base (loan_retained + loan_owing)
+          (opposite (free_of e result a_later_future));
+    let stop := loan_count e;
+    let _    := open_rooms e whole before callee gives 0 1;
+    let last := loan_count e;
+    let _    := pass_raised e base stop whole before callee left fixed;
+    let _    :=
       pass_loans e base stop last (after_inputs e whole before) fixed kept hides;
     let step := match partial with
       | true  -> waits_with
@@ -109,27 +122,6 @@ let pass_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
       | true  -> add_loan e place_dropped held_by_value loan_doubtful
       | false -> 0
   )
-
-// A function that owns a pending future runs or drops it in its one call, which ends
-// the loans that it owes. So may the future that it gives, whose loans have the same
-// flags, and then they stay as doubtful ones.
-let release_owed : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e base callee result -> match limited e callee with
-    | false -> 0
-    | true  -> (
-      let hides := opposite (free_of e result a_later_future);
-      release_loans e base (loan_retained + loan_owing) hides
-    )
-
-// The type of what a result gives, and the flags of the loans that the result
-// retains. A partial application retains its arguments. Any other function and
-// a future may, which its type does not show, and a future owes those loans.
-let kept_result : bytes -> u32 -> bool -> (u32, u32) :=
-  | e left partial -> match type_kind e left with
-      | 10 when partial -> (final_result e left, loan_retained)
-      | 10              -> (final_result e left, loan_retained + loan_doubtful)
-      | 14              -> (type_first   e left, loan_retained + loan_owing)
-      | _               -> (left, 0)
 
 // Whether a call gives a declared function fewer arguments than it takes,
 // so it only retains them. found is the local that the head names, or zero.
@@ -176,21 +168,6 @@ let builds_record : bytes -> u32 -> bool :=
       let input := resolve e (type_first e (resolve e callee));
       type_kind e input = type_record
     )
-
-// The place of the argument in a value that its head makes. The fields of a
-// record hold their loans already, some x is x, and ok x and err x are one part
-// of a result, as inl x and inr x are of a sum. What any other constructor makes does not tell.
-let made_place : bytes -> bytes -> u32 -> u32 -> placing :=
-  | b e head callee -> match true with
-    | _ when builds_record e callee         -> whole_value
-    | _ when prelude_head b e head 1        -> whole_value
-    | _ when prelude_head b e head word_ok  -> into_part 1
-    | _ when prelude_head b e head word_err -> into_part 2
-    | _ when prelude_head b e head word_inl -> into_part 1
-    | _ when prelude_head b e head word_inr -> into_part 2
-    // Only acquisition can return a loan. Either guard keeps the same one.
-    | _ when locks b e head                 -> into_part path_any
-    | _                                     -> hidden_place
 
 // Arguments from this one on share its number, and no type tells their loans.
 let last_argument := 31

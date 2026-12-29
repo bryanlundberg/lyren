@@ -45,20 +45,17 @@ let requested_type : bytes -> bytes -> u32 -> u32 :=
     let name  := first_child b word;
     let known := operation_type e (node_fact b name) (node_start b word);
     match known with
-      | 0 -> own_request b e name
+      | 0 -> (
+        let index := find_declaration b e name - 1;
+        let ty    := declaration_type e index;
+        let at    := node_start b (declaration_name e index);
+        let row   := match type_kind e (resolve e ty) = type_arrow with
+          | true  -> names_of (last_effects e (resolve e ty))
+          | false -> 0;
+        let _ := check_request e ty (operation_entry b e name) row at;
+        ty
+      )
       | _ -> known
-  )
-
-let own_request : bytes -> bytes -> u32 -> u32 :=
-  | b e name -> (
-    let index := find_declaration b e name - 1;
-    let ty    := declaration_type e index;
-    let at    := node_start b (declaration_name e index);
-    let row   := match type_kind e (resolve e ty) = type_arrow with
-      | true  -> names_of (last_effects e (resolve e ty))
-      | false -> 0;
-    let _ := check_request e ty (operation_entry b e name) row at;
-    ty
   )
 
 // row has the parameters of the entry, whose values cross, too: each use tells what
@@ -264,13 +261,6 @@ let stand_beside : bytes -> u32 -> u32 -> u32 :=
       word
     )
 
-// Whether a letter beside this name cannot hold it: an entry, or a failure whose type
-// is the same for every use. attempt e refuses to choose among any other failures.
-let kept_out : bytes -> u32 -> bool :=
-  | e name -> match is_payload name with
-    | true  -> loan_free e (named_payload name)
-    | false -> told_effect name = effect_asks
-
 // Whether attempt e, whose failure is caught, stands around a letter that may hold that
 // failure. Without a type attempt takes them all, so there any letter may.
 let hides_failure : bytes -> u32 -> u32 -> bool :=
@@ -304,8 +294,11 @@ let pair_entries : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let name  := plain_entry e (first_name e names);
       let count := load_word e beside_count;
-      let _     := match true with
-        | _ when opposite (kept_out e name)   -> 0
+      let out   := match is_payload name with
+        | true  -> loan_free e (named_payload name)
+        | false -> told_effect name = effect_asks;
+      let _ := match true with
+        | _ when opposite out                 -> 0
         | _ when stands_apart e letter name 0 -> 0
         | _ when count = beside_limit -> unsupported e missing_effect_set nowhere
         | _ -> (
@@ -340,18 +333,15 @@ let hold_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let row   := beside_rows + i * 8;
       let entry := load_word e (row + 4);
-      let _     := match true with
+      let fails := match is_payload entry with
+        | true  -> unnamed e word effect_fail
+        | false -> false;
+      let _ := match true with
         | _ when opposite (load_word e row = letter) -> 0
-        | _ when may_fail_as e word entry -> unsupported e missing_effect_set nowhere
-        | _                               -> lies_apart e (names_of word) entry;
+        | _ when fails -> unsupported e missing_effect_set nowhere
+        | _            -> lies_apart e (names_of word) entry;
       hold_apart e letter word (i + 1)
     )
-
-// Whether a word has a failure of any type and the entry is a failure.
-let may_fail_as : bytes -> u32 -> u32 -> bool :=
-  | e word entry -> match is_payload entry with
-    | true  -> unnamed e word effect_fail
-    | false -> false
 
 // A letter of a function around this call that is open yet may turn out to hold the
 // entry, so that is no error.
@@ -363,7 +353,12 @@ let lies_apart : bytes -> u32 -> u32 -> u32 :=
       let _    := match true with
         | _ when name = entry    ->
           reject_because e reason_hidden entry rule_effect nowhere
-        | _ when is_payload name -> fails_apart e name entry
+        | _ when is_payload name -> match true with
+          | _ when opposite (is_payload entry) -> 0
+          | _ when same_named e name entry     ->
+            reject_because e reason_hidden entry rule_effect nowhere
+          | _ when apart e (named_payload name) (named_payload entry) -> 0
+          | _ -> unsupported e missing_effect_set nowhere
         | _ when plain_entry e name = entry ->
           unsupported e missing_effect_set nowhere
         | _ when opposite (is_row name)     -> 0
@@ -372,15 +367,6 @@ let lies_apart : bytes -> u32 -> u32 -> u32 :=
         | _ -> reject_because e reason_may_hide entry rule_effect nowhere;
       lies_apart e (later_names e names) entry
     )
-
-// The same for a failure. One that may still become the entry has no verdict yet.
-let fails_apart : bytes -> u32 -> u32 -> u32 :=
-  | e name entry -> match true with
-    | _ when opposite (is_payload entry) -> 0
-    | _ when same_named e name entry     ->
-      reject_because e reason_hidden entry rule_effect nowhere
-    | _ when apart e (named_payload name) (named_payload entry) -> 0
-    | _ -> unsupported e missing_effect_set nowhere
 
 // Whether a call may request an operation that never comes back with an input that
 // has room for a loan, which the arrows of its callee tell.
@@ -447,19 +433,12 @@ let answered_here : bytes -> bytes -> u32 -> bool :=
     let body  := load_word e elaborate_answered_body;
     let f     := resolve e (load_word e elaborate_answered_handler);
     let entry := operation_entry b e head;
+    let comp  := resolve e (type_first e f);
     match true with
       | _ when body = 0 -> false
       | _ when opposite (type_kind e f = type_arrow) -> false
-      | _ when opposite (answers_entry e f entry)    -> false
-      | _                                            -> stands_right_in b e body head
-  )
-
-// Whether a handler of this type answers the entry: the row of the computation that it
-// takes names the entry, which no letter beside it holds.
-let answers_entry : bytes -> u32 -> u32 -> bool :=
-  | e f entry -> (
-    let computation := resolve e (type_first e f);
-    has_name e (names_of (last_effects e computation)) entry
+      | _ when opposite (has_name e (names_of (last_effects e comp)) entry) -> false
+      | _ -> stands_right_in b e body head
   )
 
 // Whether target is node, a later sibling of it or stands in one of them, outside of
@@ -471,7 +450,13 @@ let stands_right_in : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when node = target -> true
     | _ when opposite (holds_start b node target) ->
       stands_right_in b e (next_sibling b node) target
-    | _ when defers b e node               -> false
+    | _ when node_kind b node = 12 -> false
+    | _ when node_kind b node = 7  ->
+      match prelude_head b e (unwrapped b (first_child b node)) word_future with
+        | true  -> false
+        | false -> match elaborate_step e 0 with
+          | true  -> stands_right_in b e (first_child b node) target
+          | false -> false
     | _ when opposite (elaborate_step e 0) -> false
     | _ -> stands_right_in b e (first_child b node) target
 
@@ -479,13 +464,6 @@ let holds_start : bytes -> u32 -> u32 -> bool :=
   | b node target -> match node_start b target < node_start b node with
     | true  -> false
     | false -> node_start b target < node_end b node
-
-// A clause value runs when somebody calls it, and a future when somebody awaits it.
-let defers : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match node_kind b node with
-    | 12 -> true
-    | 7  -> prelude_head b e (unwrapped b (first_child b node)) word_future
-    | _  -> false
 
 // The handler gets what the request lends and may give it back in its answer, in any
 // part of it, which no type shows. So each loan of a place that a name holds is noted

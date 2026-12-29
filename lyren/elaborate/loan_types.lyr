@@ -397,28 +397,18 @@ let free_part : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
     | _ when holds_instant kind what -> 0
     | _ when opposite (has_room e 0) -> 0
     | 44 -> free_both   e t what inside depth left
-    | 10 -> free_holder e t what inside depth left
-    | 8  -> free_holder e t what inside depth left
-    | 7  -> free_within e (type_first  e t) what inside depth left
-    | 6  -> free_within e (type_second e t) what inside depth left
     | 33 -> free_both   e t what inside depth left
     | 48 -> free_both   e t what inside depth left
-    | 9  -> free_holder e t what inside depth left
-    | 14 -> free_holder e t what inside depth left
-    | 18 -> free_holder e t what inside depth left
-    | 28 -> free_holder e t what inside depth left
-    | 15 -> free_cell   e t what inside depth left
+    | _ when is_holder_kind kind -> free_holder e t what inside depth left
+    | 6  -> free_within e (type_second e t) what inside depth left
+    | 15 -> free_cell    e t what inside depth left
+    | _ when kind - 29 < 2 -> free_storage e t what inside depth left
+    | 7  -> free_within e (type_first e t) what inside depth left
     | 27 -> free_within e (type_first e t) what inside depth left
-    | 29 -> free_storage e t what inside depth left
-    | 30 -> free_storage e t what inside depth left
     | 46 -> free_within e (type_first e t) what inside depth left
-    | 51 -> free_holder e t what inside depth left
-    | 57 -> free_within e (type_first e t) what inside depth left
-    | 58 -> free_within e (type_first e t) what inside depth left
-    | 68 -> free_within e (type_first e t) what inside depth left
-    | 69 -> free_within e (type_first e t) what inside depth left
-    | 89 -> free_within e (type_first e t) what inside depth left
-    | 90 -> free_within e (type_first e t) what inside depth left
+    | _ when kind - 57 < 2 -> free_within e (type_first e t) what inside depth left
+    | _ when kind - 68 < 2 -> free_within e (type_first e t) what inside depth left
+    | _ when kind - 89 < 2 -> free_within e (type_first e t) what inside depth left
     | _ when kind - 74 < 6 -> free_within e (type_first e t) what inside depth left
     | _                    -> free_letter e t what left
 
@@ -550,34 +540,29 @@ let free_loan : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _  -> left
 
 // A declared sum has its answers in a table, and a record in the last word of its
-// type, see free_answers.
-let kept_type := (
-  | kept_sum    u32
-  | kept_record (u32, u32)
-)
-
+// type, see free_answers. kept = 0 means a declared sum (info = index); otherwise
+// kept is a record type address (info = inside).
 let free_declared : bytes -> u32 -> sought -> u32 -> u32 -> u32 :=
   | e index what depth budget -> (
     let (offset, digit) := free_slot what;
     let byte := match offset with
       | 2 -> free_bound + index
       | _ -> free_answers + index * 2 + offset;
-    free_kept e (kept_sum index) byte digit what depth budget
+    free_kept e 0 index byte digit what depth budget
   )
 
 let free_record : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
   | e t what inside depth budget -> (
-    let kept := kept_record (t, inside);
     let (offset, digit) := free_slot what;
     match seeks_bound what with
-      | false -> free_kept e kept (t + 12 + offset) digit what depth budget
+      | false -> free_kept e t inside (t + 12 + offset) digit what depth budget
       | true  -> match has_room e 0 with
-        | true  -> free_parts e kept what depth budget
+        | true  -> free_parts e t inside what depth budget
         | false -> 0
   )
 
-let free_kept : bytes -> kept_type -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
-  | e kept byte digit what depth budget -> (
+let free_kept : bytes -> u32 -> u32 -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
+  | e kept info byte digit what depth budget -> (
     match get (e, byte) / digit % 4 with
       | 1 -> 0
       | 2 -> budget
@@ -587,10 +572,18 @@ let free_kept : bytes -> kept_type -> u32 -> u32 -> sought -> u32 -> u32 -> u32 
         let unsure := load_word e free_unsure;
         let _      := store_word e free_unsure 0;
         let outer  := enter_walk e byte digit;
-        let left   := free_parts e kept what depth budget;
-        let answer := match load_word e free_unsure with
-          | 0 -> free_answer kept left outer depth budget
-          | _ -> 0;
+        let left   := free_parts e kept info what depth budget;
+        let answer := match true with
+          | _ when 0 < load_word e free_unsure -> 0
+          | _ when left = 0  -> match true with
+            | _ when opposite (depth = free_levels) -> 0
+            | _ when budget < free_types - 1        -> 0
+            | _                                     -> 1
+          | _ when kept = 0  -> 3
+          | _ when 0 < outer -> 0
+          | _ when info = 0  -> 3
+          | _ when info = most_word -> 3
+          | _                       -> 0;
         let _ := leave_walk e byte digit outer answer 2;
         let _ := match unsure with
           | 0 -> 0
@@ -599,27 +592,12 @@ let free_kept : bytes -> kept_type -> u32 -> u32 -> sought -> u32 -> u32 -> u32 
       )
   )
 
-let free_parts : bytes -> kept_type -> sought -> u32 -> u32 -> u32 :=
-  | e kept what depth budget -> match kept with
-      | kept_sum index -> match family_record e index with
-        | true  -> free_fields e (declared_first e index) what (index + 1) depth budget
-        | false -> free_payloads e index (first_constructor e index) what depth budget
-      | kept_record (t, inside) ->
-        free_fields e (type_first e t) what inside depth budget
-
-let free_answer : kept_type -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | kept left outer depth budget -> match left with
-    | 0 -> match true with
-      | _ when opposite (depth = free_levels) -> 0
-      | _ when budget < free_types - 1        -> 0
-      | _                                     -> 1
-    | _ -> match kept with
-      | kept_sum _ -> 3
-      | kept_record (_, inside) -> match true with
-        | _ when 0 < outer          -> 0
-        | _ when inside = 0         -> 3
-        | _ when inside = most_word -> 3
-        | _                         -> 0
+let free_parts : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
+  | e kept info what depth budget -> match kept with
+      | 0 -> match family_record e info with
+        | true  -> free_fields e (declared_first e info) what (info + 1) depth budget
+        | false -> free_payloads e info (first_constructor e info) what depth budget
+      | _ -> free_fields e (type_first e kept) what info depth budget
 
 // The payloads as declared, as the fields of a record are: a parameter stands for the
 // argument, which is read apart.

@@ -41,7 +41,15 @@ let capture_key : bytes -> u32 -> (u32, u32, u32) :=
     | 18 -> (capture_prelude, 12, 0)
     | 3  -> (capture_prelude, 13, 0)
     | 30 -> (capture_prelude, 15, 0)
-    | 65 -> (capture_prelude, failure_place (type_first e t), 0)
+    | 65 -> (
+      let place := match type_first e t with
+        | 1 -> 8
+        | 2 -> 16
+        | 3 -> 3
+        | 4 -> 7
+        | _ -> 10;
+      (capture_prelude, place, 0)
+    )
     | 6  -> (capture_declared, type_first  e t, 0)
     | 43 -> (capture_declared, type_second e t, 0)
     | 44 -> (capture_structural, 2, 0)
@@ -56,14 +64,6 @@ let capture_key : bytes -> u32 -> (u32, u32, u32) :=
         | _ when form < integer_exact  -> (capture_prelude, 6,  form)
         | _                            -> (0, 0, 0)
     )
-
-let failure_place : u32 -> u32 :=
-  | which -> match which with
-    | 1 -> 8
-    | 2 -> 16
-    | 3 -> 3
-    | 4 -> 7
-    | _ -> 10
 
 // Whether the error of an attempt may hold a type beside another one. A sum without a
 // name would look like the rest of the error to those that read its type. A loan would
@@ -114,18 +114,15 @@ let order_types : bytes -> bytes -> u32 -> u32 -> capture_order :=
       | _ when opposite (width = wider) -> match name = second with
         | true  -> order_numbers width wider
         | false -> order_numbers name  second
-      | _ when name = second            -> told_apart (order_held b e own other)
+      | _ when name = second -> (
+        let order := order_held b e own other;
+        match order with
+          | sorts_alike -> sorts_undecided
+          | _           -> order
+      )
       | _ when place = capture_declared -> order_declared b e name second
       | _                               -> order_numbers name second
   )
-
-// Two types that are not the same differ in something, though no part tells it.
-let told_apart : capture_order -> capture_order :=
-  | order -> match order with
-    | sorts_first     -> sorts_first
-    | sorts_later     -> sorts_later
-    | sorts_alike     -> sorts_undecided
-    | sorts_undecided -> sorts_undecided
 
 // Two types with one head by what they hold.
 let order_held : bytes -> bytes -> u32 -> u32 -> capture_order :=
@@ -206,21 +203,26 @@ let order_declared : bytes -> bytes -> u32 -> u32 -> capture_order :=
     let other := declaration_name e right;
     match true with
       | _ when left = right -> sorts_alike
-      | _ when name_module b own = name_module b other -> order_names b own other
+      | _ when name_module b own = name_module b other -> (
+        let first := node_start b own;
+        let next  := node_start b other;
+        match true with
+          | _ when opposite (ascii_name b first (node_end b own))  -> sorts_undecided
+          | _ when opposite (ascii_name b next (node_end b other)) -> sorts_undecided
+          | _ -> order_bytes b first (node_end b own) next (node_end b other)
+      )
       | _ when name_module b own = 0   -> sorts_first
       | _ when name_module b other = 0 -> sorts_later
-      | _ -> order_paths b (declared_path b e left 0) (declared_path b e right 0)
-  )
-
-// Even a mark after the first difference can change the order under normalization.
-let order_names : bytes -> u32 -> u32 -> capture_order :=
-  | b left right -> (
-    let first := node_start b left;
-    let other := node_start b right;
-    match true with
-      | _ when opposite (ascii_name b first (node_end b left))  -> sorts_undecided
-      | _ when opposite (ascii_name b other (node_end b right)) -> sorts_undecided
-      | _ -> order_bytes b first (node_end b left) other (node_end b right)
+      | _ -> (
+        let first := declared_path b e left  0;
+        let next  := declared_path b e right 0;
+        let stop  := capture_path_end b first;
+        let end   := capture_path_end b next;
+        match true with
+          | _ when stop = 0 -> sorts_undecided
+          | _ when end = 0  -> sorts_undecided
+          | _               -> order_bytes b first stop next end
+      )
   )
 
 let ascii_name : bytes -> u32 -> u32 -> bool :=
@@ -228,16 +230,6 @@ let ascii_name : bytes -> u32 -> u32 -> bool :=
     | _ when i = stop              -> true
     | _ when 127 < source_byte b i -> false
     | _                            -> ascii_name b (i + 1) stop
-
-let order_paths : bytes -> u32 -> u32 -> capture_order :=
-  | b left right -> (
-    let stop := capture_path_end b left;
-    let end  := capture_path_end b right;
-    match true with
-      | _ when stop = 0 -> sorts_undecided
-      | _ when end = 0  -> sorts_undecided
-      | _               -> order_bytes b left stop right end
-  )
 
 // path_end reads a compact stretch. After an attached dot the parser takes the
 // next name across spaces and comments. Require a complete path on both sides.

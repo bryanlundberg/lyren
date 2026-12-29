@@ -15,14 +15,13 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// What an arrow or a future may raise that has room for a loan.
-let raised_type := (
-  | raises_none
-  | raises_some
-  | raises_type u32
-)
+// What an arrow or a future may raise that has room for a loan:
+// 0 = none, 1 = unnamed/multiple payloads, payload + 2 = single payload type.
+let raises_none := 0
 
-let raised_by : bytes -> u32 -> raised_type :=
+let raises_some := 1
+
+let raised_by : bytes -> u32 -> u32 :=
   | e word -> (
     let payloads := payloads_of e word;
     match true with
@@ -30,7 +29,7 @@ let raised_by : bytes -> u32 -> raised_type :=
       | _ when payloads = 0                 -> raises_some
       | _ when payloads_free e payloads     -> raises_none
       | _ when 0 < more_payloads e payloads -> raises_some
-      | _                                   -> raises_type (payload_at e payloads)
+      | _                                   -> payload_at e payloads + 2
   )
 
 let payloads_free : bytes -> u32 -> bool :=
@@ -48,9 +47,8 @@ let raises_loans : bytes -> u32 -> bool :=
       | _ when opposite (type_kind e f = type_arrow) -> false
       | _ when type_effects e f = 0 -> raises_loans e (type_second e f)
       | _ -> match raised_by e (call_effects e (type_effects e f)) with
-        | raises_none   -> raises_loans e (type_second e f)
-        | raises_some   -> true
-        | raises_type _ -> true
+        | 0 -> raises_loans e (type_second e f)
+        | _ -> true
   )
 
 // The loans of the call start at row base. The arrows of the callee take the
@@ -98,11 +96,11 @@ let raise_arrow :
       | true  -> raises_none
       | false -> raised_by e (call_effects e word);
     match raised with
-      | raises_none -> 0
-      | raises_some -> raise_unnamed b e call (callee, n, told) raised
-      | raises_type payload -> match written with
+      | 0 -> 0
+      | 1 -> raise_unnamed b e call (callee, n, told) raised
+      | _ -> match written with
         | 0 ->
-          raise_given b e call (n, asked) (callee, 0, callee, payload) raised solved
+          raise_given b e call (n, asked) (callee, 0, callee, raised - 2) raised solved
         | _ ->
           raise_given b e call (n, asked) (named, given, callee, written) raised 0
   )
@@ -110,17 +108,16 @@ let raise_arrow :
 // If the callee is a checked top-level declaration with a bare fail, use what
 // its body actually raised; otherwise keep the call conservative.
 let raise_unnamed :
-  bytes -> bytes -> (u32, u32) -> (u32, u32, u32) -> raised_type -> u32 :=
+  bytes -> bytes -> (u32, u32) -> (u32, u32, u32) -> u32 -> u32 :=
   | b e call arrow raised -> (
     let (callee, n, recorded) := arrow;
     match recorded with
       | 0 -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
       | _ -> match raised_by e (recorded - 1) with
-        | raises_none -> 0
-        | raises_some -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
-        | raises_type payload ->
-          raise_given b e call (n, callee) (callee, 0, callee, payload)
-            (raises_type payload) 0
+        | 0     -> 0
+        | 1     -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
+        | found ->
+          raise_given b e call (n, callee) (callee, 0, callee, found - 2) found 0
   )
 
 // What the body of a declared function told, if argument n is the last one that its clause
@@ -220,14 +217,18 @@ let left_raised_payload : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match type_kind e t with
-      | 14 -> match raised_by e (call_effects e (type_effects e t)) with
-        | raises_type payload -> payload
-        | raises_none         -> 0
-        | raises_some         -> 0
-      | 10 -> match raised_by e (call_effects e (type_effects e t)) with
-        | raises_type payload -> payload
-        | raises_none         -> left_raised_payload e (type_second e t)
-        | raises_some         -> left_raised_payload e (type_second e t)
+      | 14 -> (
+        let found := raised_by e (call_effects e (type_effects e t));
+        match 1 < found with
+          | true  -> found - 2
+          | false -> 0
+      )
+      | 10 -> (
+        let found := raised_by e (call_effects e (type_effects e t));
+        match 1 < found with
+          | true  -> found - 2
+          | false -> left_raised_payload e (type_second e t)
+      )
       | _  -> 0
   )
 
@@ -289,7 +290,7 @@ let add_raised_loan : bytes -> u32 -> u32 -> u32 :=
 // of the payload, if one is named, and end again with this check. asked is the callee as
 // it is declared, or as this use has it.
 let raise_given :
-  bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32, u32, u32) -> raised_type ->
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32, u32, u32) -> u32 ->
     u32 -> u32 :=
   | b e call inputs types raised perhaps -> (
     let (head, base) := call;
@@ -436,13 +437,12 @@ let payload_marks : bytes -> u32 -> u32 -> u32 :=
 
 // The rows from i on are what goes into the payload, or into one of several. The table
 // ends at row start again.
-let raise_rows : bytes -> raised_type -> u32 -> u32 -> u32 -> u32 :=
+let raise_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e raised i start at -> (
     let _ := match raised with
-      | raises_none   -> 0
-      | raises_some   ->
-        note_raised_loan e + note_caught e i all_loans + note_loans e i at
-      | raises_type _ -> note_raised_loan e + raise_value e i at all_loans;
+      | 0 -> 0
+      | 1 -> note_raised_loan e + note_caught e i all_loans + note_loans e i at
+      | _ -> note_raised_loan e + raise_value e i at all_loans;
     store_word e 52 start
   )
 
@@ -516,13 +516,12 @@ let raise_spawned : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let raise_retained : bytes -> raised_type -> u32 -> u32 -> u32 -> u32 :=
+let raise_retained : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e raised base wanted at -> (
     let start := loan_count e;
     let _     := match raised with
-      | raises_none   -> 0
-      | raises_some   -> copy_retained e base start wanted
-      | raises_type _ -> copy_retained e base start wanted;
+      | 0 -> 0
+      | _ -> copy_retained e base start wanted;
     raise_rows e raised start start at
   )
 

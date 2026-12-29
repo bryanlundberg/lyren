@@ -8,15 +8,6 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// Whether a holder will use its loans in any case: a value does, and so do the
-// drop of what a pattern left in the subject and the tasks of a scope.
-let in_use : u32 -> bool :=
-  | holder -> match holder with
-    | 0 -> true
-    | _ when holder = held_by_rest  -> true
-    | _ when holder = held_by_guard -> true
-    | _                             -> held_by_scope - 1 < holder
-
 // A use of a place meets the loans of it that share an element with the use. A
 // read or a reservation conflicts with the exclusive ones that have taken
 // effect, and an exclusive use with each. A move takes the storage, so it
@@ -61,32 +52,26 @@ let meet_loans : bytes -> u32 -> u32 -> elements -> place_use -> u32 -> u32 :=
 
 let conflicts : bytes -> u32 -> elements -> place_use -> bool :=
   | e i part use -> match use with
-    | reading  -> match in_effect e i with
-      | true  -> overlap part (loan_elements e i)
-      | false -> false
+    | reading  -> (
+      let active := match loan_holder e i with
+        | _ when opposite (mask_has (loan_flags e i) loan_exclusive) -> false
+        | 0 -> loan_mark e i = 0
+        | _ -> true;
+      match active with
+        | true  -> overlap part (loan_elements e i)
+        | false -> false
+    )
     | claiming -> match spared e i with
       | true  -> false
       | false -> overlap part (loan_elements e i)
     | taking   -> true
     | perhaps_taking -> true
-    | parting -> match lacks_elements (loan_elements e i) with
-      | true  -> true
-      | false -> overlap part (loan_elements e i)
-
-// A loan of no element shares none with a field, so nothing tells whose storage it has.
-let lacks_elements : elements -> bool :=
-  | part -> (
-    let elements (first, last, _) := part;
-    opposite (first < last)
-  )
-
-// Whether an exclusive loan has taken effect. The mark of one that a value
-// holds says that it waits for its call.
-let in_effect : bytes -> u32 -> bool :=
-  | e i -> match loan_holder e i with
-    | _ when opposite (mask_has (loan_flags e i) loan_exclusive) -> false
-    | 0 -> loan_mark e i = 0
-    | _ -> true
+    | parting -> (
+      let elements (first, last, _) := loan_elements e i;
+      match first < last with
+        | false -> true
+        | true  -> overlap part (loan_elements e i)
+    )
 
 // A use ends the loan of row i. A match may still read its subject, where the
 // loan is marked, see keep_lost.
@@ -105,9 +90,14 @@ let lose_loan : bytes -> u32 -> place_use -> u32 -> u32 :=
       | _ when held < held_by_arm   -> mask_has taken loan_aside
       | _ when held < held_by_scope -> false
       | _                           -> mask_has taken loan_aside;
+    let active := match held with
+      | 0 -> true
+      | _ when held = held_by_rest  -> true
+      | _ when held = held_by_guard -> true
+      | _                           -> held_by_scope - 1 < held;
     match true with
       | _ when aside              -> 0
-      | _ when in_use held        -> loan_conflict e (mask_has flags loan_doubtful) at
+      | _ when active             -> loan_conflict e (mask_has flags loan_doubtful) at
       | _ when held < held_by_arm -> make_stale e (held - 1) flags at
       | _ when opposite (held = held_by_subject) -> 0
       | _ when 0 < loan_mark e i                 -> 0
@@ -201,7 +191,12 @@ let capture_place : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
           | 1 -> clear_owing e made
           | 2 -> clear_owing e made
           | _ -> 0;
-        capture_environment e index made
+        let _ := match true with
+          | _ when opposite (copyable e ty) -> 0
+          | _ when opposite (updates_captured e made made held_by_capture) -> 0
+          | _ -> lend_elements e (index + 1) whole_place held_by_capture
+            (loan_taken + loan_exclusive + loan_slot);
+        0
       );
     let flags := match how = use_exclusive with
       | true  -> loan_taken + loan_exclusive
@@ -211,27 +206,13 @@ let capture_place : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
       | 1 when keeps_array e ty ->
         lend_elements e (index + 1) part held_by_capture flags
       | 2 -> lend_elements e (index + 1) part held_by_capture flags
-      | _ when copyable e ty -> capture_copy e index part
+      | _ when copyable e ty -> match is_mutable e (index + 1) with
+        | false -> 0
+        | true  ->
+          lend_elements e (place_read + index + 1) part held_by_capture loan_taken
       | 1 -> lend_elements e (index + 1) part held_by_capture flags
       | _ -> 0
   )
-
-// Where the place may change, a copy would hide a later write. So the value has a loan
-// of it, which leaves the scope of the place as a copy.
-let capture_copy : bytes -> u32 -> elements -> u32 :=
-  | e index part -> match is_mutable e (index + 1) with
-      | false -> 0
-      | true -> lend_elements e (place_read + index + 1) part held_by_capture loan_taken
-
-// A body that uses a function which changes what it captured needs that function
-// alone, as the function needs those places. It captures the loans from row i on
-// with it.
-let capture_environment : bytes -> u32 -> u32 -> u32 :=
-  | e index i -> match true with
-    | _ when opposite (copyable e (binding_type e index))      -> 0
-    | _ when opposite (updates_captured e i i held_by_capture) -> 0
-    | _ -> lend_elements e (index + 1) whole_place held_by_capture
-      (loan_taken + loan_exclusive + loan_slot)
 
 // How the function of a holder has the loan of a row.
 let captured_use := (

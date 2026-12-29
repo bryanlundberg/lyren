@@ -133,33 +133,30 @@ let opens_one : u32 -> bool :=
 let open_parameters : bytes -> u32 -> opening -> u32 -> u32 :=
   | e parameter way at -> match parameter with
       | 0 -> 0
-      | _ -> (
-        let _ := match type_kind e parameter = type_effect_parameter with
-          | true  -> open_effects e (type_effects e parameter * 16) at
-          | false -> (
-            let made := match way with
-              | opened_by_use t -> opened_low e t parameter at
-              | opened_for_any  -> any_parameter e parameter at;
-            store_word e (parameter + 12) made
-          );
+      | _ when type_kind e parameter = type_effect_parameter -> (
+        let variable := type_effects e parameter * 16;
+        let made     := new_type e type_effect_variable
+          (type_first e variable) (load_word e 56) 0 at;
+        let _ := store_word e (variable + 12) made;
         open_parameters e (type_second e parameter) way at
       )
-
-// The unknown of a parameter {a : type 0} stands for a type of level zero.
-let opened_low : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e t parameter at -> (
-    let unknown := opened_unknown e t parameter at;
-    let _       := match owes_low e parameter with
-      | true  -> add_note e unknown note_low
-      | false -> 0;
-    unknown
-  )
-
-let opened_unknown : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e t parameter at -> match true with
-    | _ when type_effects e t = parameter -> fresh_meta e at
-    | _ when option_inputs e (type_first e t) parameter false -> fresh_meta e at
-    | _ -> new_type e (type_meta + owned_only) 0 0 0 at
+      | _ -> (
+        let made := match way with
+          | opened_for_any  -> any_parameter e parameter at
+          | opened_by_use t -> (
+            let unknown := match true with
+              | _ when type_effects e t = parameter -> fresh_meta e at
+              | _ when option_inputs e (type_first e t) parameter false ->
+                fresh_meta e at
+              | _ -> new_type e (type_meta + owned_only) 0 0 0 at;
+            let _ := match owes_low e parameter with
+              | true  -> add_note e unknown note_low
+              | false -> 0;
+            unknown
+          );
+        let _ := store_word e (parameter + 12) made;
+        open_parameters e (type_second e parameter) way at
+      )
 
 // An input of type option a takes the option even when a is a loan. Require
 // at least one such input and check the rest: in option a -> a -> a the
@@ -178,15 +175,6 @@ let option_inputs : bytes -> u32 -> u32 -> bool -> bool :=
           | _ when holds e input parameter        -> false
           | _ -> option_inputs e rest parameter found
       )
-  )
-
-// An effect parameter of a local gets a variable that the use solves, which used_name
-// finds for this walk.
-let open_effects : bytes -> u32 -> u32 -> u32 :=
-  | e variable at -> (
-    let kind := type_effect_variable;
-    let made := new_type e kind (type_first e variable) (load_word e 56) 0 at;
-    store_word e (variable + 12) made
   )
 
 let any_parameter : bytes -> u32 -> u32 -> u32 :=
@@ -268,22 +256,19 @@ let pass_polymorphic : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         let at    := node_start b node;
         let _     := mark_local e (unwrapped b node) (found - 1);
         let whole := use_local b e (found - 1) whole_place how at;
-        match true with
-          | _ when unify_polymorphic e target (resolve e whole) -> true
-          | _ when lone_letters e target (resolve e whole)      -> false
-          | _ -> 0 < unsupported e missing_generic at
+        match unify_polymorphic e target (resolve e whole) with
+          | true  -> true
+          | false -> (
+            let first := type_second e target;
+            let other := type_second e (resolve e whole);
+            let lone  := match type_second e first + type_second e other with
+              | 0 -> parameter_sort e first = parameter_sort e other
+              | _ -> false;
+            match lone with
+              | true  -> false
+              | false -> 0 < unsupported e missing_generic at
+          )
       )
-
-// Whether two polymorphic types have one parameter each, of one sort. Then no other
-// order of the binders and no use of the second type makes the two agree.
-let lone_letters : bytes -> u32 -> u32 -> bool :=
-  | e left right -> (
-    let first := type_second e left;
-    let other := type_second e right;
-    match type_second e first + type_second e other with
-      | 0 -> parameter_sort e first = parameter_sort e other
-      | _ -> false
-  )
 
 let check_opened : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e node target how -> (

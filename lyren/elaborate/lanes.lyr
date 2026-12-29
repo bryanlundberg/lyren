@@ -131,31 +131,39 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
     match whole with
       | false -> unsupported e missing_expression (node_start b call)
       | true  -> match found with
-        | fills_lanes        -> synth_splat b e first second
-        | loads_lanes        -> loaded_lanes b e first
-        | stores_lanes       -> stored_lanes b e head first second
-        | counts_lanes       -> counted_lanes b e first
-        | asks_lanes _       -> asked_lanes b e first
+        | fills_lanes  -> (
+          let lanes := lane_count b e first missing_expression;
+          let ty    := synth b e second use_consume;
+          lanes_of e ty lanes missing_expression (node_start b second)
+        )
+        | loads_lanes  -> loaded_lanes b e first
+        | stores_lanes -> stored_lanes b e head first second
+        | counts_lanes -> match mask_operand b e first with
+          | 0 -> 0
+          | _ -> new_scalar e type_integer integer_exact (node_start b first)
+        | asks_lanes _ -> match mask_operand b e first with
+          | 0 -> 0
+          | _ -> prim type_bool
         | compares_lanes how -> compared_lanes b e first how
-        | joins_masks _      -> joined_masks b e first
-        | bounds_lanes _     -> bounded_lanes b e first
-        | roots_lanes        -> rooted_lanes b e first
-        | reads_lane         -> one_lane b e first second
-        | shuffles_lanes     -> shuffled_lanes b e first second
-        | shows_bits         -> recoded_lanes b e first false
-        | reads_bits         -> recoded_lanes b e first true
-        | selects_lanes      -> selected_lanes b e first
-        | other_call         -> 0
-  )
-
-// simd.splat n x : simd t n puts the x of type t into each of n lanes. The
-// evaluator reads the type off the value, so an x whose type is still open, as
-// that of 3 alone, is unsupported.
-let synth_splat : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e count value -> (
-    let lanes := lane_count b e count missing_expression;
-    let ty    := synth b e value use_consume;
-    lanes_of e ty lanes missing_expression (node_start b value)
+        | joins_masks _  -> match mask_operand b e first with
+          | 0  -> 0
+          | ty -> checked_as b e (next_sibling b first) ty
+        | bounds_lanes _ -> match vector_operand b e first with
+          | 0  -> 0
+          | ty -> checked_as b e (next_sibling b first) ty
+        | roots_lanes    -> (
+          let ty := vector_operand b e first;
+          match true with
+            | _ when ty = 0 -> 0
+            | _ when type_kind e (type_second e ty) - type_f16 < 3 -> ty
+            | _ -> unsupported e missing_expression (node_start b first)
+        )
+        | reads_lane     -> one_lane b e first second
+        | shuffles_lanes -> shuffled_lanes b e first second
+        | shows_bits     -> recoded_lanes b e first false
+        | reads_bits     -> recoded_lanes b e first true
+        | selects_lanes  -> selected_lanes b e first
+        | other_call     -> 0
   )
 
 // simd.eq x y, simd.lt_u x y, simd.lt x y and simd.le x y give a mask with a truth
@@ -167,38 +175,17 @@ let compared_lanes : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e left how -> (
     let at := node_start b left;
     let ty := resolve e (synth b e left use_consume);
+    let ok := match true with
+      | _ when opposite (is_lanes e ty) -> false
+      | _ when how = 0 -> integer_type e (type_second e ty)
+      | _ when how = 1 -> integer_form e (type_second e ty) - 1 < integer_signed
+      | _              -> true;
     match true with
-      | _ when elaborate_failed e       -> 0
-      | _ when opposite (is_lanes e ty) -> unsupported e missing_expression at
-      | _ when opposite (compares_lane e (type_second e ty) how) ->
-        unsupported e missing_expression at
+      | _ when elaborate_failed e -> 0
+      | _ when opposite ok        -> unsupported e missing_expression at
       | _ -> match checked_as b e (next_sibling b left) ty with
         | 0 -> 0
         | _ -> new_type e type_mask (type_first e ty / lane_span) 0 0 at
-  )
-
-let compares_lane : bytes -> u32 -> u32 -> bool :=
-  | e element how -> match how with
-    | 0 -> integer_type e element
-    | 1 -> integer_form e element - 1 < integer_signed
-    | _ -> true
-
-// simd.or m n and simd.and m n join two masks of one number of lanes.
-let joined_masks : bytes -> bytes -> u32 -> u32 :=
-  | b e left -> (
-    let ty := mask_operand b e left;
-    match ty with
-      | 0 -> 0
-      | _ -> checked_as b e (next_sibling b left) ty
-  )
-
-// simd.min x y and simd.max x y : simd t n -> simd t n -> simd t n.
-let bounded_lanes : bytes -> bytes -> u32 -> u32 :=
-  | b e left -> (
-    let ty := vector_operand b e left;
-    match ty with
-      | 0 -> 0
-      | _ -> checked_as b e (next_sibling b left) ty
   )
 
 // A vector of any scalar, or zero after a verdict.
@@ -209,17 +196,6 @@ let vector_operand : bytes -> bytes -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | _ when is_lanes e ty      -> ty
       | _ -> unsupported e missing_expression (node_start b node)
-  )
-
-// simd.sqrt v takes floating lanes of up to 64 bits.
-let rooted_lanes : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let ty := vector_operand b e node;
-    match ty with
-      | 0 -> 0
-      | _ -> match type_kind e (type_second e ty) - type_f16 < 3 with
-        | true  -> ty
-        | false -> unsupported e missing_expression (node_start b node)
   )
 
 // simd.lane k v : t for a simd t n and a decimal numeral k below n.
@@ -380,16 +356,3 @@ let stored_lanes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         apply_call b e head callee target 0
       )
   )
-
-// simd.any m and simd.all m : bool.
-let asked_lanes : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> match mask_operand b e node with
-    | 0 -> 0
-    | _ -> prim type_bool
-
-// simd.count_true m : nat. In the book its result joins a sum that ends with that
-// of iter.count, a nat by chapter 43.
-let counted_lanes : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> match mask_operand b e node with
-    | 0 -> 0
-    | _ -> new_scalar e type_integer integer_exact (node_start b node)

@@ -29,15 +29,6 @@ let possible_length := 3
 // This asks for a range check and proves no length after a write.
 let empty_origin := 2
 
-let begin_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index state value -> (
-    let origin := match true with
-      | _ when node_is_not b value tree_apply      -> 0
-      | _ when makes_vec b e (first_child b value) -> empty_origin
-      | _                                          -> 0;
-    put (e, elaborate_open + index + 1, state + origin)
-  )
-
 // Ask before lending the receiver. A write or mut xs[i] itself marks
 // xs as lent. A captured local can change before the body runs.
 let still_empty : bytes -> u32 -> bool :=
@@ -68,23 +59,25 @@ let note_vec_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when elaborate_failed e           -> 0
     | _ when node_is_not b head tree_name -> 0
     | _ when first = 0 -> 0
-    | _ -> match next_sibling b first with
-      | 0 -> 0
-      | target when 0 < next_sibling b target -> 0
-      | target when named_vec b e target = 0  -> 0
-      | _ when opposite (may_grow b e head)   -> 0
-      | target -> note_zero e (named_local b e target) possible_length
-
-let may_grow : bytes -> bytes -> u32 -> bool :=
-  | b e head -> (
-    let mark := meaning_mark e head;
-    match true with
-      | _ when opposite (declared_mark < mark) -> false
-      | _ when opposite (mark < prelude_mark)  -> false
-      | _ -> match only_clause b (declaration_value e (mark - declared_mark - 1)) with
-        | 0      -> false
-        | clause -> node_kind b (unwrapped b (clause_body b clause)) = tree_match
-  )
+    | _ -> (
+      let target := next_sibling b first;
+      match true with
+        | _ when target = 0                -> 0
+        | _ when 0 < next_sibling b target -> 0
+        | _ when named_vec b e target = 0  -> 0
+        | _ -> (
+          let mark   := meaning_mark e head;
+          let clause := match true with
+            | _ when opposite (declared_mark < mark) -> 0
+            | _ when opposite (mark < prelude_mark)  -> 0
+            | _ -> only_clause b (declaration_value e (mark - declared_mark - 1));
+          match true with
+            | _ when clause = 0 -> 0
+            | _ when node_kind b (unwrapped b (clause_body b clause)) = tree_match ->
+              note_zero e (named_local b e target) possible_length
+            | _                                                                    -> 0
+        )
+    )
 
 // The local found, counted from one, is lent alone or written at an offset.
 let require_mutable : bytes -> u32 -> u32 -> u32 :=
@@ -163,26 +156,18 @@ let read_text : bytes -> u32 :=
 
 let text_read : bytes -> u32 -> u32 -> u32 :=
   | e loan given -> (
-    let ty := resolve e given;
-    match type_kind e ty = type_str with
-      | false -> given
-      | true  -> match is_open_text e ty with
-        | true  -> lent_literal_type e loan ty
-        | false -> match has_note e loan note_reads with
-          | true  -> loan
-          | false -> given
-  )
-
-// A literal that a loan of a string is taken of is a string that ends with the call.
-let lent_literal_type : bytes -> u32 -> u32 -> u32 :=
-  | e loan open -> (
+    let ty   := resolve e given;
     let lent := resolve e (type_first e loan);
-    match lent = prim type_string with
-      | false -> open
-      | true  -> (
-        let _ := fix_text e open lent;
+    match true with
+      | _ when opposite (type_kind e ty = type_str) -> given
+      | _ when opposite (is_open_text e ty) -> match has_note e loan note_reads with
+        | true  -> loan
+        | false -> given
+      | _ when lent = prim type_string -> (
+        let _ := fix_text e ty lent;
         lent
       )
+      | _                              -> ty
   )
 
 // Whether this call can choose a loan for its result parameter.
@@ -426,23 +411,27 @@ let begin_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let kind := type_kind e ty;
     match true with
       | _ when elaborate_failed e -> 0
-      | _ when kind = type_vec    -> begin_vec b e index state (unwrapped b value)
-      | _ when state = 0          -> 0
-      | _ when kind = type_tail   -> put_mutable e index
+      | _ when kind = type_vec    -> (
+        let inner  := unwrapped b value;
+        let origin := match true with
+          | _ when node_is_not b inner tree_apply      -> 0
+          | _ when makes_vec b e (first_child b inner) -> empty_origin
+          | _                                          -> 0;
+        put (e, elaborate_open + index + 1, state + origin)
+      )
+      | _ when state = 0        -> 0
+      | _ when kind = type_tail -> put_mutable e index
       | _ when opposite (may_change e ty) -> unsupported e missing_expression at
       | _ when loan_free e ty             -> put_mutable e index
       | _ when kind = type_guard          -> put_mutable e index
       | _ when keeps_any e (index + 1) 0  -> unclear_region e reason_mutable_loan at
       | _ when only_functions e ty        -> put_mutable e index
-      | _ when holds_kind e ty type_meta  -> put_open    e index
-      | _                                 -> unclear_region e reason_mutable_loan at
-  )
-
-let put_open : bytes -> u32 -> u32 :=
-  | e index -> (
-    let _     := put_mutable e index;
-    let place := elaborate_open + index + 1;
-    put (e, place, get (e, place) + place_open)
+      | _ when holds_kind e ty type_meta -> (
+        let _     := put_mutable e index;
+        let place := elaborate_open + index + 1;
+        put (e, place, get (e, place) + place_open)
+      )
+      | _                                -> unclear_region e reason_mutable_loan at
   )
 
 // The locals from index on end here.

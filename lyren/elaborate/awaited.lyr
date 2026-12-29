@@ -488,31 +488,37 @@ let record_with : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e member index found -> match true with
     | _ when index = declaration_count e   -> found
     | _ when opposite (elaborate_step e 0) -> 0
-    | _ -> match declares_field b e index member with
-      | false -> record_with b e member (index + 1) found
-      | true  -> match found with
-        | 0 -> record_with b e member (index + 1) (index + 1)
-        | _ -> 0
-
-let declares_field : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e index member -> (
-    let value := declaration_value e index;
-    let first := record_elements b value;
-    match true with
-      | _ when first = 0                -> false
-      | _ when labeled_constant b value -> false
-      | _                               -> 0 < explicit_field b first member
-  )
+    | _ -> (
+      let value := declaration_value e index;
+      let first := record_elements b value;
+      let has   := match true with
+        | _ when first = 0                -> false
+        | _ when labeled_constant b value -> false
+        | _                               -> 0 < explicit_field b first member;
+      match true with
+        | _ when opposite has -> record_with b e member (index + 1) found
+        | _ when found = 0    -> record_with b e member (index + 1) (index + 1)
+        | _                   -> 0
+    )
 
 // An input for which no use states a polymorphic type has one type for all its uses.
 // The clause alone may prove that none fits.
 let bind_untold : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e name clause -> match self_call b e name clause (name + 20) with
-    | 0 when incompatible_calls b e name clause ->
-      reject_rule e rule_type (node_start b name)
-    | 0 -> await_type b e name 0
-    | _ when unread_demand b e name clause (name + 20) -> await_type b e name 0
-    | call -> reject_rule e rule_type (node_start b call)
+  | b e name clause -> (
+    let body := unwrapped b (clause_body b clause);
+    let call := self_call b e name clause (name + 20);
+    let bad  := match true with
+      | _ when 0 < call -> false
+      | _ when opposite (node_kind b body = tree_tuple)               -> false
+      | _ when opposite (first_child b (first_child b clause) = name) -> false
+      | _ when 0 < next_sibling b name -> false
+      | _ -> compare_calls b e name (first_child b body) 0 false;
+    match call with
+      | 0 when bad -> reject_rule e rule_type (node_start b name)
+      | 0          -> await_type b e name 0
+      | _ when unread_demand b e name clause (name + 20) -> await_type b e name 0
+      | _ -> reject_rule e rule_type (node_start b call)
+  )
 
 // The first call from the record at on that passes the input to itself, as x x, or zero.
 // Its type would be a function that takes that same type, so it would contain itself.
@@ -520,18 +526,17 @@ let self_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e name clause on -> match true with
     | _ when on = clause -> 0
     | _ when opposite (elaborate_step e (node_start b name)) -> 0
-    | _ when applies_itself b name on -> on
-    | _                               -> self_call b e name clause (on + 20)
-
-let applies_itself : bytes -> u32 -> u32 -> bool :=
-  | b name node -> (
-    let head := first_child b node;
-    match true with
-      | _ when opposite (node_kind b node = tree_apply) -> false
-      | _ when names_input b name (unwrapped b head)    ->
-        passes_itself b name (next_sibling b head)
-      | _                                               -> false
-  )
+    | _ when opposite (node_kind b on = tree_apply) ->
+      self_call b e name clause (on + 20)
+    | _ -> (
+      let head := first_child b on;
+      let self := match names_input b name (unwrapped b head) with
+        | true  -> passes_itself b name (next_sibling b head)
+        | false -> false;
+      match self with
+        | true  -> on
+        | false -> self_call b e name clause (on + 20)
+    )
 
 let passes_itself : bytes -> u32 -> u32 -> bool :=
   | b name argument -> match argument with
@@ -561,27 +566,23 @@ let unread_demand : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 let may_demand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e name clause head argument place -> match argument with
       | 0 -> false
+      | _ when opposite (names_input b name (unwrapped b argument)) ->
+        may_demand b e name clause head (next_sibling b argument) (place + 1)
       | _ -> (
-        let open := match names_input b name (unwrapped b argument) with
-          | true  -> opposite (takes_one_type b e name clause head place)
-          | false -> false;
-        let next := next_sibling b argument;
-        match open with
-          | true  -> true
-          | false -> may_demand b e name clause head next (place + 1)
+        let one := match declared_callee b e name clause head with
+          | 0 -> false
+          | declared -> (
+            let domain := input_at e (check_declaration b e (declared - 1)) place;
+            match true with
+              | _ when domain = 0 -> false
+              | _ when type_kind e (resolve e domain) = type_meta -> false
+              | _ -> opposite (polymorphic e domain)
+          );
+        match one with
+          | false -> true
+          | true  ->
+            may_demand b e name clause head (next_sibling b argument) (place + 1)
       )
-
-// Whether a declared function is known to take an input that is not polymorphic.
-let takes_one_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e name clause head place -> match declared_callee b e name clause head with
-    | 0 -> false
-    | declared -> (
-      let domain := input_at e (check_declaration b e (declared - 1)) place;
-      match true with
-        | _ when domain = 0 -> false
-        | _ when type_kind e (resolve e domain) = type_meta -> false
-        | _ -> opposite (polymorphic e domain)
-    )
 
 // The declaration that the head of a call names, counted from one, or zero. No name in
 // the clause around the input hides it.
@@ -591,18 +592,6 @@ let declared_callee : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when 0 < find_local b e head                 -> 0
     | _ when binds_from b e head clause 0 (name + 20) -> 0
     | _                                               -> find_declaration b e head
-
-// Suggestions can depend on a later caller. Only the clause itself can prove that
-// its calls have no common monomorphic input, after whole-function demands failed.
-let incompatible_calls : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e name clause -> (
-    let body := unwrapped b (clause_body b clause);
-    match true with
-      | _ when opposite (node_kind b body = tree_tuple)               -> false
-      | _ when opposite (first_child b (first_child b clause) = name) -> false
-      | _ when 0 < next_sibling b name -> false
-      | _ -> compare_calls b e name (first_child b body) 0 false
-  )
 
 let compare_calls : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
   | b e name field known conflict -> match field with
