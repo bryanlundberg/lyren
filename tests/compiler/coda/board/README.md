@@ -42,6 +42,12 @@ group size one. Count each fixed module once per lane across the four tables.
 The two schedules needed 855 and 1,722 preparations respectively. This counts
 work before lowering and emulation.
 
+The [Linux run](https://github.com/ubugeeei-prod/lyren/actions/runs/52569349021/job/162657029713)
+visited 648, 643, 636, 632, 632, 632, 624 and 619 rows in lane order. These
+counts include the short groups at the ends of the tables. Suite 81 passed in
+62,634 ms. Compare the other emulated suites in the same job before attributing
+a change in total time to the board.
+
 ## Input and output
 
 A board gives a program no input and takes no output, so the lowerer refuses a module that
