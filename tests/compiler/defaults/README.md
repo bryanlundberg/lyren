@@ -53,6 +53,13 @@ checker and solver as the fixtures. The verdict must be exactly
 only on a zero exit with empty stderr. A failed generator can still have
 written a partial source.
 
+For these three programs `observe --bind DIR/` takes that source on
+stdin. It pipes `request --runtime PATH` into the same wide binder as
+the seed builds. The filter writes the runtime, one LF and the generated
+source, even when the runtime already ends in LF. Only the seed builds
+write the combined source to disk. A failed copy or binder prevents
+linking, even if the other stage succeeds.
+
 The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
 The program writes the tree to `defaults-image` and the checked
@@ -387,6 +394,9 @@ printf 'cannot assemble unknown defaults program\n' | cmp - "$w/error"
 cmp tests/compiler/defaults/rows.txt "$w/listing"
 tools=$(dirname "$lyr")/workspace-tools
 fixture=lyren/.x/tests/defaults/direct.lyr
+printf 'runtime\n' > "$w/runtime"
+printf 'a\000b' | "$w/request" --runtime "$w/runtime" > "$w/joined"
+printf 'runtime\n\na\000b' | cmp - "$w/joined"
 printf 't\000b' > "$w/table"
 printf 's\000d' > "$w/solved"
 printf 'i\000m' | "$w/request" P "$w/table" "$w/solved" > "$w/generator-input"
