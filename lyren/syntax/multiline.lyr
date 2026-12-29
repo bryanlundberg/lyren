@@ -49,28 +49,36 @@ let lex_next_line : bytes -> u32 -> u32 :=
     | _                                  -> i
 
 // A run before a line break opens a multiline string unless it closes the text of a
-// run of as many quotes that opened none, as the second run of """a""" does. Then it
-// is an error token too, and the lines below it stay code. The run before it is an
-// error already, so no valid source reads otherwise.
+// run of as many quotes that opened none, as the second run of """a""" does, or stands
+// in that text. Then it is an error token too, and the lines below it stay code. The
+// run before it is an error already, so no valid source reads otherwise.
 let lex_run : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32) :=
   | b i first n width text -> (
     let kept := load_word b kept_width;
     let _    := store_word b kept_width 0;
     match lex_closes_text b i width kept with
-      | true  -> (token_error, i + width)
       | false -> lex_block b first first n width text
+      | true  -> (
+        // A run with fewer quotes is text of the string that blanks kept from opening,
+        // as it would be had that opened, so the kept run still waits for its width.
+        let _ := match width < kept with
+          | true  -> store_word b kept_width kept
+          | false -> 0;
+        (token_error, i + width)
+      )
   )
 
 // Runs that opened none pair up from the start of their line, so a run closes one
 // after an odd number of them. It has to start a token, as register 36 says, so a run
 // in the hole of a well-formed literal never pairs with one outside it. A run alone on
-// its line closes the run before it if blanks kept that from opening, see lex_unopened.
+// its line closes the run before it if blanks kept that from opening, see lex_unopened,
+// and stands in its text if it has fewer quotes.
 let lex_closes_text : bytes -> u32 -> u32 -> u32 -> bool :=
   | b i width kept -> match load_word b 36 with
     | start when start = i -> (
       let line := lex_line_start b i;
       match lex_indent_end b line with
-        | indent when indent = i -> kept = width
+        | indent when indent = i -> width < kept + 1
         | _ -> lex_refused_runs b (token_count b) line i width 0 % 2 = 1
     )
     | _                    -> false
