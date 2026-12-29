@@ -287,6 +287,6 @@ move is unsupported.
 A write after a move of a value that has an array or a function in it,
 one through a `mut` of a slot that a field of a sum or the result of a call lends,
 `ref a` for one made for the call, one made for a loan behind an owned argument, a
-function with owners in one of these, in a sum, a tuple, an option or a result, one that `main`
+function with owners in one of these, in a sum, an option or a result, one that `main`
 gives, and a value of more than 40 words are unsupported. An attempt that a sequence
 discards may give one.

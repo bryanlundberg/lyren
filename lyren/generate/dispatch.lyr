@@ -105,6 +105,7 @@ let function_for : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> (
       let code  := shape_code g ty;
       let own   := filled_row g code ty at;
+      let _     := join_inputs b code (supplied_count g ty + part_count g wanted - 1);
       let first := first_input g b code;
       let next  := input_after b first (supplied_count g ty);
       let told  := tell_inputs g b own first next wanted 0 at;
@@ -119,6 +120,32 @@ let function_for : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             | _ when generation_failed g       -> 0
             | _ when opposite (chosen g found) -> 0
             | _                                -> fitting_function g b found wanted at
+        )
+    )
+
+// | m -> (| n -> e) runs nothing between its inputs, so where a place gives count of
+// them at once the clause is | m n -> e. The code of a declaration is no node of a clause.
+let join_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b code count -> match true with
+    | _ when code < syntax_node_base -> 0
+    | _ when opposite (node_kind b code = tree_clauses) -> 0
+    | _ when 0 < next_sibling b (first_child b code)    -> 0
+    | _ -> (
+      let patterns := first_child b (first_child b code);
+      let first    := first_child b patterns;
+      let inner    := unwrapped b (next_sibling b patterns);
+      let clause   := first_child b inner;
+      match true with
+        | _ when first = 0 -> 0
+        | _ when count < siblings b first 0 + 1              -> 0
+        | _ when opposite (node_kind b inner = tree_clauses) -> 0
+        | _ when 0 < next_sibling b clause                -> 0
+        | _ when first_child b (first_child b clause) = 0 -> 0
+        | _ -> (
+          let more := first_child b clause;
+          let _    := store_word b (last_sibling b first + 16) (first_child b more);
+          let _    := store_word b (patterns + 16) (next_sibling b more);
+          join_inputs b code count
         )
     )
 
@@ -318,16 +345,21 @@ let keeps_call : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ -> node_end b argument < node_end b node + 1
   )
 
-// A function value goes into the place that its node was told of, if any.
+// A function value goes into the place that its node was told of, if any. One with
+// owners cannot, since a place copies. It stays the instance that the arrow chooses, which
+// only a tuple keeps, see tuple_future.
 let into_place : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node ty operand -> match is_function ty with
     | false -> (ty, operand)
     | true  -> (
       let wanted := marked_type g b node;
       match true with
-        | _ when wanted = any_place -> kept_value g b node ty operand
-        | _ when is_stored wanted   -> store_function g b node ty operand wanted
-        | _                         -> (ty, operand)
+        | _ when wanted = any_place          -> kept_value g b node ty operand
+        | _ when opposite (is_stored wanted) -> (ty, operand)
+        | _ when owned ty -> match function_for g b ty wanted (node_start b node) with
+          | 0     -> not_lowered g (node_start b node)
+          | known -> (known, operand)
+        | _               -> store_function g b node ty operand wanted
     )
 
 // A value of another type where one of the place expected stands. The checker compared

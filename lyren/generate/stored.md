@@ -68,6 +68,31 @@ in places of one arrow are such a choice.
 - A letter may stand for a place, and the arrow in a type argument tells and takes
   letters: `fold : list (a -> a) -> a -> a` finds `a` from the list.
 
+### Functions that move
+
+A function that takes an owner it holds may run only once, and a place copies. So a part
+of a tuple keeps such a function as the value that it is, the words that it holds, and
+its type names the code. The tuple has [`owner_mark`](owners.md#value) then:
+
+- It moves as a whole, and a pattern takes the function out as a local that owns it. The
+  call ends the owners. If no call comes, they go with whatever holds the function last,
+  also on a failure, in the order of [function values](owners.md#function-values).
+- An arrow that the checker told for the part still chooses its instance.
+- A loan of the tuple gives a loan of the function, which nobody calls. To name it once
+  more is unsupported `expression`.
+- A function that owns arrays alone copies at each use, which no part of a tuple does, so
+  it is unsupported `expression`. So is one that moves in any other place, below.
+
+[TYP.TERM.153 to 167](../.x/tests/types/terms/held_owners.lyr) check when each owner goes.
+
+### Inputs one after the other
+
+`| m -> (| n -> e)` runs nothing between its inputs, and the arrow of its place gives
+both at once. So a clause that goes into a place, or a function that moves in a tuple, is
+read as `| m n -> e`, see `join_inputs` in [dispatch.lyr](dispatch.lyr). A clause that does
+something before it gives the inner one stays unsupported there, as does one that writes
+its result. [TYP.TERM.122 and 168 to 171](../.x/tests/types/terms/) show it.
+
 ## Call
 
 - Each arrow with a place has one S0 function, its dispatcher, as `lrs7` after its
@@ -132,7 +157,8 @@ The restrictions below apply to copyable places.
 
 | Form | Verdict |
 | --- | --- |
-| A function that takes a captured owner, so that it may run only once | unsupported `expression` |
+| A function that takes a captured owner, so that it may run only once, but as a part of a tuple | unsupported `expression` |
+| A clause that runs steps before it gives another clause, as `\| m -> (let k := m * 2; \| n -> n * k)` | unsupported `expression` |
 | A function that holds more than three words where nothing written tells it, as `a` and `b` of `let (a, b) := both ();` that are `u64` | unsupported `expression` |
 | A function that holds more than three words and reaches a stored higher-order function through an intermediate function, as `through i cb` calling `fs[i] cb`, since only syntactic call sites are measured | unsupported `expression` |
 | One that holds more than 13 words | unsupported `expression` |
@@ -174,8 +200,8 @@ end. Two ways are open:
 
 The checker refuses the first form in a place with a written arrow, where the function
 may be called again, and accepts it where none is written and one call follows, as in
-`match some (| (n : u32) -> n + eat b) with | some f -> f 1 | none -> 0`. An option, a
-tuple and a record hold no other owner here either.
+`match some (| (n : u32) -> n + eat b) with | some f -> f 1 | none -> 0`. An option, an
+array and a record hold no function with an owner here either, and a tuple does.
 
 ### From the build
 
