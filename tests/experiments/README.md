@@ -113,20 +113,23 @@ The same terminators drive the assembly text and the reachability check.
 Remove each required true edge in turn and search for a
 path to the use. In G both tests dominate. M branches on a flag instead of
 `3 < n`. In J the flag can bypass that test and join the other path.
+W keeps the lower bound and substitutes the flag for `x < n - 3`.
 Separately, over all byte pairs, `x < n - 3` admits 759 counterexamples to
 the replacement without the guard and zero with it.
 
-The actual 32-bit `ranges` output must match the proposed graph in G and
-the input in M and J byte for byte. Verify all nine modules. Compare eight
-executions per graph, including wrap boundaries. At `x = n = 0` and flag 1, both bad
-proposals change 0 to 1. An inconclusive run stops the experiment.
+The runner uses `cmp` before disassembly to check the 32-bit `ranges` output
+byte for byte against the proposal in G and the input in M, J and W.
+Verify all twelve modules. Compare nine executions per graph, including
+wrap boundaries. At `x = n = 0` and flag 1, the proposals for M and J
+change 0 to 1. W needs a different witness. At `x = 1`, `n = 4` and flag 1,
+the sum equals the bound and W alone reaches the comparison. Its proposal
+changes 0 to 1. An inconclusive run or a change by the pass stops the experiment.
 The byte sweep alone cannot establish a theorem for 32 bits.
 [Suite 52](../compiler/coda/graph/README.md#passes) compiles the standalone
 [writer](window.lyr) with C0. Its [model](window/model.lyr) uses full Lyren
 and compares wrapping bytes directly. The [suite inputs](../compiler/inputs.lyr)
 include the model and its configuration so that the suite can reuse the S0
-written by `next_module`. Suite 52 also checks W, where the flag replaces
-the window test and the lower bound still holds.
+written by `next_module`.
 Keep the two generators in agreement for each shape (`G`, `M`, `J`, `W`) and
 request (`I` for input, `P` for proposal, `V` for validation).
 
