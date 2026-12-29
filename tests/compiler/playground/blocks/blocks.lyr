@@ -1,19 +1,45 @@
 // Check one Base64 script body independently of the page generator.
-// A successful comparison leaves the closing tag for the caller to check.
+// A frame consumes both tags and the newline before the next script.
 let env.core.(
   arith.(div, mod),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(diverge),
   num.(u32),
+  option.(none, option, some),
   text.(bytes),
 )
+
+let env.std.text.rules.substrings.(is_at, next_span)
 
 let {pub} block := (
   | matched u32
   | truncated
   | different
+  | misplaced_block
 )
+
+// Each module starts exactly where its predecessor left off. Looking
+// for the next matching name could skip a duplicate of a later slot.
+let {pub} frame : bytes -> bytes -> u32 -> bytes -> bytes -> block / diverge :=
+  | html wasm start opening closing when is_at opening html start -> (
+    match compare_block html wasm (start + slice.len opening) with
+      | matched end when is_at closing html end -> matched (end + slice.len closing)
+      | matched _ -> misplaced_block
+      | other     -> other
+  )
+  | _ _ _ _ _ -> misplaced_block
+
+// The first closing tag after the worker must lead directly to the
+// module script. A later copy of the worker cannot supply its checks.
+let {pub} worker_end :
+  bytes -> u32 -> bytes -> bytes -> bytes -> option u32 / diverge :=
+  | html start worker close transition when is_at worker html start -> (
+    match next_span close html (start + slice.len worker) with
+      | some (at, _) when is_at transition html at -> some at
+      | _                                          -> none
+  )
+  | _ _ _ _ _ -> none
 
 let {pub} compare_block : bytes -> bytes -> u32 -> block / diverge :=
   | html wasm start -> groups html wasm start 0

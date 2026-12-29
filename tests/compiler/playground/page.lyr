@@ -8,10 +8,10 @@ let env.package.compiler.book.content.(find_text, whole_file)
 let env.package.compiler.book.scan.(prefix_at)
 let env.package.compiler.native.checks.(checked, digits, fail, require)
 let env.package.compiler.playground.blocks.(
-  compare_block, different, matched, truncated
+  different, frame, matched, misplaced_block, truncated, worker_end
 )
 let env.package.compiler.playground.escaped.(
-  editor_end, menu_start, pair_end, reference_matches, templates_start
+  editor_end, menu_start, pair_end, reference_matches, section_start
 )
 let env.package.compiler.playground.locate.(concat)
 let env.package.compiler.playground.programs
@@ -161,10 +161,10 @@ let check_catalog : bytes -> u32 -> u32 :=
   | html start -> (
     let tag    := "<template";
     let name   := "example-";
-    let _      := require (templates_start html start tag name) "first example";
+    let _      := require (section_start html start tag name) "first example";
     let stray  := "<div id=\"example-1-input\"></div>";
     let shadow := append_bytes stray tag;
-    let _      := match templates_start shadow (size stray) tag name with
+    let _      := match section_start shadow (size stray) tag name with
       | true  -> fail "Accepted an earlier example id"
       | false -> 0;
     let source := "<template id=\"example-0-program\">";
@@ -195,7 +195,12 @@ let check_templates : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Every block of a page built around one small module decodes to it.
 let {super} check_small_page : bytes -> bytes -> u32 :=
   | html module -> (
-    let first   := check_block html module "compiler" 0;
+    let start     := find_text html "<script" 0;
+    let first_tag := section_start html start "<script" "wasm-";
+    let _         := require first_tag "earlier module id";
+    let _ := require (section_start html start "<script" "worker") "earlier worker id";
+    let _ := refuse_duplicate 0;
+    let first   := check_block html module "compiler" start;
     let second  := check_block html module "backend"  first;
     let third   := check_block html module "locate"   second;
     let fourth  := check_block html module "inspect"  third;
@@ -205,30 +210,42 @@ let {super} check_small_page : bytes -> bytes -> u32 :=
     check_scripts html seventh
   )
 
-let check_block : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | html module name from -> (
-    let block   := "<script type=\"application/octet-stream\" id=\"wasm-";
-    let opening := concat block name "\">";
-    let start   := find_text html opening from + size opening;
-    match compare_block html module start with
-      | truncated     -> fail "Truncated module text."
-      | different     -> fail "Module text differs."
-      | matched after -> (
-        let _ := require (prefix_at html "</script>\n" after 0) name;
-        after
-      )
+// A different backend before the compiler must not be skipped.
+let refuse_duplicate : u32 -> u32 :=
+  | _ -> (
+    let compiler := module_open "compiler";
+    let backend  := module_open "backend";
+    let close    := "</script>\n";
+    let extra    := concat backend  "AA==" close;
+    let good     := concat compiler "AQ==" close;
+    match frame (append_bytes extra good) "\x01" 0 compiler close with
+      | misplaced_block -> 0
+      | _               -> fail "Accepted an earlier backend"
   )
+
+let module_open : bytes -> bytes :=
+  | name -> concat "<script type=\"application/octet-stream\" id=\"wasm-" name "\">"
+
+let check_block : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | html module name from ->
+    match frame html module from (module_open name) "</script>\n" with
+      | truncated       -> fail "Truncated module text."
+      | different       -> fail "Module text differs."
+      | misplaced_block -> fail name
+      | matched after   -> after
 
 // The scripts enforce the limits that the page states.
 let check_scripts : bytes -> u32 -> u32 :=
   | html from -> (
-    let worker  := "<script type=\"text/plain\" id=\"worker\">\n'use strict'\n";
-    let start   := find_text html worker from;
-    let layout  := find_text html "run(modules.format, source, 262144)"   start;
+    let worker     := "<script type=\"text/plain\" id=\"worker\">\n'use strict'\n";
+    let transition := "</script>\n<script type=\"module\">\n";
+    let (valid, script) := worker_end html from worker "</script>" transition;
+    let _       := require valid "worker script";
+    let layout  := find_text html "run(modules.format, source, 262144)"   from;
     let image   := find_text html "run(modules.compiler, source, 327684)" layout;
     let backend := find_text html ", 2097152)" image;
     let output  := find_text html "run(program, input, 65536)" backend;
-    let script  := find_text html "</script>\n<script type=\"module\">\n"  output;
+    let _       := require (output < script) "limits outside worker";
     let timer   := find_text html "setTimeout(() => halt(stopped), 10000)" script;
     let close   := find_text html "</script>\n</body>\n</html>\n" timer;
     require (close + 26 = size html) "page end"
