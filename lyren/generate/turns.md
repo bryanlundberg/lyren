@@ -114,11 +114,23 @@ and its captures. A call in an arm has to bind its result before adding
 those tags. A submitted child carries its [queue link](#selected-handles)
 and stays in its original scope. The arms must agree on the operation,
 field labels and layout, including the scope and result of each task.
-If a child already owns a handle, both arms can call the same function
-to build the group. This keeps the child's code and capture layout
-identical. [MEM.SHARE.613](../.x/tests/ownership/sharing/joins.lyr) checks
-that the awaited result and the unopened group each release their handle
-once. Distinct closures that capture owned handles remain unsupported.
+
+When a child owns a handle, the match first tries the concrete group.
+If the code differs, [the next pass](one_of.lyr) tags the children.
+[MEM.SHARE.613–616](../.x/tests/ownership/sharing/joins.lyr) check both
+paths. In 616 both arms call the same function, so ten empty children
+still take zero words.
+
+A [selected child](queues.lyr) that owns captures moves as a closure.
+Its first word selects the code. The remaining words hold the captures
+in their original order. The [dispatcher](dispatch.lyr) is specific to
+that product and the result type. Its [start frame](resumes.lyr) uses
+the product to release the captures if the child never runs. After a
+pause the running child owns its cleanup. See [failure and drop order
+in 617–618](../.x/tests/ownership/sharing/join_slots.lyr) and
+[cancellation in 619–620](../.x/tests/ownership/sharing/race_captures.lyr).
+Different capture types or counts in corresponding owned children still
+give unsupported `expression`, even when the result types agree.
 
 [RUN.UNIT.593–616](../.x/tests/evaluation/units/group_values.lyr) check
 selection, suspension, failure, cleanup and scope exit. In RUN.UNIT.613

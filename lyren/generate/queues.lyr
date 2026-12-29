@@ -80,6 +80,50 @@ let enter_task_path : bytes -> u32 :=
     before
   )
 
+// A selected child that owns captures is a one-shot closure, never a
+// copyable place. Its dispatcher takes just the tag and the captures.
+// Key it by their full product type and the result so every arm has
+// the same drop action, including cancellation before the first poll.
+let child_owner := 65530
+
+let selected_child : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node ty value -> match true with
+    | _ when opposite (is_function ty)              -> (ty, value)
+    | _ when opposite (holds_owner ty)              -> kept_value g b node ty value
+    | _ when 0 < dispatched g (shape_code g ty - 1) -> (ty, value)
+    | _ -> (
+      let at     := node_start b node;
+      let result := typed_result g b (shape_code g ty - 1) at;
+      let _      := wait_part g type_word at;
+      let count  := capture_types g ty 0 at;
+      let layout := close_product g 0 (count + 1) lacking_expression at;
+      let _      := wait_part g layout at;
+      let _      := wait_part g result at;
+      let place  := entry_kept g child_owner 2 at;
+      match generation_failed g with
+        | true  -> (0, 0)
+        | false -> (
+          let signature := type_stored_base + place * 128 + words_of layout;
+          let index     := dispatcher g b signature 0 at;
+          let tag       := arm_number g b ty index 0 at;
+          let draft     := new_shape g (index + 1) 0;
+          let _         := hold_type g draft 0 layout at;
+          let child     := close_shape g draft at;
+          let _         := push_unwind g 0 (constant_operand tag) at;
+          let _         := push_words g ty value 0 0 at;
+          (child, gather_words g b (words_of layout) at)
+        )
+    )
+
+// Ignore names and code identity. Keep the order and types of the captures.
+let capture_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty index at -> match index = part_count g ty with
+    | true  -> index
+    | false -> (
+      let _ := wait_part g (part_type g ty index) at;
+      capture_types g ty (index + 1) at
+    )
+
 // A local group can leave its records behind. Only a choice between
 // arms needs dispatcher tags for futures and queue links for tasks.
 let carry_group : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
@@ -109,7 +153,6 @@ let carry_task : bytes -> bytes -> (u32, u32) -> bool -> u32 -> (u32, u32) :=
       | _ when generation_failed g -> (0, 0)
       | _ when 0 < word -> match true with
         | _ when opposite choosing -> part
-        | _ when holds_owner ty    -> part
         | _ -> (
           let task := unpack_group g b word ty value node at;
           carry_group g b (type_task_base + task) true at

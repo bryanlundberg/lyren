@@ -262,3 +262,116 @@ let cancelled_cleanup := (
     native := pass,
   ),
 )
+
+// A loser drops its capture at the pause. The other choice never pauses.
+let paused_choice := (
+  id := "MEM.SHARE.619",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let choose :=
+      | flag -> match flag with
+        | true  -> (
+          let x := arc.new (token 1);
+          race (
+            future (
+              log "start";
+              give_turn ();
+              log "late";
+              x;
+              u32 1
+            ),
+            future (u32 2)
+          )
+        )
+        | false -> (
+          let x := arc.new (token 3);
+          race (
+            future (
+              log "early";
+              x;
+              u32 3
+            ),
+            future (u32 4)
+          )
+        )
+
+    let main :=
+      | () -> (
+        let a := (choose true).await;
+        let b := (choose false).await;
+        log "${a} ${b}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "closed 1", "early", "closed 3", "2 3"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Cancel a child before its first poll or let it win on the other path.
+let unpolled_choice := (
+  id := "MEM.SHARE.620",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let choose :=
+      | flag -> match flag with
+        | true  -> (
+          let x := arc.new (token 1);
+          race (
+            future (u32 1),
+            future (
+              log "late";
+              x;
+              u32 2
+            )
+          )
+        )
+        | false -> (
+          let y := arc.new (token 2);
+          race (
+            future (
+              give_turn ();
+              u32 3
+            ),
+            future (
+              log "winner";
+              y;
+              u32 4
+            )
+          )
+        )
+
+    let main :=
+      | () -> (
+        let a := (choose true).await;
+        let b := (choose false).await;
+        log "${a} ${b}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "winner", "closed 2", "1 4"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)

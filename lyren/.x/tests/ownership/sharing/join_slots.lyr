@@ -421,3 +421,87 @@ let after_failure := (
     native := pass,
   ),
 )
+
+// A failure discards the unpolled second child before the attempt returns.
+let held_sibling := (
+  id := "MEM.SHARE.617",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let work := match false with
+          | true  -> (
+            let x := arc.new (token 1);
+            join (future (u32 3), future x)
+          )
+          | false -> (
+            let y := arc.new (token 2);
+            join (
+              future (refuse 7),
+              future (
+                log "wrong";
+                y
+              )
+            )
+          );
+        let answer := with attempt
+          work.await;
+        match answer with
+          | err n -> log "caught ${n}"
+          | ok _  -> log "wrong"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "caught 7"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The two captures reach the result in order and drop in reverse.
+let held_pair := (
+  id := "MEM.SHARE.618",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let work := match false with
+          | true  -> (
+            let x := arc.new (token 1);
+            let p := arc.new (token 3);
+            join (future (x, p), future ())
+          )
+          | false -> (
+            let y := arc.new (token 2);
+            let q := arc.new (token 4);
+            join (future (y, q), future ())
+          );
+        let _ := work.await;
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 4", "closed 2", "end"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)

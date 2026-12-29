@@ -106,6 +106,10 @@ arm that gives a function tells the arrow.
   take. The next one is unsupported `expression`.
 - What a place does not hold is unsupported here too, see below.
 
+A [selected child of a join or race](turns.md#returned-groups) can own
+its captures. It uses the dispatcher once and keeps its drop action in
+the enclosing group. The restrictions below apply to copyable places.
+
 ## Not yet
 
 | Form | Verdict |
