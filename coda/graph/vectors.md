@@ -168,6 +168,16 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   common base subtract the scales first. With no variable term the
   shifted gap itself gives both bounds.
 
+  When a base is an AND or OR with a literal k, its possible bits
+  give a finer [progression](bit_facts.lyr). For AND the masks are
+  `(0, k)`, for OR they are `(k, 2^32 - 1)`. Let that progression be
+  `r + t*j`. A term `m*base + p` now starts at `m*r + p` and steps
+  by `m*t`. This holds modulo 2^32 even if the scale wraps. For a
+  shared base subtract the coefficients before taking this step.
+  [Scalar differences](evolution.lyr) use the same calculation.
+  Keep the original terms for sharing tests. Two bases with the same
+  low bits can still hold different values.
+
   For example, addresses `4*x` and `20*x` give a gap of `16*x`. With
   either bias the least possible word is 15. It clears the one-way
   test. With both orders, 15 means equal starts and the next possible

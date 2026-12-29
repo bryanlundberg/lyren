@@ -127,6 +127,28 @@ is unknown. A gap of 8 instead lets them meet after one turn in `catch`.
 Keep the checks for unsigned order in `ordered` and distinct inputs in
 `independent`.
 
+## Masked addresses
+
+Compare [masked_lanes](modules/masked_lanes.coda) and the
+[rewritten loops](modules/masked_lanes_less.coda). Check both the scalar
+rows in [flat.txt](flat.txt) and the vector rows in [vectors.txt](vectors.txt).
+
+In `aligned` both addresses have four clear low bits. In `shared`
+only two are clear but the difference of the scales is four. In
+`tagged` the starts are 16 bytes apart modulo 32 even though both
+low fields are 31. All three loops can drop the overlap test. In
+`near` the unsafe gap of four bytes must still copy 9 along the array.
+In `difference` the result is four times a word ending in binary
+`11`, so its low four bits give 12.
+
+In `many` alignment rules out all 55 hazards. Giving the fifth
+address only two clear bits restores ten tests. For timing, export
+just `many` and compare before and after `ranges dead abreast`.
+Pass 1024 turns and eleven addresses `4097*i` for i from 0 through
+10. The result must be 1. With addresses i instead, all eleven stores
+write the same location each round and the result must be 11. Check
+short runs separately. Four turns take the scalar path.
+
 ## Shared tests
 
 [Lane tests](modules/lane_tests.coda) checks the run-time guards that
