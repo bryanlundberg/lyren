@@ -337,7 +337,11 @@ let env.core.text.(str, string)
 let env.std.(iter.pull.(fold, take), str.(graphemes))
 
 let main :=
-  | () -> "e\u{301}日" |> graphemes |> take 1 |> fold "" append
+  | () ->
+    "e\u{301}日"
+      |> graphemes
+      |> take 1
+      |> fold "" append
 
 let append : string -> str -> string :=
   | made part -> "${made}${part}"
