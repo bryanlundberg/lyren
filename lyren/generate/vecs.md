@@ -69,7 +69,10 @@ value (2, 2, 7, 11)
   can still come from `rows[i]`. The [function value](arrows.lyr) keeps
   the binding of `a` open until that argument arrives.
   [vec_grouped](../../tests/compiler/placement/values/vec_grouped.lyr)
-  checks the lengths of the old vec and its replacement.
+  checks the lengths of the old vec and its replacement. If the first
+  row of a local vec is empty, a [later row](../../tests/compiler/placement/values/vec_later_row.lyr)
+  can still supply the element type. The outer vec owns a vec in each
+  slot throughout.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
