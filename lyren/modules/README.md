@@ -54,6 +54,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | `checked.add`, `checked.sub` and `checked.mul` of `u32` | A private helper such as `checked_add_at0` on first use. The suffix keeps `checked_add` free for the public API. |
 | `overflowing.add`, `overflowing.sub` and `overflowing.mul` of `u32` | The same overflow test as in the corresponding `checked` function, returning only the flag |
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
+| [Signed division](../.x/spec/16-division.md) through 32 bits | `word_divide_at0` divides magnitudes, adjusts `div` and `mod` for floor and wraps narrow quotients. The checker proves the divisor nonzero. |
 | A name of a type for another one | Nothing, unless it is public |
 | `x |> f a` | `f a x`. If `x` is not a name or a numeral, it gets a name first, so it still runs first. |
 | A private function with [one or two failures](#two-failures) | A result tuple, or a nested result with one flag per failure type |

@@ -61,7 +61,7 @@ Each of these changes to the writer made the suite fail:
 | Drop a changed record when binding a match | `bound_write`, `bound_unit_write` |
 | Count just the records in the result of a bound match | `bound_result_too_wide` |
 | Accept every effect | `log_requested` |
-| Divide signed numbers | `signed_division` |
+| Round both quotients toward zero or skip narrow wrapping | `signed_division` |
 | Leave out the clauses of `new t with` | `several_clauses` |
 | Leave out the check of any one kind of input | a run with a letter |
 | Check a signed number as an unsigned one | the last run |
