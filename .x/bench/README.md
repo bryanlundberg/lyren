@@ -202,7 +202,9 @@ allows another digit only when the value so far is at most 429496728.
 The reader uses the [record store](../../lyren/build/native/records.lyr)'s
 32 KiB transfer window. It carries the value across window boundaries
 until a delimiter or the end of the record. Only then does a zero wall
-time fail. A zero disk or RSS reading is valid.
+time fail. A disk or RSS reading must start with a digit. An explicit
+zero is valid, even if the delimiter starts the next window. An empty
+record or leading whitespace fails before the report can use the value.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_measurements.lyr`
 to check delimiters, split digits, clipped windows and the exact overflow boundary.
 

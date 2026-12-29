@@ -84,7 +84,12 @@ let {pub} probe_unit := (
 )
 
 let {pub} read_probe : probe_unit -> ref (slice u8) -> measurement / diverge :=
-  | unit text -> finish unit (read_measurement text)
+  | unit text -> (
+    let size := slice.len text;
+    match record_window unit text (0, size) size first_window with
+      | complete result -> result
+      | more_digits n   -> finish unit (measured n)
+  )
 
 let finish : probe_unit -> measurement -> measurement :=
   | nanoseconds (measured 0) -> missing_time
@@ -99,6 +104,26 @@ let {pub} measurement_step := (
   | more_digits u32
   | complete    measurement
 )
+
+// An explicit zero is a valid KiB reading. A delimiter before any
+// digit is a missing reading, even if the record itself is empty.
+let {pub} probe_prefix := (
+  | first_window
+  | digits_seen u32
+)
+
+let {pub} record_window :
+  probe_unit -> ref (slice u8) -> (u32, u32) -> u32 -> probe_prefix ->
+    measurement_step / diverge :=
+  | kibibytes text (start, count) left first_window
+    when 0 < count ∧ start < slice.len text -> (
+      match text[start] with
+        | c when c < 33 -> complete not_decimal
+        | _             -> probe_window kibibytes text (start, count) left 0
+    )
+  | kibibytes _ _ _ first_window            -> complete not_decimal
+  | nanoseconds text span left first_window -> probe_window nanoseconds text span left 0
+  | unit text span left (digits_seen n)     -> probe_window unit text span left n
 
 // Read only the occupied bytes in the record store's transfer window.
 // Finish at the first delimiter or the record end. A window of zeros
