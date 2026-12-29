@@ -360,6 +360,13 @@ handler the program goes on with the registers that stand on the stack then. An 
 is neither in the memory nor in what is reserved stops the run, and so does a fault without
 a handler.
 
+When an i64 sum is smaller in unsigned order than either addend, it
+carried. [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) looks
+for this comparison, a zero extension and an addition to the high word
+immediately after the low sum. If only the high addition needs the bit,
+`adds` sets C and `adc` adds C to the high word. Keeping the low sum
+live ensures that the flags are set. Slot accesses preserve them.
+
 [Two-word sums](../graph/modules/carry_words.coda) check carry out of
 bit 63, a carry only out of bit 31, high-word wrap, and the case where
 the low word has no other reader. The model remembers only C from

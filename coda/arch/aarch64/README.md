@@ -28,15 +28,6 @@ words with those of an assembler, which takes no part in a build.
 
 ## Operations
 
-When an i64 sum is smaller in unsigned order than either addend, it
-carried. [scales.lyr](scales.lyr) recognizes a sum, this comparison, a
-zero extension and an addition to the high word, in order in one block.
-If only that addition needs the bit, `adds` sets C and `adc` adds C
-to the high word. The high sum still reads the low one so the flag
-producer survives even when only the high word is returned. The two
-instructions can be separated by spill loads and stores, which leave
-the flags alone. See [the cases](../../../tests/compiler/coda/graph/modules/carry_words.coda).
-
 [forms.lyr](forms.lyr) lets sums, differences and comparisons hold 0 to 4095,
 that many pages of 4096, or −4095 to −1. A negative comparison uses `cmn`.
 Division by zero traps in Coda and gives zero here, so the code checks the
@@ -641,7 +632,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
-| [scales.lyr](scales.lyr) | Shifted operands, signed comparisons and [rotations](../../machine/rotations.lyr) |
+| [scales.lyr](scales.lyr) | Shifted operands, signed comparisons, [carries](../../../tests/compiler/coda/graph/modules/carry_words.coda) and [rotations](../../machine/rotations.lyr) |
 | [patterns.lyr](patterns.lyr) | Runs of ones that `and`, `orr` and `eor` can hold |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
