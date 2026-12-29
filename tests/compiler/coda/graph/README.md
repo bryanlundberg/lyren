@@ -435,8 +435,8 @@ These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
 - Each completed run of runs.txt, arithmetic.txt, brief.txt, actions.txt,
-  remaining_actions.txt, access_actions.txt, sends.txt, flat.txt, rewrites.txt,
-  data.txt, floats.txt, references.txt, atomics.txt, threads.txt, vectors.txt
+  remaining_actions.txt, access_actions.txt, loop_actions.txt, sends.txt, flat.txt,
+  rewrites.txt, data.txt, floats.txt, references.txt, atomics.txt, threads.txt, vectors.txt
   or features.txt keeps its output and units, including all 532 results in numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the operation
   on a literal, which a rule can change, with the operation on an input of the same

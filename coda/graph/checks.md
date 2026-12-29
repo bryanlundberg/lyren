@@ -564,7 +564,7 @@ iteration at equality when counting down.
 
 Compare [both forms](../../tests/compiler/coda/graph/modules/tagged_order_less.coda),
 [edits](../../tests/compiler/coda/graph/remaining.txt),
-[calls](../../tests/compiler/coda/graph/arithmetic.txt) and
+[calls](../../tests/compiler/coda/graph/loop_actions.txt) and
 [instruction counts](../../tests/compiler/coda/graph/steps.txt).
 
 ### Reusing a loop bound
