@@ -5,9 +5,9 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, put, size)
 let {pub} env.x.nightly.core.refs.(valid_date, valid_sha)
 let env.x.nightly.core.refs.(advance, invalid, row, search)
-let env.x.nightly.core.refs.(complete, prepare, record_serial, scan_with, valid_tag)
-let env.std.num.words.(places, write_digits)
-let env.std.text.copy.(concat)
+let env.x.nightly.core.refs.(complete, prepare, record_serial, scan_with, tag_layout)
+let env.std.num.words.(write_digits)
+let env.std.text.copy.(concat, into)
 
 let {pub} plan : bytes -> bytes -> bytes -> (u32, bool) :=
   | date sha refs -> match prepare date sha (size refs) with
@@ -18,18 +18,24 @@ let {pub} plan : bytes -> bytes -> bytes -> (u32, bool) :=
     )
 
 let {pub} tag : bytes -> u32 -> bytes :=
-  | date serial -> match valid_tag date serial with
-    | true  -> (
-      let n      := places 1 10 serial;
-      let digits := alloc n;
-      let (fits, _) := write_digits digits 10 n serial 0;
-      // Preserve the digit writer's bounds trap at the S0 boundary.
-      let _ := match fits with
-        | true  -> 0
-        | false -> put (digits, n, 0);
-      concat ["nightly-", date, ".", digits]
-    )
-    | false -> ""
+  | date serial -> (
+    let (valid, (n, digits)) := tag_layout date serial;
+    match valid with
+      | false -> ""
+      | true  -> (
+        let text := alloc n;
+        let at   := into text "nightly-" 0 |> into text date |> into text ".";
+        let (fits, end) := write_digits text 10 digits serial at;
+        // Preserve the bounds trap if the two lengths ever disagree.
+        let exact := match fits with
+          | true  -> end = n
+          | false -> false;
+        let _ := match exact with
+          | true  -> 0
+          | false -> put (text, n, 0);
+        text
+      )
+  )
 
 // prepare only requests a scan for a nonempty listing. Finish the
 // read before borrowing the serial table for the write.

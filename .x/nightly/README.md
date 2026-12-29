@@ -96,7 +96,10 @@ alongside another buffer at the S0 boundary.
 The reader checks the prefix and calls the shared decimal reader.
 `record_serial` checks for a duplicate before finishing the last row.
 Only a fresh serial with another row pending tells the planner to continue.
-Check the two-slot table and invalid cursor cases with
+For a valid tag, `tag_layout` counts the 19 bytes of `nightly-YYYY-MM-DD.`
+and the decimal digits. The adapter allocates the final buffer once and
+writes the serial after the dot. The digit writer must end at the buffer
+length. Check the tag sizes, two-slot table and invalid cursor cases with
 `lyr exec --dialect full .x/nightly/core/check_refs.lyr`.
 The [offline tests](spec.lyr) cover collisions, both orders of a retry,
 the largest possible serial and failures after a match.
