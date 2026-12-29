@@ -55,11 +55,11 @@ add y (of x) = of (x ++ y)
   this repository, and `fnv.byte b h` adds a single byte. The key of a map in a program
   wants a [hash](../next/hash.md) of 64 bits.
 
-`crc32` takes two words per step. Each uses eight tables of 16 numbers, one
-for each group of four bits. The first word includes the running sum and
-its tables account for four more bytes. The second word uses the same
-tables as a single remaining word. [The streaming test](../../../tests/next/checksum/eights.lyr)
-checks every index against two separate four-byte updates.
+`crc32` takes a word and one more byte in a step. Each group of four
+bits contributes one table entry. Eight tables also serve a final word,
+and two more account for the first byte of a five-byte group.
+[The streaming test](../../../tests/next/checksum/eights.lyr) checks
+every index against two separate four-byte updates.
 `adler32` adds 5,552 bytes before it takes a remainder,
 the most for which no sum passes 32 bits. It takes eight of them in one step, as two
 words with the even and the odd bytes apart. Both look at the length once for a step.

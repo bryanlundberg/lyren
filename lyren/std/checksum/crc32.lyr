@@ -17,18 +17,17 @@ let {pub} of : bytes -> u32 :=
 let {pub} add : bytes -> u32 -> u32 :=
   | data sum -> groups data 0 (sum ^ 0xffffffff) ^ 0xffffffff
 
-// The second word does not depend on the previous sum. Divide it
-// in parallel with the first word followed by four zero bytes. XOR
-// combines the two contributions before the next group of eight.
+// Take a word and one more byte at once. Exactly four bytes left
+// can still go through the original word tables.
 let groups : bytes -> u32 -> u32 -> u32 :=
-  | data at sum when at < 4294967288 ∧ at + 7 < slice.len data -> (
+  | data at sum when at < 4294967291 ∧ at + 4 < slice.len data -> (
     let lo := word data[at] data[at + 1] data[at + 2] data[at + 3];
-    let hi := word data[at + 4] data[at + 5] data[at + 6] data[at + 7];
-    groups data (at + 8) (advanced (sum ^ lo) ^ divided hi)
+    let hi := u32 data[at + 4];
+    groups data (at + 5) (divided (sum ^ lo) hi)
   )
   | data at sum when at < 4294967292 ∧ at + 3 < slice.len data -> (
-    let next := word data[at] data[at + 1] data[at + 2] data[at + 3];
-    ones data (at + 4) (divided (sum ^ next))
+    let x := sum ^ word data[at] data[at + 1] data[at + 2] data[at + 3];
+    tail x
   )
   | data at sum -> ones data at sum
 
@@ -42,9 +41,21 @@ let ones : bytes -> u32 -> u32 -> u32 :=
   )
   | _ _ sum -> sum
 
+// The last byte contributes independently of the incoming sum.
+// Only the lowest byte of x needs tables beyond the four-byte ones.
+let divided : u32 -> u32 -> u32 :=
+  | x y -> (
+    let a := early_first[x & 15] ^ early_second[(x >> 4) & 15];
+    let b := first[(x >> 8) & 15] ^ second[(x >> 12) & 15];
+    let c := third[(x >> 16) & 15] ^ fourth[(x >> 20) & 15];
+    let d := fifth[(x >> 24) & 15] ^ sixth[(x >> 28) & 15];
+    let e := seventh[y & 15] ^ eighth[(y >> 4) & 15];
+    a ^ b ^ c ^ d ^ e
+  )
+
 // What 32 steps of the division make of a word. Each four bits of it add their own
 // part.
-let divided : u32 -> u32 :=
+let tail : u32 -> u32 :=
   | x -> (
     let low  := first[x & 15] ^ second[(x >> 4) & 15];
     let next := third[(x >> 8) & 15] ^ fourth[(x >> 12) & 15];
@@ -52,6 +63,21 @@ let divided : u32 -> u32 :=
     let high := seventh[(x >> 24) & 15] ^ eighth[(x >> 28) & 15];
     low ^ next ^ more ^ high
   )
+
+// Advance each entry of first and second by eight steps. Each step
+// shifts right by one and, if the bit shifted out was set, takes
+// the XOR with 0xedb88320.
+let early_first : array u32 16 := [
+  0x00000000, 0x3d6029b0, 0x7ac05360, 0x47a07ad0, 0xf580a6c0, 0xc8e08f70, 0x8f40f5a0,
+  0xb220dc10, 0x30704bc1, 0x0d106271, 0x4ab018a1, 0x77d03111, 0xc5f0ed01, 0xf890c4b1,
+  0xbf30be61, 0x825097d1
+]
+
+let early_second : array u32 16 := [
+  0x00000000, 0x60e09782, 0xc1c12f04, 0xa121b886, 0x58f35849, 0x3813cfcb, 0x9932774d,
+  0xf9d2e0cf, 0xb1e6b092, 0xd1062710, 0x70279f96, 0x10c70814, 0xe915e8db, 0x89f57f59,
+  0x28d4c7df, 0x4834505d
+]
 
 // The parts of the lowest four bits, of the next ones and so on. The lowest power of
 // the polynomial 0xedb88320 is the highest bit.
@@ -101,64 +127,4 @@ let eighth : array u32 16 := [
   0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4, 0x4db26158,
   0x5005713c, 0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4,
   0xa00ae278, 0xbdbdf21c
-]
-
-// Each early table is its four-byte counterpart advanced by 32 more
-// steps. Starting with the entry, repeat 32 times: shift right by one
-// and, if the bit shifted out was set, XOR with 0xedb88320.
-let advanced : u32 -> u32 :=
-  | x -> (
-    let low  := early_first[x & 15] ^ early_second[(x >> 4) & 15];
-    let next := early_third[(x   >> 8)  & 15] ^ early_fourth[(x >> 12) & 15];
-    let more := early_fifth[(x   >> 16) & 15] ^ early_sixth[(x  >> 20) & 15];
-    let high := early_seventh[(x >> 24) & 15] ^ early_eighth[(x >> 28) & 15];
-    low ^ next ^ more ^ high
-  )
-
-let early_first : array u32 16 := [
-  0x00000000, 0xccaa009e, 0x4225077d, 0x8e8f07e3, 0x844a0efa, 0x48e00e64, 0xc66f0987,
-  0x0ac50919, 0xd3e51bb5, 0x1f4f1b2b, 0x91c01cc8, 0x5d6a1c56, 0x57af154f, 0x9b0515d1,
-  0x158a1232, 0xd92012ac
-]
-
-let early_second : array u32 16 := [
-  0x00000000, 0x7cbb312b, 0xf9766256, 0x85cd537d, 0x299dc2ed, 0x5526f3c6, 0xd0eba0bb,
-  0xac509190, 0x533b85da, 0x2f80b4f1, 0xaa4de78c, 0xd6f6d6a7, 0x7aa64737, 0x061d761c,
-  0x83d02561, 0xff6b144a
-]
-
-let early_third : array u32 16 := [
-  0x00000000, 0xa6770bb4, 0x979f1129, 0x31e81a9d, 0xf44f2413, 0x52382fa7, 0x63d0353a,
-  0xc5a73e8e, 0x33ef4e67, 0x959845d3, 0xa4705f4e, 0x020754fa, 0xc7a06a74, 0x61d761c0,
-  0x503f7b5d, 0xf64870e9
-]
-
-let early_fourth : array u32 16 := [
-  0x00000000, 0x67de9cce, 0xcfbd399c, 0xa863a552, 0x440b7579, 0x23d5e9b7, 0x8bb64ce5,
-  0xec68d02b, 0x8816eaf2, 0xefc8763c, 0x47abd36e, 0x20754fa0, 0xcc1d9f8b, 0xabc30345,
-  0x03a0a617, 0x647e3ad9
-]
-
-let early_fifth : array u32 16 := [
-  0x00000000, 0xcb5cd3a5, 0x4dc8a10b, 0x869472ae, 0x9b914216, 0x50cd91b3, 0xd659e31d,
-  0x1d0530b8, 0xec53826d, 0x270f51c8, 0xa19b2366, 0x6ac7f0c3, 0x77c2c07b, 0xbc9e13de,
-  0x3a0a6170, 0xf156b2d5
-]
-
-let early_sixth : array u32 16 := [
-  0x00000000, 0x03d6029b, 0x07ac0536, 0x047a07ad, 0x0f580a6c, 0x0c8e08f7, 0x08f40f5a,
-  0x0b220dc1, 0x1eb014d8, 0x1d661643, 0x191c11ee, 0x1aca1375, 0x11e81eb4, 0x123e1c2f,
-  0x16441b82, 0x15921919
-]
-
-let early_seventh : array u32 16 := [
-  0x00000000, 0x3d6029b0, 0x7ac05360, 0x47a07ad0, 0xf580a6c0, 0xc8e08f70, 0x8f40f5a0,
-  0xb220dc10, 0x30704bc1, 0x0d106271, 0x4ab018a1, 0x77d03111, 0xc5f0ed01, 0xf890c4b1,
-  0xbf30be61, 0x825097d1
-]
-
-let early_eighth : array u32 16 := [
-  0x00000000, 0x60e09782, 0xc1c12f04, 0xa121b886, 0x58f35849, 0x3813cfcb, 0x9932774d,
-  0xf9d2e0cf, 0xb1e6b092, 0xd1062710, 0x70279f96, 0x10c70814, 0xe915e8db, 0x89f57f59,
-  0x28d4c7df, 0x4834505d
 ]
