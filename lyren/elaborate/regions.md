@@ -522,9 +522,21 @@ unsupported `region`, also in some correct programs:
   keeps one, may store a box in an older cell that it is lent or, unless it
   is a declared function, in one that it captured. So may an `await`. A
   counter in a cell that a local function keeps is refused in this way too.
-  The digits of a `nat` or an `int` and the bytes of a `string` count as a box does, also
-  [behind a `mut` input](../../tests/soundness/ownership/text_copy_stored_beyond_arena.lyr),
-  if the arena serves the call.
+- The digits of a `nat` or an `int` and the bytes of a `string` have no region in their
+  type. So no call that may request storage under a provider may
+  [give them](../../tests/soundness/ownership/text_copy_leaves_arena.lyr),
+  [raise them](../../tests/soundness/ownership/text_copy_raised.lyr) or store them in a
+  place that it is lent, [in a pair](../../tests/soundness/ownership/text_copy_stored_through_pair.lyr)
+  too, or that [a function captured](../../tests/soundness/ownership/text_copy_stored_by_closure.lyr).
+  Nor may an [`await`](../../tests/soundness/ownership/text_copy_awaited.lyr) or the
+  [initializer of a field](../../tests/soundness/ownership/text_copy_initialized.lyr).
+  This holds for a provider that is
+  [an input](../../tests/soundness/ownership/text_copy_stored_by_provider.lyr), and for a
+  place that [ends before the arena](../../tests/soundness/ownership/text_copy_taken_from_cell.lyr),
+  since what leaves it tells no arena. A text with holes requests nothing and has the same
+  type. So the refusal waits for the end of the unit, imported modules among it, and falls
+  away if nothing there copies a text or computes digits that may need storage, see
+  [MEM.TEXT.046](../.x/tests/ownership/text/copies.lyr).
 - The older cell of such a call or of a write may stand anywhere in the type of a local:
   behind a loan [in a pair](../../tests/soundness/ownership/cell_stored_through_pair.lyr),
   or behind a [counted handle](../../tests/soundness/ownership/cell_stored_through_clone.lyr)

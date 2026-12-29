@@ -111,18 +111,60 @@ let carried := (
   | carries_any
 )
 
-let carried_by : bytes -> u32 -> carried :=
-  | e ran -> match true with
-    | _ when payload_stores e (payloads_of e ran) -> carries_storage
+// Digits and texts count if unplaced is true, and storage with a region otherwise.
+let carried_by : bytes -> u32 -> bool -> carried :=
+  | e ran unplaced -> match true with
+    | _ when payload_stores e (payloads_of e ran) unplaced -> carries_storage
     | _ when holds_letter e ran        -> carries_any
     | _ when unnamed e ran effect_fail -> carries_any
     | _                                -> carries_none
 
-let payload_stores : bytes -> u32 -> bool :=
-  | e payloads -> match payloads with
+let payload_stores : bytes -> u32 -> bool -> bool :=
+  | e payloads unplaced -> match payloads with
     | 0 -> false
-    | _ when can_keep e (payload_at e payloads) -> true
-    | _ -> payload_stores e (more_payloads e payloads)
+    | _ -> (
+      let payload := payload_at e payloads;
+      let stores  := match unplaced with
+        | true  -> contains e payload content_unplaced
+        | false -> can_keep e payload;
+      match stores with
+        | true  -> true
+        | false -> payload_stores e (more_payloads e payloads) unplaced
+    )
+
+// Whether a value of this type leads to a place for digits or a text, by itself or in a
+// component, a field or a payload. No set tells what a loan inside of those lends, so any
+// loan there counts, and so does any cell.
+let lends_unplaced : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t     := resolve e ty;
+    let first := type_first e t;
+    match type_kind e t with
+      | 8  -> lends_unplaced e first
+      | 28 -> lends_unplaced e first
+      | 9 when contains e first content_unplaced -> true
+      | 9  -> lends_unplaced e first
+      | 10 -> false
+      | 14 -> false
+      | _ when contains_state e t -> true
+      | _                         -> opposite (free_of e t a_place)
+  )
+
+// Digits and texts that a provider in scope serves end with it, and the type of a number
+// or a string has no region that could say so. So no call under the provider of a region
+// may give or raise one that it stored. A text with holes has the same type and asks no
+// provider, so such a call only counts if something in the unit asks for storage of this
+// sort, which is known at the end, see check_raised.
+let refuse_served_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e region word result at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when region = 0         -> 0
+    | _ when opposite (may_have e word effect_alloc) -> 0
+    | _ when contains e result content_unplaced      -> note_risk e unplaced_risk at
+    | _ -> match carried_by e word true with
+      | carries_none    -> 0
+      | carries_storage -> note_risk e unplaced_risk at
+      | carries_any     -> note_risk e unplaced_risk at
 
 // What a call with these effects may raise of an arena past the arena's end. The
 // types of its failures tell whether they can carry storage. One that names no
@@ -131,32 +173,38 @@ let payload_stores : bytes -> u32 -> bool :=
 let check_failing : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e ran word at -> (
     let end    := ending_now e word;
-    let raised := carried_by e ran;
+    let raised := carried_by e ran false;
     match true with
       | _ when end = 0 -> 0
       | _ when leaves_arena e end at -> match raised with
         | carries_none    -> 0
         | carries_storage -> unclear_region e reason_failure_arena at
-        | carries_any     -> note_risk e at
+        | carries_any     -> note_risk e region_risk at
       | _ -> match raised with
         | carries_none    -> 0
         | carries_storage -> join_into e region_raised (loosened word)
         | carries_any     -> join_into e region_raised (loosened word)
   )
 
-// Note the first call that may raise storage of an arena past the arena's end.
-let note_risk : bytes -> u32 -> u32 :=
-  | e at -> match load_word e region_risk - 1 < at with
+// Note the first call that may raise storage of an arena past the arena's end, or that
+// may do so with digits or a text in any way.
+let note_risk : bytes -> u32 -> u32 -> u32 :=
+  | e first at -> match load_word e first - 1 < at with
     | true  -> 0
-    | false -> store_word e region_risk (at + 1)
+    | false -> store_word e first (at + 1)
 
 let check_raised : bytes -> u32 :=
   | e -> (
     let risk := load_word e region_risk;
-    match load_word e region_raises with
+    let _    := match load_word e region_raises with
       | 0               -> 0
       | _ when risk = 0 -> 0
-      | _               -> unclear_region e reason_failure_arena (risk - 1)
+      | _               -> unclear_region e reason_failure_arena (risk - 1);
+    let unplaced := load_word e unplaced_risk;
+    match load_word e unplaced_asked with
+      | 0 -> 0
+      | _ when unplaced = 0 -> 0
+      | _                   -> unclear_region e reason_call_store (unplaced - 1)
   )
 
 // The attempt in this computation that starts at the given offset. Return what
@@ -195,16 +243,17 @@ let close_attempt :
       )
   )
 
-// Awaiting a future runs its requests and writes where the await stands.
-let check_awaited : bytes -> u32 -> u32 :=
-  | e word -> (
+// Awaiting a future runs its requests and writes where the await stands. A provider
+// that is an input may end before a place that the future captured.
+let check_awaited : bytes -> u32 -> u32 -> u32 :=
+  | e word at -> (
     let region := current_region e;
     match true with
-      | _ when region_end e region = 0                 -> 0
+      | _ when region = 0 -> 0
       | _ when opposite (may_have e word effect_alloc) -> 0
-      | _ when may_have e word effect_state ->
-        unclear_region e reason_call_store (type_second e region)
-      | _                                   -> 0
+      | _ when opposite (may_have e word effect_state) -> 0
+      | _ when region_end e region = 0                 -> note_risk e unplaced_risk at
+      | _ -> unclear_region e reason_call_store (type_second e region)
   )
 
 // Awaiting consumes a future, kind 14, or a task, 51, runs its latent effects and
@@ -224,10 +273,14 @@ let await_future : bytes -> bytes -> u32 -> u32 -> u32 :=
     give_type e around ty
   )
 
-// The future may store what it serves from an arena that a call gave it.
+// The future may store what it serves from an arena that a call gave it. The provider
+// around a scope serves its tasks, wherever the await stands.
 let awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e base future requests at -> (
     let latent := type_effects e future;
+    let around := match type_kind e future with
+      | 51 -> type_second e (task_scope e future) / scope_names * 16
+      | _  -> current_region e;
     let own    := load_word e region_given;
     let served := match may_have e (merge_words e latent requests) effect_alloc with
       | true  -> region_word e (current_region e)
@@ -248,7 +301,8 @@ let awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := add_effect_word e requests;
     let _     := add_effect_word e effect_async;
     let _     := place_verdict e at;
-    let _     := check_awaited e latent;
+    let _     := check_awaited e latent at;
+    let _     := refuse_served_parts e around (merge_words e latent requests) ty at;
     let _     := match stores with
       | true  -> unclear_region e reason_call_store at
       | false -> 0;
