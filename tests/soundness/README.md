@@ -231,6 +231,9 @@ attack now, and without them the checker accepts it:
 | `refuse_brief` in [lasting.lyr](../../lyren/elaborate/lasting.lyr), for an owner without a name | `loan_past_expression`, `loan_past_arm`, `loan_past_turn` and `loan_past_body` |
 | `keeps_kept` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `partial_arms`, `partial_two`, `partial_field` |
 | `hand_notes` in [loanless.lyr](../../lyren/elaborate/loanless.lyr), for a type that is copied, kept or sent | `copied_box`, `state_any_loan`, `own_entry_owner` and the others with these names |
+| `tell_copied` in [bare_functions.lyr](../../lyren/elaborate/bare_functions.lyr), for a function that a note asks to copy | `read_function_escapes`, `copied_function_replaced`. Another rule stops `copied_function_escapes` and `copied_function_input` as well |
+| `note_captured` in [bare_functions.lyr](../../lyren/elaborate/bare_functions.lyr) | `copied_function_digits`, `copied_function_part`, `copied_function_numeral` |
+| `refuses_asked` in [limits.lyr](../../lyren/elaborate/limits.lyr) | `copied_function_made`. Another rule stops `copied_function_later` as well |
 | `ask_callback` in [loanless.lyr](../../lyren/elaborate/loanless.lyr) | `callback_kept_function`, `callback_kept_function_value` |
 | `letter_sent` in [sent.lyr](../../lyren/elaborate/sent.lyr), for a parameter whose note nobody sees | `own_entry_local`, `own_entry_polymorphic` |
 | `keep_numbers` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `number_leaves_function` and the others with `number_leaves` |

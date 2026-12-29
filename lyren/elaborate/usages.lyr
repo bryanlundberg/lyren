@@ -26,9 +26,10 @@ let loan_state : bytes -> u32 -> u32 :=
   | e index -> get (e, elaborate_lent + index) % lent_linear
 
 let set_lent : bytes -> u32 -> u32 -> u32 :=
-  | e index state -> match linear_payload e index with
-    | true  -> put (e, elaborate_lent + index, lent_linear + state)
-    | false -> put (e, elaborate_lent + index, state)
+  | e index state -> (
+    let mark := elaborate_lent + index;
+    put (e, mark, get (e, mark) / lent_linear * lent_linear + state)
+  )
 
 // What became of the counted inputs that the value in use took, the greatest number of
 // them. A name for a value that holds one is counted as the input was, so let y := x;
@@ -175,11 +176,9 @@ let counts_type : bytes -> u32 -> u32 -> bool :=
         | true  -> true
         | false -> is_linear e domain
       | false -> false
-    | 32 when type_kind e domain = type_parameter -> true
-    | 32 -> loan_free e domain
-    | 48 when type_kind e domain = type_parameter -> true
-    | 48 -> loan_free e domain
-    | _  -> false
+    | _ when used_by < usage -> false
+    | _ when type_kind e domain = type_parameter -> true
+    | _                                          -> loan_free e domain
 
 // The same for a clause, whose input bound the names from index to stop. No name is a
 // use of x @ 0 and none of x @ 1. A product that takes one apart is unsupported.
@@ -210,32 +209,32 @@ let erase_names : bytes -> u32 -> u32 -> u32 :=
 let agreed_usage : bytes -> bytes -> u32 -> clause_goal -> u32 :=
   | b e pattern goal -> (
     let written := input_usage b pattern;
-    let ty      := goal_body goal;
-    let stated  := match ty with
-      | 0 -> 0
-      | _ -> resolve e ty;
-    let given := match stated with
-      | 0 -> used_freely
-      | _ -> usage_of e stated;
-    match true with
-      | _ when stated = 0 -> written
-      | _ when opposite (is_arrow e stated) -> written
-      | _ when written = used_freely        -> given
-      | _ when written = given              -> written
-      | _                                   -> 64
+    match goal_body goal with
+      | 0  -> written
+      | ty -> (
+        let stated := resolve e ty;
+        let given  := usage_of e stated;
+        match is_arrow e stated with
+          | false -> written
+          | true  -> match true with
+            | _ when written = used_freely -> given
+            | _ when written = given       -> written
+            | _                            -> 64
+      )
   )
 
 // A use of a counted input that this fragment does not count: of a part of it, in a
 // guard, which may run and still not choose its clause, or in a function that runs
 // later.
 let uncounted : bytes -> u32 -> elements -> u32 -> bool :=
-  | e index part how -> match true with
-    | _ when opposite (mask_has (name_state e index) state_counted) -> false
-    | _ when index < guard_floor e   -> true
-    | _ when index < capture_floor e -> true
-    | _ when how = use_exclusive     -> false
-    | _ when how = use_shared        -> false
-    | _                              -> opposite (overlap part whole_place)
+  | e index part how -> match mask_has (name_state e index) state_counted with
+    | false -> false
+    | true  -> match true with
+      | _ when index < guard_floor e   -> true
+      | _ when index < capture_floor e -> true
+      | _ when how = use_exclusive     -> false
+      | _ when how = use_shared        -> false
+      | _                              -> opposite (overlap part whole_place)
 
 // Where the clause ends, each counted input has moved on every path that comes here.
 let leave_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -247,15 +246,16 @@ let finish_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let state := name_state e index;
       let at    := node_start b (binding_name e index);
-      let _     := match true with
-        | _ when opposite (mask_has state state_counted) -> 0
-        | _ when erased_input e index      -> 0
-        | _ when row_has word effect_async -> unsupported e missing_binder_type at
-        | _ when flow_ended e              -> 0
-        | _ when state % 4 = state_moved   -> 0
-        | _ when linear_payload e index ->
-          reject_because e reason_unused 0 rule_ownership at
-        | _                             -> reject_rule e rule_usage at;
+      let _     := match mask_has state state_counted with
+        | false -> 0
+        | true  -> match true with
+          | _ when erased_input e index      -> 0
+          | _ when row_has word effect_async -> unsupported e missing_binder_type at
+          | _ when flow_ended e              -> 0
+          | _ when state % 4 = state_moved   -> 0
+          | _ when linear_payload e index ->
+            reject_because e reason_unused 0 rule_ownership at
+          | _                             -> reject_rule e rule_usage at;
       let _ := leave_feature e index mark ty at;
       finish_inputs b e mark word ty (index + 1)
     )
@@ -272,11 +272,12 @@ let keeps_counted : bytes -> u32 -> bool :=
     | false -> false
     | true  -> (
       let state := name_state e index;
-      match true with
-        | _ when opposite (mask_has state state_counted) -> keeps_counted e (index + 1)
-        | _ when flow_ended e            -> false
-        | _ when state % 4 = state_moved -> keeps_counted e (index + 1)
-        | _                              -> true
+      match mask_has state state_counted with
+        | false -> keeps_counted e (index + 1)
+        | true  -> match true with
+          | _ when flow_ended e            -> false
+          | _ when state % 4 = state_moved -> keeps_counted e (index + 1)
+          | _                              -> true
     )
 
 // Whether a node from this one back to the offset first names an erased input.
@@ -285,12 +286,12 @@ let names_erased : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when node < syntax_node_base           -> false
     | _ when node_start b node < first         -> false
     | _ when opposite (elaborate_step e first) -> false
-    | _ when opposite (node_kind b node = tree_name) ->
-      names_erased b e (node - 20) first
-    | _ -> match find_local b e node with
+    | _ when node_kind b node = tree_name -> match find_local b e node with
       | 0 -> names_erased b e (node - 20) first
       | _ when erased_input e (find_local b e node - 1) -> true
       | _ -> names_erased b e (node - 20) first
+    | _ ->
+      names_erased b e (node - 20) first
 
 // A second use of a moved value whose type parameters all get a note that they copy,
 // see copied.lyr, is a copy, and so the first one was. A place that may be written

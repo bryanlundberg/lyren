@@ -74,13 +74,14 @@ let owner_node : bytes -> u32 -> u32 -> u32 :=
 // Whether a let could hold the value and drop it where its scope ends, with no loan, no
 // duty and nothing to run then.
 let plain_owner : bytes -> u32 -> bool :=
-  | e ty -> match true with
-    | _ when opposite (loan_free e ty) -> false
-    | _ when may_owe e ty              -> false
-    | _ when has_duty e ty             -> false
-    | _ when opposite (free_of e ty a_function)     -> false
-    | _ when opposite (free_of e ty a_later_future) -> false
-    | _                                             -> free_of e ty a_bound_value
+  | e ty -> match loan_free e ty with
+    | false -> false
+    | true  -> match true with
+      | _ when may_owe e ty  -> false
+      | _ when has_duty e ty -> false
+      | _ when opposite (free_of e ty a_function) -> false
+      | _ when free_of e ty a_later_future        -> free_of e ty a_bound_value
+      | _                                         -> false
 
 // What becomes of the temporaries lent to a call: 0 leaves_owner (where its
 // value may keep the loans, an owner may live on), 1 waits_with (a call that
@@ -169,8 +170,8 @@ let lasts_at : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when opposite (stands_within b end node) -> false
       | _ when told_row e owner 0 true             -> keep_ending b e owner end lettered
       // What comes before the owner needs its rows first.
-      | _ when opposite (end_around b e owner true = end) -> false
-      | _ -> keep_ending b e owner end lettered
+      | _ when end_around b e owner true = end     -> keep_ending b e owner end lettered
+      | _                                          -> false
   )
 
 // A drop that prints comes at the end of the expression around the call, also if
@@ -227,21 +228,23 @@ let refuse_brief : bytes -> bytes -> u32 -> u32 :=
 // A use of a value whose type keeps a loan of a dropped temporary. Nothing shows here
 // that the use stands where the owner may still live, so it is unsupported.
 let use_value : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e base ty at -> match true with
-    | _ when opposite (holds_dropped e base held_by_value) -> 0
-    | _ when loan_free e ty -> 0
-    | _                     -> loan_conflict e true at
+  | e base ty at -> match holds_dropped e base held_by_value with
+    | false -> 0
+    | true  -> match loan_free e ty with
+      | true  -> 0
+      | false -> loan_conflict e true at
 
 // A use at a node of the expression that the value is part of. at is where a verdict
 // points.
 let use_inside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e base ty node at -> match true with
-    | _ when opposite (holds_dropped e base held_by_value) -> 0
-    | _ when loan_free e ty -> 0
-    | _ -> match lost_at b e base held_by_value node with
-      | owners_stay      -> 0
-      | owner_doubtful   -> loan_conflict e true at
-      | owner_gone owner -> refuse_brief b e owner
+  | b e base ty node at -> match holds_dropped e base held_by_value with
+    | false -> 0
+    | true  -> match true with
+      | _ when loan_free e ty -> 0
+      | _ -> match lost_at b e base held_by_value node with
+        | owners_stay      -> 0
+        | owner_doubtful   -> loan_conflict e true at
+        | owner_gone owner -> refuse_brief b e owner
 
 // A match on a loan, or a pattern that opens one, reads what it lends. One on a value
 // that only holds a loan does not, see sees_dropped.
@@ -273,15 +276,16 @@ let lends_value : bytes -> u32 -> bool :=
 let pass_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e base ty argument -> (
     let at := node_start b argument;
-    match true with
-      | _ when opposite (holds_dropped e base held_by_value) -> 0
-      | _ when loan_free e ty -> 0
-      | _ when opposite (free_of e ty a_function)     -> loan_conflict e true at
-      | _ when opposite (free_of e ty a_later_future) -> loan_conflict e true at
-      | _ -> (
-        let _ := use_inside b e base ty argument at;
-        turn_owners e base 2
-      )
+    match holds_dropped e base held_by_value with
+      | false -> 0
+      | true  -> match true with
+        | _ when loan_free e ty -> 0
+        | _ when opposite (free_of e ty a_function)     -> loan_conflict e true at
+        | _ when opposite (free_of e ty a_later_future) -> loan_conflict e true at
+        | _ -> (
+          let _ := use_inside b e base ty argument at;
+          turn_owners e base 2
+        )
   )
 
 // What use_stale finds added to the place in the text where such a name lost its owner.
@@ -315,6 +319,7 @@ let hold_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let free := loan_free e (binding_type e index);
     let _    := hold_function b e index value;
     let _    := end_value e base (index + 1) (opposite free);
+    let _    := hold_bare b e index (unwrapped b value);
     hold_from b e index base (node_start b value)
   )
 
@@ -335,12 +340,13 @@ let leave_owners : bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let owner := loan_owner e i;
-      let stays := match true with
-        | _ when opposite (loan_place e i = place_lasting) -> true
-        | _ when 0 < loan_holder e i -> true
-        | _ when owner = 0           -> true
-        | _ when node_start b owner < start -> true
-        | _                                 -> mask_has (loan_flags e i) loan_doubtful;
+      let stays := match loan_place e i = place_lasting with
+        | false -> true
+        | true  -> match true with
+          | _ when 0 < loan_holder e i -> true
+          | _ when owner = 0           -> true
+          | _ when node_start b owner < start -> true
+          | _ -> mask_has (loan_flags e i) loan_doubtful;
       match stays with
         | true  -> leave_owners b e (i + 1) start
         | false -> refuse_brief b e owner

@@ -86,8 +86,8 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
 | `invalid 9` | through a pointer that a conflicting access ended |
 | `invalid 10` | through a pointer that is not at the start of its place, so the access would pass the end |
 
-A pointer reaches numbers and truth values, and records, tuples, options, arrays and
-sums without a payload that are made of these. So no access of this fragment can be
+A pointer reaches numbers, truth values and functions that own nothing, and records,
+tuples, options, arrays and sums without a payload that are made of these. So no access of this fragment can be
 misaligned or of storage without a value.
 
 Unsupported are the address of a place that holds no single number or truth value, and a

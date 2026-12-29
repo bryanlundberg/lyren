@@ -132,15 +132,16 @@ let lent_owner : bytes -> u32 -> u32 :=
     | _ -> 0
 
 let name_owner : bytes -> u32 -> u32 -> u32 :=
-  | e i name -> match true with
-    | _ when opposite (name - 1 < binding_count e) -> 0
-    | _ when mask_has (loan_flags e i) loan_slot   -> match keeps_slot e name with
-      | true  -> name
-      | false -> 0
-    | _ -> match type_kind e (resolve e (binding_type e (name - 1))) with
-      | 8 -> 0
-      | 9 -> 0
-      | _ -> name
+  | e i name -> match name - 1 < binding_count e with
+    | false -> 0
+    | true  -> match true with
+      | _ when mask_has (loan_flags e i) loan_slot -> match keeps_slot e name with
+        | true  -> name
+        | false -> 0
+      | _ -> match type_kind e (resolve e (binding_type e (name - 1))) with
+        | 8 -> 0
+        | 9 -> 0
+        | _ -> name
 
 // Bindings below the attempt floor were made before the innermost attempt
 // scope began, so a failure that the scope handles leaves them in place.
@@ -242,7 +243,8 @@ let use_local : bytes -> bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
     let _     := raise_loans e (load_half e (binding_row index + 14)) at;
     let moved := moved_type b e (index + 1) how at;
     let ty    := renewable_type b e (index + 1) moved how at;
-    let out   := bring_type e (type_of_use e ty (used_place_type e ty how at) how at);
+    let own   := type_of_use e ty (used_place_type e ty how at) how at;
+    let out   := asked_arrow e (bring_type e own) 0;
     match dependent_nat_param e out with
       | 0 -> out
       | _ -> new_scalar e type_integer integer_exact at
@@ -299,7 +301,7 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | true  -> (0, all)
           | false -> (applied_arrow b e (resolve e stage) input head, all)
       );
-    let made := end_calls e given;
+    let made := asked_arrow e (end_calls e given) 0;
     let _    := counted_effect b e made (node_start b head);
     let _    := note_vec_argument b e head payload;
     let _    := start_call b e head payload input base;
@@ -408,14 +410,18 @@ let apply_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // kind 8, an exclusive loan for mut, kind 9, or a consuming use.
 let take_argument : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e domain argument -> (
-    let d := resolve e domain;
-    match type_kind e d with
+    let d      := resolve e domain;
+    let around := load_word e copied_arrow;
+    let _      := tell_copied b e (unwrapped b argument);
+    let fits   := match type_kind e d with
       | _ when text_as_bytes b e argument d ->
         reject_text_for_bytes b e argument d
       | 8                 -> lend_shared b e d argument (d = domain)
       | 9 when d = domain -> lend_input b e d argument use_exclusive
       | 9                 -> lend_to_letter b e d argument
-      | _                 -> take_owned b e d argument
+      | _                 -> take_owned b e d argument;
+    let _ := store_word e copied_arrow around;
+    fits
   )
 
 // A loan input lends its argument in the given mode. An argument that is
@@ -429,10 +435,11 @@ let lend_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let lent := synth_lent b e loan argument how |> resolve e
       |> lent_refinement b e loan argument;
     let region := type_second e loan;
-    let _      := match true with
-      | _ when opposite (is_region region) -> 0
-      | _ when region_bound e region       -> 0
-      | _ -> solve e region (lent_state b e argument lent);
+    let _      := match is_region region with
+      | false -> 0
+      | true  -> match region_bound e region with
+        | true  -> 0
+        | false -> solve e region (lent_state b e argument lent);
     let fits := fits_loan b e loan lent argument base;
     let _    := match how with
       | _ when opposite fits       -> note_lent e loan lent
@@ -544,21 +551,22 @@ let synth_piped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let local  := find_local b e (unwrapped b head);
     let member := match true with
       | _ when cell_setter b e (unwrapped b head) -> true
-      | _ when opposite (selects b head)          -> false
-      | _ -> (
+      | _ when selects b head -> (
         let atom := first_child b head;
         match slice_member_of b atom with
           | finds_element -> prelude_head b e atom word_slice
           | _             -> false
-      );
+      )
+      | _                     -> false;
     let callee := chosen_regions b e head argument (match true with
       | _ when member    -> hold_head b e head braces
-      | _ when local = 0 -> match true with
-        | _ when opposite (node_kind b head = tree_name) -> 0
-        | _ when names_default b e head            -> 0
-        | _ when prelude_head b e head word_future -> 0
-        | _ when 0 < constructing_type e (named_type b e head) -> 0
-        | _ -> head_type b e head braces
+      | _ when local = 0 -> match node_kind b head = tree_name with
+        | false -> 0
+        | true  -> match true with
+          | _ when names_default b e head            -> 0
+          | _ when prelude_head b e head word_future -> 0
+          | _ when 0 < constructing_type e (named_type b e head) -> 0
+          | _ -> head_type b e head braces
       | _ when opposite (argument = braces) -> 0
       | _ -> (
         // Start counting calls here. The use of the stage still follows
@@ -590,9 +598,9 @@ let suggest_stage : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when argument = input   -> 0
     | _ when elaborate_failed e -> 0
     | _ when opposite (type_kind e arrow = type_arrow) -> 0
-    | _ when opposite (elaborate_step e at)            -> 0
-    | _ -> (
+    | _ when elaborate_step e at -> (
       let result := type_second e arrow;
       let _      := suggest_function e result at 0;
       suggest_stage b e (resolve e result) (next_sibling b argument) input at
     )
+    | _                          -> 0

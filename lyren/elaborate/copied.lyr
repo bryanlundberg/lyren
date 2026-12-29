@@ -82,6 +82,13 @@ let walk_giving  := 3
 // has the note if the parameter does.
 let copy_links := 33948
 
+// The arrow of the local that the argument being checked names, if a copy of it is as good
+// as the local, one more if the function holds a place alone, and zero for any other
+// argument. See bare_functions.lyr.
+let copied_arrow := 145712
+
+let arrow_moves  := 1
+
 let walks_plainly : bytes -> bool :=
   | e -> load_word e copy_walk = walk_plainly
 
@@ -112,6 +119,20 @@ let text_copies : bytes -> u32 -> bool :=
       true
     )
 
+// Whether the argument being checked has shown that this arrow of its own copies. A call
+// in the argument, as in ptr.read (ptr.from_ref g), may have made asked_arrow of it.
+let tells_copied : bytes -> u32 -> bool :=
+  | e t -> (
+    let told := load_word e copied_arrow;
+    match true with
+      | _ when told = t               -> 0 < t
+      | _ when told % 2 = arrow_moves -> false
+      | _ when has_note e t note_copies -> match type_first e told = type_first e t with
+        | true  -> type_second e told = type_second e t
+        | false -> false
+      | _                               -> false
+  )
+
 // Whether a parameter or an unknown copies here.
 let letter_copies : bytes -> u32 -> bool :=
   | e t -> match load_word e copy_walk with
@@ -119,22 +140,20 @@ let letter_copies : bytes -> u32 -> bool :=
     | 1 -> has_note e t note_copies
     | _ -> note_copied e t
 
-// The other types that copy with a note. A function may change what it captured, so a
-// copy of one needs rules that look at the function. So does a loan in the body that
-// asks. What a use puts there may be a shared loan or a text, since the types of the
-// function tell each user what its result lends.
+// The types that copies_as_read leaves, some of which copy with a note. A loan in the
+// body that asks needs rules that look at the loan. What a use puts there may be a shared
+// loan or a text, since the types of the function tell each user what its result lends.
 let plain_copy : bytes -> u32 -> bool :=
-  | e kind -> match kind with
-    | _ when kind = type_string  -> false
-    | _ when kind = type_ref     -> load_word e copy_walk = walk_giving
-    | _ when kind = type_slice   -> load_word e copy_walk = walk_giving
-    | _ when kind = type_str     -> load_word e copy_walk = walk_giving
-    | _ when kind < type_nominal -> true
-    | _ when kind - type_u64 < 8 -> true
-    | _ when kind - type_ptr < 8 -> true
-    | _ when kind = type_has     -> true
-    | _ when kind = type_feature -> true
-    | _                          -> kind = type_numeral
+  | e kind -> (
+    let given := load_word e copy_walk = walk_giving;
+    match kind with
+      | _ when kind = type_ref     -> given
+      | _ when kind = type_slice   -> given
+      | _ when kind = type_str     -> given
+      | _ when kind = type_has     -> true
+      | _ when kind = type_feature -> true
+      | _                          -> kind = type_numeral
+  )
 
 // Give a parameter or an unknown the note. False if nobody would see it. The note stays
 // when a link refuses it, and then a second question finds it there. So the refusal is
@@ -153,8 +172,7 @@ let note_copied : bytes -> u32 -> bool :=
 let follow_note : bytes -> u32 -> u32 -> bool :=
   | e link parameter -> match true with
     | _ when link = 0 -> true
-    | _ when opposite (elaborate_step e 0) -> false
-    | _ -> (
+    | _ when elaborate_step e 0 -> (
       let follower := type_effects e link;
       let kept     := match type_first e link = parameter with
         | true  -> gives_copy e follower
@@ -163,13 +181,17 @@ let follow_note : bytes -> u32 -> u32 -> bool :=
         | true  -> follow_note e (type_second e link) parameter
         | false -> 0 < refuse_copy e follower nowhere
     )
+    | _                         -> false
 
 // A type that a note asks to copy does not. One that holds a parameter whose uses see no
 // note may stand for a type that does.
 let refuse_copy : bytes -> u32 -> u32 -> u32 :=
-  | e ty at -> match holds_kind e ty type_parameter with
-    | true  -> unsupported e missing_generic at
-    | false -> elaborate_fail e verdict_uncopied (ty + 1) at
+  | e ty at -> match true with
+    | _ when load_word e copied_arrow = resolve e ty + arrow_moves ->
+      reject_rule e rule_copy at
+    | _ when holds_kind e ty type_parameter -> unsupported e missing_generic at
+    | _ ->
+      elaborate_fail e verdict_uncopied (ty + 1) at
 
 // Whether an unknown may stand for this type, which takes over a note.
 let keeps_copied : bytes -> u32 -> u32 -> bool :=

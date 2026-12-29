@@ -1,0 +1,106 @@
+// Which locals hold a function that a pointer may copy. By chapter 21 a function copies
+// if each of its captures does. Its type does not tell those, and a pointer keeps no loan
+// of what it reads. So a copy behind a note, see copied.lyr, needs a local that never
+// changes and whose value shows that it keeps no loan and nothing that moves:
+//
+//   let g := next;         // a declared function captures nothing
+//   let h := | n -> n + k; // with k : u32, of which the function has a copy
+//   let i := h;            // the same function as h
+//
+// An input, a prefix, a part of a value and what a call gives show nothing of that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Beside the marks of a local, see usages.lyr.
+let lent_bare := 8
+
+// The oldest binding, counted from one, of which the clause value being checked keeps
+// more than a copy, and the latest clause value that keeps no more of any.
+let bare_captured := 145716
+
+let bare_clause   := 145720
+
+let is_bare : bytes -> u32 -> bool :=
+  | e index -> match mask_has (get (e, elaborate_lent + index)) lent_bare with
+    | true  -> opposite (is_mutable e (index + 1))
+    | false -> false
+
+// What the clause value keeps from beyond the one around it, that one keeps too.
+let close_captured : bytes -> u32 -> u32 -> u32 :=
+  | e node around -> (
+    let bare := match load_word e bare_captured - 1 < capture_floor e with
+      | true  -> 0
+      | false -> node;
+    let _ := store_word e bare_clause bare;
+    keep_oldest e bare_captured around
+  )
+
+// The clause value being checked captures the binding of this index. By chapter 15 the
+// digits of a nat may lie in storage, and a numeral without a type may still become one.
+let note_captured : bytes -> u32 -> u32 -> u32 :=
+  | e index ty -> (
+    let copy := match true with
+      | _ when is_bare e index              -> true
+      | _ when is_mutable e (index + 1)     -> false
+      | _ when 0 < type_contents e ty       -> false
+      | _ when holds_kind e ty type_numeral -> false
+      | _ when copies_as_read e ty          -> walks_as e walk_noted ty
+      | _                                   -> false;
+    match copy with
+      | true  -> 0
+      | false -> keep_oldest e bare_captured (index + 1)
+  )
+
+// The value was bound to a name, which has the loans that the value keeps.
+let hold_bare : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index node -> (
+    let ty := binding_type e index;
+    match is_arrow e (resolve e ty) with
+      | false -> 0
+      | true  -> (
+        let bare := match true with
+          | _ when keeps_any e (index + 1) 0       -> false
+          | _ when 0 < arena_of e ty               -> false
+          | _ when node_kind b node = tree_clauses -> load_word e bare_clause = node
+          | _ -> match find_local b e node with
+            | 0     -> declares_bare b e (find_declaration b e node)
+            | found -> is_bare e (found - 1);
+        let mark := elaborate_lent + index;
+        match bare with
+          | false -> 0
+          | true  -> put (e, mark, with_flag (get (e, mark)) lent_bare)
+      )
+  )
+
+// Whether a declaration, counted from one, is a function that takes no dictionary.
+let declares_bare : bytes -> bytes -> u32 -> bool :=
+  | b e declared -> match declared with
+    | 0 -> false
+    | _ -> match dictionary_patterns b e (declared - 1) with
+      | 0 -> node_kind b (declaration_value e (declared - 1)) = tree_clauses
+      | _ -> false
+
+// Say what the argument of a call tells of a function that it copies, see copied_arrow.
+// ptr.from_ref g tells what g does.
+let tell_copied : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head := first_child b node;
+    let name := match node_kind b node = tree_apply with
+      | false -> node
+      | true  -> match names_pointer b e head with
+        | false -> node
+        | true  -> match pointer_call_of b (first_child b head) with
+          | points_shared -> unwrapped b (next_sibling b head)
+          | _             -> node;
+    let told := match find_local b e name with
+      | 0     -> 0
+      | found -> (
+        let ty := resolve e (binding_type e (found - 1));
+        match type_kind e ty with
+          | 10 when is_bare e (found - 1)        -> ty
+          | 10 when updates_captured e 0 0 found -> ty + arrow_moves
+          | _                                    -> 0
+      );
+    store_word e copied_arrow told
+  )

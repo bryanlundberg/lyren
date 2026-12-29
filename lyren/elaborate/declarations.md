@@ -331,8 +331,8 @@ the function copies a value that moves.
   what its result lends, so the loan is followed as in `pair s s`. In the body
   itself a second use of a value whose type holds a parameter and a loan is unsupported
   `generic`.
-- Where a note asks for a copy, a function that runs at most once and a `string` move.
-  Any other function is unsupported `generic`, also as a part of a value that copies.
+- Where a note asks for a copy, a function that runs at most once and a `string` move. Any
+  other one has to [show that it copies](pointers.md#reading-a-function), or is `generic`.
 - A parameter of a [local function](#local-functions) or of an input
   `{a : type} -> a -> a` gets no note, since no use would see it: unsupported `generic`.
 - A function that uses itself and has no signature gets no note either: unsupported

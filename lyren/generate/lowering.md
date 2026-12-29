@@ -652,9 +652,9 @@ its value. Status 1 means it failed and already dropped what it held.
   `fail bounds`. With address observation, declarations deriving or forwarding pointers
   from a concrete scalar `ref t` carry its place records ([sharers.lyr](sharers.lyr)),
   while other `ref` inputs stay by value. Invalid accesses ([evaluator](../interpret/pointers.md))
-  are unchecked; tuples, records and options hold pointers, `ptr a` tells `a`, and
-  unaligned accesses match aligned ones. Unsupported: non-scalar/unnamed pointees,
-  pointers in arrays or `main`, labeled-tuple writes, and generic `ref a` with addresses.
+  are unchecked; tuples, records and options hold pointers, `ptr a` tells `a`, unaligned accesses
+  match aligned ones and ownerless functions are their own. Unsupported: other non-scalar/unnamed
+  pointees, pointers in arrays or `main`, labeled-tuple writes, and generic `ref a` with addresses.
 - **Direct initialization.** `box e` is an ordinary strict call: it
   evaluates `e`, then requests the box's slot, like a constructor with
   one field. `box.init e` reserves the box's slot first and runs `e` only when the

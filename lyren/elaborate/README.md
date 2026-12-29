@@ -67,7 +67,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six step
    it, while `holds_kind` of types.lyr reads only the arguments of a declared type and
    answers for unknowns, type parameters and the forms that a declaration may have.
    [copies.lyr](copies.lyr) tells which values copy, and [copied.lyr](copied.lyr)
-   which type parameters a function copies. [loanless.lyr](loanless.lyr) tells
+   which type parameters a function copies. [bare_functions.lyr](bare_functions.lyr)
+   tells which locals hold a function that such a one may copy. [loanless.lyr](loanless.lyr) tells
    which ones hold no loan, and [sent.lyr](sent.lyr) which ones go to a handler.
    [decided.lyr](decided.lyr) holds the type of a decision and of the name of a proof.
    [lengths.lyr](lengths.lyr) reads the index of an array or a `fin`: a number,

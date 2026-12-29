@@ -32,7 +32,10 @@ let runs_assumed := 9
 // runs_once.
 let rerun : bytes -> u32 -> u32 -> u32 :=
   | e ty runs -> (
-    let kept := kept_runs e ty runs;
+    let kept := match runs with
+      | 3 -> runs_once
+      | _ when mask_has runs runs_alone -> runs
+      | _                               -> runs + alone_of e ty;
     match runs_of e ty + alone_of e ty = kept with
       | true  -> ty
       | false -> (
@@ -43,12 +46,6 @@ let rerun : bytes -> u32 -> u32 -> u32 :=
         made
       )
   )
-
-let kept_runs : bytes -> u32 -> u32 -> u32 :=
-  | e ty runs -> match runs with
-    | 3 -> runs_once
-    | _ when mask_has runs runs_alone -> runs
-    | _                               -> runs + alone_of e ty
 
 // The left arrow is the expected one. Its result and the one found hold what an input
 // of the expected domain supplies, unless both say no more than that. An unknown
@@ -61,14 +58,15 @@ let results_agree : bytes -> u32 -> u32 -> bool :=
       | 1 when opposite (holds_supplied (runs_of e found)) ->
         rerun e wanted (newer (runs_brought e left wanted wanted) (known_runs e left))
       | _                                                  -> type_second e left;
+    let given := type_second e right;
     let gives := match runs_of e wanted with
-      | 1 -> type_second e right
-      | 6 -> type_second e right
-      | 7 -> type_second e right
-      | 9 -> type_second e right
+      | 1 -> given
+      | 6 -> given
+      | 7 -> given
+      | 9 -> given
       | _ when holds_supplied (runs_of e found) ->
         rerun e found (newer (runs_brought e left wanted found) (known_runs e right))
-      | _                                       -> type_second e right;
+      | _                                       -> given;
     unify e asks gives
   )
 
@@ -88,24 +86,27 @@ let runs_brought : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Whether what is found may be called as often as what is expected, the left arrow.
 let runs_agree : bytes -> u32 -> u32 -> bool :=
-  | e left right -> match compares_shapes e with
-      | true  -> true
-      | false -> (
+  | e left right -> match true with
+      | _ when refuses_asked e left right -> 0 < unsupported e missing_generic nowhere
+      | _ when compares_shapes e          -> true
+      | _ -> (
+        let runs   := runs_of e left;
         let wanted := match true with
-          | _ when untold (runs_of e left) -> runs_of e left
-          | _ when is_alone e left         -> runs_once
-          | _                              -> runs_of e left;
+          | _ when untold runs     -> runs
+          | _ when is_alone e left -> runs_once
+          | _                      -> runs;
         let own   := runs_of e right;
         let alone := is_alone e right;
         let given := match alone with
           | true  -> runs_once
           | false -> own;
-        let _ := match wanted with
-          | _ when opposite (given = runs_shape) -> 0
-          | _ when counting wanted               -> 0
-          | 3 -> 0
-          | 8 -> 0
-          | _ -> set_runs e right runs_again;
+        let _ := match given = runs_shape with
+          | false -> 0
+          | true  -> match wanted with
+            | _ when counting wanted -> 0
+            | 3 -> 0
+            | 8 -> 0
+            | _ -> set_runs e right runs_again;
         let found := match true with
           | _ when given = runs_shape -> runs_again
           | _ when untold given       -> runs_held
@@ -183,20 +184,18 @@ let takes_runs : bytes -> u32 -> u32 -> bool -> bool :=
     let keep := match alone with
       | true  -> runs_alone
       | false -> alone_of e ty;
-    let _ := match found with
-      | _ when runs_of e ty = runs_shape   -> match found with
-        | 3 -> set_runs e ty runs_once
-        | _ -> set_runs e ty (found % runs_counted + keep)
-      | _ when runs_of e ty = runs_assumed -> match true with
+    let runs := runs_of e ty;
+    let _    := match runs = runs_assumed with
+      | true  -> match true with
         | _ when alone                 -> unsupported e missing_recursion nowhere
         | _ when found - 1 < runs_once -> unsupported e missing_recursion nowhere
         | _                            -> 0
-      | 0 -> set_runs e ty (runs_shown + keep)
-      | 3 -> set_runs e ty runs_once
-      | 4 -> set_runs e ty (runs_shown + keep)
-      | 5 -> set_runs e ty (runs_shown + keep)
-      | 7 -> set_runs e ty (runs_shown + keep)
-      | _ -> set_runs e ty (found      + keep);
+      | false -> set_runs e ty (match found with
+        | 3 -> runs_once
+        | _ when runs = runs_shape -> found % runs_counted + keep
+        | 0 -> runs_shown + keep
+        | _ when counting found -> runs_shown + keep
+        | _                     -> found + keep);
     true
   )
 
@@ -241,10 +240,11 @@ let refuses_runs : bytes -> u32 -> u32 -> bool :=
 let open_value : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
-    let _ := match true with
-      | _ when opposite (is_arrow e t) -> 0
-      | _ when runs_of e t = runs_once -> 0
-      | _                              -> set_runs e t runs_open;
+    let _ := match is_arrow e t with
+      | false -> 0
+      | true  -> match runs_of e t = runs_once with
+        | true  -> 0
+        | false -> set_runs e t runs_open;
     open_function e ty
   )
 
@@ -262,10 +262,11 @@ let open_spine : bytes -> u32 -> u32 :=
       | true  -> (
         let input  := resolve e (type_first  e t);
         let result := resolve e (type_second e t);
-        let _      := match true with
-          | _ when opposite (is_arrow e input) -> 0
-          | _ when runs_of e input = runs_once -> set_runs e input runs_given
-          | _                                  -> set_runs e input runs_counted;
+        let _      := match is_arrow e input with
+          | false -> 0
+          | true  -> match runs_of e input = runs_once with
+            | true  -> set_runs e input runs_given
+            | false -> set_runs e input runs_counted;
         let _ := match is_arrow e result with
           | true  -> set_runs e result runs_open
           | false -> 0;
@@ -347,10 +348,9 @@ let close_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e own inner goal -> (
     let t := resolve e own;
     match true with
-      | _ when elaborate_failed e            -> 0
-      | _ when opposite (is_arrow e t)       -> 0
-      | _ when opposite (elaborate_step e 0) -> 0
-      | _ -> (
+      | _ when elaborate_failed e      -> 0
+      | _ when opposite (is_arrow e t) -> 0
+      | _ when elaborate_step e 0 -> (
         let (accepted, given) := arrow_parts e (resolve e goal);
         let result := type_second e t;
         let _      := match first_type e t = resolve e accepted with
@@ -362,6 +362,7 @@ let close_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
             | true  -> 0
             | false -> close_top e result
       )
+      | _                         -> 0
   )
 
 // The result is what a goal states of it, if anything. It writes no effect bound here,
@@ -370,10 +371,11 @@ let close_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
 let take_result : bytes -> u32 -> u32 -> u32 :=
   | e result stated -> (
     let t    := resolve e stated;
-    let goal := match true with
-      | _ when opposite (is_arrow e t) -> stated
-      | _ when untold (runs_of e t)    -> stated
-      | _                              -> rerun e t runs_open;
+    let goal := match is_arrow e t with
+      | false -> stated
+      | true  -> match untold (runs_of e t) with
+        | true  -> stated
+        | false -> rerun e t runs_open;
     let _ := match stated with
       | 0 -> true
       | _ -> unify e result goal;
@@ -398,15 +400,40 @@ let open_result : bytes -> u32 -> u32 :=
 let solution_of : bytes -> u32 -> u32 -> u32 :=
   | e unknown ty -> (
     let opens := runs_known e unknown = runs_open;
-    match true with
-      | _ when opposite (is_arrow e ty) -> ty
-      | _ when compares_shapes e -> match opens with
-        | true  -> rerun e ty runs_open
-        | false -> rerun e ty runs_shape
-      | _ when opposite opens    -> ty
-      | _ when 0 < runs_of e ty  -> ty
-      | _                        -> rerun e ty runs_shown
+    match is_arrow e ty with
+      | false -> ty
+      | true  -> match true with
+        | _ when has_note e unknown note_copies -> asked_arrow e ty note_copies
+        | _ when compares_shapes e -> match opens with
+          | true  -> rerun e ty runs_open
+          | false -> rerun e ty runs_shape
+        | _ when opposite opens    -> ty
+        | _ when 0 < runs_of e ty  -> ty
+        | _                        -> rerun e ty runs_shown
   )
+
+// The function that a parameter with a note stands for has a type of its own, which says
+// that each function behind it has to show that it copies, see refuses_asked. One that
+// leaves such a place is a function as any other.
+let asked_arrow : bytes -> u32 -> u32 -> u32 :=
+  | e ty asked -> (
+    let t    := resolve e ty;
+    let held := get (e, t + letter_byte);
+    let own  := held / note_copies % 2 * note_copies;
+    match type_kind e t with
+      | _ when own = asked -> ty
+      | 10 ->
+        renoted e t (load_word e t + (asked - own) * 65536) (type_first e t)
+          (type_second e t) 0
+      | _  -> ty
+  )
+
+// Whether a function comes to such a place without having shown that. A container of
+// them may take others where its type is the found one, so that one is asked as well.
+let refuses_asked : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match has_note e left note_copies with
+    | true  -> opposite (tells_copied e right)
+    | false -> has_note e right note_copies
 
 // What an unknown stands for whose values go where one of type ty is expected.
 let bound_of : bytes -> u32 -> u32 :=
@@ -466,9 +493,8 @@ let join_runs : bytes -> u32 -> u32 -> u32 :=
       | true  -> is_arrow e right
       | false -> false;
     match true with
-      | _ when opposite both                 -> 0
-      | _ when opposite (elaborate_step e 0) -> 0
-      | _ -> (
+      | _ when opposite both -> 0
+      | _ when elaborate_step e 0 -> (
         let input := first_type e left;
         let other := first_type e right;
         let _     := match runs_of e input with
@@ -487,6 +513,7 @@ let join_runs : bytes -> u32 -> u32 -> u32 :=
           | false -> 0;
         join_runs e rest (type_second e right)
       )
+      | _                         -> 0
   )
 
 // The result of an arrow holds what the arrow was given, if it is a function.

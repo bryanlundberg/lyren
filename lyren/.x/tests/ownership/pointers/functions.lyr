@@ -1,0 +1,321 @@
+// MEM.ADDR - 23, Pointer signatures. A raw read requires a value that copies, and by
+// chapter 21 a function copies if each of its captures does. MEM.ADDR.023 to 026 show the
+// smallest programs of both kinds.
+
+// The function has its own copy of k, and so has each copy of the function. Both run
+// more than once: 8 * 100 + 8 * 10 + 9.
+let captured_number := (
+  id := "MEM.ADDR.140",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let k := u32 5;
+        let g :=
+          | (n : u32) -> n + k;
+        let h := with unsafe
+          ptr.read (ptr.from_ref g);
+        h 3 * 100 + g 3 * 10 + h 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "889", native := pass),
+)
+
+// A record and a tuple copy if their components do: 15 * 100 + 15 * 10 + 16.
+let captured_parts := (
+  id := "MEM.ADDR.141",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32,
+    )
+
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let main : () -> u32 :=
+      | () -> (
+        let p : point := (x := 5, y := 7);
+        let q := (u32 0, true);
+        let g :=
+          | (n : u32) -> match q with
+            | (z, _) -> n + p.x + p.y + z;
+        let h := peek g;
+        h 3 * 100 + g 3 * 10 + h 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1666", native := pass),
+)
+
+// A captured function counts by what it captured itself: 5 * 100 + 5 * 10 + 6.
+let captured_function := (
+  id := "MEM.ADDR.142",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let next : u32 -> u32 :=
+      | n -> n + 1
+
+    let main : () -> u32 :=
+      | () -> (
+        let f := next;
+        let g :=
+          | (n : u32) -> f (f n);
+        let h := peek g;
+        h 3 * 100 + g 3 * 10 + h 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "556", native := pass),
+)
+
+// Another name for the function changes nothing.
+let second_name := (
+  id := "MEM.ADDR.143",
+  source := raw """
+    let next : u32 -> u32 :=
+      | n -> n + 1
+
+    let main : () -> u32 :=
+      | () -> (
+        let f := next;
+        let g := f;
+        let h := with unsafe
+          ptr.read (ptr.from_ref g);
+        h 3 * 100 + f 3 * 10 + g 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "445", native := pass),
+)
+
+// Another function may take the copy and the first one: 3 * 100 + 3 * 10 + 5.
+let passed_copy := (
+  id := "MEM.ADDR.144",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let next : u32 -> u32 :=
+      | n -> n + 1
+
+    let apply : (u32 -> u32) -> u32 :=
+      | f -> f (f 1)
+
+    let main : () -> u32 :=
+      | () -> (
+        let g := next;
+        let h := peek g;
+        apply h * 100 + apply g * 10 + h 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "335", native := pass),
+)
+
+// Each call makes an owner of its own, and the function holds none of them.
+let made_owners := (
+  id := "MEM.ADDR.145",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let eat : box u32 -> u32 :=
+      | (box n) -> n
+
+    let make : u32 -> box u32 / alloc, fail oom :=
+      | n -> box n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let g := make;
+        let h := peek g;
+        eat (h 3) * 100 + eat (g 4) * 10 + eat (h 5)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "345", native := pass),
+)
+
+// f consumes the box, so g runs once, too.
+let nested_owner := (
+  id := "MEM.ADDR.146",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let eat : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let b := box (u32 2);
+        let f :=
+          | (n : u32) -> n + eat b;
+        let g :=
+          | (n : u32) -> f n;
+        let h := peek g;
+        h 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 15, text := "g;"),
+    message := "g holds f, which holds a box.",
+  ),
+)
+
+// A type of its own moves, whatever it holds.
+let nominal_owner := (
+  id := "MEM.ADDR.147",
+  source := raw """
+    let handle := new u32
+
+    let shut : handle -> u32 :=
+      | (handle n) -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let b := handle 2;
+        let g :=
+          | (n : u32) -> n + shut b;
+        let h := with unsafe
+          ptr.read (ptr.from_ref g);
+        h 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 12, text := "(ptr.from_ref g)"),
+    message := "g owns a handle.",
+  ),
+)
+
+// A prefix holds the arguments that it was given.
+let owned_argument := (
+  id := "MEM.ADDR.148",
+  source := raw """
+    let add : box u32 -> u32 -> u32 :=
+      | (box m) n -> m + n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let g := add (box 5);
+        let h := with unsafe
+          ptr.read (ptr.from_ref g);
+        h 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 8, text := "(ptr.from_ref g)"),
+    message := "g owns the box of its first input.",
+  ),
+)
+
+// An exclusive loan moves, so a function that writes what it captured does.
+let writer := (
+  id := "MEM.ADDR.149",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let main : () -> u32 / state :=
+      | () -> (
+        let x := mut (u32 1);
+        let g :=
+          | (n : u32) -> (
+            x := x + n;
+          );
+        let h := peek g;
+        h 3;
+        x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 12, text := "g;"),
+    message := "g holds x exclusively.",
+  ),
+)
+
+let exclusive_argument := (
+  id := "MEM.ADDR.150",
+  source := raw """
+    let add : mut u32 -> u32 -> () / state :=
+      | x n -> (
+        x := x + n;
+      )
+
+    let main : () -> u32 / state :=
+      | () -> (
+        let x := mut (u32 1);
+        let g := add x;
+        let h := with unsafe
+          ptr.read (ptr.from_ref g);
+        h 3;
+        x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 11, text := "(ptr.from_ref g)"),
+    message := "g holds the loan of x that its first input took.",
+  ),
+)
+
+// What peek asks of its input, relay asks as well.
+let handed_on := (
+  id := "MEM.ADDR.151",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe
+        ptr.read (ptr.from_ref x)
+
+    let relay : ref a -> a :=
+      | x -> peek x
+
+    let eat : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let b := box (u32 2);
+        let g :=
+          | (n : u32) -> n + eat b;
+        let h := relay g;
+        h 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 16, text := "g;"),
+    message := "relay copies what its input holds, and g runs once.",
+  ),
+)

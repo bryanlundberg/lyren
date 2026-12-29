@@ -15,10 +15,33 @@ authority](../.x/spec/23-provenance.md) asks. Neither has an effect. An input
 an unknown type reads through an exclusive loan. `ptr.read` reads through `ptr`,
 `ptr.write` writes through `ptr_mut`, and both request `unsafe`. [What a read gives
 must copy](../.x/tests/ownership/pointers/reads.lyr), also inside the boundary. A
-pointer does, a function that runs at most once is rejected and any other is
-unsupported. A write over an owner still checks. A `ptr` where `ptr_mut` is expected
+pointer does, and so does [a function that shows what it holds](#reading-a-function).
+A write over an owner still checks. A `ptr` where `ptr_mut` is expected
 is a type error, since a write may not recover permission from a shared view, and only
 `ptr.as_const` narrows a `ptr_mut` to a `ptr`.
+
+## Reading a function
+
+By [chapter 21](../.x/spec/21-resources.md#copying) a function copies if each of its
+captures does. No type tells the captures, and a pointer keeps no loan of what it reads.
+So `ptr.read (ptr.from_ref g)` and `peek g`, for a `peek` that copies what its input
+lends, look at the local `g`. [bare_functions.lyr](bare_functions.lyr) marks a local
+that never changes and that is bound to
+
+- the name of a declared function,
+- a clause value that keeps only copies, as of a `u32`, a record of them or another
+  marked local, or
+- the name of another marked local.
+
+A function that runs at most once and one that has a place alone are `rejected copy`.
+Any other is unsupported `generic`: one that keeps a loan, a text or a number
+without a width, an input, a prefix, a part of a value, what a call gives and what a
+pointer in a local reaches. The mark holds for the argument that names the local. Each
+later function that comes to the same type parameter in that call has to show the
+same, see `refuses_asked` in [limits.lyr](limits.lyr).
+[MEM.ADDR.140–151](../.x/tests/ownership/pointers/functions.lyr) and the attacks named
+`copied_function_` and `read_function_` in
+[tests/soundness](../../tests/soundness/README.md) show both sides.
 
 ## The boundary
 
