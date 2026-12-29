@@ -4,12 +4,13 @@
 // give, each as two bytes of length, low first, and its bytes. Kind t
 // compares a complete tree. Kind r compares a recovered one and requires
 // its first missing node where the finding lies, at the offset that
-// follows, after at most spaces and tabs. Kind c requires the source to
-// parse completely and to declare target once, at the type that its check
-// names as the context. Kind u requires a complete parse alone, for a
-// check of the entire unit. Kind n requires the parser to stop at the rule of
-// operators that the check names. Kind m checks a finite model on parsed data.
-// No case runs.
+// follows, after at most spaces and tabs. Without a missing node, a first
+// error token split by a forbidden character must end at the finding.
+// Kind c requires a complete parse and one declaration of target, at
+// the type that its check names as the context. Kind u requires a
+// complete parse alone, for a check of the entire unit. Kind n requires
+// the parser to stop at the rule of operators that the check names.
+// Kind m checks a finite model on parsed data. No case runs.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -148,8 +149,8 @@ let replay_tree : bytes -> bytes -> bytes -> bytes -> bytes -> parse_status -> u
 let replay_recovery : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> bytes :=
   | id b out source tree finding_end -> (
     let root := replay_tree id b out source tree recovers;
-    match first_missing b root with
-      | 0    -> " tree pass, recovered, location unchecked"
+    match first_repair b root tree_missing with
+      | 0    -> error_location id b (first_repair b root tree_error) finding_end
       | node -> (
         let offset := node_start b node;
         let _    := check_require id (offset = node_end b node) "nonempty missing node";
@@ -159,15 +160,47 @@ let replay_recovery : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> bytes 
       )
   )
 
-// A literal can spell a missing node, including its offset. Only the tree
-// distinguishes it from a repair.
-let first_missing : bytes -> u32 -> u32 :=
-  | b node -> match node with
+// A literal can spell a missing node or an error. Only the tree
+// distinguishes it from a repair of the requested kind.
+let first_repair : bytes -> u32 -> u32 -> u32 :=
+  | b node kind -> match node with
     | 0 -> 0
-    | _ when node_kind b node = tree_missing -> node
-    | _ -> match first_missing b (first_child b node) with
-      | 0     -> first_missing b (next_sibling b node)
+    | _ when node_kind b node = kind -> node
+    | _ -> match first_repair b (first_child b node) kind with
+      | 0     -> first_repair b (next_sibling b node) kind
       | found -> found
+
+let unchecked_location := " tree pass, recovered, location unchecked"
+
+// A malformed byte or a control that reorders text ends its error token,
+// even inside a literal. Other findings can name just part of a token.
+let error_location : bytes -> bytes -> u32 -> u32 -> bytes :=
+  | id b node finding_end -> match node with
+    | 0 -> unchecked_location
+    | _ when node_detail b node = token_error -> (
+      let end := node_end b node;
+      match forbidden_end b (node_start b node) end with
+        | 0     -> unchecked_location
+        | after -> (
+          let _    := check_require id (after = end) "error token past the character";
+          let same := end = finding_end;
+          let _    := check_require id same "error token away from its finding";
+          " tree pass, recovered at its finding"
+        )
+    )
+    | _                                       -> unchecked_location
+
+// The first forbidden character ends after one invalid byte or a whole
+// reordering control. Read the source with the same rules as lex_scalar_end.
+let forbidden_end : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when end < i + 1           -> 0
+    | _ when source_byte b i < 128 -> forbidden_end b (i + 1) end
+    | _ -> match lex_source_end b i with
+      | next when i < next -> forbidden_end b next end
+      | _ -> match lex_sequence_end b i with
+        | next when i < next -> next
+        | _                  -> i + 1
 
 // Whether the source holds offset and only spaces and tabs from i up to it.
 let blank_until : bytes -> u32 -> u32 -> bool :=

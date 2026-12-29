@@ -298,8 +298,11 @@ shards, by the lines that begin a case and its phases. So `check := (` ends its 
 which `lyr fmt` undoes for a short one, and the suite fails if the counts differ. The
 [replay](../runner/replay.lyr) reads those requests with the parser,
 compares trees and checks models. A recovered source's first missing node
-must lie just after the text of its finding, past spaces and tabs at most. An error token prints no offset, so
-a recovery without a missing node reports its location unchecked. Outside syntax_scope each check input must
+must lie just after the text of its finding, past spaces and tabs at most.
+If there is no missing node and a malformed byte or reordering control ends
+the first error token, that token must end exactly where the finding ends.
+This includes a token that starts at a literal's opening quote. Other recoveries
+report their location unchecked. Outside syntax_scope each check input must
 parse completely, with `target` declared once at its `context` unless the check covers the unit, or stop at
 the [rule of operators](../../elaborate/notation.md#what-the-errors-say) that its check names. Each request
 runs once per shard in a fresh process. A shard holds at most 65,535 bytes and each decoded string 8,184. A
