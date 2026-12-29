@@ -55,7 +55,7 @@ let {pub} next_literal : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
   | _ stop at _ when stop ≤ at -> stop
   | text stop at code when code < 128 ∧ (stop = slice.len text) -> until code text at
   | text stop at code when code < 128 -> ascii_start text stop at code
-  | text stop at code                 -> seek (stop - at) text stop at code
+  | text stop at code -> seek_range (stop - at) text stop at code code false
 
 let ascii_start : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
   | text stop at code when at < stop ∧ at < slice.len text -> (
@@ -65,20 +65,46 @@ let ascii_start : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
   )
   | _ stop _ _ -> stop
 
-let seek : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
-  | left text stop at code when 0 < left ∧ at < stop -> (
-    let start := past_ascii text stop at;
-    match read_character text start with
-      | some (c, next) when next ≤ stop -> (
-        match c with
-          | n when n = code -> start
-          | _               -> seek (left - 1) text stop next code
-      )
-      | _                               -> stop
-  )
-  | _ _ stop _ _ -> stop
+// A single range after a star can rule out many retry positions.
+// For a positive ASCII range, no continuation byte can match. For
+// its complement the first non-ASCII lead is itself a candidate.
+let {pub} next_range : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | _ stop at _ _ _ when stop ≤ at -> stop
+  | text stop at low high outside when high < 128 ->
+    ascii_range text stop at low high outside
+  | text stop at low high outside ->
+    seek_range (stop - at) text stop at low high outside
 
-// For a non-ASCII literal skip complete ASCII runs before decoding.
+let ascii_range : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | text stop at low high outside when at < stop ∧ at < slice.len text -> (
+    match accepts (u32 text[at]) low high outside with
+      | true  -> at
+      | false -> ascii_range text stop (at + 1) low high outside
+  )
+  | _ stop _ _ _ _ -> stop
+
+// A range may include damaged bytes. Compare character numbers only
+// at the same boundaries that the matcher would visit.
+let seek_range : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | left text stop at low high outside when 0 < left ∧ at < stop -> (
+    let start := match outside with
+      | false when 127 < low -> past_ascii text stop at
+      | _                    -> at;
+    match read_character text start with
+      | some (code, after) when after ≤ stop -> (
+        match accepts code low high outside with
+          | true  -> start
+          | false -> seek_range (left - 1) text stop after low high outside
+      )
+      | _                                    -> stop
+  )
+  | _ _ stop _ _ _ _ -> stop
+
+let accepts : u32 -> u32 -> u32 -> bool -> bool :=
+  | code low high outside when low ≤ code ∧ code ≤ high -> ¬outside
+  | _ _ _ outside -> outside
+
+// Skip complete ASCII runs when no ASCII character can match.
 // At the component boundary return the end of the slice so the
 // decoder cannot inspect a byte of the next name.
 let past_ascii : ref (slice u8) -> u32 -> u32 -> u32 :=
