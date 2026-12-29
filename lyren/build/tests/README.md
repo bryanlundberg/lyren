@@ -178,9 +178,10 @@ crew phases each start at most one worker per case, even on a larger machine.
 
 Each object worker saves the joined source of a filter beside its image in
 the private work directory. The comparisons read that same input after the
-workers finish. The refusal list needs only the names in table order. Neither
-step joins the units again. The files last for one run, so a new run always
-reads the current sources.
+workers finish. Both builds of `c0_wide` must reproduce the saved image byte
+for byte. The refusal list needs only the names in table order. Neither step
+joins the units again. The files last for one run, so a new run always reads
+the current sources.
 
 If Coda refuses a filter, it stops with the name
 and the reason. Put that line into
