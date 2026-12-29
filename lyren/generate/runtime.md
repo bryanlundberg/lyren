@@ -14,7 +14,11 @@ passes 16 octets at a time while all of them are below 128. The scanner first
 checks that the group fits both the borrowed slice and the memory. It reads
 four adjacent words together so [Coda](../../coda/graph/checks.md) can check
 their addresses once. If any high bit is set, the word scanner starts at
-the same byte to validate each scalar.
+the same byte to validate each scalar. After a multibyte scalar it
+looks ahead four bytes when the slice has that many left. The same
+word supplies the next lead and its continuations. For four-byte
+scalars the last two bytes must each start with the bits `10`.
+A shorter tail goes through the byte reader.
 [The boundary test](../../tests/next/text/utf8/windows.lyr) checks a scalar cut
 at byte 32 and the same scalar with its final byte.
 A program that names `f32` or `f64`

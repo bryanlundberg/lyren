@@ -72,24 +72,59 @@ let scalar_end : bytes -> u32 -> u32 -> u32 :=
       | _                      -> i
   )
 
-// Only four octets tell whether letters follow a longer scalar, since a text with one has
-// many.
+// After a longer scalar, look ahead one word. If it contains a high bit,
+// the same little-endian word already holds the whole next scalar.
 let behind_scalar : bytes -> u32 -> u32 -> u32 :=
   | m i stop -> match stop - i with
     | 0 -> stop
     | _ when stop - i < 4 -> scalar_end m i stop
-    | _ -> match high_octets (get4 (m, i)) 2155905152 with
-      | 0 -> utf8_end m (i + 4) stop
-      | _ -> scalar_end m i stop
+    | _ -> (
+      let word := get4 (m, i);
+      match high_octets word 2155905152 with
+        | 0 -> utf8_end m (i + 4) stop
+        | _ -> from_word m i stop word
+    )
+
+// Four bytes remain. The mask C0C00000 checks that the third and fourth
+// bytes both start with 10. A bad continuation reports the lead at i.
+let from_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m i stop word -> (
+    let lead   := word % 256;
+    let second := word / 256 % 256;
+    match true with
+      | _ when lead < 128 -> scalar_end m (i + 1) stop
+      | _ when lead - 194 < 30 -> match ends_scalar second with
+        | true  -> i
+        | false -> behind_scalar m (i + 2) stop
+      | _ when lead - 224 < 16 -> match true with
+        | _ when ends_scalar (word / 65536 % 256) -> i
+        | _ when bad_three lead second            -> i
+        | _                                       -> behind_scalar m (i + 3) stop
+      | _ when lead - 240 < 5  -> match true with
+        | _ when bad_four lead second -> i
+        | _ when high_octets word 3233808384 = 2155872256 ->
+          behind_scalar m (i + 4) stop
+        | _                                               -> i
+      | _                      -> i
+  )
+
+let bad_three : u32 -> u32 -> bool :=
+  | lead second -> match lead with
+    | 224 -> 31 < second - 160
+    | 237 -> 31 < second - 128
+    | _   -> ends_scalar second
+
+let bad_four : u32 -> u32 -> bool :=
+  | lead second -> match lead with
+    | 240 -> 47 < second - 144
+    | 244 -> 15 < second - 128
+    | _   -> ends_scalar second
 
 // After 224 and 237 the second octet has a shorter range than 128 to 191.
 let three_end : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m i stop lead -> (
     let second := get (m, i + 1);
-    let misses := match lead with
-      | 224 -> 31 < second - 160
-      | 237 -> 31 < second - 128
-      | _   -> ends_scalar second;
+    let misses := bad_three lead second;
     match misses with
       | true  -> i
       | false -> match ends_scalar (get (m, i + 2)) with
@@ -101,10 +136,7 @@ let three_end : bytes -> u32 -> u32 -> u32 -> u32 :=
 let four_end : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m i stop lead -> (
     let second := get (m, i + 1);
-    let misses := match lead with
-      | 240 -> 47 < second - 144
-      | 244 -> 15 < second - 128
-      | _   -> ends_scalar second;
+    let misses := bad_four lead second;
     match true with
       | _ when misses -> i
       | _ when ends_scalar (get (m, i + 2)) -> i
