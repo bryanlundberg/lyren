@@ -208,3 +208,90 @@ let {pub} invocation :
       )
       | _                               -> false
   )
+
+// Pair navigation links with the 73 rendered sections, independently
+// checking the page number and its shorter chapter suffix.
+let {pub} navigation :
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) ->
+    (bytes, bytes, bytes, bytes) -> u32 -> bool / diverge :=
+  | html (title, list, close) links pages start when is_at title html start -> (
+    let label := some (start + slice.len title);
+    match after_text html list label (slice.len html) with
+      | some first -> (
+        match next_span close html first with
+          | some (last, body) -> chapters html links pages first body last 322
+          | none              -> false
+      )
+      | none -> false
+  )
+  | _ _ _ _ _ -> false
+
+let chapters :
+  bytes -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> u32 -> u32 ->
+    u32 -> u32 -> bool / diverge :=
+  | html _ pages i j last 395 -> (
+    let (section, _, _, _) := pages;
+    match next_span section html j with
+      | none -> decide_bool (i = last)
+      | _    -> false
+  )
+  | html links pages i j last n when i < last -> (
+    match chapter_pair html links pages i j n with
+      | some (a, b) -> chapters html links pages a b last (n + 1)
+      | none        -> false
+  )
+  | _ _ _ _ _ _ _ -> false
+
+let chapter_pair :
+  bytes -> (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> u32 -> u32 ->
+    u32 -> option (u32, u32) / diverge :=
+  | html links pages i j n -> (
+    let (link, middle, end, tail) := links;
+    let (_, _, _, close) := pages;
+    let id := i + slice.len link;
+    let at := id + 3;
+    match i with
+      | _ when is_at link html i ∧ number html id n ∧ is_at middle html at -> (
+        let left  := suffix html end (at + slice.len middle) (n - 320);
+        let right := section_title html pages j n;
+        names html left right tail close
+      )
+      | _                                                                  -> none
+  )
+
+let suffix : bytes -> bytes -> u32 -> u32 -> option u32 :=
+  | html end i n when n < 10 ∧ i < slice.len html -> (
+    let digit := u32 html[i];
+    match digit with
+      | _ when decide_bool (digit = 48 + n) ∧ is_at end html (i + 1) ->
+        some (i + 1 + slice.len end)
+      | _                                                            -> none
+  )
+  | html end i n when 10 ≤ n ∧ i < slice.len html ∧ i + 1 < slice.len html -> (
+    let a := u32 html[i];
+    let b := u32 html[i + 1];
+    match a with
+      | _
+        when 49 ≤ a
+          ∧ a ≤ 57
+          ∧ 48 ≤ b
+          ∧ b ≤ 57
+          ∧ decide_bool ((a - 48) * 10 + (b - 48) = n)
+          ∧ is_at end html (i + 2) -> some (i + 2 + slice.len end)
+      | _ -> none
+  )
+  | _ _ _ _ -> none
+
+let section_title : bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 -> option u32 :=
+  | html (section, title, end, _) j n -> (
+    match next_span section html j with
+      | some (_, id)
+        when number html id n
+          ∧ id + 3 < slice.len html
+          ∧ decide_bool (u32 html[id + 3] = 34) -> (
+            match next_span title html (id + 3) with
+              | some (_, at) -> suffix html end at (n - 320)
+              | none         -> none
+          )
+      | _ -> none
+  )
