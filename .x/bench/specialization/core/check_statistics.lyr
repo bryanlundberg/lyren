@@ -9,7 +9,9 @@ let env.core.(
   result.(err, ok),
   text.(str),
 )
-let env.statistics.(rejection_into, silent_rejection, stats_into, unused_error)
+let env.statistics.(
+  rejection_into, rejection_matches, silent_rejection, stats_into, unused_error
+)
 let env.std.host.(exit, failure, success)
 
 let storage := arena 2048
@@ -18,9 +20,38 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
   | () -> (
     let row : vec u8 := mut (vec.empty_in storage ());
     fill row;
-    match example row ∧ widest row ∧ controls () with
+    match example row ∧ widest row ∧ controls () ∧ captures () with
       | true  -> success
       | false -> failure 1
+  )
+
+let captures : () -> bool / diverge :=
+  | () -> (
+    let zero    := str.bytes "E38@0\n";
+    let padded  := str.bytes "E38@0\n!";
+    let silent  := str.bytes "";
+    let empty   := rejection_matches silent 0 padded 0;
+    let noisy   := rejection_matches silent 0 zero   6;
+    let short   := rejection_matches padded 6 zero   6;
+    let extra   := rejection_matches zero   6 padded 7;
+    let clipped := rejection_matches zero   7 padded 7;
+    let past    := rejection_matches padded 7 zero   7;
+    let spans   := empty ∧ ¬noisy ∧ short ∧ ¬extra ∧ ¬clipped ∧ ¬past;
+    let leading := rejection_matches zero 6 (str.bytes "E38@00\n")  7;
+    let missing := rejection_matches zero 6 (str.bytes "E38@0")     5;
+    let crlf    := rejection_matches zero 6 (str.bytes "E38@0\r\n") 7;
+    let twice   := rejection_matches zero 6 (str.bytes "E38@0\nE38@0\n") 12;
+    let wrong   := rejection_matches zero 6 (str.bytes "E38@1\n")        6;
+    let first   := rejection_matches zero 6 (str.bytes "X38@0\n")        6;
+    let exact   := ¬leading ∧ ¬missing ∧ ¬crlf ∧ ¬twice ∧ ¬wrong ∧ ¬first;
+    let nul     := [u8 69, 51, 56, 64, 48, 10, 0];
+    let kept    := rejection_matches zero 6 nul[0..7] 6;
+    let added   := rejection_matches zero 6 nul[0..7] 7;
+    let cut     := [u8 69, 51, 56, 64, 48, 0];
+    let last    := rejection_matches zero 6 cut[0..6] 6;
+    let max     := str.bytes "E38@4294967295\n";
+    let limit   := rejection_matches max 15 (str.bytes "E38@4294967295\n") 15;
+    spans ∧ exact ∧ kept ∧ ¬added ∧ ¬last ∧ limit
   )
 
 let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
