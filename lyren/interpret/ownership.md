@@ -252,6 +252,13 @@ that wait already and goes on where it was, so two tasks can alternate, as
   paused drops its bindings as a failure at its pause would, the innermost first.
 - Without a scope `give_turn` does nothing.
 
+On failure the queue can hold unstarted tasks followed by earlier tasks
+that yielded. [Cleanup](tasks.lyr) checks whether the links form at most
+two runs of increasing task addresses. It merges those runs in spawn
+order without rewriting links or starting a task. With more runs it
+searches for the oldest remaining task before each drop. See
+[RUN.UNIT.653](../.x/tests/evaluation/units/task_paths.lyr).
+
 A scope inside a task keeps its own queue. A wait that still needs another
 round yields to the enclosing queue. A suspended body keeps its bindings.
 After the body finishes, the scope holds its result until its remaining

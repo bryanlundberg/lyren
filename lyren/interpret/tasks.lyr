@@ -332,20 +332,54 @@ let fail_scope : bytes -> u32 -> u32 :=
 let has_failed : bytes -> u32 -> bool :=
   | v scope -> get (v, scope + 1) % 2 = scope_failed
 
-// The tasks that wait go in spawn order, which is that of their records,
-// though one that paused waits behind later ones. Its future is gone then.
+// Task addresses rise in spawn order. A failure partway through a round
+// leaves the unpolled tasks followed by those that paused. Walk these two
+// runs in address order without disturbing the queue links. If earlier
+// turns and spawns left more runs, keep selecting the oldest live task.
 let drop_waiting : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v task at -> (
-    let oldest := oldest_waiting v task 0;
-    match oldest with
+    let split := next_run v task;
+    match next_run v split with
+      | 0 -> drop_runs b v task split split at
+      | _ -> drop_unordered b v task at
+  )
+
+let next_run : bytes -> u32 -> u32 :=
+  | v task -> match task with
+    | 0 -> 0
+    | _ -> match value_third v task with
+      | later when task < later -> next_run v later
+      | later -> later
+
+// The first run stops at split, the second at zero. A sibling may have
+// cancelled a task since the scan. Check its payload at the point of use.
+let drop_runs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v first split second at -> (
+    let task := match true with
+      | _ when first = split  -> second
+      | _ when second = 0     -> first
+      | _ when first < second -> first
+      | _                     -> second;
+    match task with
       | 0 -> 0
       | _ -> (
-        let held := value_first v oldest;
-        let _    := store_word v (oldest + 4) 0;
-        let _    := drop_child b v held at;
-        drop_waiting b v task at
+        let later := value_third v task;
+        let _     := match value_first v task with
+          | 0 -> 0
+          | _ -> cancel_task b v task at;
+        match task = second with
+          | true  -> drop_runs b v first split later  at
+          | false -> drop_runs b v later split second at
       )
   )
+
+let drop_unordered : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v task at -> match oldest_waiting v task 0 with
+    | 0 -> 0
+    | oldest -> (
+      let _ := cancel_task b v oldest at;
+      drop_unordered b v task at
+    )
 
 let oldest_waiting : bytes -> u32 -> u32 -> u32 :=
   | v task oldest -> match true with
