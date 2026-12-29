@@ -242,7 +242,8 @@ counts with the same diagnostic and leaves no files. The filter that
 chooses what goes must give the [answers](budget/answers.txt) to one request with
 several budgets. A second request checks how the [suffix](../capacity/entries.lyr)
 groups objects and temporary files with their product and puts the key last.
-Then a build with products of an earlier name evicts the one that
+A third checks padded byte counts on both sides of one KiB, a path with a
+space and the total line of `wc`. A build with products of an earlier name evicts the one that
 was not used for the longest time, a warm build evicts nothing, and the build after
 an eviction leaves the files of a cold one. A running task keeps all of them.
 Through a link to the `.work` of another workspace nothing goes.
