@@ -111,24 +111,19 @@ another one. It checks the labels and the build order of nested packages,
 the reach of `{super}` below the outermost package and the errors for a
 missing, repeated or misplaced child.
 
-[modules.lyr](modules.lyr) runs as its own program on the workspace in
-[modules](modules/.config.lyr), where every file imports by name what it uses
-of another one. Two libraries and the program each have a function `step`,
-and a library names an input like a function of the program. The program,
-the library and the suite must work. A program is built with each variant of a
-module, and one that has both must stop with `E59`. A program is also built with
-each variant of the directory [system](modules/app/system/), and one that mixes
-them must stop with `E66`. The same holds for [host](modules/app/host/), whose variants
-are packages. The interface filter joins 1,024 files from one variant and
-checks two directories that share an index slot. If both mix variants,
-the diagnostic names the pair whose first file occurs earliest.
-The image of the program must
-stay the same if its `deps` have another order. Then each edit that leaves an
-import or a scope without its module or name must stop the build with `E26` at
-that place. Two functions written in blocks can each have a step of one name,
-and a step can have the name of an imported function. A step that binds one name
-twice must stop the build with `E17` at the second one. Both programs share
-[copies.lyr](copies.lyr).
+[modules.lyr](modules.lyr) runs on [modules](modules/.config.lyr).
+Each file imports by name. Both libraries and the program define `step`,
+and one library names an input like a function of the program. The program,
+library and suite must work even when `deps` change order, with the same
+program image. Each module variant builds alone. Mixing them gives `E59`.
+Mixing directory variants gives `E66` for [system](modules/app/system/)
+and [host](modules/app/host/), whose variants are packages. The filter
+joins 1,024 files from one variant and checks two directories sharing a
+slot. When both mix variants, the earliest first file decides the error.
+An edit leaving an import or scope without its module or name gives `E26`
+at that place. Steps of separate functions in blocks may share a name,
+even an imported one. Binding it twice in a step gives `E17` at the second
+binding. Both programs share [copies.lyr](copies.lyr).
 
 [single.lyr](single.lyr) runs as its own program on the same workspace, before
 anything is built there. It gives `lyr check`, `lyr types`, `lyr exec`
