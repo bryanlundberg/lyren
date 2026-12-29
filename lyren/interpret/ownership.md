@@ -266,6 +266,14 @@ A suspended write keeps the target node. It resolves
 the place only when the right side succeeds. On cancellation the right side ends
 before the old fields, as in
 [MEM.PLACE.223–230](../.x/tests/ownership/places/empty_cancel.lyr).
+
+In `mem.replace place value` a call or an index that selects the place has
+already run when the value pauses. The step keeps that selection. On
+success the exchange reads the old contents and installs the new ones.
+If the value fails, the place still holds its old contents. On cancellation
+the pending value drops before the old fields, which keep their order.
+See [MEM.PLACE.314–316](../.x/tests/ownership/places/empty_cancel.lyr).
+
 A suspended tuple or array literal keeps its cursor and the hidden owners of
 the finished elements. Resumption continues at that cursor. Cancellation
 releases the owners in reverse order, as in
@@ -280,8 +288,8 @@ bindings without running a handler arm. See
 
 A turn is `unsupported` elsewhere:
 
-- in a prefix operand, an argument, a guard, an indexed or traced write and under
-  a user-defined handler,
+- in a prefix operand, an argument other than the value of `mem.replace`, a guard,
+  an indexed or traced write and under a user-defined handler,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 

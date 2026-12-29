@@ -8,11 +8,11 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // The call of an operation of the prelude's cell or mem that atom starts.
-let apply_contents : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v atom argument at -> match exchange_member_of b atom with
+let apply_contents : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v open atom argument at -> match exchange_member_of b atom with
     | no_exchange        -> apply_cell b v (cell_member_of b atom) argument at
-    | replaces_contents  -> apply_exchange b v true  argument at
-    | exchanges_contents -> apply_exchange b v false argument at
+    | replaces_contents  -> apply_exchange b v open true  argument at
+    | exchanges_contents -> apply_exchange b v open false argument at
 
 // How such an operation uses its second argument, see use_of: mem.swap lends it, and
 // any other takes it.
@@ -26,8 +26,8 @@ let second_use : bytes -> u32 -> u32 :=
 // the places are read.
 // An exchange searches the locals for each place more than once, so it takes two steps
 // more than its call.
-let apply_exchange : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
-  | b v gives_old argument at -> (
+let apply_exchange : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b v open gives_old argument at -> (
     let _      := take_steps v 2;
     let second := match argument with
       | 0 -> 0
@@ -40,25 +40,38 @@ let apply_exchange : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
       | _ when opposite (run_marked v mark_updates) -> lacking v lacking_loan at
       | _                                           -> 0;
     let place := read_place b v argument;
-    let other := read_place b v second;
     let row   := place_row b v place;
-    let (other_row, given) := match true with
-      | _ when run_halted v -> (0, 0)
-      | _ when gives_old    -> (0, evaluate b v second take_consume)
-      | _                   -> (place_row b v other, 0);
-    let old  := place_contents b v place row at;
-    let next := match true with
+    match true with
       | _ when run_halted v -> 0
-      | _ when gives_old    -> given
-      | _                   -> place_contents b v other other_row at;
-    let _ := fill_place b v place row old next at;
-    match gives_old with
-      | true  -> old
-      | false -> (
-        let _ := fill_place b v other other_row next old at;
+      | _ when gives_old    -> (
+        let _     := hand_open v open second;
+        let given := evaluate b v second take_consume;
+        finish_replace b v place row given at
+      )
+      | _ -> (
+        let other     := read_place b v second;
+        let other_row := place_row b v other;
+        let old       := place_contents b v place row at;
+        let next      := place_contents b v other other_row at;
+        let _         := fill_place b v place row old next at;
+        let _         := fill_place b v other other_row next old at;
         shared_value shared_unit
       )
   )
+
+// A call or index in the place runs only once, before the value begins.
+let finish_replace : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v place row given at -> match true with
+    | _ when run_halted v   -> 0
+    | _ when paused v given -> (
+      let rest := new_value v value_rest place row at at;
+      pause_step v step_replace rest given at
+    )
+    | _ -> (
+      let old := place_contents b v place row at;
+      let _   := fill_place b v place row old given at;
+      old
+    )
 
 // The row of the element that a place is or lies in, the loan that a call, a block or a
 // match gives for one, or zero for any other place. Both name the record in their second

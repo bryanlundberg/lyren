@@ -486,3 +486,160 @@ let eighth_on_cancel := (
     message := "The place may still be empty.",
   ),
 )
+
+// The loan runs once. Only the replacement continues after each turn.
+let resume_exchange := (
+  id := "MEM.PLACE.314",
+  law := "R078",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let borrow : mut u32 -> mut u32 / log :=
+      | p -> (
+        log "left";
+        p
+      )
+
+    let child : () -> () / async, log, state :=
+      | () -> (
+        let p : point := mut mem.uninit;
+        p.y := 2;
+        let old := mem.replace (borrow p.y) (
+          log "before";
+          give_turn ();
+          log "middle";
+          give_turn ();
+          log "after";
+          u32 7
+        );
+        log "old ${old}";
+        log "new ${p.y}"
+      )
+
+    let main :=
+      | () -> (join (future (child ()), future (log "other"))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("left", "before", "other", "middle", "after", "old 2", "new 7"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The pending value drops before the old fields, which keep their order.
+let cancel_exchange := (
+  id := "MEM.PLACE.315",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let child : u32 -> u32 / async, log, state, alloc, fail oom :=
+      | x -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box x);
+        let _ := mem.replace p.y (
+          let v := second (box 4);
+          log "ready";
+          give_turn ();
+          log "resumed";
+          v
+        );
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let n := (
+          race (
+            future (child 1),
+            future (
+              log "winner";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "winner", "returned"),
+    drops := ("child", "child", "child", "child", "child", "child"),
+    destroys := ("second", "box", "first", "box", "second", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A failure after the pause keeps the element and never repeats its index.
+let failed_exchange := (
+  id := "MEM.PLACE.316",
+  law := "R023",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let child : u32 -> () / async, log, state, fail bounds :=
+      | n -> (
+        let p   := mut [u32 2, u32 3];
+        let old := with attempt u8
+          mem.replace p[
+            (
+              log "index";
+              u32 0
+            )
+          ] (
+            give_turn ();
+            match n with
+              | 2 -> fail (u8 3)
+              | _ -> u32 7
+          );
+        match old with
+          | ok _  -> log "replaced"
+          | err _ -> log "still ${p[0]}"
+      )
+
+    let main :=
+      | () -> (join (future (child 2), future (log "other"))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("index", "other", "still 2"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
