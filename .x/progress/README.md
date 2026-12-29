@@ -126,6 +126,13 @@ address wraps to byte zero. Addresses use four little-endian bytes and
 zero marks an empty slot. A lookup compares the space after the ID too,
 so `ABI.EDGE.09` cannot select either row.
 
+Keep the insertion diagnostic in the failure branch. An S0
+[byte literal](../../lyren/.x/spec/s0/README.md#byte-literals-in-revision-3)
+allocates on every evaluation. A message per ID can exhaust the arena
+before the first batch of issue links. The
+[watch test](../dashboard/watch.test.mjs) links every ID in reverse order
+to exercise this path.
+
 The [full-dialect reader](parse/links.lyr) splits the issue list into batches
 of 128 nonempty rows and reads the decimal numbers in each source of links.
 The [row check](parse/check_rows.lyr) exercises blank lines, a missing
