@@ -18,6 +18,30 @@ Each module loses its words of 64 bits first, through the pass
 - Modules of [grow.lyr](../graph/README.md#generated-modules), 20 of the kind `values` and
   20 of the kind `crowded`, which has many values in slots.
 
+## Check the lane assignment
+
+Each lane keeps [fixed modules](../graph/modules.lyr) in its own directory.
+[Groups](../suite.lyr) of eight adjacent rows share that directory. Grouping
+starts again at row zero of each pure table, the joined action requests and
+the joined flat requests. Keep the child and both comparisons for every
+applicable request.
+
+Sum the eight `request rows visited` counts in the log of suite 81. Compare
+with the total from the repository root, including rows that
+[wrap_line](../wrapped.lyr) visits but cannot turn into a program.
+
+```bash
+cd tests/compiler/coda/graph
+wc -l runs.txt arithmetic.txt actions.txt remaining_actions.txt access_actions.txt \
+  loop_actions.txt field_actions.txt flat.txt rewrites.txt
+```
+
+At `72e04c9a83` the total was 5,066. For each of the 4,992 requests that
+reached the wrapper, compare `program.cw` with the same row in a run with
+group size one. Count each fixed module once per lane across the four tables.
+The two schedules needed 855 and 1,722 preparations respectively. This counts
+work before lowering and emulation.
+
 ## Input and output
 
 A board gives a program no input and takes no output, so the lowerer refuses a module that

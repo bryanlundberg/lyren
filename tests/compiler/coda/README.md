@@ -51,7 +51,8 @@ of cases.
 builds its shared tools once, copies its directory for each lane and starts
 itself again. Usually the lanes take turns one row at a time. In suites 64,
 69, 74 and 76 to 79 they take 16 consecutive rows at a time from each of the
-two pure tables and from the action and flat requests.
+two pure tables and from the action and flat requests. The eight lanes of
+[suite 81](board/README.md) take eight rows at a time from the same tables.
 Nearby rows often name the same module. Each row still runs in its own child,
 including the rows of a short final group.
 Suite 52 keeps the six scaled comparisons and its mutants in the parent.
