@@ -1,0 +1,87 @@
+// A directory path occurs three times per row. Its id, checkbox value
+// and visible label must agree, including the end of each spelling.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+// The four markers surround the three copies of the key. Inspect only
+// the list, never the following script or the unused page capacity.
+let {pub} row_count :
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> option u32 / diverge :=
+  | html row input code label start end
+    when start ≤ end ∧ end ≤ slice.len html ∧ 0 < slice.len row ->
+      rows html row input code label start end 0
+  | _ _ _ _ _ _ _ -> none
+
+let rows :
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 ->
+    option u32 / diverge :=
+  | html row input code label i end n when i < end ∧ i < slice.len html -> (
+    match u32 html[i] with
+      | 60 when marker html row i end -> (
+        let key  := i + slice.len row;
+        let stop := quote html key end;
+        match entry html input code label key stop end with
+          | some next -> rows html row input code label next end (n + 1)
+          | none      -> none
+      )
+      | _                             -> rows html row input code label (i + 1) end n
+  )
+  | _ _ _ _ _ _ _ n -> some n
+
+let quote : bytes -> u32 -> u32 -> u32 / diverge :=
+  | html i end when i < end ∧ i < slice.len html -> (
+    match u32 html[i] with
+      | 34 -> i
+      | _  -> quote html (i + 1) end
+  )
+  | _ _ end -> end
+
+let entry : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | html input code label key stop end
+    when key < stop ∧ stop < end ∧ marker html input stop end -> (
+      let width := stop - key;
+      let value := stop + slice.len input;
+      match width with
+        | _ when width ≤ end - value ∧ marker html code (value + width) end -> (
+          let text := value + width + slice.len code;
+          match width with
+            | _
+              when width ≤ end - text
+                ∧ marker html label (text + width) end
+                ∧ same html key value text width ->
+                  some (text + width + slice.len label)
+            | _ -> none
+        )
+        | _                                                                 -> none
+    )
+  | _ _ _ _ _ _ _ -> none
+
+let same : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ _ 0 -> true
+  | html a b c left
+    when a < slice.len html
+      ∧ b < slice.len html
+      ∧ c < slice.len html
+      ∧ decide_bool (html[a] = html[b])
+      ∧ decide_bool (html[a] = html[c]) -> same html (a + 1) (b + 1) (c + 1) (left - 1)
+  | _ _ _ _ _ -> false
+
+let marker : bytes -> bytes -> u32 -> u32 -> bool :=
+  | html word at end when at ≤ end ∧ slice.len word ≤ end - at ->
+    matches html word at (slice.len word)
+  | _ _ _ _ -> false
+
+let matches : bytes -> bytes -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | html word at left
+    when left - 1 < slice.len word
+      ∧ at < slice.len html
+      ∧ decide_bool (html[at] = word[slice.len word - left]) ->
+        matches html word (at + 1) (left - 1)
+  | _ _ _ _ -> false
