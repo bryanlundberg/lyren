@@ -77,7 +77,11 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   to a helper that requires a pure function constrains the variable even
   after the helper call ends. The surrounding call must satisfy this
   constraint whether `noisy` came first or last. Ignoring `h` imposes no
-  such bound. See [the parameter cases](../.x/tests/effects/rows/parameters.lyr).
+  such bound. See [the parameter cases](../.x/tests/effects/rows/parameters.lyr)
+  and [both argument orders](../.x/tests/effects/rows/signatures.lyr).
+  If two inputs share a letter, calling either requires the whole row.
+  [EFF.ROW.137 and 138](../.x/tests/effects/rows/several.lyr) compare that
+  signature with one where the two inputs have independent rows.
 - **Open effects.** An argument may allow a variable more than the others
   add while a later input names it. Then two types fit a partial
   application, as when `size` takes a function that may log and runs none:
