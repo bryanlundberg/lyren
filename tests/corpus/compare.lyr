@@ -14,6 +14,7 @@ let probe_policy : u32 -> u32 :=
     let probes := (extra, crash, ok, bad);
     let b      := alloc 305000;
     let _      := trace_probes b;
+    let _      := decoded_probes b;
     probe_rows b probes 0
   )
 
@@ -47,6 +48,28 @@ let check_reply : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
     let code := response_code b obj (size text);
     let _    := require (code = ordinary);
     require (boundary b (field b obj "expect") 280000 code = strict)
+  )
+
+// An empty field is still required. An escaped zero is data, and
+// bytes after it must participate in the comparison.
+let decoded_probes : bytes -> u32 :=
+  | b -> (
+    let empty   := "{\"expect\":{\"status\":\"accepted\",\"trace\":[],\"value\":\"\"}}";
+    let _       := copy_into b 1 empty 0;
+    let row     := json b (size empty);
+    let reply   := "{\"status\":\"accepted\",\"trace\":[],\"value\":\"\"}";
+    let _       := check_reply b row reply 10 10;
+    let _       := check_reply b row "{\"status\":\"accepted\",\"value\":\"\"}" 12 12;
+    let _       := check_reply b row "{\"status\":\"accepted\",\"trace\":[]}"   12 12;
+    let head    := "{\"expect\":{\"status\":\"accepted\",\"trace\":[";
+    let escaped := "\"\\u0000a\",\"\\uD834\\uDD1E\"]}}";
+    let at      := copy_into b 1  head    0;
+    let end     := copy_into b at escaped 0;
+    let obj     := json b (end - 1);
+    let ok := "{\"status\":\"accepted\",\"trace\":[\"\\u0000a\",\"\xf0\x9d\x84\x9e\"]}";
+    let _  := check_reply b obj ok 10 10;
+    let no := "{\"status\":\"accepted\",\"trace\":[\"\\u0000b\",\"\xf0\x9d\x84\x9e\"]}";
+    check_reply b obj no 12 12
   )
 
 let probe_rows : bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
