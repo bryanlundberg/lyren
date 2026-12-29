@@ -13,6 +13,66 @@ let meet_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> meet_through g b (unwrapped b node) ty
     | false -> meet_local g b node ty
 
+// The local behind rows[i], without running the index. Only a vec
+// already known to hold vecs can learn their element type here.
+let row_owner : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (selects_element b node) -> 0
+    | _ -> (
+      let rows := unwrapped b (first_child b (unwrapped b node));
+      let row  := match node_kind b rows = tree_name with
+        | false -> 0
+        | true  -> named_element g b rows;
+      match true with
+        | _ when opposite (is_vec row) -> 0
+        | _ when takes_vec g row row   -> rows
+        | _                            -> 0
+    )
+
+// The type of rows[i] can tell the element type of an empty row.
+// Read the type back from the owner since a loan may prevent a change.
+let meet_row : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b rows ty -> match true with
+    | _ when rows = 0             -> 0
+    | _ when opposite (is_vec ty) -> 0
+    | _ -> (
+      let row := named_element g b rows;
+      match true with
+        | _ when row = ty -> 0
+        | _ when opposite (takes_vec g row ty) -> 0
+        | _ -> (
+          let _ := meet_local g b rows (vec_type g ty (node_start b rows));
+          named_element g b rows
+        )
+    )
+
+// In put rows[i] empty and (put rows[i]) empty, the second input can
+// settle the type of the first one after its place has been passed.
+let meet_first_row :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node code ty row first argument -> (
+    let head   := unwrapped b (first_child b node);
+    let target := match supplied_count g ty with
+      | 0 -> argument
+      | 1 when node_kind b head = tree_apply -> (
+        let name := first_child b head;
+        match declared_head g b name = code with
+          | true  -> next_sibling b name
+          | false -> 0
+      )
+      | _                                    -> 0;
+    match row_owner g b target with
+      | 0                -> 0
+      | _ when first = 0 -> 0
+      | rows -> (
+        let expected := expected_input g b row first;
+        match is_storage expected with
+          | true  -> meet_row g b rows (owned_in expected)
+          | false -> 0
+      )
+  )
+
 // A call whose function gives back the type of one of its inputs, as id : a -> a does,
 // gives a vec of the type of that argument. So the vec meets the argument too, as
 // vec.push (u8 5) (id xs) meets xs in MEM.PLACE.031.

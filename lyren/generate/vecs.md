@@ -73,6 +73,12 @@ value (2, 2, 7, 11)
   row of a local vec is empty, a [later row](../../tests/compiler/placement/values/vec_later_row.lyr)
   can still supply the element type. The outer vec owns a vec in each
   slot throughout.
+  When [all rows are empty](../../tests/compiler/placement/values/vec_empty_rows.lyr),
+  the type of a replacement can supply the element type for both the old
+  row and the one now in `rows[i]`. In `mem.replace rows[i] empty` and
+  `(put rows[i]) empty`, the type of `empty` arrives after the index has
+  run. In `(change empty) rows[i]` it is already known. In each case the
+  generator updates the type of the local `rows` without running `i` again.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
