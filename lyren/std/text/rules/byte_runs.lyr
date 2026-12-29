@@ -1,7 +1,7 @@
 // Scans stop at the end of the slice or preserve a start already beyond it.
 // Compare words without narrowing them. An out-of-range code matches no byte.
 let env.core.(
-  arith.(div),
+  arith.(div, mod),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(state),
@@ -230,3 +230,35 @@ let field_from : ref (slice u8) -> u32 -> u32 -> option (u32, u32) :=
       | _                              -> none
   )
   | _ _ _ -> none
+
+// The generator reserves 256 bytes after the numbers, one flag
+// per value. Each mixed page counts once. Uniform pages share a page
+// with all others holding that value.
+let {pub} count_pages : mut (slice u8) -> u32 -> option u32 / state :=
+  | numbers stop
+    when (mod stop 256 = 0)
+      ∧ stop ≤ slice.len numbers
+      ∧ 256 ≤ slice.len numbers - stop -> (
+        match fill_bytes numbers 0 256 stop with
+          | some _ -> pages_from (div stop 256) numbers stop 0 0
+          | none   -> none
+      )
+  | _ _ -> none
+
+let pages_from : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
+  | 0 _ stop at count when at = stop -> some count
+  | left numbers stop at count
+    when 0 < left ∧ at < stop ∧ 256 ≤ stop - at ∧ stop ≤ slice.len numbers -> (
+      let value := u32 numbers[at];
+      let next  := at + 256;
+      let index := stop + value;
+      match past_before value numbers next (at + 1) with
+        | end when end < next -> pages_from (left - 1) numbers stop next (count + 1)
+        | _ when value < slice.len numbers - stop ∧ index < slice.len numbers -> (
+          let before := u32 numbers[index];
+          numbers[index] := 1;
+          pages_from (left - 1) numbers stop next (count + 1 - before)
+        )
+        | _                                                                   -> none
+    )
+  | _ _ _ _ _ -> none

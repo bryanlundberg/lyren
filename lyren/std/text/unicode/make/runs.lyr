@@ -6,23 +6,27 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.io.print
 let env.package.num.digits
 let env.package.text.copy
-let env.package.text.rules.byte_runs.(byte_pair, past_before, single_byte, table_run)
+let env.package.text.rules.byte_runs.(byte_pair, count_pages, single_byte, table_run)
 let env.package.text.rules.page_runs.(fact_number, write_value)
 let env.package.text.unicode.make.planes
 
 // The input has a plane for each fact.
 let {pub} table : bytes -> u32 :=
   | facts_of -> (
-    let numbers := alloc planes.length;
+    // Keep the 256 page flags behind the numbers in one mutable slice.
+    let numbers := alloc (planes.length + 256);
     let count   := size facts_of / planes.length;
     let facts   := alloc (count * 256);
     let _       := number_from facts_of facts numbers count 0 0 1;
-    let pages   := pages_from numbers (alloc 256) 0 (17 + count);
-    let _       := print.text "let {pub} pages := " + print.decimal pages;
-    let _       := print.text "\n\nlet {pub} facts := [\n";
-    let _       := rows facts 0 (size facts);
-    let _       := print.text "]\n\nlet {pub} rows := [\n";
-    let _       := rows numbers 0 planes.length;
+    let (valid, extra) := count_pages numbers planes.length;
+    let pages := match valid with
+      | true  -> 17 + count + extra
+      | false -> get (numbers, size numbers);
+    let _ := print.text "let {pub} pages := " + print.decimal pages;
+    let _ := print.text "\n\nlet {pub} facts := [\n";
+    let _ := rows facts 0 (size facts);
+    let _ := print.text "]\n\nlet {pub} rows := [\n";
+    let _ := rows numbers 0 planes.length;
     print.line "]"
   )
 
@@ -49,23 +53,6 @@ let note : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let which := count - 1;
       let _     := put (facts, which * 256 + number, planes.at facts_of which code);
       note facts_of facts which code number
-    )
-
-// The pages behind the index and the facts: one for each 256 code points that
-// have several numbers, and one for each number that 256 have alone.
-let pages_from : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | numbers seen at sum -> match at < size numbers with
-    | false -> sum
-    | true  -> (
-      let next := at + 256;
-      match run_end numbers next at (at + 1) = next with
-        | false -> pages_from numbers seen next (sum + 1)
-        | true  -> (
-          let number := get (numbers, at);
-          let before := get (seen,    number);
-          let after  := put (seen, number, 1);
-          pages_from numbers seen next (sum + after - before)
-        )
     )
 
 // The most characters in a row, so that its line keeps within 88 columns.
@@ -109,10 +96,6 @@ let part_into : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
               |> number_into row second
               |> copy.into row ")"
             (end, next)
-
-// The index after the numbers that are the same as the one at start.
-let run_end : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | numbers stop start at -> past_before (get (numbers, start)) numbers stop at
 
 // Put a run into a row: its count if that is not 1, a ~ for each 68 of the
 // number and a character for the rest. A source has to escape the character \.
