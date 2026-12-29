@@ -6,6 +6,7 @@ let env.core.(
   mem.(ref),
   num.(u8, u32),
   option.(none, option, some),
+  result.(err, ok, result),
 )
 
 let {pub} mark := (
@@ -158,3 +159,27 @@ let sort_name : ref (slice u8) -> u32 -> u32 -> option sort :=
       ∧ (byte_at text (at + 4) = 101)
       ∧ (byte_at text (at + 5) = 114) -> some wants_number
   | _ _ _ -> none
+
+// The caller has scanned the name and, after a colon, the sort.
+// A closing mark has no sort. Keep the name error ahead of any
+// error in the sort, including a missing closing brace.
+let {pub} marker :
+  ref (slice u8) -> bool -> u32 -> u32 -> u32 -> result (option sort, u32) flaw :=
+  | text valid start stop last -> match name_form text valid start stop with
+    | unfinished -> err open_hole
+    | invalid    -> err bad_name
+    | end_mark   -> ok (none, stop + 1)
+    | no_sort    -> ok (some wants_words, stop + 1)
+    | with_sort  -> match last with
+      | n when n = slice.len text -> err open_hole
+      | n -> match read_sort text (stop + 1) n with
+        | none      -> err bad_sort
+        | some kind -> ok (some kind, n + 1)
+
+// Indented lookahead only needs the end of a row delimiter.
+// Leave all errors to the ordinary reader at the opening brace.
+let {pub} row_end : ref (slice u8) -> bool -> u32 -> u32 -> option u32 :=
+  | text valid start stop -> match name_form text valid start stop with
+    | end_mark  -> some (stop + 1)
+    | with_sort -> rows_after text stop
+    | _         -> none

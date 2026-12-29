@@ -15,9 +15,8 @@ let env.package.text.ascii
 let env.package.text.copy
 let env.package.text.rules.byte_runs.(repeat_range)
 let env.package.text.rules.template_marks.(
-  close_brace, end_mark, exhausted, form, invalid, literal_run,
-  mark_at, name_form, no_sort, open_brace, read_sort, rows_after, same_sort,
-  unfinished, with_sort,
+  byte_at, close_brace, exhausted, literal_run, mark_at, marker, open_brace,
+  row_end, same_sort,
 )
 let {pub} env.package.text.rules.template_marks.(
   sort, wants_words, wants_number, wants_rows, flaw, open_hole, lone_brace,
@@ -146,12 +145,12 @@ let sort_of : bytes -> [(bytes, sort)] -> knowing :=
 
 let step_at : bytes -> u32 -> step :=
   | text at -> match mark_at text at with
-    | open_brace  -> hole_at text at |> with_line text at
+    | open_brace  -> hole_at text at
     | close_brace -> misfit (at, lone_brace)
     | exhausted   -> misfit (at, no_end)
     | _ ->
       let (stop, pairs) := literal_run text at
-      let end := start_of_mark text stop
+      let end := literal_end text stop
       let out := alloc (end - at - pairs)
       let _   := copy_literal out text at end pairs 0
       piece (out, stop)
@@ -168,67 +167,49 @@ let copy_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let hole_at : bytes -> u32 -> step :=
   | text at ->
-    let (kind, stop) := head_at text at
-    match kind with
-      | unfinished -> misfit (at, open_hole)
-      | invalid    -> misfit (at, bad_name)
-      | end_mark   -> ends (stop + 1)
-      | with_sort  -> sort_at text at stop
-      | no_sort    -> asks (copy.slice (at + 1) stop text, wants_words, stop + 1)
-
-let head_at : bytes -> u32 -> (form, u32) :=
-  | text at ->
     let start := at + 1
     let (valid, stop) := ascii.identifier_run text start
-    (name_form text valid start stop, stop)
-
-let sort_at : bytes -> u32 -> u32 -> step :=
-  | text at colon ->
-    let start := colon + 1
-    let stop  := scan.past_name text start
-    match stop with
-      | _ when stop = size text -> misfit (at, open_hole)
-      | _ ->
-        let (found, kind) := read_sort text start stop
-        match found with
-          | false -> misfit (at, bad_sort)
-          | true  -> asks (copy.slice (at + 1) colon text, kind, stop + 1)
-
-// The start or end of rows with the rest of its line, if it stands alone there.
-let with_line : bytes -> u32 -> step -> step :=
-  | text at mark -> match mark with
-    | piece _    -> mark
-    | misfit _   -> mark
-    | ends after -> ends (past_line text at after)
-    | asks (name, kind, after) -> match kind with
-      | wants_words  -> mark
-      | wants_number -> mark
-      | wants_rows   -> asks (name, kind, past_line text at after)
+    let last := match byte_at text stop with
+      | 58 -> scan.past_name text (stop + 1)
+      | _  -> stop
+    let (ok, ((named, kind), after), why) := marker text valid start stop last
+    match ok with
+      | false -> misfit (at, why)
+      | true  -> match named with
+        | false -> ends (past_line text at after)
+        | true  ->
+          let next := match kind with
+            | wants_rows -> past_line text at after
+            | _          -> after
+          asks (copy.slice start stop text, kind, next)
 
 let past_line : bytes -> u32 -> u32 -> u32 :=
-  | text at after -> (
-    let (_, next) := ascii.standalone text at after;
+  | text at after ->
+    let (_, next) := ascii.standalone text at after
     next
-  )
 
-// Where the text in front of a mark stops, without the blanks that go with its line.
-let start_of_mark : bytes -> u32 -> u32 :=
+// Only indentation can shorten a literal. In particular an inline
+// hole does not require a second scan of its name.
+let literal_end : bytes -> u32 -> u32 :=
+  | text at -> match byte_at text at with
+    | 123 ->
+      let (indent, first) := ascii.indentation_start text at
+      match indent with
+        | false -> at
+        | true  -> match first with
+          | _ when first = at -> at
+          | _                 -> before_row text at
+    | _   -> at
+
+let before_row : bytes -> u32 -> u32 :=
   | text at ->
-    let (kind, stop) := head_at text at
-    match kind with
-      | end_mark  -> start_of_line text at (stop + 1)
-      | with_sort ->
-        let (found, after) := rows_after text stop
-        match found with
-          | true  -> start_of_line text at after
-          | false -> at
-      | _         -> at
-
-let start_of_line : bytes -> u32 -> u32 -> u32 :=
-  | text at after -> (
-    let (first, _) := ascii.standalone text at after;
-    first
-  )
+    let (valid, stop) := ascii.identifier_run text (at + 1)
+    let (row, after) := row_end text valid (at + 1) stop
+    match row with
+      | false -> at
+      | true  ->
+        let (end, _) := ascii.standalone text at after
+        end
 
 // What a program puts into a hole. Each row has the values of its own holes.
 let {pub} value := (
