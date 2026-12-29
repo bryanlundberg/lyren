@@ -558,12 +558,12 @@ A gap of 11 needs one spare unit or the counter could wrap and run again.
 
 For a [varying gap](../../tests/compiler/coda/graph/loops.md#entry-turns)
 prove the exit fits at the greatest limit with this allowance. Clip the
-difference arc to greatest limit minus least seed and to the largest
-[positive gap](../../tests/compiler/coda/graph/loops.md#ordered-trip-bounds)
-at entry. If the latter is zero use [0, 1] since an upper zero means no
-proof. Allow zero turns if the original arc includes zero or a difference
-from least limit minus greatest seed through −1 modulo 2^32. Round up in
-units of the step and intersect with the independent counts.
+difference arc to greatest limit minus least seed. The arc alone allows
+skips if it covers zero or any residue from least limit minus greatest
+seed through −1 when that difference is negative. Intersect with the
+[positive part](../../tests/compiler/coda/graph/loops.md#minimum-trip-counts)
+at entry. Round up in units of the step and intersect with the independent
+counts. For an always empty loop use [0, 1] as an upper zero means no proof.
 
 For each saved input shift the seed interval to the first relevant turn
 modulo 2^32. If it splits at zero, keep the full range. Otherwise check

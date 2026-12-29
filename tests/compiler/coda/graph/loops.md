@@ -508,3 +508,28 @@ of 2x − 12 with x − 8 succeeds at both ends of 0..7 but fails at 4
 and 5. Keep the comparisons of independent bases and of x + 1 with
 x + 2 for unrestricted x. In `loop`, each visit restricts x to 0..7,
 so 8x is below 9x + 16. The trap and both products disappear.
+
+## Minimum trip counts
+
+Run `ranges dead` on [least_turns](modules/least_turns.coda). Check
+[the result](modules/least_turns_less.coda), [edits](remaining.txt),
+[calls](remaining_actions.txt) and [instruction counts](steps.txt).
+After proving the [exit fits](#exit-residues), use both extrema from
+[unsigned order](#unsigned-order) to tighten the [counts](#ordered-trip-bounds).
+
+In `rise` the seed is 7x − 28 and the limit is 8x − 26 for x in 0..15.
+Both wrap between x = 3 and x = 4. The gap stays positive at x + 2, so
+the exit count is in 2..17 even though the seed and limit intervals
+overlap. Reverse the direction in `down`, include the endpoint in
+`closed` and `below`, and round up to 1..9 visits in `stride`.
+
+In `alternate` the gap is x + 7 on both parities. In `wide` the modular
+arc covers the whole word. Even inputs have a gap of 2^31 + 7 and odd
+inputs a gap of seven. With a step of 2^30 there are three visits or one.
+
+Keep the exit checks when the bases are independent or the loop can
+skip its body. At x = 3 in `miss` the limit has already wrapped but
+the seed has not. At odd inputs in `touch` both words are equal.
+[distances.lyr](distances.lyr) supplies the exact distance at each corner
+where the exit is known to fit. A short arc and the whole circle must
+give the same exact count. An upper distance alone must allow that count.
