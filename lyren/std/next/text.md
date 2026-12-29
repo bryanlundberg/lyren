@@ -361,8 +361,10 @@ let append : string -> str -> string :=
 The result keeps the e and the accent in their original three bytes. The
 [example with a trace](../../../tests/next/text/utf8/traversal.lyr) also takes
 zero clusters and reads the same label by scalar. The generic fold carries
-`diverge`. The target `nat` count and streaming across chunks remain separate
-parts of the [traversal contract](../../.x/spec/14-data.md#traversal-and-chunking).
+`diverge`. For a message delivered in multiple packets, use the
+[streaming reader](stream.md) to recover scalar values or absolute
+cluster ranges. The [target count](../../.x/spec/14-data.md#traversal-and-chunking)
+still uses `nat`.
 
 [`text.grapheme.next`](text/grapheme.lyr) gives `none` or `some (first, rest)`.
 The two views together cover the input. They can coexist, and neither can
@@ -370,7 +372,8 @@ The two views together cover the input. They can coexist, and neither can
 Each new traversal starts at a fresh boundary. There is no normalization.
 
 The [native cases](../../../tests/next/text/utf8/graphemes.lyr) cover all 764
-rows of Unicode 17.0.0 GraphemeBreakTest in the order of the
+rows of Unicode 17.0.0 GraphemeBreakTest, both contiguous and split at
+every byte. They follow the order of the
 [S0 tests](../text/unicode/README.md#tests), plus empty input and a cluster
 with 4,096 marks. The full matrix exceeds the reference evaluator's step limit.
 

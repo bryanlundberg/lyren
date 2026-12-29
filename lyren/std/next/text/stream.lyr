@@ -1,0 +1,155 @@
+// Pull scalars and cluster ranges from a sequence of short-lived buffers.
+// No view into a chunk survives a call.
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  effect.(fail),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.text.grapheme
+
+let {pub} problem := (
+  | malformed u64
+  | truncated u64
+  | too_long
+)
+
+// Unfinished octets in reading order, with the newest in the low byte.
+// Zero is unambiguous because a multibyte lead is always nonzero.
+let {pub} decoder := (
+  offset : u64,
+  prefix : u32,
+)
+
+let {pub} decoding := (
+  | more   decoder
+  | scalar (u32, u32, decoder)
+)
+
+let {pub} start : decoder := decoder (offset := 0, prefix := 0)
+
+// The second number is the byte count taken from this chunk alone.
+let {pub} pull : decoder -> bytes -> decoding / fail problem :=
+  | current data -> read_from 0 current data
+
+let {pub} close : decoder -> () / fail problem :=
+  | current when current.prefix = 0 -> ()
+  | current -> fail (truncated (origin current))
+
+let origin : decoder -> u64 :=
+  | current -> match current.prefix with
+    | 0                -> current.offset
+    | n when n < 256   -> current.offset - 1
+    | n when n < 65536 -> current.offset - 2
+    | _                -> current.offset - 3
+
+let progress := (
+  | complete u32
+  | partial  u32
+  | invalid
+)
+
+let read_from : u32 -> decoder -> bytes -> decoding / fail problem :=
+  | at current data when at < slice.len data -> (
+    let (later, value) := receive current (u32 data[at]);
+    match value with
+      | some code -> scalar (code, at + 1, later)
+      | none      -> read_from (at + 1) later data
+  )
+  | _ current _ -> more current
+
+let receive : decoder -> u32 -> (decoder, option u32) / fail problem :=
+  | current _ when current.offset = 0xffffffffffffffff -> fail too_long
+  | current byte -> (
+    let after := current.offset + 1;
+    match accept current.prefix byte with
+      | invalid       -> fail (malformed (origin current))
+      | complete code -> (decoder (offset := after, prefix := 0), some code)
+      | partial n     -> (decoder (offset := after, prefix := n), none)
+  )
+
+// Exclude overlongs, surrogates and values above U+10FFFF as soon as
+// the second byte makes the prefix impossible, even at a chunk boundary.
+let accept : u32 -> u32 -> progress :=
+  | 0 byte when byte < 128              -> complete byte
+  | 0 byte when 194 ≤ byte ∧ byte < 245 -> partial byte
+  | 0 _ -> invalid
+  | _ byte when 63 < byte - 128 -> invalid
+  | 224 byte when byte < 160    -> invalid
+  | 237 byte when 159 < byte    -> invalid
+  | 240 byte when byte < 144    -> invalid
+  | 244 byte when 143 < byte    -> invalid
+  | n byte when n < 224         -> complete ((n - 192) * 64 + byte - 128)
+  | n byte when n < 256         -> partial (n * 256 + byte)
+  | n byte when (n >> 8) < 240 ->
+    complete (((n >> 8) - 224) * 4096 + (n & 63) * 64 + byte - 128)
+  | n byte when n < 65536 -> partial (n * 256 + byte)
+  | n byte -> (
+    let top := ((n >> 16) - 240) * 64 + ((n >> 8) & 63);
+    complete (top * 4096 + (n & 63) * 64 + byte - 128)
+  )
+
+let {pub} scanner := (
+  input   : decoder,
+  from    : u64,
+  context : u8,
+)
+
+let {pub} span := (
+  start : u64,
+  end   : u64,
+)
+
+let {pub} segmentation := (
+  | pending scanner
+  | cluster (span, u32, scanner)
+)
+
+let {pub} initial : scanner := scanner (
+  input   := start,
+  from    := 0,
+  context := grapheme.initial
+)
+
+// Read one scalar past a break. The resume position in the chunk therefore
+// differs from the end offset of the returned cluster in the whole stream.
+let {pub} next : scanner -> bytes -> segmentation / fail problem :=
+  | current data -> scan 0 current data
+
+let {pub} finish : scanner -> option span / fail problem :=
+  | current -> (
+    close current.input;
+    match current.from < current.input.offset with
+      | true  -> some (span (start := current.from, end := current.input.offset))
+      | false -> none
+  )
+
+// The only live state between bytes is a scalar prefix and the last
+// grapheme transition. Keep positions relative to this packet until a break.
+let scan : u32 -> scanner -> bytes -> segmentation / fail problem :=
+  | at current data when at < slice.len data -> (
+    let later := advance current (u32 data[at]);
+    match current.from < later.from with
+      | true -> cluster (span (start := current.from, end := later.from), at + 1, later)
+      | false -> scan (at + 1) later data
+  )
+  | _ current _ -> pending current
+
+let advance : scanner -> u32 -> scanner / fail problem :=
+  | current byte -> (
+    let (later, value) := receive current.input byte;
+    match value with
+      | none ->
+        scanner (input := later, from := current.from, context := current.context)
+      | some code -> (
+        let (cut, state) := grapheme.advance current.context code;
+        let from := match cut with
+          | true  -> origin current.input
+          | false -> current.from;
+        scanner (input := later, from := from, context := state)
+      )
+  )
+
+let env.module := env.std.text.stream

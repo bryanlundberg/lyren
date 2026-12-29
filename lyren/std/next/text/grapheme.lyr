@@ -3,7 +3,7 @@
 let env.core.(
   arith.(div),
   array.(slice),
-  bool.(false, true),
+  bool.(bool, false, true),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
@@ -14,7 +14,7 @@ let env.std.(text.grapheme.breaks, text.rules.cluster_width, text.utf8)
 let {pub} next : str -> option (str, str) :=
   | ""     -> none
   | source -> (
-    let end := boundary (str.len source) 0 115 (str.bytes source);
+    let end := boundary (str.len source) 0 initial (str.bytes source);
     some (part 0 end source, part end (str.len source) source)
   )
 
@@ -22,6 +22,8 @@ let part : u32 -> u32 -> str -> str :=
   | start end source -> match str.slice start end source with
     | ok view -> view
     | err _   -> ""
+
+let {package} initial : u8 := 115
 
 // A dot is a break before the scalar we just read. A subsequent call
 // starts at that scalar with the initial state s.
@@ -35,6 +37,21 @@ let boundary : u32 -> u32 -> u8 -> bytes -> u32 :=
       | none       -> at
   )
   | _ at _ _ -> at
+
+// A streaming reader keeps the first scalar of the next cluster.
+// Return its state after the break so the reader never needs to rewind.
+let {package} advance : u8 -> u32 -> (bool, u8) :=
+  | state code -> (
+    let kind := facts code >> 2;
+    match str.get kind (row state) with
+      | some 46    -> (
+        match str.get kind (row initial) with
+          | some start -> (true, start)
+          | none       -> (true, 115)
+      )
+      | some later -> (false, later)
+      | none -> (true, 115)
+  )
 
 // Columns are the classes of text/unicode/make/clusters.lyr in order.
 // Keep the state letters of text/unicode/cluster.lyr. The initial row
@@ -79,7 +96,7 @@ let measure : u32 -> u32 -> u8 -> u32 -> u32 -> bytes -> u32 :=
         let own   := info & 3;
         match str.get kind (row state) with
           | some 46    -> (
-            match str.get kind (row 115) with
+            match str.get kind (row initial) with
               | some start ->
                 measure (left - 1) next start (div own 3) (
                   cells + cluster_width.shown own

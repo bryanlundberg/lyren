@@ -1,0 +1,59 @@
+// Locate the selection in a message delivered in two packets. The editor
+// keeps absolute byte positions. A packet can end inside the selected glyph.
+let env.core.(
+  array.(slice),
+  effect.(attempt, fail),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text, text.stream)
+
+let main :=
+  | () -> (
+    let left  := bytes "id:\xf0\x9f\x91\xa9\xe2";
+    let right := bytes "\x80\x8d\xf0\x9f\x94\xac\r\n!";
+    let marks := text.repeat 32768 "\u{301}";
+    let label := "${marks}b";
+    let tail  := str.bytes (string.view label);
+    (
+      select 3 left right,
+      select 4 left right,
+      select 5 left right,
+      select 6 left right,
+      select 0 (bytes "a") tail,
+      select 1 (bytes "a") tail
+    )
+  )
+
+let select : u32 -> bytes -> bytes -> string :=
+  | index a b -> match with (attempt stream.problem) (locate index a b) with
+    | ok (some range) -> "${range.start}..${range.end}"
+    | ok none         -> "past end"
+    | err _           -> "bad message"
+
+let locate : u32 -> bytes -> bytes -> option stream.span / fail stream.problem :=
+  | index a b -> match search (slice.len a) index stream.initial a with
+    | found part -> some part
+    | resume (left, next) -> match search (slice.len b) left next b with
+      | found part       -> some part
+      | resume (0, last) -> stream.finish last
+      | resume (_, last) -> (
+        let _ := stream.finish last;
+        none
+      )
+
+let selection := (
+  | found  stream.span
+  | resume (u32, stream.scanner)
+)
+
+let search : u32 -> u32 -> stream.scanner -> bytes -> selection / fail stream.problem :=
+  | 0 index state _ -> resume (index, state)
+  | left index state data -> match stream.next state data with
+    | stream.pending next -> resume (index, next)
+    | stream.cluster (part, _, _) when index = 0 -> found part
+    | stream.cluster (_, used, next) when used ≤ slice.len data ->
+      search (left - 1) (index - 1) next data[used..slice.len data]
+    | _                                                         -> fail stream.too_long

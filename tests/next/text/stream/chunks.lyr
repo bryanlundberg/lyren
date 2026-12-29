@@ -1,0 +1,125 @@
+// Every byte is a separate chunk, even the middle of a character.
+// A decoding failure during a pull is different from one at close.
+let env.core.(
+  array.(slice),
+  effect.(attempt, fail),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(testing.(expect, it, missed, suite), text.stream)
+
+let main :=
+  | () -> with suite
+    with it "keeps controls, an initial signature and noncharacters"
+      expect (
+        codes (str.bytes "\u{feff}\u{0}\r\n\u{ffff}\u{10ffff}")
+      ) " 65279 0 13 10 65535 1114111"
+      expect (
+        codes (str.bytes "\u{80}\u{800}\u{d7ff}\u{e000}\u{10000}")
+      ) " 128 2048 55295 57344 65536"
+      expect (codes (bytes "")) ""
+    with it "rejects overlongs, surrogates and out-of-range second bytes immediately"
+      expect (codes (bytes "a\x80"))         "bad 1"
+      expect (codes (bytes "ab\xc0"))        "bad 2"
+      expect (codes (bytes "ab\xc1"))        "bad 2"
+      expect (codes (bytes "abc\xe0\x9f"))   "bad 3"
+      expect (codes (bytes "abcd\xed\xa0"))  "bad 4"
+      expect (codes (bytes "abcde\xf0\x8f")) "bad 5"
+      expect (codes (bytes "a\xf4\x90"))     "bad 1"
+      expect (codes (bytes "\xf5")) "bad 0"
+      expect (codes (bytes "\xff")) "bad 0"
+    with it "reports the lead even after several chunks"
+      expect (codes (bytes "a\xc2!")) "bad 1"
+      expect (codes (bytes "ab\xe2\x80\xc0")) "bad 2"
+      expect (codes (bytes "\xc3\xa9\xf1\x80\x80\x7f")) "bad 2"
+      expect (codes (bytes "abc\xc2"))         "short 3"
+      expect (codes (bytes "abc\xe2\x80"))     "short 3"
+      expect (codes (bytes "abc\xf0\x90\x80")) "short 3"
+    with it "keeps a cluster open through empty chunks and a split lookahead"
+      expect (ranges (str.bytes "")) ""
+      expect (ranges (str.bytes "\r\n\r")) " 0-2 2-3"
+      expect (ranges (str.bytes "a\u{301}日🇦🇧🇨")) " 0-3 3-6 6-14 14-18"
+      expect (ranges (str.bytes "🇧🇨")) " 0-8"
+      expect (ranges (str.bytes "👩\u{200d}🔬!")) " 0-11 11-12"
+      expect (ranges (str.bytes "\u{915}\u{94d}\u{924}"))    " 0-9"
+      expect (ranges (str.bytes "\u{1100}\u{1161}\u{11a8}")) " 0-9"
+    with it "fails before flushing a cluster with damaged lookahead"
+      expect (ranges (bytes "ab\xf0\x90\x80"))     "short 2"
+      expect (ranges (bytes "ab\xf0\x90\x80\xc0")) "bad 2"
+    with it "can stop after one break before an invalid suffix"
+      expect (stop ()) "0-3 used 6 then bad 6"
+    with it "keeps a lead above four GiB and refuses to wrap the end"
+      expect (at_offset 4294967297         (bytes "\xe0\x80")) "bad 4294967297"
+      expect (at_offset 0xfffffffffffffffe (bytes "a"))        " 97"
+      expect (at_offset 0xfffffffffffffffe (bytes "ab"))       "full"
+
+// Model the reachable decoder after this many ASCII octets without
+// constructing a packet larger than a slice.
+let at_offset : u64 -> bytes -> string :=
+  | offset data -> (
+    let state := stream.decoder (offset := offset, prefix := 0);
+    match with (attempt stream.problem) (read 0 state "" data) with
+      | ok made -> made
+      | err why -> report why
+  )
+
+let codes : bytes -> string :=
+  | data -> match with (attempt stream.problem) (read 0 stream.start "" data) with
+    | ok made -> made
+    | err why -> report why
+
+let read : u32 -> stream.decoder -> string -> bytes -> string / fail stream.problem :=
+  | at state made data when at < slice.len data -> (
+    match stream.pull state data[at..at + 1] with
+      | stream.more next              -> read (at + 1) next made data
+      | stream.scalar (code, 1, next) -> read (at + 1) next "${made} ${code}" data
+      | _                             -> "wrong byte count"
+  )
+  | _ state made _ -> (
+    stream.close state;
+    made
+  )
+
+let ranges : bytes -> string :=
+  | data -> match with (attempt stream.problem) (walk 0 stream.initial "" data) with
+    | ok made -> made
+    | err why -> report why
+
+let walk : u32 -> stream.scanner -> string -> bytes -> string / fail stream.problem :=
+  | at state made data when at < slice.len data -> (
+    match stream.next (empty state) data[at..at + 1] with
+      | stream.pending next            -> walk (at + 1) next made data
+      | stream.cluster (part, 1, next) -> walk (at + 1) next (add made part) data
+      | _                              -> "wrong byte count"
+  )
+  | _ state made _ -> match stream.finish state with
+    | some part -> add made part
+    | none      -> made
+
+let empty : stream.scanner -> stream.scanner / fail stream.problem :=
+  | state -> match stream.next state (bytes "") with
+    | stream.pending same -> same
+    | _                   -> fail stream.too_long
+
+let add : string -> stream.span -> string :=
+  | made part -> "${made} ${part.start}-${part.end}"
+
+let stop : () -> string :=
+  | () -> (
+    let chunk := bytes "a\xcc\x81\xe6\x97\xa5\xff";
+    match with (attempt stream.problem) (stream.next stream.initial chunk) with
+      | ok (stream.cluster (part, used, next)) when used ≤ slice.len chunk -> (
+        let rest := chunk[used..slice.len chunk];
+        match with (attempt stream.problem) (stream.next next rest) with
+          | err why -> "${part.start}-${part.end} used ${used} then ${report why}"
+          | _       -> "missing error"
+      )
+      | _ -> "missing break"
+  )
+
+let report : stream.problem -> string :=
+  | stream.malformed at -> "bad ${at}"
+  | stream.truncated at -> "short ${at}"
+  | stream.too_long     -> "full"

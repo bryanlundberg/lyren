@@ -2,11 +2,17 @@
 // text/unicode/cluster_spec.lyr. The matrix checks each pair twice,
 // first alone and then with a combining diaeresis between the scalars.
 let env.core.(
+  array.(slice),
+  effect.(attempt, fail),
   num.(u32),
+  result.(err, ok),
   option.(none, some),
-  text.(str, string),
+  text.(bytes, str, string),
 )
-let env.std.(testing.(expect, it, missed, suite), text, text.grapheme, text.utf8)
+let env.std.(
+  testing.(expect, it, missed, suite),
+  text, text.grapheme, text.stream, text.utf8,
+)
 
 let main :=
   | () -> with suite
@@ -116,7 +122,8 @@ let reads : string -> () / missed :=
   | marked -> (
     let plain  := text.replace "|" "" (string.view marked);
     let source := string.view plain;
-    expect (cuts (str.len source) source) marked
+    expect (cuts (str.len source) source) "${marked}";
+    splits (str.len source + 1) source (string.view marked)
   )
 
 let cuts : u32 -> str -> string :=
@@ -141,3 +148,48 @@ let long_cluster : () -> () / missed :=
       )
       | none -> expect "empty" "b8193"
   )
+
+// Compare the original marks to a traversal split at every byte, including
+// inside each scalar. Keep the input live only to display the reported ranges.
+let splits : u32 -> str -> str -> () / missed :=
+  | left source marked when 0 < left -> (
+    let at   := left - 1;
+    let data := str.bytes source;
+    match with (attempt stream.problem) (both at source data) with
+      | ok found -> expect found "${marked}"
+      | err _    -> expect "rejected" "${marked}";
+    splits (left - 1) source marked
+  )
+  | _ _ _ -> ()
+
+let both : u32 -> str -> bytes -> string / fail stream.problem :=
+  | at source data when at ≤ slice.len data -> (
+    let n := slice.len data;
+    let (next, made) := chunk at source stream.initial "" data[0..at];
+    let (last, rest) := chunk (n - at) source next made data[at..n];
+    match stream.finish last with
+      | none      -> rest
+      | some part -> append source rest part
+  )
+  | _ _ _ -> "bad split"
+
+let chunk :
+  u32 -> str -> stream.scanner -> string -> bytes ->
+    (stream.scanner, string) / fail stream.problem :=
+  | 0 _ state made _ -> (state, made)
+  | left source state made data -> match stream.next state data with
+    | stream.pending next -> (next, made)
+    | stream.cluster (part, used, next) when 0 < used ∧ used ≤ slice.len data ->
+      chunk (left - 1) source next (append source made part) data[used..slice.len data]
+    | _ -> (state, "no progress")
+
+let append : str -> string -> stream.span -> string :=
+  | source made part when part.start ≤ 0xffffffff ∧ part.end ≤ 0xffffffff -> (
+    match str.slice (
+      u32 (part.start & 0xffffffff)
+    ) (u32 (part.end & 0xffffffff)) source with
+      | ok view when part.start = 0 -> "${view}"
+      | ok view -> "${made}|${view}"
+      | err _   -> "split scalar"
+  )
+  | _ _ _ -> "offset out of range"
