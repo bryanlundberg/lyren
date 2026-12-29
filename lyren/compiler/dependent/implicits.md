@@ -19,7 +19,9 @@ A positional argument fills the first explicit input. The checker infers that ar
 once, at that input's multiplier, and reads each implicit input before it off the
 argument's type. If the explicit domain is the implicit `a`, then `a` is that type. If
 the domain is `type u`, then `u` is the level of that type. A function type is read
-through its domain and then through its codomain, so `(f : a -> b)` fixes both. A domain
+through its domain and then through its codomain, so `(f : a -> b)` fixes both.
+If neither fixes the input, one [failure type](rows.md) in each row can
+supply it, as in `(f : nat -> nat / fail a)`. A domain
 `path x y` fixes its carrier and both endpoints. A domain `vec a n` is read against
 another call of `vec` argument by argument, so it fixes `a` and `n`, and so is `succ n`
 against `succ zero`. A component of a pair can be called too: `c.arrow x y` is read

@@ -55,7 +55,21 @@ effect   = "fail" atom | word ["." word]
   one can name the sum itself (E58).
 - **Paths.** A function with a row moves along a path as a whole. The transport and the
   composition stay as they are, since computing them would call the function.
-- **Implicit inputs.** No implicit input is read off a row, only off the types beside it.
+- **Implicit inputs.** After the input and result of a callback, the checker
+  can read an implicit parameter from the type carried by `fail`. The two
+  rows must each have one distinct failure type. Convertible copies count
+  once and the order of the effects does not matter. The whole argument
+  must still fit the expected type, including every other effect.
+
+For example, a function expecting `nat -> nat / fail a` can infer `a`
+from a callback of type `nat -> nat / fail (type 0)`. The
+[examples](../../../tests/dependent/library/failures.lyr) also infer the
+universe and look inside an arrow carried by `fail`. A
+[second distinct failure](../../../tests/dependent/library/ambiguous_failure.lyr)
+or a [local name that would escape](../../../tests/dependent/library/scoped_failure.lyr)
+leaves the input undetermined (E36). An
+[extra effect](../../../tests/dependent/library/wrong_failure.lyr)
+gives an argument mismatch (E37).
 
 ## Damaged evidence
 
