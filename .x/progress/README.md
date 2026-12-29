@@ -162,6 +162,10 @@ The [row check](parse/check_rows.lyr) exercises blank lines, a missing
 target, a doubled space and an unterminated final row. The collector supplies
 the final zero byte. It validates each issue number before looking up the
 target, so a bad number cannot be masked by an unknown case or rule.
+The [reference check](parse/check_references.lyr) pairs an invalid rule
+with an invalid issue number, then corrects the number to expose the rule
+error. An ID beginning with `R` but longer than four bytes goes to the
+case index.
 
 The [span searches](parse/spans.lyr) stop at the end of the current field
 or line. The [handoff check](parse/check_handoff.lyr) looks for the header

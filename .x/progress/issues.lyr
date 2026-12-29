@@ -67,25 +67,23 @@ let link_batches : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // One exact case ID or rule ID and one #number per line. Reject a stale
 // association while the launcher can still keep the previous file.
 let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b links slots bound count i stop n -> match next_link b i stop with
-    | batch_end      -> n
-    | missing_target -> fail "Missing target in issues.txt\n"
-    | missing_marker -> fail "Expected ID #number in issues.txt\n"
-    | association (first, gap, end, rule) -> (
-      let id := issue_number b (gap + 2) end;
-      let k  := match rule with
-        | true  -> (
-          let _ := checked_rules b first first gap count;
-          issue_link n id "rule" b first gap
-        )
-        | false -> (
-          let (_, hash) := scan_case b first gap 0;
-          let at    := case_slot slots hash;
-          let found := known_case slots at bound (links + first) (gap + 1 - first);
-          let _     := ensure found "Unknown case in issue links\n";
-          issue_link n id "case" b first gap
-        );
-      explicit_links b links slots bound count (end + 1) stop k
+  | b links slots bound count i stop n -> match read_reference b i stop count with
+    | no_reference     -> n
+    | empty_target     -> fail "Missing target in issues.txt\n"
+    | expected_marker  -> fail "Expected ID #number in issues.txt\n"
+    | bad_number issue -> issue_value issue
+    | rule_reference (id, first, gap, next, span) -> (
+      let _ := checked_rules span;
+      let k := issue_link n id "rule" b first gap;
+      explicit_links b links slots bound count next stop k
+    )
+    | case_reference (id, first, gap, next) -> (
+      let (_, hash) := scan_case b first gap 0;
+      let at    := case_slot slots hash;
+      let found := known_case slots at bound (links + first) (gap + 1 - first);
+      let _     := ensure found "Unknown case in issue links\n";
+      let k     := issue_link n id "case" b first gap;
+      explicit_links b links slots bound count next stop k
     )
 
 // Compare through the separating space so that an ID cannot match a prefix.
@@ -171,13 +169,13 @@ let scope_links : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match next_scope b i end "-R" "\xe2\x80\x93R" with
       | scope_end -> n
       | scope_range (at, last, next) -> (
-        let (first, final) := checked_rules b at last end count;
+        let (first, final) := checked_rules (read_rules b at last end count);
         let m := rule_links (alloc 4) id first final n;
         scope_links b next end id count m
       )
 
-let checked_rules : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at last end count -> match read_rules b at last end count with
+let checked_rules : rule_span -> (u32, u32) :=
+  | span -> match span with
     | rule_ids (first, final) -> (first, final)
     | invalid_rule issue      -> (issue_value issue, 0)
     | unknown_rule            -> (fail "Unknown rule in issue links\n", 0)
