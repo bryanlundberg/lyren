@@ -9,7 +9,7 @@
 // the operations to a table of results.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get4, size)
+let env.s0.mem.(alloc, bytes, get4, put4, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -218,22 +218,43 @@ let kernel_line : bytes -> bytes -> u32 :=
     let tool   := append_bytes dir "spirv";
     let answer := part line 3;
     match true with
-      | _ when starts_with answer "ops " -> (
-        let path   := append_bytes dir "shader.in";
-        let out    := append_bytes dir "shader.out";
-        let _      := save path input;
-        let _      := run dir tool path out 0;
-        let bytes  := load out;
-        let offset := match starts_with prefix "D" with
-          | true  -> dispatch_header bytes
-          | false -> 0;
-        let _     := require (get4 (bytes, offset) = 119734787) "SPIR-V magic";
-        let trace := shader_ops bytes (offset + 20) "ops ";
-        require (same trace answer) trace
-      )
+      | _ when starts_with answer "run " -> check_trace dir line input "run "
+      | _ when starts_with answer "ops " -> check_trace dir line input "ops "
       | _ when starts_with answer "unsupported" ->
         observe dir tool input 1 (append_bytes answer "\n")
       | _ -> observe dir tool input 0 (append_bytes answer "\n")
+  )
+
+let check_trace : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir line input tag -> (
+    let path   := append_bytes dir "shader.in";
+    let out    := append_bytes dir "shader.out";
+    let _      := save path input;
+    let _      := run dir (append_bytes dir "spirv") path out 0;
+    let bytes  := load out;
+    let offset := match starts_with (part line 2) "D" with
+      | true  -> dispatch_header bytes
+      | false -> 0;
+    let _     := require (get4 (bytes, offset) = 119734787) "SPIR-V magic";
+    let trace := shader_ops bytes (offset + 20) tag;
+    let _     := require (same trace (part line 3)) trace;
+    match same tag "run " with
+      | false -> 0
+      | true  -> check_math dir (part line 0) (slice bytes offset (size bytes))
+  )
+
+// Run the generated scalar functions on the same rows as the interpreter.
+let check_math : bytes -> bytes -> bytes -> u32 :=
+  | dir name binary -> (
+    let table := match starts_with name "from_" with
+      | true  -> "conversions.json"
+      | false -> "floats.json";
+    let rows      := load (graph_file table);
+    let size_word := alloc 4;
+    let _         := put4 (size_word, 0, size binary);
+    let header    := append_bytes "\"" (append_bytes name "\"#");
+    let data      := append_bytes size_word (append_bytes binary rows);
+    observe dir (append_bytes dir "floats") (append_bytes header data) 0 (alloc 0)
   )
 
 let dispatch_header : bytes -> u32 :=

@@ -138,6 +138,13 @@ An export or an [import](imports.md) takes and gives floats as `f32` and `f64`. 
 change the bits of a NaN there. JavaScript may do so for each number that it reads. A
 module that needs them passes `bits`.
 
+## In SPIR-V
+
+The [Vulkan backend](../spirv/README.md#binary32-arithmetic) computes `f32`
+arithmetic and comparisons on the device. It also supports `bits`, `fbits`
+and signed and unsigned conversions from `i32` to `f32`. An integer helper
+per arithmetic operation keeps each rounding point even in a fused map.
+
 ## The other tools
 
 | Tool | Answer |

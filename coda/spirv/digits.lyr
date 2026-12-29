@@ -1,0 +1,79 @@
+// Restoring division and square root both produce a leading one and
+// 25 fractional bits. A nonzero final remainder gives the sticky bit.
+// Every lane takes exactly 26 steps, even for exceptional operands.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.spirv.kernel.(zero, unit, uint)
+
+let env.package.spirv.emit
+
+let env.package.spirv.integers.(
+  reserve, live, lit, select, bit, add, sub, left, right, combine, at_least,
+  different, less,
+)
+
+// Reserve a header, continue and merge label followed by four loop
+// parameters and their back-edge copies. Only the root shifts an input
+// stream. Division has a fixed divisor.
+let {pub} run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op entry initial argument -> (
+    let h := reserve b 11;
+    let _ := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.one 249 h;
+        let _ := emit.one 248 h;
+        let _ := phi h entry 3 zero;
+        let _ := phi h entry 4 zero;
+        let _ := phi h entry 5 initial;
+        match op with
+          | 50 -> phi h entry 6 argument
+          | _  -> 0
+      );
+    let count := add b (h + 3) unit;
+    let q     := h + 4;
+    let r     := h + 5;
+    let two   := lit b 2;
+    let (partial, trial, stream) := match op with
+      | 50 -> (
+        let pair  := right b (h + 6) (lit b 30);
+        let value := combine b (left b r two) pair;
+        (value, add b (left b q two) unit, left b (h + 6) two)
+      )
+      | _  -> (r, argument, 0);
+    let hit        := at_least b partial trial;
+    let digit      := combine b (left b q unit) (bit b hit);
+    let difference := sub b partial (select b hit trial zero);
+    let rest       := match op with
+      | 50 -> difference
+      | _  -> left b difference unit;
+    let again := less b count (lit b 26);
+    let _     := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.three 246 (h + 2) (h + 1) 0;
+        let _ := emit.three 250 again (h + 1) (h + 2);
+        let _ := emit.one 248 (h + 1);
+        let _ := emit.three 83 uint (h + 7) count;
+        let _ := emit.three 83 uint (h + 8) digit;
+        let _ := emit.three 83 uint (h + 9) rest;
+        let _ := match op with
+          | 50 -> emit.three 83 uint (h + 10) stream
+          | _  -> 0;
+        let _ := emit.one 249 h;
+        emit.one 248 (h + 2)
+      );
+    combine b (left b digit unit) (bit b (different b rest zero))
+  )
+
+let phi : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | h entry offset initial -> (
+    let _ := emit.start 245 6;
+    let _ := emit.word uint;
+    let _ := emit.word (h + offset);
+    let _ := emit.word initial;
+    let _ := emit.word entry;
+    let _ := emit.word (h + offset + 4);
+    emit.word (h + 1)
+  )

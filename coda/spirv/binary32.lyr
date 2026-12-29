@@ -1,0 +1,211 @@
+// Build binary32 operations on the device from 32-bit integer instructions.
+// A local number here is an SSA ID unless passed to lit or used by match.
+// Biased exponents may run below zero during normalization. The significand
+// for pack has its leading one at bit 26, then 23 fraction bits, guard,
+// round and sticky. No operation rounds before pack.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.number.(power)
+
+let env.package.spirv.kernel.(zero, unit)
+
+let env.package.spirv.digits
+
+let env.package.spirv.integers.(
+  lit, select, bit, add, sub, product, left, right, signed_right, common,
+  combine, flip, both, either, equal, different, less, signed_less, at_least,
+)
+
+let {pub} compute : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op entry x y -> match op with
+    | 46 -> sum b x y
+    | 47 -> sum b x (flip b y (sign b))
+    | 48 -> scale b op entry x y
+    | 49 -> scale b op entry x y
+    | 50 -> root b entry x
+    | 56 -> integer b zero x
+    | 57 -> (
+      let s := common b x (sign b);
+      integer b s (select b (equal b s zero) x (sub b zero x))
+    )
+    | _  -> compare b op x y
+
+let integer : bytes -> u32 -> u32 -> u32 :=
+  | b s x -> (
+    let (m, e) := normalize b x (lit b 158) 31 16;
+    pack b s (jam b m (lit b 5)) e
+  )
+
+// Order by magnitude. When the difference can lose several leading bits,
+// alignment by at most one place has discarded nothing. Exact cancellation
+// gives +0 except for the sum of two negative zeros.
+let sum : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let ax   := magnitude b x;
+    let ay   := magnitude b y;
+    let swap := less b ax ay;
+    let hi   := select b swap ay ax;
+    let lo   := select b swap ax ay;
+    let (a, e) := unpack b hi;
+    let (c, f) := unpack b lo;
+    let three    := lit b 3;
+    let p        := left b a three;
+    let q        := jam b (left b c three) (sub b e f);
+    let opposite := at_least b (flip b x y) (sign b);
+    let raw      := select b opposite (sub b p q) (add b p q);
+    let carry    := bit b (at_least b raw (lit b 134217728));
+    let (m, exponent) := normalize b (jam b raw carry) (add b e carry) 26 16;
+    let larger      := select b swap y x;
+    let source      := select b (equal b m zero) (common b x y) larger;
+    let finite      := pack b (common b source (sign b)) m exponent;
+    let invalid     := both b opposite (equal b lo (inf b));
+    let exceptional := either b invalid (less b (inf b) hi);
+    select b exceptional (nan b) (select b (equal b hi (inf b)) larger finite)
+  )
+
+let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op entry x y -> (
+    let ax := magnitude b x;
+    let ay := magnitude b y;
+    let s  := common b (flip b x y) (sign b);
+    let (a, e) := normalized b ax;
+    let (c, f) := normalized b ay;
+    let (m, exponent) := match op with
+      | 48 -> multiply b a e c f
+      | _  -> divide b entry a e c f;
+    let finite := pack b s m exponent;
+    // Swap the exceptional contributions of the second operand for division.
+    let (infinite, vanishes) := match op with
+      | 48 -> (equal b ay (inf b), equal b ay zero)
+      | _  -> (equal b ay zero, equal b ay (inf b));
+    let huge      := either b infinite (equal b ax (inf b));
+    let tiny      := either b vanishes (equal b ax zero);
+    let unordered := either b (less b (inf b) ax) (less b (inf b) ay);
+    let invalid   := either b unordered (both b huge tiny);
+    let value     := select b huge (combine b s (inf b)) (select b tiny s finite);
+    select b invalid (nan b) value
+  )
+
+// The exact 48-bit product starts at bit 46 or 47. Move that bit to 26.
+let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b a e c f -> (
+    let (low, high) := product b a c;
+    let carry    := bit b (at_least b high (lit b 32768));
+    let upper    := left b high (sub b (lit b 12) carry);
+    let lower    := jam b low (add b (lit b 20) carry);
+    let exponent := sub b (add b e f) (lit b 127);
+    (combine b upper lower, add b exponent carry)
+  )
+
+let divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b entry a e c f -> (
+    let extra    := bit b (less b a c);
+    let exponent := add b (sub b e f) (lit b 127);
+    let m        := digits.run b 49 entry (left b a extra) c;
+    (m, sub b exponent extra)
+  )
+
+// Make the unbiased exponent even. The radicand is now in [1,4).
+// Feed its bit pairs from the top of a word, followed by zero pairs.
+let root : bytes -> u32 -> u32 -> u32 :=
+  | b entry x -> (
+    let ax := magnitude b x;
+    let (m, e) := normalized b ax;
+    let bias     := lit b 127;
+    let actual   := sub b e bias;
+    let odd      := common b actual unit;
+    let stream   := left b m (add b (lit b 7) odd);
+    let result   := digits.run b 50 entry zero stream;
+    let exponent := add b (signed_right b actual unit) bias;
+    let finite   := pack b zero result exponent;
+    let positive := select b (less b x (inf b)) finite (nan b);
+    let preserve := either b (equal b ax zero) (equal b x (inf b));
+    select b preserve x positive
+  )
+
+let compare : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> (
+    let ax      := magnitude b x;
+    let ay      := magnitude b y;
+    let ordered := both b (at_least b (inf b) ax) (at_least b (inf b) ay);
+    let zeros   := equal b (combine b ax ay) zero;
+    let test    := match op with
+      | 51 -> either b zeros (equal b x y)
+      | 52 -> both b (different b (combine b ax ay) zero) (less b (key b x) (key b y))
+      | _  -> either b zeros (at_least b (key b y) (key b x));
+    bit b (both b ordered test)
+  )
+
+// Unsigned order after reversing negative encodings and moving positive
+// encodings past them. The two zeros and unordered pairs need separate rules.
+let key : bytes -> u32 -> u32 :=
+  | b x -> (
+    let negative := at_least b x (sign b);
+    flip b x (select b negative (lit b 4294967295) (sign b))
+  )
+
+let sign : bytes -> u32 :=
+  | b -> lit b 2147483648
+
+let inf : bytes -> u32 :=
+  | b -> lit b 2139095040
+
+let nan : bytes -> u32 :=
+  | b -> lit b 2143289344
+
+let magnitude : bytes -> u32 -> u32 :=
+  | b x -> common b x (lit b 2147483647)
+
+let unpack : bytes -> u32 -> (u32, u32) :=
+  | b x -> (
+    let field    := right b x (lit b 23);
+    let tiny     := equal b field zero;
+    let hidden   := select b tiny zero (lit b 8388608);
+    let fraction := common b x (lit b 8388607);
+    (combine b hidden fraction, select b tiny unit field)
+  )
+
+let normalized : bytes -> u32 -> (u32, u32) :=
+  | b x -> (
+    let (m, e) := unpack b x;
+    normalize b m e 23 16
+  )
+
+// Shift a nonzero significand up to target in at most five steps.
+// A zero stays zero. Its exponent does not contribute to the result.
+let normalize : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b m e target step -> match step with
+    | 0 -> (m, e)
+    | _ -> (
+      let small := less b m (lit b (power (target + 1 - step)));
+      let n     := select b small (lit b step) zero;
+      normalize b (left b m n) (sub b e n) target (step / 2)
+    )
+
+// Keep a one in the low bit for any discarded one. At distance 31 or
+// greater the entire word contributes only to that bit. Never shift by 32.
+let jam : bytes -> u32 -> u32 -> u32 :=
+  | b m distance -> (
+    let limit := lit b 31;
+    let n     := select b (less b distance limit) distance limit;
+    let kept  := right b m n;
+    let lost  := different b m (left b kept n);
+    combine b kept (bit b lost)
+  )
+
+// For subnormals align to exponent one before rounding. Add three plus
+// the retained low bit for ties to even. Adding the hidden bit to e - 1
+// also carries into the next binade on a rounded significand of 2.
+let pack : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s m e -> (
+    let tiny     := signed_less b e unit;
+    let shift    := select b tiny (sub b unit e) zero;
+    let fraction := jam b m shift;
+    let three    := lit b 3;
+    let odd      := common b (right b fraction three) unit;
+    let rounded  := right b (add b fraction (add b three odd)) three;
+    let field    := select b tiny zero (sub b e unit);
+    let word     := add b (left b field (lit b 23)) rounded;
+    let result   := select b (signed_less b e (lit b 255)) word (inf b);
+    combine b s (select b (equal b m zero) zero result)
+  )

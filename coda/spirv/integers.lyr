@@ -1,0 +1,159 @@
+// Integer instructions for the binary32 helpers. The planning walk assigns
+// their IDs and interns constants before the header. The second walk starts
+// from the same ID and emits the same operations, now with all types in scope.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.spirv.kernel
+
+let env.package.spirv.emit
+
+// The wrapper ends below 384. Give its next 64 IDs to constants and
+// leave 448..511 for helper functions. Locals follow all Coda values.
+let state := places.other_code + 160000
+
+let pool  := state + 16
+
+let {pub} start : bytes -> u32 -> u32 :=
+  | b first -> (
+    let _ := cells.store4 b state first;
+    let _ := cells.store4 b (state + 4) first;
+    cells.clear b (state + 8) pool
+  )
+
+let {pub} bound : bytes -> u32 :=
+  | b -> cells.load4 b state
+
+let {pub} live : bytes -> bool :=
+  | b -> cells.load b (state + 8) = 1
+
+let {pub} reserve : bytes -> u32 -> u32 :=
+  | b n -> (
+    let id := bound b;
+    let _  := cells.store4 b state (id + n);
+    id
+  )
+
+let {pub} lit : bytes -> u32 -> u32 :=
+  | b value -> match value with
+    | 0  -> kernel.zero
+    | 1  -> kernel.unit
+    | 31 -> kernel.mask
+    | _  -> intern b value 0 (cells.load b (state + 12))
+
+let intern : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b value i count -> match i with
+    | 64 -> text.stop "unsupported size"
+    | _ when i = count -> (
+      let _ := cells.store4 b (pool + i * 4) value;
+      let _ := cells.store b (state + 12) (i + 1);
+      384 + i
+    )
+    | _ when cells.load4 b (pool + i * 4) = value -> 384 + i
+    | _                                           -> intern b value (i + 1) count
+
+let {pub} declare : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store4 b state (cells.load4 b (state + 4));
+    let _ := cells.store b (state + 8) 1;
+    constants b 0 (cells.load b (state + 12))
+  )
+
+let constants : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let _ := emit.three 43 kernel.uint (384 + i) (cells.load4 b (pool + i * 4));
+      constants b (i + 1) count
+    )
+
+let {pub} cast : bytes -> u32 -> u32 -> u32 :=
+  | b kind x -> (
+    let id := reserve b 1;
+    let _  := match live b with
+      | false -> 0
+      | true  -> emit.three 124 kind id x;
+    id
+  )
+
+let {pub} select : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b test x y -> (
+    let id := reserve b 1;
+    let _  := match live b with
+      | false -> 0
+      | true  -> emit.five 169 kernel.uint id test x y;
+    id
+  )
+
+let {pub} bit : bytes -> u32 -> u32 :=
+  | b test -> select b test kernel.unit kernel.zero
+
+let {pub} add : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 128 kernel.uint x y
+
+let {pub} sub : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 130 kernel.uint x y
+
+// OpUMulExtended returns the low word then the high one. The last
+// operand of OpCompositeExtract is a literal member index.
+let {pub} product : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> (
+    let pair := binary b 151 38 x y;
+    let low  := binary b 81 kernel.uint pair 0;
+    let high := binary b 81 kernel.uint pair 1;
+    (low, high)
+  )
+
+let {pub} left : bytes -> u32 -> u32 -> u32 :=
+  | b x n -> binary b 196 kernel.uint x n
+
+let {pub} right : bytes -> u32 -> u32 -> u32 :=
+  | b x n -> binary b 194 kernel.uint x n
+
+let {pub} signed_right : bytes -> u32 -> u32 -> u32 :=
+  | b x n -> binary b 195 kernel.uint x n
+
+let {pub} common : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 199 kernel.uint x y
+
+let {pub} combine : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 197 kernel.uint x y
+
+let {pub} flip : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 198 kernel.uint x y
+
+let {pub} both : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 167 kernel.boolean x y
+
+let {pub} either : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 166 kernel.boolean x y
+
+let {pub} equal : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 170 kernel.boolean x y
+
+let {pub} different : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 171 kernel.boolean x y
+
+let {pub} less : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 176 kernel.boolean x y
+
+let {pub} signed_less : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 177 kernel.boolean x y
+
+let {pub} at_least : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> binary b 174 kernel.boolean x y
+
+let binary : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op kind x y -> (
+    let id := reserve b 1;
+    let _  := match live b with
+      | false -> 0
+      | true  -> emit.four op kind id x y;
+    id
+  )

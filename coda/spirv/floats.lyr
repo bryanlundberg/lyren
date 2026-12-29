@@ -1,0 +1,93 @@
+// Each used binary32 operation gets one typed function, shared by every
+// call site. Its body works entirely on bits. No floating-point feature
+// or rounding mode is required of the Vulkan device.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.words
+
+let env.package.graph.text
+
+let env.package.spirv.kernel.(uint)
+
+let env.package.spirv.emit
+
+let env.package.spirv.functions
+
+let env.package.spirv.integers
+
+let env.package.spirv.binary32
+
+let {pub} plan : bytes -> u32 -> u32 :=
+  | b first -> (
+    let _ := integers.start b first;
+    let _ := helpers b;
+    match integers.bound b with
+      | n when 200000 < n -> text.stop "unsupported size"
+      | n                 -> n
+  )
+
+let {pub} declare : bytes -> u32 :=
+  | b -> (
+    let _ := integers.declare b;
+    let _ := match functions.needed b 48 with
+      | 0 -> 0
+      | _ -> emit.three 30 38 uint uint;
+    visit b 46 0
+  )
+
+let {pub} helpers : bytes -> u32 :=
+  | b -> visit b 46 1
+
+let visit : bytes -> u32 -> u32 -> u32 :=
+  | b op pass -> match op with
+    | 58 -> 0
+    | _ when functions.needed b op = 0 -> visit b (op + 1) pass
+    | _ -> (
+      let (arg, result, signature) := match op with
+        | 50             -> (33, 33,   47)
+        | _ when op < 50 -> (33, 33,   55)
+        | _ when op < 54 -> (33, uint, 54)
+        | _              -> (uint, 33, 45);
+      let _ := match pass with
+        | 0 -> function_type b op arg result signature
+        | _ -> body b op arg result signature;
+      visit b (op + 1) pass
+    )
+
+let function_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op arg result signature -> match functions.new_signature b signature with
+    | false -> 0
+    | true  -> match words.taken op with
+      | 1 -> emit.three 33 signature result arg
+      | _ -> emit.four 33 signature result arg arg
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op arg result signature -> (
+    let n     := words.taken op;
+    let first := integers.reserve b (n + 1);
+    let entry := first + n;
+    let _     := match integers.live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.four 54 result (functions.helper op) 0 signature;
+        let _ := emit.two 55 arg first;
+        let _ := match n with
+          | 1 -> 0
+          | _ -> emit.two 55 arg (first + 1);
+        emit.one 248 entry
+      );
+    let x := match arg with
+      | 33 -> integers.cast b uint first
+      | _  -> first;
+    let y := match n with
+      | 1 -> 0
+      | _ -> integers.cast b uint (first + 1);
+    let word   := binary32.compute b op entry x y;
+    let answer := match result with
+      | 33 -> integers.cast b result word
+      | _  -> word;
+    match integers.live b with
+      | false -> 0
+      | true  -> (let _ := emit.one 254 answer; emit.none 56)
+  )

@@ -13,6 +13,8 @@ mode](../../coda/README.md) so the exports stay callable.
 
 ```bash
 cat > "$D/functions.lyr" <<'LYREN'
+let env.core.num.(u32)
+
 let twice : u32 -> u32 :=
   | x -> x + x
 
@@ -76,6 +78,37 @@ printf '%s\n' 100 144 196 256 324 | cmp - "$D/out"
 The first five words supply x. The last word is y for every element. The
 two stages evaluate `(2*x + 10)²` with no intermediate buffer. The zero
 case returns y directly. The host reports the device on standard error.
+
+## Floating-point inputs
+
+Reuse the dispatch request and host from above. The first five words are
+the bits of 0, 1, −1, 3 and a NaN. The last word broadcasts 1. Each lane
+takes the mean of its two inputs, then squares the result.
+
+```bash
+cat > "$D/real.lyr" <<'LYREN'
+let env.core.num.(f32)
+
+let {pub} mix : f32 -> f32 -> f32 :=
+  | x y -> (x + y) / 2.0
+
+let {pub} square : f32 -> f32 :=
+  | x -> x * x
+LYREN
+printf I | cat - "$D/real.lyr" | "$tools/lsp_parse" > "$D/tree"
+printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
+printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
+cat "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/real.cw"
+cat "$D/request" "$D/real.cw" | "$D/compile_spirv" > "$D/real.gpu"
+tail -c +33 "$D/real.gpu" | spirv-val --target-env vulkan1.1 -
+echo '0 1065353216 -1082130432 1077936128 2139095041 1065353216' |
+  "$D/vulkan" "$D/real.gpu" > "$D/out"
+printf '%s\n' 1048576000 1065353216 0 1082130432 2143289344 | cmp - "$D/out"
+```
+
+The outputs encode 0.25, 1, 0, 4 and the canonical NaN. Each arithmetic
+operation has its own [binary32 rounding step](../../../coda/spirv/README.md#binary32-arithmetic),
+including across fused stages.
 
 ## Operations
 

@@ -64,9 +64,7 @@ can select several. No import, owned memory or recursion is supported.
 The [scalar writer](scalar.lyr) inlines a plain unary integer expression
 directly in the original wrapper. For other kernels, [functions.lyr](functions.lyr)
 collects direct callees in postorder. Each function takes one to three values
-and returns one. Each value is an `i32` or `f32`. A float can travel through
-a buffer, literal, edge, call, `bits` or `fbits`. Floating arithmetic is refused
-until the target can meet [Coda's rounding and NaN rules](../graph/floats.md).
+and returns one. Each value is an `i32` or [`f32`](#binary32-arithmetic).
 Calls with another signature, indirect or tail calls, effects, memory operations
 on the Coda heap, traps and unproved divisors are refused before emission.
 
@@ -75,10 +73,39 @@ unsigned division and remainder, bitwise and, or and xor, all three shifts
 and the four [integer comparisons](../graph/README.md#instructions). A shift
 uses the low five bits of its distance. A comparison gives a word containing
 zero or one. Division by −1 uses subtraction from zero, including at the
-smallest signed word. Division and remainder require a nonzero literal
+smallest signed word. Integer division and remainder require a nonzero literal
 divisor. Signed remainder subtracts the product of quotient and divisor
 from the dividend. Even an unused result must pass these checks since
 a [Coda trap](../.x/spec/semantics.md#traps-and-order) would end the run.
+
+## Binary32 arithmetic
+
+The compiler accepts `+.`, `-.`, `×.`, `÷.`, `√`, `=.`, `<.` and `≤.` on
+`f32` and both `u2f.f32` and `s2f.f32` on `i32`. The
+[Lyren example](../../lyren/std/shader/compute.md#floating-point-inputs)
+maps the square of a mean. Division accepts any floating divisor, including
+zero. The 32-bit interface excludes `f64`. Conversions from floats to words
+(`f2u`, `f2s`) can trap and remain unsupported.
+
+[Coda](../graph/floats.md) rounds each arithmetic result once to nearest,
+ties to even. It preserves subnormals and signed zeros. Arithmetic gives
+`0x7fc00000` for any NaN result. All three comparisons give zero for
+unordered pairs. The two zeros compare equal. Buffers, literals, calls,
+edges, `bits` and `fbits` preserve every bit, including NaN payloads.
+
+The [Vulkan precision rules](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html)
+allow loss of subnormals by default and error in division and square root.
+[Helpers](floats.lyr) therefore bitcast their arguments and compute with
+32-bit integers on the device. Each used operation has one helper in the
+module, shared across calls and stages. This costs more instructions than
+native float operations. There is no host fallback or extra buffer.
+
+[Addition](binary32.lyr) aligns the smaller magnitude and keeps a sticky
+bit for discarded ones. Multiplication uses both halves of `OpUMulExtended`.
+Division and square root share a [26-step loop](digits.lyr). The leading
+bit, fraction, guard and round bits come from those steps. A nonzero
+remainder supplies the sticky bit. The loop trip count is uniform. The
+common rounding step first aligns any subnormal result, then rounds.
 
 ## Structured control flow
 
@@ -176,14 +203,20 @@ generator word set to zero. An unused private function must leave it unchanged.
 
 [kernels.txt](../../tests/compiler/coda/graph/kernels.txt) gives a name,
 module, request line (or `-`) and answer. The answer is an analysis report,
-a refusal or an instruction trace
-after `ops`. The trace reads instruction word counts and keeps NonWritable
+a refusal or an instruction trace after `ops` or `run`.
+The trace reads instruction word counts and keeps NonWritable
 and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
 (`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
 branches (`J`). [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
 need a separate continue block when the body ends at another construct's merge. The
 dispatch case also checks the eight words preceding the shader and the
 request from the [Lyren example](../../lyren/std/shader/dispatch.lyr).
+
+For `run`, a [small model](../../tests/compiler/coda/graph/shader_math.lyr)
+executes the scalar code in the generated shader on the matching 32-bit
+[arithmetic and conversion rows](../../tests/compiler/coda/graph/runs.md).
+It follows calls, phis and branches in these single-operation maps. It does
+not model the Vulkan wrapper, device scheduling or memory access.
 
 To replay the optional [Vulkan caller](../../tests/compiler/coda/spirv/map.c),
 continue after **Try it** with a Vulkan 1.1 device, headers, loader and

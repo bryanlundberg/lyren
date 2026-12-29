@@ -186,6 +186,12 @@ subnormal numbers, both ends of each exponent, signed zeros, NaNs with other bit
 last number on each side that a word can hold. [floats.lyr](floats.lyr) computes each row,
 and suite 3 starts it as it does for the numbers.
 
+For each `run` line of [kernels.txt](kernels.txt), [shader_math.lyr](shader_math.lyr)
+also executes the compiled scalar function for each matching 32-bit row of
+the two tables. The line name selects the operation. The table, the interpreter
+and the [SPIR-V shader](../../../../coda/spirv/README.md#binary32-arithmetic)
+must agree on every result bit. The selection cannot be empty.
+
 An answer that is a result or a trap also has to come from WebAssembly. The suite
 compiles the module and runs it in the [engine of the Wasm
 suite](../../wasm/README.md#execution-in-the-reference-engine), which shares no code

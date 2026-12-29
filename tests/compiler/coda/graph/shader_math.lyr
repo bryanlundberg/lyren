@@ -1,0 +1,181 @@
+// Run just the scalar call of a single-operation map from floats.coda.
+// Index the functions and labels in its SPIR-V, not in the writer's plan.
+// The fixture starts with a quoted operation, '#', a byte count in four
+// little-endian bytes, the shader and the usual JSON table.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(bytes, get4, put, put4)
+let env.deps.coda.graph.places
+
+let env.deps.coda.graph.text
+
+let env.deps.coda.graph.number
+let env.package.compiler.coda.graph.tables
+
+let data     := places.other_code
+
+let selected := data - 16
+
+let entry    := data - 12
+
+let seen     := data - 8
+
+let {package} open : bytes -> u32 :=
+  | b -> (
+    let _ := put4 (b, selected, 0);
+    let _ := put4 (b, seen,     0);
+    match text.peek b with
+      | 34 -> (
+        let _ := put4 (b, selected, tables.name b);
+        let _ := match text.peek b with
+          | 35 -> 0
+          | _  -> text.stop "missing shader";
+        let _      := copy b (data - 4) data;
+        let length := get4 (b, data - 4);
+        let _      := match length with
+          | n when n - 20 < 65536 -> copy b data (data + n)
+          | _                     -> text.stop "bad shader length";
+        let _ := put4 (b, entry, 0);
+        let _ := index b (data + 20) (data + length);
+        tables.open b
+      )
+      | _  -> 0
+  )
+
+let copy : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := put (b, at, read 0);
+      copy b (at + 1) end
+    )
+
+let index : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let word := get4 (b, at);
+      let next := at + 4 * (word / 65536);
+      let _    := match next with
+        | _ when next = at  -> text.stop "empty shader instruction"
+        | _ when end < next -> text.stop "short shader instruction"
+        | _                 -> 0;
+      let _ := match word % 65536 with
+        | 43  -> put4 (b, slot (get4 (b, at + 8)), get4 (b, at + 12))
+        | 54  -> put4 (b, slot (get4 (b, at + 8)), next)
+        | 248 -> put4 (b, slot (get4 (b, at + 4)), at)
+        | 57 when get4 (b, entry) = 0 -> put4 (b, entry, get4 (b, at + 12))
+        | _                           -> 0;
+      index b next end
+    )
+
+let {package} complete : bytes -> bool :=
+  | b -> match get4 (b, selected) with
+    | 0 -> true
+    | _ -> get4 (b, seen) = 1
+
+// Ignore rows of other widths. A misspelled operation cannot pass on
+// an empty selection.
+let {package} agrees : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b op from to x y expected -> match op with
+    | _ when op = get4 (b, selected) -> match from % 2 + to % 2 with
+      | 0 -> (
+        let _ := put4 (b, seen, 1);
+        call b (get4 (b, entry)) x y 0 = expected
+      )
+      | _ -> true
+    | _                              -> true
+
+let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b id x y depth -> match depth with
+    | 2 -> text.stop "unexpected shader call"
+    | _ -> (
+      let at    := get4 (b, slot id);
+      let _     := put4 (b, slot (get4 (b, at + 8)), x);
+      let start := match get4 (b, at + 12) % 65536 with
+        | 55 -> (let _ := put4 (b, slot (get4 (b, at + 20)), y); at + 24)
+        | _  -> at + 12;
+      run b start 0 0 depth 2048
+    )
+
+// The two incoming values of a loop phi are in distinct registers from
+// the header results. The continue block copies all of them before jumping.
+let run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at block previous depth fuel -> match fuel with
+    | 0 -> text.stop "shader did not return"
+    | _ -> (
+      let word := get4 (b, at);
+      let next := at + 4 * (word / 65536);
+      match word % 65536 with
+        | 254 -> value b (at + 4)
+        | 248 -> run b next (get4 (b, at + 4)) block depth (fuel - 1)
+        | 246 -> run b next block previous depth (fuel - 1)
+        | 249 -> run b (value b (at + 4)) block previous depth (fuel - 1)
+        | 250 -> (
+          let target := match value b (at + 4) with
+            | 0 -> value b (at + 12)
+            | _ -> value b (at + 8);
+          run b target block previous depth (fuel - 1)
+        )
+        | op  -> (
+          let dest   := slot (get4 (b, at + 8));
+          let p      := at + 12;
+          let result := match op with
+            | 57  -> (
+              let y := match word / 65536 with
+                | 5 -> 0
+                | _ -> value b (p + 8);
+              call b (get4 (b, p)) (value b (p + 4)) y (depth + 1)
+            )
+            | 245 -> match previous with
+              | _ when previous = get4 (b, p + 4)  -> value b p
+              | _ when previous = get4 (b, p + 12) -> value b (p + 8)
+              | _ -> text.stop "wrong shader predecessor"
+            | 83  -> value b p
+            | 124 -> value b p
+            | 151 -> (
+              let (low, high) := number.product (value b p) (value b (p + 4));
+              let _ := put4 (b, dest + 4, high);
+              low
+            )
+            | 81  -> get4 (b, slot (get4 (b, p)) + 4 * get4 (b, p + 4))
+            | 169 -> match value b p with
+              | 0 -> value b (p + 8)
+              | _ -> value b (p + 4)
+            | _   -> pair op (value b p) (value b (p + 4));
+          let _ := put4 (b, dest, result);
+          run b next block previous depth (fuel - 1)
+        )
+    )
+
+let slot : u32 -> u32 :=
+  | id -> match id with
+    | n when n - 1 < 4096 -> places.code + 8 * n
+    | _                   -> text.stop "bad shader ID"
+
+let value : bytes -> u32 -> u32 :=
+  | b at -> get4 (b, slot (get4 (b, at)))
+
+let pair : u32 -> u32 -> u32 -> u32 :=
+  | op x y -> match op with
+    | 128           -> x + y
+    | 130           -> x - y
+    | 166           -> number.truth (0 < x + y)
+    | 167           -> x * y
+    | 170           -> number.truth (x = y)
+    | 171           -> 1 - number.truth (x = y)
+    | 174           -> 1 - number.truth (x < y)
+    | 176           -> number.truth (x < y)
+    | 177           -> number.truth (x + 2147483648 < y + 2147483648)
+    | 197           -> x + y - number.common x y
+    | 198           -> x + y - 2 * number.common x y
+    | 199           -> number.common x y
+    | _ when 31 < y -> text.stop "shader shift past word"
+    | 194           -> x / number.power y
+    | 195 -> (
+      let (_, a, _) := number.pair 13 0 x 0 y 0;
+      a
+    )
+    | 196 -> x * number.power y
+    | _   -> text.stop "unknown shader instruction"

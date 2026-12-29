@@ -1,6 +1,7 @@
 // Emit the selected functions in call order. Their types and constants
 // belong to the module. Repeat the bounded layout walk to reuse the same
 // scratch space for every function in each pass.
+let env.core.bool.(true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -37,7 +38,7 @@ let write_from : bytes -> u32 -> u32 -> u32 :=
       let (count, _) := layout.prepare b f base;
       let fn := names.code b f;
       let _  := match pass with
-        | 0 -> signature b i fn (functions.signature b f)
+        | 0 -> signature b fn (functions.signature b f)
         | _ -> (
           let kind := layout.kind (functions.result b fn);
           emit.four 54 kind (functions.id b f) 0 (functions.signature b f)
@@ -49,17 +50,16 @@ let write_from : bytes -> u32 -> u32 -> u32 :=
       write_from b pass (i + 1)
     )
 
-let signature : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i fn id -> match i with
-    | 0 -> (
+let signature : bytes -> u32 -> u32 -> u32 :=
+  | b fn id -> match functions.new_signature b id with
+    | false -> 0
+    | true  -> (
       let n := cells.load b (code.inputs b fn);
       let _ := emit.start 33 (2 + n);
       let _ := emit.word id;
       let _ := emit.word (layout.kind (functions.result b fn));
       types b fn 0 n
     )
-    | _ when functions.signature b (functions.at b (i - 1)) = id -> 0
-    | _ -> signature b (i - 1) fn id
 
 let types : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b fn i n -> match i with
@@ -144,6 +144,12 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 21              -> call b at id
         | 54 -> emit.three 124 kernel.uint id (scalar.id b (cells.load b (at + 2)))
         | 55 -> emit.three 124 33 id (scalar.id b (cells.load b (at + 2)))
+        | op when 45 < op -> (
+          let n    := words.taken op;
+          let kind := layout.kind (code.result_type b at);
+          let _    := invoke kind id (functions.helper op) n;
+          operands b (at + 2) n
+        )
         | op -> (
           let x := scalar.id b (cells.load b (at + 2));
           let y := cells.load b (at + 4);
@@ -163,10 +169,15 @@ let call : bytes -> u32 -> u32 -> u32 :=
 let {pub} call_start : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f id n -> (
     let kind := names.code b f |> functions.result b |> layout.kind;
-    let _    := emit.start 57 (3 + n);
-    let _    := emit.word kind;
-    let _    := emit.word id;
-    emit.word (functions.id b f)
+    invoke kind id (functions.id b f) n
+  )
+
+let invoke : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | kind id target n -> (
+    let _ := emit.start 57 (3 + n);
+    let _ := emit.word kind;
+    let _ := emit.word id;
+    emit.word target
   )
 
 let operands : bytes -> u32 -> u32 -> u32 :=
