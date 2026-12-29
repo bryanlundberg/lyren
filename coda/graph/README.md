@@ -545,8 +545,8 @@ checks gather checks dead inputs fold dead hoist ahead seek assured dead share h
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it. The line
-`small` stands for others that [keep a module short](webassembly.md#a-program-that-stays-short),
-see [wanted.lyr](wanted.lyr).
+`small` [keeps a module short](webassembly.md#a-program-that-stays-short).
+`growing` selects passes for [imported memory](webassembly.md#imported-memory).
 
 A line of the report has the pass, the function and how many values and
 switches it changed. The last line has the cells before and after.

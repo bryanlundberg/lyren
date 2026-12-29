@@ -1,7 +1,7 @@
 // The line in front of a module for the optimizer: `write`, `some` or `report` and then the
 // passes in their order. `all` alone stands for `some` and the usual passes, and `bare` for
 // `some`, the pass of that name and the usual ones. Behind either, `lanes` adds the passes
-// that make vectors. `small` stands for those that make a program of WebAssembly short.
+// that make vectors. `small` keeps WebAssembly short. `growing` is for imported memory.
 // `wide` in front of the line allows a larger request, see optimize_main.lyr, and `memo`
 // says that a log comes behind the module, see memo.md. `crew` and a number there say how
 // many processes may share the work, see crew.md.
@@ -50,8 +50,8 @@ let {pub} crew   := line + room
 
 let {pub} extent := crew + 200
 
-// The line begins with a word that is no pass. The number there says whether the line was
-// `all`, `bare` or `small`.
+// The line begins with a word that is no pass. The number there says whether the line
+// was a short name for a list of passes.
 let short := numbers
 
 // Whether `wide` stood in front of the line. No word has its number here, as the first one
@@ -72,8 +72,7 @@ let {pub} take : bytes -> u32 :=
     last
   )
 
-// Whether the passes stand for `all`, `bare` or `small`. Then the list of all of them is
-// new to who asked, also if none of them ran.
+// After expansion the list is new to who asked, even if none of the passes ran.
 let {pub} was_short : bytes -> bool :=
   | b -> 0 < get (b, short)
 
@@ -142,41 +141,58 @@ let take_members : bytes -> u32 -> u32 -> u32 :=
       | true  -> read 0 |> take_members b (10 * n + x - 48)
       | false -> text.stop "malformed request"
 
+let selection := (
+  | scalar
+  | lanes
+  | growing
+)
+
 let spell_all : bytes -> u32 -> u32 :=
   | b last -> match last - line with
-    | 4 when text.is_word b line "all"         -> spell_faster b usual false
-    | 10 when text.is_word b line "all lanes"  -> spell_faster b usual true
-    | 5 when text.is_word b line "bare"        -> spell b usual 0 false line
-    | 11 when text.is_word b line "bare lanes" -> spell b usual 0 true  line
-    | 6 when text.is_word b line "small"       -> spell b small 0 false line
+    | 4 when text.is_word b line "all"         -> spell_faster b usual scalar
+    | 10 when text.is_word b line "all lanes"  -> spell_faster b usual lanes
+    | 5 when text.is_word b line "bare"        -> spell b usual 0 scalar  line
+    | 11 when text.is_word b line "bare lanes" -> spell b usual 0 lanes   line
+    | 6 when text.is_word b line "small"       -> spell b small 0 scalar  line
+    | 8 when text.is_word b line "growing"     -> spell b usual 0 growing line
     | _                                        -> last
 
 // Each use of a text takes new room for all of its letters, so these hand on the first one.
-let spell_faster : bytes -> bytes -> bool -> u32 :=
-  | b order lanes -> (
-    let _ := spell b order 0 lanes line;
-    spell b order behind_bare lanes (line + 5)
+let spell_faster : bytes -> bytes -> selection -> u32 :=
+  | b order which -> (
+    let _ := spell b order 0 which line;
+    spell b order behind_bare which (line + 5)
   )
 
 // Write the usual passes from letter i on, where a word starts, to a place.
-let spell : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
-  | b order i lanes to -> match size order - i with
+let spell : bytes -> bytes -> u32 -> selection -> u32 -> u32 :=
+  | b order i which to -> match size order - i with
     | 0 -> to
     | _ -> (
       let stop := copy_word b order i to;
       let next := i + stop - to;
-      match is_wanted b to lanes with
-        | true  -> spell b order next lanes stop
-        | false -> spell b order next lanes to
+      match is_wanted b to which with
+        | true  -> spell b order next which stop
+        | false -> spell b order next which to
     )
 
-let is_wanted : bytes -> u32 -> bool -> bool :=
-  | b word lanes -> match true with
-    | _ when lanes -> true
-    | _ when text.is_word b word "across" -> false
-    | _ -> match text.is_word b word "abreast" with
-      | true  -> false
-      | false -> true
+// With imported memory, a successful access need not lie in the declared
+// pages. Keep loads, which uses them only to prove a literal address fits.
+let is_wanted : bytes -> u32 -> selection -> bool :=
+  | b word which -> match which with
+    | lanes   -> true
+    | scalar  -> without_lanes b word
+    | growing -> match true with
+      | _ when text.is_word b word "checks" -> false
+      | _ when text.is_word b word "gather" -> false
+      | _ when text.is_word b word "seek"   -> false
+      | _                                   -> without_lanes b word
+
+let without_lanes : bytes -> u32 -> bool :=
+  | b word -> match true with
+    | _ when text.is_word b word "across"  -> false
+    | _ when text.is_word b word "abreast" -> false
+    | _                                    -> true
 
 // Copy a word with the space behind it, and return the place after that.
 let copy_word : bytes -> bytes -> u32 -> u32 -> u32 :=

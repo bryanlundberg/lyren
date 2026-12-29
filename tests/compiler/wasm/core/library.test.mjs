@@ -190,6 +190,23 @@ test('success and failure preserve earlier text and errors in imported memory', 
   assert.equal(length(reason), 'kept 4567'.length)
 })
 
+test('an imported memory still lets the compiler inline a private helper', () => {
+  const src = dir + '/inline.lyr'
+  const path = dir + '/inline.wasm'
+  function compile(body) {
+    writeFileSync(src, 'let env.core.num.(u32)\n\n' + body)
+    const result = build('--wasm-core', '--import-memory', src, '--out', path)
+    assert.equal(result.status, 0, result.stderr)
+    return readFileSync(path)
+  }
+  const direct = compile('let {pub} step : u32 -> u32 := | x -> x + 1\n')
+  const helper = compile(`let next : u32 -> u32 := | x -> x + 1
+
+let {pub} step : u32 -> u32 := | x -> next x
+`)
+  assert.deepEqual(helper, direct)
+})
+
 test('a core library sends log bytes to env.write', () => {
   const src = dir + '/logger.lyr'
   const path = dir + '/logger.wasm'

@@ -174,9 +174,20 @@ For [a core library with host memory](../../lyren/build/web/core.md#supply-memor
 prefix the Wire v2 input with the byte `M` (77). This requests an unshared
 memory32 import `env.memory` with the module's page count as its minimum
 and no maximum. The export still names memory zero. The `lyren.memory`
-custom section records that minimum as a little-endian u32. Use unoptimized
-Wire here. A host can supply extra pages, so the compiler keeps the
-[checks that depend on a fixed end](#checks-that-the-engine-makes).
+custom section records that minimum as a little-endian u32. A host can
+supply extra pages or grow the memory between calls. The compiler keeps
+the [checks that depend on a fixed end](#checks-that-the-engine-makes).
+
+Before sending `M`, use the original Wire or ask the optimizer for
+[`growing`](wanted.lyr). This runs the scalar passes of `bare` except
+`checks`, `gather` and `seek`, which can use the declared end of memory.
+`loads` uses the page count only to prove a literal address fits. That
+proof still holds with more pages.
+
+In [host_pages](../../tests/compiler/coda/graph/modules/host_pages.coda),
+the first load reads page i and the second reads page 2i. With one page
+the first can only succeed for page zero, allowing `checks` to remove
+the second load. With two pages and i = 1 the second load must trap.
 
 ## Checks that the engine makes
 

@@ -323,8 +323,9 @@ as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes
 the same signature and export tables as user functions.
 [The Wire writer](../../coda/wire2_write.lyr)
 adds the host pages after fixing the guest's heap and frame bounds.
-The default build optimizes the module and passes it to the
-[Wasm compiler](../../../coda/graph/README.md#compile-a-module), installed
-as `compile_core`. With `--import-memory` the CLI sends `M` and the original
-module. This path skips the fixed-size optimization passes, so the Wasm
-file can be larger.
+The CLI asks the optimizer for `small` with fixed memory and
+[`growing`](../../../coda/graph/webassembly.md#imported-memory) with
+`--import-memory`. Both can inline calls and turn tail calls into loops.
+If optimization is unavailable, the CLI keeps the original module.
+It sends the result to the [Wasm compiler](../../../coda/graph/README.md#compile-a-module),
+installed as `compile_core`, with the prefix `M` only for imported memory.
