@@ -93,6 +93,7 @@ let parse_items : bytes -> group_form -> (u32, u32) :=
       | 44 -> parse_product b start first form
       | 26 -> parse_sequence b start first
       | 59 -> parse_sequence b start first
+      | _ when split_field b first      -> parse_product b start first form
       | _ when steps_apart b form first -> parse_sequence b start first
       | _                               -> parse_single   b first form;
     (junk_first b junk first content, last)
@@ -103,10 +104,6 @@ let parse_items : bytes -> group_form -> (u32, u32) :=
 // of a subscript can be one, and both bounds are written.
 let parse_range : bytes -> group_form -> u32 -> u32 :=
   | b form from -> match form with
-    | parentheses -> from
-    | brackets    -> from
-    | braces      -> from
-    | selection   -> from
     | subscript -> match cursor_kind b with
       | 23 -> (
         let _    := cursor_skip b;
@@ -117,6 +114,7 @@ let parse_range : bytes -> group_form -> u32 -> u32 :=
         adopt b node from
       )
       | _  -> from
+    | _         -> from
 
 // The node builders, the repair count and the loop budget of the parser.
 // Every parser unit joins this file, while a reader of a tree image only
@@ -217,9 +215,12 @@ let parse_elements : bytes -> u32 -> u32 -> (u32, u32) :=
   | b separator last -> (
     let kind := cursor_kind b;
     match kind with
-      | _ when lacks_semicolon b separator last -> (
-        let absent := parse_missing b missing_semicolon;
-        let next   := parse_step    b false;
+      | _ when lacks_separator b separator last -> (
+        let sign := match separator with
+          | 44 -> missing_comma
+          | _  -> missing_semicolon;
+        let absent := parse_missing b sign;
+        let next   := parse_step    b separator;
         match next with
           | 0 -> (last, 0)
           | _ -> (
@@ -270,8 +271,7 @@ let element_after : bytes -> u32 -> u32 -> (u32, u32) :=
     let kind := cursor_kind b;
     let next := match kind with
       | _ when element_ends kind -> 0
-      | _ when separator = 59    -> parse_step b false
-      | _                        -> parse_element b;
+      | _                        -> parse_step b separator;
     (before, next)
   )
 
@@ -351,20 +351,15 @@ let assign_roles : bytes -> u32 -> u32 -> u32 :=
 // The role of an assignment that no semicolon makes an update.
 let named_role : group_form -> u32 :=
   | form -> match form with
-    | parentheses -> role_field
-    | brackets    -> role_field
-    | subscript   -> role_field
-    | braces      -> role_field
-    | selection   -> role_rename
+    | selection -> role_rename
+    | _         -> role_field
 
 // Only parentheses and braces make a product, which holds spreads.
 let settle_spreads : bytes -> group_form -> u32 -> u32 :=
   | b form first -> match form with
     | parentheses -> 0
-    | brackets    -> refuse_spreads b first
-    | subscript   -> refuse_spreads b first
     | braces      -> 0
-    | selection   -> refuse_spreads b first
+    | _           -> refuse_spreads b first
 
 let refuse_spreads : bytes -> u32 -> u32 :=
   | b element -> match element with
@@ -438,11 +433,9 @@ let parse_single : bytes -> u32 -> group_form -> (u32, u32) :=
 // comma, and so does a lone spread (..a).
 let lone_component : bytes -> u32 -> group_form -> u32 :=
   | b component form -> match form with
-    | parentheses -> link_after b component (parse_missing b missing_comma)
-    | brackets    -> link_after b component (parse_missing b missing_comma)
-    | subscript   -> link_after b component (parse_missing b missing_comma)
-    | braces      -> component
-    | selection   -> component
+    | braces    -> component
+    | selection -> component
+    | _         -> link_after b component (parse_missing b missing_comma)
 
 // Brackets keep a kind of their own, so no consumer reads [7] as (7).
 let group_kind : u32 -> u32 :=

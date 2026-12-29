@@ -1,4 +1,4 @@
-# Steps without the semicolon between them
+# Missing separators between steps and fields
 
 Line breaks mean nothing inside parentheses, so a step without its `;` takes in the lines
 below it. In `let x := g a` with `h x` on the next line all four words are one call. The
@@ -9,7 +9,8 @@ or more behind the place.
 leaves an error, the file looks for the first token below the step that starts its own
 line at the same column, outside of the groups in the step. It reads the step once more
 up to that token and then what starts there. If both together go as far as the
-first reading and leave fewer errors, only the `;` was missing:
+first reading and leave fewer errors, the parser can recover a separator. Here it
+is a `;`.
 
 ```text
 $ printf 'T(\n  let x := g a\n  h x\n)' | syntax
@@ -24,7 +25,11 @@ recovered
   it up to the next `:=`, or up to the end of the group. So a step with a `:=` in front of
   a `:=` or a `)` counts as one with an error.
 - `(x := 1` above `y := 2)` can lack a comma between two fields too. It becomes a sequence
-  only if a `;` follows the two.
+  only if a `;` follows the two. A comma before or after the pair instead identifies a
+  product. If the next line starts with a name and `:=`, the parser keeps both fields
+  and puts the missing comma at the end of the first value. In
+  `(x := 1,` above `y := 2` above `z := 3)`, the editor can insert a comma just after
+  `2`. With no separator to settle the choice, the first reading stands.
 - A line further right goes on with its step, a line at the first column may start a
   declaration, and a minus goes on with the step above it.
 - An error of another kind in the step stays, since the second reading has it as well.

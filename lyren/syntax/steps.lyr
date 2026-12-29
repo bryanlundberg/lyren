@@ -24,17 +24,22 @@ let forget_steps : bytes -> u32 :=
 // lines of its own in brackets and braces lacks a comma, unless it is a let.
 let steps_apart : bytes -> group_form -> u32 -> bool :=
   | b form first -> match form with
-    | parentheses -> lacks_semicolon b 59 first
-    | brackets    -> let_below b first
-    | subscript   -> let_below b first
-    | braces      -> let_below b first
-    | selection   -> let_below b first
+    | parentheses -> lacks_separator b 59 first
+    | _           -> let_below b first
 
-let lacks_semicolon : bytes -> u32 -> u32 -> bool :=
+let lacks_separator : bytes -> u32 -> u32 -> bool :=
   | b separator last -> match last with
-    | _ when opposite (separator = 59) -> false
     | 0 -> false
-    | _ -> step_below b (node_start b last)
+    | _ when separator = 44            -> split_field b last
+    | _ when opposite (separator = 59) -> false
+    | _                                -> step_below b (node_start b last)
+
+// Only an assignment split at a missing comma has its role before the
+// group assigns roles to the whole list.
+let split_field : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node_kind b node = tree_assignment -> node_detail b node = role_field
+    | _                                         -> false
 
 // Whether the token at the cursor starts a line right below an earlier step, which starts
 // its own line at the same column. Declarations start at the first column. So this token
@@ -63,25 +68,22 @@ let starts_step : u32 -> bool :=
 
 let let_below : bytes -> u32 -> bool :=
   | b first -> match cursor_kind b with
-    | 5 -> lacks_semicolon b 59 first
+    | 5 -> lacks_separator b 59 first
     | _ -> false
 
 let parse_first : bytes -> group_form -> u32 :=
   | b form -> match form with
-    | parentheses -> parse_step b true
-    | brackets    -> parse_element b
-    | subscript   -> parse_element b
-    | braces      -> parse_element b
-    | selection   -> parse_element b
+    | parentheses -> parse_step b 0
+    | _           -> parse_element b
 
-// An element of a sequence, or the first one of a group in parentheses.
-let parse_step : bytes -> bool -> u32 :=
-  | b opens -> (
+// The separator before this element, or zero at the start of parentheses.
+let parse_step : bytes -> u32 -> u32 :=
+  | b separator -> (
     let before := parse_state b;
     let from   := cursor b;
     let count  := repairs b;
     let whole  := parse_element b;
-    let errors := step_errors b whole (repairs b - count);
+    let errors := step_errors b separator whole (repairs b - count);
     let line   := match true with
       | _ when errors = 0         -> 0
       | _ when syntax_failed b    -> 0
@@ -92,17 +94,18 @@ let parse_step : bytes -> bool -> u32 :=
       );
     match line with
       | 0 -> whole
-      | _ -> parse_apart b before opens whole line (count + errors)
+      | _ -> parse_apart b before separator whole line (count + errors)
   )
 
 // The errors of a step that holds so many. One with a := that ends its group or meets
 // another := also lacks the semicolon of an update, which no node says yet.
-let step_errors : bytes -> u32 -> u32 -> u32 :=
-  | b node held -> match true with
+let step_errors : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b separator node held -> match true with
     | _ when node = 0 -> held
     | _ when opposite (node_kind b node = tree_assignment) -> held
     | _ -> match cursor_kind b with
-      | 9  -> held + 1
+      | 9 -> held + 1
+      | _ when separator = 44 -> 0
       | 41 -> held + 1
       | _  -> held
 
@@ -156,12 +159,12 @@ let depth_least : u32 -> u32 :=
     | _ -> depth - 1
 
 // Try the step up to the line and what the line starts as the next one. If both take in
-// all that the step did and the unit has fewer errors then than the most, the semicolon
+// all that the step did and the unit has fewer errors then than the most, a separator
 // was missing. Then read the step up to the line for good, so that no node of the trial
 // stays in the table. Otherwise the first reading holds.
 let parse_apart :
-  bytes -> (u32, u32, u32, u32, u32) -> bool -> u32 -> u32 -> u32 -> u32 :=
-  | b before opens whole line most -> (
+  bytes -> (u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b before separator whole line most -> (
     let after  := parse_state b;
     let around := load_word b step_stop;
     let depth  := load_word b 24;
@@ -172,37 +175,49 @@ let parse_apart :
     let split  := match cursor b = line with
       | true  -> parse_element b
       | false -> 0;
-    let clean := match true with
-      | _ when split = 0                 -> false
-      | _ when syntax_failed b           -> false
-      | _ when names_field b opens whole -> false
-      | _ when cursor b < state_token after -> false
-      | _                                   -> repairs b < most;
+    let sign := match true with
+      | _ when split = 0       -> 0
+      | _ when syntax_failed b -> 0
+      | _ when cursor b < state_token after -> 0
+      | _ when repairs b < most             -> split_sign b separator whole line split
+      | _                                   -> 0;
     let _    := store_word b 0  0;
     let _    := store_word b 4  0;
     let _    := store_word b 24 depth;
-    let held := match clean with
-      | true  -> (
-        let _ := parse_resume b before;
-        parse_element b
-      )
-      | false -> (
+    let held := match sign with
+      | 0 -> (
         let _ := parse_resume b after;
         whole
+      )
+      | _ -> (
+        let _     := parse_resume b before;
+        let first := parse_element b;
+        let _     := match sign with
+          | 44 -> assign_roles b first role_field
+          | _  -> 0;
+        first
       );
     let _ := store_word b step_stop around;
     held
   )
 
-// Whether a comma could be missing as well, since the group has no separator so far. A
-// field and an update look the same. What stands behind the two steps then decides.
-let names_field : bytes -> bool -> u32 -> bool :=
-  | b opens node -> match opens with
-    | false -> false
-    | true  -> match cursor_kind b with
-      | 59 -> false
-      | 44 -> true
-      | _  -> node_kind b node = tree_assignment
+// An explicit separator distinguishes two fields from two updates.
+// For a comma the second line must itself start a named assignment.
+let split_sign : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b separator whole line split -> match cursor_kind b with
+    | _ when separator = 59 -> 59
+    | 59 when separator = 0 -> 59
+    | 59 -> 0
+    | _ when opposite (node_kind b whole = tree_assignment) ->
+      match cursor_kind b with
+        | 44 -> 0
+        | _ when separator = 44 -> 0
+        | _                     -> 59
+    | _ when opposite (node_kind b split = tree_assignment) -> 0
+    | _ when opposite (token_kind b line = token_name)         -> 0
+    | _ when opposite (token_kind b (line + 1) = token_define) -> 0
+    | 44 -> 44
+    | _  -> separator
 
 // The current token, the next free node, the nodes with an error, the steps taken and the
 // tokens in holes.
