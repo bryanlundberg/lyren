@@ -43,6 +43,35 @@ let contains : bytes -> u32 -> u32 -> bool / diverge :=
         | false -> contains records thread (i + 8)
   )
 
+let {pub} hash_check := (
+  | hashes_match
+  | wrong_hash
+  | short_record
+)
+
+// Each record includes a thread ID, even when only the hash is compared.
+let {pub} check_hashes : bytes -> u32 -> hash_check / diverge :=
+  | records rounds -> compare_jobs records rounds 0
+
+let compare_jobs : bytes -> u32 -> u32 -> hash_check / diverge :=
+  | records _ job when job * 8 = slice.len records     -> hashes_match
+  | records _ job when slice.len records - job * 8 < 8 -> short_record
+  | records rounds job -> (
+    match record_word records (job * 8) with
+      | none -> short_record
+      | some hash -> (
+        let want := expected job (1013904223 + job) rounds;
+        match decide_bool (hash = want) with
+          | true  -> compare_jobs records rounds (job + 1)
+          | false -> wrong_hash
+      )
+  )
+
+// Compute the caller's reference separately from the worker's fuel workload.
+let expected : u32 -> u32 -> u32 -> u32 / diverge :=
+  | value _    0    -> value
+  | value step left -> expected (1664525 * value + step) step (left - 1)
+
 let {pub} record_word : bytes -> u32 -> option u32 :=
   | b i when i < slice.len b ∧ 4 ≤ slice.len b - i -> (
     let low  := u32 b[i] + 256 * u32 b[i + 1];

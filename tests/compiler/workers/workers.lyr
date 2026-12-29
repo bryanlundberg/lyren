@@ -22,8 +22,8 @@ let env.deps.compiler.backends.native.thread_process.(host_finish, host_thread)
 let env.deps.driver.native.host
 let env.deps.driver.native.host.(transfer)
 let env.package.compiler.workers.records.(
-  caller_thread, check_threads, distinct, fill_result, record_word, repeated_thread,
-  store_word
+  caller_thread, check_hashes, check_threads, distinct, fill_result, hashes_match,
+  record_word, repeated_thread, short_record, store_word, wrong_hash
 )
 
 let main : u32 -> u32 :=
@@ -95,7 +95,7 @@ let parallel : report -> u32 -> u32 -> u32 :=
     let _       := join_jobs records 0;
     let joined  := milliseconds 0;
     let _       := different_threads records (host_thread 0);
-    let _       := check_jobs records rounds 0;
+    let _       := check_jobs records rounds;
     match what with
       | hashes -> print_hashes records 0
       | times  -> print_times (joined - started) (milliseconds 0 - joined)
@@ -187,21 +187,11 @@ let different_threads : bytes -> u32 -> u32 :=
     | repeated_thread -> expect false "thread twice\n"
 
 // Compute each hash once more in the caller.
-let check_jobs : bytes -> u32 -> u32 -> u32 :=
-  | records rounds job -> match size records / 8 - job with
-    | 0 -> job
-    | _ -> (
-      let hash := churn job job rounds;
-      let _    := expect (word_at records (8 * job) = hash) "hash of a job\n";
-      check_jobs records rounds (job + 1)
-    )
-
-let word_at : bytes -> u32 -> u32 :=
-  | b at -> (
-    let (valid, value) := record_word b at;
-    let _ := expect valid "incomplete worker word\n";
-    value
-  )
+let check_jobs : bytes -> u32 -> u32 :=
+  | records rounds -> match check_hashes records rounds with
+    | hashes_match -> 0
+    | wrong_hash   -> expect false "hash of a job\n"
+    | short_record -> expect false "incomplete worker word\n"
 
 let print_hashes : bytes -> u32 -> u32 :=
   | records job -> (
@@ -212,6 +202,13 @@ let print_hashes : bytes -> u32 -> u32 :=
         let _ := write 32;
         print_hashes records (job + 1)
       )
+  )
+
+let word_at : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (valid, value) := record_word b at;
+    let _ := expect valid "incomplete worker word\n";
+    value
   )
 
 let print_number : u32 -> u32 :=
@@ -229,18 +226,29 @@ let print_times : u32 -> u32 -> u32 :=
 // Many short rounds use the handles 1 to 8 again and again.
 let repeated : u32 -> u32 :=
   | round -> match round with
-    | 0 -> 0
+    | 0 -> check_bad_records 0
     | _ -> (
       let _ := run_jobs 8 (2000 + round);
       repeated (round - 1)
     )
+
+// Job zero starts at zero. Flip its low bit or omit the last thread byte.
+let check_bad_records : u32 -> u32 :=
+  | _ -> (
+    let _ := match check_hashes "\x01\x00\x00\x00abcd" 0 with
+      | wrong_hash -> 0
+      | _          -> expect false "missed a wrong hash\n";
+    match check_hashes "\x00\x00\x00\x00abc" 0 with
+      | short_record -> 0
+      | _            -> expect false "missed a short record\n"
+  )
 
 let run_jobs : u32 -> u32 -> u32 :=
   | count rounds -> (
     let records := alloc (8 * count);
     let _       := start_jobs at_once count rounds 0;
     let _       := join_jobs records 0;
-    check_jobs records rounds 0
+    check_jobs records rounds
   )
 
 // Start workers until a spawn fails and print their number and the errno. A
@@ -271,7 +279,7 @@ let finish_all : u32 -> u32 :=
   | count -> (
     let records := alloc (8 * count);
     let _       := join_jobs records 0;
-    check_jobs records 1000 0
+    check_jobs records 1000
   )
 
 // A spawn takes the lowest free handle, in whatever order the joins came.

@@ -11,7 +11,7 @@ can exit 0 as well. [Below](#teams) are the checks of the module for workers.
 | Arguments | Checks |
 | --- | --- |
 | none | Four workers run at the same time, on four kernel threads besides that of the caller. They print the hashes that the caller computes once more |
-| `repeat` | 200 rounds of eight workers, each hash checked |
+| `repeat` | 200 rounds of eight workers, each hash checked against [a separate calculation](records/records.lyr). Reject a flipped hash bit and a partial final record |
 | `bound` | Handles 1 to 16 in order, then the errno of the spawn that fails, and all of it again after the joins |
 | `reuse` | A spawn takes the lowest free handle |
 | `fail` | Status 1 after a trap, 7 and 4,294,901,767 after `process_exit`, each without a result, while another worker goes on |
