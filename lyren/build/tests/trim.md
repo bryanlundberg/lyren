@@ -23,6 +23,18 @@ before the slashes should appear, in order, with exit zero. Repeat with
 65,528 copies of `a` before each input to put the tail near the chunk
 boundary. A partial word must never include bytes of the comment.
 
+For every tail length from zero through fifteen, repeat `abcdefghijklmnop`
+zero times, once and 4,094 times, then append that many bytes from the
+start of the alphabet. Append `//discard`. Expect only the letters and
+exit zero. Replace the comment with byte 128. Expect no output and exit one.
+
+To exercise a group ending at the last byte of the buffer, start with
+65,534 copies of `a` and a slash. Follow with 4,095 copies of the same
+sixteen letters and each tail above. Repeat with a space in place of the
+slash. All bytes must survive. Append NUL and repeat. Expect exit one and
+only the initial 65,534 letters, except with a fifteen-byte tail. In that
+case the second chunk emitted all 65,536 bytes before the invalid chunk.
+
 Check the two-byte path in the body of a line. After `ab`, try each
 byte from 94 through 127 followed by LF. Expect the entire input.
 Repeat with byte 128 instead. Expect exit one and no output. A closing
@@ -62,6 +74,13 @@ For a reference, divide the same join at the start of a top-level
 in the first part. Trim each part separately and concatenate the replies
 without inserting a separator. Repeat with a split after the first third.
 Both references and the single run must agree byte for byte and exit zero.
+
+Extend the generator join with LF and 144,000 bytes starting at the
+`let` used for the midpoint split. Compare the extended join with two
+split references as above. On `1a85695043`, writing one word per step
+exhausted the filter after 1,531,147 bytes. Decoding four words together
+returned all 1,566,730 bytes. A one- or two-word call to the full module
+can exhaust the filter even sooner.
 
 ## Space retained between reads
 
