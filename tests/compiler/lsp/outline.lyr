@@ -10,6 +10,7 @@ let main : u32 -> u32 :=
     let path := tool (arg 1, "lsp");
     let _    := outline_queries path;
     let _    := comment_runs path;
+    let _    := select_comments path;
     let _    := nested_symbols path;
     let _    := call_hierarchy path;
     let _    := overload_outline path;
@@ -101,6 +102,39 @@ let comment_runs : bytes -> u32 :=
     let _     := receive c;
     let only  := literal "[{\"startLine\":0,\"endLine\":1,\"kind\":\"comment\"}]";
     let _     := expect_outline c "foldingRange" "4" only;
+    finish c 0
+  )
+
+// Select comment text inside a group, then the line and its run.
+// Duplicate positions arrive out of order. The first slash keeps the
+// syntax selection and a slash inside a multiline string is literal text.
+let select_comments : bytes -> u32 :=
+  | path -> (
+    let c         := next_client path;
+    let first     := literal "let a := (\\n  // first\\r\\n";
+    let rest      := literal "  /// \\ud83d\\ude42text\\r  1\\n)";
+    let _         := open_document c "x" "1" (append first rest);
+    let _         := receive c;
+    let whole     := selected (span (point (0, 0), point (4, 1)), 0);
+    let group     := parent_of (span (point (0, 9), point (4, 1)))  whole;
+    let run       := parent_of (span (point (1, 2), point (2, 12))) group;
+    let top       := parent_of (line_span 1 5 10) (parent_of (line_span 1 2 10) run);
+    let doc       := parent_of (line_span 2 6 12) (parent_of (line_span 2 2 12) run);
+    let comma     := literal ",";
+    let pair      := cat doc comma top;
+    let all       := cat pair comma (cat doc comma group);
+    let items     := cat (literal "[") all (literal "]");
+    let at        := point (2, 8);
+    let before    := cat at comma (point (1, 7));
+    let positions := cat before comma (cat at comma (point (1, 2)));
+    let _      := exact (selection_request c "1" positions) (outline_result "1" items);
+    let text   := "let s := \\\"\\\"\\\"\\n  // hello\\n  \\\"\\\"\\\"";
+    let _      := change c "x" 2 (replacement text);
+    let _      := receive c;
+    let source := selected (span (point (0, 0), point (2, 5)), 0);
+    let token  := parent_of (span (point (0, 9), point (2, 5))) source;
+    let only   := cat (literal "[") token (literal "]");
+    let _ := exact (selection_request c "2" (point (1, 6))) (outline_result "2" only);
     finish c 0
   )
 

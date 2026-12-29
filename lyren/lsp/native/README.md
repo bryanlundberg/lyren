@@ -317,6 +317,16 @@ follow source order within each group. Names over 128 bytes and encoded
 URIs over 4,096 bytes have no item, keeping each returned name exact
 and bounding the space for repeated URIs.
 
+## Selections in comments
+
+In a full-dialect document, invoke `textDocument/selectionRange` inside
+the text of a full-line comment. The selection grows through the text,
+the line from its `//` marker and the run of adjacent comment lines,
+then through enclosing syntax. For `///` documentation the text starts
+after all three slashes and any indentation. Identical ranges appear once.
+The [comment scanner](../comment_folds.lyr) skips multiline strings and
+shares line and run boundaries across the positions of one request.
+
 ## Signature help
 
 Invoke `textDocument/signatureHelp` at an argument of a direct call in the

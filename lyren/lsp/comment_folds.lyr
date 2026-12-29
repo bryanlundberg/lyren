@@ -9,12 +9,14 @@ let comment_folds : bytes -> u32 -> u32 :=
     | _ when count = outline_limit -> count
     | _ -> (
       let _ := shield_literals b syntax_node_base;
-      // A leading byte order mark is trivia, as in lex_bom_end.
-      let start := match load_word b syntax_source_base % 16777216 with
-        | 12565487 -> 3
-        | _        -> 0;
-      comment_lines b start 0 0 count
+      comment_lines b (comment_indent b 0) 0 0 count
     )
+
+// A leading byte order mark is trivia, as in lex_bom_end.
+let comment_indent : bytes -> u32 -> u32 :=
+  | b line -> match line with
+    | 0 when load_word b syntax_source_base % 16777216 = 12565487 -> 3
+    | _                                                           -> line
 
 // A line that starts with // inside a multiline string is part of the
 // literal, even when the lexer rejected the string as one error token.
@@ -46,17 +48,19 @@ let comment_lines : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when i = source_length b   -> finish_comments line run count
     | _ -> (
       let at   := indent_end b i (source_length b);
-      let next := following_line b at (source_length b);
+      let next := match comment_end b at with
+        | end when end = source_length b -> end
+        | end -> after_break b end;
       match comment_start b at with
         | true  -> comment_lines b next (line + 1) (run + 1) count
         | false -> comment_lines b next (line + 1) 0 (finish_comments line run count)
     )
 
-let following_line : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match true with
-    | _ when i = end           -> end
-    | _ when line_break_at b i -> after_break b i
-    | _                        -> following_line b (i + 1) end
+let comment_end : bytes -> u32 -> u32 :=
+  | b i -> match true with
+    | _ when i = source_length b -> i
+    | _ when line_break_at b i   -> i
+    | _                          -> comment_end b (i + 1)
 
 let comment_start : bytes -> u32 -> bool :=
   | b i -> match source_byte b i with
@@ -67,3 +71,101 @@ let finish_comments : u32 -> u32 -> u32 -> u32 :=
   | line run count -> match run with
     | _ when run < 2 -> count
     | _              -> emit_fold (line - run) (line - 1) count true
+
+let comment_base := selection_limit * 4
+
+// Inside the text of a full-line comment, grow through its contents,
+// the line with its marker and the entire run. The marker itself and
+// the position after the text keep the enclosing syntax selection.
+let comment_selection : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b chain offsets i depth -> (
+    let offset := within_source b (load_word offsets (i * 4));
+    let row    := comment_row b offsets i offset;
+    let at     := load_word offsets (row + 8);
+    let end    := load_word offsets (row + 4);
+    match true with
+      | _ when offset < at + 2 -> depth
+      | _ when offset = end    -> depth
+      | _ -> (
+        let line  := load_word offsets row;
+        let body  := load_word offsets (row + 12);
+        let group := match cached_bounds offsets offset i (comment_base + 16) with
+          | 0    -> (
+            let slot := comment_base + i * 24 + 16;
+            let _    := store_word offsets slot (first_comment b line at);
+            let _    := store_word offsets (slot + 4) (last_comment b end);
+            slot
+          )
+          | slot -> slot;
+        let first := load_word offsets group;
+        let last  := load_word offsets (group + 4);
+        let run   := selection_span chain depth first last;
+        let full  := selection_span chain run   at    end;
+        match offset < body with
+          | true  -> full
+          | false -> selection_span chain full body end
+      )
+  )
+
+// After the offsets reserve six words per request. The first four
+// describe one line, its marker and body, the last two its comment run.
+// Save a line with no marker using its end as the marker position.
+let comment_row : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b offsets i offset -> match cached_bounds offsets offset i comment_base with
+    | 0   -> (
+      let row   := comment_base + i * 24;
+      let line  := line_start b offset;
+      let end   := comment_end b offset;
+      let start := indent_end b (comment_indent b line) end;
+      let _     := store_word offsets row line;
+      let _     := store_word offsets (row + 4) end;
+      let _     := match comment_start b start with
+        | false -> store_word offsets (row + 8) end
+        | true  -> (
+          let marker := match source_byte b (start + 2) with
+            | 47 -> start + 3
+            | _  -> start + 2;
+          let _ := store_word offsets (row + 8) start;
+          store_word offsets (row + 12) (indent_end b marker end)
+        );
+      row
+    )
+    | row -> row
+
+// Positions may repeat or go backwards. Search at most 63 earlier
+// entries instead of walking a long line or run again. Empty slots
+// have end zero and can only match offset zero, before any marker.
+let cached_bounds : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | offsets offset left slot -> match left with
+    | 0 -> 0
+    | _ when offset < load_word offsets slot ->
+      cached_bounds offsets offset (left - 1) (slot + 24)
+    | _ when load_word offsets (slot + 4) < offset ->
+      cached_bounds offsets offset (left - 1) (slot + 24)
+    | _                                            -> slot
+
+let first_comment : bytes -> u32 -> u32 -> u32 :=
+  | b line first -> match line with
+    | 0 -> first
+    | _ -> (
+      let end := match true with
+        | _ when line < 2 -> line - 1
+        | _ when opposite (source_byte b (line - 1) = 10) -> line - 1
+        | _ when source_byte b (line - 2) = 13            -> line - 2
+        | _                                               -> line - 1;
+      let prev := line_start b end;
+      let at   := indent_end b (comment_indent b prev) end;
+      match comment_start b at with
+        | true  -> first_comment b prev at
+        | false -> first
+    )
+
+let last_comment : bytes -> u32 -> u32 :=
+  | b end -> match end with
+    | _ when end = source_length b -> end
+    | _ -> (
+      let at := indent_end b (after_break b end) (source_length b);
+      match comment_start b at with
+        | true  -> last_comment b (comment_end b (at + 2))
+        | false -> end
+    )

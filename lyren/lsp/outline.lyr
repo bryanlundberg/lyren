@@ -17,7 +17,8 @@ let query_result : bytes -> u32 -> u32 -> u32 :=
   | b request left -> match request with
     | 65 -> fix_reply b left
     | _  -> (
-      let offsets := alloc (selection_limit * 4);
+      // One offset and six words of comment bounds per position.
+      let offsets := alloc (selection_limit * 28);
       let count   := read_offsets offsets left 0 no_digits;
       let root    := load_tree b;
       match request with
@@ -32,8 +33,10 @@ let selection_reply : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> say_text "null" 0
     | _ -> (
       let cursor := selection_cursor b count;
-      let chain  := alloc (syntax_height_limit * 4);
-      let points := alloc (syntax_height_limit * 16);
+      let slots  := syntax_height_limit + 3;
+      let chain  := alloc (slots * 8);
+      let points := alloc (slots * 16);
+      let _      := shield_literals b syntax_node_base;
       let _      := write 91;
       let _      := say_selections b cursor chain points offsets root 0 count;
       write 93
@@ -72,22 +75,33 @@ let say_selections :
         let _ := match i with
           | 0 -> 0
           | _ -> write 44;
-        let depth := selection_chain b chain root (load_word offsets (i * 4)) 0;
-        let _     := chain_starts b cursor chain points 0 depth;
-        let _     := chain_ends b cursor chain points depth;
-        let _     := say_closing (say_selection b chain points depth 0 0);
+        let offset := load_word offsets (i * 4);
+        let nodes  := selection_chain b chain root offset 0;
+        let depth  := comment_selection b chain offsets i nodes;
+        let _      := chain_starts b cursor chain points 0 depth;
+        let _      := chain_ends b cursor chain points depth;
+        let _      := say_closing (say_selection chain points depth 0 0);
         say_selections b cursor chain points offsets root (i + 1) count
       )
 
 // The nodes from the root down to the innermost one around the offset.
 let selection_chain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b chain node offset depth -> (
-    let _     := store_word chain (depth * 4) node;
+    let next  := selection_span chain depth (node_start b node) (shown_end b node);
     let inner := around b (inner_parts b node offset) offset 0;
     match inner with
-      | 0 -> depth + 1
-      | _ when depth + 1 = syntax_height_limit -> depth + 1
-      | _ -> selection_chain b chain inner offset (depth + 1)
+      | 0 -> next
+      | _ when next = syntax_height_limit -> next
+      | _                                 -> selection_chain b chain inner offset next
+  )
+
+// Store byte ranges so comment text can extend the selection chain
+// without adding nodes to the parser image.
+let selection_span : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | chain i start end -> (
+    let _ := store_word chain (i * 8) start;
+    let _ := store_word chain (i * 8 + 4) end;
+    i + 1
   )
 
 // The child of a node that lies around an offset. One that holds the
@@ -118,8 +132,8 @@ let chain_starts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b cursor chain points i count -> match i with
     | _ when i = count -> 0
     | _ -> (
-      let node := load_word chain (i * 4);
-      let (line, column) := selection_position b cursor (node_start b node);
+      let start := load_word chain (i * 8);
+      let (line, column) := selection_position b cursor start;
       let _ := store_word points (i * 16) line;
       let _ := store_word points (i * 16 + 4) column;
       chain_starts b cursor chain points (i + 1) count
@@ -142,9 +156,9 @@ let chain_ends : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b cursor chain points i -> match i with
     | 0 -> 0
     | _ -> (
-      let row  := (i - 1) * 16;
-      let node := load_word chain ((i - 1) * 4);
-      let (line, column) := selection_position b cursor (shown_end b node);
+      let row := (i - 1) * 16;
+      let end := load_word chain ((i - 1) * 8 + 4);
+      let (line, column) := selection_position b cursor end;
       let _ := store_word points (row + 8)  line;
       let _ := store_word points (row + 12) column;
       chain_ends b cursor chain points (i - 1)
@@ -161,11 +175,11 @@ let say_closing : u32 -> u32 :=
 // The innermost range first, then each larger ancestor as its parent. An
 // ancestor must contain the last range printed, even when we skipped
 // one or more nodes in between. Return the number of objects opened.
-let say_selection : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b chain points i child opened -> match i with
+let say_selection : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | chain points i child opened -> match i with
     | 0 -> opened
-    | _ when skips_parent b (load_word chain ((i - 1) * 4)) child ->
-      say_selection b chain points (i - 1) child opened
+    | _ when skips_parent chain i child ->
+      say_selection chain points (i - 1) child opened
     | _ -> (
       let _ := match opened with
         | 0 -> say_text "{\"range\":" 0
@@ -176,22 +190,23 @@ let say_selection : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let end_line     := load_word points (row + 8);
       let end_column   := load_word points (row + 12);
       let _            := say_range start_line start_column end_line end_column;
-      let node         := load_word chain ((i - 1) * 4);
-      say_selection b chain points (i - 1) node (opened + 1)
+      say_selection chain points (i - 1) i (opened + 1)
     )
 
 // An equal span adds no step. A stray token can end where the child begins.
 let skips_parent : bytes -> u32 -> u32 -> bool :=
-  | b outer inner -> match inner with
+  | chain outer inner -> match inner with
     | 0 -> false
     | _ -> (
-      let start := node_start b outer;
-      let end   := shown_end b outer;
+      let start := load_word chain ((outer - 1) * 8);
+      let end   := load_word chain ((outer - 1) * 8 + 4);
+      let left  := load_word chain ((inner - 1) * 8);
+      let right := load_word chain ((inner - 1) * 8 + 4);
       match true with
-        | _ when node_start b inner < start -> true
-        | _ when end < shown_end b inner    -> true
-        | _ when start = node_start b inner -> end = shown_end b inner
-        | _                                 -> false
+        | _ when left < start -> true
+        | _ when end < right  -> true
+        | _ when start = left -> end = right
+        | _                   -> false
     )
 
 // Diagnostic filters need the same declaration lookup as document symbols.
