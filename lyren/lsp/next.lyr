@@ -6,7 +6,8 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.common.(word)
 let env.package.message.(
-  about, array_at, doc_of, identifier, invalid_position, is_set, message, success,
+  about, array_at, doc_of, failure, identifier, invalid_position, is_set, message,
+  success, value_at,
 )
 let env.package.position
 let env.std.encoding.json
@@ -112,13 +113,63 @@ let tree_request : message -> outline_form -> bytes -> u32 -> u32 :=
       let _ := tree_head 80 request;
       position_offsets points 0
     )
-    | fixes -> (
-      let _ := tree_head 65 request;
-      let _ := position_offsets points 0;
-      let _ := write 9;
-      json.print_source (doc_of request) uri
-    )
+    | fixes -> match actions_of request with
+      | invalid_kinds -> failure request 32602 "Invalid code action kinds"
+      | no_actions    -> success request "[]"
+      | actions kind  -> (
+        let _ := tree_head kind request;
+        let _ := position_offsets points 0;
+        let _ := write 9;
+        json.print_source (doc_of request) uri
+      )
     | no_outline -> 0
+
+// A asks for all actions, Q for quick fixes alone, E for type edits alone.
+// The host can skip the type probe on Q. If neither kind is wanted there
+// is no need to consult the tree at all.
+let action_selection := (
+  | invalid_kinds
+  | no_actions
+  | actions u32
+)
+
+let actions_of : message -> action_selection :=
+  | request -> match value_at "/params/context/only" request with
+    | json.missing    -> actions 65
+    | json.found only -> (
+      let doc := doc_of request;
+      match json.is_array doc only with
+        | false -> invalid_kinds
+        | true  -> (
+          let (item, end) := json.inside doc only;
+          let words := ("quickfix", "refactor", "refactor.rewrite");
+          wanted_actions doc words item end false false
+        )
+    )
+
+// Kinds include their descendants. A request for refactor includes
+// refactor.rewrite, but refactor.extract does not.
+let wanted_actions :
+  json.document -> (bytes, bytes, bytes) -> u32 -> u32 -> bool -> bool ->
+    action_selection :=
+  | doc words item end quick edit -> match item = end with
+    | true  -> match quick with
+      | true  -> match edit with
+        | true  -> actions 65
+        | false -> actions 81
+      | false -> match edit with
+        | true  -> actions 69
+        | false -> no_actions
+    | false -> (
+      let (fix, parent, child) := words;
+      let next := json.after doc item;
+      match true with
+        | _ when json.is fix doc item    -> wanted_actions doc words next end true  edit
+        | _ when json.is parent doc item -> wanted_actions doc words next end quick true
+        | _ when json.is child doc item  -> wanted_actions doc words next end quick true
+        | _ when json.is_string doc item -> wanted_actions doc words next end quick edit
+        | _                              -> invalid_kinds
+    )
 
 let tree_head : u32 -> message -> u32 :=
   | kind request -> (

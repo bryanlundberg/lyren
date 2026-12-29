@@ -484,8 +484,8 @@ there a position in the name selects the call first. A request names at most
 64 positions, each inside the text and off a surrogate pair, or it fails with
 InvalidParams. A parse limit or a configuration gives `null`.
 
-`textDocument/codeAction` offers quick fixes and, at a name of a pattern, to
-[write its type](#types-that-a-pattern-leaves-out).
+`textDocument/codeAction` offers quick fixes and edits to write a pattern’s type.
+[`context.only`](pattern_types.md#choosing-code-actions) selects which to return.
 A fix can insert `->`, `)`, `]`, `}` for a group or hole, `:=`, a comma for a one-field
 product or `;` after a step. It replaces `=` with `:=` at a binding. In `(1 ]` it replaces
 `]` with `)`, keeping spaces and comments. In `([1)` it inserts `]` before the outer `)`.
@@ -623,10 +623,10 @@ and its output is the whole reply. The image is the one that the
 snapshot's diagnostics kept, so a query parses only a snapshot without
 one, as [the native host](native/README.md#resource-and-failure-behavior)
 describes. For N, and for H and A at a name of a pattern without a type, `lsp_types`
-answers instead, from what [typed.lyr](native/typed.lyr) asks the checker. The seven
-next-dialect filters lie beside
-`lsp_server`, and only the child that runs one builds its path, so the
-long-lived host allocates no path per request.
+answers from what [typed.lyr](native/typed.lyr) asks the checker. Q and E carry
+the same packet as A. The host sends A only to syntax for Q and only to types for E.
+The seven next-dialect filters lie beside `lsp_server`. Only the child builds a
+filter path, so the long-lived host allocates no path per request.
 Operation 9 drops the snapshot.
 Operation 22 follows a saved configuration and drops what the host knows about dialects.
 Operation 10 requests formatting and carries a JSON-encoded request ID.

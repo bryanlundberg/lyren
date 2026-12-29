@@ -42,3 +42,17 @@ A document that [imports](README.md#imports) is checked as one unit with its fil
 `lyr lsp joined` gives. A unit over 96 KiB goes without its comments, so its places are
 not those of the document, and it shows no types. Neither does a document that the
 checker rejects, since the checker leaves no types then.
+
+## Choosing code actions
+
+For `textDocument/codeAction`, omit `context.only` to request all available
+actions. In the full dialect, `["quickfix"]` asks for syntax repairs and
+skips the type probe. Either `["refactor"]` or `["refactor.rewrite"]` asks
+for a type annotation, subject to the same checks as an unrestricted edit.
+For example, `let a = 1` offers the replacement `:=` for a quick fix and
+returns an empty list for a refactoring request.
+
+The server takes the union of the listed kinds. An empty list or a list
+with no applicable kind yields no actions. A value other than an array of
+strings gives InvalidParams. The server still validates the requested range
+before answering a request that excludes all actions.

@@ -10,6 +10,7 @@ let main : u32 -> u32 :=
     let _    := initialize_driver 0;
     let _    := io_ensure (argc 0 = 2) "Usage: lsp_types_tests /absolute/tool/dir\n";
     let path := tool (arg 1, "lsp");
+    let _    := action_kinds path;
     let _    := product_types path;
     let _    := nested_types path;
     let _    := successive_types path;
@@ -24,6 +25,46 @@ let main : u32 -> u32 :=
     let _    := scope_cases path;
     let _    := many_hints path;
     out (literal "Pattern type tests passed.\n")
+  )
+
+// The same range reaches different providers depending on context.only.
+// A parent kind includes its children, but asking for a child excludes
+// its siblings and its parent. A malformed list never enables all actions.
+let action_kinds : bytes -> u32 :=
+  | path -> (
+    let c       := typing_client path;
+    let _       := starts c "let f : (u8, u32) -> u8 :=\\n" "  | (x : u8, y) -> x";
+    let edit    := fixed (action_item "y : u32" (inserted 1 14 " : u32"));
+    let empty   := fixed 0;
+    let both    := "[\"quickfix\",\"refactor.rewrite\"]";
+    let _       := exact (only_kinds c 1 14 "[\"refactor\"]") edit;
+    let _       := exact (only_kinds c 1 14 "[\"refactor.rewrite\"]") edit;
+    let _       := exact (only_kinds c 1 14 both) edit;
+    let _       := exact (only_kinds c 1 14 "[\"quickfix\"]") empty;
+    let _       := exact (only_kinds c 1 14 "[\"refactor.extract\"]") empty;
+    let _       := exact (only_kinds c 1 14 "[]") empty;
+    let _       := contains (only_kinds c 1 14 "\"refactor\"") "-32602";
+    let invalid := "[\"quickfix\",\"refactor\",0]";
+    let _       := contains (only_kinds c 1 14 invalid) "-32602";
+    let _       := exact (fixes_at c 1 14) edit;
+    let _       := change c "x" 2 (replacement "let a = 1");
+    let _       := receive c;
+    let fix     := fixed (next_change "Replace = with :=" (line_span 0 6 7) ":=");
+    let _       := exact (only_kinds c 0 6 "[\"refactor\"]")       empty;
+    let _       := exact (only_kinds c 0 6 "[\"source.fixAll\"]")  empty;
+    let _       := exact (only_kinds c 0 6 "[\"quickfix.more\"]")  empty;
+    let _       := exact (only_kinds c 0 6 "[\"quick\\u0066ix\"]") fix;
+    let _       := exact (only_kinds c 0 6 both) fix;
+    finish c 0
+  )
+
+let only_kinds : client -> u32 -> u32 -> bytes -> u32 :=
+  | c line col kinds -> (
+    let range := line_span line col col;
+    let first := literal ",\"context\":{\"diagnostics\":[],\"only\":";
+    let rest  := cat first (literal kinds) (literal "}}}");
+    let _     := submit c (asked_of "codeAction" "f" range (next_bytes rest));
+    receive c
   )
 
 // A label stays in front of its pattern, and a part of a product needs no parentheses.
