@@ -217,7 +217,11 @@ argument (join_arguments in [arms.lyr](arms.lyr)), so `(| some n -> n | none -> 
 covers both cases, `(| 0 -> 1 | n -> n) x` tests the number that `x` tells, and a
 record pattern takes the record apart. A tuple of names chooses nothing, so it stays an
 input and takes the told type apart as a written one, as `(a, b)` in
-`(| (a, b) -> a + b) (u32 1, u32 2)` does. A loan of a whole type also tells, as
+`(| (a, b) -> a + b) (u32 1, u32 2)` does. In
+`(| p -> p.age + 1) (age := u8 7,)` the argument tells a product with the label
+`age` and the type `u8`. Each field must tell its type and each label must be
+unique. See [INF.APP.195–199](../.x/tests/inference/application/constraints.lyr).
+A loan of a whole type also tells, as
 does a function between whole types that may run again. A function that a call
 may consume still waits. See
 [the applied clauses](../.x/tests/inference/application/heads.lyr). A local of such

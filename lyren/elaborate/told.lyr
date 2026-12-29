@@ -374,13 +374,43 @@ let told_parts : bytes -> u32 -> bool :=
     | _ when told_pattern b part -> told_parts b (next_sibling b part)
     | _                          -> false
 
+// Where a call applies a clause directly, the product itself can tell the
+// input. Keep each label with its field type. Leave the ordinary check to
+// take the values in order, and the whole-type test to whole_told.
+let applied_argument : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let given := unwrapped b argument;
+    let first := first_child b given;
+    match node_kind b given with
+      | 9 when node_kind b first = tree_assignment -> told_fields b e first 0 0
+      | _                                          -> told_part b e argument told_depth
+  )
+
+let told_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e field first last -> match field with
+    | _ when elaborate_failed e -> 0
+    | 0 -> first
+    | _ -> (
+      let (name, value) := labeled_value b field;
+      match name with
+        | 0 -> 0
+        | _ -> match told_part b e value (told_depth - 1) with
+          | 0  -> 0
+          | ty -> (
+            let at    := node_start b field;
+            let label := next_label b e name first last rule_type missing_expression at;
+            let (start, made) := with_component e first last ty label at;
+            told_fields b e (next_sibling b field) start made
+          )
+    )
+
 // What an argument tells, where that is a whole type, or zero. A loan of one tells too,
 // since request E names an input that lends, see bind_untyped, and so does a function
 // from one to another that may run again, as inc in (| f -> f 1) inc: no written type
 // shows how often a function runs, so the stages after this one take any as such a
 // function. One whose call may consume it keeps waiting.
 let whole_told : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> match told_part b e argument told_depth with
+  | b e argument -> match applied_argument b e argument with
     | 0  -> 0
     | ty -> (
       let t    := resolve e ty;
