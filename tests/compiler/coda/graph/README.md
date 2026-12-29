@@ -292,7 +292,8 @@ returns 0. The original traps for `zero` and returns 1 for `overflow`. See
 
 [Suite 52](passes.lyr) asks the [optimizer](../../../../coda/graph/README.md#optimize-a-module)
 to replay [passes](passes.txt), [bounds](bounds.txt), [remaining](remaining.txt)
-and [forwarding](forwarding.txt). The scenario audit uses the [same reader](modules.lyr).
+and [forwarding](forwarding.txt). The [audit](runs.lyr) reuses the action rows.
+It scans runs, actions and [pass requests](modules.lyr) without joining the three.
 Each row is `NAME | MODULE | EDIT | REQUEST | ANSWER`, with MODULE and EDIT as in
 cases.txt. For `stretched`, `d` gives the length of a chain whose blocks read values
 of the first block. With `p`, a loop scales a sum near the value limit.
