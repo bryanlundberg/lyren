@@ -82,12 +82,28 @@ number on that day. A completed prerelease is left alone. A reserved
 tag without a release can resume. Conflicting metadata, a draft or
 an inconclusive lookup stops publication. A failed run can leave a gap.
 
-The [bundler](bundle.lyr) passes each selected record from `next_tool` to
-`compact_tool` in the [manifest reader](core/manifest.lyr). The read ends
-before the write borrows the same buffer. Only a successful copy advances
-the output length, including the path's LF.
-The offline suite checks a path longer than its digest header, so the
-source and destination overlap, followed by a record that must be skipped.
+The [bundler](bundle.lyr) reads one selected record at a time with
+`next_tool`. The [packing step](core/packing.lyr) calls `compact_tool` in
+the [manifest reader](core/manifest.lyr) after the read ends. The two
+operations borrow the same buffer. A successful copy includes the LF.
+Only a selection with more input returns both cursors for the next read.
+An error after a successful copy still stops the entire bundle.
+The offline suite checks an overlapping copy followed by a skipped record.
+
+Join the publisher-only packing step to the reader for the full Lyren
+tests. They check the last selection, skipped tail, empty list, failed
+copy, bad records and a line feed just past the read limit.
+
+```bash
+{
+  cat .x/nightly/core/manifest.lyr
+  printf '\nlet env.module := env.x.nightly.core.manifest\n\n'
+  cat .x/nightly/core/packing.lyr
+  printf '\nlet env.module := env.x.nightly.core.packing\n\n'
+  cat .x/nightly/core/check_packing.lyr
+} > ".work/nightly-packing.lyr"
+lyr exec --dialect full ".work/nightly-packing.lyr"
+```
 
 The [full-dialect reference reader](core/refs.lyr) tracks either the highest
 serial seen or the serial to retry. A retry is provisional until every row

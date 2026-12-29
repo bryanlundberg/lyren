@@ -5,10 +5,10 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.deps.driver.native.host.(read_file, write_file, host_error)
 let env.x.nightly.core.manifest.(
-  boot_path, directory_end, missing_driver, relative_path
+  boot_path, directory_end, missing_driver, relative_path, next_tool
 )
-let env.x.nightly.core.manifest.(compact_tool, ignored, invalid_path, next_tool)
-let env.x.nightly.core.manifest.(selected, short_record, unterminated)
+let env.x.nightly.core.packing.(pack_record, missing_lf, too_short)
+let env.x.nightly.core.packing.(bad_path, no_tools, packed, resume)
 let env.x.nightly.host.(local, fail)
 let env.std.text.copy.(concat, take)
 let env.std.cmp.(same)
@@ -53,24 +53,20 @@ let select_tools : bytes -> u32 :=
   | boot -> (
     let manifest := alloc 524288;
     let n        := load (concat [boot, "/outputs"]) manifest;
-    let used     := select_rows manifest n 0 0 "  workspace-tools/" "/../";
-    match used with
-      | 0 -> fail "empty tool list"
-      | _ -> save "tools" (take used manifest)
+    select_rows manifest n 0 0 "  workspace-tools/" "/../"
   )
 
-// Read before borrowing the same buffer for the copy. Only the record
-// crosses between the two operations. Reuse both markers for the list.
+// Read before borrowing the same buffer for the copy. Reuse both markers.
 let select_rows : bytes -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
   | buf n start used prefix forbidden -> (
     let item := next_tool buf n start prefix forbidden;
-    let (result, out) := compact_tool buf item used;
-    match result with
-      | unterminated       -> fail "unterminated boot record"
-      | short_record       -> fail "short boot record"
-      | invalid_path       -> fail "invalid tool path"
-      | ignored _          -> out
-      | selected (_, next) -> select_rows buf n next out prefix forbidden
+    match pack_record buf item used n with
+      | missing_lf         -> fail "unterminated boot record"
+      | too_short          -> fail "short boot record"
+      | bad_path           -> fail "invalid tool path"
+      | no_tools           -> fail "empty tool list"
+      | packed end         -> save "tools" (take end buf)
+      | resume (next, out) -> select_rows buf n next out prefix forbidden
   )
 
 let metadata : bytes -> bytes -> u32 :=

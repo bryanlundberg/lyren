@@ -1,0 +1,72 @@
+// Join the reader and packing modules as shown in the nightly guide.
+let env.core.(
+  array.(vec),
+  effect.(fail, state),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  text.(str),
+)
+let env.x.(
+  nightly.core.manifest.(
+    ignored, invalid_path, read_record, selected, short_record, unterminated
+  ),
+  nightly.core.packing.(
+    bad_path, missing_lf, no_tools, pack_record, packed, resume, too_short
+  ),
+)
+let env.std.(
+  encoding.binary.(little, problem, put_u16, put_u32),
+  host.(exit, failure, success),
+)
+
+let storage := arena 256
+
+// Copy "a\n" and then "b\n" from successive ranges. The last
+// selected range needs no final read or extra append.
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u32 little 0 b;
+    put_u16 little (97 + 256 * 10) b;
+    put_u16 little (98 + 256 * 10) b;
+    match vec.len b with
+      | 8 -> (
+        let first := pack_record (mut b[0..8]) (selected (4, 6)) 0 8;
+        let last  := pack_record (mut b[0..8]) (selected (6, 8)) 2 8;
+        let tail  := pack_record (mut b[0..8]) (ignored 8) 4 8;
+        match (first, last, tail, u32 b[0], u32 b[1], u32 b[2], u32 b[3]) with
+          | (resume (6, 2), packed 4, packed 4, 97, 10, 98, 10) -> errors b
+          | _                                                   -> failure 1
+      )
+      | _ -> failure 2
+  )
+
+let errors : mut (vec u8) -> exit / state :=
+  | b when vec.len b = 8 -> (
+    let empty := pack_record (mut b[0..8]) (ignored 8) 0 8;
+    let short := pack_record (mut b[0..8]) short_record 4 8;
+    let open  := pack_record (mut b[0..8]) unterminated 4 8;
+    let bad   := pack_record (mut b[0..8]) invalid_path 4 8;
+    let ahead := pack_record (mut b[0..8]) (selected (1, 3)) 4 8;
+    match (empty, short, open, bad, ahead) with
+      | (no_tools, too_short, missing_lf, bad_path, bad_path) -> limits ()
+      | _                                                     -> failure 3
+  )
+  | _                    -> failure 4
+
+// The LF at 69 sits just past the first read. Exercise a one-byte
+// marker and a two-byte prefix that does not match in full.
+let limits : () -> exit :=
+  | () -> (
+    let row :=
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  a/b\n";
+    let data   := str.bytes row;
+    let prefix := str.bytes "  ";
+    let body   := read_record data 67 0 prefix (str.bytes "/");
+    let cut    := read_record data 69 0 prefix (str.bytes "/");
+    let hit    := read_record data 70 0 prefix (str.bytes "/");
+    let miss   := read_record data 70 0 prefix (str.bytes "a/c");
+    match (body, cut, hit, miss) with
+      | (unterminated, unterminated, invalid_path, selected (66, 70)) -> success
+      | _                                                             -> failure 5
+  )

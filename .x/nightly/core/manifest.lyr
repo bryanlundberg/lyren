@@ -54,7 +54,7 @@ let {pub} next_tool :
 let {pub} read_record :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> record :=
   | data n start prefix forbidden when start < n ∧ n ≤ slice.len data -> (
-    let end := line_end data start n;
+    let end := line_end (n - start) data start n;
     match end with
       | _ when end = n          -> unterminated
       | _ when end - start < 67 -> short_record
@@ -68,19 +68,33 @@ let {pub} read_record :
   )
   | _ _ _ _ _ -> unterminated
 
-let line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
-  | data at n when at < n ∧ at < slice.len data -> (
+// Inspect adjacent bytes without crossing the read limit.
+let line_end : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | left data at n when 0 < left ∧ at < n ∧ at < slice.len data -> (
     match data[at] with
       | 10 -> at
-      | _  -> line_end data (at + 1) n
+      | _ when at + 1 < n ∧ at + 1 < slice.len data -> (
+        match data[at + 1] with
+          | 10 -> at + 1
+          | _  -> line_end (left - 1) data (at + 2) n
+      )
+      | _                                           -> at + 1
   )
-  | _ at _ -> at
+  | _ _ at _ -> at
 
+// Most positions disagree with the first two bytes of /../.
+// Keep the exact comparison for candidates and shorter markers.
 let contains : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
   | data at end part when at < end ∧ slice.len part ≤ end - at -> (
-    match is_at part data at with
-      | true  -> true
-      | false -> contains data (at + 1) end part
+    match at with
+      | _
+        when 1 < slice.len part
+          ∧ at + 1 < slice.len data
+          ∧ ¬decide_bool ((part[0] = data[at]) ∧ (part[1] = data[at + 1])) ->
+            contains data (at + 1) end part
+      | _ -> match is_at part data at with
+        | true  -> true
+        | false -> contains data (at + 1) end part
   )
   | _ _ _ _ -> false
 
