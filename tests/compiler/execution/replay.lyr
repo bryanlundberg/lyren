@@ -470,6 +470,51 @@ let refuse_wrong_end : bytes -> bytes -> u32 :=
     observe dir compare (append_bytes "x accepted entries\n" completed) 1 error
   )
 
+// Each incomplete run names a detail and its source offset, including
+// those before main and those attached to a checker refusal.
+let check_incomplete : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let fixture   := "// row x: test\n";
+    let key       := "{\"id\":\"x\",\"status\":\"accepted\",\"run\":";
+    let limited   := append_bytes key (append_bytes "\"limit\"}\n" fixture);
+    let built     := append_bytes key (append_bytes "\"comptime invalid\"}\n" fixture);
+    let rejected  := append_bytes "{\"id\":\"x\",\"expect\":\"reject\"}\n" fixture;
+    let refusal   := "{\"id\":\"x\",\"status\":\"rejected\",\"run\":\"invalid\"}\n";
+    let witness   := append_bytes refusal fixture;
+    let bare      := "x accepted limit\n";
+    let large     := "x accepted comptime invalid 12@4294967296\n";
+    let extra     := "x rejected ownership@3; invalid 1@2\n";
+    let bad       := "x rejected ownership@3; invalid 01@2\n";
+    let run_error := "x replay FAIL run: differs from the expected run\n";
+    let verdict_error := "x replay FAIL verdict: expected a rejection alone\n";
+    let wrong         := "x replay FAIL witness: differs from the run of the case\n";
+    let _             := observe dir compare (append_bytes bare  limited) 1 run_error;
+    let _             := observe dir compare (append_bytes large built)   1 run_error;
+    let _ := observe dir compare (append_bytes extra rejected) 1 verdict_error;
+    observe dir compare (append_bytes bad witness) 1 wrong
+  )
+
+// These ids first probe the same slot. Two different rows must work in
+// either order. A repeated id must fail even when all three counts agree.
+let check_row_ids : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let first     := "aaan accepted limit 6@7\n";
+    let second    := "aac0 accepted limit 7@8\n";
+    let lines     := append_bytes first second;
+    let tail      := "\"status\":\"accepted\",\"run\":\"limit\"}\n";
+    let a         := append_bytes "{\"id\":\"aaan\"," tail;
+    let b         := append_bytes "{\"id\":\"aac0\"," tail;
+    let fixtures  := "// row aaan: first\n// row aac0: second\n";
+    let both      := append_bytes b (append_bytes a fixtures);
+    let twice     := append_bytes a (append_bytes a fixtures);
+    let ok        := "execution: every fixture checked against its row\n";
+    let reversed  := append_bytes second (append_bytes first ok);
+    let error     := "replay FAIL row: missing or duplicate id\n";
+    let duplicate := append_bytes first error;
+    let _         := observe dir compare (append_bytes lines both) 0 reversed;
+    observe dir compare (append_bytes lines twice) 1 duplicate
+  )
+
 // Only the eight-byte text header follows the values in this run.
 // Cutting nine bytes from the end reaches the last value. Cutting
 // another KiB reaches the previous read of the same region.
@@ -512,6 +557,8 @@ let main : u32 -> u32 :=
     let compare    := append_bytes dir "execution-compare";
     let _          := refuse_broken_run dir compare;
     let _          := refuse_wrong_end  dir compare;
+    let _          := check_incomplete dir compare;
+    let _          := check_row_ids    dir compare;
     let _          := compare_or_report dir compare input rows;
     let _          := identical "tests/compiler/execution/rows.txt" rows;
     let source     := "tests/compiler/execution/obligations.lyr";

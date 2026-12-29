@@ -2,10 +2,12 @@
 // emitted. A value or failure can contain spaces and field names. Only
 // recognize labels up to the start of that payload.
 let env.core.(
+  arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
-  effect.(diverge),
-  num.(u32),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8, u32),
   text.(bytes),
 )
 
@@ -114,6 +116,60 @@ let offset_mark : bytes -> u32 -> u32 -> u32 / diverge :=
   )
   | _ start _ -> start
 
+// An incomplete run has a decimal detail and the exact source offset.
+// Both runtime and comptime use the same spelling.
+let {pub} outcome_detail_at : bytes -> u32 -> u32 -> bool / diverge :=
+  | line start stop when start < stop ∧ stop ≤ slice.len line -> (
+    let mark := offset_mark line start stop;
+    match decimal_span line start mark with
+      | true  -> decimal_span line (mark + 1) stop
+      | false -> false
+  )
+  | _ _ _ -> false
+
+let {pub} refusal_tail := (
+  | verdict_alone
+  | witness_at u32
+  | malformed_verdict
+)
+
+// The checker names a rule or feature before the offset. Only a case
+// asking for a witness may append a semicolon, one space and a run.
+let {pub} read_refusal : bytes -> u32 -> u32 -> refusal_tail / diverge :=
+  | line start stop when start < stop ∧ stop ≤ slice.len line -> (
+    let mark := rule_end line start stop;
+    let end  := detail_end line (mark + 1) stop;
+    match decimal_span line (mark + 1) end with
+      | false -> malformed_verdict
+      | true  -> (
+        match end with
+          | _ when mark = start -> malformed_verdict
+          | _ when end = stop   -> verdict_alone
+          | _ when end + 2 < stop ∧ end + 1 < slice.len line ∧ (line[end + 1] = 32) ->
+            witness_at (end + 2)
+          | _ -> malformed_verdict
+      )
+  )
+  | _ _ _ -> malformed_verdict
+
+let rule_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match line[i] with
+      | 64 -> i
+      | 32 -> stop
+      | 59 -> stop
+      | _  -> rule_end line (i + 1) stop
+  )
+  | _ _ stop -> stop
+
+let detail_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match line[i] with
+      | 59 -> i
+      | _  -> detail_end line (i + 1) stop
+  )
+  | _ _ stop -> stop
+
 // Both the entry count and the offset come from print_decimal. The last
 // digit at the largest possible prefix is at most five.
 let decimal_span : bytes -> u32 -> u32 -> bool / diverge :=
@@ -134,3 +190,86 @@ let count_digits : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
   )
   | _ i end _ when i = end -> true
   | _ _ _ _                -> false
+
+// A row id is a nonempty unescaped string. Record its first byte, so a
+// second row cannot reuse the same verdict and fixture. Zero is vacant
+// because the opening quote always precedes the first byte. The 192 KiB
+// input limit fits in three bytes and even the shortest row takes more.
+// One byte of table per byte of rows leaves a free slot on every probe
+// for a new id. The table length signals a duplicate or invalid id.
+let {pub} row_slot : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
+  | table input start end
+    when 0 < start
+      ∧ start < end
+      ∧ end < slice.len input
+      ∧ slice.len input ≤ 196608
+      ∧ slice.len table ≤ 196608 -> (
+        let slots := div (slice.len table) 3;
+        match slots with
+          | _ when 0 < slots -> (
+            let slot := mod (id_slot input start end 0) slots;
+            seek_id table input start end slot slots
+          )
+          | _                -> slice.len table
+      )
+  | table _ _ _ -> slice.len table
+
+let {pub} record_row : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | table i start
+    when 0 < start
+      ∧ start < 196608
+      ∧ i < slice.len table
+      ∧ i + 1 < slice.len table
+      ∧ i + 2 < slice.len table -> (
+        table[i] := u8 (mod start 256);
+        table[i + 1] := u8 (mod (div start 256) 256);
+        table[i + 2] := u8 (mod (div start 65536) 256);
+        true
+      )
+  | _ _ _ -> false
+
+// Collisions only change the number of slots probed. Compare the whole
+// id, including the closing quote, before declaring a duplicate.
+let id_slot : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | input i end h when i < end ∧ end ≤ slice.len input ->
+    id_slot input (i + 1) end (mod (h * 31 + u32 input[i]) 65536)
+  | _ _ _ h -> h
+
+let seek_id : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | table _ _ _ _ 0 -> slice.len table
+  | table input start end slot left when slot < 65536 -> (
+    let i    := slot * 3;
+    let next := match i with
+      | _ when i + 6 ≤ slice.len table -> slot + 1
+      | _                              -> 0;
+    match i with
+      | _
+        when i < slice.len table
+          ∧ i + 1 < slice.len table
+          ∧ i + 2 < slice.len table -> (
+            let previous := u32 table[i]
+              + u32 table[i + 1] * 256
+              + u32 table[i + 2] * 65536;
+            match previous with
+              | 0 -> i
+              | _ -> (
+                match same_id input start end previous with
+                  | true  -> slice.len table
+                  | false -> seek_id table input start end next (left - 1)
+              )
+          )
+      | _ -> slice.len table
+  )
+  | table _ _ _ _ _ -> slice.len table
+
+let same_id : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | input i end j when i < slice.len input ∧ j < slice.len input -> (
+    match input[i] with
+      | c when c = input[j] -> (
+        match i with
+          | _ when i = end -> true
+          | _              -> same_id input (i + 1) end (j + 1)
+      )
+      | _                   -> false
+  )
+  | _ _ _ _ -> false

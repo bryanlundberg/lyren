@@ -105,6 +105,16 @@ Logs have no surrounding quotes. A space in a log can make it ambiguous
 where the result starts. The replay includes a refusal control with
 `logs a failed b value c value 1` outside the single-word convention.
 
+An invalid, unsupported or limited run must carry the decimal detail
+and source offset emitted by the observer, including at build time. A
+refused case names the witness after `; ` if one is present. A scenario
+that expects rejection alone cannot have a witness.
+
+Each row has a distinct id. The comparator counts verdict lines and
+matches each fixture and verdict once, even when the inputs arrive in
+different orders. It records row id positions in a table sized to the
+rows and compares the complete id on a collision.
+
 ## Rows
 
 Three rows have a program here. In `execution_shift` a checked operation
