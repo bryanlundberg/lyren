@@ -11,6 +11,8 @@ let env.package.encoding.hex
 
 let env.package.encoding.leb.(same_loaded)
 
+let env.package.encoding.leb.guards
+
 let env.package.encoding.leb128
 
 let env.package.encoding.little
@@ -101,21 +103,15 @@ let adjacent : u32 -> bytes :=
     region
   )
 
-let short_write : bool -> u32 -> u32 -> u32 :=
-  | signed_word word at -> (
-    let region := alloc 3;
-    let _      := put (region, 0, 91);
-    let _      := put (region, 1, 63);
-    let _      := put (region, 2, 63);
-    match signed_word with
-      | true  -> leb128.write_signed   region word at |> refused_write region
-      | false -> leb128.write_unsigned region word at |> refused_write region
+let short_write : u32 -> bool -> u32 -> u32 -> u32 :=
+  | capacity signed_word word at -> (
+    let region := alloc capacity;
+    let _      := guards.prepare region;
+    let result := match signed_word with
+      | true  -> leb128.write_signed   region word at
+      | false -> leb128.write_unsigned region word at;
+    guards.refused region result
   )
-
-let refused_write : bytes -> (bool, u32) -> u32 :=
-  | region (fits, _) -> match fits with
-    | true  -> 0
-    | false -> is "[??" region
 
 let is_number : u32 -> u32 -> leb128.loaded -> u32 :=
   | word stop got -> is_result (leb128.number (word := word, stop := stop)) got
@@ -225,11 +221,31 @@ env.test (
     | expect (signed 4294967232 |> is "\x40\x00\x00\x00\x00") to_be 1
     | expect (signed 2147483647 |> is "\xff\xff\xff\xff\x07") to_be 1
 
+  | it "requires both a refusal and intact destination bytes"
+    | expect (guards.refused "[??" (false, 0)) to_be 1
+    | expect (guards.refused "[??" (true,  3)) to_be 0
+    | expect (guards.refused "!??" (false, 0)) to_be 0
+    | expect (guards.refused "[?!" (false, 0)) to_be 0
+
   | it "refuses a short slice without writing a prefix"
-    | expect (short_write false 16384 1) to_be 1
-    | expect (short_write true  8192  1) to_be 1
-    | expect (short_write true  0     3) to_be 1
-    | expect (short_write false 0 4294967295) to_be 1
+    | expect (short_write 3 false 16384 1) to_be 1
+    | expect (short_write 3 true  8192  1) to_be 1
+    | expect (short_write 3 true  0     3) to_be 1
+    | expect (short_write 3 false 0 4294967295) to_be 1
+
+  | it "leaves no prefix at any cut of a five-byte word"
+    | expect (short_write 1 false 268435456  1) to_be 1
+    | expect (short_write 2 false 268435456  1) to_be 1
+    | expect (short_write 3 false 268435456  1) to_be 1
+    | expect (short_write 4 false 268435456  1) to_be 1
+    | expect (short_write 5 false 268435456  1) to_be 1
+    | expect (short_write 1 true  2147483648 1) to_be 1
+    | expect (short_write 2 true  2147483648 1) to_be 1
+    | expect (short_write 3 true  2147483648 1) to_be 1
+    | expect (short_write 4 true  2147483648 1) to_be 1
+    | expect (short_write 5 true  2147483648 1) to_be 1
+    | expect (leb128.store (alloc 6) 268435456 1) to_be 6
+    | expect (leb128.store_signed (alloc 6) 2147483648 1) to_be 6
 
   | it "loads numbers and the index after them"
     | expect (leb128.load "\x00\xe5\x8e\x26" 1 |> is_number 624485 4) to_be 1
