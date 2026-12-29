@@ -74,15 +74,35 @@ let {pub} piece := (
 )
 
 let {pub} split : u32 -> u32 -> piece :=
-  | code stop when code = stop -> finished
+  | code stop -> (
+    let (kind, slot, offset, count) := page_step code stop;
+    match kind with
+      | end_run    -> finished
+      | share_page -> whole (slot, code + count)
+      | start_page -> opening (slot, count)
+      | fill_page  -> continuing (slot, offset, count)
+  )
+
+// A public sum carrying several words retains a record for each page
+// in S0. The loader uses a bare tag and three inline words instead:
+// index slot, offset in the page and number of bytes to fill.
+let {pub} page_action := (
+  | end_run
+  | share_page
+  | start_page
+  | fill_page
+)
+
+let {pub} page_step : u32 -> u32 -> (page_action, u32, u32, u32) :=
+  | code stop when code = stop -> (end_run, 0, 0, 0)
   | code stop -> (
     let index := div code 256;
     let left  := stop - code;
     match mod code 256 with
-      | 0 when 255 < left -> whole (index, code + 256)
-      | 0                 -> opening (index, left)
-      | at when left < 256 - at -> continuing (index, at, left)
-      | at -> continuing (index, at, 256 - at)
+      | 0 when 255 < left -> (share_page, index, 0,  256)
+      | 0                 -> (start_page, index, 0,  left)
+      | at when left < 256 - at -> (fill_page,  index, at, left)
+      | at -> (fill_page, index, at, 256 - at)
   )
 
 // A plane has one byte per code point. Its row has one byte per number.
