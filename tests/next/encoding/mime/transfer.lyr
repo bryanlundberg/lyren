@@ -1,0 +1,111 @@
+// A nested multipart can carry data that resembles its own boundary
+// after transfer decoding. The wire bytes alone determine the framing.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.hex, encoding.mime.multipart, encoding.mime.transfer,
+  list.(cons, list, nil),
+  testing.(expect, it, suite),
+  text,
+)
+
+let main :=
+  | () -> with suite
+    with it "packs nested parts containing binary data and a delimiter"
+      let raw   := bytes "\x00\xff\r\n--in\r\n"
+      let inner := transfer.pack transfer.as_base64 nil raw
+      let words := transfer.pack transfer.as_printable nil (bytes "tea\nx ")
+      let parts := cons (inner, cons (words, nil))
+      let body  := multipart.encode "in" parts
+      let item  := transfer.pack transfer.as_is nil (vec.view body)
+      let out   := multipart.encode "out" (cons (item, nil))
+      let back  := unpack (vec.view out)
+      expect back "00ff0d0a2d2d696e0d0a 7465610d0a7820"
+    with it "breaks Base64 at 76 characters without appending a final CRLF"
+      expect (width 0)   "0/0"
+      expect (width 57)  "76/57"
+      expect (width 60)  "82/60"
+      expect (width 114) "154/114"
+      expect (width 115) "160/115"
+      let many := text.repeat 58 "a"
+      let it   := transfer.pack transfer.as_base64 nil (str.bytes (string.view many))
+      expect (ending it) "\r\nYQ=="
+    with it "ignores ASCII layout but keeps Base64 padding and alphabet checks"
+      expect (decoded "BASE64" (bytes "YW\r\nJj\n ZA==")) "61626364"
+      expect (decoded "base64" (bytes "YQ"))       "damaged"
+      expect (decoded "base64" (bytes "YR=="))     "damaged"
+      expect (decoded "base64" (bytes "YQ==\xff")) "damaged"
+      expect (decoded "base64" (bytes "YQ==!"))    "damaged"
+    with it "distinguishes malformed content, unknown ways and plain octets"
+      expect (decoded "quoted-printable" (bytes "a= \t\r\nb")) "6162"
+      expect (decoded "quoted-printable" (bytes "=Z0")) "damaged"
+      expect (decoded "8Bit"   (bytes "YQ"))       "5951"
+      expect (decoded "binary" (bytes "\x00\xff")) "00ff"
+      expect (decoded "zip"    (bytes "YQ"))       "unknown zip"
+      expect (decoded ""       (bytes "YQ"))       "unknown "
+
+let unpack :
+  bytes -> string / alloc, fail oom, fail multipart.problem, fail transfer.problem :=
+  | outer -> match multipart.parse "out" outer with
+    | cons (it, nil) -> (
+      let data := transfer.content it;
+      match multipart.parse "in" (vec.view data) with
+        | cons (a, cons (b, nil)) -> "${shown a} ${shown b}"
+        | _                       -> "inner parts"
+    )
+    | _              -> "outer parts"
+
+let width : u32 -> string / alloc, fail oom, fail transfer.problem :=
+  | n -> (
+    let raw := text.repeat n "a";
+    let it  := transfer.pack transfer.as_base64 nil (str.bytes (string.view raw));
+    "${vec.len it.body}/${transfer.size it}"
+  )
+
+let ending : ref multipart.part -> string :=
+  | it -> match str.from_utf8 (vec.view it.body) with
+    | err _   -> "invalid"
+    | ok data -> match str.slice 76 (str.len data) data with
+      | err _   -> "short"
+      | ok rest -> "${rest}"
+
+let decoded : str -> bytes -> string / alloc, fail oom :=
+  | way data -> (
+    let head : list (string, string) := cons (
+      ("Content-Transfer-Encoding", "${way}"),
+      nil
+    );
+    let it := transfer.pack transfer.as_is head data;
+    match with (attempt transfer.problem) (transfer.size it) with
+      | ok n -> checked n it
+      | err cause -> match with (attempt transfer.problem) (transfer.content it) with
+        | ok _    -> "accepted"
+        | err why -> consistent (label cause) (label why)
+  )
+
+let checked : u32 -> ref multipart.part -> string / alloc, fail oom :=
+  | n it -> match with (attempt transfer.problem) (transfer.content it) with
+    | err _ -> "refused"
+    | ok data when vec.len data = n -> hex.encode hex.lower (vec.view data)
+    | ok _ -> "wrong size"
+
+let label : transfer.problem -> string :=
+  | transfer.damaged      -> "damaged"
+  | transfer.unknown name -> "unknown ${name}"
+
+let shown : ref multipart.part -> string / alloc, fail oom, fail transfer.problem :=
+  | it -> (
+    let data := transfer.content it;
+    hex.encode hex.lower (vec.view data)
+  )
+
+let consistent : string -> string -> string :=
+  | a b when string.view a = string.view b -> a
+  | _ _ -> "inconsistent"

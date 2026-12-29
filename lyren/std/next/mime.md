@@ -14,6 +14,10 @@ line to keep the body, including any later empty lines.
   and values are owned strings in input order. A space or tab begins a
   continuation. It contributes one separating space between nonempty pieces.
   Use `refused` instead of `joined` for HTTP.
+- `parse_bytes mode bytes start` collects the same names and values from
+  a byte slice. It checks UTF-8 only in the header. An invalid value
+  reports `bad_value` at the start of the ill-formed sequence. Use `fold`
+  for headers that must keep arbitrary octets.
 - `value_of key pairs` gives the first match, even an empty value.
   `values_of key pairs` gives all matches. ASCII case in names is immaterial.
 - `fold mode step initial bytes start` works on arbitrary bytes. The step
@@ -84,3 +88,54 @@ needs a provider for a growing vec.
 The [cases](../../../tests/next/encoding/mime/quoted.lyr) use spellings from
 the [S0 suite](../encoding/mime/spec.lyr), check all 256 bytes in a round
 trip and exercise both failures after a valid prefix.
+
+## Multipart mail
+
+[`env.std.encoding.mime.multipart`](encoding/mime/multipart.lyr) takes the
+boundary parameter without the leading pair of hyphens. `parse boundary input`
+gives a list of parts. Each part owns its `fields` and a `body` of type
+`vec u8`. The body still has its transfer encoding.
+
+A marker occupies a whole line. A pair of hyphens after the boundary
+closes the message. Each kind of marker can end in spaces or tabs.
+Both LF and CRLF end lines. Only the break immediately before a marker
+belongs to that marker. The preamble and epilogue contribute no parts.
+A closing marker on its own gives an empty list.
+
+Use `fold boundary step initial input` to process one part at a time.
+The step gets the accumulator and either `ok part` or `err problem` for
+a part whose fields could not be read. The [mail report](../examples/letter.lyr)
+prints a damaged row for that part and keeps going. In contrast, `parse`
+fails on the first such error. Both readers fail with `no_boundary` or
+`no_close` if the required delimiter is missing. The `at` of a problem
+is an absolute byte offset in the supplied input.
+
+`encode boundary parts` borrows the parts and gives a byte vector with CRLF
+delimiters. Use one to 70 ASCII bytes from the RFC 2046 boundary alphabet,
+with no final space. The writer refuses an invalid boundary, a body line
+starting with the marker, a header line identical to a delimiter, or a
+header that `fields.encode` refuses. For example, a boundary of `a: tea`
+clashes with a field named `--a` whose value is `tea`.
+`clash index` names the part and `unfit (index, field)` also gives the field.
+Both indices start at zero. Pick another boundary on a clash.
+
+## Transfer encodings
+
+[`env.std.encoding.mime.transfer`](encoding/mime/transfer.lyr) packs one part
+and decodes its content. `pack kind fields bytes` uses one of three forms.
+
+- `as_is` keeps the original headers and bytes.
+- `as_printable` uses quoted-printable text with CRLF line endings.
+- `as_base64` splits the standard alphabet into lines of up to 76 characters.
+
+The last two forms prepend the corresponding transfer header. The first
+`Content-Transfer-Encoding` field selects how `content part` reads the data.
+An absent field, 7bit, 8bit or binary keeps the bytes. Base64 skips ASCII
+layout and checks padding and unused bits. A malformed encoding fails with
+`damaged`. An unrecognized header fails with `unknown name`. Running out of
+storage gives `oom`. Use `size part` for the number of decoded bytes. Plain
+and quoted-printable parts need no second body buffer for that count.
+
+See the [framing cases](../../../tests/next/encoding/mime/multipart.lyr),
+[nested message](../../../tests/next/encoding/mime/transfer.lyr) and
+[2,000-part replay](../../../tests/next/encoding/mime/many.lyr).

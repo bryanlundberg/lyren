@@ -1,0 +1,149 @@
+// Content-Transfer-Encoding for a single MIME part. The data before
+// encoding and after decoding can contain arbitrary octets.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.base64, encoding.mime.fields,
+  encoding.mime.multipart.(append, part),
+  encoding.mime.quoted,
+  list.(cons, list),
+  text.ascii,
+)
+
+let page   := arena 4294967295
+
+let header := "Content-Transfer-Encoding"
+
+let {pub} kind := (
+  | as_is
+  | as_printable
+  | as_base64
+)
+
+let {pub} problem := (
+  | damaged
+  | unknown string
+)
+
+// Leave already encoded parts alone, or put the chosen encoding
+// before the supplied fields. Only printable text normalizes newlines.
+let {pub} pack : kind -> list (string, string) -> bytes -> part / alloc, fail oom :=
+  | way own input -> (
+    let out  := mut (vec.empty_in page ());
+    let head := match way with
+      | as_is -> (
+        append input out;
+        own
+      )
+      | as_printable -> (
+        let text := quoted.encode quoted.lines input;
+        append (str.bytes (string.view text)) out;
+        cons (("${header}", "quoted-printable"), own)
+      )
+      | as_base64    -> (
+        let text := base64.encode base64.standard input;
+        lines (str.len (string.view text)) 0 (str.bytes (string.view text)) out;
+        cons (("${header}", "base64"), own)
+      );
+    part (fields := head, body := out)
+  )
+
+// A complete final line has no additional line break. The multipart
+// writer supplies the one immediately before the next marker.
+let lines : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at data out when 0 < left ∧ at < slice.len data -> (
+    match slice.len data - at with
+      | n when 76 < n ∧ at + 76 ≤ slice.len data -> (
+        append data[at..at + 76] out;
+        append (bytes "\r\n") out;
+        lines (left - 1) (at + 76) data out
+      )
+      | _                                        -> append data[at..slice.len data] out
+  )
+  | _ _ _ _ -> ()
+
+// Count decoded octets without copying a plain or printable body.
+let {pub} size : ref part -> u32 / alloc, fail oom, fail problem :=
+  | it -> match encoding it with
+    | as_is -> vec.len it.body
+    | as_printable -> (
+      match with (attempt quoted.problem) (quoted.size (vec.view it.body)) with
+        | ok n  -> n
+        | err _ -> fail damaged
+    )
+    | as_base64    -> (
+      let out := mut (vec.empty_in page ());
+      decoded (vec.view it.body) out;
+      vec.len out
+    )
+
+let {pub} content : ref part -> vec u8 / alloc, fail oom, fail problem :=
+  | it -> (
+    let out   := mut (vec.empty_in page ());
+    let input := vec.view it.body;
+    match encoding it with
+      | as_is        -> append input out
+      | as_printable -> printed input out
+      | as_base64    -> decoded input out;
+    out
+  )
+
+let encoding : ref part -> kind / fail problem :=
+  | it -> match fields.value_of header it.fields with
+    | none -> as_is
+    | some name -> match string.view name with
+      | s when ascii.same "7bit"   s           -> as_is
+      | s when ascii.same "8bit"   s           -> as_is
+      | s when ascii.same "binary" s           -> as_is
+      | s when ascii.same "base64" s           -> as_base64
+      | s when ascii.same "quoted-printable" s -> as_printable
+      | _                                      -> fail (unknown name)
+
+let printed :
+  bytes -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | input out -> match with (attempt quoted.problem) (quoted.into out input) with
+    | ok () -> ()
+    | err (quoted.malformed _) -> fail damaged
+    | err (quoted.no_room   _) -> fail (oom ())
+
+// Strip only ASCII layout. Keep the standard decoder's padding and
+// unused-bit checks. Other nonalphabet bytes are errors.
+let decoded :
+  bytes -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | input out -> (
+    let room  := arena 4294967295;
+    let signs := mut (vec.empty_in room ());
+    compact 0 0 input signs;
+    match str.from_utf8 (vec.view signs) with
+      | err _   -> fail damaged
+      | ok text ->
+        match with (attempt base64.problem) (base64.into base64.standard out text) with
+          | ok () -> ()
+          | err (at := _, what := base64.no_room) -> fail (oom ())
+          | err _ -> fail damaged
+  )
+
+let compact :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | at start input out when at < slice.len input   -> (
+    match ascii.class_of input[at] with
+      | ascii.blank when start ≤ at -> (
+        append input[start..at] out;
+        compact (at + 1) (at + 1) input out
+      )
+      | _                           -> compact (at + 1) start input out
+  )
+  | _ start input out when start ≤ slice.len input ->
+    append input[start..slice.len input] out
+  | _ _ _ _ -> ()
+
+let env.module := env.std.encoding.mime.transfer

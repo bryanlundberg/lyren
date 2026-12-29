@@ -3,7 +3,7 @@
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
-  effect.(fail),
+  effect.(attempt, fail),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
@@ -141,20 +141,50 @@ let trim_end : u32 -> u32 -> bytes -> u32 :=
   )
   | _ stop _ -> stop
 
+// Decode only the header. A binary attachment may start immediately
+// after the empty line. fold remains available for raw field octets.
+let {pub} parse_bytes :
+  folding -> bytes -> u32 ->
+    result (list (string, string), u32) problem / alloc, fail oom :=
+  | mode source start ->
+    match with (
+      attempt problem
+    ) (fold mode (collect_bytes source) nil source start) with
+      | err why               -> err why
+      | ok (err why)          -> err why
+      | ok (ok (made, after)) -> ok (list.reverse made, after)
+
+let collect_bytes :
+  bytes -> list (string, string) -> line ->
+    list (string, string) / alloc, fail oom, fail problem :=
+  | input made item -> (
+    let key   := segment item.start item.colon input;
+    let value := segment item.first item.last  input;
+    add key value made
+  )
+
+let segment : u32 -> u32 -> bytes -> str / fail problem :=
+  | start end input when start ≤ end ∧ end ≤ slice.len input -> (
+    match str.from_utf8 input[start..end] with
+      | ok text -> text
+      | err at  -> fail (problem (at := start + at, flaw := bad_value))
+  )
+  | start _ _ -> fail (problem (at := start, flaw := bad_value))
+
 // Text input and ASCII separators guarantee UTF-8 boundaries.
 let collect :
   str -> list (string, string) -> line -> list (string, string) / alloc, fail oom :=
   | source made item -> (
     let key   := part item.start item.colon source;
     let value := part item.first item.last  source;
-    match key with
-      | "" -> (
-        match made with
-          | cons ((name, old), rest) -> cons ((name, continued old value), rest)
-          | nil -> nil
-      )
-      | _  -> cons (("${key}", "${value}"), made)
+    add key value made
   )
+
+let add :
+  str -> str -> list (string, string) -> list (string, string) / alloc, fail oom :=
+  | "" value (cons ((name, old), rest)) -> cons ((name, continued old value), rest)
+  | "" _ nil       -> nil
+  | key value made -> cons (("${key}", "${value}"), made)
 
 let part : u32 -> u32 -> str -> str :=
   | start end source -> match str.slice start end source with

@@ -1,0 +1,108 @@
+// RFC 2046 delimiter examples, including S0's prefix and empty parts.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.hex, encoding.mime.fields, encoding.mime.multipart, list,
+  list.(cons, list, nil),
+  testing.(expect, it, suite),
+  text,
+)
+
+let main :=
+  | () -> with suite
+    with it "keeps partial markers, padding and the last body break separate"
+      let raw := bytes "before\r\n--b \t\r\nA: x\r\n y\r\n\r\nx\r\n\r\n--b--\t\nafter"
+      expect (read raw) "[A=x y]<780d0a>"
+      let almost := bytes "--b\n\n--bc\n x--b--\n--b--x\n--b--"
+      expect (read almost) "<2d2d62630a20782d2d622d2d0a2d2d622d2d78>"
+      expect (read (bytes "--b--\n--b\n\nignored")) ""
+      expect (read (bytes "--b\n\n--b\nA: b\n\n\n--b--")) "<>[A=b]<>"
+    with it "reports absolute offsets within a broken part"
+      expect (read (bytes "--c--")) "5 no line has the boundary"
+      expect (read (bytes "--b\n\nx\n")) "7 the last line with the boundary is missing"
+      expect (read (bytes "--b\nx\n--b--")) "5 a line has no colon"
+      expect (read (bytes "--b\nA: b\n--b--\n\n")) "${end 9}"
+      expect (offset (bytes "--b\n\n1\n--b\nX: \xff\n\n--b--")) "14"
+      expect (offset (bytes "--b\nA: \xc3\n\n--b--")) "7"
+    with it "can report a bad part and still receive the next one"
+      let raw := bytes "--b\nbad\n\n--b\n\nok\n--b--"
+      expect (multipart.fold "b" accept "" raw) "!7<6f6b>"
+    with it "round trips binary data, folded fields and empty bodies"
+      let raw   := bytes "--b\nA: one\n two\n\n\x00\xff\r\n\n--b\n\n--b--"
+      let parts := multipart.parse  "b" raw
+      let out   := multipart.encode "b" parts
+      let exact :=
+        bytes "--b\r\nA: one two\r\n\r\n\x00\xff\r\n\r\n--b\r\n\r\n\r\n--b--\r\n"
+      expect (hex.encode hex.lower (vec.view out)) (hex.encode hex.lower exact)
+      expect (read (vec.view out)) "[A=one two]<00ff0d0a><>"
+    with it "checks boundary length, alphabet and final spaces"
+      expect (encoded ""    nil) "boundary"
+      expect (encoded "a "  nil) "boundary"
+      expect (encoded "a\n" nil) "boundary"
+      expect (encoded "a;"  nil) "boundary"
+      let long  := text.repeat 71 "a"
+      let limit := text.repeat 70 "a"
+      expect (encoded (string.view long)  nil) "boundary"
+      expect (encoded (string.view limit) nil) "76"
+      expect (encoded "b 1" nil) "9"
+    with it "rejects a marker prefix and locates an unfit header"
+      let raw   := bytes "--b\n\nx\n--b\n\ny\n--c-more\n--b--"
+      let parts := multipart.parse "b" raw
+      expect (encoded "c" parts) "clash 1"
+      let bad := multipart.parse "b" (bytes "--b\n\n--c\n--b--")
+      expect (encoded "c" bad) "clash 0"
+      let blank := multipart.parse "b" (bytes "--b\n\n--b--")
+      expect (encoded "b" (unfit blank)) "unfit 0 1"
+    with it "does not write a header that would become a boundary line"
+      let raw   := bytes "--b\n--a: tea\n\nx\n--b--"
+      let parts := multipart.parse "b" raw
+      expect (encoded "a: tea" parts) "clash 0"
+
+let read : bytes -> string / alloc, fail oom :=
+  | raw -> match with (attempt multipart.problem) (multipart.parse "b" raw) with
+    | err why  -> "${why.at} ${multipart.explain why.what}"
+    | ok parts -> list.look shown "" parts
+
+let shown : string -> ref multipart.part -> string :=
+  | made it -> (
+    let header := list.look field made it.fields;
+    "${header}<${hex.encode hex.lower (vec.view it.body)}>"
+  )
+
+let field : string -> ref (string, string) -> string :=
+  | made (key, value) -> "${made}[${key}=${value}]"
+
+let end : u32 -> string :=
+  | at -> "${at} ${multipart.explain (multipart.bad_fields fields.no_end)}"
+
+let offset : bytes -> string / alloc, fail oom :=
+  | raw -> match with (attempt multipart.problem) (multipart.parse "b" raw) with
+    | err why -> "${why.at}"
+    | ok _    -> "accepted"
+
+let accept : string -> result multipart.part multipart.problem -> string :=
+  | made (err why) -> "${made}!${why.at}"
+  | made (ok  it)  -> shown made it
+
+let encoded : str -> ref (list multipart.part) -> string / alloc, fail oom :=
+  | boundary parts ->
+    match with (attempt multipart.refusal) (multipart.encode boundary parts) with
+      | err multipart.bad_boundary   -> "boundary"
+      | err (multipart.clash n)      -> "clash ${n}"
+      | err (multipart.unfit (n, k)) -> "unfit ${n} ${k}"
+      | ok out -> "${vec.len out}"
+
+let unfit : list multipart.part -> list multipart.part / alloc, fail oom :=
+  | nil -> nil
+  | (cons ((fields := _, body := body), later)) -> (
+    let own : list (string, string) := cons (("X", "1"), cons (("A", "\n"), nil));
+    let bad := multipart.part (fields := own, body := body);
+    cons (bad, later)
+  )

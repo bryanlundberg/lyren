@@ -129,9 +129,9 @@ The two hex escapes in `Caf=C3=A9` contribute
 two bytes and the soft line break contributes none. The text has 14 bytes.
 The CSV attachment has six, including its newline. The example counts Base64
 output as bytes so that an attachment need not be text. See the
-[MIME library](../encoding/mime/README.md) for the general S0 reader.
+[multipart reader](../next/mime.md#multipart-mail) for the byte ranges of parts.
 
-The full example reads boundary lines with CRLF. Spaces and tabs may
+The full example reads boundary lines with CRLF or LF. Spaces and tabs may
 follow the opening or closing marker. Try `--b 1\t\r\n` before the CSV
 attachment and `--b 1-- \r\n` after it. The table stays the same.
 A line before the first boundary or after the closing one is outside
@@ -142,7 +142,7 @@ the letter. The name stays `menu.csv` because a tab can continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
 16. The line break and tab belong to the text.
 
-The example calls `quoted.size` without storing the decoded part.
+The example uses `transfer.size` to count decoded quoted-printable bytes.
 Try `a \t` and then `a=20` as the whole text part.
 The first has one byte after decoding. The second has two because the
 space was encoded. In `a= \t\r\nb` the padded soft break contributes no

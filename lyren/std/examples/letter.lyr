@@ -1,25 +1,22 @@
 // List the parts of a multipart letter. Count bytes after transfer decoding,
 // including the newline in the CSV but excluding the CRLF of each boundary.
 let env.core.(
-  array.(vec),
-  bool.(bool, false, true),
-  effect.(attempt, diverge, fail, log),
+  effect.(attempt, fail, log),
   failure.(oom),
-  mem.(alloc, arena, mut, ref),
-  num.(u8, u32),
+  mem.(alloc),
+  num.(u32),
   option.(none, some),
-  result.(err, ok),
+  result.(err, ok, result),
   text.(str, string),
 )
 let env.std.(
-  encoding.base64, encoding.mime.fields, encoding.mime.media, encoding.mime.quoted,
+  encoding.mime.fields, encoding.mime.media, encoding.mime.multipart,
+  encoding.mime.transfer,
   host.(success),
   io.(print, println),
   list,
   list.(cons, list, nil),
-  option, slice, text, text.ascii, text.builder,
-  text.builder.(builder),
-  text.table,
+  option, text.table,
 )
 
 let main :=
@@ -56,76 +53,41 @@ let body_at : u32 -> str -> str :=
     | ok body -> body
     | err _   -> ""
 
-let parts : str -> str -> () / alloc, fail oom, log, diverge :=
+let parts : str -> str -> () / alloc, fail oom, log :=
   | "" _ -> println "missing boundary"
-  | boundary body -> (
-    // Give the first and last lines the same edges as lines in the middle.
-    // Stop at the first closing line, even if more markers follow it.
-    let mark := "--${boundary}";
-    let stop := "${mark}--";
-    let room := arena 4294967295;
-    let out  := mut (builder.empty_in room);
-    builder.add "\r\n" out;
-    let line   := boundary_line (string.view mark) (string.view stop);
-    let lines  := text.split "\r\n" line out body;
-    let framed := builder.text (ref lines);
-    let start  := "\r\n${mark}\r\n";
-    let finish := "\r\n${stop}\r\n";
-    match text.cut (string.view finish) (string.view framed) with
-      | none when text.has (string.view start) (string.view framed) ->
-        println "missing last boundary"
-      | none -> println "missing first boundary"
-      | some (before, _) -> (
-        let rows := match text.cut (string.view start) before with
-          | none              -> nil
-          | some (_, content) -> text.split (string.view start) read nil content;
+  | boundary body ->
+    match with (
+      attempt multipart.problem
+    ) (multipart.fold boundary read nil (str.bytes body)) with
+      | err (at := _, what := multipart.no_close) -> println "missing last boundary"
+      | err _   -> println "missing first boundary"
+      | ok rows -> (
         let header := cells "name" "type" "bytes";
         let report := cons (header, list.reverse rows);
         let sides  := cons (table.left, cons (table.left, cons (table.right, nil)));
         print (table.aligned "  " sides report)
       )
-  )
-
-// Only a boundary line loses its padding. Keep every byte of a body line.
-let boundary_line : str -> str -> builder -> str -> builder / alloc, fail oom :=
-  | mark stop before line -> (
-    let out := mut before;
-    match line with
-      | _ when padded mark line -> builder.add mark out
-      | _ when padded stop line -> builder.add stop out
-      | _                       -> builder.add line out;
-    builder.add "\r\n" out;
-    out
-  )
-
-let padded : str -> str -> bool :=
-  | mark line -> match text.drop_start mark line with
-    | none      -> false
-    | some rest -> slice.all blank (str.bytes rest)
-
-let blank : ref u8 -> bool :=
-  | 9  -> true
-  | 32 -> true
-  | _  -> false
 
 let cells : string -> string -> string -> list string / alloc, fail oom :=
   | name kind size -> cons (name, cons (kind, cons (size, nil)))
 
-let read : list (list string) -> str -> list (list string) / alloc, fail oom, diverge :=
-  | rows part -> match fields.parse fields.joined part 0 with
-    | err _ -> cons (cells "" "?" "damaged", rows)
-    | ok (head, after) -> (
-      let disposition := fields.value_of "Content-Disposition" head
-        |> option.or_value "";
-      let name := parameter "filename" (string.view disposition);
-      let kind := match fields.value_of "Content-Type" head with
-        | none        -> "text/plain"
-        | some source -> type_name (string.view source);
-      let coding := fields.value_of "Content-Transfer-Encoding" head
-        |> option.or_value "7bit";
-      let size := length (string.view coding) (body_at after part);
-      cons (cells name kind size, rows)
-    )
+let read :
+  list (list string) -> result multipart.part multipart.problem ->
+    list (list string) / alloc, fail oom :=
+  | rows (err _)  -> cons (cells "" "?" "damaged", rows)
+  | rows (ok  it) -> (
+    let disposition := fields.value_of "Content-Disposition" it.fields
+      |> option.or_value "";
+    let name := parameter "filename" (string.view disposition);
+    let kind := match fields.value_of "Content-Type" it.fields with
+      | none        -> "text/plain"
+      | some source -> type_name (string.view source);
+    let size := match with (attempt transfer.problem) (transfer.size it) with
+      | ok n                 -> "${n}"
+      | err transfer.damaged -> "damaged"
+      | err (transfer.unknown _) -> "?";
+    cons (cells name kind size, rows)
+  )
 
 // A malformed suffix invalidates the whole field, including any
 // otherwise usable parameters before it.
@@ -138,28 +100,3 @@ let type_name : str -> string / alloc, fail oom :=
   | source -> match media.parse source with
     | err _ -> "?"
     | ok it -> "${it.name}"
-
-let length : str -> str -> string / alloc, diverge :=
-  | coding body when ascii.same "base64" coding -> (
-    let room  := arena 4294967295;
-    let data  := mut (vec.empty_in room ());
-    let signs := text.words join "" body;
-    match with (
-      attempt base64.problem
-    ) (base64.into base64.standard data (string.view signs)) with
-      | ok () -> "${vec.len data}"
-      | err _ -> "damaged"
-  )
-  | coding body when ascii.same "quoted-printable" coding -> (
-    match with (attempt quoted.problem) (quoted.size (str.bytes body)) with
-      | ok n  -> "${n}"
-      | err _ -> "damaged"
-  )
-  | coding body
-    when ascii.same "7bit" coding
-      ∨ ascii.same "8bit" coding
-      ∨ ascii.same "binary" coding -> "${str.len body}"
-  | _ _ -> "?"
-
-let join : string -> str -> string :=
-  | before part -> "${before}${part}"
