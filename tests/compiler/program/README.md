@@ -29,7 +29,7 @@ file.
 
 On Linux on x86-64 each program is built a second time
 [through Coda](../../../lyren/generate/program.md#through-coda) and has to do the same.
-The suite fails if fewer than 120 runs go through Coda. Raise the number in replay.lyr
+The suite fails if fewer than 121 runs go through Coda. Raise the number in replay.lyr
 when new programs do.
 
 The generator writes each program twice, with request `P` and with `p`, which takes no
