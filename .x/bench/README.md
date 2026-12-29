@@ -93,9 +93,13 @@ mean an extra program.
 Both reports [compare the first line](core/answers.lyr) after stopping
 the timer. The comparison ends at LF, NUL or the end of the buffer.
 Later lines can contain timing output. A CR before LF still counts.
-For each program the warmup and measured launches reuse the largest
-output buffer seen so far. The reader restores the trailing NUL after
-a shorter output. A harness time needs a byte after the second colon
+Warmup and measured launches share a capture buffer across all rows.
+The [reader](core/answers.lyr) asks for at least 32 bytes on first use
+so a longer short answer can fit too. It includes one byte for the
+terminating NUL and restores it when the next program prints less.
+AWFY keeps the path to `request.json` across rows. Every timed launch
+opens it again and transfers the descriptor to the process launcher.
+A harness time needs a byte after the second colon
 in the current capture, even when an earlier capture had more digits.
 AWFY version commands use the same first-line boundary. The
 [shared harness selector](core/programs.lyr) visits the same columns for

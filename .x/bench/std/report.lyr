@@ -19,10 +19,11 @@ let main : u32 -> u32 :=
     let moon  := build_moon dir ports;
     let _     := out (literal "| Program | Lyren | Go | Rust | MoonBit |\n");
     let _     := out (literal "| --- | ---: | ---: | ---: | ---: |\n");
-    named_rows (lyr, dir, ports, moon) layout 5 (alloc 0, alloc 0)
+    named_rows (lyr, dir, ports, moon) layout 5 (alloc 0, alloc 0, alloc 0)
   )
 
-let named_rows : (u32, u32, u32, u32) -> row_layout -> u32 -> (bytes, bytes) -> u32 :=
+let named_rows :
+  (u32, u32, u32, u32) -> row_layout -> u32 -> (bytes, bytes, bytes) -> u32 :=
   | tools layout i previous -> match select_program i (arg i) with
     | use_manifest   -> (
       let names := file (literal ".x/bench/std/programs.txt");
@@ -37,7 +38,8 @@ let named_rows : (u32, u32, u32, u32) -> row_layout -> u32 -> (bytes, bytes) -> 
 
 // The record buffer has one trailing NUL after the last LF.
 let all_rows :
-  (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> (bytes, bytes) -> u32 :=
+  (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) ->
+    (bytes, bytes, bytes) -> u32 :=
   | tools layout data cursor previous -> (
     let (status, next, (start, end)) := next_library data cursor;
     match status with
@@ -52,8 +54,8 @@ let all_rows :
 
 let print_row :
   (u32, u32, u32, u32) -> row_layout -> u32 ->
-    (bytes, bytes) -> (bytes, bytes) :=
-  | (lyr, dir, ports, moon) layout id (old, text) -> (
+    (bytes, bytes, bytes) -> (bytes, bytes, bytes) :=
+  | (lyr, dir, ports, moon) layout id (old, text, previous) -> (
     let (valid, (stride, room, extra)) := prepare_row library_report layout old;
     let _     := ensure valid "Timing table too large.\n";
     let table := match room with
@@ -71,13 +73,14 @@ let print_row :
         let rust := build_rust dir ports id;
         (go, rust, moon_program moon id)
       );
-    let slots := library_slots table stride (path, go, rust, other);
-    let _     := ensure slots "Missing program slot.\n";
-    let want  := buffer (answer path);
-    let _     := rounds table stride want (begin_rounds table stride) (alloc 0);
-    let row   := library_cells table stride output;
+    let slots   := library_slots table stride (path, go, rust, other);
+    let _       := ensure slots "Missing program slot.\n";
+    let want    := buffer (answer path);
+    let start   := begin_rounds table stride;
+    let capture := rounds table stride want start previous;
+    let row     := library_cells table stride output;
     let _ := out (cat (literal "| `") (append id (literal "` |")) (append row (lf 0)));
-    (table, output)
+    (table, output, capture)
   )
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
@@ -162,10 +165,13 @@ let answer : u32 -> u32 :=
     stream 1
   )
 
-let rounds : bytes -> u32 -> bytes -> report_action -> bytes -> u32 :=
+let rounds : bytes -> u32 -> bytes -> report_action -> bytes -> bytes :=
   | table stride answer action previous -> match action with
-    | timing_complete -> 0
-    | missing_slot    -> fail "Missing timing slot.\n"
+    | timing_complete -> previous
+    | missing_slot    -> (
+      let _ := fail "Missing timing slot.\n";
+      previous
+    )
     | run_sample sample -> (
       let (path, _, cursor) := sample;
       let (us, data) := timed path answer previous;
@@ -180,12 +186,14 @@ let timed : u32 -> bytes -> bytes -> (u32, bytes) :=
     let (stop, end) := host_monotonic 0;
     let clocks := (start, ns, stop, end);
     let used   := length_only output;
-    let data   := match reuse_capture previous used with
-      | false -> buffer output
-      | true  -> (
-        let _ := read_store (output + 4) previous 0 used;
-        previous
-      );
+    let (valid, space) := capture_space previous used;
+    let _ := match valid with
+      | true  -> 0
+      | false -> fail "Report driver I/O failed.\n";
+    let data := match space with
+      | 0 -> previous
+      | _ -> alloc space;
+    let _     := read_store (output + 4) data 0 used;
     let value := match library_time want data clocks with
       | library_us us    -> us
       | different_answer -> fail "Two programs differ.\n"
