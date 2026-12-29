@@ -312,7 +312,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | cell_wide | New contents that a `u32` does not hold. | rejected type at `4294967296` |
 | cell_guard | A guard that writes a cell. | unsupported expression at `bump` |
 | generic_same | Instances of `same` at text, bool and word, one calling another. | `log a`, then `value 7` |
-| generic_signed | `same : a -> a` and `first : a -> b -> a` as signatures type them. | `value 3` |
+| generic_signed, generic_braces | The signatures of `same` and `first` use letters. In braces, `same` binds the name `item` to `u32`. | `value 3` |
 | generic_unit | A parameter that stands for unit. | `log unit`, then `value ()` |
 | generic_owned | An instance owns the trees it takes and drops the one it does not return. | `r+1 r+2 r+N r+3 r-3 r-N r-2 r-1`, then `value 9` |
 | generic_failure | A failed request inside an instance drops its input last. | `r+1 r+4 r+5 r!N r-5 r-4 r-1`, fail oom |
@@ -323,12 +323,12 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | generic_names | Names of a unit that look like an instance's. | `value 2` |
 | generic_unused, generic_unread, generic_named | Uncalled functions with generic types, including a product, nested options and names in braces. | `value 3` |
 | generic_product | A call of the function with a product. | `value 7` |
-| generic_braces | A call binds the type named `item` to `u32`. | `value 3` |
+| generic_callback | A callback binds its own type parameter. One call takes a bool, the other the enclosing function's `item`. | `value (true, 7)` |
 | generic_wrapped | Parentheses inside a borrowed pair preserve its type. A parameter of kind `type -> type` takes `option`. | `value 7` |
 | generic_disagree | The signature says `option item` and the clause says `ref item`. | unsupported expression at `take` |
 | generic_sort, generic_short_sort | A parameter of kind `type` cannot take `u32` as an argument. | unsupported expression at `take` |
 | generic_declared, generic_imported, generic_prelude | A later declaration, renamed import or prelude type has the same name. | unsupported expression at `take` |
-| generic_shadow, generic_shadow_effect, generic_shadow_index | A type binder shares its name with a later index, an earlier effect or an earlier index. | unsupported expression at `take` |
+| generic_shadow, generic_shadow_effect, generic_shadow_index, generic_shadow_grouped | A type binder shares its name with an index or effect, even when parentheses enclose the remaining arrow. | unsupported expression at `take` |
 | generic_unbound | The braces bind `item`, but the signature uses `other`. | rejected scope at `other` |
 | generic_deep | Thirteen nested calls. | `value 1` |
 | generic_lent | `greet (same "hey")` for a `str` input, which tells the instance. | `value "hey"` |
@@ -611,9 +611,9 @@ cell_tail and cell_piped_fails follow from the evaluator's rule that a write
 drops the old contents in the running call, worked out by hand. Nor does it
 read the recursion of cell_cycle.
 
-The checker leaves generic_tail, turn, growth, cycle, moved, foreign, declared, imported, prelude and all three shadow cases unsupported. It rejects region, unbound, disagree, sort and short_sort and accepts the rest.
-The evaluator agrees on same, signed, unit, option, names, unused, unread, product, named, braces, wrapped, deep, piped, cell, plain, lent, field and guessed.
-It gives values for none, result, many, literal and loan, whose verdicts are the generator's own.
+Of the generic cases in this table, the checker leaves tail, turn, growth, cycle, moved, foreign, declared, imported, prelude and all four shadow cases unsupported. It rejects region, unbound, disagree, sort and short_sort and accepts the rest.
+The evaluator agrees on same, signed, unit, option, names, unused, unread, product, named, braces, callback, wrapped, deep, piped, cell, plain, lent, field, guessed, key and none.
+It gives values for result, many, literal and loan, whose verdicts are the generator's own.
 It gives 9 for owned and fails with `oom` for failure. Both traces follow [lowering](../../../lyren/generate/lowering.md).
 
 The checker accepts every closure program but six. It leaves closure_tail and
