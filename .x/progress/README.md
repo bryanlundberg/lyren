@@ -115,6 +115,11 @@ and JSON writer. The check below splits both an ID and its claims across
 windows. For `AB` the hash is 65 × 31 + 66, or 2081. The five-slot table
 puts it at byte offset 8 after mixing.
 
+The [window check](parse/check_index.lyr) resumes a split ID at a different
+buffer offset. Its address in the record store stays fixed. A zero address
+means the ID was already indexed, so scanning resumes in the claims until
+the next LF.
+
 The [full-dialect reader](parse/links.lyr) splits the issue list into batches
 of 128 nonempty rows and reads the decimal numbers in each source of links.
 The [row check](parse/check_rows.lyr) exercises blank lines, a missing

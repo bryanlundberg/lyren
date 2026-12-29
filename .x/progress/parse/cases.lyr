@@ -7,6 +7,32 @@ let env.core.(
   text.(bytes),
 )
 
+let {pub} index_event := (
+  | window_done (u32, u32)
+  | index_entry (u32, u32, u32)
+)
+
+// The start address and hash survive a window boundary inside an ID.
+// Zero means that the current ID has already been indexed. Skip its claims
+// and translate the next row offset to an address in the record store.
+let {pub} next_index :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> index_event / diverge :=
+  | rows i end base start h -> (
+    let (stop, hash) := match start with
+      | 0 -> (skip_claims rows i end, 0)
+      | _ -> scan_case rows i end h;
+    index_stop rows stop end base start hash
+  )
+
+let index_stop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> index_event / diverge :=
+  | rows stop end base start hash when stop < end ∧ stop < slice.len rows -> (
+    let next := stop + 1;
+    match rows[stop] with
+      | 10 -> next_index rows next end base (base + next) 0
+      | _  -> index_entry (next, start, hash)
+  )
+  | _ _ _ _ start hash -> window_done (start, hash)
+
 // Both T rows and explicit links end the case ID at the first space.
 // A window of T rows can split an ID. Resume with the previous hash, and
 // leave the delimiter for the caller to distinguish space, LF and end.
