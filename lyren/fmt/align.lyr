@@ -110,12 +110,15 @@ let {package} flush : page -> growth -> u32 :=
 // The width of a header with its indentation.
 let header_width : bytes -> bytes -> u32 -> u32 :=
   | text rows row -> match cell rows row table.header_width with
-    | 0 -> (
+    | 0     -> (
       let start := cell rows row 0;
       let first := table.after_indent rows row;
-      table.spaced_width text first (table.header_end text rows row) (first - start)
+      let width :=
+        table.spaced_width text first (table.header_end text rows row) (first - start);
+      let _ := set_cell rows row table.header_width width;
+      width
     )
-    | _ -> cell rows row table.header_width
+    | width -> width
 
 // Each line with an operator that has no width yet starts a run. A run is
 // read once for its widths and once to set them.
@@ -128,13 +131,31 @@ let align_lines : (bytes, bytes, u32, u32) -> u32 :=
           | _ -> cell rows row table.padded = 0;
         let _ := match waits with
           | false -> 0
-          | true  -> (
-            let first := row_shape text rows count row;
-            let (last, wide) := run_from (text, rows, count, row, row, row + 1) first;
-            set_widths (text, rows, count, row, row, last, wide)
-          );
+          | true  -> align_run (text, rows, count, row);
         align_lines (text, rows, count, row + 1)
       )
+
+let align_run : (bytes, bytes, u32, u32) -> u32 :=
+  | (text, rows, count, row) -> (
+    let next := next_member (text, rows, count, row, row + 1);
+    match next = count with
+      | true  -> set_cell rows row table.padded (header_width text rows row)
+      | false -> (
+        let first := row_shape text rows count row;
+        let (last, wide) := run_from (text, rows, count, row, row, next) first;
+        match last = row with
+          | true  -> set_cell rows row table.padded wide
+          | false -> set_widths (text, rows, count, row, row, last, wide)
+      )
+  )
+
+let next_member : (bytes, bytes, u32, u32, u32) -> u32 :=
+  | (text, rows, count, first, row) -> match member (text, rows, count, first, row) with
+    | list_over -> count
+    | list_gap  -> next_member (text, rows, count, first, row + 1)
+    | list_item -> match cell rows row 3 with
+      | 0 -> count
+      | _ -> row
 
 // The narrowest and the widest header of a run, its longest code from the
 // operator on and the most that its headers may differ in width.
@@ -352,21 +373,30 @@ let added_spaces : (bytes, bytes, bytes, u32, u32, u32) -> u32 :=
       let width := cell rows row table.padded;
       let added := match width with
         | 0 -> labels.spaces rows row
-        | _ -> (
-          let first  := table.after_indent rows row;
-          let indent := first - cell rows row 0;
-          let end    := table.header_end text rows row;
-          let header := table.spaced_width text first end indent;
-          let types  := match cell rows row table.type_sign with
-            | 0 -> 0
-            | _ -> cell rows row table.type_padded - type_width text rows row;
-          let words := labels.value_spaces text rows values count row;
-          match table.row_kind rows row = item_row with
-            | true  -> words
-            | false -> width - header + types + words
-        );
+        | _ -> row_added_spaces text rows values count row width;
       added_spaces (text, rows, values, count, row + 1, n + added)
     )
+
+let row_added_spaces : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text rows values count row width -> (
+    let words := labels.value_spaces text rows values count row;
+    match table.row_kind rows row = item_row with
+      | true  -> words
+      | false -> (
+        let header := match cell rows row table.header_table with
+          | 0 -> header_width text rows row
+          | _ -> (
+            let first  := table.after_indent rows row;
+            let indent := first - cell rows row 0;
+            let end    := table.header_end text rows row;
+            table.spaced_width text first end indent
+          );
+        let types := match cell rows row table.type_sign with
+          | 0 -> 0
+          | _ -> cell rows row table.type_padded - type_width text rows row;
+        width - header + types + words
+      )
+  )
 
 // Write each line, with the operator of a run one space past its width and
 // the words of a table and the labels of a row in their columns.
