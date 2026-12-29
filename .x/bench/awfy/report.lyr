@@ -5,6 +5,7 @@
 // The versions of all of them come first.
 // Each round runs every program once and starts with another one, and the first round
 // does not count.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
@@ -34,9 +35,7 @@ let print_versions : u32 -> u32 :=
     | _ -> (
       let _ := match column with
         | 0 -> print_version "Lyren" (literal "git\trev-parse\t--short\tHEAD")
-        | _ -> match harness column with
-          | 0 -> 0
-          | _ -> print_version (language column) (version_call column);
+        | _ -> external_version column;
       print_versions (column + 1)
     )
 
@@ -66,52 +65,55 @@ let other_folder : u32 -> u32 :=
     | 0 -> 0
     | _ -> arg 5
 
-// The program that runs the benchmarks of a language, or 0 where there is none.
-let harness : u32 -> u32 :=
-  | column -> match column with
-    | 1 -> harness_in (arg 4) "/benchmarks/C++"
-    | 2 -> harness_in (other_folder 0) "/rust"
-    | 3 -> harness_in (other_folder 0) "/go"
-    | 4 -> harness_in (other_folder 0) "/zig"
-    | 5 -> harness_in (other_folder 0) "/moonbit"
-    | _ -> node_harness 0
+let external_version : u32 -> u32 :=
+  | column -> (
+    let (found, (tool, folder)) := harness_target column (arg 4) (arg 5);
+    match found with
+      | false -> 0
+      | true  -> match harness tool folder with
+        | 0 -> 0
+        | _ -> print_version (language tool) (version_call tool folder)
+  )
 
-let harness_in : u32 -> bytes -> u32 :=
-  | folder part -> match folder with
-    | 0 -> 0
+let harness : harness_kind -> u32 -> u32 :=
+  | tool folder -> match tool with
+    | node_tool -> match capture_in (literal "node\t--version") 0 0 with
+      | 0 -> cat (literal "node\t") (tool_dir tool folder) (literal "/harness.js\t")
+      | _ -> 0
     | _ -> (
-      let path := cat folder (literal part) (literal "/harness");
+      let path := append (tool_dir tool folder) (literal "/harness");
       match capture_in (append (literal "test\t-x\t") path) 0 0 with
         | 0 -> append path (literal "\t")
         | _ -> 0
     )
 
-let node_harness : u32 -> u32 :=
-  | _ -> match arg 4 with
-    | 0 -> 0
-    | _ -> match capture_in (literal "node\t--version") 0 0 with
-      | 0 -> cat (literal "node\t") (arg 4)
-        (literal "/benchmarks/JavaScript/harness.js\t")
-      | _ -> 0
+// Each port puts its compiler version beside its executable.
+let tool_dir : harness_kind -> u32 -> u32 :=
+  | tool folder -> (
+    let part := match tool with
+      | cpp_tool  -> "/benchmarks/C++"
+      | rust_tool -> "/rust"
+      | go_tool   -> "/go"
+      | zig_tool  -> "/zig"
+      | moon_tool -> "/moonbit"
+      | node_tool -> "/benchmarks/JavaScript";
+    append folder (literal part)
+  )
 
-let language : u32 -> bytes :=
-  | column -> match column with
-    | 1 -> "C++"
-    | 2 -> "Rust"
-    | 3 -> "Go"
-    | 4 -> "Zig"
-    | 5 -> "MoonBit"
-    | _ -> "Node"
+let language : harness_kind -> bytes :=
+  | tool -> match tool with
+    | cpp_tool  -> "C++"
+    | rust_tool -> "Rust"
+    | go_tool   -> "Go"
+    | zig_tool  -> "Zig"
+    | moon_tool -> "MoonBit"
+    | node_tool -> "Node"
 
-// The build of a port leaves the version of its compiler beside the harness.
-let version_call : u32 -> u32 :=
-  | column -> match column with
-    | 1 -> literal "g++\t--version"
-    | 2 -> cat (literal "cat\t") (arg 5) (literal "/rust/version")
-    | 3 -> cat (literal "cat\t") (arg 5) (literal "/go/version")
-    | 4 -> cat (literal "cat\t") (arg 5) (literal "/zig/version")
-    | 5 -> cat (literal "cat\t") (arg 5) (literal "/moonbit/version")
-    | _ -> literal "node\t--version"
+let version_call : harness_kind -> u32 -> u32 :=
+  | tool folder -> match tool with
+    | cpp_tool  -> literal "g++\t--version"
+    | node_tool -> literal "node\t--version"
+    | _         -> cat (literal "cat\t") (tool_dir tool folder) (literal "/version")
 
 // A record buffer includes one trailing NUL after the last LF.
 let all_rows : (u32, u32) -> u32 -> bytes -> u32 -> u32 -> u32 :=
@@ -166,7 +168,10 @@ let store_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
   | table stride call column -> match column with
     | _ when column = column_count -> 0
     | _ -> (
-      let path := harness column;
+      let (found, (tool, folder)) := harness_target column (arg 4) (arg 5);
+      let path := match found with
+        | false -> 0
+        | true  -> harness tool folder;
       let argv := match path with
         | 0 -> 0
         | _ -> append path call;

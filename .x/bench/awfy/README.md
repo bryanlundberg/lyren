@@ -76,6 +76,11 @@ MoonBit, so we [translated](https://github.com/wogikaze/are-we-fast-yet-ports) t
 programs. They have a repository of their own, since this one takes no more sources in
 other languages.
 
+The [column selector](../core/programs.lyr) chooses the checkout for both
+the harness and its version. Without the ports checkout the four port
+columns stay empty. Check the column order and missing checkouts with
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
+
 A cell has the lowest time in milliseconds and in brackets the median. That of Lyren goes
 from the start of the process to its end. The others measure their benchmark alone, so the
 start of Node does not count. Each process runs the benchmark once, which gives a compiler
