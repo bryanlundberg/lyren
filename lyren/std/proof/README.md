@@ -325,6 +325,20 @@ first to sets of numbers and then to numbers. A [different
 singleton](../../../tests/dependent/library/unequal_subsets.lyr) fails the
 membership check.
 
+## Diagonal arguments
+
+For `rows : a -> a -> b`, [diagonal.lyr](diagonal.lyr) calls a function
+`g : a -> b` represented if some row agrees with it at every input.
+`covers rows` asks only for mere existence of such an index for each `g`.
+
+Take any `f : b -> b`. At an index `x` representing the diagonal
+`y ↦ f (rows y y)`, the value `rows x x` is a fixed point of `f`.
+`lawvere` therefore sends coverage to mere existence of a fixed point.
+`misses` rules out coverage if `f` has none. In particular, `cantor`
+uses negation on propositions. The [client](../../../tests/dependent/library/cantor.lyr)
+rules out a surjection onto the power set and an enumeration of all
+Boolean sequences, even when the indices are hidden by truncation.
+
 ## Set quotients
 
 [quotient.lyr](quotient.lyr) groups elements of `a : type u` by a relation
