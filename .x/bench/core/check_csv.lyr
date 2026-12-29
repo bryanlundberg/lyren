@@ -1,5 +1,5 @@
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
@@ -10,7 +10,10 @@ let env.core.(
   text.(str),
 )
 
-let env.csv.(case_fields, markdown_rows, native_fields, setup_fields)
+let env.csv.(
+  case_fields, csv_rows, log_section, markdown_rows, native_fields, select_lines,
+  setup_fields, skip_notes
+)
 let env.std.host.(exit, failure, success)
 
 let storage := arena 2048
@@ -25,7 +28,7 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
     let all    := (n, n, n, n, n);
     let wide   := ",4294967295,4294967295,4294967295,4294967295,4294967295,7\n";
     let native := zero ∧ order ∧ clipped all row ∧ spells all wide row;
-    match native ∧ setup row ∧ cases row ∧ table () with
+    match native ∧ setup row ∧ cases row ∧ table () ∧ comparison () with
       | true  -> success
       | false -> failure 1
   )
@@ -112,4 +115,48 @@ let table : () -> bool / state, diverge :=
           | err _   -> false
       )
       | _                                    -> false
+  )
+
+let comparison : () -> bool / alloc, fail oom, state, diverge :=
+  | () -> (
+    let log   := "v2\nSKIP go\nlanguage,t\nlyr,1\nrust,3\nSKIP zig\ngo,4\nzig,2";
+    let want  := "language,t\nlyr,1\nrust,3\ngo,4\nzig,2\n";
+    let near  := "SKIP\nSKIPx\n lyr,1\nlanguage\nlyr\ngoose,\nrusty,\nzig";
+    let rows  := selects log csv_rows   want;
+    let skips := selects log skip_notes "SKIP go\nSKIP zig\n";
+    let empty := selects near csv_rows "" ∧ selects near skip_notes "";
+    let final := selects "SKIP only" skip_notes "SKIP only\n";
+    rows ∧ skips ∧ empty ∧ final ∧ selects "" csv_rows "" ∧ edges ()
+  )
+
+let selects : str -> log_section -> str -> bool / alloc, fail oom, state, diverge :=
+  | text part want -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    load (str.bytes text) 0 data;
+    let used := vec.len data;
+    vec.push 88 data;
+    let end := vec.len data;
+    match select_lines (mut data[0..end]) used part with
+      | some last -> agrees data last want
+      | none      -> false
+  )
+
+let load :
+  ref (slice u8) -> u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | text i data when i < slice.len text -> (
+    vec.push text[i] data;
+    load text (i + 1) data
+  )
+  | _ _ _ -> ()
+
+// One spare byte for LF, then a guard byte. Ignore the comma past "go".
+let edges : () -> bool / state, diverge :=
+  | () -> (
+    let data    := mut [u8 103, 111, 44, 88, 89];
+    let short   := select_lines (mut data[0..3]) 3 csv_rows;
+    let clipped := select_lines (mut data[0..5]) 2 csv_rows;
+    let exact   := select_lines (mut data[0..4]) 3 csv_rows;
+    match (short, clipped, exact, data[3], data[4]) with
+      | (none, some 0, some 4, 10, 89) -> true
+      | _                              -> false
   )

@@ -2,8 +2,9 @@
 // sample count. Five comma-prefixed u32 values and ",7\n" fit in 58 bytes.
 let env.core.(
   array.(slice),
+  bool.(bool, false, true),
   effect.(diverge, state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
@@ -106,3 +107,76 @@ let pipes : mut (slice u8) -> u32 -> u32 -> () / state, diverge :=
     pipes data end (i + 1)
   )
   | _ _ _ -> ()
+
+let {pub} log_section := (
+  | csv_rows
+  | skip_notes
+)
+
+// Compact a copy of compare.log in input order. Reserve one byte to
+// finish an unterminated last line, as the original grep filters do.
+let {pub} select_lines :
+  mut (slice u8) -> u32 -> log_section -> option u32 / state, diverge :=
+  | data used part when used < slice.len data -> some (lines data used part 0 0)
+  | _ _ _ -> none
+
+// Inspect each prefix before moving the line. The write cursor never
+// passes the next unread byte.
+let lines :
+  mut (slice u8) -> u32 -> log_section -> u32 -> u32 -> u32 / state, diverge :=
+  | data used part i out when i < used -> (
+    let keep := selected data used i part;
+    let (next, end) := copy_line data used i out keep;
+    lines data used part next end
+  )
+  | _ _ _ _ out -> out
+
+// Require "SKIP " or one of "lyr,", "go,", "zig,", "rust," and "language,"
+// at column zero. An octet outside the input cannot match a prefix.
+let selected : ref (slice u8) -> u32 -> u32 -> log_section -> bool :=
+  | data end i part -> (
+    let a := log_byte data end i 0;
+    let b := log_byte data end i 1;
+    let c := log_byte data end i 2;
+    let d := log_byte data end i 3;
+    match (part, a, b, c, d) with
+      | (skip_notes, 83, 75, 73, 80) when log_byte data end i 4 = 32 -> true
+      | (csv_rows, 108, 121, 114, 44) -> true
+      | (csv_rows, 103, 111, 44,  _)  -> true
+      | (csv_rows, 122, 105, 103, 44) -> true
+      | (csv_rows, 114, 117, 115, 116) when log_byte data end i 4 = 44 -> true
+      | (csv_rows, 108, 97, 110, 103) -> (
+        let u := log_byte data end i 4;
+        let v := log_byte data end i 5;
+        let w := log_byte data end i 6;
+        let x := log_byte data end i 7;
+        match (u, v, w, x, log_byte data end i 8) with
+          | (117, 97, 103, 101, 44) -> true
+          | _                       -> false
+      )
+      | _                             -> false
+  )
+
+let log_byte : ref (slice u8) -> u32 -> u32 -> u32 -> u8 :=
+  | data end i n when i < end ∧ n < end - i ∧ i + n < slice.len data -> data[i + n]
+  | _ _ _ _ -> 0
+
+let copy_line :
+  mut (slice u8) -> u32 -> u32 -> u32 -> bool -> (u32, u32) / state, diverge :=
+  | data used i out keep when i < used ∧ i < slice.len data ∧ out ≤ i -> (
+    let c    := data[i];
+    let next := match keep with
+      | false -> out
+      | true  -> (
+        data[out] := c;
+        out + 1
+      );
+    match c with
+      | 10 -> (i + 1, next)
+      | _  -> copy_line data used (i + 1) next keep
+  )
+  | data used _ out true when out < slice.len data -> (
+    data[out] := 10;
+    (used, out + 1)
+  )
+  | _ used _ out _ -> (used, out)
