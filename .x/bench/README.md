@@ -280,7 +280,14 @@ to check field order, zero values, full-width numbers and short buffers.
 The same test covers selecting CSV lines and `SKIP ` notes from compare.log
 in their original order, including a last line without LF. Linux rereads
 the saved CSV before Markdown conversion and requires a line beginning
-with `lyr,`. Native fields have no quoting or embedded commas. The driver
+with `lyr,`. It reads the initial extent through the same 32 KiB transfer
+window as the executable size check. The [reader](core/csv.lyr) remembers
+the matching bytes of the prefix across reads. Once a row matches it
+stops comparing, but the driver still reads every remaining byte to
+detect a short file. No second copy of the saved file stays in the
+record store or the arena. The CSV tests split each prefix at every byte.
+
+Native fields have no quoting or embedded commas. The driver
 converts only the data rows of a copy, leaving the saved CSV and the bytes
 after its last row untouched.
 

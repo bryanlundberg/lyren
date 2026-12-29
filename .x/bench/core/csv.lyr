@@ -192,27 +192,54 @@ let {pub} required_csv : bool -> u32 -> row_selection :=
   | true 0  -> missing_rows
   | true _  -> rows_present
 
-// The host appends a byte outside the saved CSV. Linux needs only the
-// first matching line, so do not compact the file or inspect later rows.
+// The saved CSV and size-only probes read the entire original extent.
+// Across reads remember just how much of "lyr," starts the current line.
+// Once the comma matches, later bytes cannot change the selection.
+let {pub} file_scan := (
+  | size_only
+  | line_start
+  | seen_l
+  | seen_ly
+  | seen_lyr
+  | other_line
+  | found_row
+  | bad_span
+)
+
+let {pub} scan_window :
+  ref (slice u8) -> (u32, u32) -> file_scan -> file_scan / diverge :=
+  | data (start, count) scan
+    when start ≤ slice.len data ∧ count ≤ slice.len data - start ->
+      scan_bytes data start (start + count) scan
+  | _ _ _ -> bad_span
+
+let scan_bytes : ref (slice u8) -> u32 -> u32 -> file_scan -> file_scan / diverge :=
+  | _ _ _ size_only -> size_only
+  | _ _ _ found_row -> found_row
+  | _ _ _ bad_span  -> bad_span
+  | data i end scan when i < end ∧ i < slice.len data -> (
+    let next := match (scan, data[i]) with
+      | (_, 10)           -> line_start
+      | (line_start, 108) -> seen_l
+      | (seen_l, 121)     -> seen_ly
+      | (seen_ly, 114)    -> seen_lyr
+      | (seen_lyr, 44)    -> found_row
+      | _                 -> other_line;
+    scan_bytes data (i + 1) end next
+  )
+  | _ _ _ scan -> scan
+
+let {pub} saved_result : file_scan -> row_selection :=
+  | found_row -> rows_present
+  | bad_span  -> unreadable_log
+  | size_only -> unreadable_log
+  | _         -> missing_rows
+
+// A buffered record includes one byte outside the saved CSV.
 let {pub} saved_lyren : ref (slice u8) -> u32 -> row_selection / diverge :=
-  | data used when used < slice.len data -> find_lyren data used 0
+  | data used when used < slice.len data ->
+    saved_result (scan_window data (0, used) line_start)
   | _ _ -> unreadable_log
-
-let find_lyren : ref (slice u8) -> u32 -> u32 -> row_selection / diverge :=
-  | data used i when i < used -> (
-    match selected data used i lyren_rows with
-      | true  -> rows_present
-      | false -> find_lyren data used (after_line data used i)
-  )
-  | _ _ _ -> missing_rows
-
-let after_line : ref (slice u8) -> u32 -> u32 -> u32 / diverge :=
-  | data used i when i < used ∧ i < slice.len data -> (
-    match data[i] with
-      | 10 -> i + 1
-      | _  -> after_line data used (i + 1)
-  )
-  | _ used _ -> used
 
 // Reserve room for the input and the notes. Each span has one extra
 // byte for the LF of an unterminated final line.

@@ -16,9 +16,9 @@ let native : u32 -> u32 -> u32 :=
     let _      := record ("native.csv", record_bytes rows 0 end);
     let _      := match is (command "uname\t-s") "Linux\n" with
       | true  -> (
-        let saved := file (probe_path "native.csv");
+        let (_, scan) := inspect_file (probe_path "native.csv") line_start;
         let check := "grep\t-E\t^lyr,\treports/native.csv\n";
-        required_rows (saved_lyren (buffer saved) (length saved)) check
+        required_rows (saved_result scan) check
       )
       | false -> 0;
     let (valid, first) := markdown_rows rows end;
@@ -238,26 +238,33 @@ let csv_results : bytes -> u32 -> bytes -> u32 :=
       csv_results t next data
     )
 
-// Avoid storing another copy of an executable for a size-only field.
-// read_all keeps the same short-input and I/O errors as file.
 let executable_size : u32 -> u32 :=
   | path -> (
-    let fd    := io_result (host_open (0, 0, buffer path));
-    let total := extent fd;
-    let _     := position_fd fd 0;
-    let n     := read_executable fd total 0;
-    let _     := io_result (host_close fd);
+    let (n, _) := inspect_file path size_only;
     n
   )
 
-let read_executable : u32 -> u32 -> u32 -> u32 :=
-  | fd total used -> match executable_step total used with
-    | invalid_extent  -> fail "Report driver I/O failed.\n"
-    | verified_size n -> n
+// A saved row may straddle reads. Finish even after finding one, so
+// read_all still detects a short file just as it does for an executable.
+let inspect_file : u32 -> file_scan -> (u32, file_scan) :=
+  | path scan -> (
+    let fd     := io_result (host_open (0, 0, buffer path));
+    let total  := extent fd;
+    let _      := position_fd fd 0;
+    let result := read_windows fd total 0 scan;
+    let _      := io_result (host_close fd);
+    result
+  )
+
+let read_windows : u32 -> u32 -> u32 -> file_scan -> (u32, file_scan) :=
+  | fd total used scan -> match executable_step total used with
+    | invalid_extent  -> (fail "Report driver I/O failed.\n", scan)
+    | verified_size n -> (n, scan)
     | read_chunk step -> (
       let (start, count, next) := step;
-      let _ := read_all fd (scratch 0) start count;
-      read_executable fd total next
+      let data := scratch 0;
+      let _    := read_all fd data start count;
+      read_windows fd total next (scan_window data (start, count) scan)
     )
 
 // As with digits, reserving a record leaves the window from byte 16 intact.

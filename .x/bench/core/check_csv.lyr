@@ -14,7 +14,7 @@ let env.csv.(
   prepared, probe_input, case_fields, case_line, csv_rows, export_suffix, log_room,
   log_section, lyren_rows, markdown_rows, native_fields, select_lines, setup_fields,
   skip_notes, split_log, missing_rows, required_csv, rows_present, saved_lyren,
-  unreadable_log
+  unreadable_log, scan_window, saved_result, line_start, size_only, file_scan
 )
 let env.std.host.(exit, failure, success)
 
@@ -39,7 +39,8 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
       ∧ setup row
       ∧ cases row
       ∧ lines row
-      ∧ table ();
+      ∧ table ()
+      ∧ windows ();
     match reports ∧ comparison () ∧ saved () ∧ split () ∧ row_only () ∧ required () with
       | true  -> success
       | false -> failure 1
@@ -294,5 +295,49 @@ let required : () -> bool / diverge :=
     let past    := saved_lyren (str.bytes "lyr,!") 4294967295;
     match (good, near, blank, clipped, past) with
       | (true, missing_rows, missing_rows, unreadable_log, unreadable_log) -> true
+      | _                                                                  -> false
+  )
+
+// Split before and after every byte, including LF and the comma. The
+// input has a stale prefix and suffix that must stay outside the scan.
+let windows : () -> bool / diverge :=
+  | () -> (
+    let hit   := str.bytes "Xgo,lyr,\r\nlyr,!";
+    let miss  := str.bytes "X lyr,\nlyren,\nlyr,";
+    let line  := str.bytes "Xly\nlyr,!";
+    let cuts  := splits hit true 1 ∧ splits miss false 1 ∧ splits line true 1;
+    let a     := scan_window (str.bytes "xlyr")  (1, 3) line_start;
+    let b     := scan_window (str.bytes "z")     (1, 0) a;
+    let c     := scan_window (str.bytes "x,")    (1, 1) b;
+    let d     := scan_window (str.bytes "x\nno") (1, 3) c;
+    let end   := saved_result d;
+    let wrong := saved_result (scan_window hit (1, 5) size_only);
+    match (end, wrong) with
+      | (rows_present, unreadable_log) -> cuts ∧ spans hit c
+      | _                              -> false
+  )
+
+let splits : ref (slice u8) -> bool -> u32 -> bool / diverge :=
+  | data want i when i < slice.len data -> (
+    let left := scan_window data (1, i - 1) line_start;
+    let both := scan_window data (i, slice.len data - i - 1) left;
+    match (saved_result both, want) with
+      | (rows_present, true)  -> splits data want (i + 1)
+      | (missing_rows, false) -> splits data want (i + 1)
+      | _                     -> false
+  )
+  | _ _ _ -> true
+
+// Detect a bad refill even after finding a row. A later good span
+// cannot repair an invalid one.
+let spans : ref (slice u8) -> file_scan -> bool / diverge :=
+  | data hit -> (
+    let past := scan_window data (slice.len data, 1) hit;
+    let over := scan_window data (4294967295, 1) line_start;
+    let huge := scan_window data (1, 4294967295) line_start;
+    let next := scan_window data (1, 1) past;
+    let ends := (saved_result past, saved_result over);
+    match (ends, saved_result huge, saved_result next) with
+      | ((unreadable_log, unreadable_log), unreadable_log, unreadable_log) -> true
       | _                                                                  -> false
   )
