@@ -153,7 +153,10 @@ compared. No sort can always do with less than 19,053 comparisons.
   together. To knit those, it borrows the right front while skipping left
   items that precede or tie it. Then it borrows the first remaining left item
   while scanning the right run for items strictly before it. Both loans end
-  before the turn. Each scan checks only the moving index per comparison.
+  before the turn. Each scan takes up to two steps per call, testing the
+  next item only when the first comparison says to continue. The
+  [two scans](../../../tests/next/vecs/storage/scans.lyr) each fail on
+  the second comparison with the same four boxes still waiting to turn.
   [Interrupted sorts](../../../tests/next/vecs/interrupted.lyr) show which boxes
   have moved when a comparison fails and how a second sort orders ties.
   [A run of ties](../../../tests/next/vecs/storage/ties.lyr) stops the
