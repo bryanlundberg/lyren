@@ -52,3 +52,29 @@ const memory: ArrayBufferLike = child.memory.buffer
 run({ maxWorkers: 1 })
 // @ts-expect-error Control replies are synchronous.
 local.env.control = async () => 0
+
+import { run as read } from './read.js'
+import type { PollImports as FileImports, PollExports as FileExports } from './files.d.ts'
+
+const readFile = async (path: string, { signal }: { signal: AbortSignal }) => {
+  if (path !== 'hello.txt') return { errno: 2 }
+  const response = await fetch('./hello.txt', { signal })
+  return new Uint8Array(await response.arrayBuffer())
+}
+const text: Promise<string> = read({ readFile })
+const viaWorker: Promise<string> = parallel({ readFile })
+const fileHost: FileImports = {
+  env: {
+    control(op, id, arg) { return op === 19 ? arg : id },
+    write(byte) { console.log(byte) },
+  },
+}
+declare const files: FileExports
+// @ts-expect-error File replies are bytes or an errno.
+read({ readFile: async () => 'text' })
+// @ts-expect-error No worker memory is exposed by the file ABI.
+files.memory
+// @ts-expect-error Only workers can launch a child.
+fileHost.env.control(3, 0, 0)
+// @ts-expect-error Await the Promise outside of the raw Wasm import.
+fileHost.env.control = async () => 0

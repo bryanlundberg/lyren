@@ -29,9 +29,14 @@ reads.
 The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) supplies
 the bounded machine. Tests join [runtime_trace.lyr](runtime_trace.lyr) to show
 what happened to each slot. The [Wasm poll build](../build/web/poll.md) joins
-[runtime_rest.lyr](runtime_rest.lyr), or [runtime_poll.lyr](runtime_poll.lyr) for workers. This
-page describes the test machine, and [Programs of a user](program.md) what
-[program_machine.lyr](program_machine.lyr) does instead. Either file lays
+[runtime_rest.lyr](runtime_rest.lyr) for Coda and
+[runtime_poll.lyr](runtime_poll.lyr) instead. When all external requests
+are file reads, [emit_title](functions.lyr) writes `// Only file reads.`
+on the second line. The [poll driver](../cli/poll.lyr) selects
+[poll_reads.lyr](poll_reads.lyr) for these units and
+[poll_timer.lyr](poll_timer.lyr) for units without external requests.
+This page describes the test machine, and
+[Programs of a user](program.md) what [program_machine.lyr](program_machine.lyr) does instead. Either file lays
 out the tables of the machine, grants and drops the slots and defines
 `machine_write`, `log_start`, `log_end`, `print_part`, `machine_fault` for a broken rule
 and `machine_full` for a full table, which the shared files and the helpers of

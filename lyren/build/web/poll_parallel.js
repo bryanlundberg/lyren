@@ -1,6 +1,6 @@
 // A fresh group per run. An unexpected exit must wake the parent even
 // if it is waiting on a mutex owned by the failed worker.
-export async function run({ wasm, wait = delay, maxWorkers = 16 } = {}) {
+export async function run({ wasm, wait = delay, readFile, maxWorkers = 16 } = {}) {
   if (!Number.isInteger(maxWorkers) || maxWorkers < 0 || maxWorkers > 16) {
     throw new RangeError('maxWorkers must be an integer between 0 and 16')
   }
@@ -18,8 +18,10 @@ export async function run({ wasm, wait = delay, maxWorkers = 16 } = {}) {
   let next = 0
   const failed = Promise.withResolvers()
   failed.promise.catch(() => {})
+  const files = fileHost(readFile, wait)
   const host = {
-    wait,
+    wait: files.suspend,
+    control: files.control,
     suspend: promise => Promise.race([promise, failed.promise]),
     available: () => Number(jobs.size < maxWorkers),
     spawn({ memory, pc, sp, rp }) {
@@ -61,6 +63,7 @@ export async function run({ wasm, wait = delay, maxWorkers = 16 } = {}) {
   try {
     return await drive(module, words, host)
   } finally {
+    files.close()
     for (const job of jobs.values()) job.worker.terminate()
   }
 }

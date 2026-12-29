@@ -3,6 +3,9 @@ export type RunOptions = {
   wasm?: ArrayBuffer | Uint8Array
   /** Called after suspension. Resolving acknowledges the whole interval. */
   wait?: (seconds: number, nanos: number) => void | PromiseLike<void>
+  /** Explicit file capability. Return a positive errno for a guest I/O error. */
+  readFile?: (path: string, options: { signal: AbortSignal }) =>
+    Uint8Array | { errno: number } | PromiseLike<Uint8Array | { errno: number }>
   /** Concurrent children per run, 0..16. Zero runs every task locally. */
   maxWorkers?: number
 }

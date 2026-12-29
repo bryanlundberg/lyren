@@ -10,6 +10,8 @@ resumes it. Both hosts use the same Wasm bytes.
 | None | `app.wasm` | Your host |
 | `--types` | `app.wasm`, `app.d.ts` | Your host, with types for the Wasm boundary |
 
+For `take_text` and `pour_file`, see [reading files through a Promise](files.md).
+Those modules use a synchronous control import to receive bytes or an errno.
 Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
 selects a different Wasm ABI. With `--js` it also writes `app.worker.js`.
 The examples and host contract below use the default single-threaded ABI.
@@ -164,6 +166,9 @@ function start(module: WebAssembly.Module, imports: PollImports) {
 
 ## Host contract
 
+These imports apply to a program without file reads or workers. All three
+variants use the same single-use tickets.
+
 | Binding | Wasm signature | Meaning |
 | --- | --- | --- |
 | Import `env.wait` | `(i32, i32) -> ()` | Record relative seconds and nanoseconds synchronously. Seconds are unsigned. Nanoseconds are below one billion. |
@@ -183,9 +188,10 @@ clock advances to that deadline on acknowledgment. Time spent computing
 or extra time in a late callback does not advance it. A Promise represents
 one host wait. Several futures can become ready together.
 
-Long computations can occupy the calling thread until the next wait or
-completion. Both ABIs exclude arbitrary Promise results, file and network
-operations and commands.
+Long computations can occupy
+the calling thread until the next wait or completion. The [file
+ABI](files.md#supply-a-host) accepts bytes from a host Promise. Commands,
+file writes and guest socket operations remain unsupported.
 
 ## What the module holds
 
@@ -198,7 +204,7 @@ Nothing counts the steps of the program or the depth of its calls. A program tha
 runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
 `RangeError`. The memory has 15 MiB and does not grow. A program that needs more traps.
 
-If Coda refuses a unit, or with [`--workers`](workers.md), the [poll
+For file reads, units Coda refuses or builds with [`--workers`](workers.md), the [poll
 emitter](../../compiler/backends/wasm/poll.lyr) makes the module from the [machine of a
 test](../../generate/runtime_poll.lyr) instead. Such a module takes 60 KB and more.
 
@@ -212,6 +218,10 @@ cmp "$out/app.wasm" "$out/bare.wasm"
 cmp "$out/app.wasm" "$out/raw.wasm"
 cmp "$out/parallel.wasm" "$out/manual.wasm"
 cmp "$out/parallel.wasm" "$out/typed.wasm"
+input=tests/compiler/wasm/poll/read.lyr
+"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/read.wasm"
+"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/files.wasm"
+cmp "$out/read.wasm" "$out/files.wasm"
 node --test tests/compiler/wasm/poll/poll.test.mjs
 cp tests/compiler/wasm/poll/types.mts "$out/"
 tsc --strict --noEmit --module nodenext --target es2022 "$out/types.mts"

@@ -46,7 +46,9 @@ async function drive(module, words, host, snapshot) {
         break
       case 12: return snapshot ? 0 : host.available()
       case 13: result = [1, a, b]; break
-      default: throw new Error('Unknown Lyren worker operation ' + op)
+      default:
+        if (!snapshot && op >= 14 && op <= 20) return host.control(op, a, b)
+        throw new Error('Unknown Lyren worker operation ' + op)
     }
     return 0
   }

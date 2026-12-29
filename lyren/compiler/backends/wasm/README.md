@@ -60,7 +60,10 @@ and the remaining fuel across waits. See the [host contract](../../../build/web/
 The [worker ABI](../../../build/web/workers.md#supply-a-host) replaces
 `env.wait` with `env.control` and exports private memory and three globals.
 The host copies these at operation 3. Both poll emitters share the
-dispatcher in [templates.lyr](templates.lyr).
+dispatcher in [templates.lyr](templates.lyr). For a [file-reading
+module](../../../build/web/files.md) without workers, the CLI prefixes the
+B0 image with `I` for `wasm_worker`. This selects the same control import
+and exports only `poll`. The prefix stays outside the Wasm module.
 
 ## WASI Preview 1 command
 

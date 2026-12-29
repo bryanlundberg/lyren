@@ -510,8 +510,9 @@ let load_texts : bytes -> u32 -> u32 -> bool :=
 // The first line of the program. Whoever joins it with its runtime adds
 // runtime_floats.lyr when the line says with floats, workers.files when it says
 // workers, and for a test that asks the
-// host interpret/record.lyr and test_host.lyr when it ends in with host. A second line
-// tells of a user's program that its run may touch or wait for what is outside of it.
+// host interpret/record.lyr and test_host.lyr when it ends in with host. A
+// second line marks the subset that poll can answer. In a user's program
+// it says whether a run can touch or wait for what is outside of it.
 let emit_title : bytes -> ending -> u32 :=
   | g last -> (
     let _      := emit_text g "// Generated from a full-dialect unit";
@@ -524,10 +525,12 @@ let emit_title : bytes -> ending -> u32 :=
         | false -> emit_text g " with floats"
         | true  -> emit_text g " with floats and workers";
     let _ := match true with
-      | _ when reads_record g last -> emit_text g " with host\n"
-      | _ when asks_workers g      -> emit_byte g 10
-      | _ when floats = 0          -> emit_text g ".\n"
-      | _                          -> emit_byte g 10;
+      | _ when reads_record g last -> match load_word g generate_asks with
+        | 2 -> emit_text g " with host\n// Only file reads.\n"
+        | _ -> emit_text g " with host\n"
+      | _ when asks_workers g -> emit_byte g 10
+      | _ when floats = 0     -> emit_text g ".\n"
+      | _                     -> emit_byte g 10;
     match asks_outside g last with
       | true  -> emit_text g "// It asks the host.\n"
       | false -> 0
@@ -541,14 +544,13 @@ let asks_outside : bytes -> ending -> bool :=
     | value_reported  -> false
     | program_ended _ -> match waits_for_times g with
       | true  -> true
-      | false -> load_word g generate_asks = 1
+      | false -> 0 < load_word g generate_asks
 
 // Whether the program is a test that asks the host, which a recorded run answers.
 let reads_record : bytes -> ending -> bool :=
   | g last -> match last with
     | program_ended _ -> false
-    | outcome_checked -> load_word g generate_asks = 1
-    | value_reported  -> load_word g generate_asks = 1
+    | _               -> 0 < load_word g generate_asks
 
 // Generate a parsed unit, whose program ends as asked. A recovered tree is
 // unsupported unless a scope lacks its body. Return the verdict, zero when the

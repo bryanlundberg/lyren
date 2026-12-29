@@ -1,0 +1,148 @@
+// Requests belong to the parent instance. A direct call waits for itself
+// without taking a turn. Its ID cannot be a block handle. See build/web/files.md.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let direct_read := 4294967295
+
+let host_end : bytes -> u32 :=
+  | _ -> 0
+
+let send_path : bytes -> u32 -> u32 -> u32 :=
+  | m start end -> match start = end with
+    | true  -> 0
+    | false -> (
+      let _ := host_call 15 (get (m, start)) 0;
+      send_path m (start + 1) end
+    )
+
+let begin_read : bytes -> u32 -> u32 -> u32 :=
+  | m id path -> (
+    let (start, length) := text_span m path;
+    let _ := host_call 14 id length;
+    let _ := send_path m start (start + length);
+    host_call 16 id 0
+  )
+
+let driver_file : bytes -> u32 -> u32 -> u32 :=
+  | m request path -> (
+    let _ := begin_read m request path;
+    block_put m request 6 4294967295
+  )
+
+// Only reads have a pending descriptor in a poll module. Consult the
+// same live list as loop_next so cancellation cannot leave a stale count.
+let pending_read : bytes -> u32 -> bool :=
+  | m at -> match at with
+    | 0 -> false
+    | _ when block_word m at 6 = 4294967295 -> true
+    | _                                     -> pending_read m (block_word m at 4)
+
+// A host ID is untrusted. Follow the live list, never a supplied pointer.
+let wake_read : bytes -> u32 -> u32 -> u32 :=
+  | m at id -> match at with
+    | 0 -> machine_fault m "unknown read"
+    | _ when at = id -> match block_word m at 6 with
+      | 4294967295 -> block_put m at 6 0
+      | _          -> machine_fault m "read is not pending"
+    | _              -> wake_read m (block_word m at 4) id
+
+// Read only on the winning task's turn. A cancelled task drops the
+// host result without changing a borrowed vec or allocating a text.
+let driver_cancel : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 5 with
+    | 0 -> 0
+    | _ -> host_call 20 request 0
+
+let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> match block_word m request 5 with
+    | 0    -> (0, 0, 0)
+    | kind -> (
+      let vec := match kind with
+        | 2 -> block_word m request 10
+        | _ -> 0;
+      let (tag, value) := read_answer m request kind vec;
+      let _ := driver_cancel m request;
+      (tag, value, 0)
+    )
+
+let host_text : bytes -> u32 -> (u32, u32) :=
+  | m path -> direct_file m path 3 0
+
+let host_pour_file : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path vec -> direct_file m path 2 vec
+
+// One billion is outside the range of a normalized timer fraction.
+let direct_file : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m path kind vec -> (
+    let _ := begin_read m direct_read path;
+    let _ := host_call 1 direct_read 1000000000;
+    let (tag, value) := read_answer m direct_read kind vec;
+    let _ := host_call 20 direct_read 0;
+    (tag, value)
+  )
+
+// The host returns a length or a negated errno. Bound the length before
+// any address arithmetic. Errno 27 is a file too large, 84 invalid UTF-8.
+let read_answer : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m id kind vec -> (
+    let length := host_call 18 id 0;
+    match true with
+      | _ when 2147483647 < length       -> (1, 0 - length)
+      | _ when built_capacity m < length -> (1, 27)
+      | _ when kind = 2 -> receive_bytes m id vec length
+      | _               -> receive_text m id length
+  )
+
+let receive_bytes : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m id vec length -> match vec_reserve m vec 1 length with
+    | 0 -> (
+      let used  := vec_length m vec;
+      let start := part_start m (vec_buffer m vec) used length;
+      let _     := copy_read m id start length 0;
+      let _     := block_put m vec 1 (used + length);
+      (0, length)
+    )
+    | _ -> (1, 12)
+
+let receive_text : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m id length -> (
+    let used := word_at m 28;
+    let (extent, _) := text_room length;
+    match built_capacity m - used < extent with
+      | true  -> (1, 27)
+      | false -> (
+        let start := machine_built_bytes + used;
+        let _     := copy_read m id start length 0;
+        match utf8_end m start (start + length) = start + length with
+          | true  -> (0, text_over m start length)
+          | false -> (1, 84)
+      )
+  )
+
+let copy_read : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m id start length i -> match i = length with
+    | true  -> 0
+    | false -> (
+      let _ := put (m, start + i, host_call 19 id i);
+      copy_read m id start length (i + 1)
+    )
+
+// A completed read wakes its task without advancing the logical clock.
+let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m seconds nanos idle -> match idle with
+    | 0 -> 0
+    | 1 -> (
+      let _      := poll_timer m seconds nanos;
+      let winner := match pending_read m (word_at m machine_loop_base) with
+        | false -> 0
+        | true  -> host_call 17 0 0;
+      match winner with
+        | 0 -> advance_timer m seconds nanos
+        | _ -> wake_read m (word_at m machine_loop_base) winner
+    )
+    | _ -> (
+      let _ := host_call 1 0 1000000000;
+      wake_read m (word_at m machine_loop_base) (host_call 17 0 0)
+    )

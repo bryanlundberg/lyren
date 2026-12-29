@@ -48,8 +48,14 @@ let build_poll : dialect_choice -> native_room -> u32 -> u32 :=
           | true  -> check_place child files
           | false -> 0
       );
-    let (wasm, state) := poll_program files workers;
-    let _ := poll_bindings host workers types js child;
+    let (product, state) := poll_program files workers;
+    // An I in the private cache selects the file ABI even on a cache hit.
+    // It is never part of the published module.
+    let reads := starts product "I";
+    let wasm  := match reads with
+      | true  -> slice product 1 (length product)
+      | false -> product;
+    let _ := poll_bindings host workers reads types js child;
     let _ := publish_poll place wasm;
     report_build place (length wasm) state
   )
@@ -70,19 +76,24 @@ let poll_program : bytes -> bool -> (u32, product_state) :=
     let source  := joined_source files;
     let runtime := file (sibling_path (literal "poll_runtime"));
     let rested  := file (sibling_path (literal "poll_rest"));
-    let (emitter, extra) := match workers with
-      | true  -> ("wasm_worker", file (sibling_path (literal "poll_workers")))
-      | false -> ("wasm_poll", 0);
+    let timer   := file (sibling_path (literal "poll_timer"));
+    let reads   := file (sibling_path (literal "poll_reads"));
+    let extra   := match workers with
+      | true  -> file (sibling_path (literal "poll_workers"))
+      | false -> 0;
     let checks := ["lsp_parse", "next_groups", "lsp_check", "lsp_settle", "next_run"];
-    let makers := ["next_collect", "next_generate", "c0_wide", emitter];
+    let makers := [
+      "next_collect", "next_generate", "c0_wide", "wasm_poll", "wasm_worker",
+    ];
     let passes := ["lift", "optimize", "compile_wasi"];
-    let inputs := named_tools checks (own_tools [source, runtime, rested, extra]);
+    let parts  := own_tools [source, runtime, rested, timer, reads, extra];
+    let inputs := named_tools checks parts;
     let key    := named_tools makers inputs |> named_tools passes;
     let first  := append (literal ".work/next/.cache/") (digest_of key 0);
     let (path, old) := kept_program first key;
     match length old with
       | 0 -> (
-        let wasm := poll_unit files source runtime rested extra emitter;
+        let wasm := poll_unit files source runtime rested timer reads extra;
         let (_, saved) := make_program path (wasm_bytes wasm) key;
         (saved, made)
       )
@@ -92,17 +103,17 @@ let poll_program : bytes -> bool -> (u32, product_state) :=
 // V, S and W all report main's value. S goes through Coda, and V is for a unit that one of
 // its tools refuses. W can emit away points. Link their handlers only when the generated
 // unit also defines resume.
-let poll_unit : bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | files source runtime rested extra emitter -> (
+let poll_unit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | files source runtime rested timer reads extra -> (
     let unit   := accepted_unit files source for_value;
     let plain  := valued_image files unit;
     let table  := generated files "next_collect" "" [plain];
     let inputs := [plain, table, solution unit];
     match extra with
       | 0 -> match rested_module rested inputs with
-        | 0    -> stacked_module files "V" runtime 0 emitter inputs
+        | 0    -> stacked_module files "V" runtime timer reads 0 inputs
         | wasm -> wasm
-      | _ -> stacked_module files "W" runtime extra emitter inputs
+      | _ -> stacked_module files "W" runtime timer reads extra inputs
   )
 
 // The module that Coda makes, or 0. Its program returns to the host while all tasks wait.
@@ -128,28 +139,48 @@ let is_plain : u32 -> bool :=
     | true  -> true
     | false -> starts text "// Generated from a full-dialect unit with floats\n"
 
-let stacked_module : bytes -> bytes -> u32 -> u32 -> bytes -> [u32] -> u32 :=
-  | files request runtime extra emitter inputs -> (
-    let text   := generated files "next_generate" request inputs;
-    let prefix := match true with
-      | _ when is_plain text -> runtime
-      | _ when starts text "// Generated from a full-dialect unit with workers\n" ->
-        append runtime extra
-      | _ when starts text
-          "// Generated from a full-dialect unit with floats and workers\n" ->
-        append runtime extra
-      | _ -> fail "--wasm-poll does not support external I/O.";
-    let image := assembled "c0_wide" (append prefix text);
-    assembled emitter image
+let stacked_module :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> [u32] -> u32 :=
+  | files request runtime timer reads extra inputs -> (
+    let text := generated files "next_generate" request inputs;
+    let end  := line_end (buffer text) 0;
+    let host := is (slice text (end - 10) end) " with host";
+    let last := match host with
+      | false -> end
+      | true  -> (
+        let next := line_end (buffer text) (end + 1);
+        match is (slice text (end + 1) next) "// Only file reads." with
+          | true  -> end - 10
+          | false -> fail "--wasm-poll does not support external I/O beyond file reads."
+      );
+    let prefix := match is (slice text (last - 8) last) " workers" with
+      | true  -> append runtime extra
+      | false -> runtime;
+    let driver := match host with
+      | true  -> reads
+      | false -> timer;
+    let image := assembled "c0_wide" (cat prefix driver text);
+    match host with
+      | true  -> (
+        let input := match extra with
+          | 0 -> append (literal "I") image
+          | _ -> image;
+        append (literal "I") (assembled "wasm_worker" input)
+      )
+      | false -> match extra with
+        | 0 -> assembled "wasm_poll"   image
+        | _ -> assembled "wasm_worker" image
   )
 
-let poll_bindings : poll_host -> bool -> u32 -> u32 -> u32 -> u32 :=
-  | host workers types js child -> match host with
+let poll_bindings : poll_host -> bool -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | host workers reads types js child -> match host with
     | bare_wasm -> 0
     | _ -> (
-      let (raw, script, declarations) := match workers with
-        | true  -> ("poll_worker_abi.d.ts", "poll_parallel.js", "poll_parallel.d.ts")
-        | false -> ("poll_abi.d.ts", "poll.js", "poll.d.ts");
+      let (raw, script, declarations) := match true with
+        | _ when workers ->
+          ("poll_worker_abi.d.ts", "poll_parallel.js", "poll_parallel.d.ts")
+        | _ when reads   -> ("poll_io_abi.d.ts", "poll.js", "poll.d.ts")
+        | _              -> ("poll_abi.d.ts",    "poll.js", "poll.d.ts");
       let abi := file (sibling_path (literal raw));
       match host with
         | js_host -> (

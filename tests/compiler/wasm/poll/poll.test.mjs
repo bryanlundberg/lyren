@@ -199,10 +199,202 @@ test('a unit that Coda refuses gets the machine of a test', async () => {
   assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
 })
 
-test('invalid input and host I/O produce no artifacts', () => {
+const read = 'tests/compiler/wasm/poll/read.lyr'
+
+test('the raw file ABI uses the same bytes and accepts one completion', async () => {
+  build(read, 'auto', '--js')
+  build(read, 'manual')
+  build(read, 'declared', '--types')
+  assert.deepEqual(bytes('auto'), bytes('manual'))
+  assert.deepEqual(bytes('auto'), bytes('declared'))
+  assert.match(readFileSync(file('declared.d.ts'), 'utf8'), /control\(op:/)
+  const module = new WebAssembly.Module(bytes('manual'))
+  assert.deepEqual(WebAssembly.Module.exports(module), [{ name: 'poll', kind: 'function' }])
+  const output = [], path = []
+  let id, released, reply
+  const { poll } = (await WebAssembly.instantiate(module, { env: {
+    control(op, a, b) {
+      switch (op) {
+        case 14: id = a; assert.equal(b, 9); break
+        case 15: path.push(a); break
+        case 16: assert.equal(a, id); break
+        case 1: assert.deepEqual([a, b], [0, 1_000_000_000]); break
+        case 17: return id
+        case 18: assert.equal(a, id); return reply.length
+        case 19: assert.equal(a, id); return reply[b]
+        case 20: released = a; break
+        default: assert.fail('unknown operation ' + op)
+      }
+      return 0
+    },
+    write(byte) { output.push(byte) },
+  } })).exports
+  const ticket = poll(0)
+  assert.ok(ticket > 0)
+  assert.equal(Buffer.from(path).toString(), 'hello.txt')
+  reply = Buffer.from('hello')
+  assert.equal(poll(ticket), 0)
+  assert.equal(released, id)
+  assert.equal(Buffer.from(output).toString(), 'value ok "hello"\n')
+  assert.throws(() => poll(ticket), WebAssembly.RuntimeError)
+})
+
+test('pour_file appends raw bytes only after a successful read', async () => {
+  build('tests/compiler/wasm/poll/read_bytes.lyr', 'octets', '--js')
+  const { run } = await import(pathToFileURL(file('octets.js')))
+  const invoke = reply => run({ wasm: bytes('octets'), readFile: () => reply })
+  assert.equal(await invoke(Uint8Array.of(128, 255)), 'value (ok 2, some 255, some 128)\n')
+  assert.equal(await invoke({ errno: 2 }), 'value (err 2, none, none)\n')
+  assert.equal(await invoke(new Uint8Array(9)), 'value (err 12, none, none)\n')
+  assert.equal(await invoke(new Uint8Array(16385)), 'value (err 27, none, none)\n')
+  await assert.rejects(invoke({ errno: 0 }), TypeError)
+})
+
+function readTasks(name, expression, workers = false) {
+  writeFileSync(file(name + '.lyr'), `let env.core.(
+  mem.(ref), num.(u32), result.(err, ok, result),
+  task.(async, fork, future, join, race, scope), text.(string),
+)
+
+let take_text : ref string -> result string u32 / async, fs.read
+
+let pass_time : u32 -> u32 -> () / async
+
+let read : ref string -> u32 / async, fs.read :=
+  | path -> match take_text path with
+    | ok _  -> 7
+    | err e -> e
+
+let main :=
+  | () -> ${expression}
+`)
+  build(file(name + '.lyr'), name, '--js', null, workers)
+  return import(pathToFileURL(file(name + '.js')))
+}
+
+test('join keeps results in input order when the second read resolves first',
+  { timeout: 5000 }, async () => {
+    const { run } = await readTasks('join', '(join (future (read "α"), future (read "b"))).await')
+    const first = Promise.withResolvers()
+    const requests = []
+    const output = await run({ wasm: bytes('join'), wait: assert.fail, readFile(path) {
+      requests.push(path)
+      if (path === 'α') return first.promise
+      setImmediate(() => first.resolve(new Uint8Array()))
+      return { errno: 3 }
+    } })
+    assert.deepEqual(requests, ['α', 'b'])
+    assert.equal(output, 'value (7, 3)\n')
+  })
+
+test('race cancels the losing read and ignores a late rejection', async () => {
+  const { run } = await readTasks('race',
+    '(race (future (read "a"), future (pass_time 1 0; u32 42))).await')
+  let signal
+  const late = Promise.withResolvers()
+  const answer = await run({ wasm: bytes('race'), wait: async () => {},
+    readFile(_, options) { signal = options.signal; return late.promise },
+  })
+  assert.equal(answer, 'value 42\n')
+  assert.equal(signal.aborted, true)
+  late.reject(new Error('cancelled'))
+  await new Promise(resolve => setImmediate(resolve))
+  const response = await run({ wasm: bytes('race'), wait: () => new Promise(() => {}),
+    async readFile(_, { signal }) {
+      const fetched = await fetch('data:text/plain,ok', { signal })
+      return new Uint8Array(await fetched.arrayBuffer())
+    },
+  })
+  assert.equal(response, 'value 7\n')
+})
+
+test('a completed read leaves the pending deadline in place', async () => {
+  const { run } = await readTasks('deadline',
+    '(join (future (read "a"), future (pass_time 1 0; u32 42))).await')
+  let waits = 0
+  const output = await run({ wasm: bytes('deadline'), readFile: () => new Uint8Array(),
+    wait(s, ns) {
+      assert.deepEqual([s, ns], [1, 0])
+      waits++
+      return new Promise(resolve => setImmediate(resolve))
+    },
+  })
+  assert.equal(output, 'value (7, 42)\n')
+  assert.equal(waits, 1)
+})
+
+test('a read stays on the parent beside a real worker', async t => {
+  const { run } = await readTasks('parent', `with (scope 3) (
+    let a := fork (future (read "test"));
+    let b := fork (future (u32 10));
+    a.await + b.await
+  )`, true)
+  let count = 0
+  function spawn() { count++ }
+  process.on('worker', spawn)
+  t.after(() => process.off('worker', spawn))
+  for (const maxWorkers of [0, 2]) {
+    assert.equal(await run({ wasm: bytes('parent'), maxWorkers,
+      readFile: async () => ({ errno: 2 }) }), 'value 12\n')
+    assert.equal(count, maxWorkers ? 1 : 0)
+  }
+})
+
+test('a direct read waits for its own reply and preserves empty text', async () => {
+  const source = readFileSync(read, 'utf8').replace('/ async, fs.read', '/ fs.read')
+  writeFileSync(file('direct.lyr'), source)
+  build(file('direct.lyr'), 'direct', '--js')
+  const { run } = await import(pathToFileURL(file('direct.js')))
+  const wasm = bytes('direct')
+  const readFile = async () => new Uint8Array()
+  assert.equal(await run({ wasm, readFile, wait: assert.fail }), 'value ok ""\n')
+})
+
+test('a file Promise resumes the guest with text or an I/O error', async () => {
+  build(read, 'read', '--js')
+  const { run } = await import(pathToFileURL(file('read.js')))
+  const wasm = bytes('read')
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const output = run({ wasm, wait: assert.fail, readFile(path) {
+    started.resolve(path)
+    return gate.promise
+  } })
+  assert.equal(await started.promise, 'hello.txt')
+  gate.resolve(new TextEncoder().encode('hello'))
+  assert.equal(await output, 'value ok "hello"\n')
+  assert.equal(await run({ wasm, readFile: async () => Uint8Array.of(255) }),
+    'value err 84\n')
+  assert.equal(await run({ wasm, readFile: () => ({ errno: 2 }) }), 'value err 2\n')
+  await assert.rejects(run({ wasm }), /readFile/)
+  const reason = new Error('unavailable')
+  await assert.rejects(run({ wasm, readFile: async () => { throw reason } }),
+    error => error === reason)
+})
+
+test('invalid input and unsupported host I/O produce no artifacts', () => {
   writeFileSync(file('bad.lyr'), 'let main := | () -> unknown_name\n')
   build(file('bad.lyr'), 'bad', '--js', /unknown_name/)
   build('tests/next/host/spoiled.lyr', 'host', '--js', /external I\/O/)
+})
+
+test('a file read cannot enable a write in either order', () => {
+  const calls = ['take_text "a"', 'put_text "b" "value"']
+  for (const name of ['read_first', 'write_first']) {
+    writeFileSync(file(name + '.lyr'), `let env.core.(
+  mem.(ref), num.(u32), result.(result), text.(string),
+)
+
+let take_text : ref string -> result string u32 / fs.read
+
+let put_text : ref string -> ref string -> result () u32 / fs.write
+
+let main :=
+  | () -> (${calls.join(', ')})
+`)
+    build(file(name + '.lyr'), name, '--js', /external I\/O beyond file reads/)
+    calls.reverse()
+  }
 })
 
 test('installed driver resolves imports and reuses Wasm across binding modes', async () => {
