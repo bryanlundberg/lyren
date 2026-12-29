@@ -129,7 +129,10 @@ let totals : bytes -> u32 :=
   )
 
 let report_count : bytes -> u32 -> u32 :=
-  | b first -> match read_count b first with
+  | b first -> count_or_fail (read_count b first)
+
+let count_or_fail : count_result -> u32 :=
+  | result -> match result with
     | count_value n  -> n
     | bad_digit      -> fail "Expected decimal input.\n"
     | count_overflow -> fail "Measurement exceeds u32.\n"
@@ -143,26 +146,32 @@ let phase_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | missing_pass    -> fail "Expected pass\n"
       | missing_pending -> fail "Expected pending\n"
       | phase_ready (name, pending, stop) -> (
-        let p := report_count b (name + 1);
-        let q := report_count b pending;
-        let _ := comma n;
-        let _ := quoted b i name;
-        let _ := raw ":{\"pass\":";
-        let _ := out (digits p);
-        let _ := raw ",\"pending\":";
-        let _ := out (digits q);
-        let _ := raw "}";
-        match stop = end with
-          | true  -> (
-            let _ := raw "},\n\"claims\":{\"pass\":";
-            let _ := out (digits (passed_so_far + p));
-            let _ := raw ",\"pending\":";
-            let _ := out (digits (pending_so_far + q));
-            raw "}"
-          )
-          | false ->
-            phase_rows b (stop + 2) end (n + 1) (passed_so_far + p) (pending_so_far + q)
+        let pair := count_phase b (name + 1) pending passed_so_far pending_so_far;
+        write_phase b i name stop end n pair
       )
+
+let write_phase : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> phase_counts -> u32 :=
+  | b i name stop end n pair -> match pair with
+    | phase_error error -> count_or_fail error
+    | phase_totals (p, q, passed, waiting) -> (
+      let _ := comma n;
+      let _ := quoted b i name;
+      let _ := raw ":{\"pass\":";
+      let _ := out (digits p);
+      let _ := raw ",\"pending\":";
+      let _ := out (digits q);
+      let _ := raw "}";
+      match stop = end with
+        | true  -> (
+          let _ := raw "},\n\"claims\":{\"pass\":";
+          let _ := out (digits passed);
+          let _ := raw ",\"pending\":";
+          let _ := out (digits waiting);
+          raw "}"
+        )
+        | false ->
+          phase_rows b (stop + 2) end (n + 1) passed waiting
+    )
 
 let rules_for : u32 -> u32 -> u32 :=
   | dir lists -> (

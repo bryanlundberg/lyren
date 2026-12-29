@@ -113,6 +113,9 @@ bad digit before the size check.
 The [phase check](parse/check_phases.lyr) covers both entries in
 `syntax 86 pass and 0 pending, run 1 pass and 20 pending` and distinguishes
 a truncated field from a wrong pass or pending label.
+The [totals check](parse/check_totals.lyr) adds the two phases to get
+87 passes and 20 pending claims. It checks wrapping addition and the
+first error when both counts are malformed.
 
 The [evidence check](parse/check_evidence.lyr) exercises the four counts
 and the two witness columns of the [coverage report](../coverage.lyr).
