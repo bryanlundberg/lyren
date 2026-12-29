@@ -10,6 +10,7 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, put, size)
 let env.std.num.digits.(decimal)
+let env.std.text.rules.byte_runs.(fill_bytes)
 let env.deps.compiler.layout.(representation, atomic, box, boolean, fin, float, option)
 let env.deps.compiler.layout.(packed, pair, pointer, reference, uint)
 let env.deps.compiler.layout.(align_of, layout_of, offset_of, size_of)
@@ -266,21 +267,13 @@ let drop_case : u32 -> bytes :=
   | i -> match i with
     | 0 -> words.drops (words.fin_and_box 0) (bytes_with 16 8 8) (alloc 0)
     | 1 -> (
-      let mask := first_initialized (alloc 16) 8;
+      let mask := marked (alloc 16) 0 8;
       words.drops (words.fin_and_box 0) (bytes_with 16 8 8) mask
     )
     | 2 -> words.drops (words.fin_and_box 0) (bytes_with 16 0 7) (alloc 0)
     | _ -> (
       let carrier := option (pair (box (uint 64), uint 8));
-      words.drops carrier (alloc 16) (first_initialized (alloc 16) 8)
-    )
-
-let first_initialized : bytes -> u32 -> bytes :=
-  | mask k -> match k with
-    | 0 -> mask
-    | _ -> (
-      let _ := put (mask, k - 1, 1);
-      first_initialized mask (k - 1)
+      words.drops carrier (alloc 16) (marked (alloc 16) 0 8)
     )
 
 let read_case : u32 -> bytes :=
@@ -298,13 +291,17 @@ let read_case : u32 -> bytes :=
     | 4 -> boolean_byte 3
     | _ -> words.decimal_reading (read_value sysv64 (option (float 32)) (tagged_nan 0))
 
+// Mark just [from, stop). An invalid write traps as put did.
 let marked : bytes -> u32 -> u32 -> bytes :=
-  | mask from stop -> match stop - from with
-    | 0 -> mask
-    | _ -> (
-      let _ := put (mask, from, 1);
-      marked mask (from + 1) stop
-    )
+  | mask from stop -> (
+    let (fits, _) := fill_bytes mask 1 (stop - from) from;
+    match fits with
+      | true  -> mask
+      | false -> (
+        let _ := write 256;
+        mask
+      )
+  )
 
 // Some 42 of option (uint 64): tag 1 at byte 0, seven padding bytes, then
 // the payload. The first mask leaves the padding uninitialized, the second
