@@ -20,12 +20,27 @@ let place_open := 8
 let is_mutable : bytes -> u32 -> bool :=
   | e found -> opposite (get (e, elaborate_open + found) < place_mutable)
 
-// A named call with a vec as its second argument may be a helper that
-// returns only after a successful push or append. This state in the low two bits
-// (used for number ranges on integers) asks for a proof, never grants one.
-// The settling filter checks the body and any intervening writes.
-let possible_growth := 3
+// A resize may leave a provable lower bound. This state in the low two
+// bits (used for number ranges on integers) asks for a proof, never grants
+// one. The settling filter checks the operation and any intervening writes.
+let possible_length := 3
 
+// A pop or truncate lends its target exclusively. For a mutable local,
+// let the settling filter relate the resulting length to its old one.
+let note_shrunk_vec : bytes -> bytes -> vec_member -> u32 -> u32 :=
+  | b e member argument -> (
+    let found := match member with
+      | pops -> named_local b e argument
+      | cuts -> named_local b e (next_sibling b argument)
+      | _    -> 0;
+    match found with
+      | 0 -> 0
+      | _ when noted_zero e found = 1 -> 0
+      | _ when is_mutable e found     -> note_zero e found possible_length
+      | _                             -> 0
+  )
+
+// A named helper may return only after a successful push or append.
 let note_vec_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head first -> match true with
     | _ when elaborate_failed e -> 0
@@ -36,7 +51,7 @@ let note_vec_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
       | target when 0 < next_sibling b target -> 0
       | target when named_vec b e target = 0  -> 0
       | _ when opposite (may_grow b e head)   -> 0
-      | target -> note_zero e (named_local b e target) possible_growth
+      | target -> note_zero e (named_local b e target) possible_length
 
 let may_grow : bytes -> bytes -> u32 -> bool :=
   | b e head -> (

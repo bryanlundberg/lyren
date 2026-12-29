@@ -308,6 +308,13 @@ immutable local whose value it already knows. To read `xs[1]` afterwards,
 the guard must put [both lengths above one](../../tests/soundness/numbers/truncate_length_twin.lyr).
 An upper limit greater than the old length cannot grow the vec.
 
+A pop or truncate takes an exclusive loan of a mutable local. If the
+signature omits the bounds effect, the reader can still prove a later
+index using the new length, as for these
+[two displaced vecs](../../tests/soundness/numbers/pop_displaced_twin.lyr).
+[Truncating to zero](../../tests/soundness/numbers/pop_displaced.lyr)
+leaves no proof for the first element. An inferred row keeps the effect.
+
 Both rules also apply to a vec at a numeral index of a mutable local.
 The reader checks the outer index each time and records the inner length
 by local and index in [the field table](field_lengths.lyr). For example,
