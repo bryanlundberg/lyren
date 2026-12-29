@@ -34,7 +34,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | [`char`](../.x/spec/14-data.md), its literals, patterns and comparisons | The Unicode scalar as a `u32` |
 | `u1` to `u32`, `i1` to `i32`, `fin n` | `u32`. A signed number has its sign bit in all bits above it, so `-1` is 4294967295 in each type. |
 | `+`, `-` and `*` on fewer than 32 bits | The operation in `u32` and `%` by the span of the type |
-| `&`, `\|`, `^`, `~`, `<<` and unsigned `>>` on integers of at most 32 bits | Helpers `word_and`, `word_or`, `word_xor` and `word_power` (added with the first use), subtraction from all ones for `~`, and `*` or `/` by a power of two for shifts, wrapping narrow `<<` |
+| `&`, `\|`, `^`, `~`, `<<` and `>>` on integers of at most 32 bits | Helpers `word_and`, `word_or`, `word_xor` and `word_power` (added with the first use), subtraction from all ones for `~`, and `*` or `/` by a power of two for shifts, wrapping narrow `<<`. Signed `>>` calls `word_shr` to copy the sign bit. |
 | `<` and `>` on signed numbers | Both sides with half a span added, which orders the patterns as the numbers |
 | `≤`, `≥`, `∧`, `∨`, `¬` | Matches on `<`, `>` or the first operand |
 | A tuple with or without labels | A tuple with the same labels |
