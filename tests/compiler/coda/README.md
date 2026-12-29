@@ -55,6 +55,19 @@ seeds to lanes so the minimum counts for acceptance still apply to each range.
 The counts in the output of the lanes add up to the totals. The lines of a lane
 stand together, and the last ones before `exit` name the case that failed.
 
+When a lane [wraps a request](graph/modules.lyr), it keeps the disassembly
+of each fixed `of.NAME.cw` beside that module. The next request still runs
+the wrapper and assembler. A generated module can change at the same path,
+so it goes through the disassembler every time.
+
+To check this part alone, compare the bytes of `program.cw` for each request
+of [runs.txt](graph/runs.txt), [arithmetic.txt](graph/arithmetic.txt) and
+[sends.txt](graph/sends.txt) that reaches `wrap_run`. Use a fresh directory
+for each lane. To check the other path, put the assembled `basics` and then
+`word_order` in `numbers.cw` in one directory. Wrap `100 add 2147483647 1`
+and then `300 tight 7 0`. Each must match the program from its named module.
+The truncated `cut` must still fail in the disassembler.
+
 For a case outside a table, use `once` of [suite.lyr](suite.lyr) with a number
 or assign the case to a lane. Otherwise every lane answers it.
 
