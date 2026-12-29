@@ -63,10 +63,12 @@ let refused : str -> exit / io :=
 
 let replay : bytes -> () / io, fail str, diverge :=
   | input -> (
-    let (rows, fixtures, count) := sections input (slice.len input);
+    let (rows, fixtures, count, replies) := sections input (slice.len input);
     let matched := check_rows input rows rows fixtures 0;
     match count - matched with
-      | 0 -> emit (bytes "defaults: every fixture checked against its row\n")
+      | 0 when replies = matched ->
+        emit (bytes "defaults: every fixture checked against its row\n")
+      | 0 -> fail "verdict: no fixture for a reply"
       | _ -> fail "fixtures: a fixture has no row or two rows"
   )
 
@@ -158,14 +160,16 @@ let part_end : bytes -> part -> u32 -> u32 -> u32 / diverge :=
   )
   | _ _ _ stop -> stop
 
-// The first line that starts with a brace, or n.
-let first_row : bytes -> u32 -> u32 -> u32 / diverge :=
-  | input i n when i < n ∧ i < slice.len input -> (
+// Count nonempty replies while finding the first row. A verdict for
+// an unknown or pending id cannot be found by walking the fixtures.
+let first_row : bytes -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | input i n replies when i < n ∧ i < slice.len input -> (
     match input[i] with
-      | 123 -> i
-      | _   -> first_row input (part_end input whole_line i n + 1) n
+      | 123 -> (i, replies)
+      | 10  -> first_row input (i + 1) n replies
+      | _   -> first_row input (part_end input whole_line i n + 1) n (replies + 1)
   )
-  | _ _ n -> n
+  | _ _ n replies -> (n, replies)
 
 let bytes_match : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
   | _ _ _ _ 0 -> true
@@ -228,11 +232,11 @@ let same_part : bytes -> u32 -> u32 -> (u32, u32) -> bool / diverge :=
 
 // The two cut points delimit verdicts, rows and fixtures. Count the
 // headers independently of the rows so an extra fixture fails the replay.
-let sections : bytes -> u32 -> (u32, u32, u32) / diverge :=
+let sections : bytes -> u32 -> (u32, u32, u32, u32) / diverge :=
   | input n -> (
-    let rows     := first_row    input 0    n;
+    let (rows, replies) := first_row input 0 n 0;
     let fixtures := first_source input rows n;
-    (rows, fixtures, source_count input fixtures n 0)
+    (rows, fixtures, source_count input fixtures n 0, replies)
   )
 
 let marker : bytes := bytes "// row "
