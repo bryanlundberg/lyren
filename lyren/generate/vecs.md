@@ -79,6 +79,12 @@ value (2, 2, 7, 11)
   `(put rows[i]) empty`, the type of `empty` arrives after the index has
   run. In `(change empty) rows[i]` it is already known. In each case the
   generator updates the type of the local `rows` without running `i` again.
+  In [`((put ()) rows[i]) empty`](../../tests/compiler/placement/values/vec_partial_rows.lyr)
+  it pairs each group of arguments with the next inputs of `put`. The
+  type of the third input then reaches the row lent to the second.
+  With `let f := put ()`, [open_vecs.lyr](open_vecs.lyr) checks that
+  `f` calls the same function and already holds one input. It can then
+  match `rows[i]` in `(f rows[i]) empty` to the second input of `put`.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena

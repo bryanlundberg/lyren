@@ -47,29 +47,62 @@ let meet_row : bytes -> bytes -> u32 -> u32 -> u32 :=
         )
     )
 
-// In put rows[i] empty and (put rows[i]) empty, the second input can
-// settle the type of the first one after its place has been passed.
-let meet_first_row :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b node code ty row first argument -> (
-    let head   := unwrapped b (first_child b node);
-    let target := match supplied_count g ty with
-      | 0 -> argument
-      | 1 when node_kind b head = tree_apply -> (
-        let name := first_child b head;
-        match declared_head g b (unwrapped b name) = code with
-          | true  -> next_sibling b name
-          | false -> 0
-      )
-      | _                                    -> 0;
-    match row_owner g b target with
-      | 0                -> 0
-      | _ when first = 0 -> 0
-      | rows -> (
-        let expected := expected_input g b row first;
-        match is_storage expected with
-          | true  -> meet_row g b rows (owned_in expected)
-          | false -> 0
+// A later argument can tell the element type of an earlier rows[i].
+// Walk the arguments against the settled inputs without running them again.
+// Return the first input left for the next group.
+let meet_row_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b row pattern argument -> match true with
+    | _ when pattern = 0         -> 0
+    | _ when argument = 0        -> pattern
+    | _ when generation_failed g -> 0
+    | _ -> (
+      let _ := match row_owner g b argument with
+        | 0 -> 0
+        | _ when takes_erased b pattern     -> 0
+        | _ when dictionary_input b pattern -> 0
+        | rows -> (
+          let expected := expected_input g b row pattern;
+          match is_storage expected with
+            | true  -> meet_row g b rows (owned_in expected)
+            | false -> 0
+        );
+      meet_row_inputs g b row (next_sibling b pattern) (next_sibling b argument)
+    )
+
+// With f := put (), the first argument of f belongs to the second input
+// of put. Only skip inputs that the same function already holds.
+let row_input_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b first code name held -> (
+    let ty := path_type g b name;
+    match true with
+      | _ when is_function ty -> match true with
+        | _ when opposite (shape_code g ty = code) -> 0
+        | _ when supplied_count g ty = held        -> input_after b first held
+        | _                                        -> 0
+      | _ when 0 < held -> 0
+      | _ when declared_head g b name = code -> first
+      | _                                    -> 0
+  )
+
+// In ((put ()) rows[i]) empty, the function holds two arguments in two
+// groups. Match the prefix before pairing each group with its inputs.
+let meet_held_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row first code node held -> (
+    let call := unwrapped b node;
+    match true with
+      | _ when node_kind b call = tree_name -> row_input_start g b first code call held
+      | _ when held = 0 -> 0
+      | _ when opposite (node_kind b call = tree_apply) -> 0
+      | _ -> (
+        let head  := first_child b call;
+        let args  := next_sibling b head;
+        let count := siblings b args 0;
+        match held < count with
+          | true  -> 0
+          | false -> (
+            let pattern := meet_held_rows g b row first code head (held - count);
+            meet_row_inputs g b row pattern args
+          )
       )
   )
 
