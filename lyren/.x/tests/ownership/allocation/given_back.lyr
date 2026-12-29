@@ -1,0 +1,161 @@
+// MEM.ALLOC - chapter 25, Regions and checking: a callee of one clause without a guard,
+// whose patterns take each input whole and whose body names one of them, gives back the
+// argument for that input. It reads no other input, so the call keeps nothing of the
+// others and nothing that serves it, see unread_inputs.lyr: the result keeps the arena
+// of that argument for sure. A box of a local arena given back may not leave the
+// sequence of the arena, as MEM.ALLOC.820 in unread_inputs.lyr shows for a signed
+// callee. Inside the sequence it may be read.
+
+// The same with the types written in the patterns. The generator rejects it too.
+let given_back_typed := (
+  id := "MEM.ALLOC.822",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose :=
+      | (x : box u32) (y : box u32) -> y
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          choose (box 1) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 13, text := "choose (box 1) near"),
+    message := "choose (box 1) near gives back the box of a, which ends first.",
+  ),
+)
+
+// A pattern that binds no name takes its input whole too, as the pair of _ does here and
+// the 15 numbers of the placement program owners_escape do.
+let given_back_behind_pair := (
+  id := "MEM.ALLOC.823",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose : (u32, u32) -> box u32 -> box u32 -> box u32 :=
+      | (_, _) x y -> y
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          choose (1, 2) (box 1) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 13, text := "choose (1, 2) (box 1) near"),
+    message := "choose gives back the box of a, which ends first.",
+  ),
+)
+
+// The control: the box of a that choose gives back is read while a lives. choose drops
+// the box of the heap when it ends, and main the box of a.
+let given_back_read := (
+  id := "MEM.ALLOC.824",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose : box u32 -> box u32 -> box u32 :=
+      | x y -> y
+
+    let main :=
+      | () -> (
+        let a    := arena 4;
+        let near := with alloc a
+          box 2;
+        let kept := choose (box 1) near;
+        inside kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// Pending: the clauses give back different inputs, so the result only may keep a, and
+// the checker leaves the call unsupported. The generator rejects it for region.
+let given_back_by_clause := (
+  id := "MEM.ALLOC.825",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let pick : u32 -> box u32 -> box u32 -> box u32 :=
+      | 0 x _ -> x
+      | _ _ y -> y
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          pick 1 (box 1) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 14, text := "pick 1 (box 1) near"),
+    message := "pick 1 (box 1) near gives back the box of a, which ends first.",
+  ),
+)
+
+// Pending: the clause gives back a part of its input, which the pattern takes apart, so
+// the checker leaves the call unsupported. The generator rejects it for region.
+let given_back_part := (
+  id := "MEM.ALLOC.826",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let first : (box u32, u32) -> box u32 :=
+      | (b, _) -> b
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          first (near, 1)
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 13, text := "first (near, 1)"),
+    message := "first (near, 1) gives back the box of a, which ends first.",
+  ),
+)

@@ -21,6 +21,8 @@ arena must not hide the one in question, and region_labelled, where a label is s
 like the place. The suite also writes a program with 1000 writes before the one that
 escapes, which must not use up the steps of the checker. See
 [a write that surely escapes](../../../lyren/elaborate/regions.md#a-write-that-surely-escapes).
+region_given is rejected as well, since `id` gives back the box of `p` whole and the
+older cell takes it, see [what is rejected](../../../lyren/elaborate/regions.md#what-is-rejected).
 
 Seven more cases, from region_write to region_match, leave by a write or by
 the result of a call, as MEM.ALLOC.034 to MEM.ALLOC.055 of the
@@ -35,9 +37,8 @@ In the others a value holds the arena or the box, as in the
 may raise a box of its caller's arena in case region_raised, store one in an
 older cell in cases region_lent and region_await, and give one in cases
 region_applied, region_field and region_partial. The box that a call gives may
-lie in the arena or not in cases region_two, region_older, region_given,
-region_nested and region_result, and so may the one that the function of
-region_arms gives. In case region_passed a call returns the arena that it was given, and
+lie in the arena or not in cases region_two, region_older, region_nested and
+region_result, and so may the one that the function of region_arms gives. In case region_passed a call returns the arena that it was given, and
 in cases region_hidden and region_initial no type shows that a call makes one.
 In case region_task nobody awaits a task that uses an arena of its scope's
 body, and in case region_forked a failure may leave a task to the scope before

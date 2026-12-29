@@ -72,6 +72,16 @@ that leaves the local arena:
   callee or a local of the caller with the constructor's name hides it, and a call
   that leaves inputs builds nothing yet. See `builds_anew` in
   [storage.lyr](storage.lyr).
+- A call that gives back a box or a tree of such an arena that it was given: the callee
+  has one clause without a guard, whose patterns take each input whole and whose body
+  names one of them, and the call gives every input and no more. The callee reads no
+  other input, so what their arguments brought is gone, see
+  [inputs that a callee never reads](#inputs-that-a-callee-never-reads), and the result
+  keeps what is left for sure, as `choose (box 1) near` does for
+  `choose := | x y -> y` in MEM.ALLOC.820 and 822 and behind a pair of `_` in 823, see
+  [given_back.lyr](../.x/tests/ownership/allocation/given_back.lyr). Clauses that give
+  back different inputs, or a part of one, only may keep it (MEM.ALLOC.825, 826). See
+  `made_by_call` in [storage.lyr](storage.lyr).
 - A call that builds such a tree in a scope of the provider that it is given, as
   `build a` for `build := | (p : provider) -> with alloc p (sample ())`, also behind
   `let _ := with (alloc p);`. Each clause of the callee, or each arm of a match that
@@ -458,18 +468,19 @@ unsupported `region`, also in some correct programs:
   ([MEM.ALLOC.813](../.x/tests/ownership/allocation/builder_bindings.lyr)), or where
   that call gives the value of a declaration and meets its type first, which notes no
   arena ([MEM.ALLOC.795](../.x/tests/ownership/allocation/builders.lyr)), or where its
-  clauses serve from two providers that it is given (MEM.ALLOC.809), or where a call
-  gives back a box of the arena, as MEM.ALLOC.820 in
-  [unread_inputs.lyr](../.x/tests/ownership/allocation/unread_inputs.lyr) does. So
-  does a call under `let _ := with (alloc p);` whose callee may give something else in
-  some clause, as its input: a call only may keep what serves it then.
+  clauses serve from two providers that it is given (MEM.ALLOC.809), or where its
+  clauses give back a box of the arena in one clause and another input in the next, as
+  MEM.ALLOC.825 in [given_back.lyr](../.x/tests/ownership/allocation/given_back.lyr)
+  does. So does a call under `let _ := with (alloc p);` whose callee may give something
+  else in some clause, as its input: a call only may keep what serves it then.
 - A write moves the box into an older cell that a later expression names again, before
   the end of an arena that a local owns or anywhere for one without a name. That
   expression may move the cell or overwrite the box.
 - A write moves the box into an older cell of which something else keeps a loan.
 - A call gives a box that may lie in the arena or not: it takes several
-  providers, gives back a box that it was given, requests from the scope
-  around it, or gives a result, an option or a sum of a box.
+  providers, gives back a box that it was given in some clause or out of a part of an
+  input, requests from the scope around it, or gives a result, an option or a sum of a
+  box.
 - A result both of whose sides may keep storage, as `result (box u32) (box u32)`,
   where it meets a written type or comes from the arms of a match: those only may keep
   what they bring, and the checker rebuilds a result around one stored side alone, see
