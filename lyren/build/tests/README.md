@@ -356,6 +356,16 @@ Expect one entry and one KiB released, a budget line of `1`, all 1,024
 numbered notes in order and an empty line. The only path is
 `/w/linked/tiny` followed by a zero byte. Repeat with the log at the end.
 
+### Count a zero-size release
+
+With a 1 KiB budget, root `/w/` and an empty graph, write the notes
+`linked/a`, `linked/b`, `linked/c` in that order. After the empty line,
+list `1 /w/linked/b`, `0 /w/linked/a` and `1 /w/linked/c`. Releasing
+`a` counts as an entry but frees no space. Only after releasing `b`
+does the cache fit. Expect two entries, one KiB freed, a budget of
+one and just the note `linked/c`. The two zero-terminated paths appear
+in listing order, `/w/linked/b` before `/w/linked/a`.
+
 ### Rebuild the eviction filter after edits
 
 The packed driver could build `//driver:evict` from scratch and reuse it, yet
