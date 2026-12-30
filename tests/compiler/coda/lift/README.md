@@ -30,6 +30,13 @@ With input `three.` the image and module must write `5` and spend the
 same units. With a budget of 100 they must both run out before writing.
 A different operand in the called copy must again exceed the limit.
 
+Two nine-record wrappers at 73,955 and 73,964 bring the full image
+to 4,096 functions. They pass zero to 246 and 299 respectively. The
+second wrapper is called. Both the earlier callee and its caller must
+share for this image to fit. With input `three.` the image and module
+write `5` and spend 1,838 units. Changing the second wrapper's argument
+at 73,968 to one must give `unsupported size` again.
+
 In [reenter.lyr](programs/reenter.lyr), append 4,093 copies of the entry
 body and redirect the recursive call at 295 to the first copy at 313.
 The two buffers must remain distinct. For input `AB` the image, `F` and

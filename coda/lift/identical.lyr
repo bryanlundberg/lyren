@@ -1,8 +1,8 @@
 // If function numbering runs out, share called copies of a short
 // straight-line body. Keep all B0 positions. In particular an import
 // is a function of its position, never a candidate even if its stub
-// has the same bytes. Only calls to the exact same addresses compare
-// equal. There are no branches with targets relative to the body.
+// has the same bytes. A call can also name a proven earlier alias.
+// There are no branches with targets relative to the body.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -44,7 +44,7 @@ let {pub} earlier : bytes -> u32 -> u32 -> u32 :=
     | size when 64 < size -> 0
     | _ -> match imports.starting_at b first with
       | imports.at _    -> 0
-      | imports.nowhere -> match bucket b first end 1 with
+      | imports.nowhere -> match bucket b first first end 1 with
         | 0    -> 0
         | slot -> lookup b first end slot
 
@@ -53,23 +53,46 @@ let lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0   -> (let _ := cells.store4 b slot first; 0)
     | old -> match get (b, room.join_rows + first) with
       | 0 -> 0
-      | _ -> match equal b old first end with
+      | _ -> match equal b old first 0 (end - first) with
         | false -> 0
         | true  -> cells.load b (room.ways + 2 * old)
 
-let bucket : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end h -> match i with
+// Only heads strictly before this body have their final numbers.
+// The first walk may have left provisional tags on later functions.
+// Resolve a call through its retained head, keeping the record number
+// for runtime calls, forward references and all other operands.
+let operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first i op -> (
+    let x := image.operand b i;
+    match op with
+      | 14 when x < first -> (
+        let n := cells.load b (room.ways + 2 * x) - room.head_tag;
+        match n < room.most_functions with
+          | true  -> cells.load4 b (room.heads + 4 * n) % room.head_base
+          | false -> x
+      )
+      | _                 -> x
+  )
+
+let bucket : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first i end h -> match i with
     | _ when i = end -> room.rows + 4 * (h / 262144)
     | _ -> match image.code_at b i with
       | 12 -> 0
       | 13 -> 0
-      | op -> bucket b (i + 1) end ((h + op) * 16777619 + image.operand b i)
+      | op -> (
+        let next := (h + op) * 16777619 + operand b first i op;
+        bucket b first (i + 1) end next
+      )
 
-let equal : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b old i end -> match true with
-    | _ when i = end -> true
-    | _ when image.code_at b old = image.code_at b i ->
-      match image.operand b old = image.operand b i with
-        | true  -> equal b (old + 1) (i + 1) end
+let equal : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b old first k length -> match k with
+    | _ when k = length -> true
+    | _ -> (
+      let op := image.code_at b (first + k);
+      match image.code_at b (old + k) = op with
         | false -> false
-    | _                                              -> false
+        | true -> match operand b old (old + k) op = operand b first (first + k) op with
+          | true  -> equal b old first (k + 1) length
+          | false -> false
+    )

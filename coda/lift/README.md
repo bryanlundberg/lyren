@@ -86,7 +86,11 @@ imports and no optional helpers leave 4,091 places for functions.
 When the image exceeds 4,094 definitions, retry numbering once.
 [Share](identical.lyr) a called duplicate of a straight-line body of
 at most 64 records. Compare every opcode and operand, including the
-frame and call targets. Skip imports and branches. Missed hash buckets
+frame and call targets. For a call to an earlier head, compare the
+record of its retained function. That head already has its final
+number. Two wrappers can then share when their callees did. Leave
+forward and recursive targets as written since their numbers may still
+belong to the first walk. Skip imports and branches. Missed hash buckets
 and unused copies stay separate. Keep the original instruction positions,
 including each call and its charge. The high 12 bits of each head count
 omitted records before that head. If another copy would exceed that count,
