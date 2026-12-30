@@ -225,11 +225,11 @@ And the numbers have to fit:
 A program that hashes or decodes often reads a word one byte after the other, as
 `load8 a or load8 (a + 1) shl 8 or ...`, or as two adjacent 32-bit halves
 `extend_u (load32 a) + (extend_u (load32 (a + 4)) shl 32)`. [`gather`](gather.lyr) reads it
-with one `load32` or `load64`, since a word has its lowest byte first and an address needs
-no alignment. The parts may be joined with `or`, `add` or `xor` in any order, moved with
-`shl` or multiplied by a power of two, and come from two halves of 32 bits.
+with one `load16`, `load32` or `load64`, lowest byte first, at any alignment.
+Join bytes or halves with `or`, `add` or `xor` in any order, using `shl` or multiplication
+by a power of two. A larger complete word takes the place of its smaller parts.
 
-The word is read where its last part is added:
+The word is read where its last part is added. The note gives both address and width.
 
 - Every contributing load dominates that place, so it has run, and the memory has the same
   [state](#what-a-load-knows) there as at each of them. So the word cannot trap, and the
@@ -247,19 +247,18 @@ Every lowerer takes a load at any address. Linux on riscv64 may be slow at one t
 
 ## Words that a program writes byte by byte
 
-`store8 a x; store8 (a + 1) (x / 256); ...` puts the four bytes of a word side by side.
-`gather` also writes these with one `store32`, see [scatter.lyr](scatter.lyr). A byte may
-be divided or shifted down, and cut with `rem_u` 256 or a mask of 255.
+[scatter.lyr](scatter.lyr) collects consecutive low bytes of a word
+in one block. Quotients, shifts, masks and remainders can select them.
+For four consecutive bytes, write one `store32` at the fourth. For a run of two or
+three bytes, replace its first two stores with a `store16` at the second.
+A third byte stays. See [store_cells](../../tests/compiler/coda/graph/modules/store_cells.coda).
 
-- The word is written where its last byte was. The four stores stand in one block, the
-  lowest byte first, and nothing between them reads or changes the memory.
-- A check may stand between them, since what the memory holds after a trap is no part of a
-  run. Because the memory has less than 65,536 pages, the word is outside of it exactly if
-  one of its bytes is, so unchecked bytes join too.
-- A charge may stand between them only if checks say of every byte before it that it is
-  inside of the memory; otherwise a run could end for want of units where an earlier byte
-  would have trapped.
-- The address needs no alignment, as for a load.
+- Loads, other stores and calls end the run. Skip the gather pass in threaded modules.
+- Below 65,536 pages, the address cannot wrap to zero before the end of memory.
+  A halfword or word traps exactly when one of its bytes would. No alignment is needed.
+- A check may trap between stores because the final memory of a trap is
+  unobservable. A charge can exhaust the budget, so only bytes already
+  proved inside the memory may wait across it.
 
 The highest byte first, eight bytes and bytes in several blocks are not joined yet. So an
 index that the program compares with a length between two bytes keeps them apart.

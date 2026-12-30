@@ -1,6 +1,7 @@
 // Write a word at once where a program writes it byte by byte or as two 32-bit halves:
 //
 //   store8 a x; store8 (a + 1) (x / 256); ...       -> store32 a x
+//   store8 a x; store8 (a + 1) (x / 256)            -> store16 a x
 //   store32 a (wrap x); store32 (a + 4) (wrap ...)  -> store64 a x
 //
 // All stores stand in one block without intervening memory accesses. Because the memory
@@ -58,12 +59,22 @@ let word_room  := 2400
 let {pub} open_function : bytes -> u32 :=
   | b -> (
     let _ := cells.store b word_count 0;
-    forget b
+    clear b
   )
+
+let clear : bytes -> u32 :=
+  | b -> cells.store b found 0
 
 // A word ends with its block, and where something reads or changes the memory.
 let {pub} forget : bytes -> u32 :=
-  | b -> cells.store b found 0
+  | b -> (
+    // Wait for all four bytes. At the end of a shorter run, combine the
+    // first pair at its second store and leave any third byte in place.
+    let _ := match cells.load b found % unchecked with
+      | n when 1 < n -> end_word b (cells.load4 b (bytes_at + 4)) regroup.with_short
+      | _            -> 0;
+    clear b
+  )
 
 // Units are paid here; checked bytes can wait.
 let {pub} pay : bytes -> u32 :=
@@ -94,10 +105,8 @@ let {pub} lets_wait : bytes -> u32 -> bool :=
 let {pub} store : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b at key sum inside -> (
     let (x, place) := byte_of b (operand b (at + 4));
-    let state := cells.load b found;
-    let count := match state with
-      | 8 -> 0
-      | _ -> state % unchecked;
+    let state   := cells.load b found;
+    let count   := state % unchecked;
     let follows := match count with
       | 0 -> false
       | _ when 0 < (place - count)            -> false
@@ -115,6 +124,7 @@ let {pub} store : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b at key sum x place inside -> match place with
     | 0 -> (
+      let _    := forget b;
       let mark := match inside with
         | true  -> 1
         | false -> 1 + unchecked;
@@ -134,8 +144,8 @@ let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
 let next_byte : bytes -> u32 -> u32 -> bool -> u32 :=
   | b at count safe -> match count with
     | 3 -> (
-      let _ := forget b;
-      end_word b at (cells.load b word_count)
+      let _ := clear b;
+      end_word b at regroup.with_word
     )
     | _ -> (
       let mark := match safe with
@@ -147,30 +157,34 @@ let next_byte : bytes -> u32 -> u32 -> bool -> u32 :=
     )
 
 let end_word : bytes -> u32 -> u32 -> u32 :=
-  | b at n -> match n < word_room with
-    | false -> 0
-    | true  -> (
-      let row := written + 8 * n;
-      let _   := cells.store4 b row at;
-      let _   := cells.store b (row + 4) (cells.load b address);
-      let _   := cells.store b (row + 6) (cells.load b whole);
-      let _   := cells.store b word_count (n + 1);
-      let _   := cells.load4 b bytes_at |> stand.settle b;
-      let _   := match code.operation b at with
-        | 33 -> (
-          let _ := cells.load4 b (bytes_at + 4) |> stand.settle b;
-          cells.load4 b (bytes_at + 8) |> stand.settle b
-        )
-        | _  -> 0;
-      let _ := regroup.move_to b at regroup.with_word;
-      stand.shape b
-    )
+  | b at mark -> (
+    let n := cells.load b word_count;
+    match n < word_room with
+      | false -> 0
+      | true  -> (
+        let row := written + 8 * n;
+        let _   := cells.store4 b row at;
+        let _   := cells.store b (row + 4) (cells.load b address);
+        let _   := cells.store b (row + 6) (cells.load b whole);
+        let _   := cells.store b word_count (n + 1);
+        let _   := cells.load4 b bytes_at |> stand.settle b;
+        let _   := match code.operation b at with
+          | 33 when mark = regroup.with_word -> (
+            let _ := cells.load4 b (bytes_at + 4) |> stand.settle b;
+            cells.load4 b (bytes_at + 8) |> stand.settle b
+          )
+          | _                                -> 0;
+        let _ := regroup.move_to b at mark;
+        stand.shape b
+      )
+  )
 
 // A word of 32 bits is stored at `key + sum`. Return 1 if that is the upper half of one of
 // 64 bits whose lower half was stored last.
 let {pub} store_half : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at key sum -> match upper_of b at key sum with
     | 65535 -> (
+      let _ := forget b;
       let _ := cells.store4 b root  key;
       let _ := cells.store4 b there sum;
       let _ := cells.store b address (operand b (at + 2));
@@ -180,8 +194,8 @@ let {pub} store_half : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | x     -> (
       let _ := cells.store b whole x;
-      let _ := forget b;
-      end_word b at (cells.load b word_count)
+      let _ := clear b;
+      end_word b at regroup.with_word
     )
 
 // The word of 64 bits that a store completes, or `packed.nothing`.
@@ -196,7 +210,10 @@ let upper_of : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Note the address and the word of each store that becomes a wider one. The notes
 // stand where gather.lyr had its facts, so this comes behind them. Return how many.
 let {pub} apply : bytes -> u32 :=
-  | b -> apply_from b (cells.load b word_count) 0
+  | b -> (
+    let _ := forget b;
+    apply_from b (cells.load b word_count) 0
+  )
 
 let apply_from : bytes -> u32 -> u32 -> u32 :=
   | b count n -> match n with

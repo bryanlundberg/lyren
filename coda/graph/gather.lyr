@@ -1,11 +1,10 @@
-// Read a word at once where a program reads it byte by byte or as two 32-bit halves:
+// Read a word at once where a program reads it byte by byte or in halves:
 //
 //   load8 a or load8 (a + 1) shl 8 or load8 (a + 2) shl 16 or load8 (a + 3) shl 24
 //
-// is `load32 a`, and eight such bytes or two adjacent `load32`s are `load64 a`, since a
-// word has its lowest byte first. The parts can be put together with `or`, `add` or `xor`
-// in any order, shifted with `shl` or multiplied by the power of two, and come from two
-// halves of 32 bits.
+// is `load32 a`. Gather two, four or eight bytes, including adjacent halves,
+// lowest byte first. The parts can be put together with `or`, `add` or `xor`
+// in any order, shifted with `shl` or multiplied by a power of two.
 //
 // The word is read where its last part is added. All its loads dominate that place, so
 // they have run, and the memory is in the same state there as at each of them. So their
@@ -99,9 +98,11 @@ let record : bytes -> u32 -> u32 :=
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached blocks values -> (
     let pages := cells.load4 b places.memory;
-    let fits  := match pages < 65536 with
-      | true  -> 0 < pages
-      | false -> false;
+    // Keep each access distinct where the interpreter can report a race.
+    let fits := match true with
+      | _ when 0 < get (b, places.threads) -> false
+      | _ when pages < 65536               -> 0 < pages
+      | _                                  -> false;
     match fits with
       | false -> 0
       | true  -> match find_byte b reached 0 with
@@ -135,6 +136,7 @@ let has_byte : bytes -> u32 -> u32 -> bool :=
     | _ when at = last                -> false
     | _ when code.operation b at = 27 -> true
     | _ when code.operation b at = 28 -> true
+    | _ when code.operation b at = 40 -> true
     | _ when code.operation b at = 33 -> true
     | _ when code.operation b at = 34 -> true
     | _                               -> has_byte b (code.after b at) last
@@ -174,6 +176,7 @@ let is_quiet : bytes -> u32 -> bool :=
   | b at -> match code.operation b at with
     | 27 -> true
     | 28 -> true
+    | 40 -> true
     | op -> match words.is_charge op with
       | true  -> false
       | false -> scatter.lets_wait b at
@@ -185,6 +188,7 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | op when words.is_charge op    -> scatter.pay b
     | _ when scatter.lets_wait b at -> value b n at v state
     | 27 -> loaded b n at v state 1  0
+    | 40 -> loaded b n at v state 3  1
     | 28 -> loaded b n at v state 15 3
     | _  -> scatter.forget b
 
@@ -204,7 +208,7 @@ let value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let address_of : bytes -> u32 -> (u32, u32, u32) :=
   | b v -> affine.address b v |> affine.project b
 
-// A byte store can be part of a word; see scatter.lyr.
+// Only a store known to be inside the memory can wait across a charge.
 let written : bytes -> u32 -> u32 -> u32 :=
   | b n at -> (
     let (from, times, there) := address_of b (operand b (at + 2));
@@ -306,6 +310,7 @@ let union : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | w -> w;
         let row     := keep b v key start (mx + my) seen address;
         let is_word := match mx + my with
+          | 3   -> code.type b at = 0
           | 15  -> code.type b at = 0
           | 255 -> code.type b at = 1
           | _   -> false;
@@ -340,6 +345,7 @@ let consume : bytes -> u32 -> u32 :=
       | 19 -> below b (at + 2)
       | 27 -> 0
       | 28 -> 0
+      | 40 -> 0
       | 11 -> below b (at + 2)
       | 3  -> (
         let _ := below b (at + 2);
@@ -533,11 +539,19 @@ let apply : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> match word_mark b v with
       | 1 -> (
         let at      := stand.definition b v;
-        let address := cells.load b (record b v + 12) - 1;
-        let _       := drop_below b at;
-        let _       := cells.store b (stand.note_place b at) address;
-        let _       := regroup.move_to b at regroup.with_word;
-        let _       := stand.shape b;
+        let row     := record b v;
+        let address := cells.load b (row + 12) - 1;
+        let load    := match cells.load b (row + 8) with
+          | 3  -> 40
+          | 15 -> 28
+          | _  -> 41;
+        let _ := drop_below b at;
+        // Use the four bytes of this note for the address and load operation.
+        let note := stand.note_place b at;
+        let _    := cells.store b note address;
+        let _    := cells.store b (note + 2) load;
+        let _    := regroup.move_to b at regroup.with_word;
+        let _    := stand.shape b;
         apply b (v + 1) values (found + 1)
       )
       | _ -> apply b (v + 1) values found
@@ -568,6 +582,7 @@ let drop : bytes -> u32 -> u32 :=
         match code.operation b at with
           | 27 -> drop_load b at v
           | 28 -> drop_load b at v
+          | 40 -> drop_load b at v
           | _  -> (
             let _ := stand.mark_dead b v;
             drop_below b at
