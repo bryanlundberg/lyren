@@ -267,6 +267,7 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    `long_odd_widths` and `long_odd_bounds` there compute with 65 to 127 bits at both ends
    of their ranges, and `long_odd_places` puts such numbers into records, arrays, vecs,
    cells, closures and failures.
+   `long_constants` reads constants of such widths, one of them an array.
    `long_floats` there rounds `u128` and `i128` to both floats: ties that go to the
    even number, a bit far below a tie, and the largest `f32` before infinite. It also
    flips every bit with `~`.
