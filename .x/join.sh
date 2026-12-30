@@ -264,9 +264,11 @@ function locate(original, path, dir, best, last, scope) {
     scope_of[original] = scope
     if (best == "") owner_of[original] = substr(path, 1, index(path, ".") - 1)
     else owner_of[original] = member[best]
-    last = path
-    sub(/.*\./, "", last)
-    if (path ~ ("[.]" last "[.]" last "$")) sub(/[.][^.]*$/, "", path)
+    if (match(path, /[.][^.]+$/)) {
+        last = substr(path, RSTART)
+        if (RSTART > RLENGTH && substr(path, RSTART - RLENGTH, RLENGTH) == last)
+            path = substr(path, 1, RSTART - 1)
+    }
     logical[original] = path
 }
 
@@ -289,8 +291,7 @@ function starts_import(path, row) {
 # that package. Outside of the members, the package is a directory of the root,
 # and x is the development directory around the file, if there is one.
 function imported(row, around) {
-    if (row !~ /^let ([{][^}]*[}] )?env[.]/) return ""
-    sub(/^let ([{][^}]*[}] )?env[.]/, "", row)
+    if (!sub(/^let ([{][^}]*[}] )?env[.]/, "", row)) return ""
     sub(/[.]?[^a-z0-9_.].*$/, "", row)
     # All variants are chosen before the first lookup. Keep hits and misses
     # for this join alone. The same x import can name another local file.
@@ -335,13 +336,12 @@ function choose(path) {
     leader[all] = path
 }
 
-# Collect the modules that a file imports, each behind its own imports. A
-# listed variant stands for its module.
+# Follow imports in dependency order. C0 supplies core and s0 without files.
 function follow(path, row, rows, i, n, file, own, around, found) {
     own = owner_of[path]
     around = scope_of[path]
     while ((getline row < path) > 0) {
-        if (row !~ /^let /) continue
+        if (row !~ /^let / || row ~ /^let env[.](core|s0)[.]/) continue
         if (row !~ /^let ([{][^}]*[}] )?env[.]/) break
         n = split(flat(whole(path, row)), rows, "\n")
         for (i = 1; i <= n; i++) {
