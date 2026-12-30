@@ -177,12 +177,16 @@ run in smaller copies. Each key covers the copy that the suite uses.
   shader examples. Only `DIR/tree-3` has `coda/spirv`, the selected sources
   from `lyren/std/shader`, `verify.lyr`, `team.lyr`, `kernels.txt`, `spirv.txt`
   and `spirv.hex`.
-- Only `DIR/tree-52` has the [pass tests](../coda/graph/README.md#passes)
-  `passes.lyr`, `forward.lyr` and `scaled.lyr`, the packages `masks` and
-  `scales`, the four tables read by
-  [`pass_requests`](../coda/graph/modules.lyr) and the counts and comparisons
-  in `steps.txt`, `remaining_steps.txt` and `scaled.txt`. Suite 51 audits the
-  four request tables in the checkout and always runs when selected.
+- The [graph runs](../coda/graph/runs.lyr) (51) use `DIR/tree-51`. After
+  selecting the same fixtures as `DIR/cases`, the runner adds six tables
+  for the scenario audit. It searches the text of `machine/refused.txt`,
+  `next/cases.txt` and the four tables read by
+  [`pass_requests`](../coda/graph/modules.lyr) for scenario names. It
+  does not run the modules named only in those tables.
+- The [pass tests](../coda/graph/README.md#passes) (52) also read the four
+  request tables. Only `DIR/tree-52` has `passes.lyr`, `forward.lyr`,
+  `scaled.lyr`, the packages `masks` and `scales` and the counts and
+  comparisons in `steps.txt`, `remaining_steps.txt` and `scaled.txt`.
 
 These copies keep only x64 under `coda/arch` and only the wrapper and
 stack size tables from the machine tests. Each collects graph module names
@@ -217,8 +221,9 @@ or `pass_modules` in [inputs.lyr](../inputs.lyr).
 
 The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and
 with a selection of other suites. Changing the writer keeps all passes until
-its S0 changes. Changing `passes.txt`, `forward.lyr` or the S0 of `masks` alone
-invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
+its S0 changes. Changing `passes.txt` invalidates suites 51 and 52. Editing
+`next/cases.txt` invalidates only suite 51. Changing `forward.lyr` or the S0
+of `masks` invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
 invalidates only suite 3. Changing shared S0 also invalidates processor passes.
 Editing the component compiler invalidates suites 83 and 85. The Wire writer
 (86) keeps its pass because it never builds that compiler.
