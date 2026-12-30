@@ -73,12 +73,12 @@ let close_segment : bytes -> bytes -> u32 :=
       let records := get (t, 3233) + get (t, 3234) * 256;
       let sizes   := get (t, 3235) * 4096 + get (t, 3236) * 262144;
       let head    := records + sizes + get (t, 3238) * 16777216;
-      save_word offsets (load_word t 3240) head
+      let _       := save_word offsets (load_word t 3240) head;
+      segment_head t head
     )
 
-let open_segment : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | t offsets codes pc -> (
-    let _ := close_segment t offsets;
+let open_segment : bytes -> bytes -> u32 -> u32 :=
+  | t codes pc -> (
     let _ := put (t, 3232, 1);
     let _ := put (t, 3233, 0);
     let _ := put (t, 3234, 0);
@@ -137,8 +137,8 @@ let extend : bytes -> u32 -> bool :=
       )
   )
 
-// Place id at pc and return the bytes of a header, 36 or 0.
-let join_segment : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+// Return the size of the header just closed and whether a new one starts.
+let join_segment : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | t offsets codes pc id -> (
     let current := match get (offsets, pc * 4) with
       | 1 -> 0
@@ -147,44 +147,42 @@ let join_segment : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> false
       | _ -> extend t id;
     match joined with
-      | true  -> 0
+      | true  -> (0, 0)
       | false -> (
-        let _ := open_segment t offsets codes pc;
-        let _ := extend t id;
-        36
+        let prior := close_segment t offsets;
+        let _     := open_segment t codes pc;
+        let _     := extend t id;
+        (prior, 1)
       )
   )
 
-let segment_join : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let segment_join : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | t offsets codes pc id -> match cached id with
     | true  -> join_segment t offsets codes pc id
-    | false -> (
-      let _ := close_segment t offsets;
-      0
-    )
+    | false -> (close_segment t offsets, 0)
 
-// subs x22,x22,#records. Then x20 - inputs must reach x23, x20 + room
-// must stay within x24 and, for a helper, x21 + 8 within x25.
-// Each CCMP keeps HS only if every earlier check also passed.
-let segment_head : u32 -> u32 :=
-  | h -> match h with
+// SUBS always charges the records. Each CCMP keeps HS only if every
+// earlier check passed. Both stacks are in bounds on entry.
+// A zero requirement therefore needs no comparison on that side.
+let segment_head : bytes -> u32 -> u32 :=
+  | t h -> match h with
     | 0 -> 0
     | _ -> (
       let records := h % 4096;
       let need    := h / 4096   % 64;
       let free    := h / 262144 % 64;
-      let _       := word (4043309782 + records * 1024);
-      let _       := word (3506438795 + need    * 4096);
-      let _       := word 4200014176;
-      let _       := word (2432696972 + free * 4096);
-      let _       := word 4199293696;
-      let _       := word 2432705197;
-      let _       := match h < 16777216 with
-        | true  -> word 4200539104
-        | false -> word 4199359264;
-      let _ := word 1409286210;
-      let _ := word 3592356672;
-      36
+      let fuel    := gen (t, 4043309782 + records * 1024);
+      let inputs  := match need with
+        | 0 -> 0
+        | _ -> gen (t, 3506438795 + need * 4096) + gen (t, 4200014176);
+      let room := match free with
+        | 0 -> 0
+        | _ -> gen (t, 2432696972 + free * 4096) + gen (t, 4199293696);
+      let calls := match h < 16777216 with
+        | true  -> 0
+        | false -> gen (t, 2432705197) + gen (t, 4199359264);
+      let trap := gen (t, 1409286210) + gen (t, 3592356672);
+      fuel + inputs + room + calls + trap
     )
 
 // Within a segment the operand stack lives in w0..w8 and constants.

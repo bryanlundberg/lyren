@@ -190,24 +190,23 @@ let extra : u32 -> u32 :=
     | 19                 -> 4
     | _                  -> 0
 
+// Count each header on closing its segment, before recording the next
+// entry. Only a segment start can be a branch target inside cached code.
 // Record the selected template in place so emission walks the same spans.
 let layout : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | image t offsets codes pc pos -> match pc = size codes with
-    | true  -> (
-      let _ := close_segment t offsets;
-      pos + 4
-    )
+    | true  -> pos + close_segment t offsets + 4
     | false -> (
-      let p     := 4 + pc * 5;
-      let id    := select image offsets pc p (size codes - pc);
-      let head  := segment_join t offsets codes pc id;
-      let flush := cache_flush_if t id head;
+      let p  := 4 + pc * 5;
+      let id := select image offsets pc p (size codes - pc);
+      let (prior, head) := segment_join t offsets codes pc id;
+      let flush := prior + cache_flush_if t id head;
       let _     := put (image, p, id);
       let _     := save_word offsets (pc * 4) (pos + flush);
       let body  := match cached id with
         | true  -> cache_body t image p id
         | false -> get (t, template_stride * id) + extra id;
-      layout image t offsets codes (pc + span id) (pos + (flush + head + body))
+      layout image t offsets codes (pc + span id) (pos + (flush + body))
     )
 
 // The wrapping difference in bytes, divided by four and reduced to
@@ -257,14 +256,11 @@ let lower_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | image t offsets pc n pos -> match pc = n with
     | true  -> word 3592356672
     | false -> (
-      let p    := 4 + pc * 5;
-      let op   := get (image, p);
-      let h    := load_word offsets (heads_at n pc);
-      let head := match h with
-        | 0 -> 0
-        | _ -> 36;
-      let entry := pos + cache_flush_if t op head;
-      let at    := entry + segment_head h;
+      let p     := 4 + pc * 5;
+      let op    := get (image, p);
+      let h     := load_word offsets (heads_at n pc);
+      let entry := pos + cache_flush_if t op h;
+      let at    := entry + segment_head t h;
       let next  := match cached op with
         | true  -> at + cache_body t image p op
         | false -> (

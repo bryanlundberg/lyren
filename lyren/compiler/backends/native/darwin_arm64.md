@@ -135,7 +135,14 @@ reports exhausted fuel even if one of these checks would have failed first.
 
 A segment opens at its first plain record and ends at a Jump, Zero or
 Call target. Halt, Read, Write, Jump, Zero, Call and Return end it too
-and keep their own checks. The header charges at most 2047 records.
+and keep their own checks. The header charges at most 4095 records.
+It always subtracts the charge and traps on borrow. A nonzero input
+depth, a nonzero peak above entry or a helper each add one adjustment
+and one conditional comparison. A zero requirement already holds
+because both stacks are in bounds at segment entry. The header takes
+12 bytes plus 8 per comparison. Layout counts it when the segment
+closes, before recording the next target. Every branch target starts
+a segment or runs its own checks.
 It requires the deepest input below x20 and the highest transient peak
 above it, each at most 31 words. The depth also stays within 31 words
 of the segment's start, so every cached slot is within reach of a
@@ -200,6 +207,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | 6 | Read AB and write AB99876543210 across a register wrap, a spill and an odd tail |
 | 7 | Read `zAza!`, drop `!`, then write `R` from `122 - (65 - (122 - 97))` |
 | 8 | Read one byte, then trap on Swap with only one word |
+| 9 | A zero byte jumps over the first Add and prints B. A nonzero byte falls through both Adds and prints C |
 | B | Exit 0 after long forward and backward branches across 65,536 records |
 | C, D | Exit 0 at exactly 4,096 calls or 4,096 operands |
 | E | Exit 1 on Read with a full stack |
