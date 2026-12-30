@@ -41,6 +41,8 @@ let env.package.arch.layout
 
 let env.package.arch.distances
 
+let env.package.arch.scales
+
 let env.package.arch.debts
 
 let env.package.arch.rooms
@@ -364,17 +366,93 @@ let store_brought : bytes -> u32 -> u32 -> width -> u32 -> u32 -> u32 :=
 
 // Whether the address needs the register of the lowerer.
 let {pub} takes_spare : bytes -> u32 -> bool :=
-  | b v -> match constants.is_known b v with
-    | true  -> constants.low b v |> is_far
-    | false -> values.register b v = 16
+  | b v -> match v with
+    | _ when constants.is_known b v              -> constants.low b v |> is_far
+    | _ when cells.load b (scales.address v) = 2 -> false
+    | _                                          -> values.register b v = 16
+
+// Allocation may reuse either input as soon as the sum is made. Delay it
+// only across instructions that leave both registers intact.
+let {pub} defer : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match code.form b at with
+    | words.pair -> defer_pair b at stop v
+    | _          -> false
+
+let defer_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match cells.load b (scales.address v) with
+    | 1 -> (
+      let (x, y, _) := parts b at;
+      match y with
+        | 16 -> false
+        | _  -> match reaches b (at + 6) stop v (v + 1) x y 4 with
+          | false -> false
+          | true  -> (let _ := cells.store b (scales.address v) 2; true)
+    )
+    | _ -> false
+
+let parts : bytes -> u32 -> (u32, u32, u32) :=
+  | b at -> (
+    let x := values.register b (cells.load b (at + 2));
+    match code.operation b at with
+      | _ when x = 16 -> (16, 16, 0)
+      | 1 -> (x, values.register b (cells.load b (at + 4)), code.type b at / 2)
+      | _ -> (16, x, scales.factor b at)
+  )
+
+// A fused reader may copy its other operand before it reads memory.
+let {pub} uses_register : bytes -> u32 -> u32 -> bool :=
+  | b v d -> match cells.load b (scales.address v) with
+    | 2 -> (
+      let (x, y, _) := parts b (constants.definition b v);
+      match d with
+        | _ when d = x -> true
+        | _            -> d = y
+    )
+    | _ -> values.register b v = d
+
+let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v next x y left -> match at with
+    | _ when at = stop            -> false
+    | _ when left = 0             -> false
+    | _ when takes_address b at v -> true
+    | _ when passes b at next x y ->
+      reaches b (code.after b at) stop v (next + 1) x y (left - 1)
+    | _                           -> false
+
+let takes_address : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match distances.is_access b at with
+    | true  -> cells.load b (at + 2) = v
+    | false -> false
+
+let passes : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at v x y -> match can_pass b at with
+    | false -> false
+    | true  -> match tables.spot b v with
+      | 0 -> true
+      | spot when spot < bank.first_wide -> match bank.register_of spot with
+        | r when r = x -> false
+        | r when r = y -> false
+        | _            -> true
+      | _                                -> true
+
+let can_pass : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+      | 0 -> true
+      | 1 -> true
+      | _ when distances.is_access b at -> code.defined b at = 1
+      | _                               -> false
 
 // Find the address of an access. The system stops one that is outside of the memory
 // and calls the handler in linux.lyr. A literal could lead somewhere else, so it traps
 // here. Nothing is known about its sums, so such an operand has no distance.
 let {pub} reach : bytes -> u32 -> width -> u32 -> u32 -> (encoder.place, u32) :=
-  | b v many more to -> match constants.is_known b v with
-      | true  -> fixed b (constants.low b v) many to
-      | false -> (
+  | b v many more to -> match v with
+      | _ when constants.is_known b v -> fixed b (constants.low b v) many to
+      | _ when cells.load b (scales.address v) = 2 -> (
+        let (x, y, k) := parts b (constants.definition b v);
+        (encoder.indexed (x, y, k, layout.memory + more), debts.mark b to)
+      )
+      | _ -> (
         let (x, next) := debts.mark b to |> values.in_register b v bank.spare;
         (encoder.at (x, layout.memory + more), next)
       )

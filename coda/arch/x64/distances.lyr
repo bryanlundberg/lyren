@@ -49,6 +49,8 @@ let env.package.arch.layout
 
 let env.package.arch.zeros
 
+let env.package.arch.scales
+
 // How much an access adds to its operand, behind `settle`.
 let {pub} of : bytes -> u32 -> u32 :=
   | b at -> match code.type b at with
@@ -129,6 +131,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | words.pair     -> (
         let _ := constants.define b v at;
+        let _ := tables.set_spot b v 0;
         let _ := zeros.pair b at;
         let _ := pair b at v;
         body b (at + 6) stop (v + 1) found
@@ -173,7 +176,7 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Whether an action reads or writes at one address.
-let is_access : bytes -> u32 -> bool :=
+let {pub} is_access : bytes -> u32 -> bool :=
   | b at -> match code.operation b at with
     | 27 -> true
     | 28 -> true
@@ -192,7 +195,7 @@ let access : bytes -> u32 -> u32 :=
     let v := cells.load b (at + 2);
     let _ := count_read b v;
     let _ := hold_from b (at + 4) (code.after b at);
-    match cells.load b (root v) with
+    match constants.definition b v with
       | 0 -> 0
       | _ -> 1
   )
@@ -312,11 +315,61 @@ let fold_body : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _  -> match is_access b at with
           | true  -> (
             let _ := shorten b n at;
+            let _ := cells.load b (at + 2) |> indexed b n;
             reached_by b n at
           )
           | false -> 0;
       fold_body b n (code.after b at) stop
     )
+
+// Keep the proof in the future spot until scales counts the remaining uses.
+// A bound on a wrapped product alone cannot justify a 64-bit scale.
+let indexed : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> match constants.definition b v with
+    | 0    -> 0
+    | from -> match kind b from with
+      | 1 when is_literal b (from + 2) -> 0
+      | 1 when is_literal b (from + 4) -> 0
+      | 1  -> (
+        let _ := cells.store b uppers.patience uppers.most_patience;
+        let x := bound b n (cells.load b (from + 2));
+        let y := bound b n (cells.load b (from + 4));
+        match y < 4294967295 - x with
+          | true  -> tables.set_spot b v 1
+          | false -> 0
+      )
+      | 3  -> product_fits b n v from
+      | 11 -> product_fits b n v from
+      | _  -> 0
+
+let product_fits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v from -> match scales.factor b from with
+    | 0 -> 0
+    | k -> (
+      let _ := cells.store b uppers.patience uppers.most_patience;
+      match scaled_bound b n from k with
+        | 4294967295 -> 0
+        | _          -> tables.set_spot b v 1
+    )
+
+let bound : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> match constants.definition b v with
+    | 0    -> uppers.upper b n v uppers.most_depth
+    | from -> match scales.factor b from with
+      | 0 -> uppers.upper b n v uppers.most_depth
+      | k -> scaled_bound b n from k
+
+let scaled_bound : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from k -> (
+    let x     := uppers.upper b n (cells.load b (from + 2)) uppers.most_depth;
+    let scale := match k with
+      | 1 -> 2
+      | 2 -> 4
+      | _ -> 8;
+    match 4294967295 / scale < x with
+      | true  -> 4294967295
+      | false -> x * scale
+  )
 
 // An access that did not trap says that its operand is an address in the memory, in what
 // comes after it. The newest facts say that already if it is there again. The size is 0

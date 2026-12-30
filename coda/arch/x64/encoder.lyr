@@ -59,12 +59,16 @@ let opcode : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when op < long -> some_bytes b (prefix + 256 * op) 2 to
       | _                -> some_bytes b (prefix + 3840 + 65536 * (op - long)) 3 to
 
+let byte_width := 2
+
 // The prefix says that the operands have 64 bits, and it has the highest bit of
 // both registers.
 let prefix_of : u32 -> u32 -> u32 -> u32 :=
-  | type r x -> match 8 * type + 4 * (r / 8) + x / 8 with
-    | 0 -> 0
-    | _ -> 64 + 8 * type + 4 * (r / 8) + x / 8
+  | type r x -> match type with
+    | 2 -> byte_prefix r r x
+    | _ -> match 8 * type + 4 * (r / 8) + x / 8 with
+      | 0    -> 0
+      | bits -> 64 + bits
 
 // The lowest byte of rsp to rdi needs a prefix. Without one the same number means
 // the second byte of another register.
@@ -89,6 +93,7 @@ let is_short : u32 -> bool :=
 let {pub} place := (
   | register u32
   | at       (u32, u32)
+  | indexed  (u32, u32, u32, u32)
   | fixed    u32
   | near     u32
 )
@@ -98,9 +103,12 @@ let on_place : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
     | register x -> on_two b op type r x to
     | at (x, n)  ->
       own_copy b op x to |> opcode b (prefix_of type r x) op |> beside b r x n
-    | fixed n    ->
+    | indexed (x, y, k, n) ->
+      own_copy b op x to |> opcode b (prefix_of type r (extended_base x y)) op
+        |> indexed_at b r x y k n
+    | fixed n   ->
       own_copy b op 0 to |> opcode b (prefix_of type r 0) op |> alone b r n
-    | near cell  -> opcode b (prefix_of type r 0) op to |> beneath b r cell
+    | near cell -> opcode b (prefix_of type r 0) op to |> beneath b r cell
 
 // In a program with workers each thread has its own copy of all that the code names, and
 // FS holds how much further that is. This byte in front of an instruction adds it, see
@@ -115,15 +123,18 @@ let own_copy : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The opcode of `lea`.
 let address_only := 141
 
-// The same for an access to a byte in a register.
-let on_byte : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
-  | b op r it to -> match it with
-    | register x -> opcode b (byte_prefix r r x) op to |> byte b (two r x)
-    | at (x, n)  ->
-      own_copy b op x to |> opcode b (byte_prefix r r x) op |> beside b r x n
-    | fixed n    ->
-      own_copy b op 0 to |> opcode b (byte_prefix r r 0) op |> alone b r n
-    | near cell  -> opcode b (byte_prefix r r 0) op to |> beneath b r cell
+// The X bit is beside B in both REX and VEX. Base 16 means no base.
+let extended_base : u32 -> u32 -> u32 :=
+  | x y -> x % 16 + 16 * (y / 8)
+
+let indexed_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b r x y k n to -> match x with
+    | 16 -> sib b 4   r 5 y k to |> word b n
+    | _  -> sib b 132 r x y k to |> word b n
+
+let sib : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mode r x y k to ->
+    byte b (mode + 8 * (r % 8)) to |> byte b (64 * k + 8 * (y % 8) + x % 8)
 
 let beside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b r x n to -> match n with
@@ -189,24 +200,17 @@ let {pub} change_number :
 // has a shape of its own.
 let {pub} row_of : words.arithmetic -> u32 :=
   | op -> match op with
-    | words.add   -> 0
-    | words.sub   -> 5
-    | words.mul   -> 9
-    | words.upper -> text.stop "unsupported instruction"
-    | words.div_u -> text.stop "unsupported instruction"
-    | words.rem_u -> text.stop "unsupported instruction"
-    | words.div_s -> text.stop "unsupported instruction"
-    | words.rem_s -> text.stop "unsupported instruction"
-    | words.and   -> 4
-    | words.or    -> 1
-    | words.xor   -> 6
-    | words.shl   -> text.stop "unsupported instruction"
-    | words.shr_u -> text.stop "unsupported instruction"
-    | words.shr_s -> text.stop "unsupported instruction"
-    | words.eq    -> comparison
-    | words.ne    -> comparison
-    | words.lt_u  -> comparison
-    | words.lt_s  -> comparison
+    | words.add  -> 0
+    | words.sub  -> 5
+    | words.mul  -> 9
+    | words.and  -> 4
+    | words.or   -> 1
+    | words.xor  -> 6
+    | words.eq   -> comparison
+    | words.ne   -> comparison
+    | words.lt_u -> comparison
+    | words.lt_s -> comparison
+    | _          -> text.stop "unsupported instruction"
 
 let comparison := 7
 
@@ -288,17 +292,11 @@ let {pub} sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // `lea d, [x + y * 2^k]` for k up to 3.
 let {pub} sum_scaled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b type d x y k to -> match x % 8 with
-    | 5 -> sum_with b 68 type d x y k to |> byte b 0
-    | _ -> sum_with b 4 type d x y k to
-
-let sum_with : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b mode type d x y k to -> (
-    let prefix := 64 + 8 * type + 4 * (d / 8) + 2 * (y / 8) + x / 8;
-    let next   := match prefix with
-      | 64 -> opcode b 0 141 to
-      | _  -> opcode b prefix 141 to;
-    byte b (mode + 8 * (d % 8)) next |> byte b (64 * k + 8 * (y % 8) + x % 8)
+  | b type d x y k to -> (
+    let next := opcode b (prefix_of type d (extended_base x y)) address_only to;
+    match x % 8 with
+      | 5 -> sib b 68 d x y k next |> byte b 0
+      | _ -> sib b 4 d x y k next
   )
 
 // `lea d, [x + #n]`.
@@ -372,7 +370,7 @@ let {pub} load_two_bytes : bytes -> u32 -> place -> u32 -> u32 :=
   | b d it to -> on_place b (long + 183) 0 d it to
 
 let {pub} store_byte : bytes -> u32 -> place -> u32 -> u32 :=
-  | b x it to -> on_byte b 136 x it to
+  | b x it to -> on_place b 136 byte_width x it to
 
 // The four bytes of a number, and with 64 bits its sign in the four above them. Then
 // its lowest byte.
@@ -398,7 +396,7 @@ let {pub} store_two_bytes_number : bytes -> u32 -> place -> u32 -> u32 :=
 // opcode for a byte is one less than the others.
 let on_width : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b op width r it to -> match width with
-    | 0 -> on_byte b op r it to
+    | 0 -> on_place b op byte_width r it to
     | 3 -> on_place b (op + 1) 1 r it to
     | _ -> on_place b (op + 1) 0 r it to
 
@@ -559,18 +557,20 @@ let {pub} clear_upper : bytes -> u32 -> u32 :=
 let {pub} extended : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b map low wide op r it to -> (
     let (base, from) := match it with
-      | register x -> (x / 8, to)
-      | at (x, _)  -> (x / 8, own_copy b 0 x to)
-      | fixed _    -> (0, own_copy b 0 0 to)
-      | near _     -> (0, to);
+      | register x           -> (x / 8, to)
+      | at (x, _)            -> (x / 8, own_copy b 0 x to)
+      | indexed (x, y, _, _) -> (extended_base x y / 8, own_copy b 0 x to)
+      | fixed _              -> (0, own_copy b 0 0 to)
+      | near _               -> (0, to);
     let next := match map - 1 + base + wide with
       | 0 -> some_bytes b (vex.short r low op) 3 from
       | _ -> some_bytes b (vex.long map base wide r low op) 4 from;
     match it with
-      | register x -> byte b (two r x) next
-      | at (x, n)  -> beside b r x n next
-      | fixed n    -> alone b r n next
-      | near cell  -> beneath b r cell next
+      | register x           -> byte b (two r x) next
+      | at (x, n)            -> beside b r x n next
+      | indexed (x, y, k, n) -> indexed_at b r x y k n next
+      | fixed n              -> alone b r n next
+      | near cell            -> beneath b r cell next
   )
 
 // The number of a register, or 16.

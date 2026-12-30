@@ -140,6 +140,16 @@ The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds the
 array of words has one for each element with a computed index. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
 
+For an address with one reader, [distances.lyr](distances.lyr) checks that
+neither scaling the index nor adding the base can wrap an i32. A limit on
+the result alone would allow a large index that wrapped back into memory.
+After allocation, [actions.lyr](actions.lyr) looks up to four instructions
+ahead in the block. If the inputs stay in their registers, the access takes
+the base, index and scale directly. A fixed table needs only the scaled
+index and displacement. The access keeps its original fault and fuel point.
+The [bounded cases](../../../tests/compiler/coda/graph/modules/bounded.coda)
+exercise both forms, wrapping arithmetic and the last bytes of memory.
+
 In the same pass, [rotations.lyr](../../machine/rotations.lyr) folds single-use same-block/same-width `or (shl x a) (shr_u x b)` where `(a + b) mod width == 0` into `ror` (by `b`; count 1 drops immediate byte).
 
 ### Comparison sums
