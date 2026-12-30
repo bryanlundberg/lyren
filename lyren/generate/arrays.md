@@ -209,13 +209,13 @@ let main :=
   it proved, as it names [an index](#what-proves-an-index). One past the
   length and a range that runs backwards are type errors. Before any other range starts,
   one step compares the length with `b` and `b` with `a` and fails with `bounds`.
-- **Octets.** `bytes`, which is `slice u8`, comes from a literal, the host or an array. So it
-  names no block: its two words are where the octets start in the machine and their
-  length. `b[i]` is `get (m, v1 + v3)`, and a part is two sums. Where `bytes` are
-  expected, a slice of an `array u8` gives the address of its first
-  [element](#elements-of-less-than-a-word), without a copy. [octets.lyr](octets.lyr)
-  lowers them.
-  `mut (slice u8)` stays a slice of a block, since a write goes through its header.
+- **Octets.** `bytes` (`slice u8`) holds an address and a length. It can name a
+  literal, host data or the [packed elements](#elements-of-less-than-a-word) of
+  an array without a copy. `b[i]` is `get (m, v1 + v3)`. When the bounds give the
+  [required length](../../tests/programs/packet_header.lyr), [octets.lyr](octets.lyr)
+  can pass a part as a fixed shared slice. Block zero means its offset is already
+  an address, even for a further part or a conversion back to `bytes`.
+  `mut (slice u8)` needs a real block, since a write goes through its header.
 - **Captures.** A clause value and a future may hold a slice. An exclusive one keeps
   its three words, so a write in a task reaches the block of the owner. The checker lets
   nobody else use the elements meanwhile, and such a task never leaves its worker. See

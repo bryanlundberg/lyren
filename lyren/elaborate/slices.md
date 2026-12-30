@@ -88,8 +88,8 @@ let header : ref (slice u8) -> option u16 :=
 
 The evaluator and direct native compiler
 [run this example](../../tests/next/slices/transcript.txt).
-The [S0 generator](../generate/arrays.md#slices) still cannot pass a part of
-`bytes` as a slice with a fixed length.
+The [S0 generator](../generate/arrays.md#slices) uses the same two octets
+without a copy.
 
 The [prover](../prove/README.md) finds these proofs, and
 [measured.lyr](measured.lyr) tells it what it needs to know: two names of one slice

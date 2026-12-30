@@ -292,7 +292,7 @@ let text_place : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let checked_octets : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b argument at -> (
     let (own, whole)  := lower g b argument;
-    let (ty, operand) := as_octets g b own whole type_bytes (node_start b argument);
+    let (ty, operand) := as_octets g b own whole type_bytes argument;
     let _     := checked_type g b argument ty type_bytes;
     let found := outcome_type g type_str type_word lacking_expression at;
     match generation_failed g with
@@ -309,16 +309,47 @@ let checked_octets : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // The octets of an array lie one after another in its block, so where a part of it
 // stands for bytes, these are the same octets, by their address.
 let as_octets : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b ty operand expected at -> match true with
-    | _ when generation_failed g              -> (ty, operand)
+  | g b ty operand expected node -> match true with
+    | _ when generation_failed g -> (ty, operand)
+    | _ when ty = type_bytes     ->
+      fixed_octets g b (unwrapped b node) operand expected
     | _ when opposite (expected = type_bytes) -> (ty, operand)
     | _ when opposite (lends_octets g ty)     -> (ty, operand)
     | _ -> (
-      let first := begin_words g 2 at;
+      let first := begin_words g 2 (node_start b node);
       let _     := emit_text g "octets_of m";
       let _     := emit_values g b operand 3;
       let _     := emit_byte g 59;
       (type_bytes, first)
+    )
+
+// A checked subrange of bytes can supply a fixed-length shared slice.
+// The two words are already the address and count. A zero block makes
+// the address an absolute byte offset, including for a part of this view.
+// Never infer a length from the expected type or grant an exclusive loan.
+let fixed_octets : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node operand expected -> match true with
+    | _ when opposite (lends_octets g expected) -> (type_bytes, operand)
+    | _ when is_exclusive expected              -> (type_bytes, operand)
+    | _ when not_kind b node tree_index         -> (type_bytes, operand)
+    | _ -> (
+      let range  := child_of b (second_child b node);
+      let extent := slice_extent g expected;
+      match true with
+        | _ when extent = 0 -> (type_bytes, operand)
+        | _ when opposite (node_with b range tree_infix operator_range) ->
+          (type_bytes, operand)
+        | _ when extent = told_length g b (first_child b range) -> (
+          let view := begin_words g 3 (node_start b node);
+          let _    := emit_text g "(0, ";
+          let _    := emit_operand g b operand;
+          let _    := emit_text g ", ";
+          let _    := emit_operand g b (operand + 1);
+          let _    := emit_text g ");";
+          let _    := set_region g view (region_of g operand);
+          (expected, view)
+        )
+        | _                                                     -> (type_bytes, operand)
     )
 
 let lends_octets : bytes -> u32 -> bool :=
