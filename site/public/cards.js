@@ -30,13 +30,21 @@ export function createCard() {
   card.id = 'card'
   card.setAttribute('role', 'tooltip')
   card.popover = 'manual'
-  let timer, shown = '', turn = 0
+  let timer, shown = '', turn = 0, named
+
+  // Only the name whose card is on the page refers to it.
+  function describe(node) {
+    named?.removeAttribute('aria-describedby')
+    named = node
+    named?.setAttribute('aria-describedby', card.id)
+  }
 
   function hide() {
     clearTimeout(timer)
     turn++
     if (!shown) return
     shown = ''
+    describe()
     card.hidePopover?.()
     card.remove()
   }
@@ -60,7 +68,7 @@ export function createCard() {
     card.style.setProperty('--string', Math.max(10, Math.min(middle - left, width - 10)) + 'px')
   }
 
-  async function show({ name, type = '', source, rect }) {
+  async function show({ name, type = '', source, rect, node }) {
     clearTimeout(timer)
     const mine = ++turn
     const key = [name, type, source].join('\0')
@@ -77,8 +85,8 @@ export function createCard() {
         // The page stays readable without its cards. The next name asks again.
         parts = undefined
       }
-      if (mine !== turn) return false
-      if (!html) { hide(); return false }
+      if (mine !== turn) return
+      if (!html) return hide()
       const fresh = !shown
       card.innerHTML = html
       card.classList.toggle('fresh', fresh)
@@ -86,8 +94,8 @@ export function createCard() {
       card.showPopover?.()
       shown = key
     }
+    describe(node)
     place(rect())
-    return true
   }
 
   card.addEventListener('pointerenter', () => clearTimeout(timer))
@@ -122,13 +130,12 @@ export function connectCards(signal) {
 
   function open(next) {
     clearTimeout(timer)
-    node?.removeAttribute('aria-describedby')
     node = next
     view.show({
       name: next.textContent, type: next.dataset.type,
       source: listing(next)?.textContent ?? '',
-      rect: () => next.getClientRects()[0]
-    }).then(ok => { if (ok) next.setAttribute('aria-describedby', view.card.id) })
+      rect: () => next.getClientRects()[0], node: next
+    })
   }
   function close() {
     clearTimeout(timer)
