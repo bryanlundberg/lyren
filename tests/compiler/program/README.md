@@ -42,7 +42,11 @@ Keep each program self-contained. The replay passes one image straight to the
 checker, without resolving package imports. For example, [brimful](brimful.lyr)
 and [overfull](overfull.lyr) grow a string by 16 bytes at a time. Doubling it
 instead leaves free rooms that the later texts can reuse, moving the boundary
-that the two programs measure.
+that the two programs measure. With 16 MiB, brimful can push one more
+word. Overfull gets the word back with `oom` and reads both ends of the
+original vec. At the same limit the fifth vec in [tables](tables.lyr)
+stops at 131,072 elements. With 256 MiB the push succeeds and the
+fifth vec grows to 524,288 elements.
 
 With 16 MiB the first run of a program has
 [fuel](../../../lyren/generate/program.md) for 80 billion instructions. If it needs
@@ -189,8 +193,8 @@ Each of these changes makes the suite fail:
 - A buffer that always moves to another block when it grows: tables stops there, too.
 - A buffer that grows in its place although a free block has the new size: regrown says
   that the array space is full.
-- A buffer that asks for one word more than it takes to grow in its place: brimful says
-  so, too. One that asks for four words less: overfull ends with a value.
+- If growth asks for one word too many, brimful keeps its old length.
+  If it asks for four words too few, overfull accepts the last word.
 - A table that takes no space: constants gives another prime.
 - Built texts that start where the tables lie: constants gives another prime.
 - A task that leaves despite naming a declared arena through a call:
