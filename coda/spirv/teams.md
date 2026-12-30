@@ -72,7 +72,7 @@ operation needs synchronization across workgroups.
   distances down to 1. Only lane zero writes the result. A scan combines successively
   longer prefixes at doubling distances and adds the carry from the
   previous chunk. Lane 63 supplies the next carry.
-- For square tiles, [matrix multiplication](matrix.lyr) loads an 8 × 8 tile of each input
+- For shared tiles, [matrix multiplication](matrix.lyr) loads 8 × 8 words per input
   per step of the inner dimension. Lane (i,j) computes one result using two
   four-element vector products or native `OpDot` instructions per step.
 - [Vector maps](vectors.lyr) group four consecutive scalars per invocation.
@@ -157,6 +157,7 @@ original 8 × 8 mapping, as does a native float dispatch.
 | Schedule | Width × height | Output per workgroup |
 | --- | --- | --- |
 | `matrix-8x8` | 64⌈n/8⌉ × ⌈m/8⌉ | 8 rows × 8 columns |
+| `matrix-16x16` | 64(n/16) × m/16 | 16 rows × 16 columns |
 | `matrix-1x64` | n × m | 64 adjacent columns |
 | `matrix-64x1` | m × n | 64 adjacent rows |
 | `matrix-2x32`, `matrix-4x16`, `matrix-16x4`, `matrix-32x2` | 64⌈n/w⌉ × ⌈m/h⌉ | h rows × w columns |
@@ -197,6 +198,23 @@ workgroups after rounding, or if either limit fails. Shorter outputs can
 lose even when the group counts tie. On one M2 Max, a forced row strip
 for 257 × 4 × 63 took 199.5 µs against 193 µs for the square over 96 pairs.
 
+### Dense integer products
+
+For m and n of at least 128, at least 262,144 output words and k of at
+least 64, try a 16 × 16 tile. All three dimensions must be multiples
+of 16. This keeps both input strides aligned and every output tile full.
+The [scheduler](schedule.lyr) retains the shared 8 × 8 tile for other
+deep products. In particular, a partial tile needs guarded memory access.
+
+Lane 8i + j owns columns 2j and 2j + 1 in rows i and i + 8 of the tile.
+Each inner index supplies two left words and two right words for four
+products. Accumulate those products in a four-word vector, processing
+four indices per loop iteration. The disjoint lanes need no shared
+storage or barriers. Wrapping integer arithmetic preserves every low
+word. Native floats keep the original order of operations.
+
+### Replay integer products
+
 Compare the dispatch with the standalone square on the same Vulkan
 device. Start in the Bash session from [the host guide](../../lyren/std/shader/teams.md#prepare-the-shaders).
 The [replay](../../tests/compiler/coda/spirv/matrix.c) uses trusted
@@ -219,6 +237,10 @@ done > "$D/products.csv" <<'SHAPES'
 1024 4 1024
 4095 3 127
 65536 2 5
+512 64 512
+512 512 512
+688 384 384
+512 511 512
 513 4 511
 512 5 512
 SHAPES
@@ -229,8 +251,10 @@ Both schedules warm up six times. The next 32 pairs alternate order.
 Times include copies and the queue wait, excluding reference arithmetic
 and comparison. For 1024 × 4 × 1024 the medians were 525 and 494 µs on
 one M2 Max via MoltenVK, and 47,563.5 and 3,430.5 µs on SwiftShader.
-The last two cases keep the square and compare it with itself. No driver
-timing is required for correctness.
+For 512 × 512 × 512 the medians were 885 and 752 µs on the M2 Max
+(30 of 32 pairs faster), and 72,376 and 13,483 µs on SwiftShader
+(32 of 32). The last three cases compare the shared square with
+itself. No driver timing is required for correctness.
 
 ## Recognizing a loop
 

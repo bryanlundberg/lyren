@@ -100,17 +100,24 @@ let pointer : bytes -> u32 -> u32 -> u32 :=
     id
   )
 
+// Direct storage access requires a complete tile or an explicit guard.
+let {pub} read_at : bytes -> u32 -> u32 -> u32 :=
+  | b k i -> load b (pointer b k i)
+
+let {pub} store_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k i value -> store b (pointer b k i) value
+
 // The first word is present even for an incomplete last group.
 let {pub} padded : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k i valid -> (
-    let ptr := pointer b k (select b valid i zero);
-    select b valid (load b ptr) zero
+    let word := read_at b k (select b valid i zero);
+    select b valid word zero
   )
 
 let {pub} write_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b k i valid value -> (
     let label := guard b valid;
-    let _     := store b (pointer b k i) value;
+    let _     := store_at b k i value;
     merge b label
   )
 
@@ -184,17 +191,20 @@ let merge : bytes -> u32 -> u32 :=
     | true  -> (let _ := emit.one 249 (label + 1); emit.one 248 (label + 1))
 
 // The loop follows the entry block directly. The first two phis carry
-// the tile origin and a word (sum, scan carry or matrix accumulator).
+// the tile origin and an accumulator (a word or four packed words).
 let {pub} begin : bytes -> u32 -> u32 :=
-  | b limit -> (
+  | b limit -> begin_with b limit uint zero
+
+let {pub} begin_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b limit kind initial -> (
     let h := reserve b 8;
     let _ := match live b with
       | false -> 0
       | true  -> (
         let _ := emit.one 249 h;
         let _ := emit.one 248 h;
-        let _ := phi (h + 1) (h + 6) (h + 4);
-        phi (h + 2) (h + 7) (h + 4)
+        let _ := phi uint zero (h + 1) (h + 6) (h + 4);
+        phi kind initial (h + 2) (h + 7) (h + 4)
       );
     let test := less b (h + 1) limit;
     let _    := match live b with
@@ -207,25 +217,28 @@ let {pub} begin : bytes -> u32 -> u32 :=
     h
   )
 
-let phi : u32 -> u32 -> u32 -> u32 :=
-  | id next back -> (
+let phi : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | kind initial id next back -> (
     let _ := emit.start 245 6;
-    let _ := emit.word uint;
+    let _ := emit.word kind;
     let _ := emit.word id;
-    let _ := emit.word zero;
+    let _ := emit.word initial;
     let _ := emit.word 22;
     let _ := emit.word next;
     emit.word back
   )
 
 let {pub} finish : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b h step value -> match live b with
+  | b h step value -> finish_with b h step value uint
+
+let {pub} finish_with : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h step value kind -> match live b with
     | false -> 0
     | true  -> (
       let _ := emit.one 249 (h + 4);
       let _ := emit.one 248 (h + 4);
       let _ := emit.four 128 uint (h + 6) (h + 1) step;
-      let _ := emit.three 83 uint (h + 7) value;
+      let _ := emit.three 83 kind (h + 7) value;
       let _ := emit.one 249 h;
       emit.one 248 (h + 5)
     )
