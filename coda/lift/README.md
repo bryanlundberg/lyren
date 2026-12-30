@@ -441,7 +441,9 @@ thread with a copy of its memory. Linux has no such call, so
 - The answer of a join has the status in its lower half and the length in the upper one.
 
 In a program with the table of LRPE import 37 also stands for the memory that all threads
-share, with the numbers 2048 to 2051 for both the call and the module.
+share, with the numbers 2048 to 2051 for both the call and the module. Number
+2055 reads the [exit status of the caller](../../lyren/compiler/backends/native/workers.md#shared-memory)
+so a worker can stop waiting on a lock after a trap.
 
 [lifted.lyr](../../tests/compiler/workers/lifted.lyr) runs the programs of the tests for
 workers on both ways.

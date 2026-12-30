@@ -216,10 +216,12 @@ holder.
 - The parent joins a worker without a result and ends the program. First it puts a word in
   the shared memory. Each waiting worker reads that word before it sleeps, and ends too.
 
-Nobody looks after the parent. If it traps or spends its fuel with a lock, a worker that
-waits for this lock goes on until its own fuel ends. That took five minutes in a program
-of the process linker without a `--memory` of its own. A program of Coda counts no fuel.
-After a trap of its parent, only a signal ends such a wait.
+A trap or spent fuel in the parent can bypass its cleanup. The native
+[exit routine](../compiler/backends/native/workers.md#shared-memory) publishes
+the parent's status before it joins any worker. Each worker checks that status
+before sleeping on a lock. A nonzero status ends the worker. A long wait
+for a live holder has no deadline. The [thread test](../../tests/compiler/files/threads.lyr)
+checks the notification with a real trap.
 
 ## What confirms the workers
 

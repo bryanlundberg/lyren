@@ -65,7 +65,8 @@ let linux_call_copy : u32 -> u32 :=
 let linux_first : bytes -> u32 -> u32 :=
   | b first_at -> match get (b, code_threads) with
     | 0 -> elf_repeat 64 144
-    | _ -> elf_pad (elf_jump first_at) 64
+    // The jump takes seven bytes. The socket slot calls the helper after it.
+    | _ -> elf_pad (elf_jump first_at + linux_name_place 0) 64
 
 // Select the standard output, write down the edges of the return stack and
 // hold the streams before the program starts. Only a program with sockets shares memory.
@@ -143,6 +144,9 @@ let linux_distance : bytes -> u32 :=
 // block and goes on in linux_over. The caller waits for all its workers before it ends.
 let linux_end : u32 -> u32 :=
   | _ -> (
+    // Publish the status before either path. FS selects this thread's
+    // block. The caller's slot is zero until it starts its final wait.
+    let status := code_text "\x64\x89\x3c\x25" + elf_word worker_status;
     let caller := linux_in_worker 0 + elf_two 117 38;
     // push rdi / mov ebx, 16
     let first := elf_one 87 + elf_immediate 187 16;
@@ -152,10 +156,9 @@ let linux_end : u32 -> u32 :=
     // idle: dec ebx / jnz next / pop rdi / exit_group
     let next  := code_text "\xff\xcb\x75\xe8\x5f";
     let group := linux_kernel 231;
-    // mov fs:[status], edi / jmp linux_over
-    let worker := code_text "\x64\x89\x3c\x25" + elf_word worker_status;
-    let over   := elf_jump (elf_block 4 + 93);
-    caller + first + load + live + next + group + worker + over
+    // jmp linux_over
+    let over := elf_jump (elf_block 4 + 93);
+    status + caller + first + load + live + next + group + over
   )
 
 // The rest of a worker's end stands behind linux_copy_block, which has room for these

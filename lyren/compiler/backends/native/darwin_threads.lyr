@@ -86,8 +86,9 @@ let share_memory : bytes -> u32 -> u32 :=
     // ldr x9,[x25,#16]
     let _    := arm b "\x29\x0b\x40\xf9";
     let held := pending b nonzero_x9;
-    // calloc (1, 8 MiB) / str x0,[x25,#16]
-    let _ := arm b "\x20\x00\x80\xd2\x01\x10\xa0\xd2";
+    // The private word after the 8 MiB holds the caller's exit status.
+    // calloc (1, 8 MiB + 4) / str x0,[x25,#16]
+    let _ := arm b "\x20\x00\x80\xd2\x01\x10\xa0\xd2\x21\x10\x00\x91";
     let _ := library_call b 1;
     let _ := condition b zero_x0 failure;
     let _ := arm b "\x20\x0b\x00\xf9";
@@ -430,14 +431,17 @@ let report_fuel : bytes -> u32 :=
 // so no worker outlives the exit path. A worker has none and closes the descriptor that
 // the caller gave to it. [sp] LR, [sp + 8] index,
 // [sp + 16] control.
-let drain_workers : bytes -> u32 :=
-  | b -> (
+let drain_workers : bytes -> bool -> u32 :=
+  | b sockets -> (
     let entry := host_position b;
     let _     := arm b "\xff\x83\x00\xd1\xfe\x03\x00\xf9\xff\x0b\x00\xb9";
     let _     := report_fuel b;
-    let scan  := host_position b;
-    let _     := arm b "\xe9\x0b\x40\xb9\x2a\x03\x01\x91\x40\x79\x69\xf8";
-    let idle  := pending b zero_x0;
+    let _     := match sockets with
+      | true  -> publish_status b
+      | false -> 0;
+    let scan := host_position b;
+    let _    := arm b "\xe9\x0b\x40\xb9\x2a\x03\x01\x91\x40\x79\x69\xf8";
+    let idle := pending b zero_x0;
 
     // Clear the entry, pthread_join(thread, NULL), free result and control.
     // The worker already freed its own block on the way out.
@@ -462,4 +466,18 @@ let drain_workers : bytes -> u32 :=
     let _      := arm b "\xfe\x03\x40\xf9\xff\x83\x00\x91";
     let _      := jump_to b 340;
     entry
+  )
+
+// Only the caller has argv. With no shared allocation there is no worker.
+// ldr x9,[sp,#120] / cbz x9,done / ldr x9,[x25,#16] / cbz x9,done
+// add x9,x9,#2048,lsl #12 / stlr w20,[x9]
+let publish_status : bytes -> u32 :=
+  | b -> (
+    let _      := arm b "\xe9\x3f\x40\xf9";
+    let worker := pending b zero_x9;
+    let _      := arm b "\x29\x0b\x40\xf9";
+    let empty  := pending b zero_x9;
+    let _      := arm b "\x29\x01\x60\x91\x34\xfd\x9f\x88";
+    let _      := resolve b empty;
+    resolve b worker
   )

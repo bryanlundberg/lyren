@@ -207,6 +207,11 @@ let {pub} serve : bytes -> copies.answer -> u32 -> u32 :=
     | copies.start  -> start b to
     | copies.join   -> join b to
     | copies.finish -> finish b to
+    | copies.caller_status ->
+      copies.near b to
+        |> encoder.load b 0 rax (encoder.fixed layout.status)
+        |> encoder.return b
+        |> copies.far b
 
 let trap_if : bytes -> u32 -> u32 -> u32 :=
   | b condition to -> jumps.to_known b (branches.jump_if condition) tables.trap to
@@ -548,7 +553,9 @@ let finish : bytes -> u32 -> u32 :=
 // alone. A pipe whose writing end closes here tells its reader.
 let {pub} leave : bytes -> u32 -> u32 :=
   | b to -> (
-    let other := is_first b to |> ahead b encoder.different;
+    // FS selects this thread. The caller publishes before it waits.
+    let saved := copies.far b to |> encoder.store b 0 rdi (encoder.fixed layout.status);
+    let other := is_first b saved |> ahead b encoder.different;
     let next  := encoder.push b rdi other |> encoder.literal b rbx most_workers 0;
     let idle  := block_of b "\x48\x8b\x2c\xdd" next;
     let last  := copies.near b idle
@@ -560,7 +567,6 @@ let {pub} leave : bytes -> u32 -> u32 :=
       |> ask b linux.exit
       |> copies.far b;
     land b other last
-      |> encoder.store b 0 rdi (encoder.fixed layout.status)
       |> encoder.load b 0 rdi (encoder.fixed layout.file)
       |> ask b 3
       |> ask b 60

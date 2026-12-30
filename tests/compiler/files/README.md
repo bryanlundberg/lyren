@@ -51,6 +51,8 @@ in an LRPE program, which has all these calls. Each worker asks for a file, a so
 wait of its own, and tells through a pipe that it is about to end. The program waits for
 both pipes and joins the worker that is first. The last worker finds single bytes in a
 memory that is zero otherwise, since a spawn passes over what is all zero.
+A forked child starts a worker and traps without joining it. The test requires
+both the trap status and a byte that the worker sends only after observing it.
 
 [litmus.lyr](litmus.lyr) asks whether all threads see the shared words in one order, on
 which the [locks and counts](../../../lyren/generate/counts.md#workers) of workers rest. Up

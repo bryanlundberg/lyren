@@ -76,6 +76,14 @@ program without workers the calls return an error. The linker for Linux maps the
 0x50000000 before the program starts, and that for macOS asks for it at the first use or
 the first spawn. A forked child has a copy.
 
+Before waiting for outstanding workers the caller publishes its exit status.
+A worker can read it with `host_socket (2055, 0, 0, 0, "")` in LRPE. A zero
+means the caller is still running or is exiting successfully. A worker
+[waiting on a lock](../../../generate/counts.md#a-holder-that-ends) can
+end on a nonzero result even if a trap bypassed the caller's cleanup.
+The caller still joins every worker. The status is private to the runtime,
+outside the 8 MiB available to the program.
+
 ## Differences between the systems
 
 The systems differ in the following. Errors keep their numbers, so EAGAIN is 35
@@ -107,7 +115,7 @@ following. [lifted.lyr](../../../../tests/compiler/workers/lifted.lyr) compares 
 - The descriptors 0 to 2 are only held for a program that calls `host_spawn`, and not for one
   that just has it in its table.
 - The shared memory is there for each program that asks for it, also without a worker. A
-  number of `host_socket` above those of that memory gives ENOSYS.
+  number of `host_socket` outside these calls gives ENOSYS.
 
 ## Routines
 

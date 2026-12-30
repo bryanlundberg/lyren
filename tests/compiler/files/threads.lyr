@@ -9,6 +9,7 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let env.deps.compiler.backends.native.file_process.(host_stat)
 let env.deps.compiler.backends.native.host_process.(host_close, host_open, host_pipe)
 let env.deps.compiler.backends.native.host_process.(host_read, host_write)
+let env.deps.compiler.backends.native.host_process.(host_fork, host_wait)
 let env.deps.compiler.backends.native.poll_process.(host_poll)
 let env.deps.compiler.backends.native.queue_process.(host_queue)
 let env.deps.compiler.backends.native.report_process.(host_monotonic)
@@ -47,8 +48,44 @@ let main : u32 -> u32 :=
     let _ := line "own thread" (word_of (host_thread 0 = host_thread 0));
     let _ := line "no worker" (joined 1 (alloc 1));
     let _ := line "single bytes" (joined (sparse (alloc 786432)) place);
-    share place
+    let _ := share place;
+    let _ := line "caller still running" (host_socket (2055, 0, 0, 0, ""));
+    line "caller trapped" (trapped_caller place)
   )
+
+// A trap bypasses user cleanup. Ask a worker to report that the caller
+// started its final wait. Bound the probe even on a broken runtime.
+let trapped_caller : bytes -> u32 :=
+  | place -> (
+    let (reader, writer) := host_pipe 0;
+    match host_fork 0 with
+      | 0   -> match host_spawn 0 with
+        | 0 -> observe_exit writer 2000
+        | _ -> get (place, size place)
+      | pid -> (
+        let _      := host_close writer;
+        let status := host_wait pid;
+        let count  := host_read (reader, 0, 1, place);
+        let _      := host_close reader;
+        match status with
+          | 256 -> count
+          | _   -> 0
+      )
+  )
+
+let observe_exit : u32 -> u32 -> u32 :=
+  | writer left -> match left with
+    | 0 -> host_finish ""
+    | _ -> match host_socket (2055, 0, 0, 0, "") with
+      | 0 -> (
+        let _ := host_poll (1, "");
+        observe_exit writer (left - 1)
+      )
+      | 1 -> (
+        let _ := host_write (writer, 0, 1, "x");
+        host_finish ""
+      )
+      | _ -> host_finish ""
 
 // Two threads that add to one word of the memory that all of them share. The word before
 // it is a lock, which takes 1 in one step, so no addition is lost. Each thread also

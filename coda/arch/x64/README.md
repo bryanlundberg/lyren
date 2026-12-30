@@ -495,6 +495,7 @@ A module can import numbers from `linux` that no system has. The program answers
 | 2052 | A file plus one or 0, and how many bytes of the memory are in use | 0 in the new worker, and its number from 1 to 16 or an error in the first thread |
 | 2053 | The number of a worker, a range and its length | The status, and in the upper half how long the whole result is |
 | 2054 | A range and its length | None in a worker, which ends with this result and status 0. An error in the first thread |
+| 2055 | None | Exit status of the first thread, zero until its final wait |
 
 All of them give an `i64`. A module with other inputs is an `unsupported imports`, and so is
 one with an import of C, since a linker starts and ends that program in another way. On another

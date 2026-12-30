@@ -234,15 +234,22 @@ let linux_socket_name : bytes -> u32 :=
   | b -> match get (b, code_threads) with
     | 0 -> 0
     | _ -> (
-      // cmp eax, 102 / jne next / cmp ecx, 36 / jae valid
-      let kind := elf_three 131 248 102 + elf_two 117 24;
-      let fits := elf_three 131 249 36 + elf_guard 115;
-      // cmp dword [rdi + 32], 32 / jbe valid
-      let length := elf_two 131 127 + elf_two 32 32 + elf_guard 118;
-      // mov rsi, rdi / lea rdx, [rdi + 32]
-      let name := elf_three 72 137 254 + elf_three 72 141 87 + elf_one 32;
-      kind + fits + length + name
+      let kind := elf_three 131 248 102 + elf_two 117 7;
+      kind + linux_call (elf_block 7 + 7)
     )
+
+// Block 7 has room for the two checks and the full addresses. Restore
+// the getsockname number in eax after linux_call used it for the target.
+let linux_name_place : u32 -> u32 :=
+  | _ -> (
+    // cmp ecx, 36 / jae valid
+    let fits := elf_three 131 249 36 + elf_guard 115;
+    // cmp dword [rdi + 32], 32 / jbe valid
+    let length := elf_two 131 127 + elf_two 32 32 + elf_guard 118;
+    // mov rsi, rdi / lea rdx, [rdi + 32]
+    let name := elf_three 72 137 254 + elf_three 72 141 87 + elf_one 32;
+    fits + length + name + elf_immediate 184 102 + elf_one 195
+  )
 
 // The four calls from 2048 on work on the memory that all threads share and ask nothing of
 // the system. Without workers there is none, and the system refuses these numbers.
@@ -250,6 +257,10 @@ let linux_shared : bytes -> u32 :=
   | b -> match get (b, code_threads) with
     | 0 -> 0
     | _ -> (
+      // A worker reads the first thread's status without an FS prefix.
+      // cmp eax,2055 / jne next / mov eax,[status] / jmp done
+      let test := elf_one 61 + elf_word 2055 + elf_two 117 9;
+      let read := code_text "\x8b\x04\x25" + elf_word worker_status + elf_two 235 114;
       // cmp eax, 2048 / jb the calls of the system / mov ebp, a
       let kind := elf_one 61 + elf_word 2048 + elf_two 114 74;
       let at   := linux_access b 139 107 236;
@@ -272,7 +283,7 @@ let linux_shared : bytes -> u32 :=
       // done: jmp behind the calls of the system
       let done   := elf_two 235 33;
       let octets := to + copy + none;
-      kind + at + word + end + room + octets + (swap + old + look) + done
+      test + read + kind + at + word + end + room + octets + (swap + old + look) + done
     )
 
 // The call of a socket with three words, or with one and a part of the place.

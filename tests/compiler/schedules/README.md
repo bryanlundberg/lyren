@@ -128,8 +128,9 @@ with the rule and all steps up to it. A program that the search cannot follow en
   [rings](../../../lyren/generate/program_lines.lyr) in shared memory, by copies that the
   search does not know. It also has no room for a text of 32 KiB. The
   [corpus](../program/) runs such programs with real threads only.
-- **A trap of the caller.** Only workers trap in the search. If the caller does so with a
-  lock, a worker that waits for it [does not learn of it](../../../lyren/generate/counts.md#a-holder-that-ends).
+- **A trap of the caller.** Only workers trap in the search. The
+  [native test](../files/threads.lyr) checks how a worker learns that
+  [the caller trapped](../../../lyren/generate/counts.md#a-holder-that-ends).
 - **Fairness.** An end can follow from every state, but a thread may wait for as long as
   others come before it.
 - **Other systems.** The programs run on Linux. In a browser the
