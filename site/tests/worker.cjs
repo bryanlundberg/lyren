@@ -1,27 +1,10 @@
-// Run after building the site. Node provides the WebAssembly engine and a
-// local stand-in for the browser's asset fetch and postMessage APIs.
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { test } = require('node:test')
-
-const base = process.env.LYREN_PLAYGROUND ?? path.resolve(__dirname, '../public/playground')
-const load = file => fs.readFileSync(path.join(base, file))
-const example = name => load('examples/' + name + '.lyr').toString()
-global.self = {}
-global.fetch = async url => new Response(load(url))
-require(path.join(base, 'worker.js'))
-
-function ask(action, source, input = '', dialect) {
-  return new Promise(resolve => {
-    self.postMessage = resolve
-    self.onmessage({ data: { action, source, input, dialect } })
-  })
-}
-
-const full = (action, source) => ask(action, source, '', 'full')
+const { ask, example, full, load } = require('./worker/client.cjs')
 
 // Examples and expected output follow lyren/playground/README.md.
 const examples = [
@@ -89,9 +72,6 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
   assert.equal(bad.ok, false)
   assert.equal(bad.diagnostics[0].code, 'N30')
 })
-
-require('./worker/poll.cjs')({ test, example, full })
-require('./worker/streams.cjs')({ test, example, ask, full })
 
 test('indexed lessons distinguish missing bytes from data', async () => {
   await checkLessons([
@@ -378,15 +358,6 @@ test('fragments and compilation do not execute the program', async () => {
   assert.ok(result.wasm)
 })
 
-require('./worker/import_rows.cjs')({ test, example, full })
-require('./worker/tutorial.cjs')({ test, example, ask, full })
-require('./worker/ownership.cjs')({ test, example, full })
-require('./worker/header.cjs')({ test, example, full })
-require('./worker/workshops.cjs')({ test, example, load, full })
-require('./worker/fragments.cjs')({ test, example, full })
-require('./worker/previews.cjs')({ test, example, full })
-require('./worker/bitmaps.cjs')({ test, example, full })
-
 test('unknown name and invalid source point at the original UTF-16 text', async () => {
   const source = example('unknown')
   const reply = await ask('run', source)
@@ -440,100 +411,6 @@ test('worker bounds source, input and output', async () => {
   assert.equal(stopped.ok, false)
   assert.equal(stopped.written, 65536)
   assert.match(stopped.error, /limit/)
-})
-
-// The transcript of the folder has what lyr exec --interpret prints. A program without all of its
-// imports gets them first, as the button of the page adds them.
-const folder = path.resolve(__dirname, '../guide/examples/std')
-const read = name => fs.readFileSync(path.join(folder, name), 'utf8')
-
-require('./worker/chapters.cjs')({ test, example, full })
-require('./worker/standard.cjs')({ test, example, read, full })
-require('./worker/line_count.cjs')({ test, example, full, read })
-
-test('shopping replays the file commands and preserves the list after a refusal', async () => {
-  const source = example('full/shopping')
-  assert.equal(source, read('shopping.lyr'))
-  const command = read('shop.lyr').split('let main :=\n')[1]
-  assert.ok(command && source.endsWith(command))
-  const show = '1. milk\n1 to buy\n'
-  const usage = 'shop [add ITEM | clear]\n'
-  const line = 'give one nonempty line\n'
-  for (const [args, expected] of [
-    [['add', 'tea', 'coffee'], usage + show], [['clear', 'now'], usage + show],
-    [['add'], usage + show], [['add', ''], line + show],
-    [['add', 'a\nb'], line + show], [['add', 'a\rb'], line + show],
-    [['add', 'a\r\nb'], line + show],
-    [['add', '青い 茶'], 'done\n1. milk\n2. 青い 茶\n2 to buy\n'],
-    [[], show + show], [['clear'], 'done\nnothing to buy\n']
-  ]) {
-    const words = args.reduceRight((tail, item) =>
-      'cons (' + JSON.stringify(item) + ', ' + tail + ')', 'nil')
-    const edit = source.replace('cons ("add", cons ("bread", nil))', () => words)
-    const result = await full('run', edit)
-    assert.ok(result.ok, result.error)
-    const cleared = args.length === 1 && args[0] === 'clear'
-    const message = cleared ? 'there is no such file' : 'done'
-    assert.equal(result.output, 'done\n' + expected + message + '\nnothing to buy\n')
-  }
-})
-
-test('programs of the full dialect print here what lyr exec --interpret prints', async () => {
-  const runs = [...read('transcript.txt').matchAll(/^\$ exec --interpret (\S+)\n([^]*?)^\[0\]$/gm)]
-  assert.ok(30 < runs.length)
-  for (const [, name, printed] of runs) {
-    let source = read(name)
-    let reply = await full('run', source)
-    if (reply.fixable) {
-      assert.equal(reply.diagnostics[0].code, 'N42', name)
-      source = (await full('fix', source)).output
-      reply = await full('run', source)
-    }
-    assert.ok(reply.ok, name + ': ' + reply.error)
-    assert.equal(reply.output, printed.replace(/value \(\)\n$/, ''), name)
-    assert.equal(reply.written, Buffer.byteLength(reply.output))
-    assert.equal((await full('format', source)).output, source, name)
-  }
-})
-
-test('the full dialect names the place and the reason of an error', async () => {
-  const place = async (source, action = 'check') => {
-    const { ok, diagnostics: [{ code, line, column, start, end }] } = await full(action, source)
-    assert.equal(ok, false)
-    return [code, line, column, source.slice(start, end)]
-  }
-  assert.deepEqual((await place(read('forgotten.lyr'))).slice(0, 3), ['N30', 17, 13])
-  const print = 'let env.core.io.(println)\n\n'
-  const unknown = print + '// 𠮷\nlet main :=\n  | () -> println "𠮷${total}"\n'
-  assert.deepEqual(await place(unknown), ['N30', 5, 24, 'total'])
-  assert.equal((await place(print + 'let main := (\n'))[0], 'N5')
-  const far = 'let env.std.nothing\n\nlet main :=\n  | () -> ()\n'
-  const reply = await full('run', far)
-  assert.equal(reply.ok, false)
-  assert.match(reply.error, /does not have this module/)
-})
-
-test('a word of env.core without its import has a repair', async () => {
-  const source = '// Two.\nlet main :=\n  | () -> println "${u32 2}"\n'
-  for (const action of ['run', 'check']) {
-    const { ok, fixable, diagnostics } = await full(action, source)
-    assert.deepEqual([ok, fixable], [false, true])
-    assert.deepEqual(diagnostics.map(p => [p.line, p.column, p.message]), [
-      [3, 11, 'Missing import let env.core.io.(println)'],
-      [3, 22, 'Missing import let env.core.num.(u32)']
-    ])
-  }
-  const fixed = await full('fix', source)
-  assert.match(fixed.output, /^let env\.core\.\(io\.\(println\), num\.\(u32\)\)$/m)
-  assert.equal((await full('run', fixed.output)).output, '2\n')
-  assert.equal((await full('fix', fixed.output)).output, fixed.output)
-})
-
-test('the full dialect has bounds and no host', async () => {
-  assert.match((await full('run', 'a'.repeat(81920))).error, /limit/)
-  assert.equal((await full('lint', '')).ok, false)
-  const [files] = (await full('run', read('greet.lyr'))).diagnostics
-  assert.equal(files.code, 'N35')
 })
 
 function invoke(name, input) {

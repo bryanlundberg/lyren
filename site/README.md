@@ -141,7 +141,9 @@ still reads standard input for the [S0 reference](guide/s0.en.md#eof).
 
 For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), compare each
 port with its original output before changing the selection. After the site
-build, run `node --test --test-name-pattern=lesson site/tests/worker.cjs`.
+build, run `node --test --test-name-pattern=lesson site/tests/worker*.cjs`.
+Node runs the files in separate processes. Each [worker client](tests/worker/client.cjs)
+handles one request at a time because a new request replaces the reply callback.
 The [worker tests](tests/worker.cjs) compare the output with the original
 `.out` files and check that edits open in the right dialect. For each repair,
 they run both the starter and the suggested fix. Expect just `F` and `P`
@@ -151,7 +153,7 @@ The [header exercise](guide/native.en.md#batches) extends the
 [homepage model](ui/header_model.lyr) to whole batches in full Lyren.
 The [worker test](tests/worker/header.cjs) compares its bit sets with a
 queue of individual states. After building the site, run
-`node --test --test-name-pattern="header model" site/tests/worker.cjs`.
+`node --test --test-name-pattern="header model" site/tests/worker_tutorial.cjs`.
 Keep the S0 masks for thresholds 1, 2 and 3 in [assets.lyr](tests/assets.lyr).
 
 In the full [Galois workshop](guide/ex-galois.en.md), change the four digits
@@ -165,7 +167,7 @@ and link both editions to `?example=full/NAME`. The
 [chapter tests](tests/worker/standard.cjs) compare the staged bytes with the
 CLI sources and both guide listings. They also exercise the rejected starters
 and their repairs. After a site build, run
-`node --test --test-name-pattern="standard chapters" site/tests/worker.cjs`.
+`node --test --test-name-pattern="standard chapters" site/tests/worker_chapters.cjs`.
 Leave programs that require host files or a listening socket in the native
 instructions.
 
@@ -174,7 +176,7 @@ The tutorial workshops use `full/count`, `full/uppercase`, `full/frames`,
 copies them from [the guide programs](guide/examples/std/). The shorter
 names still open the S0 programs, including the machine code exercise in
 [Reading Lyren](guide/reading.en.md#lowering). After a site build, run
-`node --test --test-name-pattern="tutorial workshops" site/tests/worker.cjs`
+`node --test --test-name-pattern="tutorial workshops" site/tests/worker_tutorial.cjs`
 to compare the two dialects on sample edits. Record the default output
 in the [CLI transcript](guide/examples/std/transcript.txt).
 
@@ -182,12 +184,12 @@ The other four pairs use `full/postfix`, `full/tree`, `full/example` and
 `full/unknown`. The [workshop tests](tests/worker/tutorial.cjs) also check
 postfix recovery without a final newline, the ASCII boundary in the tree
 and the source span before repairing the call. Include these tests with
-`node --test --test-name-pattern="postfix|shared rows|selected byte" site/tests/worker.cjs`.
+`node --test --test-name-pattern="postfix|shared rows|selected byte" site/tests/worker_tutorial.cjs`.
 
 The Language guide group opens [complete programs](../lyren/compiler/examples/next/).
 Keep the imports in the first block of each program that a chapter builds
 in parts. After a site build, run
-`node --test --test-name-pattern="guide chapters|guide edits" site/tests/worker.cjs`.
+`node --test --test-name-pattern="guide chapters|guide edits" site/tests/worker_chapters.cjs`.
 The [tests](tests/worker/chapters.cjs) assemble the blocks in both languages,
 compare their results with the compiler transcript and try the exercises.
 The recursive example in the variants chapter uses selected excerpts, so
@@ -197,7 +199,7 @@ The voting workshops use [HTML elements](../tests/next/html/poll.lyr) in
 `full/poll` and [scripted requests](../lyren/examples/server/script.lyr)
 in `full/server`. Copy these sources directly. Replaying the frontend
 template with CSS exceeds the worker's trace buffer. After a site build,
-`node --test --test-name-pattern="two polls" site/tests/worker.cjs` checks
+`node --test --test-name-pattern="two polls" site/tests/worker_tutorial.cjs` checks
 both assets against the project transcripts and edited votes.
 
 Edit `input` in the [compiler workshop](guide/ex-compiler.en.md) to try a
