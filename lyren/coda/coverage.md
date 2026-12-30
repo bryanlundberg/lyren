@@ -32,7 +32,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers), among them `nat` and `int` |
 | | `rational`, `decimal`, rounding | Design: [below](#numbers) |
-| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Design: [below](#erasure-and-evidence) |
+| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls and `dyn`: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and a `with defer` that only logs. Design for `mutex`, `rw_lock` and general cleanup |
 | | `lazy` | Design: a [function](programs.md#6-instances) without an input that runs at most once. If it is never forced, its captures are dropped |
@@ -144,7 +144,9 @@ moves. So the lowering counts no owners of digits and asks for no block to copy 
 ### Constants
 
 A constant is evaluated [once, before whoever uses it](../.x/spec/18-interfaces.md#loading-and-coherence).
-Today each use evaluates it again.
+Today each use evaluates it again. So only values without an identity can be constants
+there: numbers, texts, arrays, and records of those and of functions, such as a
+dictionary. A constant function that captures, as `adds 2`, is refused.
 
 - If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
   An address in it that has 8 bytes [gets the base](hosts.md#2-addresses-in-memory) at the start.
