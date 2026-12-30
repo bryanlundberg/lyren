@@ -28,13 +28,14 @@ let quoted : bytes -> bytes -> u32 -> bool :=
       )
   )
 
-// Check that a field's value is one of two known words.
-let one_of : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
-  | b e node word other -> match true with
-    | _ when opposite (quoted b e node) -> 0
-    | _ when denotes b node word        -> 0
-    | _ when denotes b node other       -> 0
-    | _                                 -> reject_rule e rule_type (node_start b node)
+let expect_word : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | b e field word -> (
+    let node := bound_value b e field;
+    match true with
+      | _ when opposite (quoted b e node) -> 0
+      | _ when denotes b node word        -> 0
+      | _                                 -> reject_rule e rule_type (node_start b node)
+  )
 
 let check_symbol : bytes -> bytes -> u32 -> u32 :=
   | b e node -> match true with
@@ -444,42 +445,40 @@ let documented_rest : bytes -> u32 -> bool -> bool :=
       | _                                      -> false
   )
 
-// Check the symbol and what follows it in source order. Each environment has
-// one convention. The Apple silicon profile is for imports only.
-let check_symbol_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index way symbol -> (
-    let target     := next_sibling b symbol;
-    let convention := next_sibling b target;
-    let kept       := bound_value b e (next_sibling b convention);
-    let selected   := bound_value b e target;
+// Read the environment once for the arm, the signature and the symbol.
+// A zero width defers the error until the target's turn in source order.
+let c_environment : bytes -> u32 -> u32 -> (bytes, bytes, u32) :=
+  | b node way -> match true with
+    | _ when denotes b node c_linux_key -> ("x64_linux", "sysv64", 64)
+    | _ when denotes b node c_board_key -> ("thumbv7m_board", "aapcs32-base", 32)
+    | _ when way = binds_out            -> ("", "", 0)
+    | _ when denotes b node c_apple_key -> ("aarch64_macos", "aapcs64", 64)
+    | _                                 -> ("", "", 0)
+
+let check_symbol_fields :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | b e index way symbol target called bits -> (
+    let convention := next_sibling b (next_sibling b symbol);
     let _          := check_symbol b e (bound_value b e symbol);
-    let mac        := match way = binds_in with
-      | true  -> denotes b selected c_apple_key
-      | false -> false;
-    let _ := match mac with
-      | true  -> one_of b e selected c_apple_key c_apple_key
-      | false -> one_of b e selected c_linux_key c_board_key;
-    let (called, bits) := match true with
-      | _ when mac -> ("aapcs64", 64)
-      | _ when names_board b e symbol -> ("aapcs32-base", 32)
-      | _                             -> ("sysv64", 64);
-    let _ := one_of b e (bound_value b e convention) called called;
-    let _ := one_of b e kept "infallible" "infallible";
+    let _          := match true with
+      | _ when opposite (quoted b e target) -> 0
+      | _ when bits = 0 -> reject_rule e rule_type (node_start b target)
+      | _               -> 0;
+    let _ := expect_word b e convention called;
+    let _ := expect_word b e (next_sibling b convention) "infallible";
     check_unique b e index way symbol bits 0
   )
-
-let names_board : bytes -> bytes -> u32 -> bool :=
-  | b e symbol ->
-    denotes b (bound_value b e (next_sibling b symbol)) c_board_key
 
 let check_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e index field direction -> (
     let symbol  := next_sibling b direction;
     let subject := bound_value b e (field_element e field);
     // An import is refused before its subject, which no longer matters then.
-    let _ := one_of b e (bound_value b e direction) "export" "export";
-    let _ := check_subject b e subject (field_type e field) (names_board b e symbol);
-    check_symbol_fields b e index binds_out symbol
+    let _      := expect_word b e direction "export";
+    let target := bound_value b e (next_sibling b symbol);
+    let (_, called, bits) := c_environment b target binds_out;
+    let _ := check_subject b e subject (field_type e field) (bits = 32);
+    check_symbol_fields b e index binds_out symbol target called bits
   )
 
 // Whether a value of this type has a raw pointer in it, whose validity depends on the
@@ -587,15 +586,17 @@ let check_foreign : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when unit_ok            -> check_symbol b e (bound_value b e symbol)
       | _ when opposite known -> unsupported e missing_type_form (node_start b value)
       | _ -> (
-        let board   := names_board b e symbol;
-        let target  := next_sibling b symbol;
-        let failure := next_sibling b (next_sibling b target);
-        let _       := check_environment b e selected (bound_value b e target);
-        let _       := asks_nobody b e (codomain_of b written) arrow at;
-        let _       := check_c_signature b e written arrow 0 at board;
-        let _       := check_obligation e arrow at false;
-        let _       := check_defined b e failure arrow board;
-        check_symbol_fields b e index binds_in symbol
+        let field   := next_sibling b symbol;
+        let target  := bound_value b e field;
+        let failure := next_sibling b (next_sibling b field);
+        let (name, called, bits) := c_environment b target binds_in;
+        let board := bits = 32;
+        let _     := check_environment b e selected target name;
+        let _     := asks_nobody b e (codomain_of b written) arrow at;
+        let _     := check_c_signature b e written arrow 0 at board;
+        let _     := check_obligation e arrow at false;
+        let _     := check_defined b e failure arrow board;
+        check_symbol_fields b e index binds_in symbol target called bits
       )
   )
 
