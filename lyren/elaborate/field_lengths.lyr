@@ -165,8 +165,9 @@ let says_nothing : bytes -> u32 -> bool :=
       | steps.unread -> true
       | _            -> false
 
-// An element of a local that lasts is one value too, if its index is a numeral or
-// another such local. So a guard on xs[i] speaks of the number that div 9 xs[i] reads.
+// An element of a local that lasts, or of an array in a field of one, is one value too,
+// if its index is a numeral or another such place. So a guard on xs[i] speaks of the
+// number that div 9 xs[i] reads. A field may hold a mut loan, which can write.
 let lasting_element : bytes -> bytes -> u32 -> bool :=
   | b e node -> (
     let owner := unwrapped b (first_child b node);
@@ -174,17 +175,22 @@ let lasting_element : bytes -> bytes -> u32 -> bool :=
     match true with
       | _ when 0 < refined_row e node            -> false
       | _ when opposite (gives_integer b e node) -> false
-      | _ when opposite (lasting_name b e owner) -> false
+      | _ when opposite (lasting_path b e owner) -> false
       | _ when node_kind b index = tree_number   -> word_numeral b index
-      | _                                        -> lasting_name b e index
+      | _                                        -> lasting_path b e index
   )
 
-let lasting_name : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match node_kind b node = tree_name with
-    | false -> false
-    | true  -> match local_binder e node with
-      | 0      -> false
-      | binder -> lasting b e binder
+let lasting_path : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let root := match node_kind b node with
+      | 1  -> local_binder e node
+      | 26 -> field_root b e node
+      | _  -> 0;
+    match true with
+      | _ when root = 0 -> false
+      | _ when opposite (lasting b e root) -> false
+      | _ -> opposite (type_kind e (marked_type b e node) = type_mut)
+  )
 
 let read_kept_field : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> match find_field b e node (load_word e field_count) with
@@ -237,8 +243,9 @@ let same_length_path : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e left right -> match node_kind b left = tree_index with
     | false -> same_path b e left right
     | true  -> match true with
-      | _ when opposite (node_kind b right = tree_index)             -> false
-      | _ when opposite (field_root b e left = field_root b e right) -> false
+      | _ when opposite (node_kind b right = tree_index) -> false
+      | _ when opposite (same_path b e (first_child b left) (first_child b right)) ->
+        false
       | _ -> same_element b e (place_index b left) (place_index b right)
 
 let same_element : bytes -> bytes -> u32 -> u32 -> bool :=
