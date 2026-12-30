@@ -502,6 +502,18 @@ the binders. Each expects inequality after one change to the copy.
 | 67–68 | Give the last input braces or a written usage |
 | 69 | Give the last input the key q, capturing the result |
 
+Case 70 makes the same full-arena comparison with `(p, p, p)` and
+`(q, q, q)` after the leading parameter. Cases 71–79 each change the
+right pair and require inequality with space for ordinary conversion.
+
+| Byte | Change |
+| --- | --- |
+| 71–72 | Label the middle or last component |
+| 73–74 | Use the free p in the middle or last component |
+| 75 | Give the inner pair the key q, capturing the last use |
+| 76–78 | Use an arrow inside the pair, omit a component or use two arrows |
+| 79 | Mark the inner key with braces |
+
 For a larger check, start with these declarations.
 
 ```lyren
@@ -519,6 +531,10 @@ take 512 inputs after the parameter. Append
 `let f0 := | (x : left) : right -> x` through `f159` in order.
 The D request must succeed. Replacing the final b in `right` with
 `bool` must give E38 at the returned x of `f0`.
+
+Repeat with `(a, b)` in place of `(a -> b)` in `step`. This builds a
+pair with 513 components, all of the same type. The positive and
+negative D requests must give the same verdicts as for arrows.
 
 ### Nested function types
 

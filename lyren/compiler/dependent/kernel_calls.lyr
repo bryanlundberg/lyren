@@ -200,31 +200,40 @@ let compare_direct : bytes -> u32 -> u32 -> bool :=
   )
 
 // After same_input, opening two type parameters would give the same
-// fresh variable. Look only for arrows that use it at every input and
-// as the result. A miss leaves the original environments intact.
-let {super} same_parameter_arrows : bytes -> u32 -> u32 -> bool :=
-  | b x y -> match tag_of b (second b x) with
+// fresh variable. Count arrows or pairs whose every leaf is that key.
+// Use the same form throughout both walks. A miss keeps both environments.
+let {super} same_parameter_chain : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y form -> match tag_of b (second b x) with
     | 3 when tag_of b (second b y) = 3 ->
-      match parameter_inputs b (first b x) (third b x) 0 with
+      match parameter_uses b form (first b x) (third b x) 0 with
         | 0 -> false
-        | n -> n = parameter_inputs b (first b y) (third b y) 0
+        | n -> n = parameter_uses b form (first b y) (third b y) 0
     | _                                -> false
 
-// Count only explicit, unrestricted arrows. A later key must not
-// capture p. Descend strictly even when checking damaged evidence.
-// Zero leaves conversion to the ordinary path.
-let parameter_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p x n -> match tag_of b x with
+// Reject capture and descend strictly even on damaged evidence.
+// Zero leaves the comparison to ordinary conversion.
+let parameter_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b form p x n -> match tag_of b x with
     | 1 when x = p -> n
-    | 11 when second b x = p -> match first b x with
-      | key when key = p                -> 0
-      | key when 0 < second b key       -> 0
-      | key when 0 < arena.braces b key -> 0
-      | key when tag_of b key = 1 -> match third b x with
-        | body when body < x -> parameter_inputs b p body (n + 1)
+    | kind when kind = form -> match first b x with
+      | _ when 0 < second b x - p -> 0
+      | key when key = p          -> 0
+      | key when plain_key b form key -> match third b x with
+        | body when body < x -> parameter_uses b form p body (n + 1)
         | _                  -> 0
-      | _                         -> 0
-    | _                      -> 0
+      | _                             -> 0
+    | _                     -> 0
+
+// Only explicit unrestricted arrows and unlabeled pairs qualify.
+// The second field holds a usage or the final label. The third names
+// the input of an arrow or labels the first component of a pair.
+let plain_key : bytes -> u32 -> u32 -> bool :=
+  | b form key -> match tag_of b key with
+    | 1 when 0 < second b key       -> false
+    | 1 when 0 < arena.braces b key -> false
+    | 1 when form = 46              -> third b key = 0
+    | 1 -> true
+    | _ -> false
 
 // Eta for functions (spec 12). Exactly one side is a clause. Both
 // terms have the same type, so the clause gives the input domain.
