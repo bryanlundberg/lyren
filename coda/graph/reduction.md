@@ -361,6 +361,14 @@ A limit less seven bounds all eight, and none of the sums wraps, since the least
 far below its limit. If a limit is a literal below eight or a number that turns out to be,
 the loop runs as before.
 
+The [limit of a scan](seek.lyr) may be value zero. In
+[sought_zero](../../tests/compiler/coda/graph/modules/sought_zero.coda),
+`share` reuses the first literal, 10, as the bound. The line feed at 11
+is outside that range. [The word loop](eight.lyr) must test against 3,
+even though the memory has a whole page. Only a limit without a value
+uses the page count. See also the [last line of a
+text](../../tests/next/text/lines/captured.lyr).
+
 A byte of y is 0 where the text has a 10. The subtraction gives such a byte a borrow, which
 sets its highest bit, and that bit was 0 before. A byte that is not 0 borrows only if the
 one below it did. So the lowest bit of `some` belongs to the first 10, and what stands
