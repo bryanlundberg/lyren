@@ -68,7 +68,7 @@ let ask_place : bytes -> bytes -> u32 -> u32 -> bool :=
 // result still moves into the future when it captures the local.
 let takes_capture : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b clause name -> match true with
-    | _ when takes_name g clause name     -> true
+    | _ when taken_among g clause name 0  -> true
     | _ when not_kind b clause tree_apply -> false
     | _ when opposite (node_fact b clause = cleanup_holder) -> false
     | _ -> (
@@ -82,9 +82,6 @@ let takes_capture : bytes -> bytes -> u32 -> u32 -> bool :=
     )
 
 // Whether the clause takes the owner that the node in it names first.
-let takes_name : bytes -> u32 -> u32 -> bool :=
-  | g clause name -> taken_among g clause name 0
-
 let taken_among : bytes -> u32 -> u32 -> u32 -> bool :=
   | g clause name row -> match row = load_word g generate_taken_base with
     | true  -> false
@@ -162,19 +159,41 @@ let run_again : bytes -> bytes -> bytes -> ending -> u32 :=
         // move_tables restores the original instance rows and their count.
         // take_row clears each temporary row, and instances and applied
         // copy a full row before increasing the count. Leave the rest alone.
-        let _ := clear_registers g generate_ctor_base  generate_use_base;
-        let _ := clear_registers g generate_given_base generate_text_base;
-        let _ := clear_registers g generate_text_found generate_taken_base;
-        // Only declared callers can mark a row. Lowering appends declarations,
-        // so use this run's count before move_tables restores the original one.
-        let _ := clear_registers g behind (call_mark (declared_count g) 0);
-        let _ := clear_registers g generate_failed_base (generate_filler_base + 4);
-        let _ := clear_registers g generate_demand_end generate_handoff_end;
+        // Constructor rows and parts are filled before their counts grow.
+        // Only their three registers and the last text lookup need clearing.
+        let _ := clear_registers g generate_ctor_base (ctor_record 0);
+        let _ := clear_registers g generate_helper_base generate_use_base;
+        let _ := clear_registers g generate_given_base  generate_text_base;
+        let _ := clear_registers g generate_text_found (generate_text_found + 4);
+        // Lowering only appends declarations. Both ends of every call and
+        // each group, failure and handoff index are below the final count.
+        // Read that count before move_tables restores the original prefix.
+        let n     := declared_count g;
+        let width := (n + 3) / 4 * 4;
+        let _     := clear_registers g behind (declaration_record n);
+        let _     := clear_registers g generate_group_base (group_joined n);
+        let _     := clear_registers g (group_caller 0) (group_caller n);
+        let _     := clear_calls g n width;
+        let _     := clear_registers g generate_failed_base (failure_record n);
+        let _ := clear_registers g generate_reason_base (generate_reason_base + width);
+        let _ := clear_registers g generate_filler_base (generate_filler_base + 4);
+        let _ := clear_registers g generate_demand_end (generate_demand_end + n * 4);
         let _ := move_tables g kept true;
         let _ := forget_drafts g;
         run_again g b kept last
       )
   )
+
+// Each call mark is one byte. Round the live columns up to a word.
+// The stride is a multiple of four, so the final word stays in its row.
+let clear_calls : bytes -> u32 -> u32 -> u32 :=
+  | g rows width -> match rows with
+    | 0 -> 0
+    | _ -> (
+      let start := call_mark (rows - 1) 0;
+      let _     := clear_registers g start (start + width);
+      clear_calls g (rows - 1) width
+    )
 
 let move_tables : bytes -> bytes -> bool -> u32 :=
   | g kept back -> (
@@ -223,8 +242,8 @@ let note_taken : bytes -> bytes -> bool :=
     let crowded := match generation_verdict g = generation_limit with
       | false -> false
       | true  -> match true with
-        | _ when asks_workers g   -> false
-        | _ when takes_name g 0 2 -> false
+        | _ when asks_workers g      -> false
+        | _ when taken_among g 0 2 0 -> false
         | _ when load_word g 4 = exceeded_variables -> true
         | _                                         -> load_word g 4 = exceeded_groups;
     let clause := match function with
@@ -241,7 +260,7 @@ let note_taken : bytes -> bytes -> bool :=
       | _ when crowded    -> match parts_early g with
         | false -> add_pair g generate_taken_base 0 1
         | true  -> add_pair g generate_taken_base 0 2
-      | _ when 0 < clause -> match takes_name g clause name with
+      | _ when 0 < clause -> match taken_among g clause name 0 with
         | false -> add_pair g generate_taken_base clause name
         | true  -> gives_up g
       | _                 -> gives_up g
@@ -258,17 +277,17 @@ let add_pair : bytes -> u32 -> u32 -> u32 -> bool :=
 
 // Whether an earlier run had a function with too many names or levels.
 let parts_early : bytes -> bool :=
-  | g -> takes_name g 0 1
+  | g -> taken_among g 0 1 0
 
 // Whether that did not suffice, so a sequence that ends no body has early parts too.
 let parts_inside : bytes -> bool :=
-  | g -> match takes_name g 0 2 with
+  | g -> match taken_among g 0 2 0 with
     | false -> false
-    | true  -> opposite (takes_name g 0 5)
+    | true  -> opposite (taken_among g 0 5 0)
 
 // Only the last attempt can add returning calls and tracking cells.
 let returning_parts : bytes -> bool :=
-  | g -> match takes_name g 0 4 with
+  | g -> match taken_among g 0 4 0 with
     | false -> false
     | true  -> parts_inside g
 
@@ -279,8 +298,8 @@ let gives_up : bytes -> bool :=
     | false -> false
     | true  -> (
       let next := match true with
-        | _ when takes_name g 0 4 -> 5
-        | _ when takes_name g 0 3 -> 4
+        | _ when taken_among g 0 4 0 -> 5
+        | _ when taken_among g 0 3 0 -> 4
         | _ when opposite (generation_verdict g = generation_limit) -> 5
         | _ when load_word g 4 = exceeded_variables                 -> 3
         | _ when load_word g 4 = exceeded_groups -> 4

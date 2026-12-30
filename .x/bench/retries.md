@@ -49,16 +49,18 @@ records and data after those six words. It checks them after every pass and
 reset, without restoring them or charging the probe to the copy counts.
 It saves the request before `note_taken` consumes it and calls
 [retries.lyr](retries.lyr) after the retry decision. It counts the bytes
-passed to `clear_registers` in `run_again`. On the first pass it checks
+passed to `clear_registers` in `run_again` and `clear_calls`. On the first pass it checks
 [the clearing loop](../../lyren/generate/registers.lyr) on every length
 from zero to 24 words with a nonzero word on either side of the range.
 At the end of each pass it checks
 for both a read and a call from the dispatcher to each recorded arm.
-After each reset it checks that every call mark is zero before restoring
-the tables, including in rows the reset skipped. A missing or stale mark
-leaves a line in the output that fails the comparison below.
+It dirties the final call mark before each reset. Before restoring the
+tables it checks the full call matrix, appended declarations, groups,
+failures, filler count, handoffs and text lookup including skipped ranges.
+A missing or stale mark leaves a line in the output that fails the comparison below.
 Before restarting it fills the unused instance rows with all bits set.
-The restored rows and the constructor table on either side stay intact.
+It also poisons the constructor entries and parts, leaving the three
+cleared registers intact.
 The [full Lyren classifier](core/retry.lyr) distinguishes a new layout
 from a move or parts request, records the peak before a draft reset and
 counts the ranges cleared by each restart. The adapter reads a new record
@@ -81,13 +83,22 @@ sed '
   /:= lower_alone g b index;/i\
     let _ := retry_field "retry visit=" index;\
     let _ := write 10;
+  /^let clear_calls :/s/bytes ->/bytes -> bytes ->/
+  /^let clear_calls :/,/^    )$/ {
+    s/| g rows width/| g kept rows width/
+    s/clear_calls g /clear_calls g kept /
+    s/clear_registers g /retry_clear g kept /
+  }
   /^let run_again :/,/^  )$/ {
+    /:= clear_calls g n width;/i\
+        let _ := retry_corner g n;
+    s/clear_calls g /clear_calls g kept /
     s/clear_registers g /retry_clear g kept /
     /:= forget_drafts g;/a\
         let _ := retry_check_tables g kept;\
         let _ := retry_poison g (load_word kept 0);
     /:= move_tables g kept true;/i\
-        let _ := retry_check_calls g generate_call_base;
+        let _ := retry_check_calls g behind;
     /:= lower_loaded g b last;/a\
     let count := load_word g generate_taken_base;\
     let owner := load_word g (generate_taken_base + 4);\
@@ -104,6 +115,8 @@ test "$(grep -c ':= retry_poison ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_pass ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_field "retry visit=" ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_check_calls ' "$u/probe.lyr")" = 1
+test "$(grep -c ':= retry_corner ' "$u/probe.lyr")" = 1
+grep -q 'retry_clear g kept start (start + width)' "$u/probe.lyr"
 "$lyr" exec --dialect full --interpret .x/bench/core/check_retry.lyr
 bash .x/join.sh --tools "$t" -- .x/bench/core/retry.lyr >> "$u/probe.lyr"
 cat .x/bench/retries.lyr >> "$u/probe.lyr"
@@ -218,7 +231,7 @@ for mode in drafts plain; do
   done
   grep -q '^retry total passes=2 peak=1 ' "$u/lookup.$mode"
   grep -q '^retry total passes=1 peak=0 ' "$u/17x3.$mode"
-  grep -q '^retry total passes=17 peak=16 tables=978880 .* cleared=2683968 ' "$u/16x4.$mode"
+  grep -q '^retry total passes=17 peak=16 tables=978880 .* cleared=303064 ' "$u/16x4.$mode"
   grep -q '^retry total passes=18 peak=17 ' "$u/17x4.$mode"
   grep -q '^limit 2@' "$u/25x4.$mode"
   grep -q '^retry pass=.* retry-limit .*at=5672\.\.5710$' "$u/33x4.$mode"
@@ -284,10 +297,34 @@ restart without drafts. A terminal `stopped` leaves the reason to the
 ordinary verdict.
 
 For `16x4.drafts`, the 16 retries restored 978,880 table bytes and 19,712
-mark bytes, cleared 2,683,968 bytes and discarded 90,640 draft bytes.
+mark bytes, cleared 303,064 bytes and discarded 90,640 draft bytes.
 With `v` only the last figure changed, to zero. These are logical byte
 counts. The initial snapshot is excluded. `peak` includes the count
 before a fallback clears the retry table.
+
+At 7dcf9217e4 the retries cleared 2,683,968 bytes. Both ends of a call
+index declarations. At the end of a pass with `n` declarations, each of
+the first `n` rows now clears only its first `n` bytes rounded up to a
+word. The appended declarations, groups, failures and handoffs use the
+same bound. Constructor counts reset before reuse, and the unused space
+after the text lookup stays untouched. Rounding down instead leaves a
+`stale word` on the 16-match input.
+
+Ordinary macOS arm64 generators built with wide C0, one process at a
+time, took the following times in ms. Compare 7dcf9217e4 with the
+bounded reset. After one first pair, alternate order for eleven pairs.
+Time each fresh process on the saved request with `/usr/bin/time -l`
+inside a monotonic clock interval. Check exit status and output each
+time. These are warm file caches, with no reuse between processes.
+
+| Request | First pair | Before median (range) | After median (range) | Median retired instructions (millions) |
+| --- | --- | --- | --- | --- |
+| 16x4 drafts | 70.92 / 70.25 | 69.99 (68.55–71.78) | 67.99 (67.54–68.99) | 552.19 → 523.58 |
+| 16x4 plain | 69.72 / 68.26 | 71.00 (69.84–71.81) | 69.44 (68.72–70.58) | 560.06 → 531.20 |
+| 17x3 drafts | 34.07 / 34.38 | 33.75 (33.18–34.20) | 33.92 (33.38–34.46) | 216.77 → 216.64 |
+
+The 17x3 control never retries. Its times overlap. No input gained a
+retry slot or a wider result.
 
 At 2a4748fe2c the retries cleared 3,404,864 bytes, including the 4,096
 bytes per retry added for handoffs in 62ce6e3e3c. There are no initial
@@ -315,7 +352,7 @@ result regions brings those counts to 779 and 827. The 17 passes and
 the reset counts stay the same.
 
 The totals use the lengths in the saved header, the ranges measured in
-`run_again`, the ranges cleared by
+`run_again` and `clear_calls`, the ranges cleared by
 [forget_drafts and gives_up_drafts](../../lyren/generate/drafts.lyr)
 and [keep_home](../../lyren/generate/away.lyr), and the length of the kept
 drafts before each reset. Check those ranges again when changing the reset

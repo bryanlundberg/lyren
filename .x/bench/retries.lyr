@@ -5,7 +5,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get)
+let env.s0.mem.(alloc, bytes, get, put)
 
 let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b kept count owner name plain again -> (
@@ -115,10 +115,21 @@ let retry_poison : bytes -> u32 -> u32 :=
     | _ when opposite (row_record (generate_instance_limit + 1) = generate_ctor_base) ->
       write 256
     | _ when generate_ctor_base < at -> write 256
-    | _ when at = generate_ctor_base -> 0
+    | _ when at = generate_ctor_base -> retry_unused g (ctor_record 0)
     | _ -> (
       let _ := store_word g at 4294967295;
       retry_poison g (at + 4)
+    )
+
+// Invalidate constructor entries and parts too. Keep the three cleared
+// counters before them and the helper list that follows them intact.
+let retry_unused : bytes -> u32 -> u32 :=
+  | g at -> match at with
+    | _ when at = generate_helper_base -> 0
+    | _ when generate_helper_base < at -> write 256
+    | _ -> (
+      let _ := store_word g at 4294967295;
+      retry_unused g (at + 4)
     )
 
 // On the first pass exercise every tail up to three complete blocks.
@@ -181,14 +192,28 @@ let retry_check_arms : bytes -> u32 -> u32 :=
         )
     )
 
-// Check even the rows skipped by the reset. A stale mark must fail
-// the comparison with the ordinary generator after trace lines go away.
+// Force the last live column of the last live row to require clearing.
+// No later step reads these marks before the reset.
+let retry_corner : bytes -> u32 -> u32 :=
+  | g n -> match n with
+    | 0 -> 0
+    | _ -> put (g, call_mark (n - 1) (n - 1), 255)
+
+// Check even rows and columns skipped by the reset. A stale word must
+// fail the comparison after the trace lines go away.
 let retry_check_calls : bytes -> u32 -> u32 :=
-  | g pos -> match true with
-    | _ when pos = generate_failed_base -> 0
-    | _ when load_word g pos = 0        -> retry_check_calls g (pos + 4)
+  | g behind -> (
+    let _ := retry_zero g behind (generate_filler_base + 4);
+    let _ := retry_zero g generate_demand_end generate_handoff_end;
+    retry_zero g generate_text_found generate_taken_base
+  )
+
+let retry_zero : bytes -> u32 -> u32 -> u32 :=
+  | g pos end -> match true with
+    | _ when pos = end           -> 0
+    | _ when load_word g pos = 0 -> retry_zero g (pos + 4) end
     | _ -> (
-      let _ := retry_field "stale call marks at " pos;
+      let _ := retry_field "stale word at " pos;
       write 10
     )
 
