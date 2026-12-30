@@ -1,0 +1,275 @@
+// Report natural loops and direct self tail calls in a checked Wire v2 module.
+// This experiment has no path into shader selection or emission.
+let env.memory := 13
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes)
+let env.package.graph.places
+
+let env.package.graph.cells.(clear, load, load4, store4)
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.reader
+
+let env.package.graph.code
+
+let env.package.graph.work
+
+let env.package.graph.check
+
+let env.package.graph.imports
+
+let env.package.graph.flow
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b := alloc places.extent;
+    let _ := reader.module b;
+    let _ := work.within b 800000;
+    let _ := check.module b;
+    let _ := imports.must_be_none b;
+    functions b (imports.stop b)
+  )
+
+// Scratch in the unused second code area. Each value records its defining
+// i32 instruction and an upper bound (input index plus one, zero if unknown).
+// Each incoming edge records its source, argument list and predecessor.
+// A function occupies at most 480000 bytes, with at least four per edge.
+let definition : u32 -> u32 :=
+  | v -> places.other_code + 8 * v
+
+let bound : u32 -> u32 :=
+  | v -> definition v + 4
+
+let incoming : u32 -> u32 :=
+  | h -> definition places.value_room + 4 * h
+
+let functions : bytes -> u32 -> u32 :=
+  | b f -> match f with
+    | _ when f = load4 b places.code_end -> 0
+    | _ -> (
+      let next  := check.loaded b f;
+      let count := load b (code.blocks b f);
+      let _     := clear b places.other_code (definition (load b places.value_count));
+      let _     := clear b (incoming 0) (incoming count);
+      let _     := inputs b (flow.start b 0) 0;
+      let _     := gather b (load b f) 0 count (incoming count);
+      let _     := write 64;
+      let _     := names.print b (load b f);
+      let _     := headers b 0 count 0;
+      functions b next
+    )
+
+let inputs : bytes -> u32 -> u32 -> u32 :=
+  | b list i -> match i with
+    | _ when i = load b list -> 0
+    | _ -> (
+      let _ := match load b (list + 2 + 2 * i) with
+        | 0 -> store4 b (bound i) (i + 1)
+        | _ -> 0;
+      inputs b list (i + 1)
+    )
+
+let gather : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name n count free -> match n with
+    | _ when n = count          -> 0
+    | _ when flow.order b n = 0 -> gather b name (n + 1) count free
+    | _ -> (
+      let start := flow.start  b n;
+      let last  := flow.ending b n;
+      let first := flow.first_value b n + load b start;
+      let _     := definitions b (code.after_list b start) last first;
+      let after := match code.operation b last with
+        | 25 when load b (last + 2) = name -> record b n 0 (last + 4) free
+        | _ -> (
+          let (edge, left) := code.first_edge b last;
+          edges b n edge left free
+        );
+      gather b name (n + 1) count after
+    )
+
+let definitions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | op when op < 18 -> match code.type b at with
+          | 0 -> store4 b (definition v) at
+          | _ -> 0
+        | _               -> 0;
+      let (next, after) := code.step b at v;
+      definitions b next last after
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n edge left free -> match left with
+    | 0 -> free
+    | _ -> (
+      let after := record b n (load b edge) (edge + 2) free;
+      let (next, rest) := code.next_edge b edge left;
+      edges b n next rest after
+    )
+
+let record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n h args free -> (
+    let _ := store4 b free n;
+    let _ := store4 b (free + 4) args;
+    let _ := store4 b (free + 8) (load4 b (incoming h));
+    let _ := store4 b (incoming h) free;
+    free + 12
+  )
+
+let headers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h count found -> match h with
+    | _ when h = count -> match found with
+      | 0 -> text.show " none\n"
+      | _ -> write 10
+    | _ -> (
+      let p    := load4 b (incoming h);
+      let more := match has_back_edge b h p with
+        | false -> 0
+        | true  -> (
+          let _ := text.show    " ^";
+          let _ := text.decimal h;
+          let _ := inspect b h p;
+          1
+        );
+      headers b (h + 1) count (found + more)
+    )
+
+let has_back_edge : bytes -> u32 -> u32 -> bool :=
+  | b h p -> match p with
+    | 0 -> false
+    | _ when flow.dominates b h (load4 b p) -> true
+    | _                                     -> has_back_edge b h (load4 b (p + 8))
+
+let unknown : u32 -> u32 :=
+  | n -> (
+    let _ := text.show " unknown at ^";
+    text.decimal n
+  )
+
+// The first parameter is either tested directly or compared with an
+// immutable input. In either case a zero selector must leave this loop.
+let inspect : bytes -> u32 -> u32 -> u32 :=
+  | b h p -> (
+    let start := flow.start       b h;
+    let last  := flow.ending      b h;
+    let i     := flow.first_value b h;
+    match load b start with
+      | 0 -> unknown h
+      | _ when 0 < load b (start + 2)         -> unknown h
+      | _ when 0 < code.operation b last - 24 -> unknown h
+      | _ when load b (last + 4) = 0          -> unknown h
+      | _ when 0 < load4 b (last + 6)         -> unknown h
+      | _ -> match leaves b h (load b (last + 10)) with
+        | false -> unknown h
+        | true  -> match load b (last + 2) with
+          | 0 when h = 0 -> transfers b h i p false 1
+          | _ when h = 0 -> unknown h
+          | v when v = i -> transfers b h i p false pending
+          | v            -> increasing b h i p (load4 b (definition v))
+  )
+
+// An inner loop can finish at the latch of a strictly enclosing loop.
+// A later visit then needs a fresh entry, even if the outer loop repeats.
+let leaves : bytes -> u32 -> u32 -> bool :=
+  | b h out -> (
+    let at := flow.ending b out;
+    match code.operation b at with
+      | 22 -> true
+      | 23 -> match load b (at + 2) with
+        | n when n = h -> false
+        | n            -> flow.dominates b n h
+      | _  -> false
+  )
+
+let increasing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h i p at -> match at with
+    | 0 -> unknown h
+    | _ when 0 < code.operation b at - 16 -> unknown h
+    | _ when 0 < load b (at + 2) - i      -> unknown h
+    | _ -> match load b (at + 4) with
+      | limit when limit < load b (flow.start b 0) ->
+        transfers b h i p true (limit + 1)
+      | _                                          -> unknown h
+
+// Check every incoming transfer, including parallel edges. An ascending
+// counter starts at zero. A countdown may start at an outer countdown,
+// whose current value is at most its original input.
+let transfers : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b h i p up limit -> match p with
+    | 0 when limit = pending -> unknown h
+    | 0 -> (
+      let _ := match up with
+        | true  -> 0
+        | false -> store4 b (bound i) limit;
+      let _ := text.show " <= %";
+      text.decimal (limit - 1)
+    )
+    | _ -> (
+      let from := load4 b p;
+      let args := load4 b (p + 4);
+      let next := load4 b (p + 8);
+      match load b args with
+        | 0 -> unknown from
+        | _ -> (
+          let v    := load b (args + 2);
+          let back := flow.dominates b h from;
+          match transfer b i v back up limit with
+            | 0 -> unknown from
+            | k -> transfers b h i next up k
+        )
+    )
+
+// A countdown can meet a latch before any initial edge. Keep this
+// distinct from a failed transfer until the last predecessor is seen.
+let pending := 65536
+
+let transfer : bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | b i v back up limit -> match true with
+    | _ when back -> match advances b i v up with
+      | true  -> limit
+      | false -> 0
+    | _ when up   -> match literal b v 0 with
+      | true  -> limit
+      | false -> 0
+    | _ -> match load4 b (bound v) with
+      | k when limit = pending -> k
+      | k when limit = k       -> k
+      | _                      -> 0
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b v x -> match load4 b (definition v) with
+    | 0 -> false
+    | at when code.operation b at = 0 -> load4 b (at + 2) = x
+    | _                               -> false
+
+// A unit step cannot wrap on the taken edge. A countdown can also
+// divide its decremented value by two on one of several latches.
+let advances : bytes -> u32 -> u32 -> bool -> bool :=
+  | b i v up -> match load4 b (definition v) with
+    | 0  -> false
+    | at -> match up with
+      | true  -> match code.operation b at with
+        | 1 when load b (at + 2) = i -> literal b (load b (at + 4)) 1
+        | _                          -> false
+      | false -> match code.operation b at with
+        | 4 when literal b (load b (at + 4)) 2 -> (
+          let v := load b (at + 2);
+          decrement b i (load4 b (definition v))
+        )
+        | _                                    -> decrement b i at
+
+let decrement : bytes -> u32 -> u32 -> bool :=
+  | b i at -> match at with
+    | 0 -> false
+    | _ when code.operation b at = 2 -> match load b (at + 2) with
+      | v when v = i -> literal b (load b (at + 4)) 1
+      | _            -> false
+    | _                              -> false

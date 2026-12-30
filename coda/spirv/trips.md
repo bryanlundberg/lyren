@@ -1,0 +1,222 @@
+# Trip bounds for the example kernels
+
+[Experiment #8196](https://github.com/ubugeeei-prod/lyren/issues/8196) asks
+how often an input bounds a loop. The [trips filter](trips_main.lyr)
+found a bound for **12 of 13** reachable natural loops and direct self
+tail calls across the seven GPU graph modules at `20301302f502`.
+The typed library example adds one more bounded loop. The sample includes
+deliberate refusals. It gives little evidence about unseen kernels.
+
+A turn is a transfer back to the header. For tail recursion it is a call
+back to the same function. Count separately for each entry to the loop.
+An upper bound applies even if execution traps earlier. It says nothing
+about memory safety, parallelism, calls to other functions or the time a
+device takes to complete a dispatch. Compilation and launch are unchanged.
+
+| Input | Function and header | Bound per entry |
+|---|---|---|
+| gpu_auto | update, squares, shifted ^1 | %0 |
+| gpu_auto | dependent, total, trapping ^0 | %0 |
+| gpu_auto | stalled ^0 | unknown at ^2 |
+| gpu_control | count, swap, escape ^1 | %0 |
+| gpu_loops | step ^1, two ^1 and ^3 | %0 |
+| gpu_facts, gpu_grid, gpu_map, gpu_team | all | no loops |
+| [compute](../../lyren/std/shader/compute.md) | integer and float mix, square, integer twice | no loops |
+| [typed offload](../../lyren/std/shader/teams.md#offload-an-ordinary-loop) | total_gpu ^0 | %0 |
+
+The shader library writes requests. Its transpose uses the integer exports.
+Product, pipeline, repeat and tune select operations from gpu_team. The
+host's repetition, GLSL graphics stages, generated SPIR-V reduction loops
+and dispatcher iterations are outside the input Coda graph. The compiler
+can even [replace total_gpu with a closed expression](teams.md).
+
+## What was checked
+
+After verification, use the dominator tree to find every reachable edge
+whose target dominates its source. Group them by header, treating a direct
+self tail call as an edge to the entry. Inspect every incoming argument
+including multiple transfers from the same block. For the first i32
+parameter the supported rules are:
+
+- Start at zero, test unsigned `i < input`, advance by one. Even at the
+  largest limit the last addition is from at most 4294967294.
+- Start at an input or a bounded outer countdown. Test zero before taking
+  a back edge. Subtract one, optionally dividing that result by two as in
+  escape. At zero, count and swap still compute a wrapped subtraction
+  but never carry it around the loop.
+
+The zero arm must return or jump to a strict dominator of the header.
+Unrecognized guards, entries or steps give the block where inspection
+stopped. This filter does not enumerate irreducible cycles or indirect
+or mutual recursion. A line ending in `none` means no loop in this scope.
+
+[Controls](../../tests/compiler/coda/spirv/trips.coda) include a stationary
+counter, an even counter which wraps before reaching 4294967295, a
+reloaded limit incremented in the body, and a second latch that repeats
+one. The positive control counts to the second input.
+
+[Tono comparisons](../../tono/bounds.md) could justify a two-step variant
+given a precondition such as limit <= 4294967294, together with a link
+from non-wrapping arithmetic to the Coda steps. None of the observed
+unknowns follows from an unconditional strict decrease. For stalled,
+still and reset there are stationary positive states. For written, an
+argument about the mutable cell and word wrap is needed. No proof is
+consumed here.
+
+## Replay
+
+Use Bash from the root after the [tool build](README.md#try-it), adding
+`graph:coda_dis` and `spirv:trips` to the same loop. Keep `D` and `tools`.
+Use matching parser, checker, settlement and Coda filters from one build.
+
+```bash
+set -eo pipefail
+for src in tests/compiler/coda/graph/modules/gpu_*.coda; do
+  name=$(basename "$src" .coda)
+  echo "$name"
+  "$D/coda_asm" < "$src" > "$D/$name.cw"
+  "$D/trips" < "$D/$name.cw"
+done
+"$D/coda_asm" < tests/compiler/coda/spirv/trips.coda > "$D/controls.cw"
+"$D/trips" < "$D/controls.cw" > "$D/report"
+diff -u - "$D/report" <<'WANT'
+@still ^1 unknown at ^1
+@wrap ^1 unknown at ^2
+@written ^1 unknown at ^1
+@second ^1 <= %1
+@reset ^1 unknown at ^2
+WANT
+"$D/trips" < "$D/gpu_auto.cw" | grep -Fx '@stalled ^0 unknown at ^2'
+
+for name in functions real total_gpu; do
+  if [[ $name == total_gpu ]]; then
+    cat lyren/std/next/gpu.lyr tests/next/gpu/total.lyr > "$D/$name.lyr"
+  else
+    awk -v src="$name.lyr" '
+      /^cat > / && index($0, src) { copy = 1; next }
+      /^LYREN$/ { copy = 0 }
+      copy
+    ' lyren/std/shader/compute.md > "$D/$name.lyr"
+  fi
+  printf I | cat - "$D/$name.lyr" | "$tools/lsp_parse" > "$D/tree"
+  printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
+  printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
+  if [[ $name == total_gpu ]]; then
+    printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/typed"
+    { echo 'AP auto 129 1 1 total_gpu'; cat "$D/typed"; } |
+      "$D/compile_spirv" | grep -x 'parallel auto-closed i32'
+    printf 'kernel total_gpu\n' | cmp - <(head -c 17 "$D/typed")
+    tail -c +18 "$D/typed" > "$D/$name.cw"
+  else
+    cat "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/$name.cw"
+  fi
+  "$D/trips" < "$D/$name.cw"
+done
+```
+
+## Count turns independently
+
+In private copies add one byte per header visit. A marks the outer
+header, B the inner one. Subtract the initial visit for each entry.
+Compare the unmodified evaluator's final line with and without markers.
+The plain modules alone supply the reported bounds. Never dispatch
+a counterexample.
+
+```bash
+set -eo pipefail
+G=tests/compiler/coda/graph/modules
+for module in gpu_auto gpu_control gpu_loops controls total_gpu; do
+  case $module in
+    controls) source=tests/compiler/coda/spirv/trips.coda ;;
+    total_gpu) "$D/coda_dis" < "$D/total_gpu.cw" > "$D/total_gpu.coda"
+           source="$D/total_gpu.coda" ;;
+    *) source="$G/$module.coda" ;;
+  esac
+  awk '
+    /^  @/ { tail = /@(dependent|total|total_gpu|trapping|stalled)\(/; nested = /@two\(/ }
+    { print }
+    tail && /^  \^0:/ || !tail && /^  \^1[(]/ { print "    write 65:i32" }
+    nested && /^  \^3[(]/ { print "    write 66:i32" }
+  ' "$source" | "$D/coda_asm" > "$D/$module.trace"
+done
+
+observe() {
+  local module=$1 name=$2 n=$3 expected=$4
+  shift 4
+  local bound='%0'
+  if [[ $name == second ]]; then bound='%1'; fi
+  local line="@$name ^1 <= $bound"
+  case "$name" in
+    total|total_gpu|dependent|trapping) line="@$name ^0 <= $bound" ;;
+    two) line="$line ^3 <= $bound" ;;
+  esac
+  "$D/trips" < "$D/$module.cw" | grep -Fx "$line" > /dev/null
+  local request="${fuel:-3000000} $name $*"
+  { echo "$request"; cat "$D/$module.cw"; } | "$D/evaluate" > "$D/plain"
+  { echo "$request"; cat "$D/$module.trace"; } | "$D/evaluate" > "$D/seen"
+  tail -n 1 "$D/seen" | cmp - "$D/plain"
+  grep -Eq "^$expected( |$)" "$D/plain"
+  awk -v n="$n" -v name="$name" '
+    NR == 1 {
+      if ($0 !~ /^A[AB]*$/) exit 1
+      outer = split($0, visits, "A") - 2
+      if (outer > n) exit 1
+      for (i = 2; i <= outer + 2; i++) {
+        inner = length(visits[i]) - 1
+        if (inner > n) exit 1
+        if (inner >= 0) total += inner
+      }
+      if (name == "two" && n <= 255 && total != n * (n + 1) / 2) exit 1
+      print name, n, outer, total + 0
+    }
+  ' "$D/seen"
+}
+
+for n in 0 1 7 255; do
+  for f in update squares shifted; do observe gpu_auto "$f" "$n" return "$n"; done
+  for f in total dependent; do observe gpu_auto "$f" "$n" return "$n" 1; done
+  if (( n )); then end=trap; else end=return; fi
+  observe gpu_auto trapping "$n" "$end" "$n" 1
+  for f in count escape; do observe gpu_control "$f" "$n" return "$n"; done
+  observe gpu_control swap "$n" return "$n" 1 2
+  for f in step two; do observe gpu_loops "$f" "$n" return "$n"; done
+  observe total_gpu total_gpu "$n" return "$n" 1
+  observe controls second "$n" return 0 "$n"
+done
+observe gpu_auto update 16384 return 16384
+observe gpu_auto squares 16384 return 16384
+observe gpu_auto shifted 16383 return 16383
+observe gpu_auto shifted 16384 trap 16384
+observe gpu_control escape 4294967295 return 4294967295
+
+fuel=1000
+max=4294967295
+for f in update squares shifted; do observe gpu_auto "$f" "$max" "inconclusive fuel" "$max"; done
+for f in total dependent trapping; do
+  observe gpu_auto "$f" "$max" "inconclusive fuel" "$max" 1
+done
+observe gpu_control count "$max" "inconclusive fuel" "$max"
+observe gpu_control swap "$max" "inconclusive fuel" "$max" 1 2
+for f in step two; do observe gpu_loops "$f" "$max" "inconclusive fuel" "$max"; done
+observe total_gpu total_gpu "$max" "inconclusive fuel" "$max" 1
+observe controls second "$max" "inconclusive fuel" 0 "$max"
+unset fuel
+
+for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1'; do
+  module=controls
+  if [[ $args == stalled* ]]; then module=gpu_auto; fi
+  { echo "1000 $args"; cat "$D/$module.cw"; } |
+    "$D/evaluate" | grep -x 'inconclusive fuel'
+done
+```
+
+On Darwin arm64, 57 paired observations completed with the expected
+return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
+equaled the input except for escape (0, 1, 1, 6) and trapping (0, 0, 6,
+254). For two the inner totals were 0, 1, 28 and 32640, consistent with
+the sum from 1 through the input. The largest valid word index in one
+page is 16383. Update and squares completed 16384 turns. Shifted completed
+16383, then trapped on a request for one more. Escape took 30 turns at
+4294967295. The other 12 maximum-input comparisons checked prefixes only.
+Both runs ran out of fuel, as did the five negative probes. Fuel exhaustion
+does not establish divergence.
