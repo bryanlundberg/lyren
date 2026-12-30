@@ -11,6 +11,19 @@ function isByteArray(value) {
   return typedArrayName.call(value) === 'Uint8Array'
 }
 
+// The application may keep a Promise pending indefinitely. The only link
+// back to the run is target.finish, cleared on request or timer cancellation.
+async function observe(task, target) {
+  let value
+  try {
+    value = await task
+  } catch (error) {
+    target.finish?.(false, error)
+    return
+  }
+  target.finish?.(true, value)
+}
+
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
 function promiseHost(imports, { wait, signal, readFile, now = () => performance.now() }) {
@@ -102,7 +115,20 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     job.controller = new AbortController()
     jobs.set(id, job)
     // Copy the arguments in the import and invoke user code after it returns.
-    Promise.resolve().then(async () => {
+    queueMicrotask(() => {
+      function finish(ok, value) {
+        if (ok) {
+          try {
+            complete(job, value)
+          } catch (error) {
+            job.error = error
+          }
+        } else {
+          job.error = value
+        }
+        ready.push(job)
+        notify?.()
+      }
       if (signal?.aborted || jobs.get(id) !== job) return
       try {
         const fn = name === 'readFile'
@@ -110,21 +136,18 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
           : callbacks[name]
         if (typeof fn !== 'function') throw new TypeError('Missing Lyren import ' + name)
         const options = { signal: job.controller.signal, lifetime: lifetime.signal }
-        const value = await fn(...args, options)
-        if (jobs.get(id) !== job) return
-        complete(job, value)
+        job.target = { finish }
+        observe(fn(...args, options), job.target)
       } catch (error) {
-        job.error = error
+        finish(false, error)
       }
-      if (jobs.get(id) !== job) return
-      ready.push(job)
-      notify?.()
     })
   }
 
   function release(id) {
     const job = jobs.get(id)
     jobs.delete(id)
+    if (job.target) job.target.finish = undefined
     // Even a ready reply may have lost a race before the guest took it.
     if (!job.consumed) queueMicrotask(() => job.controller.abort(signal?.reason))
     const index = ready.indexOf(job)
@@ -132,7 +155,9 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   }
 
   function stopTimer() {
-    timer?.controller.abort(signal?.reason)
+    if (!timer) return
+    timer.target.finish = undefined
+    timer.controller.abort(signal?.reason)
     timer = undefined
   }
 
@@ -162,13 +187,17 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     const duration = timed && BigInt(seconds) * nanosPerSecond + BigInt(nanos)
     if (timed && timer?.remaining !== duration) {
       stopTimer()
-      const alarm = { remaining: duration, controller: new AbortController() }
+      const alarm = {
+        remaining: duration, controller: new AbortController(), target: { finish },
+      }
       if (jobs.size) alarm.start = sample()
       timer = alarm
-      Promise.resolve(wait(seconds, nanos, alarm.controller.signal)).then(
-        () => { alarm.done = true },
-        error => { alarm.error = error; alarm.done = true },
-      ).then(() => { if (timer === alarm) notify?.() })
+      function finish(ok, value) {
+        if (!ok) alarm.error = value
+        alarm.done = true
+        queueMicrotask(() => { if (timer === alarm) notify?.() })
+      }
+      observe(wait(seconds, nanos, alarm.controller.signal), alarm.target)
     } else if (!timed && !direct) stopTimer()
     for (;;) {
       const index = direct ? ready.findIndex(job => job.id === -1) : 0

@@ -380,6 +380,11 @@ workers. This cannot preempt synchronous Wasm or undo external writes.
 Forward each request's `signal` to a one-shot operation such as `fetch`.
 Use `lifetime` for a resource shared by several requests in one run.
 
+If a callback or timer ignores cancellation, its Promise can stay pending.
+The generated poll host detaches the handlers that refer to the run and
+ignores late replies and rejections. The application still needs to release
+any resources it keeps itself.
+
 ## Supply a host
 
 Run the [setup](poll.md#prepare-the-example) first. The first build writes

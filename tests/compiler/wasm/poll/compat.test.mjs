@@ -28,6 +28,20 @@ const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
   .replace('next_frame n', 'next_frame true').replace('next_frame : u32', 'next_frame : bool')
 const incompatible = /incompatible Lyren async host/i
 
+test('an unsettled host Promise does not retain cancelled runs', () => {
+  const builds = []
+  for (const mode of ['poll', 'workers']) {
+    for (const fixture of ['binary', 'timer']) {
+      const name = mode + fixture
+      build(name, mode, source(fixture))
+      builds.push(dir + '/' + name)
+    }
+  }
+  execFileSync(process.execPath, [
+    '--expose-gc', 'tests/compiler/wasm/poll/retention.mjs', ...builds,
+  ], { stdio: 'inherit' })
+})
+
 for (const mode of ['poll', 'workers', 'jspi']) {
   test(mode + ' validates every required callback before starting the guest', async t => {
     const name = mode + 'Required'
