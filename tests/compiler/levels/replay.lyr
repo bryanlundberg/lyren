@@ -21,6 +21,7 @@ let main : u32 -> u32 :=
     let cli     := level_cli dir buffer;
     let _       := hidden_levels dir cli;
     let _       := field_levels dir cli;
+    let _       := constant_results dir cli;
     let listing := append_bytes dir "levels-listing";
     let fd      := checked (open_file listing 577 384) listing;
     let marks   := alloc 1000;
@@ -114,6 +115,37 @@ let after_fields : bytes -> bytes -> bytes -> bytes :=
     let left  := append_bytes fields (append_bytes found    ")) : (");
     let right := append_bytes fields (append_bytes expected ") -> v");
     append_bytes "let main := | (v : (" (append_bytes left right)
+  )
+
+// Two independent blocks have equal constant results. At one billion
+// the level has more than one limb, so equal numbers need not share storage.
+let constant_results : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let head := "let twice := | (g : type 1000000001 -> type 1000000001) ";
+    let body := "(a : type 1000000001) : type 1000000001 -> g (g a) ";
+    let step := "| (a : type 1000000001) : type 1000000001 -> (a -> type 1000000000)";
+    let open := input_copies 8 "twice (";
+    let part := append_bytes open (append_bytes step (input_copies 8 ")"));
+    let left := append_bytes "let left := " part;
+    let both := append_bytes left (append_bytes " let right := " part);
+    let base := append_bytes (append_bytes head body) both;
+    let end  := input_copies 12 ")";
+    let lhs  := append_bytes " let l := "      (input_copies 12  "left (");
+    let rhs  := append_bytes " let r := "      (input_copies 12  "right (");
+    let mid  := append_bytes "type 1000000000" (append_bytes end rhs);
+    let pre  := append_bytes base (append_bytes lhs mid);
+    let tail := append_bytes end " let same := | (x : l) : r -> x";
+    let good := append_bytes pre (append_bytes "type 1000000000" tail);
+    let bad  := append_bytes pre (append_bytes "(nat -> type 1000000000)" tail);
+    let _    := require_row good (cli_status dir cli "D" good = 0);
+    let why  := "At depth 3072 in the input types, expected nat -> type 1000000000, ";
+    let _    := explained dir cli bad "E38@664 "
+      (append_bytes why "found type 1000000000.\n");
+    let diff := "let main := | (x : (nat, type 0)) : (nat, type 1) -> x";
+    let _    := explained dir cli diff "E38@53 "
+      "Expected (nat, type 1), found (nat, type 0).\n";
+    let vars := "let f := | {u v : level} (x : nat -> type u) : (nat -> type v) -> x";
+    explained dir cli vars "E38@66 " "Expected nat -> type v, found nat -> type u.\n"
   )
 
 // A second diagnostic or a wrapped offset can make a different failure
