@@ -148,6 +148,8 @@ let {super} mismatch_place := (
   | first_depth  u32
   | mixed_depth  u32
   | at_component u32
+  | at_input     u32
+  | after_inputs u32
 )
 
 let {super} show_location : mismatch_place -> u32 :=
@@ -156,15 +158,16 @@ let {super} show_location : mismatch_place -> u32 :=
   | first_depth i  -> show_depth i " in the first components, expected "
   | mixed_depth i  ->
     show_depth i " through input types and first components, expected "
-  | at_component i -> (
-    let _ := print_text " At component ";
-    let _ := print_num i;
-    print_text ", expected "
-  )
+  | at_component i -> show_index " At component " i ", expected "
+  | at_input     i -> show_index " At input "     i ", expected "
+  | after_inputs i -> show_index " After "        i " inputs, expected "
 
 let show_depth : u32 -> bytes -> u32 :=
-  | i suffix -> (
-    let _ := print_text " At depth ";
+  | i suffix -> show_index " At depth " i suffix
+
+let show_index : bytes -> u32 -> bytes -> u32 :=
+  | prefix i suffix -> (
+    let _ := print_text prefix;
     let _ := print_num i;
     print_text suffix
   )
@@ -174,7 +177,12 @@ let show_depth : u32 -> bytes -> u32 :=
 let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
   | b expected actual budget -> match tag_of b expected with
-    | 11 when tag_of b actual = 11 -> nested_fields b expected actual budget
+    | 11 when tag_of b actual = 11 -> (
+      let (place, x, y) := later_difference b expected actual 0 0 budget;
+      match place with
+        | whole_preview -> nested_fields b expected actual budget
+        | _             -> (place, 0, x, 0, y)
+    )
     | 46 when tag_of b actual = 46 -> (
       let (i, p, x, q, y) := pair_difference b expected actual 1 0 0;
       match i with
@@ -184,6 +192,48 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
         | _ -> (whole_preview, 0, expected, 0, actual)
     )
     | _                            -> (whole_preview, 0, expected, 0, actual)
+
+// Follow a common prefix of unnamed inputs. A primitive costs one node
+// besides the arrow, a constant universe two. Never open a binder here.
+let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (mismatch_place, u32, u32) :=
+  | b x y n used budget -> match tag_of b x with
+    | _ when x = y -> (whole_preview, 0, 0)
+    | 11 when tag_of b y = 11 -> (
+      let p := first b x;
+      let q := first b y;
+      let a := second b x;
+      let c := second b y;
+      match true with
+        | _ when 0 < third b p + third b q -> (whole_preview, 0, 0)
+        | _ when x < third b x + 1         -> (whole_preview, 0, 0)
+        | _ when y < third b y + 1         -> (whole_preview, 0, 0)
+        | _ when same_step b 11 p q -> match input_cost b a c with
+          | 0    -> focus_later b a c (at_input (n + 1)) (used + 1) budget
+          | cost ->
+            later_difference b (third b x) (third b y) (n + 1) (used + cost) budget
+        | _                         -> (whole_preview, 0, 0)
+    )
+    | _                       -> focus_later b x y (after_inputs n) used budget
+
+let input_cost : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match tag_of b x with
+    | 3 when same_constant_universe b x y -> 3
+    | k when k = tag_of b y -> match primitive_type k with
+      | true  -> 2
+      | false -> 0
+    | _                     -> 0
+
+let focus_later : bytes -> u32 -> u32 -> mismatch_place -> u32 -> u32 ->
+  (mismatch_place, u32, u32) :=
+  | b x y place used budget -> match hidden_type b x y used budget with
+    | false -> (whole_preview, 0, 0)
+    | true  -> (
+      let (i, _, _, _, _) := different_types b x y 1;
+      match i with
+        | 0 -> (whole_preview, 0, 0)
+        | _ -> (place, x, y)
+    )
 
 // Beyond half the budget even the shortest fields exhaust the preview.
 // For a closer difference, count the nodes before the label or type.

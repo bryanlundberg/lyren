@@ -630,12 +630,12 @@ When both previews exhaust their 32 nodes, the mismatch can show the
 depth and the two types that differ there. Depth counts steps into input
 types and [first components](pairs.md#finding-a-hidden-difference).
 A universe needs two nodes, one for `type` and one for its level.
-For hidden levels the printer compares constants without running
-conversion again. It skips an unnamed field of the same universe
-by comparing the numeric levels. If the differing digits would themselves
-be hidden by ellipses, it keeps the original previews. For inputs it follows earlier
-nodes with matching input visibility and no written usages. It keeps the
-original previews when it cannot distinguish the two forms without conversion.
+The printer can skip equal unnamed primitive or constant universe inputs
+to locate a later input or the result. It follows earlier nodes with
+matching visibility and no written usages. In inputs and unnamed fields
+it compares constant levels numerically. It keeps the original previews
+if the differing digits would still be hidden by ellipses or if finding
+the difference would require conversion.
 Conversion retains the full values. An expression nests 200 times at most, so 99 parentheses
 can stand in each other. Every walk over a term asks how many more
 [calls can nest](../../.x/spec/s0/nested-calls.md) and stops with E39 when these are
