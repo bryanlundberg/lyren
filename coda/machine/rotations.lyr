@@ -1,6 +1,6 @@
 // Only a logical shift can supply the low part of a rotation. The two shifts
 // may have lost extend_u, so compare their operation widths as well as their inputs.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 let env.package.graph.cells
@@ -10,6 +10,12 @@ let env.package.graph.code
 let env.package.machine.constants
 
 let env.package.machine.tables
+
+// Literal turns occupy 1 to 63. Only or admits a variable turn, since
+// both shifts return the source at count zero and xor would cancel it.
+let by_right      := 64
+
+let {pub} by_left := 65
 
 let distance : bytes -> u32 -> u32 :=
   | b at -> (
@@ -39,18 +45,21 @@ let same : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when constants.is_known b source -> 0
       | _ when type = code.type b left     -> match code.type b right with
         | width when width = type -> match cells.load b (right + 2) with
-          | x when x = source -> counts b left right (32 * type + 32)
+          | x when x = source -> counts b at left right
           | _                 -> 0
         | _                       -> 0
       | _                                  -> 0
   )
 
 let counts : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b left right width -> (
-    let x := cells.load b (left  + 4);
-    let y := cells.load b (right + 4);
+  | b at left right -> (
+    let width := 32 * code.type b at + 32;
+    let x     := cells.load b (left  + 4);
+    let y     := cells.load b (right + 4);
     match constants.is_known b x with
-      | false -> 0
+      | false -> match code.operation b at with
+        | 9 -> variable b width x y
+        | _ -> 0
       | true  -> match constants.is_known b y with
         | false -> 0
         | true  -> (
@@ -61,12 +70,36 @@ let counts : bytes -> u32 -> u32 -> u32 -> u32 :=
         )
   )
 
-// The scale pass of each target counts reads in the space of the wishes.
-// Keep the right shift's literal so that the second operand needs no
-// register and distinguishes a rotation from a shifted or on AArch64.
-// The low bit keeps the width. The rest holds the nonzero reduced count.
+let variable : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b width x y -> match opposite b width x y with
+    | true  -> by_right
+    | false -> match opposite b width y x with
+      | true  -> by_left
+      | false -> 0
+
+let opposite : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b width x y -> match constants.definition b x with
+    | 0  -> false
+    | at -> match code.operation b at with
+      | 2 when cells.load b (at + 4) = y -> (
+        let n := cells.load b (at + 2);
+        match constants.is_known b n with
+          | true  -> constants.low b n % width = 0
+          | false -> false
+      )
+      | _                                -> false
+
+// AArch64 tells a rotation from a shifted or by the literal count.
 let {pub} join : bytes -> u32 -> u32 -> u32 :=
   | b start at -> match distance b at with
+    | n when 63 < n -> 0
+    | n             -> replace b start at n
+
+let {pub} join_variable : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> distance b at |> replace b start at
+
+let replace : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at count -> match count with
     | 0    -> 0
     | turn -> (
       let x      := cells.load b (at + 2);
@@ -79,11 +112,20 @@ let {pub} join : bytes -> u32 -> u32 -> u32 :=
         | _ when 1 < cells.load b (tables.wishes + 2 * x) -> 0
         | _ when 1 < cells.load b (tables.wishes + 2 * y) -> 0
         | _ -> (
-          let right := match code.operation b first with
-            | 12 -> first
-            | _  -> second;
-          let _ := cells.load b (right + 2) |> cells.store b (at + 2);
-          let _ := cells.load b (right + 4) |> cells.store b (at + 4);
+          let op := match turn with
+            | _ when turn = by_left -> 11
+            | _                     -> 12;
+          let (kept, dropped) := match code.operation b first with
+            | it when it = op -> (first, second)
+            | _               -> (second, first);
+          let amount := cells.load b (kept + 4);
+          // The unused shift would keep the subtraction live across the loop.
+          let _ := match turn with
+            | _ when 63 < turn -> cells.store b (dropped + 4) amount
+            | _                -> 0;
+          let _ := put (b, at, 9);
+          let _ := cells.load b (kept + 2) |> cells.store b (at + 2);
+          let _ := cells.store b (at + 4) amount;
           let _ := put (b, at + 1, code.type b at + 2 * turn);
           turn
         )
