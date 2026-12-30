@@ -6,6 +6,14 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 let env.package.graph.cells
 
+let env.package.graph.code
+
+let env.package.graph.lanes
+
+let env.package.machine.constants
+
+let env.package.machine.pairs
+
 let env.package.arch.bank
 
 let env.package.arch.encoder
@@ -22,7 +30,12 @@ let second := wides.second
 
 // The result comes into d. The place has a byte for each of its bytes, which is the number
 // of one in x or, from 16 on, in y.
-let {pub} make : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let {pub} make : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at x y d to -> match filled b v at x y d to with
+    | 0    -> arranged b at x y d to
+    | done -> done
+
+let arranged : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at x y d to -> (
     let same := match x with
       | _ when x = y -> 1
@@ -82,6 +95,89 @@ let window : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let done := packed.up_bytes b second (16 - s) more;
       encoder.packed b packed.or d (encoder.register second) done
     )
+
+// One vector moved by whole bytes, with zeros coming in, takes one instruction. The other
+// vector has to be a literal of zeros. A vector in half of a register that another one fills
+// keeps the general way, since the zeros of this one say nothing about that one. The answer
+// is 0 for a shuffle of any other kind.
+let filled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at x y d to -> match x = y with
+    | true  -> 0
+    | false -> match pairs.mate b v = v with
+      | false -> 0
+      | true  -> match fill_from b at 0 x y d to with
+        | 0    -> fill_from b at 16 y x d to
+        | done -> done
+
+// The bytes come from the vector s, whose first index is base, and the other vector is clear.
+let fill_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at base s other d to -> match is_clear b other with
+    | false -> 0
+    | true  -> match down_by b at base with
+      | 0 -> match up_by b at base with
+        | 0 -> 0
+        | k -> wides.bring b s d to |> packed.up_bytes b d k
+      | k -> wides.bring b s d to |> packed.down_bytes b d k
+
+// How far the bytes of the vector at base move down, if the others come from the other
+// vector, or 0.
+let down_by : bytes -> u32 -> u32 -> u32 :=
+  | b at base -> match get (b, at) with
+    | n when n < base + 1 -> 0
+    | n when base + 15 < n -> 0
+    | n -> match is_down b at base (n - base) 0 with
+      | true  -> n - base
+      | false -> 0
+
+let is_down : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at base k i -> match i with
+    | 16 -> true
+    | _ -> match i + k < 16 with
+      | true  -> match get (b, at + i) = base + k + i with
+        | true  -> is_down b at base k (i + 1)
+        | false -> false
+      | false -> match get (b, at + i) / 16 = base / 16 with
+        | true  -> false
+        | false -> is_down b at base k (i + 1)
+
+// How far the bytes of the vector at base move up, or 0. The first bytes come from the other
+// vector.
+let up_by : bytes -> u32 -> u32 -> u32 :=
+  | b at base -> match get (b, at) / 16 = base / 16 with
+    | true  -> 0
+    | false -> match first_of b at base 0 with
+      | 0 -> 0
+      | k -> match is_up b at base k k with
+        | true  -> k
+        | false -> 0
+
+let first_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at base i -> match i with
+    | 16 -> 0
+    | _  -> match get (b, at + i) / 16 = base / 16 with
+      | true  -> i
+      | false -> first_of b at base (i + 1)
+
+let is_up : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at base k i -> match i with
+    | 16 -> true
+    | _  -> match get (b, at + i) = base + i - k with
+      | true  -> is_up b at base k (i + 1)
+      | false -> false
+
+// Whether a value is a literal vector of zeros.
+let is_clear : bytes -> u32 -> bool :=
+  | b v -> match constants.definition b v with
+    | 0  -> false
+    | at -> match code.operation b at |> lanes.operation_of with
+      | lanes.literal -> match cells.load4 b (at + 2) with
+        | 0 -> match cells.load4 b (at + 6) with
+          | 0 -> match cells.load4 b (at + 10) with
+            | 0 -> cells.load4 b (at + 14) = 0
+            | _ -> false
+          | _ -> false
+        | _ -> false
+      | _             -> false
 
 // Whether all of a shuffle is about groups, and whether two of them are the same.
 let {pub} is_in_groups : bytes -> u32 -> bool :=
