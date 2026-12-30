@@ -225,7 +225,8 @@ of the module.
   single bytes.
 - What both operations read has to fill both halves. A literal, a `splat` or a load does so where
   it is defined. Anything else comes together in front of the instruction, which joins only
-  as many of these as it has real pairs.
+  as many of these as it has real pairs, except `vsqrt` and `vdiv`, whose latency pays for
+  bringing their operands together.
 - What goes over an edge, into a call or into a reference is no half of a pair. So a sum of
   eight lanes that goes around a loop stays two vectors.
 - Two stores one behind the other whose addresses are 16 apart become one.
