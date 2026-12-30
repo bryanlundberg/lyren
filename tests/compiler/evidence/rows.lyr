@@ -91,13 +91,41 @@ let nested_input_rows : bytes -> bytes -> u32 :=
     let _ := nested_inputs dir cli 2176 64;
     let _ := nested_inputs dir cli 1024 256;
     let _ := nested_inputs dir cli 1536 256;
-    nested_inputs dir cli 2048 256
+    let _ := nested_inputs dir cli 2048 256;
+    scalar_results dir cli
+  )
+
+let nested_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir cli depth width -> (
+    let (head, close) := input_blocks depth width;
+    let tail  := append_bytes close  " let same := | (x : l) : r -> x";
+    let ok    := append_bytes "u32"  tail;
+    let bad   := append_bytes "bool" tail;
+    let code  := append_bytes "E38@" (digits (size head + size bad - 1));
+    let where := append_bytes " At depth " (digits depth);
+    let msg   := " in the input types, expected bool, found u32.\n";
+    check_tree dir cli head ok bad (append_bytes code (append_bytes where msg))
+  )
+
+// Recheck the same 512 inputs at each argument. Only the last function
+// can disagree, and only in the scalar it returns.
+let scalar_results : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let (prefix, close) := input_blocks 512 64;
+    let types := append_bytes prefix (append_bytes "u32" close);
+    let main  := " let main := | (x : l) (f : u32 -> u32) (g : u32 -> bool) (use : ";
+    let use   := append_bytes (input_copies 128 "r -> ") "(u32 -> u32) -> u32) -> use ";
+    let call  := append_bytes use (input_copies 128 "x ");
+    let head  := append_bytes (append_bytes types main) call;
+    let code  := append_bytes "E37@" (digits (size head));
+    let error := append_bytes code " Expected u32 -> u32, found u32 -> bool.\n";
+    check_tree dir cli head "f" "g" error
   )
 
 // Each pair of blocks on the left matches one double block on the right.
 // The 256-input blocks also exercise deep formation after comparison.
-let nested_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | dir cli depth width -> (
+let input_blocks : u32 -> u32 -> (bytes, bytes) :=
+  | depth width -> (
     let step  := "let step := | (a : type 0) : type 0 -> (a -> u32) ";
     let twice := "let twice := | (g : type 0 -> type 0) (a : type 0) : type 0 -> ";
     let four  := "g (g a) let four := twice (twice step) ";
@@ -111,13 +139,7 @@ let nested_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
     let right := append_bytes " let r := " (input_copies pairs "twice block (");
     let part  := append_bytes (append_bytes step twice) (append_bytes four group);
     let head  := append_bytes part (append_bytes left (append_bytes end right));
-    let tail := append_bytes (input_copies pairs ")") " let same := | (x : l) : r -> x";
-    let ok   := append_bytes "u32"  tail;
-    let bad  := append_bytes "bool" tail;
-    let code := append_bytes "E38@" (digits (size head + size bad - 1));
-    let where := append_bytes " At depth " (digits depth);
-    let msg   := " in the input types, expected bool, found u32.\n";
-    check_tree dir cli head ok bad (append_bytes code (append_bytes where msg))
+    (head, input_copies pairs ")")
   )
 
 let input_copies : u32 -> bytes -> bytes :=
