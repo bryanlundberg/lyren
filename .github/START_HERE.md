@@ -580,11 +580,11 @@ the checker carries both renamings to the next input. Suite 20 checks
 domains, usages and both labels of an inner pair with room for just
 the outer variable and its two bindings.
 
-When a long natural equality hides the right side of a goal for `refl`,
-the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
-can show a differing constant, a term on only one side or a differing
-coefficient even when terms and factors move. It looks up at most four
-products per side and can still miss a difference beyond those changes.
+The [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
+for a long natural equality can name a missing term, constant difference
+or changed coefficient. It looks up at most four reordered products per
+side. When numbers have the same preview it can show a differing digit
+in the constant, a coefficient or a closed universe level.
 
 In the full dialect, request `I` of the settling filter shows the
 [index at each use](../lyren/elaborate/indices.md#reading-the-index-of-a-use)

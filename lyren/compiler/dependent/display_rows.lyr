@@ -313,11 +313,16 @@ let before_field : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     )
 
 // A universe spends one more node on type before showing the level.
+// The level itself can also lose its leading digits.
 let hidden_type : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b x y used budget -> match true with
-    | _ when budget < used + 1 -> true
-    | _ when budget = used + 1 -> closed_levels b x y
-    | _                        -> false
+    | _ when budget < used + 1   -> true
+    | _ when budget = used + 1   -> closed_levels b x y
+    | _ when closed_levels b x y -> (
+      let (i, _, _) := level_digit b x y;
+      0 < i
+    )
+    | _                          -> false
 
 // A function or pair consumes one preview node before its first child.
 let nested_fields : bytes -> u32 -> u32 -> u32 ->
@@ -409,13 +414,9 @@ let different_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
   | b x y i left right -> match true with
     | _ when parameter_differs b left x y  -> (i, 0, x, 0, y)
     | _ when parameter_differs b right y x -> (i, 0, x, 0, y)
-    | _ when closed_levels b x y     -> (
-      let a := second b (first b x);
-      let c := second b (first b y);
-      match different_numerals b a c numeral_limbs with
-        | true  -> (i, 0, x, 0, y)
-        | false -> (0, 0, 0, 0, 0)
-    )
+    | _ when closed_levels b x y     -> match same_constant_universe b x y with
+      | true  -> (0, 0, 0, 0, 0)
+      | false -> (i, 0, x, 0, y)
     | _ when distinct_names b x y    -> (i, 0, x, 0, y)
     | _ when tag_of b x = tag_of b y -> (0, 0, 0, 0, 0)
     | _ when formed (tag_of b x)     -> match formed (tag_of b y) with
@@ -423,21 +424,57 @@ let different_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
       | false -> (0, 0, 0, 0, 0)
     | _                              -> (0, 0, 0, 0, 0)
 
-// Follow show_nat from the low limbs. Differences behind two ellipses
-// would give the same numeral twice even in the focused diagnostic.
-let different_numerals : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b x y left -> match true with
-    | _ when x = y          -> false
-    | _ when x < 1000000000 -> true
-    | _ when y < 1000000000 -> true
-    | _ when left = 0       -> false
+let level_digit : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x y -> hidden_digit b (second b (first b x)) (second b (first b y)) 0
+
+// Return the first differing decimal digit from the right, counting
+// from one. Zero means that the numbers agree or the change is visible.
+// At its last step show_nat still prints a single remaining limb.
+let {super} hidden_digit : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x y n -> match true with
+    | _ when x = y             -> (0, 0, 0)
+    | _ when visible_top x y n -> (0, 0, 0)
     | _ -> (
       let (a, xs) := split_nat b x;
       let (c, ys) := split_nat b y;
-      match a = c with
-        | true  -> different_numerals b xs ys (left - 1)
-        | false -> true
+      match true with
+        | _ when a = c             -> hidden_digit b xs ys (n + 1)
+        | _ when n < numeral_limbs -> (0, 0, 0)
+        | _                        -> within_limb a c (9 * n + 1)
     )
+
+let visible_top : u32 -> u32 -> u32 -> bool :=
+  | x y n -> match true with
+    | _ when numeral_limbs < n -> false
+    | _ when x < 1000000000    -> true
+    | _                        -> y < 1000000000
+
+let within_limb : u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | x y digit -> match x % 10 = y % 10 with
+    | true  -> within_limb (x / 10) (y / 10) (digit + 1)
+    | false -> (digit, x % 10, y % 10)
+
+let {super} explain_levels : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match closed_levels b x y with
+    | false -> 0
+    | true  -> (
+      let (i, a, c) := level_digit b x y;
+      match i with
+        | 0 -> 0
+        | _ -> (
+          let _ := show_index ". The levels differ at digit " i " from the right ";
+          let _ := show_index "(expected " a ", found ";
+          let _ := print_num c;
+          write 41
+        )
+    )
+
+let {super} show_digits : u32 -> u32 -> u32 -> u32 :=
+  | i a c -> (
+    let _ := show_index " differs at digit " i " from the right (";
+    let _ := print_num a;
+    show_index " on the left, " c " on the right)"
+  )
 
 // A type that stays what it is at every value of its variables: a universe, a function
 // type, a path type, a pair type or a primitive type. Two of different forms never agree.

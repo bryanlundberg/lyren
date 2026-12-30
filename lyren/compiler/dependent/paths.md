@@ -71,8 +71,18 @@ and factors have moved. The renderer finds the same product x*y on
 both sides and reports the counts 2 and 3. For `s + 2*x = s + 3*y`
 it says that only the left side has the term 2*x.
 
-The renderer uses the saved terms only when the goal fills its preview
-budget. It compares aligned terms in order. At the first change of order
+An individual number can lose leading digits even when the whole
+expression fits. The printer shows up to 12 groups of nine low digits
+and a final group if it fits in one limb. Two 145-digit numbers such
+as 1 and 2 followed by 144 zeros both print as `...` and 108 zeros.
+When the previews coincide, the printer names the first differing
+digit from the right, counting from one. Higher places beyond the
+shorter number count as zeros. This works for constants, coefficients
+and [closed universe levels](../../../tests/compiler/levels/README.md).
+
+The renderer compares aligned terms of the saved goal in order.
+It reports a difference if the goal ran out of preview space or the
+differing digits were omitted. At the first change of order
 it keeps the start of each remaining sum. For example, in
 `s + x + y + z = s + y + z + x + 2*x*y`, looking for the left y must
 include the right y that the walk has already passed. The extra term

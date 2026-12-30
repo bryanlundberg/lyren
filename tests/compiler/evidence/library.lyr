@@ -19,6 +19,7 @@ let verify_library : bytes -> u32 :=
         let _   := proof_program dir cli "algebra/regroup";
         let _   := long_equalities dir cli;
         let _   := shifted_products dir cli;
+        let _   := hidden_digits dir cli;
         process_exit 0
       )
       | _ -> expect_exit pid 0 "library proofs"
@@ -107,6 +108,47 @@ let shifted_products : bytes -> bytes -> u32 :=
       "Expected ((x * x) \xe2\x89\xa4 (y * x)), found nat.\n";
     explained dir cli pre "E37@46 "
       "Expected nat, found ((x * x) \xe2\x89\xa4 (y * x)).\n"
+  )
+
+// The previews show the same trailing zeros. A differing digit can
+// also hide in the coefficient of a term after the preview ends.
+let hidden_digits : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let zeros := input_copies 144 "0";
+    let a     := append_bytes "1" zeros;
+    let b     := append_bytes "2" zeros;
+    let text  := digit_claim a b;
+    let at := " differs at digit 145 from the right (1 on the left, 2 on the right).\n";
+    let _  := explained dir cli text "E38@309 " (append_bytes "The constant term" at);
+    let power := "(x+y+z)*(x+y+z)*(x+y+z)*(x+y+z)+";
+    let head  := append_bytes "let c := | (x y z : nat) : " power;
+    let left  := append_bytes head (append_bytes a "*x = ");
+    let both  := append_bytes left (append_bytes power (append_bytes b "*x -> refl"));
+    let _ := explained dir cli both "E38@392 " (append_bytes "The coefficient of x" at);
+    last_visible_digit dir cli
+  )
+
+let digit_claim : bytes -> bytes -> bytes :=
+  | a b -> (
+    let head := append_bytes (append_bytes "let claim : " a) " = ";
+    append_bytes head (append_bytes b " := refl")
+  )
+
+// Twelve low limbs expose digit 108. In a 118-digit number the
+// remaining two limbs are hidden. Try both sides of this boundary.
+let last_visible_digit : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let tail := input_copies 107 "0";
+    let a    := append_bytes "10000000000" tail;
+    let yes  := digit_claim a a;
+    let _    := require_row yes (cli_status dir cli "D" yes = 0);
+    let lost := digit_claim a (append_bytes "10000000080" tail);
+    let _    := explained dir cli lost "E38@255 "
+      "differs at digit 109 from the right (0 on the left, 8 on the right).\n";
+    let seen := digit_claim a (append_bytes "10000000008" tail);
+    let _    := rejected_as dir seen (cli_status dir cli "D" seen) "E38@255 ";
+    let out  := read_text (append_bytes dir "stdout");
+    require_row seen (key_end out 0 (size out) "at digit" = 0)
   )
 
 // A rejection names its code and the text at the reported offset. A line

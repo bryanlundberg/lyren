@@ -300,6 +300,10 @@ drop it on the right. Both this and the trailing unit require building
 the list on its constant, without a second copy. Suite 92 checks
 nonzero constants in both factors, a literal with several limbs
 and the error on either side of an order proof.
+Its [numeral cases](library.lyr) change the leading digit of a
+145-digit constant and of a coefficient after a long common prefix.
+The message must identify digit 145 from the right. In a 118-digit
+number, digit 108 is visible and digit 109 needs the explanation.
 At 22 variables, add one eight times to the fourth power. Compare
 with adding eight once and reject adding nine. Both used to reach E39.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,

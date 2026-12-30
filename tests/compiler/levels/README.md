@@ -11,6 +11,11 @@ scan, the checker core, the specializer and the CLI entry, compiled by the
 
 Before the corpus replay, request D checks the level diagnostics for
 nested inputs, first components and flat tuples at the 32-node limit.
+At depth 31, a 117-digit closed level still fits when printed alone.
+For two levels with different leading digits followed by 120 zeros,
+the focused previews would coincide. The diagnostic gives the
+[differing digit](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
+at position 121 from the right and its expected and actual values.
 It also distinguishes a later input from the result after a common prefix
 of arrows. The prefix may use the leading type parameter under different
 names. A free variable with the same spelling must stop the comparison.
