@@ -102,8 +102,14 @@ let mark_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
       mark_requests g b (next_sibling b name) index
     )
 
+// The last word holds the input width plus one, two bits for delivery
+// (zero for a private link, 1 or 2 for a box, 3 for copies) and the
+// queue slot in the high half.
 let answer_inputs : bytes -> u32 -> u32 :=
-  | g row -> load_word g (row + 20) % 65536
+  | g row -> load_word g (row + 20) % 16384
+
+let answer_delivery : bytes -> u32 -> u32 :=
+  | g row -> load_word g (row + 20) / 16384 % 4
 
 let answer_queue : bytes -> u32 -> u32 :=
   | g row -> load_word g (row + 20) / 65536
@@ -120,29 +126,22 @@ let prepare_answers :
     | _ when opposite (schedules_children g (load_word g 92 - 1)) -> 0
     | _ when opposite (pausing_answer g call start)               -> 0
     | _ when 0 < left -> lacking g lacking_expression at
-    | _ when opposite (can_queue_inputs g b states first) ->
-      lacking g lacking_expression at
-    | _ -> (
-      let slot := link_inputs + unwind_count g - before;
-      let _    := queue_answers g call start slot;
-      let _    := push_unwind g 0 0 at;
-      let _    := push_unwind g 0 0 at;
-      push_unwind g 0 0 at
-    )
+    | _ -> match queue_delivery g b states first with
+      | 0    -> lacking g lacking_expression at
+      | mode -> (
+        let slot := link_inputs + unwind_count g - before;
+        let _    := queue_answers g call start (slot * 65536 + mode * 16384);
+        let _    := push_unwind g 0 0 at;
+        let _    := push_unwind g 0 0 at;
+        push_unwind g 0 0 at
+      )
 
-let can_queue_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
+let queue_delivery : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b states first -> match true with
-    | _ when opposite (holds_owner states)      -> true
-    | _ when opposite (part_count g states = 1) -> false
-    | _ when is_box (part_type g states 0)      -> returns_input b first
-    | _                                         -> false
-
-// Only a box returned unchanged can occupy the first field of
-// a queued answer. Its real handle never leaves the link.
-let keeps_box : bytes -> u32 -> u32 -> bool :=
-  | g row index -> match answer_queue g row with
-    | 0 -> false
-    | _ -> is_box (part_type g (declared_meaning g index) 0)
+    | _ when opposite (holds_owner states)      -> 3
+    | _ when opposite (part_count g states = 1) -> 0
+    | _ when is_box (part_type g states 0)      -> box_delivery b first box_unchanged
+    | _                                         -> 0
 
 let pausing_answer : bytes -> u32 -> u32 -> bool :=
   | g call i -> match i = answer_register g 1 with
@@ -159,16 +158,16 @@ let pausing_answer : bytes -> u32 -> u32 -> bool :=
     )
 
 let queue_answers : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g call i slot -> match i = answer_register g 1 with
+  | g call i flags -> match i = answer_register g 1 with
     | true  -> 0
     | false -> (
       let row := answer_row i;
       let _   := match true with
         | _ when load_word g row = settled_row -> 0
         | _ when load_word g (row + 4) = call  ->
-          store_word g (row + 20) (slot * 65536 + answer_inputs g row)
+          store_word g (row + 20) (flags + answer_inputs g row)
         | _                                    -> 0;
-      queue_answers g call (i + 1) slot
+      queue_answers g call (i + 1) flags
     )
 
 // Ordinary points end at 65535 and the runtime uses 65536 through
@@ -197,7 +196,7 @@ let clause_points : bytes -> bytes -> bool -> u32 -> u32 :=
           let _ := emit_decimal g i;
           emit_text g " m f w"
         )
-        | _               -> emit_clause_resume g row i index waiting;
+        | _               -> emit_clause_resume g b row i index waiting;
       let queued := match true with
         | _ when waiting -> 0
         | _ when opposite (index < left_answer) -> 0
@@ -209,8 +208,8 @@ let clause_points : bytes -> bytes -> bool -> u32 -> u32 :=
       queued + clause_points g b dispatch (i + 1)
     )
 
-let emit_clause_resume : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | g row i index waiting -> (
+let emit_clause_resume : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b row i index waiting -> (
     let _ := emit_text    g "\nlet resume_clause_";
     let _ := emit_decimal g i;
     let _ := emit_text    g " :=\n  | (m : bytes) (f w : u32) : (u32, u32, u32) -> (";
@@ -219,6 +218,7 @@ let emit_clause_resume : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | false -> (
         let _ := emit_text g "\n      let top := word_at m 36;";
         let _ := emit_text g "\n      let link := block_word m f 2;";
+        let _ := restore_answer_box g b row index;
         enter_answer g index
       );
     let _ := emit_text g "\n      let (status, value, second) := ";
@@ -475,7 +475,7 @@ let visit_points : bytes -> bytes -> bool -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let reached := match main_reaches g index with
-        | true  -> get (g, point_count index)
+        | true  -> get (g, point_count index) % missing_input
         | false -> 0;
       let started := mask_has (pause_flags g index) pause_started;
       let _       := match dispatch with

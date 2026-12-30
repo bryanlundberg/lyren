@@ -396,6 +396,32 @@ When the whole group is cancelled, the body drops before the shared
 box. A handler private to a child can instead have its box in the
 active clause. Compare [EFF.HANDLE.890 and 891](../.x/tests/effects/handlers/owned.lyr).
 
+An operation can also replace the box after its last suspension:
+
+```text
+let replace : box u32 -> u32 -> box u32 / alloc :=
+  | old n -> match (with attempt (box n)) with
+    | ok fresh -> fresh
+    | err _    -> old
+
+let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+  | s (ask n k) -> (give_turn (); k (replace s n) n)
+  | s x -> (x, s)
+```
+
+The clause has the real box. While it waits, cancellation takes back
+the box that entered this request. After `replace` takes it, the helper
+either drops the old box and returns a new one or returns the old box
+if allocation fails. The next request starts with what reached `k`.
+See [EFF.HANDLE.895–906](../.x/tests/effects/handlers/replacements.lyr).
+
+The input must be the first argument to a named helper in this position,
+with no other use of the name. The [generator](../generate/answer_boxes.lyr)
+requires the box in the first parameter word at every suspension.
+A pause inside the helper after the transfer, or in the answer after
+the replacement, leaves no original owner to take back. Both are
+[unsupported](../../tests/compiler/placement/futures.md).
+
 In generated code the link keeps its last inputs, a busy flag and both
 ends of the queue. A waiter uses the point of its answer row plus
 `generate_answer_limit`, separately from a pause inside the clause.

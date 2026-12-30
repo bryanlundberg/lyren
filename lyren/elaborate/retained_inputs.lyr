@@ -1,41 +1,70 @@
 // In the tree of ANSWERS the tail call k s x has become (s, x).
-// A handler can keep its sole input across cancellation if every
-// operation just passes it on. Do not infer this from the last name
-// alone: an earlier use or a new binding of s rules it out.
+// A shared box may pass straight through, or the clause can give
+// k (replace s n) x. In the latter case the execution layer must also
+// verify that the original input still belongs to the clause at every
+// suspension. Neither case permits another use or binding of s.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let returns_input : bytes -> u32 -> bool :=
-  | b set -> match set with
-    | 0 -> true
-    | _ when opposite (node_kind b set = tree_clauses) -> false
-    | _ when passes_input b (first_child b set) -> returns_input b (next_sibling b set)
-    | _                                         -> false
+let box_unchanged := 1
 
-let passes_input : bytes -> u32 -> bool :=
+let box_replaced  := 2
+
+// Zero rules out sharing. One replacement requires passing the real
+// input even when a different operation returns it directly.
+let box_delivery : bytes -> u32 -> u32 -> u32 :=
+  | b set mode -> match set with
+    | 0 -> mode
+    | _ when opposite (node_kind b set = tree_clauses) -> 0
+    | _ -> match passes_input b (first_child b set) with
+      | 0 -> 0
+      | 1 -> box_delivery b (next_sibling b set) mode
+      | _ -> box_delivery b (next_sibling b set) box_replaced
+
+let passes_input : bytes -> u32 -> u32 :=
   | b clause -> (
     let patterns := first_child b clause;
     let name     := first_child b patterns;
-    let result   := forwarded_name b (last_sibling b patterns);
+    let result   := next_input b (last_sibling b patterns);
     match true with
-      | _ when 0 < next_sibling b clause               -> false
-      | _ when opposite (node_kind b name = tree_name) -> false
-      | _ when result = 0               -> false
-      | _ when 0 < first_child b result -> false
-      | _ when opposite (spelled_same b name result)          -> false
-      | _ when uses_input b (next_sibling b name) name result -> false
-      | _ -> opposite (uses_input b (next_sibling b patterns) name result)
+      | _ when 0 < next_sibling b clause               -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when result = 0 -> 0
+      | _ when uses_input b (next_sibling b name) name result     -> 0
+      | _ when uses_input b (next_sibling b patterns) name result -> 0
+      | _ when bare_input b name result -> box_unchanged
+      | _ -> replacement_call b name (input_place b result)
   )
 
-let forwarded_name : bytes -> u32 -> u32 :=
+let bare_input : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node with
+    | 0 -> false
+    | _ when 0 < first_child b node       -> false
+    | _ when node_kind b node = tree_name -> spelled_same b name node
+    | _                                   -> false
+
+let replacement_call : bytes -> u32 -> u32 -> u32 :=
+  | b name call -> match node_kind b call = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head := first_child b call;
+      let arg  := next_sibling b head;
+      match true with
+        | _ when opposite (node_kind b head = tree_name) -> 0
+        | _ when opposite (bare_input b name arg)        -> 0
+        | _ when uses_input b head name arg              -> 0
+        | _                                              -> box_replaced
+    )
+
+let next_input : bytes -> u32 -> u32 :=
   | b node -> (
     let first := first_child b node;
     match node_kind b node with
-      | 8 when input_place b node = first    -> forwarded_name b first
-      | 10 when node_detail b node = 0       -> forwarded_name b (last_sibling b first)
-      | 9 when node_kind b first = tree_name -> first
-      | _                                    -> 0
+      | 8 when input_place b node = first -> next_input b first
+      | 10 when node_detail b node = 0    -> next_input b (last_sibling b first)
+      | 9 -> first
+      | _ -> 0
   )
 
 let uses_input : bytes -> u32 -> u32 -> u32 -> bool :=

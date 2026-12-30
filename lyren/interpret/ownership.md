@@ -396,6 +396,13 @@ and its result. Both completion and cancellation restore the same owner.
 [EFF.HANDLE.886–894](../.x/tests/effects/handlers/owned.lyr) check reuse,
 failure and the difference in drop order for a child's private handler.
 
+When a clause can [replace the box](../elaborate/handlers.md#turns-of-a-clause),
+its first binding holds the actual owner. At each pause the evaluator
+checks the binding's owner mark and identity against the queue. On
+cancellation it marks that binding moved before unwinding the clause.
+Success updates the queue with the new input, so a later cancellation
+can only restore the latest box. See [EFF.HANDLE.899](../.x/tests/effects/handlers/replacements.lyr).
+
 A turn is `unsupported` elsewhere:
 
 - in other arguments, in a guard, in an index or traced write, or during
