@@ -431,9 +431,10 @@ scalars. Invalid UTF-8 takes precedence over the router's size error. A failed
 phase-one edit discards the whole batch.
 
 The [record store](../../build/native/records.lyr) holds packets in an anonymous
-file. The dense index retains six offsets per open document: its URI, its
+file. The dense index retains seven offsets per open document: its URI, its
 snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialect
-that parsed, its tree image, local verdict and type marks.
+that parsed, its tree image, local verdict and type marks. A seventh offset
+holds the full-dialect layout when available.
 Folding, selection and quick fix
 requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
 symbols and other name requests to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
@@ -451,7 +452,13 @@ after the checker and settling filter accept it. Hints, hovers and rewrites
 can share those marks. The host still checks each proposed edit. It never
 keeps marks from a joined unit, since an imported file can change even
 between two requests for the same version. A text change drops the image,
-verdict and marks together, even at the same length.
+verdict, marks and layout together, even at the same length.
+
+Whole-document and range formatting can share a successful `fmt_next`
+result because its only input is the source text. Each reply uses the
+current request and version. Range formatting still projects the edit
+and checks the proposed text with the formatter. S0 formatting always
+uses its own filter.
 
 Each slot also has a one-byte mark in a separate 32 KiB table. Lookup
 combines the URI length and up to its last 64 bytes into a mark. It scans
@@ -461,8 +468,8 @@ every match. Closing moves the last entry and its mark together.
 At a request boundary the host copies only live records, images included, when
 discarded data reaches the live size plus 1 MiB. The index holds 32,768
 documents and the host stops above 512 MiB of live URIs and snapshots.
-Images, verdicts and marks share a budget of 256 MiB, so an image past
-it is not kept and its queries parse again. Compaction temporarily needs
+Images, verdicts, marks and layouts share a budget of 256 MiB. An image
+past it is not kept and its queries parse again. Compaction temporarily needs
 both files.
 
 On a source of 500 one-line declarations (18.5 KB, a 158 KB image), 50

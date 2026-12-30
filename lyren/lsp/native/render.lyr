@@ -397,8 +397,8 @@ let clear_diagnostics : u32 -> bytes -> u32 :=
 
 // Operations 25 and 26 project the complete layout onto a selection.
 // The same filter must give the same layout after applying only that edit.
-let formatting : u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
-  | op id snapshot server label tools -> (
+let formatting : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
+  | op id slot snapshot server label tools -> (
     let analyzers (_, _, fmt, _, prefix, _, _) := tools;
     let full := match op with
       | 17 -> true
@@ -407,7 +407,10 @@ let formatting : u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
     let explain := match full with
       | true  -> alloc 0
       | false -> prefix;
-    match layout_text full fmt server label snapshot with
+    let result := match full with
+      | true  -> full_layout slot server label snapshot
+      | false -> analyze_source fmt label snapshot;
+    match result with
       | rejected why  -> format_packet label 11 id snapshot (diagnostic explain why)
       | accepted laid -> match op with
         | _ when op < 25 -> format_packet label 10 id snapshot laid
@@ -421,10 +424,18 @@ let formatting : u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
         )
   )
 
-let layout_text : bool -> bytes -> bytes -> bytes -> u32 -> outcome :=
-  | full fmt server label snapshot -> match full with
-    | true  -> next_on_text server label next_layout_tool 0 snapshot
-    | false -> analyze_source fmt label snapshot
+// fmt_next takes only the source text. Reuse its successful output,
+// never the edit or the result of checking a proposed range.
+let full_layout : u32 -> bytes -> bytes -> u32 -> outcome :=
+  | slot server label snapshot -> match load_word (scratch 0) (slot + 24) with
+    | 0    -> (
+      let result := next_on_text server label next_layout_tool 0 snapshot;
+      let _      := match result with
+        | accepted laid -> keep_cached (slot + 24) laid
+        | rejected _    -> 0;
+      result
+    )
+    | laid -> accepted laid
 
 // An empty reply means the router could not isolate this selection.
 // The proposed snapshot, like the original, starts with a version stamp.
@@ -434,6 +445,11 @@ let verified_layout : bool -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
     | _ -> match layout_text full fmt server label part with
       | rejected _     -> false
       | accepted again -> same laid again
+
+let layout_text : bool -> bytes -> bytes -> bytes -> u32 -> outcome :=
+  | full fmt server label snapshot -> match full with
+    | true  -> next_on_text server label next_layout_tool 0 snapshot
+    | false -> analyze_source fmt label snapshot
 
 let format_packet : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | label op id snapshot result -> (
