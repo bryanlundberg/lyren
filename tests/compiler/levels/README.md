@@ -17,6 +17,10 @@ names. A free variable with the same spelling must stop the comparison.
 When the hidden mismatch is against a primitive or a constant universe,
 the reply identifies the parameter by role. In particular, a parameter
 named `nat` and the primitive `nat` can differ.
+The longest inline signature uses the parameter at 1,024 inputs.
+Two groups of 512 on one side must agree with a single group on the
+other. Changing just the result to `bool` must report E38 after 1,025
+inputs, counting the leading type parameter.
 These controls have no case IDs and do not enter the level listing.
 
 [reader.lyr](reader.lyr) reads each shard as data and runs nothing. It

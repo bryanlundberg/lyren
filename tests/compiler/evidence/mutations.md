@@ -8,7 +8,7 @@ that is damaged after the checker accepted it. These are the cases of
 takes a single raw byte. Compile the core followed by the probe's cases and the
 probe. The module `cases` has fourteen variants.
 [cases.kernel.lyr](../../../lyren/compiler/dependent/tests/cases.kernel.lyr)
-imports `pairs.lyr` and has the bytes below 122,
+imports `pairs.lyr` and has the bytes below 122 and byte 190,
 [cases.sums.lyr](../../../lyren/compiler/dependent/tests/cases.sums.lyr)
 imports `sums.lyr`, `groups.lyr` and `functions.lyr` for the others,
 [cases.records.lyr](../../../lyren/compiler/dependent/tests/cases.records.lyr)
@@ -81,8 +81,7 @@ rejection hides all occurrences and every run must restore the original arena cu
 | 44 | Change only the recorded result index to one | 1, E38@4 and LF |
 | 45 | Put a boolean value in a function domain | 1, E38@4 and LF |
 | 46 | Use the bound number as the result type | 1, E38@4 and LF |
-| 47 | A signature with 100 inputs disagrees with the number | 1, E38@4 and LF |
-| 48 | A signature with 2,000 inputs exhausts the calls that can nest | 1, E39@13 and LF |
+| 47–48 | A signature with 100 or 2,000 inputs disagrees with the number | 1, E38@4 and LF |
 | 49 | The function type `u32 -> type 0` inhabits `type 1` | 0, K |
 | 50 | Claim that same function type inhabits `type 0` | 1, E38@4 and LF |
 | 51 | Replace the lambda's parameter by the literal zero | 1, E38@4 and LF |
@@ -202,6 +201,7 @@ rejection hides all occurrences and every run must restore the original arena cu
 | 187 | A call that computes an induction at a sequence | 0, K |
 | 188 | Take its result at the first element for all of them | 1, E38@156 and LF |
 | 189 | Three sums in a ring next to a type that needs most of the arena | 0, K |
+| 190 | A signature 4,096 domains deep reaches the call limit | 1, E39@13 and LF |
 
 Cases 84–87, 89, 91 and 92 build new path nodes, since the retained result
 of the call `path x y` shares the original one. Without the kernel's check
