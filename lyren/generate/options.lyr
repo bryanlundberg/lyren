@@ -263,3 +263,59 @@ let say_payload : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _            -> say_value g b ty word
   )
+
+// In a checked call returning option (slice a n), the callee carries the
+// count at run time and the caller may know it from the value argument.
+// Keep that count. Only a byte view changes layout, as in fixed_octets.
+let fixed_option : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, bool) :=
+  | g b code node ty rest -> match true with
+    | _ when generation_failed g     -> (0, false)
+    | _ when 0 < rest                -> (0, false)
+    | _ when opposite (is_option ty) -> (0, false)
+    | _ when opposite (checked_unit g)          -> (0, false)
+    | _ when opposite (code < syntax_node_base) -> (0, false)
+    | _ -> (
+      let expected := noted_mark g b node;
+      match true with
+        | _ when ty = expected                 -> (0, false)
+        | _ when opposite (is_option expected) -> (0, false)
+        | _ -> fixed_payload g b code (option_payload g ty) expected
+    )
+
+let fixed_payload : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, bool) :=
+  | g b code held expected -> (
+    let target := option_payload g expected;
+    let result := unwrapped b (result_node  g b code);
+    let view   := unwrapped b (option_inner g b result);
+    let head   := prelude_head g b view;
+    let index  := sibling_of b (sibling_of b head);
+    match true with
+      | _ when opposite (is_slice target) -> (0, false)
+      | _ when is_exclusive target        -> (0, false)
+      | _ when slice_extent g target = 0  -> (0, false)
+      | _ when index = 0 -> (0, false)
+      | _ when opposite (prelude_code b head = word_slice)   -> (0, false)
+      | _ when opposite (node_fact b index = explicit_index) -> (0, false)
+      | _ when held = type_bytes -> match lends_octets g target with
+        | true  -> (expected, true)
+        | false -> (0, false)
+      | _ when opposite (is_slice held) -> (0,        false)
+      | _ when is_exclusive held        -> (0,        false)
+      | _ when 0 < slice_extent g held  -> (0,        false)
+      | _ when slice_element g held = slice_element g target -> (expected, false)
+      | _                                                    -> (0,        false)
+  )
+
+let option_octets : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b value at -> (
+    let view := begin_words g 4 at;
+    let _    := emit_byte g 40;
+    let _    := emit_operand g b value;
+    let _    := emit_text g ", 0, ";
+    let _    := emit_operand g b (value + 1);
+    let _    := emit_text g ", ";
+    let _    := emit_operand g b (value + 2);
+    let _    := emit_text g ");";
+    let _    := set_region g view (region_of g value);
+    view
+  )

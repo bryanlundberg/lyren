@@ -9,6 +9,12 @@ without `b`, by [chapter
 21](../.x/spec/21-resources.md#places-bits-and-raw-memory). It copies none.
 With two numeral bounds its type is `slice t n` for their difference `n`, so
 `xs[1..4]` of an `array u8 5` is a `slice u8 3`, and `xs[5..5]` is empty.
+A prefix `xs[0..n]` also keeps the identity of a named immutable `nat` in
+scope. A signature can bind `(n : nat)` and return `option (slice t n)`, as
+[the exact prefix and split](../std/next/slice.md#reading-a-fixed-header) do.
+A call with a numeral substitutes it for `n`. An open index is never a
+numeric bound, so even [index zero](../../tests/next/slices/exact_open.lyr)
+needs a proof. This rule covers the name alone, not a sum of open indices.
 Otherwise the length is hidden, a `slice t`, for which a `slice t n` also
 passes. `mut xs[a..b]` borrows the elements exclusively and gives a
 `mut (slice t n)`. Of a shared loan or a shared slice that is a type error. An
