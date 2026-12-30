@@ -57,6 +57,8 @@ for both a read and a call from the dispatcher to each recorded arm.
 After each reset it checks that every call mark is zero before restoring
 the tables, including in rows the reset skipped. A missing or stale mark
 leaves a line in the output that fails the comparison below.
+Before restarting it fills the unused instance rows with all bits set.
+The restored rows and the constructor table on either side stay intact.
 The [full Lyren classifier](core/retry.lyr) distinguishes a new layout
 from a move or parts request, records the peak before a draft reset and
 counts the ranges cleared by each restart. The adapter reads a new record
@@ -82,7 +84,8 @@ sed '
   /^let run_again :/,/^  )$/ {
     s/clear_registers g /retry_clear g kept /
     /:= forget_drafts g;/a\
-        let _ := retry_check_tables g kept;
+        let _ := retry_check_tables g kept;\
+        let _ := retry_poison g (load_word kept 0);
     /:= move_tables g kept true;/i\
         let _ := retry_check_calls g generate_call_base;
     /:= lower_loaded g b last;/a\
@@ -97,6 +100,7 @@ sed '
 grep -Fqx 'let first_kept := 61484' "$u/probe.lyr"
 test "$(grep -c ':= retry_snapshot ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_check_tables ' "$u/probe.lyr")" = 1
+test "$(grep -c ':= retry_poison ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_pass ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_field "retry visit=" ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_check_calls ' "$u/probe.lyr")" = 1
@@ -214,7 +218,7 @@ for mode in drafts plain; do
   done
   grep -q '^retry total passes=2 peak=1 ' "$u/lookup.$mode"
   grep -q '^retry total passes=1 peak=0 ' "$u/17x3.$mode"
-  grep -q '^retry total passes=17 peak=16 tables=978880 .* cleared=3339328 ' "$u/16x4.$mode"
+  grep -q '^retry total passes=17 peak=16 tables=978880 .* cleared=2683968 ' "$u/16x4.$mode"
   grep -q '^retry total passes=18 peak=17 ' "$u/17x4.$mode"
   grep -q '^limit 2@' "$u/25x4.$mode"
   grep -q '^retry pass=.* retry-limit .*at=5672\.\.5710$' "$u/33x4.$mode"
@@ -280,10 +284,16 @@ restart without drafts. A terminal `stopped` leaves the reason to the
 ordinary verdict.
 
 For `16x4.drafts`, the 16 retries restored 978,880 table bytes and 19,712
-mark bytes, cleared 3,339,328 bytes and discarded 90,640 draft bytes.
+mark bytes, cleared 2,683,968 bytes and discarded 90,640 draft bytes.
 With `v` only the last figure changed, to zero. These are logical byte
 counts. The initial snapshot is excluded. `peak` includes the count
 before a fallback clears the retry table.
+
+At 2a4748fe2c the retries cleared 3,404,864 bytes, including the 4,096
+bytes per retry added for handoffs in 62ce6e3e3c. There are no initial
+instances here. Skipping 512 unused [rows](../../lyren/generate/rows.lyr)
+of eleven pairs saves 45,056 bytes per retry. A temporary row is cleared
+when taken. A permanent row gets a complete copy before it becomes visible.
 
 At 4219f6cac3 the retries restored 978,944 table bytes and cleared
 4,322,432 bytes. [Lowering](../../lyren/generate/taken.lyr) now leaves
