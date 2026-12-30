@@ -97,13 +97,29 @@ program took 6 to 9 % longer. 22 programs have 0.1 % more bytes with 128.
 `absorb` does the same with the limits for the weight, the blocks and the length of a
 function four times as high, and the module may grow by three times its work, but to no more
 than 120,000 units. So the more a module has, the less it grows. With two thirds of that it
-grows by half, and for a larger one `absorb` is `embed`. The program of a user is that small,
+grows by half. The program of a user is that small,
 and so are the lesser tools of this repository. Its loops call functions that the generator
 wrote one for each arm, and a value of several words goes through the memory at each of these
 calls.
 
 A function always goes there up to a weight of 20 and not of 10. One that checks an index
 and writes a field weighs 12.
+
+For a larger module (at least 80,000 units of work), `absorb` keeps the single-scale limits
+and caps per-pass growth to a twelfth of the module's work (and the remaining space in the
+code buffer, leaving a 128 KiB margin for rewrites and later passes), while avoiding the cliff
+for small accessors:
+
+- Small leaf functions (no calls, up to 8 blocks and weight 28) count at a third of their
+  weight so bounds-guarded `vec` and table accessors still inline everywhere and take priority
+  in tight budgets.
+- Heavier small accessors without regular calls (up to 10 blocks and weight 40, such as
+  accessors whose cold error paths end in tail calls) keep their mark for calls inside loops
+  (`guest_marks.in_loops`) when they have too many calls to inline everywhere.
+- Callers may grow up to 160 blocks (`most_large_grown`).
+- Wide requests (`wanted.share`) pass their scaled work budget to `absorb` (leaving `embed`
+  and `spare` at the single-request limit) so large modules above 1,333,333 units of work
+  still inline small accessors within the code buffer.
 
 These are millions of instructions on x86-64 on 2026-12-28, for the programs of [Are We Fast
 Yet](../../.x/bench/awfy/README.md) that change, and the bytes of all twelve. The first row is
