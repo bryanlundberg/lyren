@@ -62,10 +62,10 @@ let note_owner : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e i owner flags -> match true with
     | _ when owner = 0               -> note_unseen e
     | _ when attempt_floor e < owner -> 0
-    | _ -> (
-      let kept := flags % loan_owing + flags / loan_slot % 2 * loan_slot;
-      add_caught e i (loan_place e i) kept
-    )
+    | _ -> add_caught e i (loan_place e i) (kept_flags flags)
+
+let kept_flags : u32 -> u32 :=
+  | flags -> flags % loan_owing + flags / loan_slot % 2 * loan_slot
 
 let add_caught : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e i place flags -> (
@@ -76,20 +76,31 @@ let add_caught : bytes -> u32 -> u32 -> u32 -> u32 :=
 let put_caught : bytes -> (u32, u32) -> (u32, u32, u32) -> u32 :=
   | e loan part -> (
     let count := load_word e caught_count;
-    let (place, flags)        := loan;
-    let (first, last, fields) := part;
     match count < caught_limit with
       | false -> note_unseen e
       | true  -> (
-        let row := caught_loan count;
-        let _   := store_word e row place;
-        let _   := store_word e (row + 4)  flags;
-        let _   := store_word e (row + 8)  first;
-        let _   := store_word e (row + 12) last;
-        let _   := store_word e (row + 16) fields;
+        let _ := write_row e (caught_loan count) loan part;
         store_word e caught_count (count + 1)
       )
   )
+
+// Five words in a row: a loan as the scope of an attempt or of a handler keeps it, or a
+// call that waits, see lent_requests.lyr.
+let write_row : bytes -> u32 -> (u32, u32) -> (u32, u32, u32) -> u32 :=
+  | e row start end -> (
+    let (place, flags)        := start;
+    let (first, last, fields) := end;
+    let _ := store_word e row place;
+    let _ := store_word e (row + 4)  flags;
+    let _ := store_word e (row + 8)  first;
+    let _ := store_word e (row + 12) last;
+    store_word e (row + 16) fields
+  )
+
+// The elements of a loan that write_row wrote.
+let row_elements : bytes -> u32 -> elements :=
+  | e row -> elements (load_word e (row + 8), load_word e (row + 12),
+    load_word e (row + 16))
 
 // A function or a future from outside the scope may raise what it captured, which
 // its name does not tell. One that the scope made has noted that where it was made. A
@@ -149,9 +160,8 @@ let push_caught : bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let row   := caught_loan i;
       let flags := load_word e (row + 4);
-      let part  := elements (load_word e (row + 8), load_word e (row + 12),
-        load_word e (row + 16));
-      let made := match mask_has flags loan_doubtful with
+      let part  := row_elements e row;
+      let made  := match mask_has flags loan_doubtful with
         | true  -> flags - loan_doubtful + with_flag marks loan_doubtful
         | false -> flags + marks;
       let _ := match mask_has flags caught_run with

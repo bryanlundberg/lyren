@@ -379,7 +379,7 @@ let may_be_lost : bytes -> u32 -> bool :=
 let still_requests : bytes -> u32 -> bool :=
   | e ty -> (
     let f := resolve e ty;
-    match type_kind e f = type_arrow with
+    match is_arrow e f with
       | false -> false
       | true  -> holds_lost e (names_of (last_effects e f))
   )
@@ -432,15 +432,15 @@ let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         // The declaration being checked, and how many clause values and futures
         // around the request it checks, see crossing.lyr.
         let decl   := load_word e elaborate_decl_now % raised_loan;
-        let bodies := match decl with
-          | 0 -> 1
-          | _ -> load_word e crossing_open % 256;
-        let around := match still_requests e made with
-          | true  -> 1
-          | false -> bodies;
-        let _ := match true with
-          | _ when answered_here b e head found made -> note_answered e base floor at
-          | _ when around = 0 -> lend_arguments b e (callee, decl) payload 1
+        let waits  := still_requests e made;
+        let bodies := match true with
+          | _ when waits    -> 1
+          | _ when decl = 0 -> 1
+          | _               -> load_word e crossing_open % 256;
+        let given := (made, waits);
+        let _     := match true with
+          | _ when answered_here b e head found given -> note_answered e base floor at
+          | _ when bodies = 0 -> lend_arguments b e (callee, decl) payload 1
           | _ when loan_count e + lent_within b e payload 0 0 < base + 1 -> 0
           | _ -> if_lent e every reason_failure_loan (0, 0) at;
         made
@@ -458,12 +458,13 @@ let lend_locals :
       let flags    := loan_flags e i;
       let owner    := lent_owner e i;
       let index    := owner - 1;
+      let named    := index < binding_count e;
       let doubtful := match lent_again e i with
         | true  -> true
         | false -> mask_has flags loan_doubtful;
       let what := match true with
-        | _ when doubtful -> reason_failure_loan
-        | _ when opposite (index < binding_count e) -> 0
+        | _ when doubtful       -> reason_failure_loan
+        | _ when opposite named -> 0
         | _ when resolve e (binding_type e index) = prim type_string -> reason_lost_text
         | _ -> reason_lost_loan;
       let _ := match floor < owner with
@@ -471,7 +472,7 @@ let lend_locals :
         | true  -> (
           // The callee would take a loan of the binding at index.
           let set   := input_set (flags % loan_part / loan_argument);
-          let about := match index < binding_count e with
+          let about := match named with
             | true  -> (noted_binding e index, head)
             | false -> (0, 0);
           if_lent e (callee, set) what about at
@@ -484,21 +485,20 @@ let lend_locals :
 // row of the callee, see lost_request. A clause value or a future between them may run
 // after the call, under another handler, so the request stands right in it only if
 // neither does. If made still waits for its last input, the call around has to give it.
-let answered_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e head found made -> (
+let answered_here : bytes -> bytes -> u32 -> u32 -> (u32, bool) -> bool :=
+  | b e head found (made, waits) -> (
     let body   := load_word e elaborate_answered_body;
     let f      := resolve e (load_word  e elaborate_answered_handler);
     let comp   := resolve e (type_first e f);
     let asked  := names_of (last_effects e comp);
     let called := resolve e (declaration_type e (found - 1));
-    let waits  := still_requests e made;
     let more   := match waits with
       | true  -> still_requests e (type_second e (resolve e made))
       | false -> false;
     match true with
       | _ when body = 0 -> false
       | _ when more     -> false
-      | _ when opposite (type_kind e f = type_arrow) -> false
+      | _ when opposite (is_arrow e f) -> false
       | _ when answers_lost e asked (names_of (last_effects e called)) ->
         stands_right_in b e body head waits
       | _                                                              -> false
@@ -508,13 +508,15 @@ let answered_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // comes back.
 let answers_lost : bytes -> u32 -> u32 -> bool :=
   | e asked names -> (
-    let name := first_name e names;
+    let name  := first_name e names;
+    let known := match is_lost name with
+      | true  -> has_name e asked name
+      | false -> true;
     match true with
       | _ when names = 0 -> true
       | _ when opposite (elaborate_step e 0) -> false
-      | _ when opposite (is_lost name) -> answers_lost e asked (later_names e names)
-      | _ when has_name e asked name   -> answers_lost e asked (later_names e names)
-      | _                              -> false
+      | _ when known -> answers_lost e asked (later_names e names)
+      | _            -> false
   )
 
 // Whether target is node, a later sibling of it or stands in one of them, outside of
@@ -527,15 +529,15 @@ let stands_right_in : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
     | _ when stands_as b node target waits -> true
     | _ when opposite (holds_start b node target) ->
       stands_right_in b e (next_sibling b node) target waits
-    | _ when node_kind b node = 12 -> false
-    | _ when node_kind b node = 7  ->
-      match prelude_head b e (unwrapped b (first_child b node)) word_future with
-        | true  -> false
-        | false -> match elaborate_step e 0 with
-          | true  -> stands_right_in b e (first_child b node) target waits
-          | false -> false
+    | _ when node_kind b node = 12         -> false
+    | _ when makes_future b e node         -> false
     | _ when opposite (elaborate_step e 0) -> false
     | _ -> stands_right_in b e (first_child b node) target waits
+
+let makes_future : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 7 -> prelude_head b e (unwrapped b (first_child b node)) word_future
+    | _ -> false
 
 let stands_as : bytes -> u32 -> u32 -> bool -> bool :=
   | b node target waits -> match waits with
@@ -578,18 +580,13 @@ let answered_place : bytes -> u32 -> u32 -> u32 :=
 let keep_answered : bytes -> u32 -> u32 -> u32 :=
   | e i at -> (
     let count := load_word e elaborate_answered_count;
-    let flags := loan_flags e i;
-    let kept  := flags % loan_owing + flags / loan_slot % 2 * loan_slot;
+    let kept  := kept_flags (loan_flags e i);
     let row   := answer_row count;
     let elements (first, last, fields) := loan_elements e i;
     match count < elaborate_answered_limit with
       | false -> unclear_region e reason_failure_loan at
       | true  -> (
-        let _ := store_word e row (loan_place e i);
-        let _ := store_word e (row + 4)  kept;
-        let _ := store_word e (row + 8)  first;
-        let _ := store_word e (row + 12) last;
-        let _ := store_word e (row + 16) fields;
+        let _ := write_row e row (loan_place e i, kept) (first, last, fields);
         store_word e elaborate_answered_count (count + 1)
       )
   )
@@ -613,7 +610,7 @@ let lost_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let input_lends : bytes -> u32 -> bool :=
   | e ty -> (
     let t := resolve e ty;
-    match type_kind e t = type_arrow with
+    match is_arrow e t with
       | false -> false
       | true  -> match loan_free e (type_first e t) with
         | true  -> input_lends e (type_second e t)

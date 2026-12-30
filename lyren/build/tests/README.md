@@ -213,12 +213,11 @@ The parent reads one required result per check in the old order, regardless
 of completion order. A refusal before the handoff stands for that filter.
 See [CI](../../../.x/ci/README.md#keep-a-run-short) for the measurement.
 
-Two lines stand there since 30 December 2026. With the usual work the last run of
+One line stands there since 30 December 2026. With the usual work the last run of
 `s390x_linux` on the lifted module of `lsp_check` has to choose the stack for the whole
 module ([whole.lyr](../../../coda/machine/whole.lyr), `last_part`). For the checker
 of #7639 that cost 33,135,942 thousand units of 33,136,585 left, and each B0 byte
-more costs about 30. Since #7713 `ppc64le_linux` asks 33,246,992 with 33,233,759 left.
-The optimized module still fits on both. Drop a line once that end fits.
+more costs about 30. The optimized module still fits. Drop the line once that end fits.
 
 The tools here come from `filter`, so they have no
 budget for a [wide request](../../../coda/graph/groups.md#a-wide-request), and a module that
