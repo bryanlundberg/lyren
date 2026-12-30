@@ -5,7 +5,8 @@
 // and every other character takes one. An editor counts the columns of a line in units,
 // and a text here is UTF-8, so units and place_of go from one to the other.
 let env.core.(
-  array.(slice),
+  array.(array, slice),
+  bool.(false, true),
   num.(u8, u16, u32),
   option.(none, option, some),
   text.(bytes, str),
@@ -48,37 +49,114 @@ let {pub} decode : u16 -> u16 -> option u32 :=
 
 // How many units a text takes.
 let {pub} units : str -> u32 :=
-  | text -> counted 0 0 (str.bytes text)
+  | text -> (
+    let data := str.bytes text;
+    match 7 < slice.len data with
+      | true  -> counted (slice.len data) 0 0 data
+      | false -> counted_tail 0 0 data
+  )
 
 // Where so many units end in the bytes of a text.
 let {pub} place_of : u32 -> str -> place :=
-  | count text -> walked 0 0 count (str.bytes text)
+  | count text -> (
+    let data := str.bytes text;
+    match 8 < count ∧ 7 < slice.len data with
+      | true  -> walked (slice.len data) 0 0 count data
+      | false -> walked_tail 0 0 count data
+  )
 
 // The first byte of a character counts all its units. The bytes from 128 to 191, which
-// stand only behind a first byte, count none.
-let counted : u32 -> u32 -> bytes -> u32 :=
+// stand only behind a first byte, count none. Eight-byte steps take an ASCII fast path
+// and fall back to the 16-byte nibble table lead_units.
+let counted : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left at sum data when 0 < left ∧ 7 < slice.len data ∧ at < slice.len data - 7 -> (
+    let b0 := data[at];
+    let b1 := data[at + 1];
+    let b2 := data[at + 2];
+    let b3 := data[at + 3];
+    let b4 := data[at + 4];
+    let b5 := data[at + 5];
+    let b6 := data[at + 6];
+    let b7 := data[at + 7];
+    let m0 := b0 | b1 | b2 | b3;
+    let m1 := b4 | b5 | b6 | b7;
+    let u  := match (m0 | m1) < 128 with
+      | true  -> 8
+      | false ->
+        u32 lead_units[u32 (b0 >> 4) & 15]
+          + u32 lead_units[u32 (b1 >> 4) & 15]
+          + u32 lead_units[u32 (b2 >> 4) & 15]
+          + u32 lead_units[u32 (b3 >> 4) & 15]
+          + u32 lead_units[u32 (b4 >> 4) & 15]
+          + u32 lead_units[u32 (b5 >> 4) & 15]
+          + u32 lead_units[u32 (b6 >> 4) & 15]
+          + u32 lead_units[u32 (b7 >> 4) & 15];
+    counted (left - 1) (at + 8) (sum + u) data
+  )
+  | _ at sum data -> counted_tail at sum data
+
+let counted_tail : u32 -> u32 -> bytes -> u32 :=
   | at sum data when at < slice.len data -> (
     match data[at] with
-      | octet when octet < 128 -> counted (at + 1) (sum + 1) data
-      | octet when octet < 192 -> counted (at + 1) sum data
-      | octet when octet < 240 -> counted (at + 1) (sum + 1) data
-      | _                      -> counted (at + 1) (sum + 2) data
+      | octet when octet < 128 -> counted_tail (at + 1) (sum + 1) data
+      | octet when octet < 192 -> counted_tail (at + 1) sum data
+      | octet when octet < 240 -> counted_tail (at + 1) (sum + 1) data
+      | _                      -> counted_tail (at + 1) (sum + 2) data
   )
   | _ sum _ -> sum
 
 // A byte inside of a character is passed first, so an offset is always the start of
 // one. seen counts the units so far and is never above count.
-let walked : u32 -> u32 -> u32 -> bytes -> place :=
+let walked : u32 -> u32 -> u32 -> u32 -> bytes -> place :=
+  | left at seen count data
+    when 0 < left
+      ∧ seen < count
+      ∧ 8 < count - seen
+      ∧ 7 < slice.len data
+      ∧ at < slice.len data - 7 -> (
+        let b0 := data[at];
+        let b1 := data[at + 1];
+        let b2 := data[at + 2];
+        let b3 := data[at + 3];
+        let b4 := data[at + 4];
+        let b5 := data[at + 5];
+        let b6 := data[at + 6];
+        let b7 := data[at + 7];
+        let m0 := b0 | b1 | b2 | b3;
+        let m1 := b4 | b5 | b6 | b7;
+        let u  := match (m0 | m1) < 128 with
+          | true  -> 8
+          | false ->
+            u32 lead_units[u32 (b0 >> 4) & 15]
+              + u32 lead_units[u32 (b1 >> 4) & 15]
+              + u32 lead_units[u32 (b2 >> 4) & 15]
+              + u32 lead_units[u32 (b3 >> 4) & 15]
+              + u32 lead_units[u32 (b4 >> 4) & 15]
+              + u32 lead_units[u32 (b5 >> 4) & 15]
+              + u32 lead_units[u32 (b6 >> 4) & 15]
+              + u32 lead_units[u32 (b7 >> 4) & 15];
+        match u < count - seen with
+          | true  -> walked (left - 1) (at + 8) (seen + u) count data
+          | false -> walked_tail at seen count data
+      )
+  | _ at seen count data -> walked_tail at seen count data
+
+let walked_tail : u32 -> u32 -> u32 -> bytes -> place :=
   | at seen count data when at < slice.len data -> (
     match data[at] with
-      | octet when octet < 128 ∧ seen < count -> walked (at + 1) (seen + 1) count data
-      | octet when octet & 192 = 128          -> walked (at + 1) seen count data
-      | _ when seen = count     -> at_offset at
-      | octet when octet < 240  -> walked (at + 1) (seen + 1) count data
-      | _ when count < seen + 2 -> inside at
-      | _                       -> walked (at + 1) (seen + 2) count data
+      | octet when octet < 128 ∧ seen < count ->
+        walked_tail (at + 1) (seen + 1) count data
+      | octet when octet & 192 = 128 -> walked_tail (at + 1) seen count data
+      | _ when seen = count          -> at_offset at
+      | octet when octet < 240       -> walked_tail (at + 1) (seen + 1) count data
+      | _ when count < seen + 2      -> inside at
+      | _                            -> walked_tail (at + 1) (seen + 2) count data
   )
   | at seen count _ when seen = count -> at_offset at
   | _ _ _ _ -> past_end
+
+// UTF-16 code units per top nibble: 0..7 (ASCII) -> 1, 8..11 (continuation) -> 0,
+// 12..14 (2- or 3-byte lead) -> 1, 15 (4-byte surrogate-pair lead) -> 2.
+let lead_units : array u8 16 := [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 2,]
 
 let env.module := env.std.text.utf16
