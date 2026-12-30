@@ -81,9 +81,10 @@ wait within a function and use the stacked emitter.
 
 For `--workers`, the [driver](../../lyren/cli/poll.lyr) asks the generator
 for `W` first. Only that program records whether any task can leave.
-If all tasks stay local and the program has poll imports, the driver
-tries `S` with the private `worker` request. A refusal keeps the original
-`W` program, as does a task that might leave.
+If all tasks stay local, the driver tries `R` with the private `worker`
+request. This keeps the checked machine and its budget for callbacks,
+timers and programs that finish on the first poll. A refusal keeps the
+original `W` program, as does a task that might leave.
 
 This request uses the control adapter and preserves the
 [Worker exports](../../lyren/build/web/workers.md#supply-a-host).
@@ -91,6 +92,11 @@ It requires memory and adds three independent mutable globals for the
 snapshot fields. No operation 3 can occur, so these globals start at
 zero and the guest never reads them. The live ticket, pending reply and
 fuel remain private. Without memory the compiler answers `unsupported memory`.
+
+The Worker adapter requires `write` and `spend`. If optimization removes
+the last `read`, the module still imports `env.control` at index 0 and
+writes directly to `env.write` at index 1. The snapshot globals then
+follow the ticket. The first poll finishes without calling `env.control`.
 
 ## Refusals
 

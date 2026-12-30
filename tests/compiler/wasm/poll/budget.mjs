@@ -100,7 +100,32 @@ let main := | () -> count (future (start 0)).await
     assert.equal(calls, 1)
   })
 
-  test('a timer-only module cannot promise a per-poll fuel limit', async () => {
+  test('a Worker parent can renew fuel at timer deadlines', async () => {
+    writeFileSync(file('timerFuel.lyr'), `let env.core.(
+  effect.(diverge), num.(u32), task.(async, future),
+)
+
+let main := | () -> (future (frames 100)).await
+
+let frames : u32 -> u32 / async, diverge :=
+  | 0 -> 42
+  | n -> (pass_time 0 1; frames (n - 1))
+
+let pass_time : u32 -> u32 -> () / async
+`)
+    build(file('timerFuel.lyr'), 'timerFuel', '--js', null, true)
+    const { run } = await import(pathToFileURL(file('timerFuel.js')))
+    const wasm = smallBudget(bytes('timerFuel'))
+    let calls = 0
+    const wait = () => { calls++ }
+    await assert.rejects(run({ wasm, wait }), WebAssembly.RuntimeError)
+    assert.ok(calls > 0 && calls < 100)
+    calls = 0
+    assert.equal(await run({ wasm, wait, fuel: 'per-poll' }), 'value 42\n')
+    assert.equal(calls, 100)
+  })
+
+  test('a single-thread timer module cannot promise a per-poll fuel limit', async () => {
     await assert.rejects(run({ wasm: bytes('app'), fuel: 'per-poll' }), /env.control/)
   })
 }

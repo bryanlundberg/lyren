@@ -334,7 +334,7 @@ remain in force. After ticket 2147483647 another suspension traps.
 
 Use the generated JS and Wasm from the same build. This option needs
 `env.control`. The JS driver rejects `'per-poll'` on modules without that
-import, including the timer example. For custom hosts, see the
+import, including the timer example built without `--workers`. For custom hosts, see the
 [control operations](promises.md#control-operations).
 
 ## What the module holds
@@ -345,7 +345,7 @@ import, including the timer example. For custom hosts, see the
 with `gzip -n`. A program with tasks, `join` and
 `race` that all wait takes about 11 KiB.
 
-For timers alone the Coda module counts neither steps nor call depth.
+For timers alone without `--workers`, Coda counts neither steps nor call depth.
 A program that does not end runs until its host stops it. If too many
 calls nest, the engine throws, in Node.js a `RangeError`. The memory
 has 15 MiB and does not grow. A program that needs more traps.
@@ -356,11 +356,10 @@ the [fuel policy](#long-running-loops). When all tasks wait, the guest
 saves its frame and returns. The next poll takes the winning reply or
 advances the clock before resuming that frame.
 
-With [`--workers`](workers.md#which-tasks-leave-the-parent) the same
-optimization applies to these imports when no task can leave the parent.
-A synchronous file read can wait inside a function. Programs with such
-reads, builds that may start a child, other Worker builds without poll
-imports and units Coda declines use the
+With [`--workers`](workers.md#which-tasks-leave-the-parent), Coda keeps
+the bounded machine even when the program only waits for timers or
+finishes immediately. A synchronous file read can wait inside a function.
+Programs with such reads, builds that may start a child and units Coda declines use the
 [stacked emitter](../../compiler/backends/wasm/README.md#poll-module).
 The same host and declaration files work with either implementation for
 the same mode and callback types.

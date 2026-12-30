@@ -151,9 +151,9 @@ Without it a numeral that no written type meets is a `u32` and only a conversion
 number to its own type runs, and a unit whose `main` needs a refinement is an
 `unsupported declaration`. Either filter prints one verdict line instead and traps, so
 no partial table or program escapes, and a verdict of the collect filter is the
-generator's: the first verdict wins, as in one filter. The request names the build
-restriction: `G` none, `H` `no_heap`, `A` `no_alloc`. `V` also prints
-[main's value](#values), `W` with [poll workers](../build/web/workers.md), and `S` in a program [that rests](turns.md#a-program-that-rests).
+generator's. `G` has no restriction, `H` selects `no_heap` and `A` selects `no_alloc`.
+`V` prints [main's value](#values) and `W` adds [poll workers](../build/web/workers.md).
+`S` and its Worker variant `R` make a program [that rests](turns.md#a-program-that-rests).
 For placement tests join [runtime.lyr](runtime.lyr), [runtime_texts.lyr](runtime_texts.lyr),
 [runtime_integers.lyr](runtime_integers.lyr), [runtime_quotients.lyr](runtime_quotients.lyr),
 [runtime_utf8.lyr](runtime_utf8.lyr), [runtime_elements.lyr](runtime_elements.lyr),

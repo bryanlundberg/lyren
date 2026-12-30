@@ -199,19 +199,22 @@ let polled_module : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _      := must_need_nothing b;
     let reads  := setting.has_read  b;
     let writes := setting.has_write b;
-    let _      := match control with
-      | 1 when reads * writes * setting.has_spend b = 0 ->
+    // A Worker parent keeps env.control at index 0 even if optimization
+    // removes the last read. It then writes directly to env.write at 1.
+    let signals := nonzero (reads + parent);
+    let _       := match control with
+      | 1 when signals * writes * setting.has_spend b = 0 ->
         setting.unsupported "control"
       | _ when parent = 1 -> match cells.load4 b places.memory with
         | 0 -> setting.unsupported "memory"
         | _ -> 0
       | _                 -> 0;
     let helpers  := reads + reads * writes;
-    let imported := host_type.number b (reads + writes);
+    let imported := host_type.number b (signals + writes);
     let snapshot := setting.globals b + poll_host.globals b control;
     let _        := snapshot + 3 * parent |> pool.choose b;
     let writer   := match reads with
-      | 0 -> 0
+      | 0 -> signals
       | _ -> imported + count + 1;
     let _         := setting.set_io b (imported + count) writer 0;
     let types     := places.other_code;
@@ -224,11 +227,11 @@ let polled_module : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       |> maybe_type b 1 (2 + control) control
       |> table.types b first_ref;
     let foreign   := wasm_types.section b (first_ref + signatures.number b) types;
-    let functions := match reads + writes with
+    let functions := match signals + writes with
       | 0   -> foreign
       | all ->
         binary.number b all (setting.checked foreign)
-          |> maybe_import b reads "env" (poll_host.operation control) (count + 3)
+          |> maybe_import b signals "env" (poll_host.operation control) (count + 3)
           |> maybe_import b writes "env" "write" (count + 1);
     let memories :=
       binary.number b (count + helpers + 1) (setting.checked functions)

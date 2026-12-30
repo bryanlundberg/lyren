@@ -1,4 +1,4 @@
-// Request S leaves the stack empty while every task waits for a timer or
+// Requests S and R leave the stack empty while every task waits for a timer or
 // a reply. The machine keeps what the next invocation needs, see main.lyr.
 //
 // The program of any other request waits in the turn of a task, see loops.lyr. Here all
@@ -20,14 +20,15 @@ let asks_rest : bytes -> bool :=
   | g -> 0 < pause_register g rests_register
 
 // Keep the same bounded machine and stamped request handles as V when
-// talking to env.control. The timer-only machine uses the program layout.
-let rests_with_imports : bytes -> bool :=
-  | g -> match asks_rest g with
-    | false -> false
-    | true  -> load_word g generate_asks = 2
+// talking to env.control. A Worker parent uses it even without imports.
+let rest_control : bytes -> bool :=
+  | g -> match pause_register g rests_register with
+    | 0 -> false
+    | 1 -> load_word g generate_asks = 2
+    | _ -> true
 
 let rest_layout : bytes -> bool :=
-  | g -> match rests_with_imports g with
+  | g -> match rest_control g with
     | true  -> false
     | false -> asks_rest g
 
@@ -53,7 +54,7 @@ let open_main : bytes -> u32 :=
       let _ := emit_text g "    let m := alloc machine_size;\n";
       let _ := emit_text g "    let (s, v, w) := match loop_word m 3 with\n";
       let _ := emit_text g "      | 0 -> main_first m\n";
-      let _ := match rests_with_imports g with
+      let _ := match load_word g generate_asks = 2 with
         | false -> emit_text g "      | f -> resume m (f - 1) 0;\n"
         | true  -> (
           let _ := emit_text g "      | f -> (\n        let next := loop_next m ";
@@ -92,7 +93,7 @@ let emit_tasks_alone : bytes -> u32 :=
 // A program without a request gives turns only, and it goes on.
 let emit_rest : bytes -> u32 :=
   | g -> (
-    let imports := rests_with_imports g;
+    let imports := load_word g generate_asks = 2;
     let _       := emit_text g
       "\nlet loop_rest :=\n  | (m : bytes) (frame : u32) : u32 -> (\n";
     let _ := emit_text g
@@ -130,7 +131,7 @@ let emit_timer_rest : bytes -> u32 :=
       "    let next  := match moved with\n      | 0 -> loop_next m (loop_word m 0) 0\n";
     let _ := emit_text g "      | _ -> 0;\n    match next with\n      | 0 -> 0\n";
     let _ := emit_text g "      | _ -> (\n        let _ := driver_wait m ";
-    let _ := emit_text g "(block_word m next 1) (block_word m next 2);\n";
+    let _ := emit_text g "(block_word m next 1) (block_word m next 2) 1;\n";
     let _ := emit_text g "        let _ := loop_put m 3 (frame + 1);\n";
     emit_text g "        1\n      )\n"
   )

@@ -354,7 +354,7 @@ The drivers choose when to advance the clock.
 | [wasi_times.lyr](wasi_times.lyr) | A [command of WASI](../build/wasm.md#timers) | It sleeps in the host until the monotonic clock reaches the deadline. A file is always ready there, so no task waits for anything else |
 | [wasi3_net.lyr](wasi3_net.lyr) | One of WASI 0.2 or 0.3 with [connections](#connections-in-a-command-of-wasi) | It sleeps in the host until something happens on a connection or the clock reaches the deadline |
 | [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
-| [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) with timers alone | The program [rests](#a-program-that-rests) until the host calls it again |
+| [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) with timers alone and no Workers | The program [rests](#a-program-that-rests) until the host calls it again |
 | [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with host imports, workers or a unit that Coda refuses | It returns a ticket and advances to the next deadline or by the [time spent waiting for a reply](../build/web/promises.md#timed-replies) |
 
 The driver of a program makes its queue for epoll with the first descriptor. If the
@@ -369,8 +369,8 @@ the time that the driver read last.
 ### A program that rests
 
 A driver waits in the turn of a task, so the calls of the functions around it are still on the
-stack. A page has only one stack, and nothing else runs until it is empty. Request `S` makes a
-program that leaves nothing there. All scopes of `main` yield as [those of a
+stack. A page has only one stack, and nothing else runs until it is empty. Requests `S`
+and `R` leave it empty. All scopes of `main` yield as [those of a
 task](#tasks-that-pause) do, so each round of the turns ends in `tasks_alone`. If nothing
 moved on in it, `loop_rest` checks for timers and outstanding replies. If any remain,
 it saves the frame of `main`, tells the host when to wake it and lets `main` return.
@@ -382,11 +382,11 @@ it saves the frame of `main`, tells the host when to wake it and lets `main` ret
 | `loop_rest` | Returns 1 if the program has to rest |
 | `main_last` | Tells how the program ended |
 
-[rests.lyr](rests.lyr) writes these. Without host imports it uses the [program
-machine](rest.files). With [Promise imports](../../coda/graph/poll.md#promise-callbacks)
-it keeps the checked machine of `V` and its stamped handles. Before resuming the frame,
-[resume_imports](poll_promises.lyr) checks the winner against the live requests and
-accounts for elapsed time. Direct file calls still need the stack of `V`.
+[rests.lyr](rests.lyr) uses the [program machine](rest.files) for `S` without imports.
+With [Promise imports](../../coda/graph/poll.md#promise-callbacks) both requests keep
+the checked machine and its stamped handles. [resume_imports](poll_promises.lyr) checks
+the winner and accounts for elapsed time. On a Worker parent `R` keeps the checked machine
+even for [timers alone](poll_timer.lyr). Direct file calls need the stack of `V` or `W`.
 
 ### Programs beside the tasks
 

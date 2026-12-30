@@ -31,10 +31,10 @@ export function testDrafts({ build, bytes, lyr, run }) {
 
     // The resting program reaches the variable limit. Without the S bit
     // the retry used to succeed with a program for a different runtime.
-    for (const letter of ['S', 'W', 'V']) {
+    for (const letter of ['S', 'R', 'W', 'V']) {
       const direct = generate(letter.toLowerCase())
       const retry = generate(letter)
-      if (letter === 'S') {
+      if (letter === 'S' || letter === 'R') {
         assert.equal(direct.status, 1)
         assert.match(direct.stdout.toString(), /^limit 6@\d+\n$/)
       } else {

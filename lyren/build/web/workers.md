@@ -82,8 +82,10 @@ also handles all [Promise imports](promises.md), including [file
 reads](files.md). An import can use the same callback with or without workers.
 
 If the compiler finds no task that can leave, it can
-[compile Promise callbacks through Coda](../../../coda/graph/poll.md#callbacks-on-a-worker-parent).
-The generated JS, worker script and declarations stay the same. Setting
+[compile the parent through Coda](../../../coda/graph/poll.md#callbacks-on-a-worker-parent).
+This includes programs that only wait for timers or finish on the first
+poll. They keep the same [fuel budget](poll.md#long-running-loops),
+generated JS, worker script and declarations. Setting
 `maxWorkers: 0` at run time keeps all tasks local but cannot change which
 module the compiler built.
 

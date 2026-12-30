@@ -86,6 +86,87 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     assert.equal(threads(), 1)
   })
 
+  test('a Worker parent can resume timers without any Promise imports', async t => {
+    const values = 'tests/compiler/placement/values/'
+    build(timer, 'parentTimer', '--js', null, true)
+    build(timer, 'timerRaw', '--types', null, true)
+    build(values + 'turn_times.lyr', 'parentRace', null, null, true)
+    const wasm = bytes('timerRaw')
+    assert.deepEqual(wasm, bytes('parentTimer'))
+    const delays = []
+    const output = []
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(wasm), { env: {
+      control(op, s, ns) {
+        assert.equal(op, 1)
+        delays.push([s, ns])
+        return 1
+      },
+      write(byte) { output.push(byte) },
+    } })
+    const ticket = exports.poll(0)
+    assert.ok(ticket > 0)
+    assert.deepEqual(delays.splice(0), [[0, 1_000_000]])
+    assert.throws(() => exports.poll(0), WebAssembly.RuntimeError)
+    assert.equal(exports.poll(ticket), 0)
+    assert.throws(() => exports.poll(ticket), WebAssembly.RuntimeError)
+    assert.equal(Buffer.from(output).toString(), 'value 42\n')
+
+    const { run } = await import(pathToFileURL(file('parentTimer.js')))
+    const threads = countWorkers(t)
+    const wait = (s, ns) => { delays.push([s, ns]) }
+    assert.equal(await run({ wasm: bytes('parentRace'), wait, fuel: 'per-poll' }),
+      'log d\nlog b\nlog c\nlog fast\nlog body\nlog a\nvalue 670\n')
+    assert.deepEqual(delays, [50_000, 50_000, 100_000, 20_000, 80_000].map(n => [0, n]))
+    assert.equal(threads(), 0)
+    assert.ok(wasm.length < 50000, `${wasm.length} bytes`)
+  })
+
+  test('a Worker parent can finish or fail without a host turn', async () => {
+    const values = 'tests/compiler/placement/values/'
+    build(values + 'future_join.lyr', 'parentReady', '--js', null, true)
+    build(values + 'stored_failure.lyr', 'parentFail', null, null, true)
+    const { run } = await import(pathToFileURL(file('parentReady.js')))
+    const ready = bytes('parentReady')
+    const module = new WebAssembly.Module(ready)
+    assert.deepEqual(WebAssembly.Module.imports(module), [
+      { module: 'env', name: 'control', kind: 'function' },
+      { module: 'env', name: 'write', kind: 'function' },
+    ])
+    const output = []
+    const { exports } = new WebAssembly.Instance(module, { env: {
+      control: assert.fail, write(byte) { output.push(byte) },
+    } })
+    assert.ok(exports.memory instanceof WebAssembly.Memory)
+    for (const key of ['pc', 'sp', 'rp']) exports[key].value = 1
+    assert.equal(exports.poll(0), 0)
+    assert.equal(Buffer.from(output).toString(), 'value 7\n')
+    assert.throws(() => exports.poll(0), WebAssembly.RuntimeError)
+    assert.equal(await run({ wasm: ready, wait: assert.fail }), 'value 7\n')
+    await assert.rejects(run({ wasm: bytes('parentFail'), wait: assert.fail }),
+      { message: 'fail 8' })
+    assert.ok(ready.length < 50000, `${ready.length} bytes`)
+  })
+
+  test('checked parents read slices with and without a Promise import', async () => {
+    const source = 'tests/compiler/placement/values/slice_passed.lyr'
+    const hosted = readFileSync(source, 'utf8')
+      .replace('task.(future)', 'task.(async, future)')
+      .replace('future (high[1])', 'future (load (high[1]))')
+    writeFileSync(file('slices.lyr'), hosted + '\nlet load : u32 -> u32 / async, io\n')
+    build(source, 'slicesLocal', '--js', null, true)
+    const local = await import(pathToFileURL(file('slicesLocal.js')))
+    assert.equal(await local.run({ wasm: bytes('slicesLocal') }),
+      'value (3722, 307, 4000, 6)\n')
+    for (const workers of [false, true]) {
+      const name = workers ? 'slicesParent' : 'slicesSingle'
+      build(file('slices.lyr'), name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const imports = { load: n => n + 1 }
+      assert.equal(await run({ wasm: bytes(name), imports }),
+        'value (3722, 307, 4001, 6)\n')
+    }
+  })
+
   test('a unit that Coda refuses gets the machine of a test', async () => {
     const tools = file('tools')
     cpSync(installed, tools, { recursive: true })
@@ -104,6 +185,15 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     const slow = refused(timer, 'refused')
     assert.ok(slow.length > 20 * bytes('app').length)
     assert.equal(await run({ wasm: slow }), 'value 42\n')
+
+    build(timer, 'localTimer', '--js', null, true)
+    const stacked = refused(timer, 'stackedTimer', true)
+    assert.ok(stacked.length > 3 * bytes('localTimer').length)
+    const parent = await import(pathToFileURL(file('localTimer.js')))
+    const delays = []
+    const wait = (s, ns) => { delays.push([s, ns]) }
+    assert.equal(await parent.run({ wasm: stacked, wait }), 'value 42\n')
+    assert.deepEqual(delays, [[0, 1_000_000]])
 
     for (const workers of [false, true]) {
       const fast = workers ? 'fastParent' : 'fast'

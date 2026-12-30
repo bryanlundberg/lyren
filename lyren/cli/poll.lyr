@@ -155,7 +155,7 @@ let poll_program : bytes -> bool -> (u32, u32, product_state) :=
       | _ -> (path, old, reused)
   )
 
-// V, S and W all report main's value. S can return while every task waits.
+// S and R can return while every task waits. R keeps the Worker control host.
 // V handles direct waits and units Coda refuses. W can emit away points.
 // Link their handlers only when the generated unit also defines resume.
 let poll_unit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -165,19 +165,14 @@ let poll_unit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let table  := generated files next_collector "" [plain];
     let inputs := [plain, table, solution unit];
     // Only W knows if a task can leave. Keep its program for the fallback
-    // even when S can run every callback on the parent.
+    // even when R can run every task on the parent.
     let worker := match extra with
       | 0 -> 0
       | _ -> generated files next_generator "W" inputs;
     let direct := match worker with
-      | 0 -> rested_module rested runtime bridge "control\n" inputs
+      | 0 -> rested_module false rested runtime bridge inputs
       | _ when asks_workers worker -> 0
-      | _ -> (
-        let (_, rows) := poll_header worker;
-        match rows with
-          | 0 -> 0
-          | _ -> rested_module 0 runtime bridge "worker\n" inputs
-      );
+      | _                          -> rested_module true timer runtime bridge inputs;
     match direct with
       | 0    -> (
         let text := match worker with
@@ -189,19 +184,24 @@ let poll_unit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The module that Coda makes, or 0. Its program returns to the host while all tasks wait.
-let rested_module : u32 -> u32 -> u32 -> bytes -> [u32] -> u32 :=
-  | rested runtime bridge adapter inputs -> match ask next_generator "S" inputs with
-    | stopped _     -> 0
-    | finished text -> (
-      let (host, rows) := poll_header text;
-      match rows with
-        | 0 when host       -> 0
-        | 0 when rested = 0 -> 0
-        | 0                 -> poll_through_coda "FES" "poll\n" (append rested text)
-        | _ -> match poll_through_coda "ES" adapter (cat runtime bridge text) with
-          | 0    -> 0
-          | wasm -> cat (literal "I") rows wasm
-    )
+let rested_module : bool -> u32 -> u32 -> u32 -> [u32] -> u32 :=
+  | parent timers runtime bridge inputs -> (
+    let (request, adapter) := match parent with
+      | true  -> ("R", "worker\n")
+      | false -> ("S", "control\n");
+    match ask next_generator request inputs with
+      | stopped _     -> 0
+      | finished text -> (
+        let (host, rows) := poll_header text;
+        match rows with
+          | 0 when host   -> 0
+          | 0 when parent -> poll_through_coda "ES" adapter (cat runtime timers text)
+          | 0             -> poll_through_coda "FES" "poll\n" (append timers text)
+          | _ -> match poll_through_coda "ES" adapter (cat runtime bridge text) with
+            | 0    -> 0
+            | wasm -> cat (literal "I") rows wasm
+      )
+  )
 
 // Leave spend in the lifted module for the control host's fuel policy.
 let poll_through_coda : bytes -> bytes -> u32 -> u32 :=
@@ -214,7 +214,7 @@ let poll_through_coda : bytes -> bytes -> u32 -> u32 :=
         | finished wasm   -> wasm
     )
 
-// An absent import table with a host means S must defer to V. An empty
+// An absent import table with a host requires the stacked path. An empty
 // table still selects env.control for a file-only program.
 let poll_header : u32 -> (bool, u32) :=
   | text -> (
