@@ -22,6 +22,20 @@ function build(name, ...flags) {
   return readFileSync(file(name + '.wasm'))
 }
 
+test('a full syntax tree needs no spare node for an absent future', async () => {
+  // Three nodes per indirect call fill the tree to 65,520 nodes without
+  // filling the call graph. See direct_limits in refused_modules.lyr.
+  const calls = 'f 1, '.repeat(21829)
+  writeFileSync(file('full.lyr'), `let env.core.num.(u32)
+let rest := | (f : u32 -> u32) -> [${calls}1]
+let main := | () -> u32 42
+`)
+  const result = compile('--js', file('full.lyr'), '--out', file('full.wasm'))
+  assert.equal(result.status, 0, result.stderr)
+  const { run } = await import(pathToFileURL(file('full.js')))
+  assert.equal(await run({ wasm: readFileSync(file('full.wasm')) }), 42)
+})
+
 test('one promising main keeps a counter across 100,000 suspensions', async () => {
   const wasm = build('heartbeat', '--js')
   assert.deepEqual(build('heartbeat'), wasm)

@@ -152,6 +152,10 @@ compares the results with the evaluator:
 | `(future e).await` | `e` in its place, which may own what it names and fail |
 | `give_turn ()` | Nothing, as no task waits for its turn |
 
+The compiler adds a shared node for `()` on first use. A program without a
+future can fill the last slot in the syntax tree and still compile, as in
+the [JSPI test](../../tests/compiler/wasm/poll/jspi.test.mjs).
+
 A future with a name keeps the limits of a function value. It is refused if it owns what
 it names, if it can fail, or if it leaves the function whose places it names.
 
