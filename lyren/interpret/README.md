@@ -75,6 +75,10 @@ the observer. The run filter also uses these files in order.
     `saturating.add`, and the same forms of `sub` and `mul`.
 17. [bits.lyr](bits.lyr) and wide.lyr share [word shifts](words/bits.lyr).
 18. [division.lyr](division.lyr) runs `div`, `mod`, `quot` and `rem`.
+    For two words, [long division](words/radix.lyr) shares the test and
+    subtraction for one digit with floating quotients and square roots.
+    Integer pairs start with the low word. Floating pairs start with the
+    high word and keep the remainder in the last bit for rounding.
 19. [wide.lyr](wide.lyr) runs numbers of more than 64 bits, and
     [quotients.lyr](quotients.lyr) divides them.
 20. [quadruple.lyr](quadruple.lyr) rounds to `float 128` and runs its
