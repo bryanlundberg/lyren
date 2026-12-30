@@ -136,8 +136,10 @@ a word addition, subtraction, AND, OR or XOR. Only the right operand of
 subtraction can come from memory. The destination must leave the address
 intact while it takes the other operand. Up to three independent word operations or
 literals can intervene if the address is fixed or stays live through the
-reader. Division, remainder and actions stop the search. The access keeps
-the usual distance, bounds and fault handling in [actions.lyr](actions.lyr).
+reader. An adjacent product pair still shares one `mul` and counts as two
+instructions in that limit. Division, remainder and actions stop the search.
+The access keeps the usual distance, bounds and fault handling in
+[actions.lyr](actions.lyr).
 
 ## Floats and vectors
 
