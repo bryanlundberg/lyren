@@ -198,9 +198,10 @@ does not need of the library:
   the unit if the import is public
 - each line of such a module that holds nothing but a comment
 
-Only blanks and line feeds stand there then, so a finding still names the line and the column in the
-file itself. A file with a text of three quotes stays as it is, since a line of that may
-look like a comment. A library module that is the last file of the unit stays whole, so
+Blanks and line feeds preserve the line and column of each finding. Three quotes
+in a whole-line comment do not open a text. Elsewhere they keep the file intact,
+since a line of a multiline text can look like a comment. The last file in the
+unit keeps all its library declarations, so
 `lyr check lyren/std/next/list.lyr` reads all of the module. A program finds no mistake in a
 declaration that it does not name. `lyr test --coverage` and `--mutate` keep the library
 whole as well, since they count each function that no case runs.
