@@ -37,8 +37,18 @@ let capacity    := 32
 
 let stride      := 44
 
+// Each level holds a pointer to the caller's argument list. The
+// remaining work belongs to the whole caller, including siblings.
+// These 24 bytes follow the last definition in analyses.scratch.
+let fuel  := definitions + stride * capacity
+
+let stack := fuel + 4
+
 let {pub} begin : bytes -> u32 :=
-  | b -> cells.clear b gaps (definitions + stride * capacity)
+  | b -> (
+    let _ := cells.store4 b fuel 128;
+    cells.clear b gaps fuel
+  )
 
 let row : u32 -> u32 :=
   | state -> definitions + stride * (state % capacity)
@@ -63,26 +73,39 @@ let publish : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.store4 b at after
   )
 
+// Only plain stores write a known number of bytes without a barrier.
+let {pub} store_width : u32 -> u32 :=
+  | op -> match op with
+    | 33 -> 1
+    | 34 -> 4
+    | 42 -> 2
+    | 43 -> 8
+    | 99 -> 16
+    | _  -> 0
+
+// Whether the memory can have other bytes behind the instruction at a place.
+let {pub} changes : bytes -> u32 -> bool :=
+  | b at -> (
+    let op := code.operation b at;
+    match words.form_of op with
+      | words.formless -> true
+      | _ -> match words.leaves op with
+        | true  -> true
+        | false -> words.writes_memory op
+  )
+
 // Calls order any writes that escaped earlier. Require a module
 // without threads where no import can retain a flat address or
 // reenter the instance. Never drop the call or its range checks.
 let {pub} call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at state fresh -> (
-    let f := names.code b (cells.load b (at + 2));
-    match true with
-      | _ when imports.stop b < f + 1      -> fresh
-      | _ when get (b, places.threads) = 1 -> fresh
-      | _ when 32 < imports.count b        -> fresh
-      | _ when 32 < imports.inputs b f     -> fresh
-      | _ when local b imports.first -> (
-        let n := grants b f (at + 6) (row fresh) 0 0;
-        match n with
-          | 0 -> state
-          | 9 -> fresh
-          | _ -> (let _ := publish b fresh state n; fresh)
-      )
-      | _                            -> fresh
-  )
+  | b at state fresh -> match true with
+    | _ when get (b, places.threads) = 1 -> fresh
+    | _ when 32 < imports.count b        -> fresh
+    | _ when local b imports.first -> match summary b at (row fresh) stack 0 with
+      | 0 -> state
+      | 9 -> fresh
+      | n -> (let _ := publish b fresh state n; fresh)
+    | _                            -> fresh
 
 let local : bytes -> u32 -> bool :=
   | b p -> match p with
@@ -90,42 +113,125 @@ let local : bytes -> u32 -> bool :=
     | _ when imports.reach b p = words.args -> local b (imports.after b p)
     | _                                     -> false
 
-// Return nine for an unknown write. Invalidate an evicted definition
-// before writing even one range. A later grant can still abort the scan.
+// names.code points to the immutable input of the current pass group.
+// Scan every block, including untaken arms. Never consult the caller's
+// definition table for a value that still belongs to another function.
+let summary : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at to level n -> (
+    let f    := names.code b (cells.load b (at + 2));
+    let _    := cells.store4 b level (at + 4);
+    let list := code.inputs b f;
+    match true with
+      | _ when 32 < cells.load b list -> 9
+      | _ when f < imports.stop b     -> grants b f level to 0 n
+      | _ when level = stack + 16     -> 9
+      | _ -> scan b (code.after_list b list) (cells.load b (list - 2)) to level n
+  )
+
+// A store through a local computation, an indirect call, a fence or
+// an incomplete traversal kills the entire summary. Bound switch lists
+// as well as the number of instructions visited.
+let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left to level n -> match cells.load4 b fuel with
+    | 0            -> 9
+    | _ when n = 9 -> 9
+    | budget -> (
+      let _    := cells.store4 b fuel (budget - 1);
+      let op   := code.operation b at;
+      let next := code.after     b at;
+      match next = at with
+        | true  -> finish b at op left to level n
+        | false -> (
+          let more := effect b at op to level n;
+          scan b next left to level more
+        )
+    )
+
+let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op left to level n -> match op with
+    | _ when 4 < op - 22                 -> 9
+    | 24 when 16 < cells.load b (at + 4) -> 9
+    | _ -> (
+      let more := match op with
+        | 25 -> summary b at to (level + 4) n
+        | _  -> n;
+      match left with
+        | 1 -> more
+        | _ -> (
+          let step := code.after_ending b at |> code.after_list b;
+          scan b step (left - 1) to level more
+        )
+    )
+
+let effect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op to level n -> match op with
+    | 21 -> summary b at to (level + 4) n
+    | _  -> match store_width op with
+      | 0     -> match changes b at with
+        | true  -> 9
+        | false -> n
+      | width -> grant b level to n (cells.load b (at + 2)) width
+
+// An entry parameter is its ordinal. Translate it one call at a time.
+// A block parameter or local result has no such ordinal.
+let actual : bytes -> u32 -> u32 -> u32 :=
+  | b level i -> (
+    let args := cells.load4 b level;
+    match i < cells.load b args with
+      | false -> places.value_room
+      | true  -> (
+        let v := cells.load b (args + 2 + 2 * i);
+        match level = stack with
+          | true  -> v
+          | false -> actual b (level - 4) v
+      )
+  )
+
+// Invalidate an evicted definition before writing even one range.
+// A later grant can still abort the scan.
+let grant : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b level to n i width -> match width with
+    | 0 -> n
+    | _ when 65535 < width -> 9
+    | _ when n = 8         -> 9
+    | _ -> match actual b level i with
+      | v when v = places.value_room -> 9
+      | addr -> (
+        let _ := cells.store4 b to 0;
+        let _ := range b to n addr width;
+        n + 1
+      )
+
 let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b f args to k n -> match k with
+  | b f level to k n -> match k with
+    | _ when n = 9 -> 9
     | _ when k = imports.inputs b f -> n
     | _ -> (
-      let p := imports.row b f k;
-      match cells.load4 b p = words.flat + 65536 * words.rw with
-        | false -> grants b f args to (k + 1) n
-        | true  -> match extent b f args p with
-          | 0 -> grants b f args to (k + 1) n
-          | width when 65535 < width -> 9
-          | _ when n = 8             -> 9
-          | width -> (
-            let _ := cells.store4 b to 0;
-            let _ := range b to n (cells.load b (args + 2 * k)) width;
-            grants b f args to (k + 1) (n + 1)
-          )
+      let p    := imports.row b f k;
+      let more := match cells.load4 b p = words.flat + 65536 * words.rw with
+        | false -> n
+        | true  -> extent b f level p |> grant b level to n k;
+      grants b f level to (k + 1) more
     )
 
 // A dynamic grant uses the *unsigned* length argument times the scale.
 // The set bits known possible bound an i32 on every path. Test the
 // mathematical extent before multiplication and never truncate an i64.
 let extent : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b f args p -> (
+  | b f level p -> (
     let scale := cells.load4 b (p + 6);
     match cells.load b (p + 4) with
       | 0 -> scale
       | i when 0 < cells.load b (code.inputs b f + 2 * i) -> 65536
-      | i -> (
-        let (_, high) := expression_bits.of_value b (cells.load b (args + 2 * i - 2));
-        match high with
-          | 0 -> 0
-          | _ when 65535 / high < scale -> 65536
-          | _                           -> high * scale
-      )
+      | i -> match actual b level (i - 1) with
+        | v when v = places.value_room -> 65536
+        | v -> (
+          let (_, high) := expression_bits.of_value b v;
+          match high with
+            | 0 -> 0
+            | _ when 65535 / high < scale -> 65536
+            | _                           -> high * scale
+        )
   )
 
 // Walk only for a known value of the requested word on the dominator

@@ -72,8 +72,9 @@ let {pub} record : bytes -> u32 -> u32 -> u32 :=
   | b n edge -> (
     let h := cells.load b edge;
     match true with
-      | _ when flow.order b n < flow.order b h -> cells.store b (door h + 6) (n + 1)
-      | _                                      -> 0
+      | _ when n = h                -> 0
+      | _ when flow.dominates b h n -> cells.store b (door h + 6) (n + 1)
+      | _                           -> 0
   )
 
 // Read the guard once, while every input still has its incoming bounds.
@@ -83,6 +84,7 @@ let {pub} header : bytes -> u32 -> u32 -> u32 -> u32 :=
     let row  := door h;
     let seen := cells.load b (row + 2);
     let back := cells.load b (row + 6);
+    let kind := cells.load b (row + 4);
     let _    := cells.store b (row + 4) 0;
     match h with
       | 0               -> 0
@@ -90,7 +92,12 @@ let {pub} header : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when seen = 0 -> 0
       | _ when seen + 1 = cells.load b row -> (
         let next := flow.ending b (back - 1) + 6;
-        let _    := cells.store b (row + 4) counted;
+        // A nested header may itself be the first block of the outer
+        // body. Recover the entering guard before reusing its row.
+        let _ := match seen with
+          | 1 -> listen b h (cells.load4 b (row + 16)) kind
+          | _ -> 0;
+        let _ := cells.store b (row + 4) counted;
         let (low, high) := guard b h first last next;
         let _ := reserve b row (last - first);
         let _ := cells.store4 b (row + 12) low;
@@ -114,16 +121,28 @@ let guard : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         match true with
           | _ when 0 < stand.way b h -> (0, 0)
           | _ when 1 < key           -> (0, 0)
-          | _ when 1 < cells.load b (door body) -> (0, 0)
-          | _ when cells.load b way = body      -> bound b h first last next d key
-          | _ when cells.load b (at + 10) = body -> (
+          | _ when enters b h body (cells.load b way) -> bound b h first last next d key
+          | _ when enters b h body (cells.load b (at + 10)) -> (
             let _ := cells.store b (door h + 4) case_body;
             bound b h first last next d (1 - key)
           )
-          | _                                    -> (0, 0)
+          | _                                               -> (0, 0)
       )
       | _                                 -> (0, 0)
   )
+
+// Every path to the latch must pass this edge. A second predecessor
+// is harmless for an inner jump back dominated by the target. Inspect
+// only unvisited rows whose latch field is still live.
+let enters : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h latch n -> match true with
+    | _ when flow.order b n < flow.order b h -> match flow.dominates b n latch with
+      | false -> false
+      | true  -> match cells.load b (door n) with
+        | 1 -> true
+        | 2 -> 0 < cells.load b (door n + 6)
+        | _ -> false
+    | _                                      -> false
 
 // One in closed means the body runs on false. For unsigned order
 // swap the operands and include the endpoint. For equality select

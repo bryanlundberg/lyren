@@ -513,10 +513,10 @@ Negating 11 would give a false lower bound. Keep the masks unchanged.
 Both 4 and 8 are positive multiples of 4, but only one has bit 2 set.
 
 For trip counts a switch on an i32 comparison has one case, 0 or 1.
-Record which arm enters the sole block that jumps back. It must have
-no other way in. Keep separate body and exit intervals. An unsigned
-limit must be a literal or available before the header. Report a
-varying header input separately from a literal limit of zero.
+A [body edge](../../tests/compiler/coda/graph/forward.md#nested-loop-domains)
+must dominate the sole jump back. Keep separate body and exit intervals.
+An unsigned limit must be literal or available before the header.
+Distinguish a varying header input from a literal zero.
 
 Round seeds on entry and the outer limit on the path to the header.
 A limit of `x & 1027` below 1024 allows at most three turns from 0

@@ -65,6 +65,9 @@ These functions have no entry:
 
 - one with a [signature](references.md) among its results or inputs, or with a call through
   a reference, since the number of a signature is only good for one module;
+- a caller in a group with `loads`. The key omits the [write ranges](imports.md#what-a-pass-may-assume)
+  of its direct and transitive callees and the grants of imports they reach.
+  Revisit callers even when only a callee changed.
 - each function of a module in which one [needs a feature](features.md);
 - one of 64 KiB or more, or one whose callees need as much for their part of the context;
 - one whose new code found no room or was refused. That depends on the functions around it.

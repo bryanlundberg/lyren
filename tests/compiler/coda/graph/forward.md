@@ -376,3 +376,35 @@ In [fixed_gaps](modules/fixed_gaps.coda), let k = 2^29.
 
 Compare the [result](modules/fixed_gaps_less.coda), [edits](forwarding.txt),
 [calls](field_actions.txt) and [counts](remaining_steps.txt).
+
+## Nested loop domains
+
+In [nested_domains](modules/nested_domains.coda), the body edge of
+each header must dominate its only jump back. Check that the target
+dominates the jump and that its only other incoming edge, if present,
+is a jump back dominated by that target. The first visit therefore
+uses the tested edge. Apply the outer body's bounds on entry to an
+inner header, before reusing its row for the inner recurrence. Restore
+them on leaving the dominated blocks. No fixed number of axes is needed.
+
+In `volume`, `(6*i + j)*7 + k` reaches 209 at (4, 5, 6). A limit of
+210 is safe and 209 traps. In `triangle`, the row base grows by 15 and
+the column by two up to the row index. Row 14 reaches 224. In `bypass`
+a second way into the body skips the guard. A nonzero input reaches
+the failing check at five.
+
+## Calls through parameters
+
+In [propagated_stores](modules/propagated_stores.coda), `relay` calls
+`choose` with permuted arguments. Both possible writes in `apart` miss
+the four bytes at p. One starts at p+4 and the other ends at p−1.
+Moving either one byte closer keeps the load. The call itself can still
+trap. In [propagated_grants](modules/propagated_grants.coda) the host
+may write at most 3 × 4 bytes before the load at 12. Changing the
+scale to five invalidates the proof, including on [replay](remembered.md).
+
+[An owned slot](../ownership/modules/loaned_cell.coda) lends four
+initialized bytes for reading. The pointer crosses a call and a tail
+call. After lowering, the read in the callee stays and `loads` replaces
+the caller's reload with its stored value. The caller still frees the
+slot. See the [execution checks](../ownership/README.md).

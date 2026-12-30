@@ -303,6 +303,19 @@ Check the product before multiplying. Stop on a wider argument, an
 unknown range or a ninth write. Inspect at most 32 imports and 32 arguments.
 A call may read even when it cannot write. Keep preceding stores.
 
+A direct call can carry these grants through up to four internal
+functions. Read all blocks of the group's input, including both arms of a
+switch and direct tail calls. Map each written address and each dynamic
+length back through the entry parameters to the original caller. Include
+plain stores through those parameters. A read-only callee leaves the
+incoming state intact. Never infer separation from different parameters.
+
+Inspect up to 128 callee instructions and endings per caller and at most
+16 cases per switch. Stop on a local address, an unknown effect, an
+indirect call, synchronization or an exhausted limit. Publish a definition
+only after every path fits. [Examples](../../tests/compiler/coda/graph/forward.md#calls-through-parameters)
+include a read-only loan after lowering owned memory.
+
 
 `given` follows a number through the memory if the only export stores it and then calls the
 one function that loads it. No call of an import may stand between the two. If an import calls
