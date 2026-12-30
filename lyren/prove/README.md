@@ -119,6 +119,9 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
 - Each of these holds for operands of the type alone. A conversion such as `u32 j` is `j`
   itself, and in `(0 ≤ j) ∧ (u32 j & 1 < 1)` it runs only if `j` is not below zero. So
   the facts at the question have to show that an operand of another type fits.
+  Once both operands fit, adding a literal zero on either side cannot overflow
+  an unsigned type. For `b[j + 0]` this saves the search for representability.
+  The index still needs a proof at the access, just as for `b[j]`.
 - `x & y` is at most each operand, `x | y` is at least each one and at most their sum, and
   `x ^ y` is at most their sum, for numbers that are not below zero. All three are not
   below zero then. If only the mask `k` is proved not to be below zero, `x & k` still
