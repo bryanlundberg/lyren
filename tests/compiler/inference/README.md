@@ -243,7 +243,7 @@ a rejection.
 | [package_scope](cases/package_scope.lyr) | inference_export | `{package}` names an audience beyond one module, and its interface shows only `u32`: accepted. |
 | [self_scope](cases/self_scope.lyr) | inference_export | `{self}` is the scope of a binding without one. |
 | [scope_word](cases/scope_word.lyr) | inference_export | A declaration named `pub` leaves `{pub}` the public scope. |
-| [type_binder](cases/type_binder.lyr) | inference_export | The binder `n` in a written type shadows the private `n`: unsupported, never a rejection for naming it. |
+| [type_binder](cases/type_binder.lyr) | inference_export | The binder `n` in a written type shadows the private `n`. The interface exposes only `u32` and is accepted. |
 | [two_owners](cases/two_owners.lyr) | inference_import | Two declarations named `describe` each own a set: the group filter rejects the second for `scope`, never one set of both. |
 | [two_imports](cases/two_imports.lyr) | inference_import | `describe` from two unrelated owners stops at the first import as unsupported `import`, since the unit has no module `env.metric`. |
 | [lone_guard](cases/lone_guard.lyr) | inference_guard | A function of one guarded clause covers no input: a coverage error at the guard. |

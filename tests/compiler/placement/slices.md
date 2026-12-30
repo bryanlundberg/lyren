@@ -38,7 +38,7 @@ evaluator say of them.
 | packed_view | A push after the last use of a view as `bytes`. MEM.ALLOC.186 refuses one before it. | `value (1, 1, 2)` |
 | slice_guessed | A slice of `[4, 5]`, which a binding names, for a `slice u8 2`. | unsupported expression at `xs` |
 | slice_generic | A slice for a type parameter. | unsupported instance at `xs` |
-| slice_option | A slice in an option. | unsupported instance at `xs` |
+| slice_option | The second element of a shared slice in `some`. | `value 5` |
 | array_captured | Clauses read elements through slices of arrays that have gone, and a later array has taken a block. | `value (32, some 5, 8)` |
 | array_text_parts | A function reads `xs[i].who.name` of a slice twice, once before and once after another text is made. The array keeps the text. | `log 1 leo7` twice, then `value (88, "leo7 ada7", "made after 44")` |
 
