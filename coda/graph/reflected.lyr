@@ -3,6 +3,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
+let env.package.graph.binomial
+
 let env.package.graph.cells.(clear, load, load4, store, store4)
 
 let env.package.graph.expression_bits
@@ -23,17 +25,13 @@ let {pub} coordinate : bytes -> u32 -> u32 -> u32 :=
     | _ when load b (axis k) = v   -> k
     | _                            -> coordinate b v (k + 1)
 
-// Independent axes never use the binomial rows. Keep eight linear
-// coefficients, the accumulator, the bias and eight squares there.
-let coefficients := plan + 416
-
-let squares      := coefficients + 40
-
+// Independent axes use binomial row 0 for eight linear coefficients,
+// the accumulator and the bias, and row 1 for eight squares.
 let record : bytes -> u32 -> u32 -> bool :=
   | b k amount -> match k with
     | 65535 -> false
     | _     -> (
-      let p := coefficients + 4 * k;
+      let p := binomial.row 0 + 4 * k;
       let _ := store4 b p (load4 b p + amount);
       true
     )
@@ -102,8 +100,8 @@ let factors : bytes -> u32 -> (u32, u32, u32) :=
     | _ when k = load b (plan + 6) -> (1, 0, 0)
     | _ -> (
       let (scale, odd, used) := factors b (k + 1);
-      let c := load4 b (coefficients + 4 * k);
-      match load4 b (squares + 4 * k) with
+      let c := load4 b (binomial.row 0 + 4 * k);
+      match load4 b (binomial.row 1 + 4 * k) with
         | 0 when c = 0 -> (scale, odd, used)
         | 0            -> (scale, odd + c * stride b k % 2, used + 1)
         | q            -> (3, odd + (c + q) * stride b k % 2, used + 1)
@@ -134,9 +132,9 @@ let capacity : bytes -> u32 -> u32 -> u32 :=
           let bound := upper - 1;
           let count := bound / stride b k + 1;
           let left  := capacity b (k + 1) (room / count);
-          let c     := load4 b (coefficients + 4 * k);
+          let c     := load4 b (binomial.row 0 + 4 * k);
           let next  := debit left c bound;
-          match load4 b (squares + 4 * k) with
+          match load4 b (binomial.row 1 + 4 * k) with
             | 0 -> next
             | _ when 65535 < bound -> 0
             | q -> debit next q (bound * bound)
@@ -152,8 +150,8 @@ let prepare : bytes -> u32 -> u32 -> bool -> u32 :=
   | b k scale early -> match k with
     | _ when k = load b (plan + 6) -> 0
     | _ -> (
-      let p := coefficients + 4 * k;
-      let t := squares + 4 * k;
+      let p := binomial.row 0 + 4 * k;
+      let t := binomial.row 1 + 4 * k;
       let q := load4 b t;
       let d := stride b k;
       let c := scale * load4 b p;
@@ -194,12 +192,12 @@ let partner : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when q = 0                 -> 65535
     | _ when 1 < stride b k        -> 65535
     | _ when j = load b (plan + 6) -> 65535
-    | _ when q + load4 b (squares + 4 * j) = 0 -> match true with
+    | _ when q + load4 b (binomial.row 1 + 4 * j) = 0 -> match true with
       | _ when 1 < stride b j -> partner b k (j + 1) q
       | _ when load b (axis k + 2) = load b (axis j + 2) -> j
       | _ when get (b, starts + k) = get (b, starts + j) -> j
       | _                                                -> partner b k (j + 1) q
-    | _                                        -> partner b k (j + 1) q
+    | _                                               -> partner b k (j + 1) q
 
 // With shared endpoint z and remaining endpoints x,y the difference
 // in T is (x-y)(x+y+z-2). The endpoint sums differ by x-y.
@@ -207,9 +205,9 @@ let partner : bytes -> u32 -> u32 -> u32 -> u32 :=
 // contribute to the volume, including when either interval is empty.
 let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b k j q sum -> (
-    let c := load4 b (coefficients + 4 * k);
+    let c := load4 b (binomial.row 0 + 4 * k);
     let _ := record b j c;
-    let _ := store4 b (squares + 4 * j) 0;
+    let _ := store4 b (binomial.row 1 + 4 * j) 0;
     let n := input b (load b (axis k + 2));
     let a := first b k;
     let (x, y) := match load b (axis k + 2) = load b (axis j + 2) with
@@ -260,8 +258,8 @@ let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let add_axis : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k m sum -> (
-    let c := load4 b (coefficients + 4 * k);
-    let q := load4 b (squares + 4 * k);
+    let c := load4 b (binomial.row 0 + 4 * k);
+    let q := load4 b (binomial.row 1 + 4 * k);
     let j := partner b k (k + 1) q;
     match q with
       | 0 when c = 0              -> sum
@@ -294,7 +292,7 @@ let total : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       let exact := match scale with
         | 1 -> half
         | _ -> pair b 3 half (node b 0 2863311531 0);
-      let bias := node b 0 (load4 b (coefficients + 36)) 0;
+      let bias := node b 0 (load4 b (binomial.row 0 + 36)) 0;
       match early with
         | true  -> pair b 3 volume (pair b 1 exact  bias)
         | false -> pair b 1 exact  (pair b 3 volume bias)
@@ -307,10 +305,10 @@ let total : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
 
 let {pub} find : bytes -> u32 -> u32 -> u32 :=
   | b s v -> (
-    let _ := clear b coefficients (squares + 32);
+    let _ := clear b (binomial.row 0) (binomial.row 1 + 32);
     match true with
-      | _ when misses (collect b s v 1)                 -> 65535
-      | _ when misses (load4 b (coefficients + 32) = 1) -> 65535
+      | _ when misses (collect b s v 1) -> 65535
+      | _ when misses (load4 b (binomial.row 0 + 32) = 1) -> 65535
       | _ -> (
         let (scale, odd, used) := factors b 0;
         let ready := match true with
