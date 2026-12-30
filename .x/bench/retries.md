@@ -44,6 +44,9 @@ with explicit imports.
 
 Run both blocks in the same Bash session from the repository root. The
 first adds six words to the saved header in a copy of the boot unit.
+It also snapshots the 4,100 bytes of use indexes and 57,344 bytes of text
+records and data after those six words. It checks them after every pass and
+reset, without restoring them or charging the probe to the copy counts.
 It saves the request before `note_taken` consumes it and calls
 [retries.lyr](retries.lyr) after the retry decision. It counts the bytes
 passed to `clear_registers` in `run_again`. On the first pass it checks
@@ -68,14 +71,18 @@ lyr=$(cat .work/boot-path)
 b=$(dirname "$lyr")
 t="$b/workspace-tools"
 u=$(mktemp -d .work/retries.XXXXXXXX)
-grep -Fqx 'let first_kept := 28' "$b/units/next_generate"
+grep -Fqx 'let first_kept := 16' "$b/units/next_generate"
 sed '
-  /^let first_kept := 28$/s/28$/52/
+  /^let first_kept := 16$/s/16$/61484/
+  /:= move_tables g kept false;/i\
+    let _ := retry_snapshot g kept;
   /:= lower_alone g b index;/i\
     let _ := retry_field "retry visit=" index;\
     let _ := write 10;
   /^let run_again :/,/^  )$/ {
     s/clear_registers g /retry_clear g kept /
+    /:= forget_drafts g;/a\
+        let _ := retry_check_tables g kept;
     /:= move_tables g kept true;/i\
         let _ := retry_check_calls g generate_call_base;
     /:= lower_loaded g b last;/a\
@@ -87,7 +94,9 @@ sed '
     let _ := retry_pass g b kept count owner name plain again;
   }
 ' "$b/units/next_generate" > "$u/probe.lyr"
-grep -Fqx 'let first_kept := 52' "$u/probe.lyr"
+grep -Fqx 'let first_kept := 61484' "$u/probe.lyr"
+test "$(grep -c ':= retry_snapshot ' "$u/probe.lyr")" = 1
+test "$(grep -c ':= retry_check_tables ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_pass ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_field "retry visit=" ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_check_calls ' "$u/probe.lyr")" = 1
@@ -128,6 +137,23 @@ for id in 643 644 645; do
   } > "$u/$id.lyr"
 done
 
+# Keep a use index and two different texts live across the layout retry.
+{
+  echo 'let env.core.(array.(array), mem.(ref), num.(nat))'
+  sed '/^let main :=/,$d' "$u/644.lyr"
+  cat <<'LYR'
+let first :=
+  | {n @ 0 : nat} (xs : ref (array u32 n)) {h @ 0 : 0 < n} : u32 -> xs[0]
+let main :=
+  | () -> (
+    (choose true).await;
+    (choose false).await;
+    let xs : array u32 2 := [7, 8];
+    first (ref xs)
+  )
+LYR
+} > "$u/lookup.lyr"
+
 for n in 0 1 8 21 32; do
   {
     echo 'let env.core.(num.(u8), task.(async))'
@@ -143,7 +169,7 @@ for n in 0 1 8 21 32; do
 done
 
 cp tests/compiler/placement/values/turn_peer.lyr "$u/turn_peer.lyr"
-for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32,_peer}; do
+for name in lookup 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32,_peer}; do
   (printf I; cat "$u/$name.lyr") | "$t/lsp_parse" > "$u/image"
   (printf C; cat "$u/image") | "$t/lsp_check" > "$u/check"
   (printf Z; cat "$u/check" "$u/image") | "$t/lsp_settle" | grep -qx accepted
@@ -183,11 +209,12 @@ for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32,_peer}; 
 done
 
 for mode in drafts plain; do
-  for name in 643 644 645 17x3 16x4 17x4 40; do
+  for name in lookup 643 644 645 17x3 16x4 17x4 40; do
     grep -q '^retry pass=.* done$' "$u/$name.$mode"
   done
+  grep -q '^retry total passes=2 peak=1 ' "$u/lookup.$mode"
   grep -q '^retry total passes=1 peak=0 ' "$u/17x3.$mode"
-  grep -q '^retry total passes=17 peak=16 .* cleared=4322432 ' "$u/16x4.$mode"
+  grep -q '^retry total passes=17 peak=16 tables=978880 .* cleared=3339328 ' "$u/16x4.$mode"
   grep -q '^retry total passes=18 peak=17 ' "$u/17x4.$mode"
   grep -q '^limit 2@' "$u/25x4.$mode"
   grep -q '^retry pass=.* retry-limit .*at=5672\.\.5710$' "$u/33x4.$mode"
@@ -205,15 +232,16 @@ test "$(grep -c '^retry visit=' "$u/16x4.plain")" = 827
 The numbered `turn` inputs keep one argument across repeated calls to `give_turn`.
 Count the largest payload in a generated `frame_new`, excluding its header
 and child. Bytes count the generator output before adding the runtime.
-Each input takes one pass. The two modes emit the same text.
+Each input takes one pass. The two modes emit the same text. The byte
+counts below were checked on 4219f6cac3.
 
 | Calls | Visits with drafts | Visits without drafts | Bytes | Peak words |
 | ---: | ---: | ---: | ---: | ---: |
 | 0 | 2 | 4 | 740 | 0 |
-| 1 | 7 | 7 | 8,790 | 1 |
-| 8 | 7 | 7 | 17,514 | 1 |
-| 21 | 7 | 7 | 38,634 | 1 |
-| 32 | 7 | 7 | 61,261 | 1 |
+| 1 | 7 | 7 | 7,371 | 1 |
+| 8 | 7 | 7 | 16,095 | 1 |
+| 21 | 7 | 7 | 37,215 | 1 |
+| 32 | 7 | 7 | 59,842 | 1 |
 
 At 112de6d9e3, 32 calls took 38 visits and 231,642 bytes with the same
 one-word payload. [Replay](../../lyren/generate/resumes.lyr) now writes
@@ -226,7 +254,7 @@ checks immediate success, cancellation and repeated suspension with a live array
 In [turn_peer](../../tests/compiler/placement/values/turn_peer.lyr) a peer
 logs between two calls that each pause twice. The caller keeps one word
 across both calls, then two across its own pause. The peer keeps none.
-Both modes take 15 visits and write 15,665 bytes.
+Both modes take 15 visits and write 14,246 bytes.
 
 At 050ceb5af4 the first pause saved one word and each later pause saved
 two more. With 21 calls the largest frame saved 41 words and the output
@@ -251,11 +279,17 @@ record a closure move, a parts policy, a return to the home thread or a
 restart without drafts. A terminal `stopped` leaves the reason to the
 ordinary verdict.
 
-For `16x4.drafts`, the 16 retries restored 978,944 table bytes and 19,712
-mark bytes, cleared 4,322,432 bytes and discarded 90,640 draft bytes.
+For `16x4.drafts`, the 16 retries restored 978,880 table bytes and 19,712
+mark bytes, cleared 3,339,328 bytes and discarded 90,640 draft bytes.
 With `v` only the last figure changed, to zero. These are logical byte
 counts. The initial snapshot is excluded. `peak` includes the count
 before a fallback clears the retry table.
+
+At 4219f6cac3 the retries restored 978,944 table bytes and cleared
+4,322,432 bytes. [Lowering](../../lyren/generate/taken.lyr) now leaves
+the read-only use and text tables in place, saving 61,444 bytes of
+clearing per retry even on this input with no literals or use records.
+The last lookup position still resets.
 
 At 32f22cec97 the same retries cleared 20,216,960 bytes. Each retry
 cleared all 1,024 rows of [call marks](../../lyren/generate/recursion.lyr).

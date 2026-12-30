@@ -105,36 +105,28 @@ let spelled_pair : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> bool :=
 let lower_unit : bytes -> bytes -> ending -> u32 :=
   | g b last -> (
     let rows     := row_record (instance_count g + 1);
-    let uses     := 4 + load_word g generate_use_base * 16;
-    let texts    := load_word g 116 * 12;
-    let octets   := (load_word g 120 + 3) / 4 * 4;
     let declared := declared_count g * 28;
     let nodes    := load_word b 20;
-    let marks    := first_kept + rows + uses + texts + octets + declared;
+    let marks    := first_kept + rows + declared;
     let kept     := alloc (marks + (nodes - syntax_node_base) / 20);
     let _        := store_word kept 0  rows;
-    let _        := store_word kept 4  uses;
-    let _        := store_word kept 8  texts;
-    let _        := store_word kept 12 octets;
-    let _        := store_word kept 16 declared;
-    let _        := store_word kept 20 nodes;
-    let _        := store_word kept 24 marks;
+    let _        := store_word kept 4  declared;
+    let _        := store_word kept 8  nodes;
+    let _        := store_word kept 12 marks;
     let _        := move_tables g kept false;
     let _        := move_marks g b kept syntax_node_base marks false;
     run_again g b kept last
   )
 
-// What every run starts with: the tables that the collect filter wrote, as far as they
-// go, and one byte of each node, which lowering gives the types of numerals. The rest of
-// the tables is zero then. Where these parts of g end or how long they are, where the
-// nodes end and where their bytes start comes first:
+// The header gives the length of the registers and instance rows (0),
+// the length of the declarations (4), the end of the syntax nodes (8)
+// and the offset of their saved numeral marks (12).
 //
-//   0    the registers and the tables up to the last row of a type
-//   4    the indexes that uses give to declarations
-//   8    the records of the texts, and 12 their bytes
-//   16   the declarations
-//   20   the end of the nodes, and 24 the first of their bytes
-let first_kept := 28
+// Lowering reads the use indexes and the text records and bytes in place.
+// Only load_uses and load_texts fill them in this filter. Leave both ranges
+// intact on every restart. The last text lookup at generate_text_found
+// belongs to the run and must still be cleared.
+let first_kept := 16
 
 let run_again : bytes -> bytes -> bytes -> ending -> u32 :=
   | g b kept last -> (
@@ -148,9 +140,11 @@ let run_again : bytes -> bytes -> bytes -> ending -> u32 :=
       | true  -> (
         // Restore syntax marks and tuple record expectations while this
         // run's appended instance declarations are still intact.
-        let _      := move_marks g b kept syntax_node_base (load_word kept 24) true;
-        let behind := declaration_record (load_word kept 16 / 28);
-        let _      := clear_registers g (load_word kept 0) generate_taken_base;
+        let _      := move_marks g b kept syntax_node_base (load_word kept 12) true;
+        let behind := declaration_record (load_word kept 4 / 28);
+        let _      := clear_registers g (load_word kept 0) generate_use_base;
+        let _      := clear_registers g generate_given_base generate_text_base;
+        let _      := clear_registers g generate_text_found generate_taken_base;
         // Only declared callers can mark a row. Lowering appends declarations,
         // so use this run's count before move_tables restores the original one.
         let _ := clear_registers g behind (call_mark (declared_count g) 0);
@@ -163,19 +157,10 @@ let run_again : bytes -> bytes -> bytes -> ending -> u32 :=
 
 let move_tables : bytes -> bytes -> bool -> u32 :=
   | g kept back -> (
-    let rows   := load_word kept 0;
-    let uses   := load_word kept 4;
-    let texts  := load_word kept 8;
-    let octets := load_word kept 12;
-    let second := first_kept + rows;
-    let third  := second + uses;
-    let fourth := third + texts;
-    let last   := fourth + octets;
-    let _      := move_part g kept 0 first_kept rows back;
-    let _      := move_part g kept generate_use_base   second uses   back;
-    let _      := move_part g kept generate_text_base  third  texts  back;
-    let _      := move_part g kept generate_text_bytes fourth octets back;
-    move_part g kept generate_declaration_base last (load_word kept 16) back
+    let rows := load_word kept 0;
+    let last := first_kept + rows;
+    let _    := move_part g kept 0 first_kept rows back;
+    move_part g kept generate_declaration_base last (load_word kept 4) back
   )
 
 let move_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
@@ -184,7 +169,7 @@ let move_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     | false -> copy_between g    kept place at    count
 
 let move_marks : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | g b kept node at back -> match node < load_word kept 20 with
+  | g b kept node at back -> match node < load_word kept 8 with
     | false -> 0
     | true  -> (
       let _ := match back with
