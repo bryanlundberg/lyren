@@ -62,12 +62,11 @@ let answer_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
     let held  := taken_inputs b v base at;
     let outer := load_word v run_handlers;
     let made  := answering_functions b v (first_child b word) set;
-    let frame := new_value v value_answers (first_child b word) made outer at;
+    let kind  := answer_kind b v word set held;
+    let frame := new_value v kind (first_child b word) made outer at;
     let tasks := load_word v run_open_tasks;
     let sets  := load_word v run_settled;
     let _     := new_value v value_answers held (load_word v 72) tasks at;
-    // While a clause owns the inputs, the empty slot alone cannot say
-    // whether its answer will have replacements.
     let state := match held with
       | 0 -> 0
       | _ -> 1;
@@ -341,8 +340,49 @@ let request_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> answer_request b v input frame answering (open_node v node) at
   )
 
+// The second byte marks a box that the handler can keep if a child
+// inherits it. Until then the clause owns it, even on cancellation.
+let retainable_box : u32 := value_answers + 256
+
+let inherited_answers : u32 := value_answers + 512
+
+let answer_kind : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v word set held -> match held with
+    | 0 -> value_answers
+    | _ when 0 < value_second v held -> value_answers
+    | _ when opposite (value_kind v (value_first v held) = value_box) -> value_answers
+    | _ when 0 < lost_among b (first_child b word) 0 -> value_answers
+    | _ when returns_input b set -> retainable_box
+    | _                          -> value_answers
+
+// Only the frames already around a child are shared. A value_rest
+// queue saves copies on each pause. A value_answers queue holds the
+// original box and never lends it to a clause. Once marked, this
+// frame and all its ancestors can be skipped on later turns.
+let share_answers : bytes -> u32 -> u32 -> u32 :=
+  | v frame at -> match frame with
+    | 0 -> 0
+    | _ when load_word v frame = inherited_answers -> 0
+    | _ -> (
+      let _ := match load_word v frame = retainable_box with
+        | false -> 0
+        | true  -> (
+          let held := value_first v (frame + 16);
+          match held with
+            | 0 -> 0
+            | _ -> store_word v (frame + 44) (new_value v value_answers held 0 0 at)
+        );
+      let _ := store_word v frame inherited_answers;
+      share_answers v (value_third v frame) at
+    )
+
+let keeps_box : bytes -> u32 -> bool :=
+  | v queue -> match queue < 2 with
+    | true  -> false
+    | false -> value_kind v queue = value_answers
+
 // The last word is zero for no inputs, one for ordinary inputs and
-// otherwise a queue with the copyable inputs of a suspended answer.
+// otherwise a queue with recoverable inputs.
 let moved_inputs : bytes -> u32 -> bool :=
   | v frame -> match value_third v (frame + 32) with
     | 1 -> value_first v (frame + 16) = 0
@@ -453,7 +493,14 @@ let start_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when owns_supplied v held -> 0
       | _ when 0 < lost_among b (value_first v frame) 0 -> 0
       | _                                               -> chain_end v held;
-    let all    := inputs_before v held given;
+    // No clause can inspect the box. Only the placeholder enters
+    // the clause's bindings and therefore its cancellation cleanup.
+    let all := match keeps_box v (value_third v (frame + 32)) with
+      | true  -> (
+        let empty := shared_value shared_unit;
+        new_value v value_supplied empty given held_owner at
+      )
+      | false -> inputs_before v held given;
     let _      := store_word v (frame + 20) 0;
     let callee := new_value v value_partial answering all 0 at;
     let result := call_outside b v callee frame open false at;
@@ -493,7 +540,13 @@ let continue_answer : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
 
 let finish_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v frame result at -> match value_third v (frame + 32) with
-    | _ when run_halted v -> 0
+    | q when keeps_box v q -> (
+      let _ := store_word v (frame + 20) (value_first v q);
+      match run_halted v with
+        | true  -> 0
+        | false -> value_first v (value_second v result)
+    )
+    | _ when run_halted v  -> 0
     | 0 -> result
     | _ -> (
       let (later, value) := split_product v result at;

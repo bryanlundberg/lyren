@@ -374,7 +374,7 @@ the body's cleanup under the handler, then drops the inputs and pending
 work before a sibling's result becomes visible. See
 [EFF.HANDLE.859–866](../.x/tests/effects/handlers/meetings.lyr).
 
-An answer can itself pause. The clause owns the inputs until it returns
+An answer can itself pause. A private clause owns the inputs until it returns
 their replacements. Each turn, including cancellation, uses the handlers,
 provider and task scope around the answering handler. A nested `with alloc`
 keeps its own arena for the body and its cleanup. Once the body returns,
@@ -388,6 +388,13 @@ request keeps its own arguments and takes the next inputs only when it
 reaches the head. Cancellation restores the inputs of an active answer
 or drops a waiter's arguments. A scope body waiting for its turn drives
 the tasks of that scope. See [EFF.HANDLE.877–883](../.x/tests/effects/handlers/requests.lyr).
+
+On the first child turn, [share_answers](requests.lyr) marks the handlers
+around the child. If every operation [passes on a single box](../elaborate/retained_inputs.lyr),
+the queue holds the original box. A unit takes its place in the clause
+and its result. Both completion and cancellation restore the same owner.
+[EFF.HANDLE.886–894](../.x/tests/effects/handlers/owned.lyr) check reuse,
+failure and the difference in drop order for a child's private handler.
 
 A turn is `unsupported` elsewhere:
 

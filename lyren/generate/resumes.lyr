@@ -111,15 +111,17 @@ let answer_queue : bytes -> u32 -> u32 :=
 // Only links that actually need a queue grow. A moved input cannot
 // be recovered on cancellation. A non-returning request has no turn
 // at which it could wait for the inputs.
-let prepare_answers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g call start states before left at -> match true with
+let prepare_answers :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b call start states first before left at -> match true with
     | _ when generation_failed g -> 0
     | _ when generation_typing g -> 0
     | _ when states = 0          -> 0
     | _ when opposite (schedules_children g (load_word g 92 - 1)) -> 0
     | _ when opposite (pausing_answer g call start)               -> 0
-    | _ when holds_owner states -> lacking g lacking_expression at
-    | _ when 0 < left           -> lacking g lacking_expression at
+    | _ when 0 < left -> lacking g lacking_expression at
+    | _ when opposite (can_queue_inputs g b states first) ->
+      lacking g lacking_expression at
     | _ -> (
       let slot := link_inputs + unwind_count g - before;
       let _    := queue_answers g call start slot;
@@ -127,6 +129,20 @@ let prepare_answers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _    := push_unwind g 0 0 at;
       push_unwind g 0 0 at
     )
+
+let can_queue_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b states first -> match true with
+    | _ when opposite (holds_owner states)      -> true
+    | _ when opposite (part_count g states = 1) -> false
+    | _ when is_box (part_type g states 0)      -> returns_input b first
+    | _                                         -> false
+
+// Only a box returned unchanged can occupy the first field of
+// a queued answer. Its real handle never leaves the link.
+let keeps_box : bytes -> u32 -> u32 -> bool :=
+  | g row index -> match answer_queue g row with
+    | 0 -> false
+    | _ -> is_box (part_type g (declared_meaning g index) 0)
 
 let pausing_answer : bytes -> u32 -> u32 -> bool :=
   | g call i -> match i = answer_register g 1 with
@@ -232,7 +248,7 @@ let leave_answer : bytes -> u32 -> u32 -> u32 :=
     let _ := emit_clause_pause g row index false;
     match answer_inputs g row with
       | 0 -> emit_text g "\n      (status, value, second)"
-      | n -> emit_replaced g index (n - 1)
+      | n -> emit_replaced g row index (n - 1)
   )
 
 // Save just the link or the unstarted tail of the list. A shared link

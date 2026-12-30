@@ -334,3 +334,329 @@ let loan_beside_state := (
     native := pass,
   ),
 )
+
+// Two local children pass the same box back to the handler.
+let shared_box := (
+  id := "EFF.HANDLE.886",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let tick : () -> () / tick
+
+    let keep : box u32 -> (() -> a / (tick, e)) -> (a, box u32) / (async, e) :=
+      | s (tick () k) ->
+        give_turn ()
+        k s ()
+      | s x -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let _ := (join (future (tick ()), future (tick ()))).await
+          u32 1
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The active clause loses. A later request can still return the original box.
+let cancel_active_box := (
+  id := "EFF.HANDLE.887",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, e) :=
+      | s (ask n k) ->
+        give_turn ()
+        k s n
+      | s x -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let a := (race (future (ask 1), future (u32 2))).await
+          a + ask 4
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Cancelling a queued request leaves the returned box alone.
+let cancel_waiting_box := (
+  id := "EFF.HANDLE.888",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, e) :=
+      | s (ask n k) ->
+        give_turn ()
+        k s n
+      | s x -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let a := (race (future (ask 1), future (ask 2))).await
+          a + ask 4
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "8",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A submitted task and a local request share the box across operations.
+let submitted_box := (
+  id := "EFF.HANDLE.889",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let now : u32 -> u32 / now
+
+    let keep : box u32 -> (() -> a / (ask, now, e)) -> (a, box u32) / (async, e) :=
+      | s (ask n k) ->
+        give_turn ()
+        k s n
+      | s (now n k) -> k s (n + 1)
+      | s x -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          with scope
+            let t := spawn (future (ask 1))
+            let (a, b) := (join (t, future (now 2))).await
+            a + b
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Cancel the active clause and waiter. The body drops before the box.
+let cancel_box_handler := (
+  id := "EFF.HANDLE.890",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, log, e) :=
+      | s (ask n k) ->
+        log "start ${n}"
+        give_turn ()
+        log "never"
+        k s n
+      | s x -> (x, s)
+
+    let work :=
+      | () ->
+        let s := box (u32 3)
+        let (n, _) := with keep s
+          let local := file 5
+          let (a, b) := (join (future (ask 1), future (ask 2))).await
+          a + b
+        n
+
+    let main :=
+      | () ->
+        let n := (race (future (work ()), future (u32 4))).await
+        log "won ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start 1", "closed 5", "won 4"),
+    drops := ("drop", "keep"),
+    destroys := ("file", "box"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// With no inner children the active clause owns the box and drops it first.
+let cancel_private_box := (
+  id := "EFF.HANDLE.891",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, log, e) :=
+      | s (ask n k) ->
+        log "start ${n}"
+        give_turn ()
+        log "never"
+        k s n
+      | s x -> (x, s)
+
+    let work :=
+      | () ->
+        let s := box (u32 3)
+        let (n, _) := with keep s
+          let local := file 5
+          ask 1
+        n
+
+    let main :=
+      | () ->
+        let n := (race (future (work ()), future (u32 4))).await
+        log "won ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start 1", "closed 5", "won 4"),
+    drops := ("keep", "drop"),
+    destroys := ("box", "file"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The answer itself pauses after the first argument of k was evaluated.
+let cancel_during_answer := (
+  id := "EFF.HANDLE.892",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, e) :=
+      | s (ask n k) -> k s (
+        give_turn ();
+        give_turn ();
+        n
+      )
+      | s x -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let a := (race (future (ask 1), future (u32 2))).await
+          let (b, c) := (join (future (ask 3), future (ask 4))).await
+          a + b + c
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "12",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A sibling fails while the clause is suspended. No answer is delivered.
+let fail_with_box := (
+  id := "EFF.HANDLE.893",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, e) :=
+      | s (ask n k) ->
+        give_turn ()
+        k s n
+      | s x -> (x, s)
+
+    let work :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let (a, b) := (join (future (ask 1), future (fail (u32 5)))).await
+          a + b
+        n + x
+
+    let main :=
+      | () -> with attempt u32
+        work ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 5",
+    drops := ("keep",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A synchronous clause that reads the box needs the real input.
+let read_before_return := (
+  id := "EFF.HANDLE.894",
+  source := raw """
+    let get : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let ask : () -> u32 / ask
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> a / e :=
+      | s (ask () k) -> (
+        let n := get s;
+        k s n
+      )
+      | _ x -> x
+
+    let main :=
+      | () -> with keep (box (u32 3))
+        (join (future (ask ()), future (ask ()))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(3, 3)",
+    drops := ("keep",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)

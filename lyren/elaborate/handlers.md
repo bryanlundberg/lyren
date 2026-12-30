@@ -327,7 +327,7 @@ the provider around its handler, which the link names. A synchronous request wit
 no work after `k` walks the links and calls the clause without allocating a frame.
 The handler gives its block back at the end, also after a failure.
 
-The link owns the inputs while the body runs. An answering clause takes
+The link owns the inputs while the body runs. For a private handler a clause takes
 them and returns their replacements. A [pause](../generate/resumes.lyr)
 keeps the link with the clause's frame. On cancellation the clause drops
 its inputs and clears the call number. A helper such as `close_u4` then
@@ -384,11 +384,22 @@ Effects that the clause has performed still stand. Cancelling a waiting
 request removes it and drops its arguments. See [EFF.HANDLE.884–885](../.x/tests/effects/handlers/meetings.lyr)
 for string cleanup and the order of evaluation.
 
+Children can also share a handler with a single box if every operation
+passes it on unchanged. In `| s (ask n k) -> (give_turn (); k s n)`,
+the only use of `s` is as the first argument to `k`. The
+[tree check](retained_inputs.lyr) looks for this direct return in each
+operation and rules out another binding of the same name. The handler
+keeps the box even if the answer itself pauses. The clause receives
+an empty slot, so its cleanup cannot destroy the box.
+
+When the whole group is cancelled, the body drops before the shared
+box. A handler private to a child can instead have its box in the
+active clause. Compare [EFF.HANDLE.890 and 891](../.x/tests/effects/handlers/owned.lyr).
+
 In generated code the link keeps its last inputs, a busy flag and both
 ends of the queue. A waiter uses the point of its answer row plus
 `generate_answer_limit`, separately from a pause inside the clause.
 The [queue analysis](../generate/queues.lyr) follows calls through helpers.
-The generator still reports `unsupported` for a shared pausing handler
-with inputs that own storage or with a non-returning operation. A moved
-input may already have been destroyed, and a non-returning request
-cannot wait for the input while it unwinds.
+Other owning inputs and non-returning operations on a shared pausing
+handler remain `unsupported`. A moved input may already have been
+destroyed, and a non-returning request cannot wait while it unwinds.
