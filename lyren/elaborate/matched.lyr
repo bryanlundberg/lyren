@@ -41,18 +41,51 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
 
 // A product of which nothing is known, such as an input, gets a value for each component
 // before the first arm. So all arms speak of the same ones, and behind an arm for (_, 0)
-// the second one is not zero.
+// the second one is not zero. The state of a loop has its value already.
 let take_apart : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e p subject step -> (
-    let ty := marked_type b e (unwrapped b subject);
+    let node := unwrapped b subject;
+    let ty   := marked_type b e node;
     let (head, _) := steps.components p (steps.known step);
     match head with
       | steps.known _ -> step
       | steps.unknown -> match ty with
-        | 0 -> step
+        | 0 -> match note_of e node with
+          | 0     -> step
+          | state -> state
         | _ when type_kind e ty = type_product -> some_components e p ty 8
         | _                                    -> step
   )
+
+// The state that a round of a loop begins with, for all of the arms. It may come from
+// any next, so its type is all that is known of it. The clause list has a note with it.
+// The parser may have written the arms as one clause with a match on a name that the
+// checker does not mark, see loop_arms, and that name has the note too.
+let know_state : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let head    := first_child b node;
+    let input   := next_sibling b head;
+    let clauses := next_sibling b input;
+    let ty      := marked_type b e (unwrapped b input);
+    match true with
+      | _ when opposite (loop_word b head = 1) -> 0
+      | _ when 0 < marked_meaning e head       -> 0
+      | _ when input = 0 -> 0
+      | _ when ty = 0    -> 0
+      | _ when opposite (node_kind b clauses = tree_clauses) -> 0
+      | _ -> (
+        let state := some_state e p (resolve e ty) |> note e clauses;
+        let body  := next_sibling b (first_child b (first_child b clauses));
+        match node_with b body tree_match match_of_clauses with
+          | false -> 0
+          | true  -> note e (unwrapped b (first_child b body)) state
+      )
+  )
+
+let some_state : bytes -> bytes -> u32 -> u32 :=
+  | e p ty -> match type_kind e ty = type_product with
+    | true  -> some_components e p ty 8
+    | false -> value_of_type e p ty |> steps.as_result p
 
 // The components may be results, which the program knows better than these steps do. One
 // of a refined type is a value of its carrier. The name that takes it says the condition.
@@ -64,7 +97,7 @@ let some_components : bytes -> bytes -> u32 -> u32 -> u32 :=
       let tail  := type_second e ty;
       let first := match type_kind e held = type_product with
         | true  -> some_components e p held (depth - 1)
-        | false -> value_of_type e p held |> steps.as_result p;
+        | false -> some_state e p held;
       let rest := match tail with
         | 0 -> 0
         | _ -> some_components e p tail (depth - 1);
@@ -365,3 +398,79 @@ let read_components : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
       let fits := read_pattern b e p pattern first;
       both_told p fits (read_components b e p (next_sibling b pattern) rest)
     )
+
+// The clauses of a function. Each use of an input reads the value that its call gave
+// it. What is known around a function holds in it too, since it is about values. The
+// clauses of a loop run in order on one state, so each knows that the earlier ones did
+// not match. That ends with the last one, since the next round has another state.
+let read_functions : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match note_of e node with
+    | 0     -> read_clauses b e p (first_child b node) steps.unknown
+    | state -> (
+      let _    := steps.open_block p;
+      let step := read_clauses b e p (first_child b node) (steps.known state);
+      let _    := steps.close_block p;
+      step
+    )
+
+let read_clauses : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
+  | b e p clause state -> match clause with
+    | 0 -> steps.add_unread p
+    | _ -> (
+      let _      := forget_lengths e p;
+      let around := enter_apart e;
+      let before := steps.doubts p;
+      let _      := enter_clause b e clause;
+      let _      := steps.open_block p;
+      let fits   := match node_kind b clause with
+        | 13 -> (
+          let inputs := first_child b (first_child b clause);
+          let begun  := begin_round b e p inputs state;
+          let _      := know_inputs b e p inputs;
+          let _      := hold_claims b e p inputs;
+          begun
+        )
+        | _  -> 0;
+      let guard := clause_guard b clause;
+      let taken := match guard with
+        | 0 -> fits
+        | _ -> (
+          let holding := read_value b e p (first_child b guard);
+          let _       := steps.hold p holding;
+          match fits with
+            | 0 -> 0
+            | _ -> steps.add_both p fits holding
+        );
+      let _ := match node_kind b clause with
+        | 13 -> read_body b e p clause
+        | _  -> 0;
+      let _ := steps.close_block p;
+      let _ := match taken with
+        | 0 -> 0
+        | _ -> steps.fail p taken;
+      let _ := steps.set_doubts p before;
+      let _ := forget_lengths e p;
+      let _ := leave_apart e around;
+      read_clauses b e p (next_sibling b clause) state
+    )
+
+// The statement that the pattern of a loop's clause matches, or zero for a function.
+let begin_round : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
+  | b e p pattern state -> match state with
+    | steps.unknown -> 0
+    | steps.known _ -> (
+      let fits := read_pattern b e p pattern state;
+      let _    := steps.hold p fits;
+      fits
+    )
+
+// The guard of a clause or an arm, or zero.
+let clause_guard : bytes -> u32 -> u32 :=
+  | b clause -> guard_among b (first_child b clause)
+
+let guard_among : bytes -> u32 -> u32 :=
+  | b part -> match part with
+    | 0 -> 0
+    | _ -> match node_kind b part with
+      | 16 -> part
+      | _  -> guard_among b (next_sibling b part)

@@ -66,6 +66,10 @@ A step has a number and names earlier steps alone.
   same values, and behind `(_, 0) -> 0` the arm `(a, b) -> div a b` divides by a number
   that is not zero. This holds for tuples and for tuples in them. The payload of an
   option in such a tuple is a number too, but a tuple in an option is not taken apart.
+- **The state of a loop.** A round may begin with the state of any `next`, so only its
+  type is known. The clauses of the loop run in order on that one state, and each knows
+  that the earlier ones did not match, as an arm does. This ends with the last clause:
+  the next round has another state, and behind the loop nothing is known of either.
 - **Questions.** Whether a number is below another one, fits a type or is not zero, and
   whether a statement holds: by what is known there, or by another statement alone.
   A number is not zero if it is above zero or, of a signed type, below zero, or if the

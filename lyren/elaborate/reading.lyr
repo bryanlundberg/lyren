@@ -140,14 +140,14 @@ let read_term : bytes -> bytes -> bytes -> u32 -> u32 :=
       | 2  -> read_numeral b e p node
       | 6  -> read_infix   b e p node
       | 7  -> read_apply   b e p node
-      | 9  -> read_product   b e p (first_child b node)
-      | 10 -> read_sequence  b e p (first_child b node)
-      | 11 -> read_value     b e p (first_child b node)
-      | 12 -> read_functions b e p (first_child b node)
-      | 17 -> read_match  b e p node
-      | 25 -> read_write  b e p node
-      | 27 -> read_prefix b e p node
-      | 28 when allocation_body b e node -> read_apart  b e p node
+      | 9  -> read_product  b e p (first_child b node)
+      | 10 -> read_sequence b e p (first_child b node)
+      | 11 -> read_value    b e p (first_child b node)
+      | 12 -> read_functions b e p node
+      | 17 -> read_match     b e p node
+      | 25 -> read_write     b e p node
+      | 27 -> read_prefix    b e p node
+      | 28 when allocation_body b e node -> read_apart     b e p node
       // An array evaluates its elements in order. Only their effects can
       // invalidate a length before a slice of the array is appended.
       | 29 -> read_children     b e p node
@@ -398,6 +398,7 @@ let read_call : bytes -> bytes -> bytes -> u32 -> u32 :=
     let noted  := load_word e sized_noted;
     let start  := steps.count p;
     let head   := first_child b node;
+    let _      := know_state b e p node;
     let (step, change) := read_resizing b e p node head;
     let _ := end_passing b e p node before noted start;
     after_resize b e p change step
@@ -592,49 +593,6 @@ let writes_steady : bytes -> bytes -> u32 -> bool :=
         | _ -> steady b e (syntax_node_base + (meaning - 1) * 20)
     )
     | _  -> true
-
-// The clauses of a function. Each use of an input reads the value that its call gave
-// it. What is known around a function holds in it too, since it is about values.
-let read_functions : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e p clause -> match clause with
-    | 0 -> steps.add_unread p
-    | _ -> (
-      let _      := forget_lengths e p;
-      let around := enter_apart e;
-      let before := steps.doubts p;
-      let _      := enter_clause b e clause;
-      let _      := steps.open_block p;
-      let _      := match node_kind b clause with
-        | 13 -> (
-          let inputs := first_child b (first_child b clause);
-          let _      := know_inputs b e p inputs;
-          hold_claims b e p inputs
-        )
-        | _  -> 0;
-      let guard := clause_guard b clause;
-      let _     := match guard with
-        | 0 -> 0
-        | _ -> steps.hold p (read_value b e p (first_child b guard));
-      let _ := match node_kind b clause with
-        | 13 -> read_body b e p clause
-        | _  -> 0;
-      let _ := steps.close_block p;
-      let _ := steps.set_doubts p before;
-      let _ := forget_lengths e p;
-      let _ := leave_apart e around;
-      read_functions b e p (next_sibling b clause)
-    )
-
-// The guard of a clause or an arm, or zero.
-let clause_guard : bytes -> u32 -> u32 :=
-  | b clause -> guard_among b (first_child b clause)
-
-let guard_among : bytes -> u32 -> u32 :=
-  | b part -> match part with
-    | 0 -> 0
-    | _ -> match node_kind b part with
-      | 16 -> part
-      | _  -> guard_among b (next_sibling b part)
 
 // Note the places that wait for a proof, one for each check from row i on.
 // Read the marks that follow the types of an image.
