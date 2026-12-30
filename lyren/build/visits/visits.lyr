@@ -148,24 +148,49 @@ let delimiter : ref (array u8 buffer_size) -> u32 -> bool -> u32 :=
   | _ _ _ -> graph_room
 
 let {pub} row := (
-  | positions (u32, u32, u32)
+  | positions (u32, u32, u32, u32)
   | missing_field
   | spaced_field
 )
 
-// Index just the name, the value (or the name again) and the next row.
-// A generator needs a tool and a version after its path. A profile and
-// a generator may have more fields, all other rows end at the value.
-let {pub} read_row : ref (array u8 buffer_size) -> u32 -> u32 -> row :=
-  | b start tag -> (
-    let count := match tag with
-      | 4  -> 2
-      | 8  -> 2
-      | 10 -> 2
-      | 9  -> 5
-      | _  -> 3;
-    read_fields count b tag (0, 0) start
+// Read the tag and fields together. The matching word already tells us
+// where to look for the first tab. Keep the two kinds of target under
+// one tag. The planner distinguishes suites when writing a selector.
+let {pub} read_row : ref (array u8 buffer_size) -> u32 -> row :=
+  | b p when p < graph_room - 1 -> (
+    match b[p] with
+      | 109 -> tagged b p (str.bytes "member")   2  2
+      | 112 when b[p + 1] = 114 -> tagged b p (str.bytes "profile")  3  2
+      | 112 -> tagged b p (str.bytes "package")  4  1
+      | 108 -> tagged b p (str.bytes "library")  5  2
+      | 98  -> tagged b p (str.bytes "binary")   6  2
+      | 115 -> tagged b p (str.bytes "suite")    6  2
+      | 100 when b[p + 1] = 101 -> tagged b p (str.bytes "depends")  7  2
+      | 118 -> tagged b p (str.bytes "variants") 8  1
+      | 103 -> tagged b p (str.bytes "generate") 9  4
+      | 100 -> tagged b p (str.bytes "dialect")  10 1
+      | 97  -> tagged b p (str.bytes "axiom")    10 1
+      | _   -> missing_field
   )
+  | _ _ -> missing_field
+
+let tagged : ref (array u8 buffer_size) -> u32 -> ref (slice u8) -> u32 -> u32 -> row :=
+  | b p word tag count -> match word_is b p word with
+    | true  -> fields b (p + slice.len word) tag count
+    | false -> missing_field
+
+// A generator needs a tool and version after its path. Only it and a
+// profile can have more fields. Keep the first two offsets for the caller.
+let fields : ref (array u8 buffer_size) -> u32 -> u32 -> u32 -> row :=
+  | b end tag count when end < graph_room - 1 -> (
+    match true with
+      | _ when (b[end] = 9) ∧ (32 < b[end + 1]) -> (
+        let start := end + 1;
+        read_fields count b tag (start, start) start
+      )
+      | _                                       -> missing_field
+  )
+  | _ _ _ _ -> missing_field
 
 let read_fields :
   u32 -> ref (array u8 buffer_size) -> u32 -> (u32, u32) -> u32 -> row :=
@@ -178,11 +203,10 @@ let read_fields :
       | _ when graph_room ≤ end + 1 -> missing_field
       | _ when (b[end] = 9) ∧ (32 < b[end + 1]) -> (
         let next := end + 1;
-        let (n, v) := match true with
-          | _ when name = 0     -> (next, next)
-          | _ when value = name -> (name, next)
-          | _                   -> (name, value);
-        read_fields (left - 1) b tag (n, v) next
+        let v    := match decide_bool (value = name) with
+          | true  -> next
+          | false -> value;
+        read_fields (left - 1) b tag (name, v) next
       )
       | _                                       -> missing_field
   )
@@ -191,35 +215,15 @@ let read_fields :
 let finish_row : ref (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 -> row :=
   | b tag name value end when end < graph_room -> (
     match b[end] with
-      | 10 -> positions (name, value, end + 1)
+      | 10 -> positions (tag, name, value, end + 1)
       | 9 when (tag = 3) ∨ (tag = 9) -> (
         match after_line b (end + 1) with
           | 0    -> missing_field
-          | next -> positions (name, value, next)
+          | next -> positions (tag, name, value, next)
       )
       | _                            -> missing_field
   )
   | _ _ _ _ _ -> missing_field
-
-// Keep the two kinds of target under one tag. The planner checks for a
-// suite again when writing a selector. Zero is not a row tag.
-let {pub} row_tag : ref (array u8 buffer_size) -> u32 -> u32 :=
-  | b p when p < graph_room -> (
-    match b[p] with
-      | 109 when word_is b p (str.bytes "member")   -> 2
-      | 112 when word_is b p (str.bytes "profile")  -> 3
-      | 112 when word_is b p (str.bytes "package")  -> 4
-      | 108 when word_is b p (str.bytes "library")  -> 5
-      | 98 when word_is b p (str.bytes "binary")    -> 6
-      | 115 when word_is b p (str.bytes "suite")    -> 6
-      | 100 when word_is b p (str.bytes "depends")  -> 7
-      | 118 when word_is b p (str.bytes "variants") -> 8
-      | 103 when word_is b p (str.bytes "generate") -> 9
-      | 100 when word_is b p (str.bytes "dialect")  -> 10
-      | 97 when word_is b p (str.bytes "axiom")     -> 10
-      | _                                           -> 0
-  )
-  | _ _ -> 0
 
 // Leave the machine names shared with the driver to the caller.
 let {pub} mode_code : ref (array u8 buffer_size) -> u32 -> u32 :=
