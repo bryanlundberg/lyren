@@ -292,6 +292,7 @@ E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from cas
 | 43 | Record the preceding lambda as the next one |
 | 44 | Change the result to the other value of the right type |
 | 45–46 | Change `p.1` to `p.2` on a neutral pair, or replace it with `(0, true).2` |
+| 47 | Use `(true, false)` as the domain of a function and its signature after deriving the pair's type |
 
 Case 0 starts from a rule `p k -> q k` for each k and a proof of `p k` for one k.
 It makes a new key for k and stores it in the older application `p k`.

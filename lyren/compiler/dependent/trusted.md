@@ -231,6 +231,15 @@ type or a constant universe encoded by its level lasts for one recheck.
 A type in scratch space lasts only for the current round. The next
 declaration or argument can reuse those bytes.
 
+On a formation miss, the kernel can use a derivation of `t : type k`
+for the same closed t. Only the code `sort_code + k` establishes that
+result directly. The kernel writes it after a successful derivation
+with a constant level k below a billion. A miss or a record address
+takes the ordinary formation path. In
+[record case 47](tests/cases.records.lyr), the kernel has derived
+`t : (bool, bool)` for a pair value. Using t as the domain of both
+the function and its signature must still fail at `main`.
+
 Each record occupies five words. Indexing by word address visits every
 slot in each power-of-two table. Indexing by byte address reached only
 one slot in four, even after multiplication by an odd number.
@@ -248,7 +257,13 @@ To distinguish the costs on smaller inputs, count the calls to
 `derive_step` from `derive_closed` and to `verify_form_step` from
 `verify_form_closed` on the positive row. At n = 512 and lag 192 the
 first count fell from 57,665 to 512. At n = 768 and lag 80 the
-second fell from 90,347 to 768.
+second fell from 90,347 to 768 with word indexing in `108376971b`.
+
+Reusing the derived universes brings the second count down to one.
+The kernel checks the outer signature and already knows the sorts of
+its domain and codomain. At n = 1,536 with lag 512 this also lets the
+identity check where `108376971b` reported E39. The wrong return type
+still gives E38 at x.
 
 ## Delayed unfolding
 
