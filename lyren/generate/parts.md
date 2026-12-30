@@ -59,10 +59,13 @@ The first number is the one of the function among the declarations.
   the owner with the caller. See [runs_moved](../../tests/compiler/placement/values/runs_moved.lyr).
 - **Calls and sums.** On that attempt a binding can put a whole call in
   a part. In `f b (g b)` the part can then name the words read from `b`
-  before `g` writes them. A long arithmetic expression can also put a
-  left operand in a part at intervals of eight levels. The other
-  operand stays in the caller. If these attempts fail, the generator
-  reports the limit of the second run.
+  before `g` writes them. A final call in a match arm can pass control to
+  a part before it evaluates the arguments, leaving the match's own names
+  behind. A direct tail call binds no result word. A long expression can
+  also put a left operand in a part at intervals of eight levels for
+  arithmetic or three for bitwise joins. The other operand stays in the
+  caller. If these attempts fail, the generator reports the limit of the
+  second run.
 - **Words without names.** In such a second run a copy that only the next call reads
   takes no names if they would not fit: the call has `(cell_read m v1)` as an argument.
   So has one that takes a result, with `(kept m 1)`, and the cells made of a result. A

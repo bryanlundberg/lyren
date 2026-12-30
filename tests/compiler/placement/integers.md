@@ -15,6 +15,8 @@ the checker and the evaluator say of them.
 | quad_refused | An attempt around a call that gives a `u128`, once refused. | `none_left!3`, `heap+3 heap-3` twice, then `value 340282366920938463426481119284349108225` |
 | quad_most | Three inputs and eleven sums of four words in one function. | `value 24` |
 | quad_past | One sum more, with the left operand in a part. | `value 25` |
+| wide_live | XOR of 24 live two-word values across the 32-bit boundary. | `value 8589934584` |
+| wide_tail | A two-word counter and thirteen two-word arguments updated in a tail call. | `value 4294967312` |
 | wide_past | Sixteen four-word arguments. The last two fill wildcards and still log in order. | `log left`, `log right`, then `value 1` |
 | wide_needed | The last of sixteen four-word arguments supplies the result. | limit 6 at `z` |
 | quad_over | `u128 340282366920938463463374607431768211456`. | rejected type at the numeral |
