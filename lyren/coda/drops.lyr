@@ -46,6 +46,8 @@ let dr_kind_work     := 9
 
 let dr_inflight_tag  := 1
 
+let dr_call_tag      := 3
+
 let dr_base          := inst_base + inst_bytes
 
 let dr_count_off     := dr_base
@@ -305,6 +307,47 @@ let dr_push_val : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | true  -> dr_push_raw e f dr_kind_val held binder vs vc at
       )
 
+// An owner made for a loan has no binder. Use its place in the
+// drop entry for the tagged end of the loan. Three means the borrowing
+// call itself. Neither can be a node address or the in-flight tag.
+let dr_push_lent : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node vs vc at -> (
+    let ty   := coda_node_type b e node;
+    let rows := load_word e elaborate_resolution_base;
+    let end  := dr_lent_end e (unwrapped b node) rows;
+    dr_push_val e f ty end vs vc at
+  )
+
+let dr_lent_end : bytes -> u32 -> u32 -> u32 :=
+  | e node count -> match count with
+    | 0 -> dr_call_tag
+    | _ -> (
+      let row := elaborate_resolution_base + 8 * count;
+      match load_word e (row - 4) = node with
+        | true  -> load_word e row
+        | false -> dr_lent_end e node (count - 1)
+    )
+
+let dr_end_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f mark top node at -> match true with
+    | _ when opposite (mark < top)     -> 0
+    | _ when opposite (ir_goes_on e f) -> 0
+    | _ -> (
+      let row := dr_entry_row (top - 1);
+      let tag := load_word f (row + 8);
+      let _   := match true with
+        | _ when tag = dr_call_tag -> dr_end_one e f top at
+        | _ when tag = node + 1    -> dr_end_one e f top at
+        | _                        -> 0;
+      dr_end_lent e f mark (top - 1) node at
+    )
+
+let dr_end_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f top at -> (
+    let _ := dr_emit_one e f (top - 1) at;
+    dr_disarm_entry f top
+  )
+
 // Push an in-flight argument/element temporary onto the drop stack.
 let dr_push_inflight : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f ty vs vc at -> dr_push_val e f ty dr_inflight_tag vs vc at
@@ -346,8 +389,7 @@ let dr_disarm_entry : bytes -> u32 -> u32 :=
     | _ -> store_word f (dr_entry_row (slot - 1) + 20) 0
 
 // Disarm only in-flight argument/element temporaries (`binder == 1`) pushed
-// at or above `mark`, leaving `ref` temporaries (`binder == 0`) live until
-// scope exit.
+// at or above `mark`. A loan keeps the end that the checker gave it.
 let dr_disarm_inflight : bytes -> u32 -> u32 :=
   | f mark -> dr_disarm_inflight_from f mark (load_word f dr_count_off)
 

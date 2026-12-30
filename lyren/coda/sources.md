@@ -87,9 +87,10 @@ now, see [Room for next_coda](README.md#room-for-next_coda).
    assignments inside and after a branch. An element
    that owns requests and moves out of an array refuses with `unsupported memory@<offset>`.
    A name that lost its value keeps its entry, since an assignment can fill the place again,
-   also in one arm of a `match` only. `lower_lent` drops at the end of the scope what is
-   made for a loan, also [an owner that ends
-   earlier](../elaborate/loans.md#owners-without-a-name), since no drop here prints.
+   also in one arm of a `match` only. `lower_lent` records [an owner without a
+   name](../elaborate/loans.md#owners-without-a-name) on the drop stack. It ends
+   with the borrowing call or at the expression the checker recorded in the marked
+   image. Either way it stays on the stack for an earlier exit.
    [owned_types.lyr](owned_types.lyr) finds the types that own,
    [nodes.lyr](nodes.lyr) has the nodes of a [command](command.md#nodes) and
    [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves. Each

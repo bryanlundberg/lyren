@@ -105,7 +105,7 @@ let coda_load_paged : bytes -> bytes -> bytes -> u32 -> u32 :=
     )
 
 // An owner without a name may live to the end of the expression around its call, see
-// ../elaborate/lasting.lyr. lower_lent keeps it at least that long. Request K of
+// ../elaborate/lasting.lyr. Keep the checker's ends for lower_lent. Request K of
 // next_run writes it as a local, though, whose nodes have no types here, so such a tree
 // is refused.
 let coda_load_marked_from : bytes -> bytes -> u32 -> u32 :=
@@ -120,12 +120,16 @@ let coda_load_marked_from : bytes -> bytes -> u32 -> u32 :=
       | 827151436 when elaborate_declaration_limit < count -> write 256
       | 827151436 -> 0
       | _         -> write 256;
-    let _     := read_image_bytes e elaborate_type_base last;
-    let _     := read_image_bytes e elaborate_declaration_base (declaration_row count);
-    let _     := store_word e 12 last;
-    let _     := store_word e 36 count;
-    let _     := pass_bytes (load_word header 24 * 12);
-    let owner := lasting_owner (load_word header 28) 0;
+    let _    := read_image_bytes e elaborate_type_base last;
+    let _    := read_image_bytes e elaborate_declaration_base (declaration_row count);
+    let _    := store_word e 12 last;
+    let _    := store_word e 36 count;
+    let _    := pass_bytes (load_word header 24 * 12);
+    let rows := load_word header 28;
+    let _    := match elaborate_resolution_limit < rows with
+      | true  -> write 256
+      | false -> 0;
+    let owner := lasting_owner e rows 0 0;
     let marks := read_image_word 0;
     let _     := match marked_arena_size < mark_base + marks with
       | true  -> write 256
@@ -143,15 +147,25 @@ let coda_load_marked_from : bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-let lasting_owner : u32 -> u32 -> u32 :=
-  | count found -> match count with
-    | 0 -> found
+// Reuse the resolution table. Each pair holds an owner and the expression
+// that ends its loan, tagged by the checker with one in the low bits.
+let lasting_owner : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e count kept found -> match count with
+    | 0 -> (
+      let _ := store_word e elaborate_resolution_base kept;
+      found
+    )
     | _ -> (
       let node := read_image_word 0;
       let word := read_image_word 0;
       match word % 4 with
-        | 1 -> lasting_owner (count - 1) node
-        | _ -> lasting_owner (count - 1) found
+        | 1 -> (
+          let row := elaborate_resolution_base + 8 * kept;
+          let _   := store_word e (row + 4) node;
+          let _   := store_word e (row + 8) word;
+          lasting_owner e (count - 1) (kept + 1) node
+        )
+        | _ -> lasting_owner e (count - 1) kept found
     )
 
 // Print a refusal verdict, including those that only this filter has.
