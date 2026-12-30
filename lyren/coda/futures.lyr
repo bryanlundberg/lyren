@@ -1,0 +1,110 @@
+// The futures of a program, see suspension.md. No task runs beside another one yet. So a
+// future is a function without inputs, x.await calls it, and give_turn has nothing to do.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The detail of the clauses of a future. Those of the source have 0.
+let future_detail := 1
+
+let tree_clause   := 13
+
+// Make that function of each future before anything else reads the tree or the types.
+let future_prepare : bytes -> bytes -> u32 :=
+  | b e -> (
+    let last := load_word b 20;
+    let unit := future_node b e (tree_group + 40 * 256) 0 0;
+    let _    := mark_type e unit (prim type_unit);
+    let _    := future_types e elaborate_type_base (load_word e 12);
+    future_nodes b e unit syntax_node_base last
+  )
+
+// future t with the row of its body becomes () -> t with that row.
+let future_types : bytes -> u32 -> u32 -> u32 :=
+  | e t last -> match t < last with
+    | false -> 0
+    | true  -> (
+      let word := load_word e t;
+      let _    := match word % 256 = type_future with
+        | false -> 0
+        | true  -> (
+          let _ := store_word e t (word - type_future + type_arrow);
+          let _ := store_word e (t + 8) (load_word e (t + 4));
+          store_word e (t + 4) (prim type_unit)
+        );
+      future_types e (t + 16) last
+    )
+
+let future_nodes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e unit node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node with
+        | 7  -> future_made    b e unit node
+        | 26 -> future_awaited b e unit node
+        | _  -> 0;
+      future_nodes b e unit (node + 20) last
+    )
+
+// future e becomes | () -> e in the nodes of the call and of its head.
+let future_made : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e unit node -> (
+    let head := first_child b node;
+    match coda_prelude_code b e head = word_future with
+      | false -> 0
+      | true  -> (
+        let work := next_sibling b head;
+        let _    := store_word b node (tree_clauses + future_detail * 256);
+        let _    := store_word b head tree_clause;
+        let _    := store_word b (head + 16) 0;
+        store_word b (head + 12) (future_node b e tree_patterns unit work)
+      )
+  )
+
+// x.await calls x with (), and (future e).await is (e). That of join or race keeps its
+// form.
+let future_awaited : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e unit node -> (
+    let given := first_child b node;
+    let work  := future_work b given;
+    match true with
+      | _ when opposite (word_code b (next_sibling b given) = 21) -> 0
+      | _ when 0 < work -> (
+        let _ := store_word b node (tree_group + 40 * 256);
+        store_word b (node + 12) work
+      )
+      | _ when 0 < task_argument b e given word_join -> 0
+      | _ when 0 < task_argument b e given word_race -> 0
+      | _ when opposite (type_kind e (marked_type b e given) = type_arrow) -> 0
+      | _ -> (
+        let _ := store_word b node tree_apply;
+        store_word b (given + 16) unit
+      )
+  )
+
+// The computation of future e at this place, or 0.
+let future_work : bytes -> u32 -> u32 :=
+  | b node -> (
+    let made := unwrapped b node;
+    match load_word b made % 65536 = tree_clauses + future_detail * 256 with
+      | false -> 0
+      | true  -> next_sibling b (first_child b (first_child b made))
+  )
+
+// A node behind those of the parser.
+let future_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e word child next -> (
+    let node := load_word b 20;
+    match (node - syntax_node_base) / 20 < syntax_node_limit with
+      | false -> (
+        let _ := exhausted e limit_steps 0;
+        syntax_node_base
+      )
+      | true  -> (
+        let _ := store_word b node word;
+        let _ := store_word b (node + 12) child;
+        let _ := store_word b (node + 16) next;
+        let _ := store_word b 20 (node + 20);
+        node
+      )
+  )

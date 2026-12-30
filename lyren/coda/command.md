@@ -89,7 +89,8 @@ once. Preview 1 takes a relative timeout in a single `poll_oneoff` subscription.
 [component](../../coda/component/README.md#time-and-random-bits) adds that duration to
 the monotonic clock and waits until the resulting deadline.
 
-[providers.lyr](providers.lyr) runs `(future work).await` directly. It can also run
+[A future](suspension.md#futures-without-a-state) runs directly at its `await`.
+[providers.lyr](providers.lyr) can also run
 [`with scope (spawn (future work)).await`](../../tests/next/commands/rest.lyr) when
 the immediate wait is the whole scope. With a
 [worker count](../../tests/next/commands/numbered.lyr), it evaluates that

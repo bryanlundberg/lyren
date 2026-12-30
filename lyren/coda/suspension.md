@@ -5,9 +5,9 @@
 
 This proposal uses the [storage design](programs.md) for places, drops,
 instances and failures. Program mode already handles [provider scopes](providers.md),
-`attempt` and [handlers](links.md) without work behind `k`. That work, suspended states
-and the worker policy below are proposed for `next_coda`. The available [thread operations](#6-workers)
-depend on the target.
+`attempt`, [handlers](links.md) and [futures](#futures-without-a-state) that need no state.
+Suspended states and the worker policy below are proposed for `next_coda`. The available
+[thread operations](#6-workers) depend on the target.
 
 ## 1. Two mechanisms
 
@@ -135,6 +135,25 @@ see that number, and the tests look for it.
 
 `main` with `async` has its state in the frame of the start code, which polls it in a
 loop and waits for the host if nothing is ready.
+
+### Futures without a state
+
+Program mode refuses `join`, `race`, `spawn` and a wait for a time, so no task runs
+beside another one and nothing can happen between a stop and the next poll. Such a program
+needs no state. [futures.lyr](futures.lyr) rewrites the tree and the types before the
+lowering, and [future_programs.txt](../../tests/compiler/coda/next/future_programs.txt)
+compares the results with the evaluator:
+
+| Form | Becomes |
+| --- | --- |
+| `future e` | A [function without inputs](programs.md#6-instances), made without running `e` |
+| `future t` with a row | The type `() -> t` with that row |
+| `x.await` | A call of `x`, so it finds the handlers and the provider around the `await` |
+| `(future e).await` | `e` in its place, which may own what it names and fail |
+| `give_turn ()` | Nothing, as no task waits for its turn |
+
+A future with a name keeps the limits of a function value. It is refused if it owns what
+it names, if it can fail, or if it leaves the function whose places it names.
 
 ## 4. Scopes and cancellation
 
@@ -321,7 +340,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | --- | --- | --- |
 | 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
-| 9 | States, `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
+| 9, begun | States, `await`. Now [without a state](#futures-without-a-state) | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10 | `join`, `race`, scopes on one worker, cancellation | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
 | 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |

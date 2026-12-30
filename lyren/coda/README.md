@@ -139,6 +139,10 @@ Fully applied overloaded calls (e.g. [`vec.fill`](../std/next/vec/fill.lyr)) [se
 
 A handler is for Program mode too, see [links.md](links.md).
 
+### Futures
+
+`future e`, `x.await` and `give_turn ()` run on the stack of who waits, see [suspension.md](suspension.md#futures-without-a-state). Program mode refuses `join`, `race`, `spawn` and waits for a time.
+
 ### Vectors of lanes
 
 [`simd t n`](../elaborate/lanes.md) lowers to rows of `v128` (`1` for `f32 4`, `2` for `f32 8`, `4` for `f32 16`; trailing lanes unspecified). Masks normalize to one canonical width per lane count (widest lanes fitting `n` in one `v128`, or `i8` for `n > 16`), while same-function `simd.and`/`or`/`select_lanes`/`any`/`all` consume the original comparison width so `dead` eliminates the shuffle except across calls, loops, or memory.

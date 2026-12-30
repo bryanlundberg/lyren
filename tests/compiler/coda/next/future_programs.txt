@@ -1,0 +1,135 @@
+=== future_kept
+// Making a future runs nothing. Its body reads what it named then, and one that nobody
+// awaits never runs.
+let main : () -> u32 / async, log :=
+  | () -> (
+    let k     := u32 4;
+    let later := future (
+      log "body";
+      k + 1
+    );
+    let _ := future (
+      log "never";
+      k
+    );
+    log "made";
+    later.await * 10 + (future (k + 2)).await
+  )
+
+=== future_nested
+// The body of a future gives another one, which waits for an await of its own.
+let main : () -> (u32, u32) / async, log :=
+  | () -> (
+    let outer := future (
+      log "outer";
+      future (
+        log "inner";
+        u32 9
+      )
+    );
+    let inner := outer.await;
+    log "between";
+    (inner.await, 1)
+  )
+
+=== future_chosen
+// The number of the future says which one of two runs.
+let give_turn : () -> () / async
+
+let chosen : bool -> u32 -> u32 / async, log :=
+  | first n -> (
+    let made := match first with
+      | true  -> future (
+        give_turn ();
+        n * 2
+      )
+      | false -> future (
+        log "other";
+        n + 1
+      );
+    made.await
+  )
+
+let main : () -> (u32, u32) / async, log :=
+  | () -> (chosen true 20, chosen false 20)
+
+=== future_failing
+// A body can fail where its future stands. What is behind the await does not run then.
+let half : u32 -> u32 / async, fail string :=
+  | n -> match n & 1 with
+    | 0 -> n >> 1
+    | _ -> fail "odd"
+
+let opened : u32 -> u32 / async, log, fail string :=
+  | n -> (
+    let h := (future (half n + 1)).await;
+    log "went on";
+    h
+  )
+
+let main : () -> (result u32 string, result u32 string) / async, log :=
+  | () -> (with attempt (opened 8), with attempt (opened 7))
+
+=== future_owning
+// What a future names moves into it where it stands, and the result brings it back.
+let env.core.effect.(log)
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let main : () -> u32 / async, log :=
+  | () -> (
+    let own  := file 3;
+    let back := (
+      future (
+        log "body";
+        own
+      )
+    ).await;
+    log "after";
+    4
+  )
+
+=== future_handled
+// A future asks the handlers around its await, not those around its making.
+let ask : () -> u32 / ask
+
+let give : u32 -> (() -> u32 / (ask, e)) -> u32 / e :=
+  | n -> (
+    | (ask () k) -> k n
+    | x          -> x
+  )
+
+let main : () -> u32 / async :=
+  | () -> (
+    let asked := future (10 < ask () + 2);
+    with (give 9) (
+      match asked.await with
+        | true  -> ask () + 1
+        | false -> 0
+    )
+  )
+
+=== future_turns
+// A loop with an await runs in one frame, see frames.lyr.
+let give_turn : () -> () / async
+
+let turn : u32 -> u32 -> u32 / async, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let step := future (
+      give_turn ();
+      sum + (n & 3)
+    );
+    turn (n - 1) step.await
+  )
+
+// Each future here ends with the next one.
+let skip : u32 -> u32 / async, diverge :=
+  | 0 -> 7
+  | n -> (future (skip (n - 1))).await
+
+let main : () -> u32 / async, diverge :=
+  | () -> turn 30 0 + skip 10
