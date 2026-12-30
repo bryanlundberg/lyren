@@ -159,12 +159,13 @@ let {super} show_label : bytes -> bytes -> u32 -> u32 :=
 
 let {super} mismatch_place := (
   | whole_preview
-  | input_depth  u32
-  | first_depth  u32
-  | mixed_depth  u32
-  | at_component u32
-  | at_input     u32
-  | after_inputs u32
+  | input_depth      u32
+  | first_depth      u32
+  | mixed_depth      u32
+  | at_component     u32
+  | result_component u32
+  | at_input         u32
+  | after_inputs     u32
 )
 
 let {super} show_location : mismatch_place -> u32 :=
@@ -174,8 +175,9 @@ let {super} show_location : mismatch_place -> u32 :=
   | mixed_depth i  ->
     show_depth i " through input types and first components, expected "
   | at_component i -> show_index " At component " i ", expected "
-  | at_input     i -> show_index " At input "     i ", expected "
-  | after_inputs i -> show_index " After "        i " inputs, expected "
+  | result_component i -> show_index " At result component " i ", expected "
+  | at_input i         -> show_index " At input " i ", expected "
+  | after_inputs i     -> show_index " After "    i " inputs, expected "
 
 let show_depth : u32 -> bytes -> u32 :=
   | i suffix -> show_index " At depth " i suffix
@@ -230,11 +232,26 @@ let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
             focus_later b a c (at_input (n + 1)) (used + 1) budget left right
           | 0 -> later_difference b (third b x) (third b y)
             (n + 1) (used + cost) budget left right
-          | _ when leading_type b (n + 1) a c ->
+          | _ when leading_type b (n + 1) left a c ->
             later_difference b (third b x) (third b y) 1 3 budget p q
-          | _                                 -> (whole_preview, 0, 0)
+          | _                                      -> (whole_preview, 0, 0)
         | _                         -> (whole_preview, 0, 0)
     )
+    | 46 when tag_of b y = 46 -> match left with
+      | 0 -> (whole_preview, 0, 0)
+      | _ -> (
+        // The result shares the parameter keys and the preview with
+        // the inputs. A differing label needs both original previews.
+        let (i, p, a, q, c) := pair_difference b x y 1 left right;
+        let room := match used < budget with
+          | true  -> budget - used
+          | false -> 0;
+        match i with
+          | 0                -> (whole_preview, 0, 0)
+          | _ when 0 < p + q -> (whole_preview, 0, 0)
+          | _ when hidden_field b x i a c false room -> (result_component i, a, c)
+          | _                                        -> (whole_preview, 0, 0)
+      )
     | _ -> focus_later b x y (after_inputs n) used budget left right
 
 let input_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -267,13 +284,13 @@ let parameter_differs : bytes -> u32 -> u32 -> u32 -> bool :=
         | k -> primitive_type k
     | _              -> false
 
-// Beyond half the budget even the shortest fields exhaust the preview.
-// For a closer difference, count the nodes before the label or type.
+// A final field needs only its own node. An odd budget left by a
+// function can fit that node after (i - 1) short fields.
 let hidden_field : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
   | b pair i x y label budget -> match true with
-    | _ when budget / 2 < i -> true
-    | _ when label          -> budget < before_field b pair i x true + 1
-    | _                     -> hidden_type b x y (before_field b pair i x false) budget
+    | _ when budget < 2 * i - 1 -> true
+    | _ when label              -> budget < before_field b pair i x true + 1
+    | _ -> hidden_type b x y (before_field b pair i x false) budget
 
 // Each skipped field costs a pair node and its type, plus the level for
 // a closed universe. A pair prints both labels itself. The final field
@@ -368,9 +385,9 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
       match true with
         | _ when same_labels b p q -> match true with
           | _ when same -> pair_difference b (third b x) (third b y) (i + 1) left right
-          | _ when leading_type b i a c ->
+          | _ when leading_type b i left a c ->
             pair_difference b (third b x) (third b y) 2 p q
-          | _                           -> different_types b a c i left right
+          | _                                -> different_types b a c i left right
         // Only the last label differs. Check the first field before it.
         | _ when same_name b (third b p) (third b q) -> match same with
           | true  -> (i + 1, second b p, third b x, second b q, third b y)
@@ -381,10 +398,11 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
 
 // An unnamed field introduces no name to track. For a leading named type,
 // record its keys only when the offsets agree, even across separate records.
-let leading_type : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i x y -> match i with
-    | 1 -> same_constant_universe b x y
-    | _ -> false
+// A pair in a function result must keep the keys from the inputs.
+let leading_type : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i left x y -> match i with
+    | 1 when left = 0 -> same_constant_universe b x y
+    | _               -> false
 
 let different_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
   (u32, u32, u32, u32, u32) :=

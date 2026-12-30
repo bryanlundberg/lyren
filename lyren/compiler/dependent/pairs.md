@@ -105,6 +105,14 @@ of `bool` gives `At component 17, expected bool, found type field a.`
 This also distinguishes a [field named `nat`](../../../tests/compiler/levels/replay.lyr)
 from the primitive `nat` reached through an alias.
 
+When a function returns a pair, the printer can follow its leading type
+parameter into the result. It keeps the keys from the inputs and spends
+only the preview nodes left after them. With fifteen copies of the
+parameter before a final mismatch, it can say
+`At result component 16, expected bool, found type parameter a.`
+With fourteen copies the last type is still visible. A different label
+or a second type binder leaves both previews in place.
+
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
 `At component 17, expected m : nat, found n : nat.` If both labels are `n`,
