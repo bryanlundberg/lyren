@@ -38,9 +38,10 @@ only in parentheses. Values are compared, never spellings: `16`, `0x10` and
 bits are compared exactly. A possible equality of wider numerals of the
 same size is unsupported. Reject an arm repeating a covered numeral at
 the bar, also when a binder took it. A numeral can inspect a loan of an
-integer. A pattern on a floating type, a `fin` or a type still unknown
-remains unsupported. At an open numeral a pattern asks for
-an integer type and has to fit the one that the numeral takes.
+integer. At `fin n` the same bound check applies as for a value.
+A pattern on a floating type or a type still unknown remains unsupported.
+At an open numeral a pattern asks for an integer type and has to fit the
+one that the numeral takes.
 [TYP.MATCH](../.x/tests/types/matches/integers.lyr) and the
 [judgment replay](../../tests/compiler/judgments/README.md#adjacent-cases)
 show each case.
@@ -71,9 +72,12 @@ What follows from that:
   of unguarded arms within the match. Verify equality byte for byte after
   a lookup. An earlier equal literal marks the later test with the guard
   detail `guard_repeats_text`. The settling filter rejects it at its bar.
-  Texts nested in product patterns still lower to guards only.
-- This stage does not yet handle `bytes` literals or more than 27 plain texts
-  in one pattern.
+- For nested literals the same index assigns a key to each distinct
+  byte sequence. A generated binder keeps this key in the bits reserved
+  for NFC name numbers. The key never participates in name resolution.
+  The checker splits on it at the binder's position, preserving the other
+  fields and the constructor. Only a guard made entirely of these tests
+  has detail `guard_nested_text`. A source guard can still fail.
 
 [chosen.lyr](../../tests/next/text/chosen.lyr) shows plain literals.
 
@@ -210,6 +214,9 @@ For simple option chains, [coverage.lyr](coverage.lyr) numbers the `none`
 at each depth, followed by the two Boolean values or a single remaining
 payload. Binders take a suffix. Each point leaves the suffix boundary at
 most once. An integer payload closes when all its values have been taken.
+At `fin n` this takes `n` distinct values. Only the numerals mentioned
+need storage. An [empty payload](../.x/tests/types/matches/literals.lyr)
+such as `fin 0` contributes no case.
 
 For a structural split, record a byte per row showing whether it can
 match a remaining shape. Retry only unseen source rows individually

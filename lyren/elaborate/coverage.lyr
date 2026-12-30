@@ -56,6 +56,7 @@ let open_pattern : bytes -> bytes -> u32 -> bool :=
     let (head, argument) := pattern_parts b node;
     match node_kind b head with
       | _ when opposite (elaborate_step e (node_start b head)) -> false
+      | 1 when node_detail b head = text_binder                -> false
       | 1  -> named_constructor b e head + pattern_word b head argument + argument = 0
       | 9  -> open_components b e (first_child b head)
       | 25 -> open_pattern b e (next_sibling b (first_child b head))
@@ -141,6 +142,7 @@ let cover_points : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // type unknown. Its absent width does not describe a one-value integer.
 let fills_type : bytes -> u32 -> u32 -> bool :=
   | e t count -> match true with
+    | _ when type_kind e t = type_fin    -> index_of e t = count
     | _ when exact_type e t              -> false
     | _ when opposite (integer_type e t) -> false
     | _ -> fills_width count (integer_form e t % integer_signed)
@@ -161,15 +163,15 @@ let fills_width : u32 -> u32 -> bool :=
 // record of the next one, or zero after the last. The arms are tried in order.
 // An arm that needs an unknown constructor splits the value into one case for
 // each, so the walk visits the cases that the arms tell apart. The records come
-// from the end of the type table, which a split gives back. An integer splits at
-// the numeral of an arm into that value and the rest: its record is
-// known_numeral with the node, or unknown with a list of the numerals that it is
+// from the end of the type table, which a split gives back. A literal splits
+// the subject into that value and the rest. Its record is known_literal
+// with the node, or unknown with a list of the values that it is
 // not. A record splits at an arm that looks at its fields into the one case
 // known_product with a chain of them, as of components, so that records which hold
 // others cost nothing where no arm opens them.
 let known_product      := 5
 
-let known_numeral      := 6
+let known_literal      := 6
 
 let known_constructors := 256
 
@@ -222,6 +224,9 @@ let meets : bytes -> bytes -> u32 -> u32 -> u32 :=
     match elaborate_steps e 3 (node_start b head) with
       | false -> meets_never
       | true  -> match node_kind b head with
+        | 1 when node_detail b head = text_binder -> match text_key b head with
+          | 0 -> meets_maybe
+          | _ -> meets_literal b e head value
         | 1 -> meets_name b e head argument value
         | 9 -> (
           let known := load_word e value;
@@ -232,7 +237,7 @@ let meets : bytes -> bytes -> u32 -> u32 -> u32 :=
             | _ when known = 0 -> value
             | _                -> meets_maybe
         )
-        | _ when numeral_node b head -> meets_numeral b e head value
+        | _ when numeral_node b head -> meets_literal b e head value
         | _ when unit_group b head   -> meets_always
         | _                          -> meets_maybe
   )
@@ -297,32 +302,41 @@ let first_part : bytes -> u32 -> u32 :=
       | true  -> type_second e value
       | false -> value
 
-// An unknown integer keeps the numeral that it splits at in its last word.
+// An unknown scalar keeps the literal it splits at in its last word.
 // Numerals past 256 bits are not told apart exactly, see same_integer.
-let meets_numeral : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e numeral value -> (
-    let at   := node_start b numeral;
-    let long := match is_char b numeral with
-      | true  -> false
-      | false -> 256 < number_size b (unsigned_number b numeral);
+let meets_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e literal value -> (
+    let at   := node_start b literal;
+    let long := match true with
+      | _ when node_kind b literal = tree_name -> false
+      | _ when is_char b literal               -> false
+      | _ -> 256 < number_size b (unsigned_number b literal);
     match true with
       | _ when long -> unsupported e missing_pattern at
-      | _ when load_word e value = known_numeral ->
-        match same_integer b e (type_second e value) numeral with
+      | _ when load_word e value = known_literal ->
+        match same_literal b e (type_second e value) literal with
           | true  -> meets_always
           | false -> meets_never
-      | _ when numeral_excluded b e (type_second e value) numeral -> meets_never
+      | _ when literal_excluded b e (type_second e value) literal -> meets_never
       | _ -> (
-        let _ := store_word e (value + 12) numeral;
+        let _ := store_word e (value + 12) literal;
         value
       )
   )
 
-let numeral_excluded : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e list numeral -> match list with
+let text_key : bytes -> u32 -> u32 :=
+  | b name -> load_word b (name + 8) / syntax_end_step
+
+let same_literal : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e left right -> match node_kind b left with
+    | 1 -> text_key b left = text_key b right
+    | _ -> same_integer b e left right
+
+let literal_excluded : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e list literal -> match list with
     | 0 -> false
-    | _ when same_integer b e (type_first e list) numeral -> true
-    | _ -> numeral_excluded b e (type_second e list) numeral
+    | _ when same_literal b e (type_first e list) literal -> true
+    | _ -> literal_excluded b e (type_second e list) literal
 
 let excluded_count : bytes -> u32 -> u32 -> u32 :=
   | e list count -> match list with
@@ -373,9 +387,11 @@ let cover : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when meets_maybe < found -> 0
         | _ when alone               -> put (e, row, 3)
         | _                          -> put (e, row, 1);
-      let done := match node_kind b (next_sibling b patterns) = tree_guard with
-        | true  -> false
-        | false -> found = meets_always;
+      let slot := next_sibling b patterns;
+      let done := match true with
+        | _ when node_with b slot tree_guard guard_nested_text -> found = meets_always
+        | _ when node_kind b slot = tree_guard                 -> false
+        | _                                                    -> found = meets_always;
       match true with
         | _ when done                -> 0
         | _ when meets_maybe < found -> split b e clause value found row at
@@ -414,8 +430,11 @@ let split : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         split_sum b e clause value unknown first row at
       )
       | 29 -> assume b e clause value unknown word_box (type_first e t) row at
-      | _ when integer_type e t -> split_numeral b e clause value unknown row at
-      | 82 -> split_numeral b e clause value unknown row at
+      | _ when integer_type e t -> split_literal b e clause value unknown row at
+      | 36 -> split_literal b e clause value unknown row at
+      | 18 -> split_literal b e clause value unknown row at
+      | 3  -> split_literal b e clause value unknown row at
+      | 82 -> split_literal b e clause value unknown row at
       | _  -> unsupported e missing_pattern (node_start b clause)
   )
 
@@ -429,16 +448,15 @@ let split_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     forget_types e mark
   )
 
-// The integer is the numeral that the arm asks for, or any other unless the
-// numerals before it are every other value of its width.
-let split_numeral : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// Only a finite domain can lose its last value. Text always has a remainder.
+let split_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e clause value unknown row at -> (
     let mark    := load_word e 12;
     let others  := type_second  e unknown;
-    let numeral := type_effects e unknown;
+    let literal := type_effects e unknown;
     let ty      := resolve e (type_first e unknown);
-    let _       := follow b e clause value unknown known_numeral numeral row at;
-    let list    := new_type e 0 numeral others 0 at;
+    let _       := follow b e clause value unknown known_literal literal row at;
+    let list    := new_type e 0 literal others 0 at;
     let _       := match fills_type e ty (excluded_count e list 0) with
       | true  -> 0
       | false -> follow b e clause value unknown 0 list row at;
@@ -468,6 +486,7 @@ let uninhabited : bytes -> u32 -> bool :=
     let t     := resolve e ty;
     let kind  := type_kind e t;
     let empty := match kind with
+      | 36                 -> index_of e t = 0
       | 33 when branch e 0 -> ascended e (uninhabited e (type_first e t))
       | 44 when branch e 0 -> ascended e (uninhabited e (type_first e t))
       | _                  -> kind = type_never;

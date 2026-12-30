@@ -30,9 +30,12 @@ the subject. [Guards](guards.md) have a page of their own.
   the type. The [coverage check](../elaborate/guards.md#coverage) rejects
   shadowed source arms before generation, including a fallback after
   both Boolean values. An intrinsically empty payload needs no fallback.
-  For a result with one possible tag, [decisions.lyr](decisions.lyr) takes
-  that tag from the payload types. In a match on `result u32 never`,
-  an explicit `err _` cannot run, even as the first arm with a guard.
+  For `fin n`, [decisions.lyr](decisions.lyr) counts the distinct heads
+  against the bound and emits a branch only for a pattern that occurs.
+  For an option or result with one possible tag, it takes that tag from
+  the payload types. For example, only `none` can inhabit `option (fin 0)`.
+  In a match on `result u32 never`, an explicit `err _` cannot run, even
+  as the first arm with a guard.
   The [result cases](../.x/tests/types/matches/results.lyr) check both
   orders and both choices of the empty payload.
 - **Matches on a sum in a slot.** A local subject must still hold its value,

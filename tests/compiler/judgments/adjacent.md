@@ -208,7 +208,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [pattern_after](cases/pattern_after.lyr) | judgments_guard | The name takes every number. Reject the arm for 0. |
 | [pattern_loan](cases/pattern_loan.lyr) | judgments_guard | A numeral looks through a `ref` loan at the number: 0 selects the first arm. |
 | [pattern_floating](cases/pattern_floating.lyr) | judgments_guard | No chapter says what a numeral matches at a floating type, to which it rounds. |
-| [pattern_fin](cases/pattern_fin.lyr) | judgments_guard | The stage still lacks the [finite literal rule](../../../lyren/.x/spec/53-coverage.md#structural-cases). |
+| [pattern_fin](cases/pattern_fin.lyr) | judgments_guard | Zero selects the first arm under the [finite literal rule](../../../lyren/.x/spec/53-coverage.md#structural-cases). |
 | [left](cases/left.lyr) | judgments_select | On `true` the run logs only `left`, so the selection follows the flag. |
 | [untaken](cases/untaken.lyr) | judgments_select | On `false` a left branch that would raise a failure never runs: the run returns 2. |
 | [taken](cases/taken.lyr) | judgments_select | On `true` the same branch runs and the run ends with `failed "left"` at `fail`. |

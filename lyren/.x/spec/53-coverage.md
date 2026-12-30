@@ -178,7 +178,8 @@ The [checker](../../elaborate/guards.md#coverage) uses a compact pass
 for simple options, Booleans and numerals and splits structural cases
 for products and sums. See [whole rows](../tests/types/matches/usefulness.lyr),
 [boundaries](../tests/types/matches/boundaries.lyr) and
-[empty alternatives](../tests/types/matches/results.lyr). The checker compares whole text patterns after decoding. Nested
-text identity, `fin` patterns and diagnostics that list joint predecessors
-still require implementation work. A stage limitation cannot
-serve as evidence for a rejection.
+[empty alternatives](../tests/types/matches/results.lyr). The checker
+uses the checked bound for `fin` and compares decoded text literals
+within their [structural cases](../tests/types/matches/literals.lyr).
+Diagnostics that list joint predecessors still require implementation
+work. A stage limitation cannot serve as evidence for a rejection.

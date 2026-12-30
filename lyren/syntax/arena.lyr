@@ -23,8 +23,7 @@ let env.s0.mem.(bytes, get, get4, put4)
 
 let syntax_source_limit := 262143
 
-// One more than the greatest offset in a source. An end takes the bits of a word below
-// this power of two, and the number of a name those above it, see name_number.
+// A span end occupies the low bits. See name_number for the high bits.
 let syntax_end_step     := 262144
 
 let name_number_limit   := 16383
@@ -96,10 +95,8 @@ let written_end : bytes -> u32 -> u32 :=
     | _ when 32 < source_byte b (i - 1) -> i
     | _                                 -> written_end b (i - 1)
 
-// Nodes are 20-byte records: kind, detail, height and fact bytes, the
-// half-open source span, the first child and the next sibling. Address
-// zero means no node. Read each byte from the same little-endian word
-// so the optimizer can share the load across tests of one header.
+// Nodes hold kind, detail, height, fact, span, first child and next sibling.
+// Read the header as one word so the optimizer can share the load.
 let node_kind : bytes -> u32 -> u32 :=
   | b node -> load_word b node % 256
 
@@ -117,11 +114,13 @@ let node_start : bytes -> u32 -> u32 :=
 let node_end : bytes -> u32 -> u32 :=
   | b node -> load_word b (node + 8) % syntax_end_step
 
-// By chapter 03 names compare in NFC, and é may be one scalar or two. Where a unit
-// spells one name in several ways, the upper bits of the end of each of these names hold
-// a number for it, which lyren/elaborate/names_alike.lyr gives. It is zero for any other.
+// A generated text binder uses the NFC number bits for its decoded key.
+let text_binder := 127
+
 let name_number : bytes -> u32 -> u32 :=
-  | b name -> load_word b (name + 8) / syntax_end_step
+  | b name -> match node_kind b name with
+    | 1 when node_detail b name = text_binder -> 0
+    | _ -> load_word b (name + 8) / syntax_end_step
 
 let number_name : bytes -> u32 -> u32 -> u32 :=
   | b name number -> (
@@ -192,9 +191,10 @@ let scope_widest := 16
 
 let scope_wrong  := 255
 
-// On a guard that tests a whole text literal, an earlier unguarded arm
-// takes these decoded bytes. text_arms.lyr writes it for coverage.lyr.
+// Details of generated guards shared by text_arms.lyr and coverage.lyr.
 let guard_repeats_text := 2
+
+let guard_nested_text  := 3
 
 // The detail of the scope with attempt (rest) that the parse filter writes for
 // with defer e, see lyren/elaborate/cleanups.lyr. The source has no such scope.

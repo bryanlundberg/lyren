@@ -34,10 +34,9 @@ let test_levels := 4
 // Four nodes for a literal and four for the guard of its arm.
 let test_nodes := 8
 
-// Build one index on demand for whole literals. Each slot is scoped to
-// the first arm of one match. An unguarded literal inserts, a guarded
-// literal only looks up. More slots than original nodes guarantees a
-// free slot. Compare the decoded bytes even when their sums coincide.
+// Whole patterns use the index for earlier unguarded arms. Nested
+// patterns use it for identity only, including under guards. A slot
+// belongs to one match and equality always checks the decoded bytes.
 let text_keys := (
   | no_keys
   | indexed_texts (bytes, bytes, bytes)
@@ -71,38 +70,45 @@ let test_arms : bytes -> u32 -> u32 -> text_keys -> text_keys :=
         | _ when node_kind b slot = tree_result               -> keys
         | _ when syntax_height_limit / 2 < node_height b slot -> keys
         | _ -> (
-          let body := node_start b (last_sibling b slot);
-          let test := test_pattern b patterns body 0;
-          let _    := guard_arm b patterns whole test;
+          let body  := node_start b (last_sibling b slot);
+          let scope := match whole with
+            | 0 -> first
+            | _ -> 0;
+          let (test, more) := test_pattern b patterns body scope (0, keys);
+          let _ := guard_arm b patterns whole test;
           match true with
-            | _ when whole = 0 -> keys
+            | _ when whole = 0 -> more
             | _ when test = 0  -> keys
             | _ -> (
               let guard := next_sibling b patterns;
               let text  := last_sibling b (first_child b test);
-              index_text b first guard text keys
+              index_text b first guard text more
             )
         );
       test_arms b first (next_sibling b arm) next
     )
 
 let index_text : bytes -> u32 -> u32 -> u32 -> text_keys -> text_keys :=
-  | b first guard text keys -> match keys with
+  | b first target text keys -> match keys with
     | no_keys -> (
-      let room  := source_length b + 8;
-      let slots := (load_word b 20 - syntax_node_base) / 20 + 1;
+      let room := source_length b + 8;
+      // Each indexed literal needs its node and three generated nodes.
+      // This leaves a free slot and each slot number fits in 14 bits.
+      let slots := syntax_node_limit / 4 + 1;
       let table := alloc (12 * slots);
       let _     := clear_text_keys table 0;
       let made  := indexed_texts (alloc room, alloc room, table);
-      index_text b first guard text made
+      index_text b first target text made
     )
     | indexed_texts (left, _, table) -> (
       let _ := match decoded_key b left text with
-        | false -> 0
+        | false -> match node_kind b target with
+          | 1 -> put (b, target + 1, text_binder)
+          | _ -> 0
         | true  -> (
           let sum := slice_sum left 8 (load_word left 0) 0;
           let at  := sum % (size table / 12) * 12;
-          probe_text b keys first guard text sum at
+          probe_text b keys first target text sum at
         );
       keys
     )
@@ -118,16 +124,17 @@ let decoded_key : bytes -> bytes -> u32 -> bool :=
     | true  -> load_word out 4 = 0
 
 let probe_text : bytes -> text_keys -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b keys first guard text sum at -> match keys with
+  | b keys first target text sum at -> match keys with
     | no_keys -> 0
     | indexed_texts (left, right, table) -> match true with
-      | _ when at = size table -> probe_text b keys first guard text sum 0
-      | _ when opposite (load_word table at = first) -> match node_detail b guard with
+      | _ when at = size table -> probe_text b keys first target text sum 0
+      | _ when opposite (load_word table at = first) -> match node_detail b target with
         | 0 -> 0
         | _ -> (
           let _ := store_word table at first;
           let _ := store_word table (at + 4) sum;
-          store_word table (at + 8) text
+          let _ := store_word table (at + 8) text;
+          mark_text b target at false
         )
       | _ -> (
         let same := match true with
@@ -136,9 +143,18 @@ let probe_text : bytes -> text_keys -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             equal_key left right (load_word left 0) (load_word right 0)
           | _                                                     -> false;
         match same with
-          | true  -> put (b, guard + 1, guard_repeats_text)
-          | false -> probe_text b keys first guard text sum (at + 12)
+          | true  -> mark_text b target at true
+          | false -> probe_text b keys first target text sum (at + 12)
       )
+
+let mark_text : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b node at repeated -> match node_kind b node with
+    | 1 -> (
+      let _ := put (b, node + 1, text_binder);
+      number_name b node (at / 12 + 1)
+    )
+    | _ when repeated -> put (b, node + 1, guard_repeats_text)
+    | _               -> 0
 
 let equal_key : bytes -> bytes -> u32 -> u32 -> bool :=
   | left right i j -> match true with
@@ -157,7 +173,7 @@ let guard_arm : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 16 -> first_child b slot |> stated b |> joined_tests b test |> hold b slot
       | _  -> (
         let detail := match whole with
-          | 0 -> 0
+          | 0 -> guard_nested_text
           | _ -> guard_of_text;
         let guard := new_node b tree_guard detail (node_start b test) (node_end b test);
         let _     := hold b guard test;
@@ -233,36 +249,41 @@ let plain_text : bytes -> u32 -> u32 :=
 
 // Put a name in the place of each literal in a pattern whose body starts at body. test
 // is what the literals before ask, or zero, and the answer what all of them ask.
-let test_pattern : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b node body test -> (
+let test_pattern :
+  bytes -> u32 -> u32 -> u32 -> (u32, text_keys) -> (u32, text_keys) :=
+  | b node body scope test -> (
     let first := first_child b node;
     match node_kind b node with
       | _ when node = 0              -> test
-      | 3 when 0 < plain_text b node -> test_text b node body test
+      | 3 when 0 < plain_text b node -> test_text b node body scope test
       | 7 when denoted_word b first = word_bytes -> test
-      | 7 -> test_parts b first body test
+      | 7 -> test_parts b first body scope test
       | 8 when in_braces b node -> test
-      | 8  -> test_parts   b first body test
-      | 9  -> test_parts   b first body test
-      | 11 -> test_pattern b first body test
+      | 8  -> test_parts   b first body scope test
+      | 9  -> test_parts   b first body scope test
+      | 11 -> test_pattern b first body scope test
       | 14 when denoted_word b first = word_bytes -> test
-      | 14 -> test_parts b first body test
+      | 14 -> test_parts b first body scope test
       | 25 ->
-        test_pattern b (next_sibling b first) body test
+        test_pattern b (next_sibling b first) body scope test
       | _  -> test
   )
 
-let test_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b part body test -> match part with
+let test_parts :
+  bytes -> u32 -> u32 -> u32 -> (u32, text_keys) -> (u32, text_keys) :=
+  | b part body scope test -> match part with
     | 0 -> test
     | _ -> (
-      let more := test_pattern b part body test;
-      test_parts b (next_sibling b part) body more
+      let more := test_pattern b part body scope test;
+      test_parts b (next_sibling b part) body scope more
     )
 
-let test_text : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b literal body test -> match has_room b test (node_start b literal) with
-      | false -> test
+let test_text :
+  bytes -> u32 -> u32 -> u32 -> (u32, text_keys) -> (u32, text_keys) :=
+  | b literal body scope pair -> (
+    let (test, keys) := pair;
+    match has_room b test (node_start b literal) with
+      | false -> pair
       | true  -> (
         let start := node_start b literal;
         let end   := match test with
@@ -277,10 +298,15 @@ let test_text : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _     := put (b, literal + 1, 1);
         let _     := put (b, literal + 3, 0);
         let _     := store_word b (literal + 8) end;
-        match test with
+        let more  := match scope with
+          | 0 -> keys
+          | _ -> index_text b scope literal held keys;
+        let joined := match test with
           | 0 -> same
-          | _ -> joined_tests b test same
+          | _ -> joined_tests b test same;
+        (joined, more)
       )
+  )
 
 // Whether the table and the height of a tree take the test of one more literal.
 let has_room : bytes -> u32 -> u32 -> bool :=
