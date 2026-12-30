@@ -90,6 +90,41 @@ the function for replacement. Exhausting the temporary rows leaves
 the ordinary loop optimizations available. See the [examples and
 counterexamples](../../tests/compiler/coda/graph/forward.md#rectangular-sums).
 
+## Strictly nested bounds
+
+The same [header and latch checks](box_sums.lyr) also admit
+`0 ≤ k < j < i < n` and chains of two to eight indices. Every inner
+bound must name the immediately enclosing index. Keep mixed domains
+and non-unit steps as loops. The bound is fixed for each invocation of
+the inner loop, so the same termination argument applies. There is no
+dense row-major shortcut when row lengths vary.
+
+Expand each monomial from the innermost variable out. In the binomial
+basis, multiplying by x and summing over x have simple coefficient rules.
+
+    x C(x,r) = r C(x,r) + (r+1) C(x,r+1)
+    sum C(x,r) for 0 ≤ x < n = C(n,r+1)
+
+Start at C(x,0) with coefficient one. Multiply by the index once per
+occurrence, then sum once per level. Reject a monomial when its degree
+plus the depth exceeds eight. Coefficients are words, including those
+that wrap. Keep the seed outside all sums.
+
+For C(n,r) let F(n,r) be the falling product of r consecutive integers
+starting at n, divided by the largest power of two in r!. The remaining
+divisor is odd, so multiply by its inverse modulo 2³². To get F without
+losing high bits to a shift after overflow, pair adjacent factors.
+
+    F(n,1) = n
+    F(n,2m+1) = (n - 2m) F(n,2m)
+    F(n,2m) = F(n >> 1,m) product(((n - 2j - 1) | 1) for 0 ≤ j < m)
+
+The odd member of each pair contributes directly. The even members
+halved are consecutive integers starting at floor(n/2). Their remaining
+divisor is precisely the power of two in m!. For n < r a factor is zero.
+Cache F(n,r) across monomials at the same outer bound.
+See the [tests](../../tests/compiler/coda/graph/forward.md#strictly-nested-sums).
+
 ## Polynomial sums
 
 The [analysis](recurrence.lyr) tracks a polynomial in i through degree

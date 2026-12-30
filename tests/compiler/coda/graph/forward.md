@@ -399,7 +399,7 @@ In [box_sums](modules/box_sums.coda), each axis of `box` is at most 15.
 The last index is 3374. Lowering the check by one must preserve its trap.
 Changing the row stride keeps the check provable but requires a different
 sum. In [nested_domains](modules/nested_domains.coda) only `volume`
-collapses. The length of each row in `triangle` depends on the outer loop.
+collapses. The inner loop of `triangle` steps by two and uses an inclusive bound.
 
 For a rectangle of size m by n, `patch` subtracts
 `(i + 2)(j - 1) + i` from its seed at each point. With T(k) = k(k - 1)/2
@@ -425,6 +425,26 @@ r by the binomial coefficient C(n, r + 1), then add in unbounded arithmetic
 before reducing to a word. Refuse a sixth power. The `powers_budget`
 edit makes a fourth power of a difference and exhausts the distribution
 budget even though the individual degrees fit.
+
+## Strictly nested sums
+
+In [chain_sums](modules/chain_sums.coda), `pairs` adds i² + j for
+0 ≤ j < i < n. This has the shape i times the inner bound plus j, but
+the variable row lengths leave gaps. The `box_limit` edit of `patch`
+also has a strict inner bound. Keep the running sum out of every bound
+and every term. Only a complete chain admits the
+[binomial calculation](../../../../coda/graph/reduction.md#strictly-nested-bounds).
+
+For 0 ≤ k < j < i < n, `power` subtracts i j² k². Its five factors and
+three sums reach degree eight. The `chain_ninth` edit adds one factor,
+so keep the loops. In `quads` each four-element subset contributes one
+copy of the seed, in addition to the initial seed.
+
+Check the [exact result](modules/chain_sums_closed.coda) at full-width
+bounds by enumerating subsets for n from zero to eight. For each r,
+multiply the r-th forward difference at zero by C(n,r), using unbounded
+integers. Add the terms before reducing to a word. The [step counts](remaining_steps.txt)
+include two sizes of the same three-level loop.
 
 ## Calls through parameters
 
