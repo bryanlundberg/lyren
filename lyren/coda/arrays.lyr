@@ -125,47 +125,36 @@ let lower_index : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 
 let lower_elem_read : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
-    let operand := first_child b node;
-    let idx_nd  := first_child b (next_sibling b operand);
-    let (raw_p, raw_l, elem, is_vec) := lower_indexed_target b e f operand at;
-    match true with
-      | _ when elaborate_failed e            -> (0, 0)
-      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
-      | _ -> lower_elem_read_at b e f idx_nd raw_p raw_l elem is_vec at
-  )
-
-let lower_elem_read_at :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | b e f idx_nd raw_p raw_l elem is_vec at -> (
-    let (idx_v, idx_ty) := lower_index_value b e f idx_nd at;
+    let (addr, elem) := lower_place_index b e f node at;
     match ir_goes_on e f with
       | false -> (0, 0)
-      | true  -> (
-        let (base, len_v) := coda_resolve_indexed e f raw_p raw_l is_vec at;
-        let idx32  := coda_check_index e f idx_v idx_ty len_v at;
-        let stride := heap_type_bytes e f elem at;
-        let addr   := coda_elem_addr e f base idx32 stride at;
-        heap_load_value e f elem addr 0 at
-      )
+      | true  -> heap_load_value e f elem addr 0 at
   )
+
+// Keep a closed length distinct from the value number of a slice length.
+// A vec's buffer and length can only be read after its index runs.
+let indexed_extent := (
+  | array_extent u32
+  | slice_extent u32
+  | vec_extent
+)
 
 // Lower `xs[from..to]` on an array, a slice or a vec, producing `(new_ptr, new_len)`.
 let lower_slice_range : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
     let operand := first_child b node;
     let (from_nd, to_nd) := range_bounds b node;
-    let (raw_p, raw_l, elem, is_vec) := lower_indexed_target b e f operand at;
-    match true with
-      | _ when elaborate_failed e            -> (0, 0)
-      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
-      | _ -> (
+    let (raw_p, elem, extent) := lower_indexed_target b e f operand at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let (fv, fty) := lower_index_value b e f from_nd at;
         let (tv, tty) := lower_index_value b e f to_nd   at;
         match ir_goes_on e f with
           | false -> (0, 0)
           | true  -> (
             // The bounds of a vec may read it, so its buffer comes behind them.
-            let (base, len_v) := coda_resolve_indexed e f raw_p raw_l is_vec at;
+            let (base, len_v) := coda_resolve_indexed e f raw_p extent at;
             lower_slice_bounds e f (fv, fty) (tv, tty) base len_v elem at
           )
       )
@@ -368,19 +357,54 @@ let lower_place_index : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
     let operand := first_child b node;
     let idx_nd  := first_child b (next_sibling b operand);
-    let (raw_p, raw_l, elem, is_vec) := lower_indexed_target b e f operand at;
+    let (raw_p, elem, extent) := lower_indexed_target b e f operand at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match coda_fixed_index b idx_nd extent with
+        | 0    -> lower_checked_index b e f idx_nd raw_p elem extent at
+        | slot -> (
+          let stride := coda_layout_size e elem at;
+          (heap_addr_at e f raw_p ((slot - 1) * stride) at, elem)
+        )
+  )
+
+// A literal strictly below the closed array length needs no run-time
+// guard. Keep evaluating the operand, even when the byte offset is zero.
+// Return the proven index plus one or zero for the checked path.
+let coda_fixed_index : bytes -> u32 -> indexed_extent -> u32 :=
+  | b node extent -> match extent with
+    | slice_extent _ -> 0
+    | vec_extent     -> 0
+    | array_extent len -> (
+      let whole := unwrapped b node;
+      match numeral_node b whole with
+        | false -> 0
+        | true  -> (
+          let (ok, low, high) := coda_parse_numeral b whole;
+          match true with
+            | _ when opposite ok -> 0
+            | _ when 0 < high    -> 0
+            | _ when low < len   -> low + 1
+            | _                  -> 0
+        )
+    )
+
+let lower_checked_index :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> indexed_extent -> u32 -> (u32, u32) :=
+  | b e f idx_nd raw_p elem extent at -> (
+    let (idx_v, idx_ty) := lower_index_value b e f idx_nd at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let (idx_v, idx_ty) := lower_index_value b e f idx_nd at;
-        match ir_goes_on e f with
-          | false -> (0, 0)
-          | true  -> (
-            let (base, len_v) := coda_resolve_indexed e f raw_p raw_l is_vec at;
-            let idx32  := coda_check_index e f idx_v idx_ty len_v at;
-            let stride := coda_layout_size e elem at;
-            (coda_elem_addr e f base idx32 stride at, elem)
-          )
+        let (base, len_v) := coda_resolve_indexed e f raw_p extent at;
+        // An unsigned word below 2^31 never has its sign bit set.
+        let small := match extent with
+          | array_extent n -> n < 2147483649
+          | slice_extent _ -> false
+          | vec_extent     -> false;
+        let idx32  := coda_check_index e f idx_v idx_ty len_v small at;
+        let stride := coda_layout_size e elem at;
+        (coda_elem_addr e f base idx32 stride at, elem)
       )
   )
 
@@ -519,35 +543,35 @@ let coda_finish_join : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   )
 
 let lower_indexed_target :
-  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, bool) :=
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, indexed_extent) :=
   | b e f operand at -> (
     let ty := coda_unloan e (coda_node_type b e operand);
     match type_kind e ty with
       | 46 when closed_index (index_of e ty) -> (
         let (ps, _) := lower_lent b e f operand false;
         match ir_goes_on e f with
-          | false -> (0, 0, 0, false)
+          | false -> (0, 0, vec_extent)
           | true  -> (
             let ptr := coda_first_word e f ps at;
-            let len := emit_const32 e f (index_of e ty) at;
-            (ptr, len, resolve e (type_first e ty), false)
+            (ptr, resolve e (type_first e ty), array_extent (index_of e ty))
           )
       )
       | 28 -> (
         let (svs, svc) := lower_lent b e f operand false;
         let elem := resolve e (type_first e ty);
         match true with
-          | _ when opposite (ir_goes_on e f) -> (0, 0, 0, false)
-          | _ when svc = 2 -> (ir_vlist_at f svs, ir_vlist_at f (svs + 1), elem, false)
-          | _              -> (unsupported e missing_type_form at, 0, 0, false)
+          | _ when opposite (ir_goes_on e f) -> (0, 0, vec_extent)
+          | _ when svc = 2 ->
+            (ir_vlist_at f svs, elem, slice_extent (ir_vlist_at f (svs + 1)))
+          | _              -> (unsupported e missing_type_form at, 0, vec_extent)
       )
       | 30 -> (
         let (vs, _) := lower_lent b e f operand false;
         match ir_goes_on e f with
-          | false -> (0, 0, 0, false)
-          | true  -> (coda_first_word e f vs at, 0, resolve e (type_first e ty), true)
+          | false -> (0, 0, vec_extent)
+          | true -> (coda_first_word e f vs at, resolve e (type_first e ty), vec_extent)
       )
-      | _  -> (unsupported e missing_expression at, 0, 0, false)
+      | _  -> (unsupported e missing_expression at, 0, vec_extent)
   )
 
 let coda_first_word : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -555,14 +579,16 @@ let coda_first_word : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> 0
     | false -> ir_vlist_at f vs
 
-let coda_resolve_indexed : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | e f raw_p raw_l is_vec at -> match is_vec with
-      | false -> (raw_p, raw_l)
-      | true  -> (
-        let buf := emit_load32 e f raw_p at;
-        let len := emit_load32 e f (heap_addr_at e f raw_p 4 at) at;
-        (buf, len)
-      )
+let coda_resolve_indexed :
+  bytes -> bytes -> u32 -> indexed_extent -> u32 -> (u32, u32) :=
+  | e f raw_p extent at -> match extent with
+    | array_extent len -> (raw_p, emit_const32 e f len at)
+    | slice_extent len -> (raw_p, len)
+    | vec_extent -> (
+      let buf := emit_load32 e f raw_p at;
+      let len := emit_load32 e f (heap_addr_at e f raw_p 4 at) at;
+      (buf, len)
+    )
 
 let lower_index_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f idx_node at -> (
@@ -579,8 +605,8 @@ let lower_index_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   )
 
 // Bounds check `0 <= idx_v < len_v` (raises bounds when handled, else check).
-let coda_check_index : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f idx_v idx_ty len_v at -> match coda_is_wide e idx_ty with
+let coda_check_index : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f idx_v idx_ty len_v small at -> match coda_is_wide e idx_ty with
       | true  -> (
         let len64 := emit_unary e f op_extend_u len_v at;
         let ok    := emit_binary e f op_lt_u idx_v len64 at;
@@ -589,12 +615,13 @@ let coda_check_index : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | false -> (
         let below := emit_binary e f op_lt_u idx_v len_v at;
-        let ok    := match coda_int_signed e idx_ty with
-          | false -> below
-          | true  -> (
+        let ok    := match true with
+          | _ when small -> below
+          | _ when coda_int_signed e idx_ty -> (
             let neg := emit_binary e f op_lt_s idx_v (emit_const32 e f 0 at) at;
             emit_binary e f op_and (emit_bool_not e f neg at) below at
-          );
+          )
+          | _                               -> below;
         let _ := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
         idx_v
       )

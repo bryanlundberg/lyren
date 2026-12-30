@@ -213,7 +213,7 @@ all bits beyond the available magnitude must be zero.
 | `cell t`, `ref t`, `mut t` (general `mut` places and nested field/index loans) | `cell t` and `mut` local places live in the function's charge-addressed frame (`enter`/`room`/`leave`), stored using Chapter 24 layout (`load8`/`load16`/`load32`/`load64` and matching stores); `ref t` shares `t`'s representation. A function whose result is a `mut t` gives the address of the place. That holds for a sum with nodes too, so an assignment to `later : mut list` in an arm is a store into the node. `match`, a block or a `with` that gives such a loan anywhere else than at the end of a function, and a value that holds one, as `some x`, refuse with `unsupported expression@<offset>` |
 | `atomic t` (`t` in `u8`..`i64`), `atomic.new`, `load`, `store`, `swap`, `fetch_{add,sub,and,or,xor,min,max}`, `fence` | Coda [Flat F3](../../coda/graph/atomics.md) atomic forms (`atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence`); `atomic t` is a single naturally aligned `i32` flat-memory address (8-byte aligned via `heap_alloc8` for `u64`/`i64`); narrow signed (`i8`/`i16`) results are sign-extended; `fetch_min`/`fetch_max` lower to an `atomic_cas` loop with failure order `relaxed`; `atomic.fence` emits `fence` without requesting `"memory"` |
 | `box t` (`box e`, `box.init e`, `box p` patterns) | Single `i32` flat-memory address from the power-of-two (`8 * 2^k`) free-list allocator holding `t` in Chapter 24 layout (blocks with `align > 8` request `size + align` and store the raw block start at `aligned - 4`); `box.init` reserves before evaluating `e` and frees the raw block on failure unwind; OOM drops the inner value and raises `fail oom` (or traps if discharged); `box p` destructures owned or borrowed boxes |
-| `array t n` (`[a, b]`, `stack.array t n`, `xs[i]`, `xs[i] := e`) | Single `i32` address in the charge-addressed frame holding `n` contiguous elements at their Chapter 24 stride; `stack.array` zeroes its frame slice via `fill` (since reused frames are not zero); bounds checked via `check`; owned inputs copy to the top of the callee's frame (overlap-safe across tail calls, so `turn` runs in one frame), and returned arrays use hidden destination passing, as do arrays in a failure payload |
+| `array t n` (`[a, b]`, `stack.array t n`, `xs[i]`, `xs[i] := e`) | One `i32` points into the charged frame at `n` contiguous elements with their Chapter 24 stride. `stack.array` uses `fill` to zero its slice of the reused frame. [Fixed indices](#fixed-array-indices) can use constant offsets. Owned inputs copy to the top of the callee's frame (overlap-safe across tail calls, so `turn` runs in one frame), and returned arrays use hidden destination passing, as do arrays in a failure payload |
 | `layout c/packed/(align n) t`, `mem.size_of`, `mem.align_of`, `mem.offset_of` | Computed by the shared Chapter 24 layout engine (`extents.lyr`, `layouts.lyr`, `layout.lyr`), including niche-encoded `option` and packed/aligned records |
 | `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `slice.len`, `slice.get`, `slice.at`) | Two `i32` words `(ptr, len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `slice.get` returning `option`, and `slice.at` |
 | `vec t`, `provider` (`arena n`, top-level constant `provider`, `vec.empty_in`, `push`, `append`, `pop`, `truncate`, `len`, `capacity`, `view`, `xs[a..b]`, `mut xs[a..b]`) | `vec t` has an inline 16-byte header `[buf_ptr, len, cap, prov_ptr]` in frame storage (or inline in its owning container); `provider` is a 4-byte `[remaining_slots]` counter in frame storage (or an 8-byte `[cached_ptr, counter]` fixed slot for top-level constants); `alloc_error` is 0 words; doubling growth checks the provider and requests the new buffer via `rt_req_alloc` before deducting slots or freeing the old buffer (`rt_req_free`), rolling back to `err (elem, oom)` on either provider or flat-memory OOM; `append` requests room for all items at once in the same way, so a refusal adds none, and `truncate` drops the last item first; zero-byte elements (`fin 1`, single-constructor sums) take 0 buffer bytes; a range is a slice of the buffer as it is once both bounds have run, checked against the length and not the capacity. A provider is the address of its counter, so a function that makes one in its frame and whose result or failure can hold a provider or a function refuses with `unsupported memory@<offset>` |
@@ -246,6 +246,22 @@ Exports must match `^[a-z][a-z_0-9]{0,95}$`. [The compiler](output.lyr) gives
 imported declarations and private names outside that rule a fresh `fn_<index>`.
 
 ## Forms for memory
+
+### Fixed array indices
+
+[Array lowering](arrays.lyr) carries a closed length as a number, a slice
+length as a Coda value, or a vec whose length must wait for the index.
+Reads and writes use the same address calculation. Evaluate the operand
+first, even for offset zero. For an in-range word literal on a fixed array,
+use the byte offset of the element directly. The eventual flat-memory
+access can still trap. Keep the ordinary check for unknown indices.
+
+For a dynamic signed word and a fixed length n ≤ 2³¹, an unsigned
+comparison against n already rejects every negative index. At 2³¹ + 1
+it accepts the bit pattern of the least signed word, so retain the sign
+test above that cutoff. A slice or vec keeps its run-time length check.
+Check wide indices before narrowing them. See
+[the boundary cases](../../tests/compiler/coda/next/README.md#fixed-array-indices).
 
 ### Choosing a provider
 

@@ -623,3 +623,19 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    the same address logs 4294967269 in place of 9. Without the question in front of a
    frame, 131,073 calls end in a trap. `deep_owner` runs in no command, since two
    pages leave it no heap.
+
+## Fixed array indices
+
+In `array_extents` of [array_programs.txt](array_programs.txt), the first
+and last words start at offsets 0 and 12. The [step limits](cases.txt)
+include the return instruction. A read takes two or three steps, and a
+write followed by a read takes five. The same write through a base one
+byte above the last legal start must still trap. In `main`, read 3 and
+17 before writing and reading 22. [Lowering](../../../../lyren/coda/README.md#fixed-array-indices)
+takes this example from 40 to 27 interpreter steps and preserves 42.
+
+The two large lengths use references to arrays of units. No storage is
+needed for the elements. Pass the least signed word to both exports.
+At length 2³¹ the unsigned comparison rejects it. At 2³¹ + 1 the
+additional sign check must reject it. The largest signed word succeeds
+in both cases. This distinguishes the two guards without a large allocation.
