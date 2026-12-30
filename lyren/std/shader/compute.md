@@ -148,6 +148,18 @@ completed on SwiftShader and timed out on the GPU. Timing can vary.
 These runs used the installed loaders and local C declarations derived
 from ash 0.38.0 bindings. The build above uses standard Vulkan headers.
 
+The [fence test](../../../tests/compiler/coda/spirv/fence.c) also forces
+success, timeout, submission failure and failure after submission.
+It checks conversion of the largest duration and whether the fence
+remains pending. Expect exit 0 and two diagnostics for simulated errors.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function \
+  $(pkg-config --cflags vulkan) tests/compiler/coda/spirv/fence.c \
+  $(pkg-config --libs vulkan) -o "$D/fence"
+"$D/fence"
+```
+
 ## Floating-point inputs
 
 Reuse the dispatch request and host from above. The first five words are
