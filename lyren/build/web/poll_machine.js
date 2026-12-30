@@ -69,8 +69,8 @@ async function drive(module, host, snapshot) {
     }
     return 0
   }
-  const output = []
-  const env = { control, write(byte) { output.push(byte) } }
+  const output = transcript()
+  const env = { control, write: output.write }
   const machine = (await WebAssembly.instantiate(module, { env })).exports
   if (snapshot) {
     new Uint8Array(machine.memory.buffer).set(new Uint8Array(snapshot.memory))
@@ -83,7 +83,7 @@ async function drive(module, host, snapshot) {
     host.signal?.throwIfAborted()
     ticket = machine.poll(ticket)
   }
-  const text = new TextDecoder().decode(Uint8Array.from(output))
+  const text = output.text()
   if (ticket < 0) throw new Error(text.trimEnd())
   if (!snapshot) return text
   if (!result || text) throw new Error(text || 'Worker exited without a result')

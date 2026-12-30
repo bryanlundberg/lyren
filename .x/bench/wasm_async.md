@@ -137,8 +137,9 @@ already rejected report its own error. Plain poll skips this path unless
 the caller supplies a signal.
 
 To compare the three hosts, follow the [build recipe](#promise-imports-through-coda)
-with a trusted checkout at `a0fb286112` as `prior`. After building the two
-poll hosts, replace the benchmark command with these steps.
+at `3461f69041` with a trusted checkout at `a0fb286112` as `prior`. Later
+child scripts differ and would fail the byte comparison. After building
+the two poll hosts, replace the benchmark command with these steps.
 
 ```bash
 (
@@ -271,6 +272,56 @@ forced collections includes the checks. It fell from 3,211,542,200 to
 48,925,032 bytes for poll and from 3,215,211,064 to 79,506,152 for the
 Worker parent. This measures cumulative V8 heap allocation. It excludes
 external buffer storage and says nothing about peak memory.
+
+## Log output
+
+Wasm writes the transcript one byte at a time. Each instance now starts
+with a 64-byte buffer and doubles its capacity when full. The host decodes
+the used bytes once, including on failure. This avoids the previous array
+of numbers and the final copy into a typed array.
+
+Follow the [setup](#reproduce-the-measurements) through `./x boot` at
+`4112e118f1` and in the updated checkout. From the updated root, set
+`prior` to the absolute path of the earlier trusted checkout. Build the
+[log loop](../../tests/compiler/wasm/poll/transcript.mjs) with both drivers.
+
+```bash
+out=$(mktemp -d "$PWD/.work/transcript.XXXXXXXX")
+echo '{"type":"module"}' > "$out/package.json"
+node --input-type=module > "$out/lines.lyr" <<'JS'
+import { program } from './tests/compiler/wasm/poll/transcript.mjs'
+process.stdout.write(program)
+JS
+bench=tests/compiler/wasm/poll/bench_bytes.mjs
+for mode in poll workers; do
+  flags=(--wasm-poll)
+  if [ "$mode" = workers ]; then flags+=(--workers); fi
+  for version in old new; do
+    root=$PWD
+    if [ "$version" = old ]; then root=$prior; fi
+    "$(cat "$root/.work/boot-path")" build --dialect full "${flags[@]}" --js \
+      "$out/lines.lyr" --out "$out/$version-$mode.wasm"
+  done
+  node "$bench" --transcript "$out/old-$mode" "$out/new-$mode"
+done
+```
+
+The two hosts use identical Wasm per mode. Each sample checks all
+1,047,563 UTF-8 bytes as text and counts 1,025 callbacks. No child starts.
+On the [same platform](#callbacks), three paired runs gave these medians
+after two warmups and 13 samples per host. Each JS file grew by 469 bytes,
+including the child script.
+
+| Mode | Previous medians (ms) | Updated medians (ms) |
+| --- | ---: | ---: |
+| Poll | 19.442, 19.331, 19.139 | 14.598, 14.793, 14.675 |
+| Worker parent | 21.164, 20.412, 20.595 | 16.423, 16.561, 15.463 |
+
+For the [allocation check](#binary-transfers), use `"$out/old-$mode"` and
+`"$out/new-$mode"` as the hosts and add `--transcript` after `"$bench"`.
+Three transcripts including checks allocated 110,425,048 then 16,355,424
+V8 heap bytes for poll and 116,051,776 then 21,934,280 for the Worker
+parent. The totals exclude the external storage for the growing buffers.
 
 ## Workers
 

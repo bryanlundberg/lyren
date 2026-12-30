@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { line, program as logLoop } from './transcript.mjs'
 
 const dir = mkdtempSync('.work/test-async-host-')
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -27,6 +28,26 @@ const heartbeat = source('heartbeat')
 const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
   .replace('next_frame n', 'next_frame true').replace('next_frame : u32', 'next_frame : bool')
 const incompatible = /incompatible Lyren async host/i
+
+for (const mode of ['poll', 'workers']) {
+  test(mode + ' keeps long UTF-8 logs across waits and failures', async () => {
+    const name = mode + 'Log'
+    const wasm = build(name, mode, logLoop)
+    const { run } = await driver(name)
+    const imports = { next_frame: n => Number(n < 129) }
+    const output = await run({ wasm, imports })
+    assert.equal(output, ('log ' + line + '\n').repeat(129) + 'value 129\n')
+
+    const failed = name + 'Failed'
+    const path = 'tests/compiler/placement/values/turn_refused.lyr'
+    const example = readFileSync(path, 'utf8')
+    const bytes = build(failed, mode, example.replace('work "a"', `work "${line}"`))
+    const host = await driver(failed)
+    await assert.rejects(host.run({ wasm: bytes, maxWorkers: 0 }), {
+      message: 'log ' + line + '\nfail oom',
+    })
+  })
+}
 
 test('an unsettled host Promise does not retain cancelled runs', () => {
   const builds = []

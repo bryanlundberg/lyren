@@ -6,7 +6,7 @@ export async function run({
   signal?.throwIfAborted()
   const renew = renewal(fuel)
   const module = await hostModule(wasm, signal)
-  const output = []
+  const output = transcript()
   const requests = promiseHost(imports, { wait, signal, readFile, now })
   let pending
   const instance = await WebAssembly.instantiate(module, {
@@ -19,7 +19,7 @@ export async function run({
         pending = requests.suspend.bind(requests, a >>> 0, b)
         return renew
       },
-      write(byte) { output.push(byte) },
+      write: output.write,
     },
   })
   const { poll } = instance.exports
@@ -36,7 +36,7 @@ export async function run({
       signal?.throwIfAborted()
       ticket = poll(ticket)
     }
-    const text = new TextDecoder().decode(Uint8Array.from(output))
+    const text = output.text()
     if (ticket < 0) throw new Error(text.trimEnd())
     return text
   } finally {

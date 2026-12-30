@@ -1,9 +1,11 @@
-// Compare generated hosts for write.lyr. See .x/bench/wasm_async.md.
+// Compare byte transfers or log output. See .x/bench/wasm_async.md.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { line } from './transcript.mjs'
 
-const paths = process.argv.slice(2)
+const logs = process.argv[2] === '--transcript'
+const paths = process.argv.slice(logs ? 3 : 2)
 const trace = typeof globalThis.gc === 'function'
 assert.equal(paths.length, trace ? 1 : 2, 'Supply one build for GC or two for timing')
 const wasm = readFileSync(paths[0] + '.wasm')
@@ -15,7 +17,7 @@ for (const prefix of paths) {
 }
 
 const size = 4096
-const input = new Uint8Array((trace ? 8 : 1) * 1024 * 1024)
+const input = new Uint8Array(logs ? 0 : (trace ? 8 : 1) * 1024 * 1024)
 for (let i = 0; i < input.length; i++) input[i] = i + (i >>> 8) + (i >>> 16)
 
 async function copy(run) {
@@ -43,16 +45,28 @@ async function copy(run) {
   return elapsed
 }
 
+async function transcript(run) {
+  let calls = 0
+  const imports = { next_frame(n) { calls++; return Number(n < 1024) } }
+  const start = performance.now()
+  const result = await run({ wasm, imports, maxWorkers: 0 })
+  const elapsed = performance.now() - start
+  assert.equal(calls, 1025)
+  assert.equal(result, ('log ' + line + '\n').repeat(1024) + 'value 1024\n')
+  return elapsed
+}
+
+const measure = logs ? transcript : copy
 if (trace) {
   globalThis.gc()
   console.log('begin copies')
-  for (let i = 0; i < 3; i++) await copy(hosts[0].run)
+  for (let i = 0; i < 3; i++) await measure(hosts[0].run)
   globalThis.gc()
   console.log('end copies')
 } else {
   for (let round = 0; round < 15; round++) {
     for (const host of hosts) {
-      const time = await copy(host.run)
+      const time = await measure(host.run)
       if (round >= 2) host.times.push(time)
     }
     hosts.reverse()
