@@ -251,7 +251,9 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
 For a primitive effect supplied by a named callback, `unlisted` can append two
 more fields, as in `unlisted	log	map	 / log	double	e`. The [checker](allowed.lyr)
 looks for one direct function input whose row is the same single parameter as
-the result row, and checks that the actual callback has that effect. It packs
+the result row, and checks that the actual callback has that effect. The
+letter must occur just twice in the signature. Another occurrence, even in
+an option of functions, could supply the same effect. The checker packs
 the argument position and row letter above the twenty bits of the effect name
 only when writing the reason. [Settlement](reasons.lyr) prints the name from
 that position at the call. The [diagnostic](../lsp/effects.lyr) keeps the
