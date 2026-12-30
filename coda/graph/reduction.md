@@ -38,8 +38,9 @@ This identity and the remainder above have [proofs](../rules/README.md#proved).
 For a single loop, check countdown recurrences and the byte sum first.
 The general walk also handles an ascending interval in four blocks,
 or three for an index-only header with a direct back edge.
-Each header takes an index with a literal start and a running sum. It tests the
-index against an invariant unsigned bound, advances by a positive
+Each header takes an index and a running sum. The start must be a
+literal or an entry value available before the outermost header.
+The loop tests the index against an invariant unsigned bound, advances by a positive
 literal step and passes the final sum to its parent. The index must
 reach or pass the bound without wrapping. A loop can run zero times. Only the
 innermost loop adds or subtracts a term. The initial seed contributes
@@ -68,6 +69,12 @@ Starting at zero it never exits. A constant back edge must already
 reach the bound after the first visit. This case can arise when
 an earlier pass folds the only index seen by the body.
 
+For a runtime start the residue modulo d can vary. The last reachable
+index is at least M − (d − 1) in every residue class. Require n at
+most this value. Then even the last increment from n − 1 fits.
+In particular any unsigned bound works with a unit step. For a
+constant back edge d the condition remains n ≤ d.
+
 Write i = a + d·j. Let L = max(n − a, 0). There are m = ceil(L/d)
 visits. Use m for the length. With a = 0, multiply each sum of jᵏ by
 dᵏ modulo 2³². With d = 1, subtract the prefix through a − 1 from the
@@ -80,7 +87,7 @@ the power of the original index by the binomial theorem.
     Σ (a + d·j)ᵏ = Σ C(k,r) aᵏ⁻ʳ dʳ Sᵣ(m)   for 0 ≤ r ≤ k
 
 Cache only unscaled moments. For x·i² + y·i + z on one strided
-interval, first substitute i = a + d·j. Use coefficients xd²,
+interval with a literal start, substitute i = a + d·j. Use coefficients xd²,
 (2xa + y)d and xa² + ya + z in the [parity test](#coefficients-on-a-single-interval).
 Starts and steps can leave gaps in row-major enumeration. Use that
 shortcut only for zero-based unit steps. Require the same restriction
@@ -100,6 +107,27 @@ testing each by division to avoid overflow. Then
 The extra fraction is less than 1/d, so both sides round down to
 floor(x/d). Emit a word multiply and a shift. Keep unsigned division
 if no such shift fits. See [the cases](../../tests/compiler/coda/graph/forward.md#strided-sums).
+
+### Runtime starts
+
+For independent axes, keep each start as its original value number.
+Use the known bits of both endpoints to prove an empty interval or
+a ≤ n. Otherwise multiply the difference n − a by the unsigned
+indicator of a < n. Apply the same guard to prefix differences.
+For d = 1 and degree one, share the clipped length m with other
+terms by using a·m + T(m). For higher powers subtract the two
+prefixes, evaluating each in the word ring.
+
+With a larger step start with m, then multiply by a and add
+C(k,r) dʳ Sᵣ(m) for r from 1 through k. This is Horner's rule
+for the binomial expansion above. For even d the first moment
+is m·(a + (d/2)·(m − 1)). For a quadratic use the zero-based sum
+with coefficients xd², yd and z, then add
+
+    a·((xa + y)·m + 2xd·T(m)).
+
+This keeps the parity test independent of a. All contributions
+vanish when m = 0. See the [examples and limits](../../tests/compiler/coda/graph/forward.md#runtime-starts).
 
 ### Reassociated updates
 
@@ -334,7 +362,7 @@ a literal or a preheader value. A different step may fail to terminate.
 Keep a loop containing any check, charge or other additional operation.
 
 For ascending loops, reuse the [nested sum walk](box_sums.lyr) for
-one to eight index-only headers. Each starts at a literal and tests i < n
+one to eight index-only headers. Each starts at a literal or entry value and tests i < n
 as unsigned. Prove termination for each [step](#strided-intervals).
 Zero-based unit-step nests can use an enclosing index or its successor as a bound.
 Check the advance on a threaded edge just as on a separate latch,

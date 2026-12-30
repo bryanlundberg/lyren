@@ -438,6 +438,29 @@ a carried factor, a signed comparison or a step of two from zero
 also keeps the loop. Starting at one skips a zero term. See the
 [formulas](../../../../coda/graph/reduction.md#dense-indices-and-shared-factors).
 
+## Runtime starts
+
+In [variable_sums](modules/variable_sums.coda) the first arguments
+give the starts, then the bounds, then the seed. Compare the
+[closed forms](modules/variable_sums_closed.coda) with the original
+for small intervals. Use finite differences at the lower endpoint
+for long intervals, including those crossing the sign bit.
+
+* `length` adds one per visit. `line` adds seed·i + 3, `gap` and
+  `stride` add i − i² with steps one and seven. `tenth` sums i¹⁰.
+  For `third` take differences of (a + 3j)⁴. The upper bound can
+  reach 2³² − 3. Increasing it by one admits a wrapping increment.
+* `row` adds i·b + j with inner bound b. In `axes` multiply the outer
+  square sum by the middle trip count and the inner sum. Check
+  an empty inner axis even with a nonempty outer interval.
+* `fixed` adds the start at most once. `ordered` forces the start
+  below or at the bound. `same` tests a value against itself.
+  `idle` returns the seed after a terminating index-only loop.
+
+The [edits](forwarding.txt) also check that neither an enclosing index
+nor a carried sum can supply an independent start. See the
+[proof](../../../../coda/graph/reduction.md#runtime-starts).
+
 ## Offset sums
 
 Compare [offset_sums](modules/offset_sums.coda) with its

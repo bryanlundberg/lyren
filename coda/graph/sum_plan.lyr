@@ -104,27 +104,43 @@ let {pub} strides      := plan + 1052
 
 let {pub} starts       := strides + 18
 
-// A nonzero start rules out dense enumeration and dependent bounds.
-// Original value numbers are at most 127. Reserve zero for a zero start.
+// Only a literal or a value available before the first header can
+// start an independent interval. Reserve zero for a literal zero.
+// Original value numbers are at most 127.
 let {pub} begin : bytes -> u32 -> u32 -> bool :=
   | b k v -> match stand.is_i32_literal b v with
-    | false -> false
     | true  -> match stand.word_of b v with
       | 0 -> true
-      | _ when 0 < load b (axis 8 + 14) -> false
-      | _ -> (
-        let _ := store b strides 1;
-        let _ := put (b, starts + k, v + 1);
-        true
-      )
+      | _ -> save_start b k v
+    | false -> match v < flow.first_value b 1 with
+      | true  -> save_start b k v
+      | false -> false
 
+let save_start : bytes -> u32 -> u32 -> bool :=
+  | b k v -> match true with
+    | _ when 0 < load b (axis 8 + 14) -> false
+    | _ -> (
+      let _ := store b strides 1;
+      let _ := put (b, starts + k, v + 1);
+      true
+    )
+
+let variable : bytes -> u32 -> u32 :=
+  | b k -> match get (b, starts + k) with
+    | 0 -> 65535
+    | x when stand.is_i32_literal b (x - 1) -> 65535
+    | x -> x - 1
+
+// The constant part is zero for a runtime start.
 let initial : bytes -> u32 -> u32 :=
   | b k -> match get (b, starts + k) with
     | 0 -> 0
-    | x -> stand.word_of b (x - 1)
+    | x when stand.is_i32_literal b (x - 1) -> stand.word_of b (x - 1)
+    | _                                     -> 0
 
 // Starting at a, the last reachable multiple of d relative to a
-// is MAX - (MAX - a) % d.
+// is MAX - (MAX - a) % d. With unknown a every residue class
+// reaches at least MAX - (d - 1).
 // A constant back edge can reach d only. Require every possible
 // bound to fit, then store the literal's value number plus one.
 let {pub} remember : bytes -> u32 -> u32 -> bool -> bool :=
@@ -133,9 +149,10 @@ let {pub} remember : bytes -> u32 -> u32 -> bool -> bool :=
     | _     -> match stand.word_of b v with
       | 0 -> false
       | d -> (
-        let last := match fixed with
-          | true  -> d
-          | false -> 4294967295 - (4294967295 - initial b k) % d;
+        let last := match true with
+          | _ when fixed                -> d
+          | _ when variable b k < 65535 -> 0 - d
+          | _                           -> 4294967295 - (4294967295 - initial b k) % d;
         let (_, upper) := expression_bits.of_value b (load b (axis k + 2));
         match last < upper with
           | true  -> false
@@ -154,18 +171,29 @@ let stride : bytes -> u32 -> u32 :=
 let {pub} trips : bytes -> u32 -> u32 :=
   | b k -> (
     let v := load b (axis k + 2);
-    let a := initial b k;
     match stride b k with
-      | 1 when a = 0 -> input b v
+      | 1 when get (b, starts + k) = 0 -> input b v
       | d -> match load b (axis k + 14) with
         | 0     -> (
           let (lower, upper) := expression_bits.of_value b v;
-          let count := span b (input b v) a d lower upper;
+          let count := visits b k (input b v) d lower upper;
           let _     := store b (axis k + 14) count;
           count
         )
         | known -> known
   )
+
+let visits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k n d lower upper -> match variable b k with
+    | 65535            -> span b n (initial b k) d lower upper
+    | _ when upper = 0 -> node b 0 0 0
+    | a when number.misses (d < upper) -> pair b 16 a n
+    | a -> (
+      let length := clipped b k (pair b 2 n a);
+      match d with
+        | 1 -> length
+        | _ -> ceiling b length upper d
+    )
 
 // For 0 < a < d, floor((n + d-1-a)/d) already vanishes at n <= a.
 // Require that the rounded numerator fits. Otherwise form max(n-a,0)
@@ -230,12 +258,14 @@ let quotient : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // its uses, so a higher degree never inherits a scaled triangle.
 let {pub} weighted : bytes -> u32 -> u32 -> u32 :=
   | b k degree -> match stride b k with
+    | d when variable b k < 65535 ->
+      progression b k (variable b k) d degree
     | 1 -> match initial b k with
       | a when a < 2 -> moment b k degree
       | a -> (
         let value := moment b k degree;
         let prior := prefix b a degree;
-        clipped b k a (pair b 2 value prior)
+        clipped b k (pair b 2 value prior)
       )
     | d when 0 < initial b k -> match degree with
       | 1 when d % 2 = 0 -> quadratic b (trips b k) 0 0 d (initial b k)
@@ -251,16 +281,64 @@ let {pub} weighted : bytes -> u32 -> u32 -> u32 :=
         | _                -> pair b 3 (moment b k degree) (node b 0 c 0)
     )
 
-// A unit-step interval contributes the difference of two prefixes
-// only if the upper end exceeds the lower end.
-let clipped : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k a value -> (
+// For degree one share the clipped length m with constant terms.
+// Use a*m + d*T(m), folding the half into an even stride. When
+// the loop runs at most once only a*m survives.
+let progression : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k a d degree -> match degree with
+    | 1 -> (
+      let m := trips b k;
+      let (_, upper) := expression_bits.of_value b (load b (axis k + 2));
+      match d with
+        | _ when number.misses (d < upper) -> pair b 3 a m
+        | 1 -> pair b 1 (pair b 3 a m) (triangle b m (upper < 65537))
+        | _ when d % 2 = 0 -> (
+          let last := pair b 2 m (node b 0 1 0);
+          let half := pair b 3 last (node b 0 (d / 2) 0);
+          pair b 3 m (pair b 1 a half)
+        )
+        | _                -> horner b k a degree 1 m
+    )
+    | _ when d = 1 -> (
+      let t     := lower_triangle b a;
+      let prior := match degree with
+        | 3 -> pair b 3 t t
+        | _ -> higher b a t (pair b 3 t t) degree;
+      clipped b k (pair b 2 (moment b k degree) prior)
+    )
+    | _            -> horner b k a degree 1 (trips b k)
+
+// Both a prefix difference and a trip count vanish on an empty
+// interval. Equality also makes the unguarded subtraction zero.
+let clipped : bytes -> u32 -> u32 -> u32 :=
+  | b k value -> (
+    let a     := get (b, starts + k) - 1;
     let bound := load b (axis k + 2);
     let (low, high) := expression_bits.of_value b bound;
+    let (first, last) := expression_bits.of_value b a;
     match true with
-      | _ when number.misses (a < high) -> node b 0 0 0
-      | _ when number.misses (low < a)  -> value
-      | _ -> pair b 3 value (pair b 16 (node b 0 a 0) (input b bound))
+      | _ when a = bound -> node b 0 0 0
+      | _ when number.misses (first < high) -> node b 0 0 0
+      | _ when number.misses (low < last)   -> value
+      | _ -> pair b 3 value (pair b 16 (input b a) (input b bound))
+  )
+
+let lower_triangle : bytes -> u32 -> u32 :=
+  | b a -> (
+    let (_, upper) := expression_bits.of_value b a;
+    triangle b a (upper < 65537)
+  )
+
+// For a runtime start a, accumulate the binomial expansion in
+// descending powers of a. Each step adds C(k,r) d^r S_r(m).
+let horner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k a degree r total -> (
+    let c    := binomial.choose degree r * raised (stride b k) r;
+    let part := pair b 3 (moment b k r) (node b 0 c 0);
+    let next := pair b 1 (pair b 3 a total) part;
+    match r = degree with
+      | true  -> next
+      | false -> horner b k a degree (r + 1) next
   )
 
 let triangular : u32 -> u32 :=
@@ -359,6 +437,7 @@ let low_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b x y z -> (
     let a := initial b 0;
     match stride b 0 with
+      | d when variable b 0 < 65535 -> interval b (variable b 0) d x y z
       | 1 when 0 < a -> (
         let n     := input b (load b (axis 0 + 2));
         let value := combined b n x y z;
@@ -367,7 +446,7 @@ let low_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
         let prior := x * q + y * t + z * a;
         match a with
           | 1 when z = 0 -> value
-          | _            -> clipped b 0 a (pair b 2 value (node b 0 prior 0))
+          | _            -> clipped b 0 (pair b 2 value (node b 0 prior 0))
       )
       | d -> (
         let c      := (x * a + y) * a + z;
@@ -375,6 +454,32 @@ let low_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
         combined b (trips b 0) (x * d * d) linear c
       )
   )
+
+// For d = 1, evaluate the same quadratic sum at each endpoint.
+// Otherwise add a*((x*a+y)*m + 2*x*d*T(m)) to the zero-based sum.
+let interval : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b a d x y z -> match d with
+    | _ when x = 0 -> match y with
+      | 0 when z = 0 -> node b 0 0 0
+      | 0            -> pair b 3 (trips b 0) (node b 0 z 0)
+      | _ -> pair b 1 (pair b 3 (weighted b 0 1) (node b 0 y 0))
+        (pair b 3 (trips b 0) (node b 0 z 0))
+    | 1 -> (
+      let n := input b (load b (axis 0 + 2));
+      let t := match (x + y) % 2 with
+        | 0 -> 0
+        | _ -> lower_triangle b a;
+      let prior := quadratic b a t x y z;
+      clipped b 0 (pair b 2 (combined b n x y z) prior)
+    )
+    | _ -> (
+      let m     := trips b 0;
+      let value := combined b m (x * d * d) (y * d) z;
+      let p     := pair b 1 (pair b 3 a (node b 0 x 0)) (node b 0 y 0);
+      let q     := pair b 3 (moment b 0 1) (node b 0 (2 * x * d) 0);
+      let extra := pair b 1 (pair b 3 p m) q;
+      pair b 1 value (pair b 3 a extra)
+    )
 
 let combined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n x y z -> (

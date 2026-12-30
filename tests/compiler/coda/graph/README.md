@@ -637,9 +637,9 @@ instructions the engine runs before and after all passes. Each row has the form
 The counts are independent of the machine. Update them when the compiler or
 a pass changes them. In [moves](modules/moves.coda), `swap_stays` and `down_stays`
 keep their counts while `turn_stays` saves 124 steps. The passes cut `moved_once`
-from 15 steps to 11. For `loop_unused`, the
-[guess of `loop`](../../../../coda/graph/README.md#passes-on-calls) costs one extra
-step, from 6 to 7, when the loop runs zero times.
+from 15 steps to 11. For [series](modules/series.coda), the
+[closed form](forward.md#runtime-starts) takes 29 steps at 50, five or zero
+iterations. This saves 877 and 67 steps and costs 23 on the empty interval.
 
 ## Modules without words of 64 bits
 
