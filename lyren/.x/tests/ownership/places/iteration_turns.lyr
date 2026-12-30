@@ -1,4 +1,4 @@
-// MEM.PLACE - Chapters 02, 26 and 29. Loop states across task switches.
+// MEM.PLACE - Chapters 02, 26 and 29. Loop state ownership and suspension.
 
 // A pause inside the inner loop restores both loop states. The caller
 // also pauses before and after the loops. The partial sums are 6, 3 and 1.
@@ -339,5 +339,270 @@ let scope_queue := (
     drops := (),
     native := pass,
     heap := "0",
+  ),
+)
+
+// The guard reads the first element of each replacement array.
+let array_guard := (
+  id := "MEM.PLACE.380",
+  source := raw """
+    let go : u32 -> u32 / diverge :=
+      | initial -> loop [initial, u32 4] with
+        | xs when xs[0] = 0 -> xs[1]
+        | xs                -> next [xs[0] - 1, xs[1] + 2]
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "10",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Two slots survive three transfers and close on the final turn.
+let array_slots := (
+  id := "MEM.PLACE.381",
+  source := raw """
+    let main :=
+      | () -> (
+        let n := mut (u32 3);
+        loop [box 4, box 7] with
+          | xs when n = 0 -> u32 8
+          | xs -> (
+            n := n - 1;
+            next xs
+          )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "8",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The interpolated string keeps its length across three transfers.
+let owned_text := (
+  id := "MEM.PLACE.382",
+  source := raw """
+    let go : string -> u32 / diverge :=
+      | initial -> (
+        let n := mut (u32 3);
+        loop initial with
+          | s when n = 0 -> str.len (string.view s)
+          | s -> (
+            n := n - 1;
+            next s
+          )
+      )
+
+    let main :=
+      | () -> go ("hello${u32 3}")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "6",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failed guard leaves the vector available to grow on this turn.
+let grow_vector := (
+  id := "MEM.PLACE.383",
+  source := raw """
+    let r := arena 32
+
+    let go : vec u32 -> u32 / diverge, alloc, fail oom :=
+      | initial -> loop initial with
+        | xs when vec.len xs = 3 -> xs[2]
+        | xs -> (
+          let ys := mut xs;
+          vec.push (vec.len ys + 5) ys;
+          next ys
+        )
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := vec.empty_in r ();
+        let n := go xs;
+        log "${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("7",),
+    drops := ("go",),
+    destroys := ("vec",),
+    native := pass,
+    buffers := "r+[1] r+[2] r-[1] r+[4] r-[2] r-[4]",
+    heap := "0",
+  ),
+)
+
+// A refused growth leaves the previous buffer for the last turn.
+let full_vector := (
+  id := "MEM.PLACE.384",
+  source := raw """
+    let r := arena 2
+
+    let go : vec u32 -> u32 / diverge, alloc, fail oom :=
+      | initial -> (
+        let full := mut false;
+        loop initial with
+          | xs when full           -> vec.len xs
+          | xs when vec.len xs = 3 -> xs[2]
+          | xs -> (
+            let ys := mut xs;
+            full := match vec.push (vec.len ys + 5) ys with
+              | ok _  -> false
+              | err _ -> true;
+            next ys
+          )
+      )
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := vec.empty_in r ();
+        let n := go xs;
+        log "${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("1",),
+    drops := ("go",),
+    destroys := ("vec",),
+    native := pass,
+    buffers := "r+[1] r![2] r-[1]",
+    heap := "0",
+  ),
+)
+
+// A suspended turn owns the new buffer until cancellation.
+let cancel_vector := (
+  id := "MEM.PLACE.385",
+  source := raw """
+    let r := arena 32
+
+    let give_turn : () -> () / async
+
+    let go : vec u32 -> u32 / diverge, async, alloc, fail oom :=
+      | initial -> loop initial with
+        | xs when vec.len xs = 3 -> xs[2]
+        | xs -> (
+          let ys := mut xs;
+          vec.push (vec.len ys + 5) ys;
+          give_turn ();
+          next ys
+        )
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := vec.empty_in r ();
+        let n := (race (future (go xs), future (u32 9))).await;
+        log "${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("9",),
+    drops := ("go",),
+    destroys := ("vec",),
+    native := pass,
+    buffers := "r+[1] r-[1]",
+    heap := "0",
+  ),
+)
+
+// A guarded match borrows the whole array at offset zero.
+let array_match := (
+  id := "MEM.PLACE.386",
+  source := raw """
+    let go : u32 -> u32 / diverge :=
+      | initial -> match [initial, u32 4] with
+        | xs when xs[0] = 0 -> xs[1]
+        | xs                -> xs[1] + 2
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "6",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Moving the vector into a mutable binding consumes the arm name.
+let moved_vector := (
+  id := "MEM.PLACE.387",
+  source := raw """
+    let r := arena 32
+
+    let go : vec u32 -> u32 / diverge, alloc, fail oom :=
+      | initial -> loop initial with
+        | xs when vec.len xs = 3 -> xs[2]
+        | xs -> (
+          let ys := mut xs;
+          vec.push (vec.len ys + 5) ys;
+          next xs
+        )
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := vec.empty_in r ();
+        go xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 9, text := "xs"),
+    message := "The binding of ys already took xs.",
   ),
 )

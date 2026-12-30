@@ -117,6 +117,13 @@ words of the view. A [slice](arrays.md#slices) passes its block, offset and
 length, even beside another input such as a counter. The caller lends
 these words for the turn. The owner must live across the transfer.
 
+An [owned buffer](../.x/tests/ownership/places/iteration_turns.lyr)
+can travel as the entire state. A guard borrows a string, vector or
+array. The loan of a whole array pairs its block with offset zero.
+Only the selected arm takes the buffer. It can pass the same owner
+to the next turn, even after growing a vector. Cancelling a suspended
+turn drops its current buffer.
+
 A state can also be an enumeration or an inline sum whose payloads
 copy. An [option](../.x/tests/types/matches/options.lyr) can turn from
 `some` to `none` and a [result](../.x/tests/types/matches/results.lyr)

@@ -188,12 +188,12 @@ let shows_sum : bytes -> bytes -> u32 -> u32 -> bool :=
         | _ -> true
     )
 
-// Whether only names match a value of this type, which copies: a text, bytes, a
-// provider, a loan, a slice, a function and the place of a mut input. Guards tell the
-// arms apart then, as in a set of clauses whose first input is a loan.
+// Where only names match, guards tell the arms apart. A guard borrows an
+// owned buffer, including the zero offset of a loan of the whole array.
 let named_only : u32 -> bool :=
   | ty -> match true with
-    | _ when is_text ty         -> true
+    | _ when ty = type_str      -> true
+    | _ when owned_buffer ty    -> true
     | _ when ty = type_bytes    -> true
     | _ when ty = type_provider -> true
     | _ when is_loan ty         -> true
@@ -564,7 +564,7 @@ let lower_arm :
     let words     := aliases_used g;
     let outer     := held_entries g;
     let consuming := match opens_slot subject with
-      | false -> match subject = type_string with
+      | false -> match owned_buffer subject with
         | true  -> true
         | false -> holds_owner subject
       | true  -> load_word g 108 = operand;
@@ -641,10 +641,10 @@ let bind_names : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     let patterns := child_of b clause;
     let (head, _) := pattern_parts b patterns;
     match true with
-      | _ when ty = type_string -> bind_text g b head operand consuming
-      | _ when is_text ty       -> bind_word g b head ty      operand
-      | _ when number_type ty   -> bind_word g b head ty      operand
-      | _                       -> bind_arm g b patterns ty operand consuming
+      | _ when owned_buffer ty -> bind_buffer g b head ty operand consuming
+      | _ when is_text ty      -> bind_word g b head ty operand
+      | _ when number_type ty  -> bind_word g b head ty operand
+      | _                      -> bind_arm g b patterns ty operand consuming
   )
 
 // A numeral names nothing.
@@ -653,12 +653,14 @@ let bind_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> bind_copy g b head ty operand
       | false -> 0
 
-// A guard has a loan of the text, and the arm that runs owns it.
-let bind_text : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | g b head operand consuming -> match consuming with
-    | false -> bind_word g b head (loan_type type_string) operand
+// A guard has a loan of the buffer, and the arm that runs owns it.
+let bind_buffer : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b head ty operand consuming -> match consuming with
+    | false ->
+      bind_word g b head (loan_type ty)
+        (array_loan_operand g b ty operand (node_start b head))
     | true  -> (
       let mark := local_count g;
-      let _    := take_value g b head type_string operand;
+      let _    := take_value g b head ty operand;
       own_names g b mark
     )
