@@ -3,7 +3,8 @@
 `replay` is a standalone Linux x86-64 program. It runs children by exact
 path with an empty environment, performs binary file comparisons and
 checks the [single-file driver](../native.md). Its only external test
-utility is `/bin/cat`. The compiler, binder and linker are native Lyren.
+utility is `cat`. The replay [resolves its path](#programs-of-the-system)
+before starting the child. The compiler, binder and linker are native Lyren.
 B0 and LRP files are build inputs only. No interpreter runs them.
 
 ## Run on Linux x86-64
