@@ -237,6 +237,7 @@ Elementwise beside `+`, `-`, `*` and float `/`:
 
 | Operation | Inputs | Result |
 | --- | --- | --- |
+| `&`, `\|`, `^` | Two identical integer vector types | Same type, bit by bit |
 | `simd.min`, `simd.max` | `lanes[A,N]`, `lanes[A,N]` | `lanes[A,N]`, second lane if `<`/`>` else first |
 | `simd.sqrt` | `lanes[A,N]` (float) | `lanes[A,N]`, [square root](15-numeric.md#square-root) per lane |
 | `simd.lt`, `simd.le` | `lanes[A,N]`, `lanes[A,N]` | `mask[N]`, `false` on NaN |

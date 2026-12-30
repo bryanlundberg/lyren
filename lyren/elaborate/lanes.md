@@ -18,6 +18,7 @@ gives such a type another name, as for [other types](fragment.md).
 | --- | --- | --- |
 | `simd.splat n x` | A vector of `n` lanes that all hold `x`, whose type has to be known: `simd.splat 2 1` is unsupported | `simd.splat 16 key` in the book |
 | `v + w`, `v - w`, `v * w` | Two vectors of one type give a third, and each lane is what the operator gives two scalars. Integers wrap | R085 |
+| `v & w`, `v \| w`, `v ^ w` | Two integer vectors of one type give that type. Masks use `simd.and` and `simd.or` | [chapter 35](../.x/spec/35-abi.md#lane-operations) |
 | `v / w` | The same for floating lanes. Integers have no `/` in a lane either | R085, R127 |
 | `simd.min v w`, `simd.max v w` | In each lane that of `w` if it is less, or greater, than that of `v`, and else that of `v`. So if one of the two is a NaN, or if they are `0` and `-0`, the lane is that of `v` | this page |
 | `simd.sqrt v` | The root of each floating lane, rounded once. That of a number below zero is a NaN | this page |
@@ -104,7 +105,7 @@ Nothing chooses wider instructions while the program runs, unless the source ask
 - A vector with one lane changed.
 - Sums over the lanes, which have names in the crosswalk but no contract. Shuffles and
   `simd.lane` write one in the order that the program wants.
-- `<`, `=`, `&`, `<<` and a prefix `-` on vectors, a mask turned round, `simd.eq` on
+- `<`, `=`, `<<` and a prefix `-` on vectors, a mask turned round, `simd.eq` on
   floating lanes and `simd.lt_u` on signed ones wait for a rule.
 - A conversion between lanes of integers and floating lanes.
 - A write such as `xs[1] := v` to an array whose elements are vectors, which the
@@ -114,6 +115,7 @@ Nothing chooses wider instructions while the program runs, unless the source ask
 
 [RUN.LANE](../.x/tests/evaluation/lanes/vectors.lyr) shows the rules, also those of
 [loads and stores](../.x/tests/evaluation/lanes/memory.lyr), of
-[masks](../.x/tests/evaluation/lanes/masks.lyr) and of the words that
+[masks](../.x/tests/evaluation/lanes/masks.lyr),
+[integer bits](../.x/tests/evaluation/lanes/bits.lyr) and of the words that
 [move lanes](../.x/tests/evaluation/lanes/parts.lyr), and the
 [judgment cases](../../tests/compiler/judgments/README.md) what is unsupported.
