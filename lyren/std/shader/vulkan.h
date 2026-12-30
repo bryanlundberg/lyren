@@ -308,9 +308,10 @@ static int needs_subgroup(const uint32_t *code, size_t words) {
 
 // Preserve the caller's initial contents even for write-only and inactive
 // lanes. The coherent mappings are idle before every host read or write.
-static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
-                  uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
-                  uint32_t count, struct binding *bindings) {
+static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
+                           size_t length, uint32_t size, uint32_t tile,
+                           uint32_t height, uint32_t depth, uint32_t count,
+                           struct binding *bindings) {
   uint32_t groups = size ? (size - 1) / (64 * tile) + 1 : 1;
   if (!s->device && (open_instance(s) || select_device(s, s->primary))) return 1;
   if (!s->subgroup && needs_subgroup(shader, length / 4)) {
@@ -348,6 +349,16 @@ static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
   };
   CHECK(vkQueueSubmit(s->queue, 1, &submit, VK_NULL_HANDLE));
   CHECK(vkQueueWaitIdle(s->queue));
+  return 0;
+}
+
+// General callers also inspect read-only inputs and inactive sentinels.
+static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
+                  uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
+                  uint32_t count, struct binding *bindings) {
+  if (submit_bindings(s, shader, length, size, tile, height, depth, count, bindings))
+    return 1;
+  struct recording *p = &s->last;
   for (uint32_t i = 0; i < count; ++i)
     memcpy(bindings[i].data, p->mapped[i], 4 * (size_t)p->words[i]);
   return 0;

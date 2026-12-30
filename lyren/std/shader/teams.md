@@ -148,6 +148,30 @@ again for the reply. A session remembers one winner for the exact pair
 of shaders and binding sizes. Each new call still uploads fresh inputs.
 A different tuned shape replaces that choice.
 
+For tuned calls only, the host copies back just the output. During search
+and the final checked run it compares the idle coherent input mapping
+directly with the original host words. The next submission uploads those
+original words even if the previous candidate changed its mapping.
+A cache hit skips the search and its comparisons. With 1,048,576 input
+words, this saves one 4 MiB host copy per call. Ordinary dispatches still
+copy every binding back so the [map test](../../../tests/compiler/coda/spirv/map.c)
+can check inputs and inactive lanes.
+
+Check the wide case with two rows of 524,287 words. Each row ends on a
+partial chunk. The first sums copies of −1 modulo 2³² and the second has
+a single nonzero word at its end. Stream the input to avoid a large file.
+
+```bash
+{ echo 'DP tune 524287 2 1 sum'; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" > "$D/wide.gpu"
+awk 'BEGIN {
+  for (i = 0; i < 524287; i++) print "4294967295"
+  for (i = 1; i < 524287; i++) print 0
+  print 17
+}' | "$D/vulkan" "$D/wide.gpu" > "$D/out"
+printf '4294443009\n17\n' | cmp - "$D/out"
+```
+
 Search includes device setup and compilation. Use it when enough calls
 can share that cost. Timings can vary with load, and the selected plan
 may lose on later calls. Compare warmed timings with `sum_rows` for the

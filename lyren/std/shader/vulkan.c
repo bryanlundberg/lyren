@@ -58,14 +58,18 @@ static uint64_t nanos(void) {
 
 static int run_rows(struct gpu_session *s, const struct variant *plan,
                     struct binding *b) {
-  return launch(s, plan->code, plan->length, 64, 1, b[1].words, 1, 2, b);
+  if (submit_bindings(s, plan->code, plan->length, 64, 1, b[1].words, 1, 2, b))
+    return 1;
+  // LGA1 has exactly one output. Keep the host input intact for validation
+  // and for the next upload, even if a rejected shader modified its copy.
+  memcpy(b[1].data, s->last.mapped[1], 4 * (size_t)b[1].words);
+  return 0;
 }
 
 // Let each recording warm up. Time transfers, submission and completion.
 // Reject candidates with any missing write, wrong result or changed input.
 static uint64_t measure(struct gpu_session *s, const struct variant *plan,
-                        struct binding *b, const uint32_t *source,
-                        const uint32_t *expected) {
+                        struct binding *b, const uint32_t *expected) {
   uint64_t times[samples];
   size_t bytes = 4 * (size_t)b[0].words;
   for (int i = -warmups; i < samples; ++i) {
@@ -73,7 +77,8 @@ static uint64_t measure(struct gpu_session *s, const struct variant *plan,
     uint64_t start = nanos();
     if (run_rows(s, plan, b)) return 0;
     uint64_t end = nanos();
-    if (!start || end <= start || memcmp(source, b[0].data, bytes) ||
+    if (!start || end <= start ||
+        memcmp(s->last.mapped[0], b[0].data, bytes) ||
         memcmp(expected, b[1].data, 4 * b[1].words)) return 0;
     if (i < 0) continue;
     uint64_t elapsed = end - start;
@@ -108,13 +113,12 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
   CHECK(vkEnumeratePhysicalDevices(s->instance, &count, NULL));
   if (!count) return 1;
   VkPhysicalDevice *devices = calloc(count, sizeof(*devices));
-  uint32_t *source = calloc(words, sizeof(*source));
+  const uint32_t *source = b[0].data;
   uint32_t *expected = calloc(rows, sizeof(*expected));
   int status = 1;
-  if (!devices || !source || !expected ||
+  if (!devices || !expected ||
       vkEnumeratePhysicalDevices(s->instance, &count, devices) != VK_SUCCESS)
     goto done;
-  memcpy(source, b[0].data, 4 * words);
   // dispatch checked that each row has exactly width words.
   // Keep one wrapping sum local so the inner loop can vectorize.
   if (width == 1) {
@@ -134,10 +138,9 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
     if (select_device(s, devices[d])) continue;
     for (uint32_t i = 0; i < 2; ++i) {
       if (i && !s->subgroup) continue;
-      uint64_t t = measure(s, &plans[i], b, source, expected);
+      uint64_t t = measure(s, &plans[i], b, expected);
       if (!t) {
         fprintf(stderr, "rejected device %u %s\n", d, plans[i].name);
-        memcpy(b[0].data, source, 4 * words);
         continue;
       }
       fprintf(stderr, "device %u %s median %" PRIu64 " ns\n", d, plans[i].name, t);
@@ -147,7 +150,8 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
   if (!best || select_device(s, devices[device])) goto done;
   fprintf(stderr, "selected device %u %s\n", device, plans[plan].name);
   for (uint32_t j = 0; j < rows; ++j) b[1].data[j] = ~expected[j];
-  if (run_rows(s, &plans[plan], b) || memcmp(source, b[0].data, 4 * words) ||
+  if (run_rows(s, &plans[plan], b) ||
+      memcmp(s->last.mapped[0], source, 4 * words) ||
       memcmp(expected, b[1].data, 4 * rows)) goto done;
   choice.gpu = devices[device];
   choice.plan = plan;
@@ -157,7 +161,6 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
   memcpy(choice.code, shader, length);
   status = 0;
 done:
-  free(source);
   free(expected);
   free(devices);
   return status;
