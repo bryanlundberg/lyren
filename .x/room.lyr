@@ -22,7 +22,7 @@ let env.std.(
   fs,
   host.(
     command, exit, failure, io_error, print, print_error, program, reason, success,
-    tool, with_argument, with_output_to
+    tool, variable, with_argument, with_output_to
   ),
   list.(cons, list, nil),
   num.u32,
@@ -35,16 +35,19 @@ let margin : u32 := 8000
 
 let main :
   () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
-  | () -> match fs.read_to_string ".work/boot-path" with
-    | err _  -> refused "Run ./x boot first"
-    | ok lyr -> match text.cut_last "/" (string.view lyr) with
-      | none -> refused "Run ./x boot first"
-      | some (work, _) -> (
-        let work := "${work}";
-        match counter work with
-          | err why -> refused why
-          | ok _    -> tell_all work (filters ()) success
-      )
+  | () -> match variable "LYREN_NEXT_TOOLS" with
+    | ok (some tools) -> measure tools
+    | _ -> match fs.read_to_string ".work/boot-path" with
+      | err _  -> refused "Run ./x boot first"
+      | ok lyr -> match text.cut_last "/" (string.view lyr) with
+        | none           -> refused "Run ./x boot first"
+        | some (work, _) -> measure "${work}/workspace-tools"
+
+let measure :
+  ref string -> exit / async, fs.write, io, process, alloc, fail oom, diverge :=
+  | tools -> match counter tools with
+    | err why -> refused why
+    | ok _    -> tell_all tools (filters ()) success
 
 let refused : ref string -> exit / io :=
   | why -> (
@@ -56,9 +59,9 @@ let refused : ref string -> exit / io :=
 let counter :
   ref string ->
     result () string / async, fs.write, process, alloc, fail oom, diverge :=
-  | work -> (
-    let path := "${work}/room-count";
-    match process.pipe (counter_steps work path) with
+  | tools -> (
+    let path := counter_path ();
+    match process.pipe (counter_steps tools path) with
       | ok 0 -> (
         match fs.set_permissions 448 path with
           | ok _      -> ok ()
@@ -67,17 +70,22 @@ let counter :
       | _    -> err "The counter does not build"
   )
 
+// A checkout under test uses prepared tools and has no boot of its own.
+// Keep the counter local even when two checkouts share those tools.
+let counter_path : () -> string :=
+  | () -> ".work/room-count"
+
 let counter_steps :
   ref string -> ref string -> list command / alloc, fail oom, diverge :=
-  | work path -> (
+  | tools path -> (
     let core := "layout_wide lexer modules image signatures expressions variants emit";
-    let last := program "${work}/workspace-tools/filter" |> with_output_to path;
+    let last := program "${tools}/filter" |> with_output_to path;
     let unit := text.words core_file (joiner ()) core
       |> with_argument "lyren/bootstrap/c0/core/clauses.lyr"
       |> with_argument ".x/c0_count.lyr";
     nil
       |> before last
-      |> before (program "${work}/c0")
+      |> before (program "${tools}/c0")
       |> before unit
   )
 
@@ -92,38 +100,39 @@ let before : command -> list command -> list command / alloc, fail oom :=
 
 // The filters that come nearest to the limit, and the list of each.
 let filters : () -> list (string, string) / alloc, fail oom :=
-  | () -> cons (
-    ("next_coda", "lyren/coda/coda.files"),
+  | () -> (
+    let last : list (string, string) :=
+      cons (("lsp_check", "lyren/elaborate/check.files"), nil);
     cons (
-      ("next_generate", "lyren/generate/generate.files"),
-      cons (("lsp_check", "lyren/elaborate/check.files"), nil),
-    ),
+      ("next_coda", "lyren/coda/coda.files"),
+      cons (("next_generate", "lyren/generate/generate.files"), last),
+    )
   )
 
 let tell_all :
   ref string -> list (string, string) -> exit ->
     exit / async, io, process, alloc, fail oom, diverge :=
-  | work rest ended -> match rest with
+  | tools rest ended -> match rest with
     | nil -> ended
-    | cons ((name, list), others) -> match tell work name list with
-      | true  -> tell_all work others ended
-      | false -> tell_all work others (failure 1)
+    | cons ((name, list), others) -> match tell tools name list with
+      | true  -> tell_all tools others ended
+      | false -> tell_all tools others (failure 1)
 
 let tell :
   ref string -> ref string -> ref string ->
     bool / async, io, process, alloc, fail oom, diverge :=
-  | work name list -> match said (list_steps work list) |> first_number with
+  | tools name list -> match said (list_steps tools list) |> first_number with
     | some n -> compared name n
     | none   -> warned "${name} passes a limit of C0 or does not join"
 
 let list_steps :
   ref string -> ref string -> list command / alloc, fail oom :=
-  | work list -> (
+  | tools list -> (
     let join := joiner ()
       |> with_argument "--tools"
-      |> with_argument "${work}/workspace-tools"
+      |> with_argument tools
       |> with_argument list;
-    nil |> before (program "${work}/room-count") |> before join
+    nil |> before (program (counter_path ())) |> before join
   )
 
 // The output of the last step, or an empty one if a step fails.
