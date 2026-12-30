@@ -10,11 +10,10 @@
 # With --tools DIR it takes lsp_parse, next_groups, lsp_check, lsp_settle and
 # next_module from DIR to lower full-dialect modules to S0.
 #
-# With --list TO it also writes to the file TO what the text comes from: a line for each
-# source and each list. For each module of the full dialect there is a line `full` with
-# its path, which has a + in the place of each /, and if there is any, the last line is
-# only `full`. The text stays the same until one of these files changes, a configuration
-# does, or a source comes or goes.
+# --list TO records each source, each list and, for --used, .x/used.awk in TO.
+# For each full-dialect module a `full PATH` line replaces / with + in its path.
+# If there are any such lines the last line is `full`. The text stays the same
+# until a listed file or configuration changes, or a source comes or goes.
 #
 # With --lowered DIR it keeps the S0 of each such module in DIR under that name, and takes
 # it from there if it finds it. Without a directory of this name it does nothing else.
@@ -497,6 +496,7 @@ function file_name(path) {
 
 # Write what the text of the unit comes from.
 function write_list(i, full) {
+    if (used) print ".x/used.awk" > list_to
     for (i = 1; i <= lists; i++) print opened[i] > list_to
     for (i = 1; i <= units; i++) {
         print unit[i] > list_to
