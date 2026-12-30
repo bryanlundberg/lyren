@@ -73,7 +73,7 @@ let print_reason : bytes -> bytes -> u32 :=
           | 98  -> print_fitting first (load_word e told_second)
           | 103 -> (
             let _ := print_field b e first;
-            let _ := print_call b e;
+            let _ := print_call  b e 0;
             print_clause_of b (load_word e told_second)
           )
           | 104 -> (
@@ -120,42 +120,19 @@ let print_awaited : bytes -> bytes -> u32 -> u32 :=
 let print_unlisted : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e source found -> (
     let name := source % 1048576;
-    let _    := match is_operation name with
-      | true  -> print_entry b e name
-      | false -> print_asked b e name;
-    let _ := print_call b e;
-    let _ := match may_add b e name found with
+    let _    := print_asked b e name;
+    let _    := print_call  b e 0;
+    let _    := match may_add b e name found with
       | true  -> print_row b e found
-      | false -> (
-        let _ := write 9;
-        write 45
-      );
-    print_callback b e (source / 1048576)
+      | false -> print_mark 45;
+    // Optional callback and row letter follow the usual fields.
+    match source / 1048576 with
+      | 0    -> 0
+      | hint -> (
+        let _ := print_call b e (hint / 128);
+        print_mark (hint % 128)
+      )
   )
-
-// Append the named callback and the row letter, when the checker found
-// a unique source. Existing fields keep their order and spelling.
-let print_callback : bytes -> bytes -> u32 -> u32 :=
-  | b e hint -> match hint with
-    | 0 -> 0
-    | _ -> (
-      let head := syntax_node_base + (load_word e told_call - 1) * 20;
-      let arg  := callback_argument b head (hint / 128);
-      match arg with
-        | 0 -> 0
-        | _ when opposite (node_end b arg - node_start b arg < shown_type_limit) -> 0
-        | _ -> (
-          let _ := print_name b (node_start b arg) (node_end b arg);
-          let _ := write 9;
-          write (hint % 128)
-        )
-    )
-
-let callback_argument : bytes -> u32 -> u32 -> u32 :=
-  | b head slot -> match true with
-    | _ when head = 0 -> 0
-    | _ when slot = 0 -> head
-    | _               -> callback_argument b (next_sibling b head) (slot - 1)
 
 // A TAB and what a name of a row asks for: an operation, a request to the host, a
 // failure or another effect.
@@ -263,19 +240,26 @@ let print_open : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := print_entry b e name;
     match called with
       | 0 -> 0
-      | _ -> print_call b e
+      | _ -> print_call b e 0
   )
 
 // A TAB and the name at the call or of a capture, see told_call. Its letters need not be
 // ASCII, and it may be the sign of an operator. Nothing stands behind the TAB of a name
 // that is too long to show.
-let print_call : bytes -> bytes -> u32 :=
-  | b e -> (
+// Position zero names the head. A positive position names its argument.
+let print_call : bytes -> bytes -> u32 -> u32 :=
+  | b e slot -> (
     let head := syntax_node_base + (load_word e told_call - 1) * 20;
-    match node_end b head - node_start b head < shown_type_limit with
-      | true  -> print_name b (node_start b head) (node_end b head)
-      | false -> write 9
+    print_call_part b head slot
   )
+
+let print_call_part : bytes -> u32 -> u32 -> u32 :=
+  | b node slot -> match true with
+    | _ when node = 0 -> write 9
+    | _ when 0 < slot -> print_call_part b (next_sibling b node) (slot - 1)
+    | _ when node_end b node - node_start b node < shown_type_limit ->
+      print_name b (node_start b node) (node_end b node)
+    | _                                                             -> write 9
 
 // A TAB and an operation as a row names it, or nothing behind it without a spelling.
 let print_entry : bytes -> bytes -> u32 -> u32 :=
@@ -400,7 +384,7 @@ let print_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                                    -> print_field b e part;
     match load_word e told_call with
       | 0 -> 0
-      | _ -> print_call b e
+      | _ -> print_call b e 0
   )
 
 // A TAB and the name of a region, or nothing behind it if that is too long to show.
