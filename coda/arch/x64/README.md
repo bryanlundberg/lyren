@@ -333,7 +333,9 @@ modulo that width, must add to it. A turn by one needs no immediate byte.
 
 `add x (lt_u y z)` is `cmp y, z` and `adc x, 0`, and so is `add x (eq y 0)`, which asks
 whether `y <u 1`. The comparison has to stand right in front of the sum and have no other
-reader, and `x` cannot be a literal, since making a zero changes the carry flag.
+reader. The compared `y` needs a register or a slot, so a comparison of two literals
+stays separate. The addend `x` cannot be a literal, since making a zero changes the carry
+flag.
 [scales.lyr](scales.lyr) marks the two, and the sum writes both instructions. Other
 comparisons still make 1 or 0 first.
 
