@@ -152,7 +152,12 @@ const text = await run(options) // "value 42\n", delays is [1]
 
 A rejected wait rejects `run` with the original reason and abandons the
 instance. A guest failure rejects with an Error containing the transcript.
-A trap propagates as a WebAssembly.RuntimeError.
+A trap in the calling thread propagates as a `WebAssembly.RuntimeError`.
+If the guest wrote a final `fault:` line before trapping, the generated
+host appends that line to the engine message. For example, a program
+that exhausts the bounded array space can report `fault: array space full`.
+Earlier log lines stay out of the message. A [Worker](workers.md) sends
+the message back to the parent, which rejects with an `Error`.
 
 ## Reuse a generated host
 

@@ -100,11 +100,11 @@ async function drive(module, host, snapshot) {
     for (const key of ['pc', 'sp', 'rp']) machine[key].value = snapshot[key]
   }
   host.signal?.throwIfAborted()
-  let ticket = machine.poll(0)
+  let ticket = output.poll(machine.poll, 0)
   while (ticket > 0) {
     await host.suspend(pending())
     host.signal?.throwIfAborted()
-    ticket = machine.poll(ticket)
+    ticket = output.poll(machine.poll, ticket)
   }
   const text = output.text()
   if (ticket < 0) throw new Error(text.trimEnd())

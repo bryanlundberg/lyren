@@ -30,6 +30,30 @@ const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
 const incompatible = /incompatible Lyren async host/i
 
 for (const mode of ['poll', 'workers']) {
+  test(mode + ' keeps the runtime fault when a resumed guest traps', async () => {
+    const name = mode + 'Trap'
+    const wasm = build(name, mode, source('trap'))
+    const { run } = await driver(name)
+    const start = (count, maxWorkers = 0) => run({ wasm, maxWorkers, imports: { count } })
+    assert.equal(await start(() => 3), 'log before\nvalue 3\n')
+    const reason = new WebAssembly.RuntimeError('host')
+    await assert.rejects(start(() => Promise.reject(reason)), error => error === reason)
+    assert.equal(reason.message, 'host')
+
+    // 16,385 u32s cannot fit in the checked machine's 64 KiB array space.
+    const large = () => 16385
+    const fault = /fault: array space full$/
+    await assert.rejects(start(large), error => {
+      assert.ok(error instanceof WebAssembly.RuntimeError)
+      assert.doesNotMatch(error.message, /log before/)
+      assert.match(error.message, fault)
+      return true
+    })
+    if (mode === 'workers') {
+      await assert.rejects(start(large, 1), { name: 'Error', message: fault })
+    }
+  })
+
   test(mode + ' keeps long UTF-8 logs across waits and failures', async () => {
     const name = mode + 'Log'
     const wasm = build(name, mode, logLoop)

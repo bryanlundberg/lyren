@@ -30,11 +30,11 @@ export async function run({
       item => item.module === 'env' && item.name === 'control')) {
       throw new TypeError("fuel 'per-poll' requires a module with env.control")
     }
-    let ticket = poll(0)
+    let ticket = output.poll(poll, 0)
     while (ticket > 0) {
       await suspend(pending())
       signal?.throwIfAborted()
-      ticket = poll(ticket)
+      ticket = output.poll(poll, ticket)
     }
     const text = output.text()
     if (ticket < 0) throw new Error(text.trimEnd())
