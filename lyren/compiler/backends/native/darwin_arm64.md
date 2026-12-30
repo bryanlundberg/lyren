@@ -96,11 +96,15 @@ that holds it gets the code in place:
 | 63 | Check an index | Compare with the length, store the index at 4, add the base |
 | 64 | Load a word | Check the last byte, one load |
 | 65 | Write a word | Check the last byte, store at 12, copy to the destination, add 4 |
+| 67 | Load consecutive slots | One LDP for two Const and Call pairs |
 
 The first three take the constant in front of the call. No branch may lead to the
 call between them, and the offset of a slot has to be a multiple of four from 16
 to 16,380. `x10` keeps the address of the running frame until a record can change
-the pointer.
+the pointer. Two loads in increasing order can use id 67 when the first
+offset is at most 252 and no branch enters at the second constant. The
+pair charges 72 records and needs five spare operand slots. The second
+load starts one word higher and reuses the first call's return slot.
 
 A group charges all its records and needs as much room on both stacks as they do.
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
@@ -235,6 +239,8 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
+| D | XZ | 0 | Load offsets 252 and 256 after filling the register cache |
+| T | XY | 0 | Jump to the second offset, leaving Y in place of Z |
 | S | X | 0 | Backward Zero into the second half of the store |
 | C | X | 0 | Jump directly to the Call after a skipped Const |
 | N | X | 0 | A load with 65792 in place of 256, which differs in the high half |

@@ -9,6 +9,7 @@
 //   63  a call, check an index
 //   64  a call, load a word
 //   65  a call, write a word
+//   67  two loads from adjacent slots
 //
 // First comes a letter for each operation: Dup Swap Add Mul Quotient Remainder
 // less Than, Zero, Call, return, Load and Write to memory. A constant below 16
@@ -137,6 +138,21 @@ let takes : u32 -> u32 -> bool :=
       | _ -> false
     | _                  -> false
 
+// Both Const and Call pairs must already qualify for id 60. A jump,
+// Zero or Call may still enter at the second Const. LDP has a signed
+// seven-bit offset in words, so the first offset is at most 252.
+let adjacent_loads : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | image offsets pc p left -> match true with
+    | _ when left < 4 -> false
+    | _ when get (offsets, pc * 4 + 8) = 1 -> false
+    | _ when get (image, p + 10) = 60 -> (
+      let k := load_word image (p + 1);
+      match k < 256 with
+        | true  -> load_word image (p + 11) = k + 4
+        | false -> false
+    )
+    | _                               -> false
+
 // Whether one of the next records always replaces the word at 12 before something
 // reads it. The first of them is at p, and the image has left more.
 let hidden : bytes -> u32 -> u32 -> bool :=
@@ -183,6 +199,20 @@ let slot_load : bytes -> u32 -> u32 :=
     let r     := get (t, 2562) % 9;
     let _     := push_entry t 1 0;
     frame + spare + gen (t, 3107979584 + 256 * k + r)
+  )
+
+// ldp wFirst,wSecond,[x10,#k]. Reserve both registers before loading
+// either, so even a full cache spills its old contents first.
+let slot_pair : bytes -> u32 -> u32 :=
+  | t k -> (
+    let frame  := frame_address t;
+    let first  := get (t, 2562) % 9;
+    let one    := reserve t;
+    let _      := push_entry t 1 0;
+    let two    := reserve t;
+    let _      := push_entry t 1 0;
+    let second := (first + 1) % 9;
+    frame + one + two + gen (t, 692060480 + k * 8192 + second * 1024 + first)
   )
 
 // str w,[x10,#k]. The helper leaves the word at 12 too.
