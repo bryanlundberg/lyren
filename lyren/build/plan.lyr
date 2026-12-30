@@ -247,38 +247,23 @@ let locate : bytes -> u32 -> u32 -> u32 :=
 let named : bytes -> u32 -> u32 -> u32 :=
   | b scope name -> load b (place_slot (name_node b scope name false))
 
-// A request keeps the place of its mode where a row keeps a link, or 0 if it
-// names no profile.
+// Requests precede all graph rows and trie nodes. Their two link words
+// keep the next request and the selected mode, or zero for no profile.
 let read_profiles : bytes -> u32 -> u32 -> u32 :=
   | b start i -> match start - i with
     | 0 -> 0
     | _ -> (
-      let mode := match get (b, stop b i) with
-        | 9 -> (
-          let name := field b i;
-          let _    := check (get (b, stop b name) = 10) malformed;
-          select_profile b name
-        )
-        | _ -> 0;
+      let (name, next) := match visits.read_request b i with
+        | visits.request_line offsets -> offsets
+        | visits.spaced_request       -> (check false has_space, 0)
+        | visits.bad_request          -> (check false malformed, 0);
+      let mode := match name with
+        | 0 -> 0
+        | _ -> select_profile b name;
+      let _ := store b (link_slot  i) next;
       let _ := store b (place_slot i) mode;
-      read_profiles b start (line (b, i))
+      read_profiles b start next
     )
-
-let {super} field : bytes -> u32 -> u32 :=
-  | b p -> (
-    let end      := stop b p;
-    let tab      := check (get (b, end) = 9) malformed;
-    let nonempty := check (32 < get (b, end + 1)) malformed;
-    end + 1
-  )
-
-// The end of a kind, a name or a path, which holds no space. Only the
-// arguments of a program do, and those are copied whole.
-let stop : bytes -> u32 -> u32 :=
-  | b i -> match visits.field_end b i with
-    | end when end = graph_room  -> check false malformed
-    | end when get (b, end) = 32 -> check false has_space
-    | end -> end
 
 // Only a requested profile needs to be unique. Report a bad first
 // backend before a duplicate, as in a scan in declaration order.
@@ -311,6 +296,14 @@ let mode_at : bytes -> u32 -> u32 :=
     | 0    -> no_backend b mode
     | code -> code
 
+// The end of a kind, a name or a path, which holds no space. Only the
+// arguments of a program do, and those are copied whole.
+let stop : bytes -> u32 -> u32 :=
+  | b i -> match visits.field_end b i with
+    | end when end = graph_room  -> check false malformed
+    | end when get (b, end) = 32 -> check false has_space
+    | end -> end
+
 let link : (bytes, u32) -> u32 :=
   | (b, i) -> match get (b, i) with
     | 0 -> 0
@@ -323,6 +316,14 @@ let link : (bytes, u32) -> u32 :=
         | _ -> 0;
       link (b, next_row b i)
     )
+
+let {super} field : bytes -> u32 -> u32 :=
+  | b p -> (
+    let end      := stop b p;
+    let tab      := check (get (b, end) = 9) malformed;
+    let nonempty := check (32 < get (b, end + 1)) malformed;
+    end + 1
+  )
 
 // No tag is shorter than three bytes. The two owner slots after each row
 // start hold the next row and the value, so later walks need no scans.
@@ -399,7 +400,7 @@ let rest : (bytes, u32) -> u32 :=
 let every_target : bytes -> u32 -> bool -> u32 :=
   | b start generators -> (
     let _     := check (load b (place_slot 1) = 0) malformed;
-    let _     := check (line (b, 1) = start) malformed;
+    let _     := check (fields (b, 1) = start) malformed;
     let count := visit_all b start 0 generators;
     let _     := library_edges b start;
     count
@@ -473,7 +474,7 @@ let find_targets : bytes -> u32 -> u32 -> u32 :=
         | true  -> 0
         | false -> generated b row;
       let _ := store b (owner_table + i * 4) row;
-      find_targets b start (line (b, i))
+      find_targets b start (fields (b, i))
     )
 
 let answers : bytes -> u32 -> u32 -> u32 :=
@@ -496,7 +497,7 @@ let answers : bytes -> u32 -> u32 -> u32 :=
       let _ := units.render b 0 count;
       let _ := forget b 0 count;
       // Only a first request that reaches the graph stands alone.
-      let next := line (b, i);
+      let next := fields (b, i);
       let _    := match i with
         | 1 when next = start -> 0
         | _                   -> write 0;

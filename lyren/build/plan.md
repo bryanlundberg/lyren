@@ -47,6 +47,12 @@ version before skipping arguments.
 [Suite 9](../../tests/compiler/workspace/refusals.lyr) distinguishes a space
 inside the version from a missing field.
 
+After indexing the graph, the scanner reads each request and returns the
+offsets of its optional profile and the following line. The two link words
+at a request hold the next line and the selected mode. Later passes follow
+those links even after label lookup has replaced the colon with a zero.
+The planner selects all profiles before resolving any requested label.
+
 The same module finds the first slash in a nested package name and the
 first colon in a request or dependency label. It checks the leading
 `//` and both nonempty parts before replacing the colon with a zero
