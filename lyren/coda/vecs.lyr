@@ -431,16 +431,47 @@ let lower_vec_append :
         | _ when opposite (pvc = 2)        -> (unsupported e missing_type_form at, 0)
         | _ when dr_type_owns e f elem at  -> (unsupported e missing_memory    at, 0)
         | _ when stride = 0 -> lower_vec_append_zst e f vptr
-          (ir_vlist_at f (pvs + 1)) at
+          (ir_vlist_at f (pvs + 1)) puts_part at
         | _ when coda_count_values e elem at < 2 ->
           (unsupported e missing_type_form at, 0)
         | _ -> lower_vec_append_ir e f vptr (ir_vlist_at f pvs)
-          (ir_vlist_at f (pvs + 1)) stride (coda_layout_align e elem at) at
+          (ir_vlist_at f (pvs + 1)) stride (coda_layout_align e elem at) puts_part at
+    )
+
+// Whether the slots that a request found take the items of a part.
+let slot_use := (
+  | puts_part
+  | leaves_room
+)
+
+// Lower `reserve n xs : result () alloc_error`, chapter 43: the request of an append of
+// n items, without the items.
+let lower_vec_reserve :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node count_arg at -> match second_vec b e count_arg at with
+    | no_vec -> (0, 0)
+    | vec_of (vec_arg, elem) -> (
+      let (count, vptr) := match node_detail b node = call_piped with
+        | true  -> (
+          let vp := lower_scalar b e f vec_arg at;
+          (lower_scalar b e f count_arg at, vp)
+        )
+        | false -> (
+          let n := lower_scalar b e f count_arg at;
+          (n, lower_scalar b e f vec_arg at)
+        );
+      let stride := heap_type_bytes e f elem at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when stride = 0 -> lower_vec_append_zst e f vptr count leaves_room at
+        | _ -> lower_vec_append_ir e f vptr 0 count stride
+          (coda_layout_align e elem at) leaves_room at
     )
 
 // Items without a size need no request. Only their count can be too large.
-let lower_vec_append_zst : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f vptr count at -> (
+let lower_vec_append_zst :
+  bytes -> bytes -> u32 -> u32 -> slot_use -> u32 -> (u32, u32) :=
+  | e f vptr count use at -> (
     let join_blk := ir_new_i32_block e f 1;
     let ref_blk  := ir_new_block e f 0 0 at;
     let fit_blk  := ir_new_block e f 0 0 at;
@@ -458,16 +489,18 @@ let lower_vec_append_zst : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _        := emit_store32 e f cap_p (emit_const32 e f 4294967295 at) at;
     let _        := ir_end_jump f put_blk 0 0;
     let _        := ir_enter_block f put_blk;
-    let _        := emit_store32 e f len_p need at;
-    let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
-    let _        := ir_enter_block f ref_blk;
-    let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
+    let _        := match use with
+      | puts_part   -> emit_store32 e f len_p need at
+      | leaves_room -> 0;
+    let _ := coda_emit_tagged_jump e f 1 0 0 join_blk at;
+    let _ := ir_enter_block f ref_blk;
+    let _ := coda_emit_tagged_jump e f 0 0 0 join_blk at;
     coda_finish_join e f join_blk 1 at
   )
 
 let lower_vec_append_ir :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f vptr part count stride al at -> (
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> slot_use -> u32 -> (u32, u32) :=
+  | e f vptr part count stride al use at -> (
     let join_blk := ir_new_i32_block e f 1;
     let ref_blk  := ir_new_block e f 0 0 at;
     let grow_blk := ir_new_block e f 0 0 at;
@@ -483,11 +516,15 @@ let lower_vec_append_ir :
     let _        := lower_vec_append_grow e f ref_blk vptr len cap need stride al at;
     let _        := ir_end_jump f put_blk 0 0;
     let _        := ir_enter_block f put_blk;
-    let _        := lower_vec_copy_items e f vptr len part count stride at;
-    let _        := emit_store32 e f len_p need at;
-    let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
-    let _        := ir_enter_block f ref_blk;
-    let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
+    let _        := match use with
+      | puts_part   -> (
+        let _ := lower_vec_copy_items e f vptr len part count stride at;
+        emit_store32 e f len_p need at
+      )
+      | leaves_room -> 0;
+    let _ := coda_emit_tagged_jump e f 1 0 0 join_blk at;
+    let _ := ir_enter_block f ref_blk;
+    let _ := coda_emit_tagged_jump e f 0 0 0 join_blk at;
     coda_finish_join e f join_blk 1 at
   )
 
