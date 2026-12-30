@@ -509,6 +509,20 @@ join_local_set in parse.lyr and TYP.CLAUSE.150–154. A tuple that holds them ap
 none of them where it stands, so they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
 
+A clause value as the argument tells its input name only a shape: a function of as
+many inputs as its first clause has, with an unknown for each input and for the
+result, and an effect variable of this application for a full call. In
+`(| f -> map f xs) (| x -> x + 1)` the body of the head makes `u32` of the input of
+`f`. The argument, checked where it stands after the head, then takes `u32 -> _ / e`.
+So `x` is a `u32`, the sum fixes the result and what the argument does solves `e`, as
+for a callback of a generic function. While the head is checked, `e` is a letter of
+`f`, so the body cannot solve it. The head counts its calls of `f` as for a written
+input. An argument that gives a captured owner away fits a head that calls `f` once
+and is an ownership error where it calls `f` twice. An argument that takes a loan
+from the head still waits, and so do a head that only returns `f` and an inner
+applied clause whose input waits for the outer argument. See
+[INF.APP.642–654](../.x/tests/inference/application/applied_callbacks.lyr).
+
 An overloaded call can also give the input type.
 In `(| n -> n + 1) (pick (u8 254))`, the byte selects the clause of
 `pick` and its result tells the type of `n`. With a bare numeral the
