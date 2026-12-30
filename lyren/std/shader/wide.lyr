@@ -1,0 +1,66 @@
+let env.memory := 15
+
+// Swap adjacent lanes, then sum each row. Use one word less than the
+// tuning limit. The last word of each odd row has no partner.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, alloc, get4, put4)
+let env.std.shader.device.(run_gpu, finish_gpu)
+
+let width := 349525
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let data := alloc (12 * width);
+    let _    := fill data 0;
+    let _    := repeat data (alloc (12 * width)) (alloc 12) 4;
+    let _    := finish_gpu 0;
+    let _    := write 111;
+    let _    := write 107;
+    write 10
+  )
+
+// The first k odd integers sum to k squared, including modulo 2^32.
+let fill : bytes -> u32 -> u32 :=
+  | data i -> match i with
+    | _ when i = 3 * width -> 0
+    | _ -> (
+      let _ := put4 (data, i * 4, 2 * i + 1);
+      fill data (i + 1)
+    )
+
+let repeat : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | data swapped out n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := change data 1 n;
+      let _ := change data 2 n;
+      let _ := change data 3 n;
+      let _ := run_gpu 0 data    swapped;
+      let _ := run_gpu 1 swapped out;
+      let _ := check_row swapped out 1 n;
+      let _ := check_row swapped out 2 n;
+      let _ := check_row swapped out 3 n;
+      repeat data swapped out (n - 1)
+    )
+
+let change : bytes -> u32 -> u32 -> u32 :=
+  | data row n -> (
+    let start := width * (row - 1);
+    put4 (data, start * 4, 2 * start + 1 + row * n)
+  )
+
+let check_row : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | swapped out row n -> (
+    let start := width * (row - 1);
+    let end   := width * row - 1;
+    let _     := check (get4 (swapped, start * 4 + 4)) (2 * start + 1 + row * n);
+    let _     := check (get4 (swapped, end * 4)) 0;
+    check (get4 (out, 4 * row - 4)) (end * end - start * start + row * n)
+  )
+
+let check : u32 -> u32 -> u32 :=
+  | got want -> match got = want with
+    | true  -> 0
+    | false -> write 256

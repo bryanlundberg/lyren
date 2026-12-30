@@ -294,6 +294,50 @@ On one M2 Max with MoltenVK the median process time fell from 79.91 to
 initial count in a private copy to change the rounds. A single round took
 42.55 and 42.77 ms. Both hosts compiled both shaders in that case.
 
+### Large replies from a Lyren program
+
+[wide.lyr](wide.lyr) sends three rows of 349,525 odd integers to an XOR
+exchange, then feeds the reply to the tuned sum above. A mask of one swaps
+adjacent lanes and zeroes the unpaired last word in each row. The first
+k odd integers sum to k². For a row spanning indices `start` through `end`
+inclusive, its sum after exchange is `end² - start²` modulo 2³², plus the
+edit to the first word. The example checks all three row sums, the changed
+lanes and the missing peers on each of four rounds.
+
+Start after [the split replay](#split-wide-rows). The example reserves
+15 MiB for its two large regions, frames and execution budget. On Apple
+silicon use the [Coda program backend](../../../coda/arch/aarch64/README.md)
+for buffered streams. Both this route and the plain Darwin lowerer use
+the same B0 input. The latter makes a system call per byte, which can
+dominate the runtime of a multi-megabyte reply.
+
+```bash
+case $(uname -sm) in
+  'Linux x86_64')
+    "$lyr" build //std/shader:wide --profile release
+    cp .work/release/std+shader/wide "$D/wide" ;;
+  'Darwin arm64')
+    "$lyr" build //std/shader:wide --profile dev
+    "$tools/lift" < .work/dev/std+shader/wide.b0 |
+      "$tools/aarch64_macos" > "$D/wide.o"
+    cc "$D/wide.o" -o "$D/wide" ;;
+esac
+{ echo 'DP exchange 349525 3 1 same'; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" > "$D/swap.rows"
+tail -c +65 "$D/swap.rows" | spirv-val --target-env vulkan1.1 -
+"$D/vulkan" --run "$D/wide" "$D/swap.rows" "$D/tune.rows" \
+  > "$D/out" 2> "$D/timing"
+printf 'ok\n' | cmp - "$D/out"
+test "$(grep -c '^selected device' "$D/timing")" = 1
+```
+
+Time the whole command after warming each build twice. In 32 alternating
+pairs on an M2 Max via MoltenVK, checking each received byte with `put`
+alone took a median 261.6 ms against 266.2 ms with a separate EOF check
+(21 wins). This includes filling the input, pipes, tuning and all eight
+GPU calls. A short reply traps because [S0](../../.x/spec/s0/README.md)
+returns 4,294,967,295 at EOF and `put` rejects values above 255.
+
 ## Offload an ordinary loop
 
 Import [env.std.gpu](../next/gpu.md) in the full dialect. Keep the
