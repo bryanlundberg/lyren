@@ -8,6 +8,9 @@ For units above 65,535 bytes the suite first checks the shared modules.
 It gives [request K](../../../lyren/compiler/dependent/modules.md#checked-once)
 only the prefix already checked, through its last module header. Both the
 last proof and the false claim remain outside that prefix.
+For `locks` the 65,375-byte unit also checks on its own with request D.
+Its false claim brings the total to 65,674 bytes, so only the prefixed
+request reaches the last line in that case.
 
 A claim from [reject](../../dependent/theorems/reject/) then goes behind the unit and
 must fail in its last line:

@@ -184,6 +184,15 @@ of a separate transparent call for every prefix. Each projection still
 uses the whole pair. The [projection rows](../../../tests/compiler/evidence/rows.lyr)
 check a long chain and the single-use rule.
 
+The checker and kernel both use [`component_type`](terms.lyr) for a
+second projection. If 32 visits suffice to show that the fiber contains
+no variables, it is already the result type. This avoids rebuilding the
+tail of the [lock state](../../../tests/dependent/theorems/lock_rules.lyr)
+at each projection. A variable anywhere in the fiber, even one outside
+the pair, sends it through the usual substitution of `p.0`. So does a
+written usage or an unfinished scan. Record cases 60–63 compare a
+constant tail with a type and a usage that both depend on the first field.
+
 [The mutations](../../../tests/compiler/evidence/mutations.md)
 107 to 121 break each premise. The cases of [pairs](../../.x/tests/evidence/pairs/dependent.lyr)
 and of [structures](../../.x/tests/evidence/pairs/structures.lyr) pin what the checker

@@ -91,16 +91,26 @@ can still need the types for a weaker bound or a diagnostic.
 The [path probes](../../../tests/compiler/evidence/mutations.md) compare
 two functions again at the same addresses, with and without a free variable.
 
+The [usage walk](uses.lyr) takes its starting position after counting the
+head of an inserted call. Finding the head's type can open all the fields
+of a structure just to read the next input's usage. Release that work by
+the same rule if the multiplier and any name retained for E49 both predate
+it. A symbolic usage built by the lookup must remain live. Path cases 55–58
+exercise both outcomes. This leaves room for the proof of `map_fusion`
+in [folds](../../../tests/dependent/theorems/folds.lyr).
+
 ### Keeping a binder
 
 For a list of bindings (25), the elaborator can keep a function, lambda or
 pair type when no binding reaches it. [The scan](terms.lyr) compares keys
 by identity. It follows both the domain and the body, including arguments
-of applications, and spends at most 128 visits across all branches. An
-unknown form, a written usage, a final pair label, little stack space or
-an unfinished scan takes the ordinary freshening path.
+of applications, and spends at most 256 visits across all branches. This
+covers the labeled state and its uses in the lock invariant. The final
+label of a pair is a spelling. In the same field of a function key a
+written usage can depend on an earlier input, so it requests ordinary
+freshening, as do unknown forms, low stack space and unfinished scans.
 
-The kernel skips this scan. So does the immediate substitution of a saved
+The kernel skips this binding search. So does the substitution of a saved
 call (32). Keeping its returned lambda separate matters when replay checks
 a different result, as in [kernel case 32](../../../tests/compiler/evidence/mutations.md).
 Record cases 57–59 check an unused binding and a captured function in

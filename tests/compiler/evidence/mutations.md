@@ -250,7 +250,7 @@ Without the comparison of the parameters case 143 fails only at the
 declaration of `nil`. Several checks refuse case 146.
 
 [Record cases](../../../lyren/compiler/dependent/tests/cases.records.lyr) 31, 38, 50, 51,
-56, 57 and 59 give K. The others exit 1 with [E38 or E39](damaged.lyr) and LF.
+56, 57, 59, 60, 62 and 63 give K. Others exit 1 with [E38 or E39](damaged.lyr) and LF.
 
 | Byte | Evidence |
 | --- | --- |
@@ -296,6 +296,7 @@ declaration of `nil`. Several checks refuse case 146.
 | 52–54 | Supply true for its level, u32 for its type or false for its result |
 | 55–56 | In the signature `t -> t`, change the key's first field as in 49 or leave it intact |
 | 57–59 | Under `g := f`, open `\| x -> f x` in a full arena. Add `f := g` for E39 at 49. With room the body must be `g x` |
+| 60–63 | Only a constant labeled tail fits in a full arena. With room, a type and a usage must each specialize to `p.0` |
 
 Case 0 gives the k in `p k` a newer key. Substitution skips terms older
 than the key, so applying the rule `p k -> q k` at 0 would still ask for
@@ -383,12 +384,11 @@ and lines of types. Each accepted case stands before the changes to it.
 | 50, 52 | Compare `∀ x, f^80 x = 3` with a renaming twice, starting with plain or numbered keys | 0, K |
 | 51, 53 | Leave y free under a different binder in the second comparison | 1, E38@0 and LF |
 | 54 | Compare in the last round and keep the temporary records | 0, K |
+| 55–58 | Change the next usage from zero to q with plain, numbered or last-round keys. Keep a newly computed usage live | 0, K |
 
-Bytes 46–54 check comparison before replaying `let main : nat := 3`.
-Keeping stale cache keys makes both 50 and 52 refuse the renaming.
+Stale keys break the renaming in 50 and 52 and erase the use in 55 and 56.
 
-Each [dimension](../../../lyren/compiler/dependent/faces.md) lists cells of atoms.
-The first walk checks kinds and requires older links to exclude cycles.
+The first [dimension](../../../lyren/compiler/dependent/faces.md) walk checks kinds and requires older links to exclude cycles.
 
 A point keeps both ends for dimension substitution. Case 5 compares them
 with the ends in its path type. In case 6 a clause converts to them by eta, but its
