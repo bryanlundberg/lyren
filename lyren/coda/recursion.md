@@ -59,7 +59,9 @@ With `R` or `F` a function that can wait for itself starts with a question:
 - **The question comes before `enter`**, which would be a trap. `rt_calls_full` sends the line
   behind all output and ends the program, as the [generator](../generate/program.md) does.
 - **One question serves all calls below it that do not ask.** They take 65,536 bytes at most,
-  or the unit is refused with `unsupported memory`. So they never find the room empty.
+  or the unit is refused with `unsupported memory`. So they never find the room empty. The
+  count also has what a call writes below the frame: the owned inputs of its callee, which
+  are there before the callee asks.
 - **The room** is what the calls outside of cycles take and 8 MiB more. A frame has 64 bytes at
   least, also that of a function that keeps nothing in memory, since the
   [bound of the stack](../../coda/machine/README.md#the-bound-of-the-stack) counts the charges.
