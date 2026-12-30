@@ -95,10 +95,11 @@ value ok 0x1.47ae147ae147bp-9
 - An `f64` has an optional sign, digits, an optional point with digits on both sides and
   an optional exponent, as `1e23`, `1E+23` or `2.5e-3`. `.5`, `5.`, `nan`, `inf` and
   hexadecimal numbers are refused.
-- `f64.parse` gives the nearest number, and the even one of two that are as near. It
-  reads as many digits as the text has and rounds once. A number past the greatest one is
-  infinite, and one too close to zero is a zero, both with their sign, as the literal
-  `1e999` is. So `f64.parse` never says `outside`.
+- `f64.parse` (and `f64.parse_bytes` for an ASCII byte slice without a UTF-8 check) gives
+  the nearest number, and the even one of two that are as near. It reads as many digits as
+  the text has and rounds once. A number past the greatest one is infinite, and one too
+  close to zero is a zero, both with their sign, as the literal `1e999` is. So `f64.parse`
+  never says `outside`.
 - For up to 19 digits without a point or exponent, `f64.parse` can take a magnitude
   below 2^52 straight to an `f64`. It puts the value in the low 52 bits of the number
   2^52 and subtracts 2^52 before applying the sign.

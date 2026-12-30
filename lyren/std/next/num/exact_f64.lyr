@@ -81,14 +81,28 @@ let step : u64 -> u64 -> u64 -> (u64, u64) :=
   | high next d -> match d >> 32 with
     | 0   -> (0, 0)
     | top -> (
-      let q := div high top;
-      let n := u128 high << 32 | u128 next;
-      let p := u128 q * u128 d;
-      match p with
-        | _ when p ≤ n          -> (q, low (n - p))
-        | _ when p - u128 d ≤ n -> (q - 1, low (n + u128 d - p))
-        | _                     -> (q - 2, low (n + (u128 d << 1) - p))
+      let q    := div high top;
+      let n_hi := high >> 32;
+      let n_lo := (high << 32) | next;
+      let p_hi := u64 (u128 q * u128 d >> 64);
+      let p_lo := q * d;
+      match le128 p_hi p_lo n_hi n_lo with
+        | true  -> (q, n_lo - p_lo)
+        | false -> (
+          let d_lo := p_lo - d;
+          let d_hi := match p_lo < d with
+            | true  -> p_hi - 1
+            | false -> p_hi;
+          match le128 d_hi d_lo n_hi n_lo with
+            | true  -> (q - 1, n_lo + d - p_lo)
+            | false -> (q - 2, n_lo + (d << 1) - p_lo)
+        )
     )
+
+let le128 : u64 -> u64 -> u64 -> u64 -> bool :=
+  | a_hi a_lo b_hi b_lo when a_hi < b_hi -> true
+  | a_hi a_lo b_hi b_lo when b_hi < a_hi -> false
+  | _ a_lo _ b_lo -> a_lo ≤ b_lo
 
 // The number q * 2^e, or a little more than that but less than (q + 1) * 2^e if the
 // rest is true, rounded once. With a rest q has 62 bits or more, so that one bit below
@@ -111,7 +125,13 @@ let fraction : u64 -> bool -> i32 -> u64 :=
   | q rest drop -> match drop with
     | _ when 64 < drop -> 0
     | _ when drop ≤ 0  -> moved q (0 - drop)
-    | _                -> nearest (u32 (drop & 127) + 1) ((u128 q << 1) + one_if rest)
+    | _ when drop = 64 -> (
+      match q with
+        | _ when 0x8000000000000000 < q -> 1
+        | 0x8000000000000000 when rest  -> 1
+        | _                             -> 0
+    )
+    | _                -> nearest_bits (u32 (drop & 63)) q rest
 
 // w * 2^by for a by from 0 to 63.
 let moved : u64 -> i32 -> u64 :=
@@ -120,18 +140,22 @@ let moved : u64 -> i32 -> u64 :=
 let times_two : u32 -> u64 -> u64 :=
   | by w -> w << (by & 63)
 
-// The number n without its lowest bits, of which there are by, rounded to the nearest
-// one and to the even one of two.
-let nearest : u32 -> u128 -> u64 :=
-  | by n -> (
-    let half := u128 1 << (by - 1 & 127);
-    let even := n >> (by & 127) & 1;
-    low (n + half - 1 + even >> (by & 127))
+// Round (q, rest) down by k bits (1 <= k <= 63) to nearest with ties to even.
+let nearest_bits : u32 -> u64 -> bool -> u64 :=
+  | k q rest -> (
+    let kept := q >> (k & 63);
+    let half := u64 1 << ((k - 1) & 63);
+    let rem  := q & ((half << 1) - 1);
+    match rem with
+      | _ when half < rem -> kept + 1
+      | _ when (rem = half) ∧ ((kept & 1) = 1) -> kept + 1
+      | _ when rem = half -> (
+        match rest with
+          | true  -> kept + 1
+          | false -> kept
+      )
+      | _                 -> kept
   )
-
-let one_if : bool -> u128 :=
-  | true  -> 1
-  | false -> 0
 
 let word : ref (array u64 44) -> u32 -> u64 :=
   | a i -> match i with
@@ -171,18 +195,21 @@ let fives : array u64 27 := [
 // a * k + carry. Only a final carry can extend the active prefix of n words.
 let times : mut {r} (array u64 44) -> u64 -> u64 -> u32 -> u32 -> u32 / state r :=
   | a k carry i n when i < n ∧ i < 44     -> (
-    let t := u128 a[i] * u128 k + u128 carry;
-    a[i] := low t;
-    times a k (low (t >> 64)) (i + 1) n
+    let cur     := a[i];
+    let prod_lo := cur * k;
+    let prod_hi := u64 (u128 cur * u128 k >> 64);
+    let lo      := prod_lo + carry;
+    let hi      := match lo < prod_lo with
+      | true  -> prod_hi + 1
+      | false -> prod_hi;
+    a[i] := lo;
+    times a k hi (i + 1) n
   )
   | a _ carry _ n when 0 < carry ∧ n < 44 -> (
     a[n] := carry;
     n + 1
   )
   | _ _ _ _ n -> n
-
-let low : u128 -> u64 :=
-  | n -> u64 (n & 0xffffffffffffffff)
 
 // The highest word of a non-zero product is at n - 1.
 let width_of : ref (array u64 44) -> u32 -> i32 :=
@@ -200,9 +227,15 @@ let small_width : u64 -> i32 :=
 // Shift from the top so that each word is read before it changes.
 let raise : mut {r} (array u64 44) -> u32 -> u32 -> () / state r :=
   | a by i when 0 < i ∧ i ≤ 44 -> (
-    let from := i - 1 - (by >> 6);
-    let two  := (u128 (word a from) << 64) + u128 (word a (from - 1));
-    a[i - 1] := low (two << (by & 63) >> 64);
+    let from    := i - 1 - (by >> 6);
+    let shift   := by & 63;
+    let down    := (64 - shift) & 63;
+    let hi      := word a from;
+    let lo      := word a (from - 1);
+    let shifted := match shift with
+      | 0 -> hi
+      | _ -> ((hi << shift) | (lo >> down));
+    a[i - 1] := shifted;
     raise a by (i - 1)
   )
   | _ _ _ -> ()
@@ -225,9 +258,15 @@ let product :
     side :=
   | n a b k carry i order -> match n with
     | _ when 0 < n ∧ i < 44 -> (
-      let t    := u128 b[i] * u128 k + u128 carry;
-      let next := beside (low t) (word a (i - 1)) order;
-      product (n - 1) a b k (low (t >> 64)) (i + 1) next
+      let cur     := b[i];
+      let prod_lo := cur * k;
+      let prod_hi := u64 (u128 cur * u128 k >> 64);
+      let lo      := prod_lo + carry;
+      let hi      := match lo < prod_lo with
+        | true  -> prod_hi + 1
+        | false -> prod_hi;
+      let next := beside lo (word a (i - 1)) order;
+      product (n - 1) a b k hi (i + 1) next
     )
     | _                     -> beside carry (word a (i - 1)) order
 

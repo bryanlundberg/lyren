@@ -52,13 +52,10 @@ let {pub} sign_of : f64 -> sign :=
 
 // The number with this sign.
 let {pub} signed : sign -> f64 -> f64 :=
-  | s x -> match s with
-    | plus  -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
-    | minus -> bits.f64 ((bits.u64 x & 0x7fffffffffffffff) + 0x8000000000000000)
+  | plus x  -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
+  | minus x -> bits.f64 ((bits.u64 x & 0x7fffffffffffffff) + 0x8000000000000000)
 
-// The digits of a number and its power of two, so that x is digits * 2^power. The
-// digits lie from 1 up to 2 and have the sign of x. None for a zero, an infinite
-// number and a NaN, which have no first digit.
+// digits * 2^power with digits in [1, 2); none for zero, infinite, and NaN.
 let {pub} split : f64 -> option (f64, i32) :=
   | x -> match class_of x with
     | normal    -> some (digits x, power x)
@@ -115,8 +112,7 @@ let {pub} steps : f64 -> f64 -> option u64 :=
     | (some m, some n)            -> some (m - n)
     | _                           -> none
 
-// Whether y is at most n steps away from x, as in y |> near 2 x. A NaN is near
-// nothing.
+// Whether y is at most n ULPs away from x.
 let {pub} near : u64 -> f64 -> f64 -> bool :=
   | n x y -> match steps x y with
     | some m -> m ≤ n
@@ -129,13 +125,9 @@ let place : f64 -> option u64 :=
     | _ when x ≥ 0 -> some (0x8000000000000000 + (bits.u64 x & 0x7fffffffffffffff))
     | _            -> none
 
-// The number nearest to n. Up to 2^53 it is n itself. Each half of n stands in the low
-// bits of a power of two: the low one in those of 2^52, and the high one with 2^31 more
-// in those of 2^84. The difference is exact, so only the sum rounds.
+// The number nearest to n (exact up to 2^53).
 let {pub} of_i64 : i64 -> f64 :=
   | n -> (
-    // A conversion to u64 must fit. Clearing the low bits makes the quotient
-    // exact even for negative n, without a signed right shift.
     let top  := quot (n & (-0x100000000)) 0x100000000;
     let u    := (u64 (top & 0xffffffff) << 32) | u64 (n & 0xffffffff);
     let low  := bits.f64 ((u & 0xffffffff) + 0x4330000000000000);
@@ -143,8 +135,6 @@ let {pub} of_i64 : i64 -> f64 :=
     high - 0x1.00000801p84 + low
   )
 
-// The high half counts units of 2^32 above 2^84. Remove both
-// biases exactly, leaving just the final addition to round.
 let {pub} of_u64 : u64 -> f64 :=
   | n -> (
     let low  := bits.f64 ((n & 0xffffffff) + 0x4330000000000000);
@@ -152,8 +142,6 @@ let {pub} of_u64 : u64 -> f64 :=
     high - 0x1.00000001p84 + low
   )
 
-// Both zeros give zero. Reject negative values, fractions and
-// everything at or above 2^64, including a rounded-up u64 maximum.
 let {pub} to_u64 : f64 -> option u64 :=
   | x -> match bits.u64 x with
     | 0x8000000000000000 -> some 0
@@ -174,14 +162,10 @@ let whole_bits : u64 -> u64 :=
     ((n & 0xfffffffffffff) + 0x10000000000000) << k
   )
 
-// The i64 that x is, or none for a fraction, a number that no i64 holds, an
-// infinite one and a NaN. Round x first to get the i64 beside it, as in
-// x |> math.floor |> f64.to_i64.
 let {pub} to_i64 : f64 -> option i64 :=
   | x -> (
-    let w := bits.u64 x;
-    let n := w & 0x7fffffffffffffff;
-    // With sign zero or minus one, (v ^ sign) - sign gives v or -v.
+    let w    := bits.u64 x;
+    let n    := w & 0x7fffffffffffffff;
     let sign := 0 - i64 (w >> 63);
     match n with
       | _ when n < 0x4330000000000000 -> small sign (bits.f64 n)
@@ -191,9 +175,6 @@ let {pub} to_i64 : f64 -> option i64 :=
       | _                             -> none
   )
 
-// Below 2^52 the sum puts the ones at the low bit. Subtracting the
-// bias recovers the magnitude exactly just when it had no fractional part.
-// This check also rejects 2^52 - 0.5, whose sum rounds up to 2^53.
 let small : i64 -> f64 -> option i64 :=
   | sign x -> (
     let y := x + 0x1p52;
@@ -264,7 +245,7 @@ let first_low : u64 -> array u8 8 :=
     u8 (w >> 32 & 255),
     u8 (w >> 40 & 255),
     u8 (w >> 48 & 255),
-    u8 (w >> 56)
+    u8 (w >> 56),
   ]
 
 let first_high : u64 -> array u8 8 :=
@@ -276,48 +257,141 @@ let first_high : u64 -> array u8 8 :=
     u8 (w >> 24 & 255),
     u8 (w >> 16 & 255),
     u8 (w >> 8  & 255),
-    u8 (w & 255)
+    u8 (w & 255),
   ]
 
-// The number that a text says, or what is wrong with the text: decimal digits with an
-// optional sign in front, then a point with digits on both sides and an exponent as e-9
-// or E+9 if the text has them. nan, inf, .5, 5. and hexadecimal digits are refused.
-//
-// The answer is the nearest number, and the even one of two that are as near, whatever
-// the length of the text is. Past the greatest number that is an infinite one, as for
-// the literal 1e999, and near zero a zero, both with the sign of the text. So a problem
-// is never outside.
+// The number of a decimal text: optional sign, digits, optional fractional part and
+// exponent. Rounds once to nearest, ties to even.
 let {pub} parse : str -> result f64 problem :=
-  | text -> (
-    let data := str.bytes text;
-    match byte 0 data with
-      | 45 -> below_zero (unsigned 1 data)
-      | 43 -> unsigned 1 data
-      | _  -> unsigned 0 data
+  | text -> parse_bytes (str.bytes text)
+
+// Parse a decimal floating-point number directly from its ASCII bytes.
+let {pub} parse_bytes : bytes -> result f64 problem :=
+  | data -> (
+    let (sign, from) : (u64, u32) := match byte 0 data with
+      | 45 -> (0x8000000000000000, 1)
+      | 43 -> (0, 1)
+      | _  -> (0, 0);
+    unsigned sign from data
   )
 
-let below_zero : result f64 problem -> result f64 problem :=
-  | (ok x) -> ok (signed minus x)
-  | found  -> found
+// Most texts have at most 19 digits, which a w of 64 bits holds whatever they are.
+// Read 1..4 leading digits into a single join so there is one call into frac_fast.
+let unsigned : u64 -> u32 -> bytes -> result f64 problem :=
+  | sign from data -> match from with
+    | _ when from < slice.len data -> (
+      let d0 := data[from] - 48;
+      match d0 with
+        | _ when d0 < 10 -> (
+          let (at, w, dot) := lead_rest (from + 1) (u32 d0) data;
+          match dot with
+            | true  -> frac_fast sign (at + 1) (u64 w) from data
+            | false -> int_after sign at (u64 w) from data
+        )
+        | _              -> signed_result sign (in_front from 0 from data)
+    )
+    | _                            -> signed_result sign (in_front from 0 from data)
 
-// Most texts have at most 19 digits, which a w of 64 bits holds whatever they are, so no
-// digit needs a look at w. Any other text is read again from its start by in_front, which
-// also finds what is wrong with it. Few digits stand in front of most points, so the
-// first ones come one by one.
-let unsigned : u32 -> bytes -> result f64 problem :=
-  | from data -> (
-    let (at, w) := first_digits 3 from 0 data;
-    match byte at data with
-      | 46 when from < at -> scanned 3 (at + 1) (u64 w) at from data
-      | _ when (at = slice.len data) ∧ from < at -> ok (of_word (u64 w))
-      | _ -> scanned 4 at (u64 w) no_point from data
+let int_after : u64 -> u32 -> u64 -> u32 -> bytes -> result f64 problem :=
+  | sign at w from data -> match at with
+    | _ when at = slice.len data -> ok (apply_sign sign (of_word w))
+    | _ when at = from + 4 -> signed_result sign (scanned 4 at w no_point from data)
+    | _                    -> signed_result sign (ended at w no_point from data)
+
+let apply_sign : u64 -> f64 -> f64 :=
+  | sign x -> bits.f64 (sign | bits.u64 x)
+
+let signed_result : u64 -> result f64 problem -> result f64 problem :=
+  | 0 found     -> found
+  | sign (ok x) -> ok (bits.f64 (sign | bits.u64 x))
+  | _ found     -> found
+
+let lead_rest : u32 -> u32 -> bytes -> (u32, u32, bool) :=
+  | at w data -> match at with
+    | _ when at < slice.len data -> (
+      let b1 := data[at];
+      match b1 with
+        | 46 -> (at, w, true)
+        | _ when b1 - 48 < 10 -> lead_third (at + 1) (w * 10 + u32 (b1 - 48)) data
+        | _                   -> (at, w, false)
+    )
+    | _                          -> (at, w, false)
+
+let lead_third : u32 -> u32 -> bytes -> (u32, u32, bool) :=
+  | at w data -> match at with
+    | _ when at < slice.len data -> (
+      let b2 := data[at];
+      match b2 with
+        | 46 -> (at, w, true)
+        | _ when b2 - 48 < 10 -> lead_fourth (at + 1) (w * 10 + u32 (b2 - 48)) data
+        | _                   -> (at, w, false)
+    )
+    | _                          -> (at, w, false)
+
+let lead_fourth : u32 -> u32 -> bytes -> (u32, u32, bool) :=
+  | at w data -> match at with
+    | _ when at < slice.len data -> (
+      let b3 := data[at];
+      match b3 with
+        | 46 -> (at, w, true)
+        | _ when b3 - 48 < 10 -> (
+          let w4  := w * 10 + u32 (b3 - 48);
+          let at4 := at + 1;
+          match at4 with
+            | _ when at4 < slice.len data ∧ (data[at4] = 46) -> (at4, w4, true)
+            | _                                              -> (at4, w4, false)
+        )
+        | _                   -> (at, w, false)
+    )
+    | _                          -> (at, w, false)
+
+// Up to two 8-digit SWAR chunks after the point without recursion.
+let frac_fast : u64 -> u32 -> u64 -> u32 -> bytes -> result f64 problem :=
+  | sign at w from data -> (
+    let (c1, n1) := digits_at at data;
+    match c1 with
+      | _ when 7 < c1 -> (
+        let w1  := w * 100000000 + u64 n1;
+        let at1 := at + 8;
+        match at1 with
+          | _ when at1 = slice.len data -> ok (apply_sign sign (lemire.shifted w1 8))
+          | _                           -> frac_second sign at1 w1 (at - 1) from data
+      )
+      | _ when 0 < c1 ∧ c1 < 8 ->
+        frac_done sign (at + c1) (w * u64 tens[c1] + u64 n1) c1 from data
+      | _                      -> signed_result sign (in_front from 0 from data)
   )
 
-let first_digits : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
-  | 0 at w _ -> (at, w)
-  | n at w data when at < slice.len data ∧ data[at] - 48 < 10 ->
-    first_digits (n - 1) (at + 1) (w * 10 + u32 (data[at] - 48)) data
-  | _ at w _ -> (at, w)
+let frac_second : u64 -> u32 -> u64 -> u32 -> u32 -> bytes -> result f64 problem :=
+  | sign at1 w1 point from data -> (
+    let (c2, n2) := digits_at at1 data;
+    match c2 with
+      | _ when 7 < c2 -> (
+        let w2  := w1 * 100000000 + u64 n2;
+        let at2 := at1 + 8;
+        match at2 with
+          | _ when (at2 = slice.len data) ∧ at2 - from < 21 ->
+            ok (apply_sign sign (lemire.shifted w2 16))
+          | _ when at2 = slice.len data ->
+            signed_result sign (in_front from 0 from data)
+          | _ -> signed_result sign (scanned 1 at2 w2 point from data)
+      )
+      | _ when c2 < 8 ->
+        frac_done sign (at1 + c2) (w1 * u64 tens[c2] + u64 n2) (8 + c2) from data
+      | _             -> signed_result sign (in_front from 0 from data)
+  )
+
+let frac_done : u64 -> u32 -> u64 -> u32 -> u32 -> bytes -> result f64 problem :=
+  | sign stop all frac from data -> match stop with
+    | _ when stop - from < 21 ∧ (stop = slice.len data) ->
+      ok (apply_sign sign (lemire.shifted all frac))
+    | _ when stop - from < 21 ∧ stop < slice.len data   -> (
+      match data[stop] with
+        | 101 -> raised_by sign stop (0 - i64 frac) all false data
+        | 69  -> raised_by sign stop (0 - i64 frac) all false data
+        | _   -> err (stray stop)
+    )
+    | _ -> signed_result sign (in_front from 0 from data)
 
 let no_point : u32 := 0xffffffff
 
@@ -364,17 +438,29 @@ let ended : u32 -> u64 -> u32 -> u32 -> bytes -> result f64 problem :=
     | _ -> in_front from 0 from data
 
 // Up to eight digits at an offset, and how many they are. Where eight bytes are left it
-// takes them as one word, and else the last eight of the text without those in front of
-// the offset. A shorter text comes byte by byte.
+// takes them as one word; for fewer than eight bytes at the tail of an >=8-byte slice,
+// pad the low (8 - left) bytes with ASCII '0' via lookup masks into one leading call.
 let digits_at : u32 -> bytes -> (u32, u32) :=
-  | at data when 7 < slice.len data ∧ at < slice.len data - 7 ->
-    leading (word_at at data)
-  | at data when 7 < slice.len data ∧ at < slice.len data     -> (
-    let last := word_at (slice.len data - 8) data;
-    let left := slice.len data - at;
-    leading (last >> ((64 - left * 8) & 63))
+  | at data when 7 < slice.len data ∧ at < slice.len data -> (
+    let (word, pad) := match at < slice.len data - 7 with
+      | true  -> (word_at at data, 0)
+      | false -> (
+        let p := (8 - (slice.len data - at)) & 7;
+        ((word_at (slice.len data - 8) data & keep_masks[p]) | zero_pads[p], p)
+      );
+    leading_padded word pad
   )
   | at data -> single_digits at 0 0 data
+
+let keep_masks : array u64 8 := [
+  0xffffffffffffffff, 0xffffffffffffff00, 0xffffffffffff0000, 0xffffffffff000000,
+  0xffffffff00000000, 0xffffff0000000000, 0xffff000000000000, 0xff00000000000000,
+]
+
+let zero_pads : array u64 8 := [
+  0x0000000000000000, 0x0000000000000030, 0x0000000000003030, 0x0000000000303030,
+  0x0000000030303030, 0x0000003030303030, 0x0000303030303030, 0x0030303030303030,
+]
 
 let word_at : u32 -> bytes -> u64 :=
   | at data when 7 < slice.len data ∧ at < slice.len data - 7 -> (
@@ -392,26 +478,21 @@ let single_digits : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
     single_digits (at + 1) (count + 1) (w * 10 + u32 (data[at] - 48)) data
   | _ count w _ -> (count, w)
 
-// The digits at the start of eight bytes, the first one in the lowest byte. A byte is a
-// digit if neither 0x46 more nor 0x30 less gives it a highest bit. Both can only be wrong
-// behind the first byte that is none. If there is one, the digits move to the end of the
-// word and get zeros in front.
-let leading : u64 -> (u32, u32) :=
-  | word -> (
+// Leading digits of an 8-byte word with `pad` leading '0' bytes. Uses one eight_of.
+let leading_padded : u64 -> u32 -> (u32, u32) :=
+  | word pad -> (
     let less := word - 0x3030303030303030;
     let none := ((word + 0x4646464646464646) | less) & 0x8080808080808080;
-    match none with
-      | 0 -> (8, eight_of less)
+    let (count, aligned) := match none with
+      | 0 -> (8, less)
       | _ -> (
         let below := ((none - 1) ^ none) & 0x101010101010101;
-        let count := u32 ((below * 0x101010101010101) >> 56) - 1;
-        match count with
-          | 0 -> (0, 0)
-          | _ -> (
-            let unused := 64 - count * 8;
-            (count, eight_of (less << (unused & 63)))
-          )
-      )
+        let c     := u32 ((below * 0x101010101010101) >> 56) - 1;
+        (c, less << ((64 - c * 8) & 63))
+      );
+    match pad < count with
+      | true  -> (count - pad, eight_of aligned)
+      | false -> (0, 0)
   )
 
 let tens : array u32 8 := [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000]
@@ -469,35 +550,91 @@ let behind : u32 -> u64 -> u32 -> bytes -> result f64 problem :=
 let powered : u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
   | stop power w cut data -> match byte stop data with
     | _ when stop = slice.len data -> ok (made stop power w cut data)
-    | 69  -> raised_by stop power w cut data
-    | 101 -> raised_by stop power w cut data
+    | 69  -> raised_by 0 stop power w cut data
+    | 101 -> raised_by 0 stop power w cut data
     | _   -> err (stray stop)
 
-let raised_by : u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
-  | stop power w cut data -> match byte (stop + 1) data with
-    | 45 -> exponent (-1) (stop + 2) stop power w cut data
-    | 43 -> exponent 1 (stop + 2) stop power w cut data
-    | _  -> exponent 1 (stop + 1) stop power w cut data
+// Fast 1..3-digit exponent parser; falls back to exp_more for >=4 exponent digits.
+let raised_by : u64 -> u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
+  | sign stop power w cut data -> (
+    let at0 := stop + 1;
+    let (neg, at) := match byte at0 data with
+      | 45 -> (true,  at0 + 1)
+      | 43 -> (false, at0 + 1)
+      | _  -> (false, at0);
+    match at with
+      | _ when at < slice.len data -> (
+        let d0 := data[at] - 48;
+        match d0 with
+          | _ when d0 < 10 -> exp_tail sign neg (at + 1) (i64 d0) stop power w cut data
+          | _              -> err (stray at)
+      )
+      | _                          -> err unfinished
+  )
 
-let exponent : i64 -> u32 -> u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
-  | side from stop power w cut data -> match past_digits from data with
-    | done when done = from -> missing from data
-    | done when done = slice.len data ->
-      ok (made stop (side * power_of from done 0 data + power) w cut data)
-    | done -> err (stray done)
+let exp_tail :
+  u64 -> bool -> u32 -> i64 -> u32 -> i64 -> u64 -> bool -> bytes ->
+    result f64 problem :=
+  | sign neg at n stop power w false data -> (
+    match slice.len data - at with
+      | 0 -> (
+        let e := exp_power neg n power;
+        ok (apply_sign sign (lemire.nearest w e))
+      )
+      | 1 when at < slice.len data -> (
+        let d1 := data[at] - 48;
+        match d1 with
+          | _ when d1 < 10 -> (
+            let e := exp_power neg (n * 10 + i64 d1) power;
+            ok (apply_sign sign (lemire.nearest w e))
+          )
+          | _              -> err (stray at)
+      )
+      | 2 when at < slice.len data ∧ at + 1 < slice.len data -> (
+        let d1 := data[at] - 48;
+        let d2 := data[at + 1] - 48;
+        match d1 with
+          | _ when d1 < 10 ∧ d2 < 10 -> (
+            let e := exp_power neg (n * 100 + i64 d1 * 10 + i64 d2) power;
+            ok (apply_sign sign (lemire.nearest w e))
+          )
+          | _ when d1 < 10 -> err (stray (at + 1))
+          | _              -> err (stray at)
+      )
+      | left ->
+        signed_result sign (exp_more left at n (exp_side neg) stop power w false data)
+  )
+  | sign neg at n stop power w true data  ->
+    signed_result sign (
+      exp_more (slice.len data - at) at n (exp_side neg) stop power w true data
+    )
 
-// An exponent. One that is larger than the length of every text stays as it is, since
-// no digits can make up for it.
-let power_of : u32 -> u32 -> i64 -> bytes -> i64 :=
-  | at stop n data -> match at with
-    | _ when stop ≤ at         -> n
-    | _ when 1000000000000 < n -> n
-    | _ -> power_of (at + 1) stop (n * 10 + i64 (byte at data & 15)) data
+let exp_side : bool -> i64 :=
+  | true  -> -1
+  | false -> 1
 
-// The number that w * 10^power says. With digits left out it lies from there to below
-// (w + 1) * 10^power. Both ends round to the same f64 for all but texts very close to
-// halfway between two numbers, and these read all of their digits again. The digits end
-// at stop, and w has 19 of them.
+let exp_power : bool -> i64 -> i64 -> i64 :=
+  | true n power  -> power - n
+  | false n power -> power + n
+
+let exp_more :
+  u32 -> u32 -> i64 -> i64 -> u32 -> i64 -> u64 -> bool -> bytes ->
+    result f64 problem :=
+  | 0 _ n side stop power w cut data -> ok (made stop (side * n + power) w cut data)
+  | left at n side stop power w cut data when at < slice.len data -> (
+    let d := data[at] - 48;
+    match d with
+      | _ when d < 10 -> (
+        let next := match n with
+          | _ when 1000000000000 < n -> n
+          | _                        -> n * 10 + i64 d;
+        exp_more (left - 1) (at + 1) next side stop power w cut data
+      )
+      | _             -> err (stray at)
+  )
+  | _ _ n side stop power w cut data -> ok (made stop (side * n + power) w cut data)
+
+// Exact rounding fallback when >19 digits fall near a halfway tie.
 let made : u32 -> i64 -> u64 -> bool -> bytes -> f64 :=
   | stop power w cut data -> (
     let low := lemire.nearest w power;
