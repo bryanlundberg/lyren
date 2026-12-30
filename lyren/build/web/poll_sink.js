@@ -46,9 +46,10 @@ function sinkWriter(open, lifetime) {
     try {
       if (!writer) {
         const stream = await open({ signal: controller.signal })
-        if (stream?.errno !== undefined) {
+        const errno = stream?.errno
+        if (errno !== undefined) {
           release()
-          return stream
+          return { errno }
         }
         if (ended) {
           stream.abort(controller.signal.reason).catch(() => {})

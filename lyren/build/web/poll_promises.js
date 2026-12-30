@@ -27,9 +27,9 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
 
   // The result tag is part of the call. Only result t u32 accepts an errno.
   function complete(job, value) {
-    if (job.kind < 10 && Number.isInteger(value?.errno) &&
-        value.errno > 0 && value.errno <= 0x7fffffff) {
-      job.status = -value.errno
+    const errno = job.kind < 10 ? value?.errno : undefined
+    if (Number.isInteger(errno) && errno > 0 && errno <= 0x7fffffff) {
+      job.status = -errno
       return
     }
     const kind = job.kind % 10

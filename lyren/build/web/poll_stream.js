@@ -51,9 +51,10 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
     if (end) return empty
     if (!reader) {
       const source = await open({ signal: lifetime })
-      if (source === null || source?.errno !== undefined) {
+      const errno = source?.errno
+      if (source === null || errno !== undefined) {
         close()
-        return source ?? empty
+        return source === null ? empty : { errno }
       }
       if (end) {
         source.cancel(lifetime.reason).catch(() => {})

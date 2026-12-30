@@ -84,6 +84,8 @@ Promise of that value.
 | `result t u32` | Return a value of type `t` for `ok` or `{ errno: n }` for `err`, with `n` between 1 and 2147483647 |
 
 A result payload can be unit, a number from the table, a boolean or text.
+For an error, the host reads `errno` once and sends the value it checked.
+This also applies when opening a stream source or sink.
 For a binary reply use a destination as [shown below](#exchange-bytes).
 Each reply is limited to 16 KiB. Text must also fit guest text storage. Overflow
 gives `err 27` for a result and rejects `run` for a plain reply.

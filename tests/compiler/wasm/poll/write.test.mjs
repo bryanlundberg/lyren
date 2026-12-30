@@ -183,6 +183,19 @@ test('worker runs sharing an adapter each get their own writer', async () => {
   assert.deepEqual(outputs, [[0, 255, 128], [0, 255, 128]])
 })
 
+for (const stage of ['callback', 'source', 'sink']) {
+  test(stage + ' delivers the first errno without rereading it', async () => {
+    let reads = 0
+    const error = () => ({ get errno() { return ++reads } })
+    const sink = host.byteSink(stage === 'sink' ? error : assert.fail)
+    let read_chunk
+    if (stage === 'source') read_chunk = host.byteChunks(error)
+    if (stage === 'callback') read_chunk = error
+    assert.equal(await host.send(sink, { read_chunk }), 'value err 1\n')
+    assert.equal(reads, 1)
+  })
+}
+
 test('open errno reaches Lyren and rejected writes or close reject run', async () => {
   assert.equal(await host.send(host.byteSink(() => ({ errno: 28 }))), 'value err 28\n')
   for (const operation of ['open', 'write', 'close']) {
