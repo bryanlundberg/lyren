@@ -87,3 +87,67 @@ let read_written : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> match gives_integer b e node with
       | true  -> steps.add_number p (word_value b numeral) (number_form_of b e node)
       | false -> steps.add_unread p
+
+// The numeral in a field of a declared record, as in half.under after
+// let half : ratio := ratio (over := 1, under := 2), or zero. Nobody writes to such
+// a record.
+let constant_number : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match gives_integer b e node with
+    | false -> 0
+    | true  -> match constant_field b e node constant_depth with
+      | 0     -> 0
+      | value -> plain_numeral b e value
+
+let plain_numeral : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> match true with
+    | _ when numeral_node b value -> value
+    | _ when opposite (node_kind b value = tree_apply) -> 0
+    | _                                                -> typed_numeral b e value
+
+let constant_field : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node left -> (
+    let receiver := first_child b node;
+    let label    := next_sibling b receiver;
+    match constant_source b e receiver left with
+      | 0     -> 0
+      | whole -> match labeled_source b (literal_parts b e whole) label with
+        | 0     -> 0
+        | value -> constant_source b e value left
+  )
+
+// The expression that gives a declared name or a field of one its value, behind at most
+// so many names, or zero.
+let constant_source : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e written left -> (
+    let node    := unwrapped b written;
+    let meaning := marked_meaning e node;
+    match node_kind b node with
+      | _ when left = 0 -> 0
+      | 1 when opposite (names_declaration meaning) -> 0
+      | 1  -> match declared_value e meaning with
+        | 0     -> 0
+        | value -> constant_source b e value (left - 1)
+      | 26 -> constant_field b e node (left - 1)
+      | _  -> node
+  )
+
+// The first part of a record that is written out, or zero.
+let literal_parts : bytes -> bytes -> u32 -> u32 :=
+  | b e whole -> (
+    let head := first_child b whole;
+    match node_kind b whole with
+      | 7 when makes_record b e whole head ->
+        unwrapped b (next_sibling b head) |> first_child b
+      | _                                  -> 0
+  )
+
+// The value that a record gives the field with this label. One that it leaves out, or
+// takes from another record, is zero here.
+let labeled_source : bytes -> u32 -> u32 -> u32 :=
+  | b part label -> match part with
+    | 0 -> 0
+    | _ -> match field_name b part with
+      | 0    -> 0
+      | name -> match same_name b name label with
+        | true  -> field_initializer b part
+        | false -> labeled_source b (next_sibling b part) label

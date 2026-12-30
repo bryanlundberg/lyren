@@ -248,7 +248,7 @@ The settling filter begins with [reading.lyr](reading.lyr), which imports the
 [prover](../prove/README.md) and tells it what a unit computes and compares. All other
 files of the filter are in one module with it. [asking.lyr](asking.lyr) asks for the
 proofs of a unit and gives it the verdict `internal` if they are in doubt.
-[declared.lyr](declared.lyr) reads the name of a constant for it.
+[declared.lyr](declared.lyr) reads the name of a constant and a field of one.
 [measured.lyr](measured.lyr) follows the lengths of slices, vecs and texts,
 [sized.lyr](sized.lyr) that of a vec which may change,
 [field_lengths.lyr](field_lengths.lyr) those that a field holds, and the numbers of a
