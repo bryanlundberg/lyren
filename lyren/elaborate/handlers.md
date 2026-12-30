@@ -52,12 +52,15 @@ unit gets wrong.
   lend a place from around the computation of `with h (body)` where the request stands
   right in `body`, outside of a clause value or a future, and `h` is a function of the
   unit, maybe given its first inputs as in `caught 10`, that takes the computation next
-  and answers the operation. No given input keeps a loan, and the answer shows no
-  function. `h` may also be a local whose plain binding gives it such a value, as in
-  `let h := caught 10;`, if each clause of the function has an input left after the
-  given ones: then the local holds the arguments and nothing that a call made, so it
-  can outlast the scope. So may a local whose binding names such a local, and a `match`
-  whose arms each give such a value. A name there means what it meant where it was
+  and answers the operation. No given input keeps a loan, the answer shows no function,
+  and `h` raises no failure that may hold a loan, since a clause could fail with what
+  the request lent, see
+  [EFF.HANDLE.297–298](../.x/tests/effects/handlers/failing.lyr). `h` may also be a
+  local whose plain binding gives it such a value, as in `let h := caught 10;`, if
+  each clause of the function has an input left after the given ones: then the local
+  holds the arguments and nothing that a call made, so it can outlast the scope. So
+  may a local whose binding names such a local, and a `match` whose arms each give
+  such a value. A name there means what it meant where it was
   checked, so a later local of the same name changes nothing, and a name that a pattern
   of the arm binds is no function. A local may also hold clauses, as `let caught := |
   (stop cause _) -> ... | x -> x;`, also with locals of their own, if nothing that they
