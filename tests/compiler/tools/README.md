@@ -30,7 +30,7 @@ For independent builds concatenate the following in order.
 | Unit | Inputs |
 | --- | --- |
 | Policy checks | `lyren/build/native/environment.lyr`, `lyren/build/native/tools/fields.lyr`, `lyren/build/native/tools/policy.lyr`, then this directory's `policy.lyr`. Use C0 and the native filter lowerer. The program emits one LF on success and traps on a failed assertion. It also runs on Darwin using the native Darwin lowerer. |
-| Probe | LRP7 common prefix followed by `probe.lyr`. |
+| Probe | LRP7 common prefix, `lyren/build/native/environment.lyr`, `lyren/build/native/system.lyr`, then `probe.lyr`. |
 | Runner | LRP7 common prefix, `.x/native_host.lyr`, then `fixture.lyr`, `selection.lyr`, `rejection.lyr`, `filter.lyr`, `main.lyr`. |
 
 Invoke the runner as `toolchain PACKAGE PROBE FRESH_DIRECTORY`. All
@@ -38,8 +38,11 @@ three arguments must be absolute physical paths on the same filesystem.
 Use a directory outside the package. The fixtures hard-link the trusted
 package and probe to keep re-entry cheap. The test launcher uses
 `/usr/bin/env -C` to start the known driver in a controlled directory.
-The probe asks `/usr/bin/printenv` for the inherited PATH and compares
-its bytes with the expected tool directories in order. The absence probe
+The probe uses `host_folder` for the physical working directory and
+`environment_value` to look up PATH. On Linux the helper reads
+`/proc/self/environ`. On Darwin it runs `/usr/bin/printenv PATH`.
+The probe compares PATH byte for byte with the expected tool directories
+in order, leaving stdin available for the Wasm payload. The absence probe
 uses a nonblocking open without following a final symlink on either host.
 The target of each exec test passes through the driver's own launcher.
 

@@ -14,8 +14,10 @@ let main : u32 -> u32 :=
       | _ when arg_is (last, "fail127") -> process_exit 127
       | _ when arg_is (last, "argv0")   -> out (append (arg 0) (lf 0))
       | _ when arg_is (last, "cwd") -> (
-        let _ := host_exec "/bin/pwd\x00-P\x00";
-        process_exit 127
+        let room := alloc 4096;
+        let _    := io_result (host_folder room);
+        let path := record_bytes room 0 (scan_value room 0 (size room));
+        out (append path (lf 0))
       )
       | _                           -> echo_args 1 (arg_is (last, ""))
   )
@@ -44,20 +46,10 @@ let validate_input : u32 -> u32 :=
 // queried, and the validator's stdin stays available for the Wasm payload.
 let probe_path : u32 -> u32 :=
   | _ -> (
-    let fd  := io_result (host_memfd "path\x00");
-    let pid := io_result (host_fork  0);
-    match pid with
-      | 0 -> (
-        let _ := io_result (host_dup (fd, 1));
-        host_command "/usr/bin/printenv\x00PATH\x00"
-      )
-      | _ -> (
-        let _   := io_ensure (host_wait pid = 0) "Missing PATH in probe.\n";
-        let row := read_fd fd;
-        let n   := length row;
-        let _   := io_ensure (n - 1 < 32768) "Invalid PATH length.\n";
-        slice row 0 (n - 1)
-      )
+    let path := environment_value "PATH=";
+    let _    := io_ensure (0 < path) "Missing PATH in probe.\n";
+    let _    := io_ensure (length path < 32768) "Invalid PATH length.\n";
+    path
   )
 
 let consume_wasm : bytes -> u32 :=
