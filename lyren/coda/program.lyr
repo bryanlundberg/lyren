@@ -36,8 +36,9 @@ let missing_gpu   := 21
 // says that the program is for macOS, an 'E' (69) that it is for Linux on x86-64, an 'I' (73)
 // that it is a command of WASI Preview 1 and a 'J' (74) that it is one in a component, see
 // host.lyr and command.lyr. An 'R' (82) lets it have a recursion beside frames, see
-// frame_asks.lyr. Then a page-count
-// byte 1..64 can stand before the LCM4 header.
+// frame_asks.lyr. On a native target F and a little-endian word of KiB
+// select the same checks with an explicit allowance before the marked
+// image. Otherwise a page-count byte 1..64 can stand before the header.
 // 'W' enters World mode. 'B' requests a core library, optionally followed by
 // '+' and the byte length of the host buffer as one little-endian word.
 // 'A' takes the same input as 'B' and also writes the source field map.
@@ -73,8 +74,23 @@ let coda_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
 
 let coda_load_for : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
   | b e o target -> (
-    let _ := store_word o out_target_off target;
-    (mode_program, coda_load_paged b e o (read 0))
+    let _    := store_word o out_target_off target;
+    let next := read 0;
+    match next with
+      | 70 when target = target_mac   -> coda_load_frames b e o
+      | 70 when target = target_linux -> coda_load_frames b e o
+      | _                             -> (mode_program, coda_load_paged b e o next)
+  )
+
+// The target still checks the physical stack including the space taken
+// by acyclic calls. Bound the requested increment before multiplying.
+let coda_load_frames : bytes -> bytes -> bytes -> (u32, u32) :=
+  | b e o -> (
+    let kib := read_image_word 0;
+    let _   := match kib - 1 < 253952 with
+      | false -> write 256
+      | true  -> store_word o out_deep_off (kib * 1024);
+    (mode_program, coda_load_marked_from b e (read 0))
   )
 
 let coda_load_paged : bytes -> bytes -> bytes -> u32 -> u32 :=

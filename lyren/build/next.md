@@ -54,7 +54,7 @@ that names a dialect:
 
 1. `--dialect full` or `--dialect s0`, once, right behind the command, or for `exec`,
    `run` and `build` behind the mode and all of its options, such as `--memory`,
-   `--stack`, `--js` and `--workers`, but not between two of them.
+   `--stack`, `--frame-room`, `--js` and `--workers`, but not between two of them.
 2. The `.config.lyr` in the directory of the file, or the next one around it, up to the
    root of the [workspace](../std/build/README.md), which has the same field.
 3. A file outside of every workspace is in the full dialect, and a workspace that says
@@ -64,7 +64,7 @@ For a full-dialect file, write the dialect before the mode, as in
 `lyr run --dialect full --interpret hello.lyr`, or behind it, as in
 `lyr run --interpret --dialect full hello.lyr`. For an S0 file, `lyr run`
 keeps the S0 compiler and reads standard input. The file options `--interpret`,
-`--host`, `--native`, `--memory` and `--stack` require the full dialect.
+`--host`, `--native`, `--memory`, `--frame-room` and `--stack` require the full dialect.
 
 `lyr types` and `lyr profile` use the same rules for S0 files. For a loose S0 file,
 pass `--dialect s0`. Both commands also recognize the
@@ -405,8 +405,8 @@ N43 marks the first [module header](../elaborate/modules.md) past 126 closed mod
 
 ## Native programs
 
-`lyr build [--memory MIB] [--stack KIB] FILE... [--out PROGRAM]` checks the unit and
-compiles it.
+`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] FILE... [--out PROGRAM]`
+checks the unit and compiles it.
 Units inside the [direct Coda fragment](../coda/README.md) compile straight
 from checked terms through `next_coda`, `optimize`, and the host target
 (`x64_linux` to a compact static ELF on Linux, `aarch64_macos` to an arm64
@@ -490,9 +490,9 @@ lyren/compiler/examples/next/frames.lyr:12:5  error[N41] Nothing shows that this
   = help: Allow more with --stack, or nest fewer calls.
 ```
 
-The bound holds for every run, so it is more than most runs use. A small program has one of
-about 350 KiB. The generator counts the frames of a program in its module and next_coda does
-not, so a unit with a contract takes the generator, as one with `--memory` does.
+`--stack` alone selects the generator. With [`--frame-room KIB`](../coda/recursion.md)
+the direct compiler reserves that much for recursion instead of 8 MiB.
+The physical bound must still fit. A refusal stops the build.
 
 `lyr cost FILE OTHER` compiles two units with the generator and compares their programs. It
 ends with 0 if all bytes are the same, and otherwise shows both sizes and ends with 1. So an

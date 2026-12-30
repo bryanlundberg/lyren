@@ -1,6 +1,6 @@
 // lyr build [--memory MIB] FILE... [--out PROGRAM] makes a native program of a unit of
 // the full dialect, and lyr run [--memory MIB] FILE... [-- ARGUMENT...] runs it.
-// Both take --stack KIB too, see cost.lyr.
+// Both take --stack and --frame-room in KiB too, see cost.lyr.
 // next.lyr joins and checks the files. Accepted units in the direct Coda fragment
 // compile through next_coda, optimize and the host target (x64_linux on Linux,
 // aarch64_macos on Apple silicon) straight to native machine code without S0 or B0. Any
@@ -205,7 +205,8 @@ let program_input : bytes -> u32 -> native_room -> [u32] :=
       | false -> base;
     let sized := match memory with
       | usual_memory   -> literal ""
-      | asked_memory _ -> memory_text memory;
+      | asked_memory _ -> memory_text memory
+      | asked_frames n -> append (literal "F") (sep_u32 n);
     let asked   := append sized (run_request 0 stack);
     let runtime := [program_runtime 0, floats_runtime 0, workers_runtime 0];
     let texts   := own_tools [source, asked, linker, ..runtime];
@@ -342,16 +343,19 @@ let native_single : bytes -> u32 -> native_room -> u32 -> (u32, product_state) :
     let unit   := accepted_unit files source (native_aim 0);
     let plain  := valued_image files unit;
     let direct := match memory with
+      | asked_frames n -> coda_program unit (direct_image unit plain) log n stack
       | asked_memory _ -> match stack with
         | 0 -> direct_skipped direct_memory
         | _ -> direct_skipped direct_memory_stack
       | usual_memory   -> match stack with
-        | 0 -> coda_program unit (direct_image unit plain) log
+        | 0 -> coda_program unit (direct_image unit plain) log 0 0
         | _ -> direct_skipped direct_stack;
     match direct with
       | direct_object object -> (object, made_through_coda)
-      | direct_skipped why   -> generated_unit files source
-        (native_room (memory, stack)) (log, why) (unit, plain)
+      | direct_skipped why   -> match memory with
+        | asked_frames _ -> (frame_refusal files why, made_through_coda)
+        | _ -> generated_unit files source
+          (native_room (memory, stack)) (log, why) (unit, plain)
   )
 
 // lyr cost compares two units through the generator without attributing that choice to
@@ -389,13 +393,6 @@ let direct_image : accepted -> u32 -> u32 :=
       image
     )
 
-// Try the direct Coda pipeline on supported hosts; return direct_skipped on refusal.
-let coda_program : accepted -> u32 -> u32 -> direct_result :=
-  | unit plain log -> match record_byte (native_selector 0) 0 with
-      | 69 -> coda_target "x64_linux"     "PE" unit plain log
-      | 77 -> coda_target "aarch64_macos" "PM" unit plain log
-      | _  -> direct_skipped no_direct_reason
-
 // The program of a bound image through the passes of Coda, which make it several times
 // as fast as link does. It is 0 for one that asks more of the system than lift can
 // write for the host, and on hosts without a Coda lowerer here.
@@ -417,21 +414,6 @@ let native_aim : u32 -> unit_aim :=
     | 69 -> for_program
     | 77 -> for_program
     | _  -> for_value
-
-let coda_target : bytes -> bytes -> accepted -> u32 -> u32 -> direct_result :=
-  | target request unit image log -> (
-    let accepted (_, _, _, marks) := unit;
-    match coda_answer "lsp_check" (end_of marks) with
-      | direct_skipped why   -> direct_skipped why
-      | direct_object marked -> checked_target target request [marked, image] log
-  )
-
-// The request asks next_coda for a program. An E behind it says that the program is for
-// Linux on x86-64 and an M that it is for macOS, see ../coda/README.md.
-let checked_target : bytes -> bytes -> [u32] -> u32 -> direct_result :=
-  | target request texts log -> match direct_program request texts with
-    | direct_skipped why   -> direct_skipped why
-    | direct_object module -> lowered_coda target module 0 log
 
 // A native program has a second compiler. The direct one can spend its
 // budget before writing anything or during the final Wire write. Only its
@@ -458,10 +440,11 @@ let direct_program : bytes -> [u32] -> direct_result :=
 
 // Only a program with frames and a recursion that nothing bounds has to count its calls, and
 // next_coda knows that at the end. So it answers with a word of its own, and gets the
-// same request with an R, for which it never gives that word. An R is not sent twice.
+// same request with an R. Both R and F already request frame checks.
 let asks_for_depth : bytes -> u32 -> bool :=
   | request reply -> match get (request, size request - 1) with
     | 82 -> false
+    | 70 -> false
     | _  -> starts reply "unsupported recursion@"
 
 let deep_request : bytes -> bytes :=

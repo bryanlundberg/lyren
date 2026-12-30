@@ -5,19 +5,22 @@
 // --stack KIB of lyr build and lyr exec --native is a contract. The lowerer finds how deep
 // the stack of the program can get at most, see ../../coda/machine/README.md, and a unit
 // gets no program unless that fits. The generator counts the frames of a program in its
-// module, and next_coda does not. So a unit with a contract takes the generator, and link,
-// which finds no bound, is no way out for it.
+// module. --stack alone selects the generator. With --frame-room the
+// direct compiler must account for frames and meet that same contract.
+// Neither option permits a fallback to link, which finds no bound.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
-// The memory of a program: 256 MiB, or what --memory says, as a power of two in bytes.
+// --memory sets generator memory as a power of two in bytes. The
+// alternative --frame-room sets the direct recursion allowance in KiB.
 // A small Linux machine starts a program of 256 MiB and refuses one that asks for more
 // than it has. Memory that nobody touches costs nothing. A program with other workers has
 // 15 MiB unless --memory asks for a size, which 32 more tells the generator.
 let memory_choice := (
   | usual_memory
   | asked_memory u32
+  | asked_frames u32
 )
 
 // What a program may take: its memory, and the KiB of its stack or 0 if nobody asked.
@@ -79,21 +82,39 @@ let room_options : u32 -> (native_room, u32) :=
   | at -> (
     let (early, next)   := stack_option at;
     let (memory, after) := memory_option next;
-    match early with
-      | 0 -> (
-        let (late, files) := stack_option after;
-        (native_room (memory, late), files)
-      )
-      | _ -> (native_room (memory, early), after)
+    let (stack, files) := match early with
+      | 0 -> stack_option after
+      | _ -> (early, after);
+    let word     := option files;
+    let separate := "Choose either --frame-room or --memory.";
+    let _        := match memory with
+      | asked_frames _ -> match true with
+        | _ when matches word "--frame-room" -> fail "Give --frame-room only once."
+        | _ when matches word "--memory"     -> fail separate
+        | _                                  -> 0
+      | asked_memory _ -> match matches word "--frame-room" with
+        | true  -> fail separate
+        | false -> 0
+      | usual_memory   -> 0;
+    (native_room (memory, stack), files)
   )
 
 let memory_option : u32 -> (memory_choice, u32) :=
-  | at -> match matches (option at) "--memory" with
-    | false -> (usual_memory, at)
-    | true  -> (
+  | at -> match option at with
+    | word when matches word "--frame-room" -> (
+      let value := option (at + 1);
+      let kib   := match value with
+        | 0 -> 0
+        | _ -> read_count value 0 0;
+      let _ := ensure (kib - 1 < 253952)
+        "Expected --frame-room with a number of KiB from 1 to 253952.";
+      (asked_frames kib, at + 2)
+    )
+    | word when matches word "--memory"     -> (
       let power := option (at + 1) |> memory_power;
       (asked_memory power, at + 2)
     )
+    | _                                     -> (usual_memory, at)
 
 let memory_power : u32 -> u32 :=
   | mib -> match mib with
@@ -110,10 +131,48 @@ let memory_text : memory_choice -> u32 :=
   | choice -> (
     let power := match choice with
       | usual_memory   -> 28
-      | asked_memory n -> n + 32;
+      | asked_memory n -> n + 32
+      | asked_frames _ -> fail "--frame-room requires direct native compilation.";
     let byte := alloc 1;
     let _    := put (byte, 0, power);
     literal byte
+  )
+
+// PE and PM try the ordinary path first. An explicit frame budget
+// requests the checked path from the start, even without --stack.
+let coda_program : accepted -> u32 -> u32 -> u32 -> u32 -> direct_result :=
+  | unit image log kib stack -> (
+    let accepted (_, _, _, marks) := unit;
+    let limits := (kib, stack, log);
+    match record_byte (native_selector 0) 0 with
+      | 69 -> coda_target "x64_linux"     "PE" "PEF" (marks, image) limits
+      | 77 -> coda_target "aarch64_macos" "PM" "PMF" (marks, image) limits
+      | _  -> direct_skipped no_direct_reason
+  )
+
+let coda_target :
+  bytes -> bytes -> bytes -> (u32, u32) -> (u32, u32, u32) -> direct_result :=
+  | target plain framed (marks, image) (kib, stack, log) ->
+    match coda_answer "lsp_check" (end_of marks) with
+      | direct_skipped why   -> direct_skipped why
+      | direct_object marked -> (
+        let input  := [marked, image];
+        let result := match kib with
+          | 0 -> direct_program plain input
+          | _ -> direct_program framed [sep_u32 kib, ..input];
+        match result with
+          | direct_skipped why   -> direct_skipped why
+          | direct_object module -> lowered_coda target module stack log
+      )
+
+// A frame request cannot fall back to a generator with a fixed capacity.
+let frame_refusal : bytes -> direct_reason -> u32 :=
+  | files why -> (
+    let lead := literal "--frame-room requires direct native compilation";
+    let note := direct_note files why;
+    match length note with
+      | 0 -> fatal 0 0 lead
+      | _ -> fatal 0 0 (cat lead (literal " but ") note)
   )
 
 let stack_option : u32 -> (u32, u32) :=

@@ -12,12 +12,33 @@ run. This page says what a [program](README.md) does then. The code is in
 | Frames, and a cycle with a call that waits | `unsupported recursion@<offset>`. With an `R` behind the request it gets a module | `Not completed: the call stack is full`, status 3 |
 
 Only the graph of all calls shows whether a unit has frames and such a cycle, and then all
-functions are written. So `lyr build` asks a second time, with the `R`. A unit that `P`
+functions are written. By default `lyr build` asks a second time, with the `R`. A unit that `P`
 accepts never gets one, and its module stays as it was.
+
+## Choosing the room
+
+For one full-dialect unit on Linux x86-64 or macOS arm64, use
+`lyr build --frame-room 65536 main.lyr` to allow 64 MiB for recursion.
+`lyr run` and `lyr exec --native` accept the same option. The count is
+1 to 253,952 KiB. This replaces the 8 MiB allowance below. The 64 KiB
+check before entry stays the same, so very small allowances can stop
+the first call. A unit without a function that asks needs no extra room.
+
+This option requires direct native compilation. It cannot be combined
+with `--memory`, separate compilation or a Wasm target. A refusal stops
+the build. The physical stack including acyclic calls and exit reserve
+must still fit the target and any [`--stack` contract](../build/next.md#what-a-program-costs).
+A larger logical allowance can exceed that bound or leave less room for
+the heap. The native cache key includes both values.
+
+The driver sends `PEF` on Linux or `PMF` on macOS, followed by the count
+in KiB as one little-endian 32-bit word and the usual marked image.
+This selects the checks on the first request. No second request adds
+another allowance.
 
 ## The question
 
-With an `R` a function that can wait for itself starts with a question:
+With `R` or `F` a function that can wait for itself starts with a question:
 
 ```text
 @down(%0: i32) → i32 {
@@ -43,7 +64,7 @@ With an `R` a function that can wait for itself starts with a question:
   least, also that of a function that keeps nothing in memory, since the
   [bound of the stack](../../coda/machine/README.md#the-bound-of-the-stack) counts the charges.
   That is enough for 130,000 small calls. A lowerer refuses a program whose stack would be
-  larger than 248 MiB, and the generator takes it.
+  larger than 248 MiB, and only the default path can then try the generator.
 
 ## Who asks
 
