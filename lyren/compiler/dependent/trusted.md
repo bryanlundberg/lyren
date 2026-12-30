@@ -511,6 +511,12 @@ lag 2, comparing the last two types reaches `nat -> bool` and `bool`
 through 511 pairs of domains. Keeping the general conversion frame as well
 ran out of stack before reporting the mismatch at x.
 
+With lag 2, each step into both inputs subtracts two from both indices.
+At n = 2,048 the wrong result still reaches E38 after 1,023 steps.
+At n = 2,304 it stops with E39 before the comparison can decide.
+Both identities check. The [level replay](../../../tests/compiler/levels/README.md#controls)
+also tests the reserve with two separately built but equal types.
+
 When opening both bodies, the checker saves the arena cursor before
 requesting a key. As in [function eta](#function-eta), the first new
 record must be a variable. [`bind_both`](kernel_calls.lyr) checks the
