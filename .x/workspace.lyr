@@ -104,9 +104,8 @@ let filter_spec : u32 -> (bytes, u32) :=
   | 14 -> (
     let api := cat (src_path "memory.lyr\t") (lsp_common 0) (lsp_path "spelling.lyr\t");
     let msg := append (src_path "messages.lyr\t") (literal "lyren/std/text/utf8.lyr\t");
-    let out := src_path "excerpt.lyr\t";
-    let map := src_path "diagnostic_lines.lyr\t";
-    ("diagnostics", cat api msg (cat out map (src_path "diagnostics.lyr")))
+    let out := build_names "excerpt diagnostic_lines";
+    ("diagnostics", cat api msg (append out (src_path "diagnostics.lyr")))
   )
   | 15 -> ("lsp_server", lsp_path "server.lyr")
   | 16 -> ("lsp_render", lsp_path "render.lyr")
@@ -146,13 +145,22 @@ let process_sources : u32 -> u32 :=
   | _ -> src_path "native/records.lyr\t"
 
 let system_sources : u32 -> u32 :=
-  | _ -> append (src_path "native/environment.lyr\t") (src_path "native/system.lyr\t")
+  | _ -> build_names "native/environment native/system"
+
+let build_names : bytes -> u32 :=
+  | names -> source_names "lyren/build/" names
+
+let cli_names : bytes -> u32 :=
+  | names -> source_names "lyren/cli/" names
+
+let tool_names : bytes -> u32 :=
+  | names -> source_names "lyren/build/native/tools/" names
 
 let tool_module : bytes -> u32 :=
   | name -> append (src_path "native/tools/") (literal name)
 
 let tool_bridge : u32 -> u32 :=
-  | _ -> source_names "lyren/build/native/tools/" "argv digest fields bridge"
+  | _ -> tool_names "argv digest fields bridge"
 
 // The build tests count the tools that their driver runs, so it traces them.
 // The driver of a package does not name them.
@@ -173,39 +181,31 @@ let driver_inputs : driver_log -> bytes -> u32 :=
     let observer := match tools with
       | muted  -> src_path "native/quiet.lyr\t"
       | traced -> src_path "tests/trace.lyr\t";
-    let graph   := src_path "workspace_graph.lyr\t";
-    let members := append graph (src_path "module_lanes.lyr\t");
-    let entry   := cat observer (src_path "component.lyr\t") members;
-    let pool  := append (literal "lyren/cli/pool.lyr\t") (src_path "lint_tasks.lyr\t");
-    let tasks := append pool  (src_path "lint_groups.lyr\tlyren/build/rules.lyr\t");
-    let packages := append tasks (src_path "packages.lyr\t");
-    let plans    := source_names "lyren/build/" "budget plans optimize workspace";
-    let units    := source_names "lyren/build/" "single dialect written";
-    let modules  := cat plans units packages;
-    let formats  := source_names
+    let graph   := build_names "component workspace_graph module_lanes";
+    let entry   := append observer graph;
+    let pool    := literal "lyren/cli/pool.lyr\t";
+    let tasks   := build_names "lint_tasks lint_groups rules packages";
+    let plans   := build_names "budget plans optimize workspace single dialect written";
+    let modules := cat plans pool tasks;
+    let formats := source_names
       "lyren/" "fmt/command fmt/workspace fmt/markdown fmt/texts docs/command";
     let fuzzing := source_names "lyren/fuzz/" "command native";
     let filters := append formats fuzzing;
-    let starts  := source_names
-      "lyren/cli/" "runtime usage editor unit links named joined next unimported";
-    let debug := "dap_state dap_messages dap_unit dap_run dap";
-    let modes := source_names "lyren/cli/" "cost proofs program separate webassembly world poll jspi"
-      |> append (append starts (source_names "lyren/cli/" debug));
+    let starts  := cli_names
+      "runtime usage editor unit links named joined next unimported";
+    let debug   := cli_names "dap_state dap_messages dap_unit dap_run dap";
+    let run     := cli_names "cost proofs program separate webassembly world poll jspi";
+    let modes   := cat starts debug run;
     let repairs :=
       "import_lines kept improved fix expand complete reparse test_command";
-    let changes   := "lanes steps ci profile coverage mutation changed_runs";
-    let slow      := source_names "lyren/cli/" "full_suites native_changes project";
-    let run_files := append (source_names "lyren/cli/" changes) slow;
-    let repairing := append (source_names "lyren/cli/" repairs) run_files;
-    let runtime   := append modes repairing;
-    let naming    := literal "lyren/syntax/reorder.lyr\tlyren/syntax/names.lyr\t";
-    let linted    := append naming (literal "lyren/lint/command.lyr\t");
-    let actions   := append (src_path "new.lyr\t") (src_path "commands.lyr\t");
-    let commands  := cat (append runtime linted) filters actions;
-    let keys      := source_names "lyren/build/"
+    let changes  := "lanes steps ci profile coverage mutation changed_runs";
+    let slow     := cli_names "full_suites native_changes project";
+    let runtime  := cat modes (cli_names repairs) (append (cli_names changes) slow);
+    let linted   := source_names "lyren/" "syntax/reorder syntax/names lint/command";
+    let commands := cat (append runtime linted) filters (build_names "new commands");
+    let keys     := build_names
       "body_keys shared_cache http_cache cache_selection test_results receipts";
-    let last := source_names "lyren/build/"
-      "trace checkpoint lease coordinator worker toolchain";
+    let last  := build_names "trace checkpoint lease coordinator worker toolchain";
     let chain := cat modules keys last;
     let body  := append commands (literal "lyren/cli/main.lyr");
     cat host entry (append chain body)
@@ -214,16 +214,10 @@ let driver_inputs : driver_log -> bytes -> u32 :=
 let driver_sources : driver_log -> u32 :=
   | tools -> driver_inputs tools "native/linux.lyr\t"
 
-let lsp_native : bytes -> u32 :=
-  | leaf -> append (lsp_path "native/") (literal leaf)
-
 let lsp_sources : u32 -> u32 :=
   | _ -> (
-    let header := lsp_native "memory.lyr\t";
-    let input  := append (lsp_native "framing.lyr\t") (lsp_native "documents.lyr\t");
-    let asked  := append (lsp_native "filters.lyr\t") (lsp_native "typed.lyr\t");
-    let tools  := append asked (lsp_native "render.lyr\t");
-    cat (append header input) tools (lsp_native "session.lyr")
+    let names := "memory framing documents filters typed render";
+    append (source_names "lyren/lsp/native/" names) (lsp_path "native/session.lyr")
   )
 
 let next_syntax_path : bytes -> u32 :=
@@ -231,16 +225,23 @@ let next_syntax_path : bytes -> u32 :=
 
 // Each name of a list separated by single spaces, as the path of a source
 // below dir followed by TAB. A list spells the directory and suffix once.
+// Count the bytes on the way down these short lists. Fill a single
+// record on the way back, without copying any suffix into a new one.
 let source_names : bytes -> bytes -> u32 :=
-  | dir names -> source_names_from dir names (literal names) 0
+  | dir names -> source_names_from dir names 0 0
 
 let source_names_from : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | dir names list i -> (
-    let end  := source_name_end names i;
-    let path := cat (literal dir) (slice list i end) (literal ".lyr\t");
-    match size names - end with
-      | 0 -> path
-      | _ -> append path (source_names_from dir names list (end + 1))
+  | dir names i at -> (
+    let end    := source_name_end names i;
+    let suffix := ".lyr\t";
+    let next   := at + size dir + (end - i) + size suffix;
+    let paths  := match size names - end with
+      | 0 -> reserve next
+      | _ -> source_names_from dir names (end + 1) next;
+    let base := write_store (paths + 4 + at) dir 0 (size dir);
+    let tail := write_store base names i (end - i);
+    let _    := write_store tail suffix 0 (size suffix);
+    paths
   )
 
 let source_name_end : bytes -> u32 -> u32 :=
@@ -425,14 +426,12 @@ let tool_file : u32 -> u32 -> u32 -> bytes -> u32 :=
 
 let tool_source : u32 -> u32 -> u32 -> bytes -> u32 :=
   | work dir writers query -> (
-    let binding := checker_binding dir;
-    let core    := source_names "lyren/build/native/tools/" "argv digest policy";
-    let host    := cat core (tool_module query) (tool_module "output.lyr\t");
-    let tools   := cat host (tool_module "command.lyr\t") (tool_module "checker.lyr\t");
-    let stores  := source_names "lyren/build/native/tools/" "http store module";
-    let listing := append tools stores;
-    let paths   := append (src_path "native/paths.lyr\t") (tool_module "select.lyr\t");
-    let projects := cat paths (tool_module "project.lyr\t") (tool_module "lock.lyr\t");
+    let binding  := checker_binding dir;
+    let core     := tool_names "argv digest policy";
+    let tools    := tool_names "output command checker http store module";
+    let listing  := cat core (tool_module query) tools;
+    let paths    := src_path "native/paths.lyr\t";
+    let projects := append paths (tool_names "select project lock");
     let helpers  := cat listing projects (tool_module "main.lyr");
     let body     := unit_of work writers "tools_body" helpers;
     let system   := system_sources 0;
