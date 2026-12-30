@@ -94,11 +94,20 @@ counterexamples](../../tests/compiler/coda/graph/forward.md#rectangular-sums).
 
 The same [header and latch checks](box_sums.lyr) also admit
 `0 ≤ k < j < i < n` and nests of two to eight indices. Each bound can
-be fixed or name any enclosing index directly. These dependencies form
-a forest. Each fixed bound starts a tree, and an index used as a bound
-is the parent of that axis. Every bound is fixed for one invocation
-of its loop, so the same termination argument applies. Require unit
-steps and disable the dense row-major shortcut when row lengths vary.
+be fixed, an enclosing index x, or x + 1 in either operand order. At
+every visit to the inner loop, x is strictly below its own unsigned
+word bound. Its successor therefore fits even if that bound is 2³² − 1.
+This argument does not cover larger offsets or the running sum.
+
+The dependencies form a forest. Each fixed bound starts a tree, and
+each dependent axis has the index in its bound as its parent. Every
+bound is fixed for one invocation of its loop. Require unit steps and
+disable the dense row-major shortcut when row lengths vary.
+
+After jump threading an inner exit may return directly to the enclosing
+header. Check both arguments on that edge, the enclosing index plus one
+and the final inner sum. Count headers as the walk visits them, charging
+one additional block for each separate latch and the final return.
 
 Expand each monomial from the innermost variable out. In the binomial
 basis, multiplying by x and summing over x have simple coefficient rules.
@@ -111,8 +120,13 @@ coefficient one. At a parent start with the product of its children's
 polynomials. For each occurrence of its index multiply by that index,
 then sum once. The [coefficient rows](binomial.lyr) use word arithmetic.
 
-Two children with the same parent use the same bound x. To multiply
-their sums, count pairs of subsets of an x-element set by the size of
+For an inclusive child, substitute x + 1 for x in its sum using
+`C(x+1,k) = C(x,k) + C(x,k-1)`. Update coefficients from low to high.
+Keep the resulting constant term in sibling products and evaluate
+C(n,1) at the root. A row at x = 0 may already contribute.
+
+Two children with the same parent now have sums in the same variable x.
+To multiply them, count pairs of subsets of an x-element set by the size of
 their union. For each k from max(i,j) to i+j the product C(x,i) C(x,j)
 contributes
 

@@ -1,7 +1,7 @@
 // Exact polynomial sums in the binomial basis for box_sums. Row k
 // holds nine coefficients and the degree. A fresh row of degree zero
-// is the empty product. Every attached child contributes a sum with
-// zero constant term and increases the degree bound by at least one.
+// is the empty product. Every attached child increases the degree
+// bound by at least one, even if its sum has a constant term.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -20,8 +20,8 @@ let {pub} degree : bytes -> u32 -> u32 :=
 
 // Multiply the product of the children by x to the given power,
 // then sum over x. Reserve one degree for the summation itself.
-let {pub} summed : bytes -> u32 -> u32 -> u32 :=
-  | b k power -> (
+let {pub} summed : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b k power inclusive -> (
     let d := degree b k;
     let p := row k;
     match d + power + 1 with
@@ -31,6 +31,9 @@ let {pub} summed : bytes -> u32 -> u32 -> u32 :=
           | 0 -> store4 b p 1
           | _ -> 0;
         let _ := raise b p d power;
+        let _ := match inclusive with
+          | false -> 0
+          | true  -> shift b p n;
         let _ := store b (p + 36) n;
         n
       )
@@ -60,6 +63,16 @@ let change : bytes -> u32 -> u32 -> bool -> u32 :=
       change b at (k - 1) times
     )
 
+// For an inclusive upper bound substitute x+1 for x after summing.
+// C(x+1,k) = C(x,k) + C(x,k-1). Ascend to preserve the next term.
+let shift : bytes -> u32 -> u32 -> u32 :=
+  | b p left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := store4 b p (load4 b p + load4 b (p + 4));
+      shift b (p + 4) (left - 1)
+    )
+
 // Siblings share a variable. Multiply their polynomials before
 // summing over it. A parent needs at least one further summation.
 let {pub} attach : bytes -> u32 -> u32 -> bool :=
@@ -87,9 +100,12 @@ let {pub} attach : bytes -> u32 -> u32 -> bool :=
 // have index above k. The descending write can reuse the first row.
 let product : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b a c k -> match k with
-    | 0 -> 0
+    | 0 -> store4 b a (load4 b a * load4 b c)
     | _ -> (
-      let _ := pairs b a c k k k 0 |> store4 b (a + 4 * k);
+      // Only (0,k) and (k,0) can involve a constant here.
+      let x := load4 b a * load4 b (c + 4 * k);
+      let y := load4 b c * load4 b (a + 4 * k);
+      let _ := pairs b a c k k k (x + y) |> store4 b (a + 4 * k);
       product b a c (k - 1)
     )
 
@@ -109,3 +125,14 @@ let choose : u32 -> u32 -> u32 :=
   | n r -> match r with
     | 0 -> 1
     | _ -> choose (n - 1) (r - 1) * n / r
+
+// Inverses of the odd parts of k! for k between one and eight.
+let {pub} inverse : u32 -> u32 :=
+  | k -> match k with
+    | 1 -> 1
+    | 2 -> 1
+    | 3 -> 2863311531
+    | 4 -> 2863311531
+    | 5 -> 4008636143
+    | 6 -> 2767867813
+    | _ -> 4076810227

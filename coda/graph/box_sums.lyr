@@ -32,6 +32,7 @@ let env.package.graph.stand
 // final result and axis count. Each axis holds its index, bound
 // and its first five power sums. The last cell in each 16-byte
 // row holds the parent axis plus one, or zero for a fixed bound.
+// Add 16 for a bound one past an enclosing index.
 // The last cell of axis 8 marks a dependence. Rows end at +152,
 // pending factors at +412, eight binomial rows at +736 and eight
 // caches of nine basis terms at +880, before the first temporary.
@@ -62,8 +63,7 @@ let plain : bytes -> u32 -> u32 -> bool :=
 
 let {pub} find : bytes -> u32 -> u32 -> u32 -> bool :=
   | b f count values -> match true with
-    | _ when 12 < count - 6 -> false
-    | _ when count % 2 = 1  -> false
+    | _ when 13 < count - 5 -> false
     | _ when 128 < values   -> false
     | _ when misses (load4 b (code.results b f) = 1) -> false
     | _ -> (
@@ -72,7 +72,9 @@ let {pub} find : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when misses (load b at = 23) -> false
         | _ when misses (plain b (code.after_list b (flow.start b 0)) at) -> false
         | _ -> (
-          let _ := store b (plan + 6) (count / 2 - 1);
+          // Count the headers and exits, excluding entry and update.
+          let _ := store b (plan + 4) (count - 2);
+          let _ := store b (plan + 6) 0;
           let _ := clear b (axis 0) (axis 9);
           header b (at + 2) 0 0
         )
@@ -83,25 +85,33 @@ let literal : bytes -> u32 -> u32 -> bool :=
     | false -> false
     | true  -> stand.word_of b v = n
 
+let incremented : bytes -> u32 -> u32 :=
+  | b v -> (
+    let d := stand.definition b v;
+    match stand.is_operation b d 1 with
+      | false -> 65535
+      | true  -> (
+        let x := load b (d + 2);
+        let y := load b (d + 4);
+        match true with
+          | _ when literal b y 1 -> x
+          | _ when literal b x 1 -> y
+          | _                    -> 65535
+      )
+  )
+
 // An unsigned i < n with i starting at zero and incremented by one
 // exits at n, even when n is the largest word.
 let latch : bytes -> u32 -> u32 -> bool :=
   | b end h -> match true with
     | _ when misses (load b end = 23)                -> false
     | _ when misses (load4 b (end + 2) = h + 131072) -> false
-    | _ -> (
-      let i := flow.first_value b h;
-      let d := stand.definition b (load b (end + 6));
-      match stand.is_operation b d 1 with
-        | false -> false
-        | true  -> match load b (d + 2) with
-          | x when x = i              -> literal b (load b (d + 4)) 1
-          | x when load b (d + 4) = i -> literal b x 1
-          | _                         -> false
-    )
+    | _ -> incremented b (load b (end + 6)) = flow.first_value b h
 
 // An inner limit can name any earlier axis. Every dependence
 // points outward, so a reverse walk visits children before parents.
+// Inside the body an enclosing index is strictly below a word bound.
+// Its successor still fits, even if that bound is the largest word.
 let dependent : bytes -> bool :=
   | b -> load b (axis 8 + 14) = 1
 
@@ -109,13 +119,18 @@ let bound : bytes -> u32 -> u32 -> bool :=
   | b k n -> match true with
     | _ when n < flow.first_value b 1 -> true
     | _ when stand.is_i32_literal b n -> true
-    | _ -> match coordinate b n 0 with
-      | p when p < k -> (
-        let _ := store b (axis k + 14) (p + 1);
-        let _ := store b (axis 8 + 14) 1;
-        true
-      )
-      | _            -> false
+    | _ -> (
+      let (p, offset) := match coordinate b n 0 with
+        | j when j < k -> (j, 0)
+        | _            -> (coordinate b (incremented b n) 0, 16);
+      match p < k with
+        | false -> false
+        | true  -> (
+          let _ := store b (axis k + 14) (p + 1 + offset);
+          let _ := store b (axis 8 + 14) 1;
+          true
+        )
+    )
 
 let header : bytes -> u32 -> u32 -> u32 -> bool :=
   | b edge parent k -> (
@@ -124,6 +139,7 @@ let header : bytes -> u32 -> u32 -> u32 -> bool :=
     let at    := flow.ending      b h;
     let i     := flow.first_value b h;
     match true with
+      | _ when k = 8 -> false
       | _ when h = 0 -> false
       | _ when misses (load b (edge + 2) = 2)           -> false
       | _ when misses (literal b (load b (edge + 4)) 0) -> false
@@ -144,10 +160,32 @@ let header : bytes -> u32 -> u32 -> u32 -> bool :=
               | true  -> (
                 let first := at + 10;
                 let _     := store4 b (axis k) (i + 65536 * n);
+                let _     := store b (plan + 6) (k + 1);
                 edges b h parent k first (code.after_edge b first) (load b (at + 6))
               )
           )
       )
+  )
+
+// Threading can turn a jump through a latch into an edge straight
+// back to the parent. Check both arguments on either path.
+let returning : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b exit parent s -> (
+    let n   := load b exit;
+    let end := flow.ending b n;
+    match true with
+      | _ when 0 < load b (exit + 2) -> match true with
+        | _ when parent = 0 -> false
+        | _ when misses (load4 b exit = parent + 131072) -> false
+        | _ when misses (load b (exit + 6) = s)          -> false
+        | _ -> incremented b (load b (exit + 4)) = flow.first_value b parent
+      | _ when 0 < load b (flow.start b n)               -> false
+      | _ when misses (plain b (flow.start b n + 2) end) -> false
+      | _ when parent = 0 -> match load4 b end with
+        | 65558 -> load b (end + 4) = s
+        | _     -> false
+      | _ when latch b end parent -> load b (end + 8) = s
+      | _                         -> false
   )
 
 let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -155,25 +193,21 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let (body, exit) := match key with
       | 0 -> (other, first)
       | _ -> (first, other);
-    let s     := flow.first_value b h + 1;
-    let n     := load b exit;
-    let end   := flow.ending b n;
-    let right := match parent with
-      | 0 -> match load4 b end with
-        | 65558 -> load b (end + 4) = s
-        | _     -> false
-      | _ -> match latch b end parent with
-        | false -> false
-        | true  -> load b (end + 8) = s;
+    let s      := flow.first_value b h + 1;
+    let blocks := match load b (exit + 2) with
+      | 0 -> 2
+      | _ -> 1;
+    let left := load b (plan + 4);
     match true with
-      | _ when misses right                -> false
-      | _ when 0 < load b (exit + 2)       -> false
-      | _ when 0 < load b (flow.start b n) -> false
-      | _ when misses (plain b (flow.start b n + 2) end) -> false
-      | _ when k + 1 = load b (plan + 6)                 -> update b body h s
-      | _ when misses (load b (body + 2) = 2)            -> false
-      | _ when misses (load b (body + 6) = s)            -> false
-      | _                                                -> header b body h (k + 1)
+      | _ when left < blocks -> false
+      | _ when misses (returning b exit parent s) -> false
+      | _ when left = blocks -> update b body h s
+      | _ when misses (load b (body + 2) = 2) -> false
+      | _ when misses (load b (body + 6) = s) -> false
+      | _ -> (
+        let _ := store b (plan + 4) (left - blocks);
+        header b body h (k + 1)
+      )
   )
 
 let update : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -485,16 +519,6 @@ let odds : bytes -> u32 -> u32 -> u32 -> u32 :=
       pair b 3 total y |> odds b n (k - 2)
     )
 
-// Inverses of the odd parts of k! for k between two and eight.
-let inverse : u32 -> u32 :=
-  | k -> match k with
-    | 2 -> 1
-    | 3 -> 2863311531
-    | 4 -> 2863311531
-    | 5 -> 4008636143
-    | 6 -> 2767867813
-    | _ -> 4076810227
-
 let basis : bytes -> u32 -> u32 -> u32 :=
   | b root k -> (
     let p := plan + 736 + 18 * root + 2 * k;
@@ -502,6 +526,7 @@ let basis : bytes -> u32 -> u32 -> u32 :=
       | 0 -> (
         let n := input b (load b (axis root + 2));
         let v := match k with
+          | 1 -> n
           | 2 -> moment b root 1
           | _ when k % 2 = 1 -> (
             let x := pair b 2 n (node b 0 (k - 1) 0);
@@ -516,18 +541,18 @@ let basis : bytes -> u32 -> u32 -> u32 :=
 
 let evaluate : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b root k sum -> match k with
-    | 1 -> sum
+    | 0 -> sum
     | _ -> match load4 b (binomial.row root + 4 * k) with
       | 0 -> evaluate b root (k - 1) sum
       | c -> (
-        let x    := node b 0 (c * inverse k) 0;
+        let x    := node b 0 (c * binomial.inverse k) 0;
         let part := pair b 3 (basis b root k) x;
         pair b 1 part sum |> evaluate b root (k - 1)
       )
 
 // At a fixed bound the tree is independent of all remaining axes.
-// Use the existing power sums for isolated axes. Other roots have
-// at least two summations, so C(n,2) is their first possible term.
+// Use the existing power sums for isolated axes. Inclusive children
+// can contribute at index zero, giving the root a C(n,1) term.
 let forest : bytes -> u32 -> u32 -> u32 :=
   | b powers scale -> (
     let count := load b (plan + 6);
@@ -544,7 +569,7 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
       let parent   := load b (axis k + 14);
       let degree   := match parent + binomial.degree b k with
         | 0 -> 0
-        | _ -> binomial.summed b k exponent;
+        | _ -> binomial.summed b k exponent (16 < parent);
       match degree with
         | 9 -> 65535
         | 0 -> (
@@ -557,7 +582,7 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
           let v := evaluate b k degree (node b 0 0 0);
           pair b 3 total v |> collect b powers k
         )
-        | _ -> match binomial.attach b k (parent - 1) with
+        | _ -> match binomial.attach b k (parent % 16 - 1) with
           | false -> 65535
           | true  -> collect b powers k total
     )

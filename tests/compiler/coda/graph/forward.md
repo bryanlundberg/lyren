@@ -460,6 +460,22 @@ two sums before adding m. Use the same forward differences as above
 for each tree separately to check the [wide results](modules/forest_sums_closed.coda).
 Attaching another child to either saturated tree must keep the loops.
 
+## Inclusive sums
+
+In [inclusive_sums](modules/inclusive_sums.coda), `rise` counts pairs
+with 0 ≤ j ≤ i < n. The increment in its bound has the literal first.
+Add C(n+1,2) to the seed. For n = 2³² − 1 this adds 2³¹ modulo 2³².
+In `layers` subtract C(n+2,3) for 0 ≤ k ≤ j ≤ i < n. Both inner exits
+carry the next index and the sum straight to the enclosing header.
+Changing either argument or skipping the parent must keep the loops.
+
+In `twigs` both j and k run through i, contributing (i+1)² per row.
+Add n(n+1)(2n+1)/6 to the seed. Even n = 1 needs the product of the
+two constant terms. Evaluate these formulas before reducing to a word.
+Compare the [closed forms](modules/inclusive_sums_closed.coda),
+[edits](forwarding.txt), [calls](field_actions.txt) and
+[instruction counts](remaining_steps.txt).
+
 ## Calls through parameters
 
 In [propagated_stores](modules/propagated_stores.coda), `relay` calls
