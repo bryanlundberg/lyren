@@ -50,6 +50,34 @@ counting uses of the inserted endpoints exhausted the arena at 191,555
 records (`E39@312`). The depth 16 checks are new results, so compare
 elapsed times only at depths where both revisions finish successfully.
 
+## Cache keys
+
+K counts calls to [`application_key`](../../lyren/compiler/dependent/substitution.lyr)
+in the probe, including substitutions, comparisons and kernel replay.
+Run the script below on both revisions to compare the same inputs.
+The C, S, P, hit and record counts above stayed the same.
+
+| Source | K at `8dbc829141` | K with direct lookup |
+| --- | ---: | ---: |
+| pair | 2 | 2 |
+| pair-late | 0 | 0 |
+| path4 | 2883 | 2083 |
+| path8 | 6055 | 4309 |
+| path-late | 1477 | 958 |
+| path16 | 13411 | 9661 |
+| path16-late | 3267 | 2142 |
+
+An application stores its key and result in its own record. Substitution
+used to compute a key for a separate cell first, even though
+[`keeps`](../../lyren/compiler/dependent/arena.lyr) excludes applications.
+Apply just the change to `substitution.lyr` first to measure that lookup.
+On path16 the count drops to 10,276. The
+[kernel](../../lyren/compiler/dependent/kernel.lyr) saves the other 615
+by using the value it just found for a whole application or its prefix.
+The [shared application test](../../tests/compiler/evidence/rows.lyr)
+uses both forms and checks that switching the first argument still changes
+the result type.
+
 ## Reproduce
 
 Run `./x boot` first. In Bash from the repository root, build the ordinary
@@ -83,6 +111,10 @@ sed '
   /^let {super} subst :/,/^$/ {
     /let kind := tag_of b term;/i\
       let _ := arena.observe 83 env term 0;
+  }
+  /^let {super} application_key :/,/^$/ {
+    /let prefix := arena.load32 b 52;/a\
+    let _ := arena.observe 75 prefix key 0;
   }
   /:= arena.store32 b (root + 4) (visits + 1);/a\
         let _ := arena.observe_match env x y kind;
@@ -129,19 +161,21 @@ for name in pair pair-late path4 path8 path-late path16 path16-late; do
       $1=="#R" { epoch++ }
       $1=="#N" { if (!nodes) base=$2; nodes++; if (peak<$2) peak=$2 }
       $1=="#H" { hits++ }
+      $1=="#K" { keys++ }
       $1~/^#[CSP]$/ {
         n[$1]++
         if (seen[epoch,$0]++) repeated[$1]++
       }
       END {
         if (!nodes || !n["#C"] || !n["#S"]) exit 1
-        printf "C=%d/%d S=%d/%d P=%d/%d H=%d N=%d peak=%d\n",
+        printf "C=%d/%d S=%d/%d P=%d/%d H=%d K=%d N=%d peak=%d\n",
           n["#C"], repeated["#C"], n["#S"], repeated["#S"],
-          n["#P"], repeated["#P"], hits, nodes, 1+(peak-base)/20
+          n["#P"], repeated["#P"], hits, keys, nodes, 1+(peak-base)/20
       }' "$trace"
   done
 done
 test "$(grep -c '^#P ' "$u/path8.probe")" -lt "$(grep -c '^#P ' "$u/path8.walk")"
 grep -q '^#H ' "$u/path8.probe"
+grep -q '^#K ' "$u/path8.probe"
 test "$(grep -c '^#H ' "$u/path8.walk")" = 0
 ```
