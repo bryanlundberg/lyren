@@ -1,7 +1,8 @@
 # Quality of compile errors
 
-Agents score what `lyr check` says about 30 programs with one mistake each. Nine of the
-mistakes come from recorded sessions, where agents wrote programs and had to repair them.
+Agents score what `lyr check` says about 33 programs with one mistake each. Nine
+mistakes come from recorded writing sessions and
+[three](history.md#rounds-17-and-18-30-december-2026) from a language review.
 The scores say which messages to improve first. They are only worth something if the
 [rubric](rubric.md) is, so each round also measures the rubric, and the report says what
 to change in it. [history.md](history.md) records what each round changed and why.
@@ -38,8 +39,9 @@ The *held* cases show whether a change of the rubric also helps where nobody loo
 
 ## Run a round
 
-You need Linux on x86-64, a [boot](../../.x/setup.md) and an agent that can start other
-agents. Run the commands from the root of the repository in Bash. Build the tools once:
+You need a [boot](../../.x/setup.md) and an agent that can start other agents. Run
+the commands from the root of the repository in Bash. On Linux x86-64 build the tools
+once with this loop.
 
 ```bash
 work=$(dirname "$(cat .work/boot-path)") bin=.work/error-quality/tools
@@ -48,6 +50,15 @@ for tool in collect replay score; do
   bash .x/join.sh qy/error/$tool.lyr | "$work/bind" | "$work/link" > "$bin/$tool"
   chmod 700 "$bin/$tool"
 done
+```
+
+On macOS arm64 the last filter writes an object file. Use these two commands inside
+the loop in place of the pipeline and `chmod`.
+
+```bash
+bash .x/join.sh qy/error/$tool.lyr | "$work/bind" | "$work/link" > "$bin/$tool.o"
+/usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+  -syslibroot "$(xcrun --show-sdk-path)" -lSystem -o "$bin/$tool" "$bin/$tool.o"
 ```
 
 Each judge and each repairer reads one packet and took about 100,000 tokens and one to
@@ -121,6 +132,27 @@ and refuses to reuse the round on the second.
   grep -Fx 'Give the round a name that is free.' again
 )
 ```
+
+### Run just the review cases
+
+To collect the three new cases by themselves, use a private directory after building
+the tools above. The boot path must be absolute.
+
+```bash
+tools="$PWD/.work/error-quality/tools"
+study=$(mktemp -d "$PWD/.work/review.XXXXXXXX")
+mkdir -p "$study"/{.work/error-quality,qy/error/{cases,repairs}}
+cp .work/boot-path "$study/.work/"
+cp -R qy/error/{prompts,rubric.md} "$study/qy/error/"
+cp -R qy/error/cases/{guarded_slice,bitwise_or,callback_effect} "$study/qy/error/cases/"
+cd "$study"
+"$tools/collect" r1
+mkdir .work/error-quality/r1/repair-{1,2,3,4}
+```
+
+Use steps 2 through 4 from this directory with `"$tools/replay"` and `"$tools/score"`.
+For a second round, copy the new boot path here and choose a fresh round name and
+repair file. The report pools earlier repairs whose source and message still match.
 
 ## Read the report
 
@@ -227,10 +259,10 @@ the recorded one.
 
 - The judges and repairers are language models. They stand in for people and were not
   compared with any.
-- One author, an AI, wrote 21 of the programs, all causes, both written messages and the
-  rubric. The held cases limit how much a change can fit to what its author has seen, but
-  they come from the same hand. The nine programs from sessions are by other agents, who
-  are language models too. No case comes from a person.
+- One AI author wrote the rubric, 21 programs and the causes and controls for the
+  original 30 cases. Other agents wrote nine programs in sessions. The three review
+  cases also come from an AI. Holding cases back limits what the author of a change
+  can fit to the judges' answers. No case comes from a person.
 - The writers read this repository, which is where they learned the language. Somebody who
   knows only another language makes other mistakes.
 - Most programs have less than 20 lines, and the longest has 46. In a small program the

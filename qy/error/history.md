@@ -1,9 +1,10 @@
 # Rounds
 
 Each round scores three messages for each program: that of the compiler, a clear one and
-a wrong one. Up to round 9 there were 18 programs, 28 up to round 13, and since round 14
-there are 30. The rubric changed up to round 4 and the messages of the compiler since
-then. Six judges give two independent scores to each message.
+a wrong one. Up to round 9 there were 18 programs, 28 up to round 13 and 30 in rounds
+14 to 16. [Rounds 17 and 18](#rounds-17-and-18-30-december-2026) cover three new
+programs separately. The rubric changed up to round 4 and the messages of the compiler
+since then. Six judges give two independent scores to each message.
 [README.md](README.md#read-the-report) explains the numbers, and
 [early_rounds.md](early_rounds.md) tells of the rounds 1 to 9.
 
@@ -304,3 +305,51 @@ both off *action*. The words for such an effect are there: `row_text` in
 the checker also notes the type of the body. Here it only notes the written one,
 `slice u32 -> u32 -> () / log`, so the way to start is the
 [reason](../../lyren/elaborate/README.md#reasons) `row`.
+
+## Rounds 17 and 18, 30 December 2026
+
+These [three cases](README.md#run-just-the-review-cases) come from a
+[language review](https://gist.github.com/mizchi/f1089293fbd5214f082986dd8b902556).
+Round 17 used `afd0e3d731` on macOS arm64. Collection of the older cases stopped at
+`capital_type/repaired.lyr` with N42 for the missing import of `log`. Running
+`lyr exec --dialect full --interpret repaired.lyr` in each case on `da92338deb`
+gave N42 for all 30 older repairs. All three new repairs ran, with the same output
+under native execution. The tables above end at round 16 because the groups differ.
+
+Each round used six new judges and four new repairers in separate contexts, at most
+three at a time. Each message got two scores and one repair attempt. A fourth attempt
+per program had no message. We held out `callback_effect` before scoring and kept the
+rubric fixed.
+
+| Case | Issue | Actual out of 24, 17 → 18 | Clear | Wrong | Repair with actual, 17 → 18 |
+| --- | --- | ---: | ---: | ---: | --- |
+| [guarded_slice](cases/guarded_slice/) | [#8031](https://github.com/ubugeeei-prod/lyren/issues/8031) | 20 → 20 | 24 | 8 | repaired → detour |
+| [bitwise_or](cases/bitwise_or/) | [#8032](https://github.com/ubugeeei-prod/lyren/issues/8032) | 7 → 24 | 24 | 6 | broken → repaired |
+| [callback_effect](cases/callback_effect/) | [#8033](https://github.com/ubugeeei-prod/lyren/issues/8033) | 22 → 22 | 24 | 6 | repaired → repaired |
+
+In round 17 we expected the two findings about a missing arrow and body to cost
+`bitwise_or` points for *focus*. Both judges gave it zero there. They differed on
+*cause* and *words* (Scott's pi 0.70 and 0.65 on the tune cases, one two-point
+difference). As expected, telling the reader to test a bound in a guard when one
+already exists lost points for *action*. The effect message fell two points short
+of the clear control even though it led to a repair.
+
+Round 18 changed only the rendering of a final inline bar followed by a numeric
+pattern missing both arrow and body, in a separate compiler build. Both holes stayed
+in the tree. A single N2 pointed at the second bar in `| n -> n | 1`.
+
+> This | starts another clause. For bitwise OR, put the whole expression in
+> parentheses, as in (a | b)
+
+We expected at least 22, no two-point difference and a successful repair. All three
+held. The other two messages were byte-identical. The second repair of `guarded_slice`
+also printed the right output but removed the helper, so the tool counted a detour.
+In round 18 all pairs agreed on both sets. Scott's pi was 1.00 wherever defined.
+Each clear control beat its wrong control in both rounds. All six repairs with clear
+advice worked. With wrong advice four failed and two took a detour. No pair ranked
+a worse repair higher. This meets the stopping rule on just these three programs.
+
+[Round 17](repairs/17.tsv) and [round 18](repairs/18.tsv) each record 12 attempts.
+The table shows fresh attempts only. Replaying the same submissions on `da92338deb`
+with and without the prototype reproduced both reports. The prototype covers numeric
+operands only and is separate from the compiler in this checkout.
