@@ -131,11 +131,12 @@ move the target spot identifies the value to copy. The temporary spot that
 breaks a cycle has no such value, so the move to it keeps the full word.
 Stores to frame slots also write all eight bytes.
 
-A [load with one reader](fused.lyr) can supply the memory operand of the
-next word addition, subtraction, AND, OR or XOR. Only the right operand of
+A [load with one reader](fused.lyr) can supply the memory operand of
+a word addition, subtraction, AND, OR or XOR. Only the right operand of
 subtraction can come from memory. The destination must leave the address
-intact while it takes the other operand. A fixed address also allows one
-independent XOR and its literal in between. The access still goes through
+intact while it takes the other operand. Up to three independent word operations or
+literals can intervene if the address is fixed or stays live through the
+reader. Division, remainder and actions stop the search. The access keeps
 the usual distance, bounds and fault handling in [actions.lyr](actions.lyr).
 
 ## Floats and vectors
