@@ -1,8 +1,6 @@
 // External bindings. A record declaration whose first three fields are
 // subject, direction and symbol is the metadata record of chapter 35. The
-// checks below read its six documented fields in their order. A binding
-// that lacks one, or has another, is unsupported. How its fields spell
-// comes first.
+// checks below read its six documented fields in their order.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -427,22 +425,28 @@ let check_unique : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
     )
 
-// Whether target, convention and failure follow the symbol and nothing but what a
-// foreign function may add follows them.
-let documented_rest : bytes -> u32 -> bool -> bool :=
-  | b symbol comes_in -> (
+// A short record has no offending slot. Point at the binding itself. Otherwise
+// the first misplaced element carries the position of its label or spread.
+let check_metadata : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e value symbol comes_in -> (
     let target     := next_sibling b symbol;
     let convention := next_sibling b target;
     let failure    := next_sibling b convention;
-    match true with
-      | _ when target = 0     -> false
-      | _ when convention = 0 -> false
-      | _ when failure = 0    -> false
-      | _ when opposite (binds_field b target "target")         -> false
-      | _ when opposite (binds_field b convention "convention") -> false
-      | _ when binds_field b failure "failure" ->
-        ends_metadata b (next_sibling b failure) comes_in
-      | _                                      -> false
+    let bad        := match true with
+      | _ when target = 0     -> value
+      | _ when convention = 0 -> value
+      | _ when failure = 0    -> value
+      | _ when opposite (binds_field b symbol "symbol")         -> symbol
+      | _ when opposite (binds_field b target "target")         -> target
+      | _ when opposite (binds_field b convention "convention") -> convention
+      | _ when opposite (binds_field b failure "failure")       -> failure
+      | _ -> extra_metadata b (next_sibling b failure) comes_in;
+    match bad with
+      | 0 -> true
+      | _ -> (
+        let _ := reject_rule e rule_type (node_start b bad);
+        false
+      )
   )
 
 // Read the environment once for the arm, the signature and the symbol.
@@ -536,14 +540,14 @@ let check_obligation : bytes -> u32 -> u32 -> bool -> u32 :=
 let labels_once : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e first element -> match element with
     | 0 -> true
+    | _ when field_name b element = 0 -> false
     | _ when given_before b first element (field_name b element) ->
       0 = refuse_twice b e element
     | _ -> labels_once b e first (next_sibling b element)
 
 let given_before : bytes -> u32 -> u32 -> u32 -> bool :=
   | b element last name -> match true with
-    | _ when name = 0       -> false
-    | _ when element = last -> false
+    | _ when element = last             -> false
     | _ when names_field b element name -> true
     | _ -> given_before b (next_sibling b element) last name
 
@@ -579,8 +583,8 @@ let check_foreign : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when symbol = 0 -> false
       | _ when 0 < next_sibling b argument              -> false
       | _ when opposite (labels_once b e symbol symbol) -> false
-      | _ when binds_field b symbol "symbol"            -> documented_rest b symbol true
-      | _                                               -> false;
+      | _ when binds_field b symbol "unit"              -> false
+      | _ -> check_metadata b e value symbol true;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when unit_ok            -> check_symbol b e (bound_value b e symbol)
@@ -615,7 +619,7 @@ let check_external : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
       | _ when direction = 0      -> 0
       | _ when elaborate_failed e -> 0
-      | _ when documented_rest b (next_sibling b direction) false ->
+      | _ when check_metadata b e value (next_sibling b direction) false ->
         check_binding b e index about direction
-      | _ -> unsupported e missing_type_form (node_start b value)
+      | _                                                                -> 0
   )

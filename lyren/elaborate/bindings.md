@@ -12,8 +12,8 @@ A record declaration whose first three fields give values to `subject`,
 `direction` and `symbol`, in that order, is the metadata record of
 [chapter 35](../.x/spec/35-abi.md#binding-and-target-selection), since the
 language has no other syntax for one. `target`, `convention` and `failure`
-must follow, in that order and with nothing after them, or the binding is
-unsupported. Any other record stays ordinary, and so does one that only
+must follow, in that order and with nothing after them, or the binding has
+a type error. Any other record stays ordinary, and so does one that only
 states the types of these fields.
 
 The checker reads each word from a single-line text literal. It compares
@@ -143,9 +143,10 @@ override behind it replaces its slot, see [spreads.lyr](spreads.lyr).
 `target`, also through another profile and when the path is written by hand. So the
 rules above hold as if the binding wrote that literal, and an error points at it. A
 path into any other value is unsupported. A label that stands twice in a foreign body
-is a type error at the second one, as in a product, also where a spread gives it. The
-order and presence of the fields are checked as for written ones, so a profile with
-another order or without a field leaves the binding unsupported.
+is a type error at the second one, as in a product, also where a spread gives it. A
+short record reports a type error at `foreign` or at the opening of the export
+record. Otherwise the first misplaced or unexpected field points at its label
+or at the spread that contributed it.
 [ABI.LINK](../.x/tests/abi/link/profiles.lyr) shows these rules.
 
 ### Arms for targets
