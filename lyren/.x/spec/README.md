@@ -74,6 +74,7 @@ For the bootstrap compiler, go directly to the [S0 revision 7 contract](s0/).
 ### Reference
 
 - [37 · Design decisions](37-decisions.md)
+  - [Rejected alternatives and existing solutions](37-rejected.md)
 - [38 · Rule concordance](38-rules.md)
 - [39 · Decision queue](39-open.md)
 

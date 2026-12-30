@@ -10,6 +10,9 @@ Start at the repository root. Follow [project instructions](../../../AGENTS.md).
 Start with the [profile map](../../../lyren/.x/spec/01-profile.md), then read
 the linked contract and observations. Use the [decision queue](../../../lyren/.x/spec/39-open.md)
 to find discussion. An open issue may track implementation of a settled rule.
+Before proposing a new form, check [alternatives](../../../lyren/.x/spec/37-rejected.md)
+and follow the linked rule. Distinguish an explicit rejection from an existing
+way to express the same operation.
 
 Use [structured cases](../lyren-conformance/SKILL.md) for new observations.
 

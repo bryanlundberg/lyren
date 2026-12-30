@@ -6,6 +6,9 @@
 
 These numbers follow the discussion order in draft 0.15. They are independent of the R-series conformance rules. A direction can be adopted while a detailed algorithm is still open. Follow each page number to its English chapter. The number itself locates the original book discussion.
 
+See [rejected alternatives and existing solutions](37-rejected.md) for the
+choices behind field labels, callbacks, pipelines and optional values.
+
 ## Adopted directions
 
 | ID | Page | Decision |
