@@ -38,8 +38,9 @@ read. Search those rows and the pass requests separately so the child
 needs no copy of either. A longer name sharing a prefix does not count.
 
 The lines of [actions.txt](actions.txt), [remaining_actions.txt](remaining_actions.txt),
-[access_actions.txt](access_actions.txt), [loop_actions.txt](loop_actions.txt)
-and [field_actions.txt](field_actions.txt) have the same form. Their modules have
+[access_actions.txt](access_actions.txt), [loop_actions.txt](loop_actions.txt),
+[slot_actions.txt](slot_actions.txt) and [field_actions.txt](field_actions.txt)
+have the same form. Their modules have
 [actions](../../../../coda/graph/README.md#actions) and run in both the interpreter and
 the WebAssembly engine, except requests with a budget of their own (whose compiled
 modules use the default budget). [Suite 64](../machine/README.md#programs) starts them

@@ -33,7 +33,7 @@ with the total from the repository root, including rows that
 ```bash
 cd tests/compiler/coda/graph
 wc -l runs.txt arithmetic.txt actions.txt remaining_actions.txt access_actions.txt \
-  loop_actions.txt field_actions.txt flat.txt rewrites.txt
+  loop_actions.txt slot_actions.txt field_actions.txt flat.txt rewrites.txt
 ```
 
 At `72e04c9a83` the total was 5,066. For each of the 4,992 requests that

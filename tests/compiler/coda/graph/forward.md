@@ -175,7 +175,8 @@ replaces four writes including the last byte of the page. Moving either
 end of a halfword outside a word leaves an observable byte. In `low`,
 run the overlap edit of `literal` above. The word 0x01020304 gives 4,
 and 256 gives zero. Returning the old byte or the whole word fails. Compare
-[the result](modules/covered_stores_less.coda), [calls](field_actions.txt),
+[the result](modules/covered_stores_less.coda), [calls](slot_actions.txt),
+[the low byte](field_actions.txt),
 [edits](forwarding.txt) and [instruction counts](steps.txt).
 [Covered vectors](modules/covered_vectors.coda) checks a store in the
 upper half of a vector and the reverse order. See
@@ -320,7 +321,7 @@ the end. The original store can still trap, so retain it.
 
 Compare the [checks](modules/residue_checks_less.coda) and
 [reads](modules/residue_reads_less.coda) with the [edits](forwarding.txt),
-[calls](field_actions.txt) and [counts](steps.txt).
+[calls](slot_actions.txt) and [counts](steps.txt).
 
 ## Separate slots
 
@@ -349,7 +350,7 @@ high word or the original data. Keeping the low word in a local costs
 extra Wasm instructions even on the first store's trapping path.
 
 Compare the [result](modules/separate_slots_less.coda), [edits](forwarding.txt),
-[calls](field_actions.txt) and [counts](steps.txt).
+[calls](slot_actions.txt) and [counts](steps.txt).
 
 ## Fixed gaps
 
@@ -375,7 +376,7 @@ In [fixed_gaps](modules/fixed_gaps.coda), let k = 2^29.
   A fixed gap alone cannot justify either comparison.
 
 Compare the [result](modules/fixed_gaps_less.coda), [edits](forwarding.txt),
-[calls](field_actions.txt) and [counts](remaining_steps.txt).
+[calls](slot_actions.txt) and [counts](remaining_steps.txt).
 
 ## Nested loop domains
 
