@@ -60,7 +60,9 @@ let headers_from : bytes -> u32 -> u32 -> u32 -> block_start -> bool -> u32 :=
     let given := match begins with
       | outside_scope -> own
       | inside_scope  -> with_header b (behind_scope b 1 k) own;
-    let first := next_let b 1;
+    // A header may begin at k. Keep the next three bytes for "let ",
+    // then stop before the unused tail of the shared scratch block.
+    let first := next_let_in b 1 (k + 4);
     let more  := match first with
       | 0 -> given
       | _ -> (
@@ -156,19 +158,27 @@ let scan_links : bytes -> u32 -> u32 -> bytes -> u32 -> bool -> (bytes, u32, boo
       let short := match scope_at_let b i with
         | true  -> true
         | false -> narrow;
-      let next := next_let b (i + 1);
+      // Only header blocks have lookahead beyond end.
+      let limit := match end = size b with
+        | true  -> end
+        | false -> end + 4;
+      let next := next_let_in b (i + 1) limit;
       match next with
         | 0 -> (more, own, short)
         | _ -> scan_links b next end more own short
     )
 
+let next_let : bytes -> u32 -> u32 :=
+  | b i -> next_let_in b i (size b)
+
+// The exclusive limit includes the bytes needed to test the last let.
 // Scan eight bytes for a line starting with let. At a word boundary
 // look for "let " since the break can precede i. At the other three
 // offsets drop the low three bits of the break so CR and LF agree.
 // Check each candidate, including any zero from a wrapped product.
-let next_let : bytes -> u32 -> u32 :=
-  | b i -> match i + 8 < size b with
-    | false -> next_let_near b (i - 1) 9
+let next_let_in : bytes -> u32 -> u32 -> u32 :=
+  | b i limit -> match i + 8 < limit with
+    | false -> next_let_near b (i - 1) 9 limit
     | true  -> (
       let x     := load_word b i;
       let y     := load_word b (i + 4);
@@ -177,20 +187,20 @@ let next_let : bytes -> u32 -> u32 :=
       let three := (x / 2048   - 830849) * (y / 2048   - 830849);
       let two   := (x / 524288 - 3457)   * (y / 524288 - 3457);
       match whole * late * three * two with
-        | 0 -> next_let_near b (i - 1) 9
-        | _ -> next_let b (i + 8)
+        | 0 -> next_let_near b (i - 1) 9 limit
+        | _ -> next_let_in b (i + 8) limit
     )
 
 // Look at the next few places one after the other.
-let next_let_near : bytes -> u32 -> u32 -> u32 :=
-  | b i left -> match left with
-    | 0 -> next_let b i
-    | _ -> match i + 4 < size b with
+let next_let_near : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i left limit -> match left with
+    | 0 -> next_let_in b i limit
+    | _ -> match i + 4 < limit with
       | false -> 0
       | true  -> match load_word b i with
         | 1952803850 -> i + 1
         | 1952803853 -> i + 1
-        | _          -> next_let_near b (i + 1) (left - 1)
+        | _          -> next_let_near b (i + 1) (left - 1) limit
 
 // Where the path behind env. starts in a line such as let {pub} env.a.b, or 0. A scope
 // that goes on behind last is for the next block, see headers_of.
