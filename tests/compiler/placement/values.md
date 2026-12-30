@@ -10,7 +10,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | unit_word | A word is no unit: `five 3`. | rejected type at `3` |
 | word_unit | Unit is no word: `next ()`. | rejected type at `()` |
 | word_entry | `main` of a word input is no entry. | unsupported entry at `x` |
-| tree_value, tree_text | A leaf of a sum that names itself prints from its slot, and a leaf that holds a text does not yet. | `heap+1`, then `value leaf 1`, and unsupported result at `main` |
+| tree_value, tree_text | A leaf of a sum that names itself prints from its slot, also one that holds an owned text in a block. | `heap+1`, then `value leaf 1`, and `value node (leaf "a", leaf "b")` |
 | option_some | `some x` binds the payload of `some 7`. | `value 7` |
 | option_pass | A call's option goes on to a call, and `none`'s arm comes first. | `value 42` |
 | option_wrap | main gives `some 3`. | `value some 3` |
