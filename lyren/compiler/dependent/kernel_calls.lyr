@@ -4,6 +4,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 let env.package.dependent.arena
 let env.package.dependent.arena.(failed, first, load32, node, second, tag_of, third)
+let env.package.dependent.faces
 let env.package.dependent.kernel
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance, project)
@@ -210,31 +211,43 @@ let {super} same_parameter_chain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       let q := first b y;
       match tag_of b p with
         | 1 when tag_of b q = 1 -> (
-          let (u, v) := outer_keys b left p right q;
+          let (u, v) := outer_keys b left x right y;
           same_chain b p (third b x) q (third b y) u v
         )
         | _                     -> false
     )
     | _                                -> false
 
-// Only the first binding on each side is known to win lookup. Its keys
-// can stand for corresponding usages if both map to the same variable
-// and neither the type parameter nor any later input shadows them.
+// Only a common variable can justify using these keys throughout the
+// chain. same_keys checks that no intervening binder captures them.
 let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b left p right q -> match tag_of b left with
-    | 25 when tag_of b right = 25 -> (
-      let u := first b left;
-      let v := first b right;
-      match true with
-        | _ when u = p              -> (0, 0)
-        | _ when v = q              -> (0, 0)
-        | _ when 0 < tag_of b u - 1 -> (0, 0)
-        | _ when 0 < tag_of b v - 1 -> (0, 0)
-        | _ when 0 < tag_of b (second b left) - 1 -> (0, 0)
-        | _ when second b left = second b right   -> (u, v)
-        | _                                       -> (0, 0)
+  | b left x right y -> match left with
+    | 0 -> (0, 0)
+    | _ -> (
+      let (u, a) := chain_usage b left (first b x) (third b x);
+      let (v, c) := chain_usage b right (first b y) (third b y);
+      match a with
+        | 0 -> (0, 0)
+        | _ when a = c -> match tag_of b a with
+          | 1 -> (u, v)
+          | _ -> (0, 0)
+        | _            -> (0, 0)
     )
-    | _                           -> (0, 0)
+
+// Resolve one usage per side, respecting shadowing by the type parameter.
+// Skip pair labels and stop before a new type parameter can start another
+// scan. Tails must be older even when the evidence is damaged.
+let chain_usage : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env p x -> match tag_of b x with
+    | 11 when tag_of b (second b (first b x)) = 1 ->
+      match second b (first b x) with
+        | key when key = p -> (0, 0)
+        | key              -> (key, second b (faces.binding b env key))
+    | kind when chain_step kind -> match third b x with
+      | _ when tag_of b (second b x) = 3 -> (0, 0)
+      | tail when tail < x               -> chain_usage b env p tail
+      | _                                -> (0, 0)
+    | _                         -> (0, 0)
 
 let same_chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b p x q y u v -> match tag_of b x with

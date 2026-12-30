@@ -254,6 +254,16 @@ Use the same expansion with renamed parameters in
 Declarations `f0` through `f159` check and export. Changing only the right result
 to `u32` gives `E38`. Binding `q t` and `r s` instead and using `grow s b` on the
 right also gives `E38`, since the two usages refer to different parameters.
+Keep both binders and use `grow r b` to refer past `s`. All 256 declarations
+through `f255` now check and export. Replacing only the right result with
+`u32` still gives `E38`.
+
+[Kernel cases 191–195](../../../lyren/compiler/dependent/tests/cases.kernel.lyr)
+compare `forall (p t : usage) -> forall (a : type 0) -> (x @ p : a) -> (y @ p : a) -> a`
+with a renamed copy. Six records suffice to open the two usage binders in
+case `191`. Cases `192–193` change the first or second usage to the nearer key.
+Case `194` gives both right binders the same key, so the nearer one wins.
+Case `195` leaves `p` free in the right copy. All four require inequality.
 
 ### Nested function types
 
