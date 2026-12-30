@@ -238,6 +238,7 @@ Elementwise beside `+`, `-`, `*` and float `/`:
 | Operation | Inputs | Result |
 | --- | --- | --- |
 | `&`, `\|`, `^` | Two identical integer vector types | Same type, bit by bit |
+| `<<`, `>>` | Integer vector, scalar `u32` | Same vector type, one count for all lanes |
 | `simd.min`, `simd.max` | `lanes[A,N]`, `lanes[A,N]` | `lanes[A,N]`, second lane if `<`/`>` else first |
 | `simd.sqrt` | `lanes[A,N]` (float) | `lanes[A,N]`, [square root](15-numeric.md#square-root) per lane |
 | `simd.lt`, `simd.le` | `lanes[A,N]`, `lanes[A,N]` | `mask[N]`, `false` on NaN |
@@ -247,6 +248,11 @@ Elementwise beside `+`, `-`, `*` and float `/`:
 | `simd.lane` | literal `< N`, `lanes[A,N]` | `A` |
 | `simd.shuffle` | `M` literals `< 2N`, `lanes[A,N]`, `lanes[A,N]` | `lanes[A,M]` (second input indexed from `N`) |
 | `simd.bits`, `simd.from_bits` | `lanes[f32\|f64,N]` <-> `lanes[u32\|u64,N]` | Bit-preserving cast |
+
+Evaluate the vector and then the count once. Reduce the count modulo the lane
+width before shifting each lane by the
+[numeric rule](15-numeric.md#shifts-and-numeric-conversions).
+A vector count is a type error. Masks are distinct from integer vectors.
 
 In `simd.bitmask m`, bit i is one exactly when lane i of m is true. Lane zero
 gives the least significant bit. Bits from N upwards are zero. Reject a vector

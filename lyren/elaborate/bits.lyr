@@ -36,18 +36,27 @@ let unbound_head : bytes -> bytes -> u32 -> bool :=
       | _                               -> unshadowed_head b e head
   )
 
-// The count is checked against the width independently of signedness.
+// Only scalar shifts require evidence that the count is below the width.
 let synth_shift : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
     let left  := first_child b node;
-    let ty    := bit_operand b e left;
-    let width := integer_form e ty % integer_signed;
+    let ty    := resolve e (lent_operand b e left use_consume);
+    let at    := inner_start b left;
     let count := next_sibling b left;
     match true with
-      | _ when elaborate_failed e               -> 0
-      | _ when count_ready b e node count width -> ty
-      | _                                       -> 0
+      | _ when elaborate_failed e         -> 0
+      | _ when type_kind e ty = type_mask -> reject_rule e rule_type at
+      | _ when is_lanes e ty              -> lane_shift b e ty at count
+      | _ when scalar_bits e ty at = 0    -> 0
+      | _ when count_ready b e node count (integer_form e ty % integer_signed) -> ty
+      | _                                                                      -> 0
   )
+
+let lane_shift : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e ty at count -> match true with
+    | _ when integer_lanes e ty at = 0                -> 0
+    | _ when checked_as b e count (prim type_u32) = 0 -> 0
+    | _                                               -> ty
 
 // Whether a count is a numeral that fits or an integer or a fin that is left to the
 // prover, or a verdict.
@@ -82,12 +91,14 @@ let count_ahead : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 let bit_operand : bytes -> bytes -> u32 -> u32 :=
   | b e operand -> (
     let ty := resolve e (lent_operand b e operand use_consume);
-    let at := inner_start b operand;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when integer_type e ty  -> sized_operand e fixed_width ty at
-      | _                         -> unsupported e missing_expression at
+    scalar_bits e ty (inner_start b operand)
   )
+
+let scalar_bits : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when integer_type e ty  -> sized_operand e fixed_width ty at
+    | _                         -> unsupported e missing_expression at
 
 // Whether a numeral is below the width, or a verdict. The image
 // keeps the bits of a numeral and not its value. They decide every count

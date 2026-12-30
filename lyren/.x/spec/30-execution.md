@@ -124,7 +124,7 @@ Apply this rule uniformly at every use, including generic bodies.
 | Array, slice or vec range `xs[a..b]` | 0 <= a <= b <= current initialized length | `fail bounds` |
 | Array or slice place `xs[i]` | Nonnegative index below current initialized length | `fail bounds` |
 | [Integer division and remainder](16-division.md), exact rational division | Divisor is nonzero | `fail zero_divisor` |
-| Fixed-width shift | Count is nonnegative and strictly below the bit width | `fail invalid_shift` |
+| Fixed-width scalar shift | Count is nonnegative and strictly below the bit width | `fail invalid_shift` |
 | Explicit range-restricted integer conversion | Source value fits the destination range | `fail out_of_range` |
 
 The four failures above, `oom` for [storage](21-resources.md#placement-and-costs)

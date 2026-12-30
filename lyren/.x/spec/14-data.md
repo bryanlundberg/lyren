@@ -19,7 +19,7 @@ Apply [operation preconditions](30-execution.md#operation-preconditions) to shif
 | `u8 255 + 1` | `0` (unsigned wraps mod `2^w`) |
 | `div (-7) 3`, `mod (-7) 3` / `quot (-7) 3`, `rem (-7) 3` | `-3`, `2` (floor) / `-2`, `-1` (truncate toward 0) |
 | `i8` min divided by `-1` / `/` on resolved integers | `-128` / reject in full Lyren ([S0 rev 7](s0/) has unsigned `/` [#64](https://github.com/ubugeeei-prod/lyren/issues/64)) |
-| `0.1 + 0.2` / fixed-width shift by width | `3/10` (`rational`), `0.30000000000000004` (`f64`) / reject static, check dynamic |
+| `0.1 + 0.2` / scalar shift by width | `3/10` (`rational`), `0.30000000000000004` (`f64`) / reject static, check dynamic |
 
 Preserve results across optimization levels and `comptime`; preserve dividend reconstruction (`q*d + r = n`), reject static zero rational denominators, keep dynamic exact-divisor failures without nonzero proofs, follow IEEE division for floats, normalize rationals to coprime numerator + positive denominator, avoid heap when immediate intermediates fit, and account for arbitrary-precision growth.
 

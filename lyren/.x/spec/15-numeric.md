@@ -223,12 +223,14 @@ and [direct interpolation](../tests/types/text/rendering.lyr).
 
 ## Shifts and numeric conversions
 
-After the [count check](30-execution.md#operation-preconditions), right
-shift fills with the sign bit for signed widths and zero otherwise.
+For a [vector shift](35-abi.md#lane-operations), first reduce the count
+modulo the lane width. Scalars require
+the [count check](30-execution.md#operation-preconditions).
+In either case, right shift fills with the sign bit for signed widths and zero otherwise.
 Thus -3 shifted right by one is -2. For logical shift reinterpret the
 bits at the same unsigned width first. Left shift discards high bits and
 fills with zeros at either signedness. Count zero is identity even at
-width one. Never mask an invalid count.
+width one. Never mask an invalid scalar count.
 
 Use the destination's module under `env.std.num`. A bare conversion from
 a typed integer to a float requires exact coverage of the source type
