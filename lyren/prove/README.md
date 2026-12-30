@@ -270,9 +270,9 @@ of one search and never more than remain after that charge.
 
 A question that comes again before any fact changed takes the earlier answer and no
 steps. For example, after a store to `b[j + 7]`, a read of `b[j + 7]` on the same
-array shares the proof even though each access writes its own step for the array
-length. Two literal lengths must have the same value. Other lengths must be the
-same step.
+local array can share the proof. The reader looks back up to 32 steps for the
+same binder and fixed length. Two different arrays of the same length keep
+separate proofs for [the audit](../../tests/compiler/audit/README.md).
 
 If the limit cut a search short, a place that needs a proof can try the open
 question again, including any operand whose exact value is still in doubt. After
