@@ -82,6 +82,16 @@ imports and helpers that the module actually needs before walking
 its bodies. Omit unused imports from this count. For example, three
 imports and no optional helpers leave 4,091 places for functions.
 
+When the image exceeds 4,094 definitions, retry numbering once.
+[Share](identical.lyr) a called duplicate of a straight-line body of
+at most 64 records. Compare every opcode and operand, including the
+frame and call targets. Skip imports and branches. Missed hash buckets
+and unused copies stay separate. Keep the original instruction positions,
+including each call and its charge. The high 12 bits of each head count
+omitted records before that head. If another copy would exceed that count,
+keep it. The temporary tables reuse the empty value and join rows.
+The module still has to fit with all imports and helpers.
+
 In [the scratch space](room.lyr) each name has a function number.
 Only the 125 system names need separate slots for string numbers.
 For a defined function the [string sort](wire_tables.lyr) writes the

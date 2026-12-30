@@ -14,12 +14,21 @@ let env.package.lift.image
 
 let env.package.lift.runtime
 
+let env.package.lift.identical
+
 let {pub} count : bytes -> u32 :=
   | b -> cells.load4 b room.function_count
 
 // The first record of function n, or the end of the image behind the last.
 let {pub} head : bytes -> u32 -> u32 :=
-  | b n -> cells.load4 b (room.heads + 4 * n)
+  | b n -> cells.load4 b (room.heads + 4 * n) % room.head_base
+
+// The next head can have skipped bodies in front of it.
+let {pub} behind : bytes -> u32 -> u32 :=
+  | b n -> (
+    let row := cells.load4 b (room.heads + 4 * (n + 1));
+    row % room.head_base - row / room.head_base
+  )
 
 // The size of a frame in bytes. The first record has it below zero.
 let {pub} frame : bytes -> u32 -> u32 :=
@@ -62,7 +71,14 @@ let {pub} find : bytes -> u32 -> u32 :=
     let first := match runtime.first_function b with
       | runtime.behind i -> i
       | runtime.nowhere  -> refusal.record b 0;
-    let n := list b stop 0 first;
+    let n := match list b stop 0 first with
+      | k when k < room.most_functions + 1 -> k
+      | _ -> (
+        let _ := identical.targets b 0 stop;
+        let k := shared b stop 0 first 0;
+        let _ := identical.release b stop;
+        k
+      );
     let _ := cells.store4 b room.function_count n;
     settle b n
   )
@@ -92,7 +108,7 @@ let list : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := cells.store4 b (room.heads + 4 * n) i;
     match n with
       | _ when i = stop                -> n
-      | _ when n = room.most_functions -> refusal.too_large b
+      | _ when n = room.most_functions -> n + 1
       | _ -> (
         let _ := takes_frame b i;
         let _ := cells.store b (room.ways + 2 * i) (room.head_tag + n);
@@ -100,6 +116,39 @@ let list : bytes -> u32 -> u32 -> u32 -> u32 :=
         find_return b stop (i + 2) (i + 2) + 1 |> list b stop (n + 1)
       )
   )
+
+// Retry only an overflowing image. Every kept head gets its ordinary
+// number. An alias points to the same function, including its frame,
+// stack effect and charges. No new instructions or names are needed.
+let shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stop n i gap -> (
+    let _ := cells.store4 b (room.heads + 4 * n) (i + room.head_base * gap);
+    match i with
+      | _ when i = stop -> n
+      | _ -> (
+        let _       := takes_frame b i;
+        let end     := find_return b stop (i + 2) (i + 2) + 1;
+        let way     := room.ways + 2 * i;
+        let skipped := gap + end - i;
+        match identical.earlier b i end with
+          | k when 0 < k -> match skipped < 4096 with
+            | true  -> (
+              let _ := cells.store b way k;
+              shared b stop n end skipped
+            )
+            | false -> keep b stop n i end
+          | _            -> keep b stop n i end
+      )
+  )
+
+let keep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stop n i end -> match n with
+    | _ when n = room.most_functions -> refusal.too_large b
+    | _ -> (
+      let _ := cells.store b (room.ways + 2 * i) (room.head_tag + n);
+      let _ := body b n |> stored b |> put_shape b n;
+      shared b stop (n + 1) end 0
+    )
 
 // A function starts with a number and the call that takes so many bytes. No
 // frame is empty or larger than all of them together.
@@ -207,7 +256,7 @@ let sweep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let k      := n - 1;
       let _      := cells.store4 b caller k;
-      let last   := head b n - 1;
+      let last   := behind b k - 1;
       let height := inputs b k + 1 |> scan b (body b k) last;
       match height with
         | 0 -> sweep b k stop low high left

@@ -1,0 +1,75 @@
+// If function numbering runs out, share called copies of a short
+// straight-line body. Keep all B0 positions. In particular an import
+// is a function of its position, never a candidate even if its stub
+// has the same bytes. Only calls to the exact same addresses compare
+// equal. There are no branches with targets relative to the body.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.lift.room
+
+let env.package.lift.image
+
+let env.package.lift.imports
+
+// Both tables are empty on entry and released before the first sweep.
+// One byte per record in the join rows, one head per bucket in the
+// value rows. The old function numbers still in ways are never read
+// until the new walk has numbered that head.
+let slots := 16384
+
+let {pub} targets : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i with
+    | _ when i = stop -> 0
+    | _ -> (
+      let _ := match image.code_at b i with
+        | 14 -> put (b, room.join_rows + image.operand b i, 1)
+        | 12 -> put (b, room.join_rows + image.operand b i, 1)
+        | _  -> 0;
+      targets b (i + 1) stop
+    )
+
+let {pub} release : bytes -> u32 -> u32 :=
+  | b stop -> (
+    let _ := cells.clear b room.rows (room.rows + 4 * slots);
+    cells.clear b room.join_rows (room.join_rows + stop + stop % 2)
+  )
+
+// A function number plus head_tag, or zero to keep this function.
+// A missed bucket only costs an opportunity. Never trust a hash alone.
+let {pub} earlier : bytes -> u32 -> u32 -> u32 :=
+  | b first end -> match end - first with
+    | size when 64 < size -> 0
+    | _ -> match imports.starting_at b first with
+      | imports.at _    -> 0
+      | imports.nowhere -> match bucket b first end 1 with
+        | 0    -> 0
+        | slot -> lookup b first end slot
+
+let lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first end slot -> match cells.load4 b slot with
+    | 0   -> (let _ := cells.store4 b slot first; 0)
+    | old -> match get (b, room.join_rows + first) with
+      | 0 -> 0
+      | _ -> match equal b old first end with
+        | false -> 0
+        | true  -> cells.load b (room.ways + 2 * old)
+
+let bucket : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end h -> match i with
+    | _ when i = end -> room.rows + 4 * (h / 262144)
+    | _ -> match image.code_at b i with
+      | 12 -> 0
+      | 13 -> 0
+      | op -> bucket b (i + 1) end ((h + op) * 16777619 + image.operand b i)
+
+let equal : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b old i end -> match true with
+    | _ when i = end -> true
+    | _ when image.code_at b old = image.code_at b i ->
+      match image.operand b old = image.operand b i with
+        | true  -> equal b (old + 1) (i + 1) end
+        | false -> false
+    | _                                              -> false

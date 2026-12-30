@@ -23,7 +23,10 @@ WASI](../../../../coda/lift/wasi.md#files) that one is refused for
 Linux. The [WASI checks](../../../../.x/command_tests.lyr) run both tables. A refusal has to
 stand alone, with no part of a module before it. Copies of the first function of
 [turns.lyr](programs/turns.lyr) fill the table. The module with 4,094 functions
-in its image must verify. One more function must give `unsupported size`.
+in its image must verify. One more unused copy must give `unsupported size`.
+Redirect the call at 243 to the first or last appended copy, at record
+299 or 73,955. Both share the function at 246 and the module fits.
+A different operand in the called copy must again exceed the limit.
 With 4,093 copies of the single function in [takes.lyr](programs/takes.lyr)
 behind [pieces.lyr](programs/pieces.lyr), both `F` and `FE` must give valid
 modules. They must differ. The last entry of the table holds the end of
