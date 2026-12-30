@@ -194,7 +194,7 @@ that never began owns nothing.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
 turns, drops and cleanups with the evaluator. Refused are a child that owns what it names,
 a group that is not awaited where it stands, a group in a group, and work of a `defer` that
-gives turns.
+gives turns or can fail.
 
 ## 4. Scopes and cancellation
 
