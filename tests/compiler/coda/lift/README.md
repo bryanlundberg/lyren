@@ -37,6 +37,13 @@ share for this image to fit. With input `three.` the image and module
 write `5` and spend 1,838 units. Changing the second wrapper's argument
 at 73,968 to one must give `unsupported size` again.
 
+For another 4,096-function image the initial count at 253 comes from
+two eight-record bodies. The leaf at 73,955 multiplies 65,537 by 65,536
+modulo 2^32. Its caller at 73,963 subtracts 65,536. Both must expand.
+With the same input the result is `5` and the cost is 1,827 units.
+Replacing the subtraction at 73,967 with division must leave the caller
+numbered and give `unsupported size`.
+
 In [reenter.lyr](programs/reenter.lyr), append 4,093 copies of the entry
 body and redirect the recursive call at 295 to the first copy at 313.
 The two buffers must remain distinct. For input `AB` the image, `F` and

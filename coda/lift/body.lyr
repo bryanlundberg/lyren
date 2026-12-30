@@ -598,24 +598,41 @@ let call : bytes -> u32 -> runtime.routine -> u32 :=
         | false -> functions.starting_at b (values.here b) to |> enter_call b
   )
 
-// Pay the call in the preceding segment, the whole leaf in its own
-// segment, then resume. Keep both frame checks even for a literal.
+// The caller has paid for the call. Resume in a new segment.
 let expand : bytes -> u32 -> u32 :=
   | b to -> (
+    let _ := constant b to |> values.literal b |> values.push b;
+    segment b
+  )
+
+// identical admits at most one nested call, always to a literal leaf.
+// Preserve both frames. Pay for the first operand before the inner
+// frame and the rest of the wrapper only after that frame returns.
+let constant : bytes -> u32 -> u32 :=
+  | b to -> (
     let size := 0 - image.operand b to;
-    let x    := image.operand b (to + 2);
-    let y    := image.operand b (to + 3);
+    let _    := segment b;
+    let _    := pay_move b;
+    let _    := out.frame b codes.enter size;
+    let _    := run b 1;
+    let arg  := image.operand b (to + 2);
+    let x    := match image.code_at b (to + 2) with
+      | 14 -> (
+        let word := constant b arg;
+        let _    := segment b;
+        word
+      )
+      | _  -> arg;
+    let y := image.operand b (to + 3);
     let (word, extra) := match image.code_at b (to + 4) with
       | 5 -> (x + y, 2)
       | 6 -> (x - y, 2)
       | 7 -> (x * y, 2)
       | _ -> (x, 0);
-    let _ := segment b;
-    let _ := run b (2 * (1 + runtime.records_of runtime.move) + 2 + extra);
-    let _ := out.frame b codes.enter size;
-    let _ := values.literal b word |> values.push b;
+    let _ := run b (1 + extra);
+    let _ := pay_move b;
     let _ := out.frame b codes.leave size;
-    segment b
+    word
   )
 
 let offset : bytes -> u32 -> u32 :=

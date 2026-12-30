@@ -22,19 +22,25 @@ let env.package.lift.runtime
 // until the new walk has numbered that head.
 let slots := 16384
 
+// Saturate ordinary call counts at six. Keep the entry and jump
+// targets numbered even if ordinary calls also reach them.
+let many     := 6
+
+let required := many + 1
+
 let {pub} targets : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i with
     | _ when i = stop ->
-      put (b, room.join_rows + image.operand b runtime.call_of_main, 2)
+      put (b, room.join_rows + image.operand b runtime.call_of_main, required)
     | _ -> (
       let _ := match image.code_at b i with
         | 14 -> (
           let place := room.join_rows + image.operand b i;
           match get (b, place) with
-            | 0 -> put (b, place, 1)
-            | _ -> 0
+            | n when n < many -> put (b, place, n + 1)
+            | _               -> 0
         )
-        | 12 -> put (b, room.join_rows + image.operand b i, 2)
+        | 12 -> put (b, room.join_rows + image.operand b i, required)
         | _  -> 0;
       targets b (i + 1) stop
     )
@@ -45,9 +51,8 @@ let {pub} release : bytes -> u32 -> u32 :=
     cells.clear b room.join_rows (room.join_rows + stop + stop % 2)
   )
 
-// Only ordinary calls (mark 1) may expand a constant in place. Entry
-// and tail targets (mark 2) always need a real function number. The
-// frame start and return have already been checked by the caller.
+// Only ordinary calls may expand a constant in place. The frame
+// start and return have already been checked by the caller.
 let {pub} expanded := room.loop_tag + 1
 
 let constant : bytes -> u32 -> u32 -> bool :=
@@ -59,14 +64,27 @@ let constant : bytes -> u32 -> u32 -> bool :=
     | _                                  -> false
 
 let complete : bytes -> u32 -> u32 -> bool :=
-  | b i end -> match true with
-    | _ when get (b, room.join_rows + i) = 1 -> match image.code_at b (i + 2) with
-      | 1 when image.code_at b (end - 3) = 1 ->
-        match image.operand b (end - 3) + image.operand b i with
-          | 0 -> runtime.moves_frame b (end - 2)
-          | _ -> false
-      | _                                    -> false
-    | _                                      -> false
+  | b i end -> match image.code_at b (end - 3) with
+    | 1 when image.operand b (end - 3) + image.operand b i = 0 ->
+      match runtime.moves_frame b (end - 2) with
+        | true  -> candidate b i (get (b, room.join_rows + i))
+        | false -> false
+    | _                                                        -> false
+
+// Allow one call in place of the first literal. Only an earlier,
+// already expanded leaf with a literal of its own can qualify.
+// Limit duplication of the extra frame and segments to five sites.
+let candidate : bytes -> u32 -> u32 -> bool :=
+  | b i calls -> match image.code_at b (i + 2) with
+    | _ when calls = 0        -> false
+    | _ when calls = required -> false
+    | 1 -> true
+    | 14 when calls < many -> match image.operand b (i + 2) with
+      | x when x < i -> match cells.load b (room.ways + 2 * x) with
+        | tag when tag = expanded -> image.code_at b (x + 2) = 1
+        | _                       -> false
+      | _            -> false
+    | _                    -> false
 
 // A tagged function number, an expansion, or zero to keep this function.
 // A missed bucket only costs an opportunity. Never trust a hash alone.

@@ -99,10 +99,16 @@ The module still has to fit with all imports and helpers.
 
 On that same retry a called leaf can give its constant at the call site.
 Accept just a literal or two literals followed by an add, subtract or
-multiply, between matching frame moves. Keep the entry, imports, unused
-functions and every jump target numbered. [The walk](body.lyr) keeps
-both frame operations and pays the leaf's original records in a separate
-segment, between the caller's charge for the call and its continuation.
+multiply, between matching frame moves. A wrapper called at up to five
+sites can replace the first literal with a call to an earlier expanded
+leaf. Require that leaf to start with a literal to bound nesting. Keep the
+entry, imports, unused functions and every jump target numbered.
+
+[The walk](body.lyr) keeps every frame move and pays the leaf's original
+records in a separate segment. A wrapper pays through its call before
+entering the leaf and pays for the rest only after the leaf returns.
+The site limit bounds duplication of these extra frames and segments.
+The call counts saturate at six in the same byte used to mark targets.
 
 In [the scratch space](room.lyr) each name has a function number.
 Only the 125 system names need separate slots for string numbers.
