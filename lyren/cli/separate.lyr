@@ -64,25 +64,25 @@ let sep_origin := new (u32, u32)
 let sep_location : bytes -> u32 -> sep_origin :=
   | mods at -> sep_origin (load_word mods at, load_word mods (at + 20))
 
-let sep_collect_mods : bytes -> (bytes, u32, u32) :=
-  | files -> (
+let sep_collect_mods : bytes -> bytes -> (bytes, u32, u32) :=
+  | files cut -> (
     let mcnt := sep_count_mods files 0 0;
     let mods := alloc (mcnt * sep_stride);
     // Parse the same parts that exceeded the joined limit. Restoring a comment
     // here could put an individual file over the limit before it exports a name.
-    let pkg := sep_fill_mods files (joined_parts files) mods 0 0 (literal "");
+    let pkg := sep_fill_mods files cut mods 0 0 (literal "");
     (mods, mcnt, pkg)
   )
 
 let sep_fill_mods : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | files parts mods row m pkg -> match load_word files row with
+  | files cut mods row m pkg -> match load_word files row with
     | 0    -> pkg
     | path -> match sep_is_pkg_row files row with
       | true  ->
-        sep_fill_mods files parts mods (row + 12) m
+        sep_fill_mods files cut mods (row + 12) m
           (append (load_word files (row + 8)) (lf 0))
       | false -> (
-        let source := load_word parts (row + 4);
+        let source := written_part files cut row;
         let close  := sep_norm_close (load_word files (row + 8));
         let at     := m * sep_stride;
         let _      := store_word mods at path;
@@ -91,7 +91,7 @@ let sep_fill_mods : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _      := store_word mods (at + 12) 0;
         let _      := store_word mods (at + 16) 0;
         let _      := store_word mods (at + 20) (load_word files (row + 4));
-        sep_fill_mods files parts mods (row + 12) (m + 1) pkg
+        sep_fill_mods files cut mods (row + 12) (m + 1) pkg
       )
 
 let sep_norm_close : u32 -> u32 :=
@@ -135,9 +135,9 @@ let sep_extract_from : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     )
 
 // Check every non-std module in a large multi-file unit.
-let check_separate : bytes -> u32 :=
-  | files -> (
-    let (mods, mcnt, pkg_hdr) := sep_collect_mods files;
+let check_separate : bytes -> bytes -> u32 :=
+  | files cut -> (
+    let (mods, mcnt, pkg_hdr) := sep_collect_mods files cut;
     let (ifaces_blob, _)      := sep_extract_all mods mcnt;
     sep_check_all mods 0 mcnt pkg_hdr ifaces_blob
   )
@@ -302,8 +302,8 @@ let sep_single_files : u32 -> u32 -> bytes :=
 // Compile a large multi-file unit through separate compilation -> coda_link ->
 // optimize -> host target.
 let native_separate :
-  bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
-  | files source (native_room (memory, stack)) log -> (
+  bytes -> bytes -> native_room -> u32 -> (u32, product_state) :=
+  | files cut (native_room (memory, stack)) log -> (
     let host := record_byte (native_selector 0) 0;
     let (target, tbyte) := match host with
       | 69 -> ("x64_linux", 69)
@@ -317,7 +317,7 @@ let native_separate :
       | usual_memory     -> 0
       | asked_memory mib -> mib * 16
       | asked_frames _   -> fail "--frame-room requires a single compilation unit.";
-    let (mods, mcnt, pkg_hdr) := sep_collect_mods files;
+    let (mods, mcnt, pkg_hdr) := sep_collect_mods files cut;
     let (ifaces_blob, troom)  := sep_extract_all mods mcnt;
     let (objs_blob, obj_cnt)  := sep_compile_all mods 0 mcnt pkg_hdr ifaces_blob
       tbyte troom pages 0 (literal "") 0;

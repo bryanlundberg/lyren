@@ -11,12 +11,21 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 let joined_source : bytes -> u32 :=
+  | files -> (
+    let (source, _) := joined_input files;
+    source
+  )
+
+// Keep the cut table with the source. If the parser cannot take the whole
+// program, the separate compiler can read each part without cutting it again.
+// A short single file never needs a table.
+let joined_input : bytes -> (u32, bytes) :=
   | files -> match is_single files with
-    | true  -> load_word files 4
+    | true  -> (load_word files 4, "")
     | false -> (
       let b := whole_unit files;
       let n := cut_unit files b;
-      record_bytes b (files_end files 0) n
+      (record_bytes b (files_end files 0) n, b)
     )
 
 // The same without only what goes of the library, however long the unit is. A test asks
@@ -560,19 +569,24 @@ let write_blank : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The table as the unit has it. A text that has kept its length has lost nothing.
+let written_part : bytes -> bytes -> u32 -> u32 :=
+  | files b row -> (
+    let source := load_word files (row + 4);
+    let start  := load_word b row;
+    let end    := load_word b (row + 4);
+    match end - start = length_only source with
+      | true  -> source
+      | false -> record_bytes b start end
+  )
+
 let written_parts : bytes -> bytes -> bytes -> u32 -> bytes :=
   | files b parts row -> match load_word files row with
     | 0 -> parts
     | _ -> (
-      let source := load_word files (row + 4);
-      let start  := load_word b row;
-      let end    := load_word b (row + 4);
-      let part   := match end - start = length_only source with
-        | true  -> source
-        | false -> record_bytes b start end;
-      let _ := store_word parts row (load_word files row);
-      let _ := store_word parts (row + 4) part;
-      let _ := store_word parts (row + 8) (load_word files (row + 8));
+      let part := written_part files b row;
+      let _    := store_word parts row (load_word files row);
+      let _    := store_word parts (row + 4) part;
+      let _    := store_word parts (row + 8) (load_word files (row + 8));
       written_parts files b parts (row + 12)
     )
 
