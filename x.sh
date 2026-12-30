@@ -54,8 +54,21 @@ dashboard() {
             sed 's/</\\u003c/g' .work/progress.json
             echo '</script>'
         fi
-        echo '<script>'
-        cat .x/dashboard/snapshot.js .x/dashboard/rings.js .x/dashboard/dashboard.js
+        # A dated reference table, separate from measurements of this checkout.
+        echo '<script type="text/plain" id="awfy-archive">'
+        awk '
+            /^These are the medians of five runs on 2026-12-27 under WSL2,/ { dated = 1 }
+            dated && !NF { header = 1; dated = 0; next }
+            header {
+                if ($0 != "| Benchmark | Lyren | C++ | Rust | Go | Zig | MoonBit | Node |") exit
+                table = 1; header = 0
+            }
+            table && !NF { exit }
+            table { print }
+        ' .x/bench/awfy/README.md | sed 's/</\\u003c/g'
+        echo '</script><script>'
+        cat .x/dashboard/snapshot.js .x/dashboard/rings.js \
+            .x/dashboard/performance.js .x/dashboard/dashboard.js
         echo '</script></body></html>'
     }
 }

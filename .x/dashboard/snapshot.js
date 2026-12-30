@@ -29,11 +29,73 @@ function category(rule) {
   return count.length === 2 ? 'both' : count.length ? 'one' : sides.length ? 'model' : 'none'
 }
 
+// Resource jobs attach measurements from this revision only. A failed step may
+// have written partial output, which must never look like a completed probe.
+function checkPerformance(p, revision) {
+  const positive = n => Number.isSafeInteger(n) && n > 0
+  const valid = ok => requireField(ok, 'performance')
+  valid(p?.revision === revision && typeof revision === 'string'
+    && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision)
+    && typeof p.run === 'string' && /^[1-9]\d*$/.test(p.run)
+    && typeof p.host === 'string' && p.host.trim())
+  if (has(p, 'inputs')) {
+    for (const key of ['mix', 'dag']) {
+      const id = p.inputs?.[key]
+      valid(typeof id === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id))
+    }
+  }
+  for (const step of [p.native, p.resources, p.timing]) {
+    valid(['success', 'skipped', 'failure', 'cancelled'].includes(step))
+  }
+  const names = new Set()
+  valid(Array.isArray(p.tools))
+  for (const t of p.tools) {
+    valid(typeof t?.name === 'string' && /^[\w-]+$/.test(t.name) && !names.has(t.name)
+      && positive(t.bytes) && positive(t.limit))
+    names.add(t.name)
+  }
+  function program(a) {
+    valid(positive(a?.bytes) && positive(a.samples) && [a.minNs, a.medianNs, a.maxNs]
+      .every(positive) && a.minNs <= a.medianNs && a.medianNs <= a.maxNs
+      && (a.peakKiB === null || positive(a.peakKiB)))
+  }
+  if (p.native === 'success') {
+    program(p.program)
+    if (has(p, 'peers')) {
+      valid(p.peers && typeof p.peers === 'object' && !Array.isArray(p.peers))
+      for (const [key, value] of Object.entries(p.peers)) {
+        valid(['rust', 'go', 'zig'].includes(key))
+        program(value)
+      }
+    }
+  } else valid(p.program == null && p.peers == null)
+  if (p.resources === 'success') {
+    valid(positive(p.buildKiB?.miss) && positive(p.buildKiB.hit))
+  } else valid(p.buildKiB == null)
+  if (p.timing === 'success') {
+    for (const key of ['miss', 'hit', 'dag']) {
+      const times = p.seconds?.[key]
+      valid(Array.isArray(times) && times.length &&
+        times.every(t => Number.isFinite(t * 1000) && typeof t === 'number' && t > 0))
+    }
+  } else valid(p.seconds == null)
+}
+
 function readSnapshot(json) {
   const d = JSON.parse(json)
   requireField(d?.schemaVersion === 1, 'schemaVersion')
   requireField(typeof d.revision === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(d.revision), 'revision')
   requireField(typeof d.generatedAt === 'string' && Number.isFinite(Date.parse(d.generatedAt)), 'generatedAt')
+  if (has(d, 'performance')) checkPerformance(d.performance, d.revision)
+  if (has(d, 'performanceHistory')) {
+    requireField(Array.isArray(d.performanceHistory) && d.performanceHistory.length <= 30,
+      'performance history')
+    for (const row of d.performanceHistory) {
+      requireField(typeof row?.generatedAt === 'string' && Number.isFinite(Date.parse(row.generatedAt)),
+        'performance history')
+      checkPerformance(row.performance, row.performance?.revision)
+    }
+  }
   requireField(Array.isArray(d.shards) && d.shards.length, 'shards')
   requireField(Array.isArray(d.rules) && d.rules.length, 'rules')
   requireField(Array.isArray(d.areas) && d.areas.length, 'areas')

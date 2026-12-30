@@ -1,0 +1,110 @@
+// Exercise the packaged viewer, including the archived table supplied by ./x dashboard.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { chromium } from 'playwright'
+
+const work = new URL('../../.work/', import.meta.url)
+const snapshot = JSON.parse(await readFile(new URL('progress.json', work), 'utf8'))
+const sample = ms => ({bytes:100, peakKiB:null, samples:7, medianNs:ms * 1e6,
+  minNs:(ms - 1) * 1e6, maxNs:(ms + 1) * 1e6})
+const measurement = (day, ms, changes = {}) => ({
+  generatedAt:new Date(Date.UTC(2026, 11, day)).toISOString(),
+  performance:{revision:snapshot.revision, run:String(day), host:'Linux · 32 CPUs',
+    inputs:{mix:'a'.repeat(40), dag:'b'.repeat(40)}, native:'success', tools:[],
+    timing:'skipped', resources:'skipped', program:sample(ms), ...changes}
+})
+const current = {...snapshot, ...measurement(30,12,{peers:{go:sample(4), rust:sample(2)}}),
+  performanceHistory:[measurement(28,10), measurement(2,20),
+    measurement(29,99,{host:'Other CPU'}), measurement(27,2,{native:'failure',program:null}),
+    measurement(26,25,{inputs:{mix:'c'.repeat(40), dag:'b'.repeat(40)}})]}
+
+async function choose(page, action, ...values) {
+  const picker = page.waitForEvent('filechooser')
+  await page.locator('[data-action=' + action + ']').click()
+  await (await picker).setFiles(values.map((value,i) => ({
+    name:i+'.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(value))
+  })))
+}
+
+async function open(t) {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(3000)
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  t.after(() => assert.deepEqual(errors, []))
+  await page.goto(new URL('dashboard.html', work).href)
+  await choose(page, 'open', current)
+  await page.locator('.performance').waitFor()
+  return page
+}
+
+test('Trends select matching samples, sort by time and explain increases', async t => {
+  const page = await open(t)
+  const plot = page.locator('.trend')
+  await plot.waitFor()
+  assert.equal(await plot.locator('svg circle').count(), 2)
+  assert.match(await plot.innerText(), /20%/)
+  assert.match(await plot.innerText(), /Range 10 ms – 12 ms/)
+  assert.equal(await plot.locator('.increases a').count(), 1)
+  assert.match(await plot.locator('.increases a').getAttribute('href'), /\/actions\/runs\/28$/)
+  assert.match(await plot.innerText(), /1 different host/)
+  assert.match(await plot.innerText(), /1 different input/)
+  assert.match(await plot.innerText(), /1 unavailable/)
+  await page.getByRole('button',{name:'30 days'}).click()
+  assert.equal(await plot.locator('svg circle').count(), 3)
+  assert.match(await plot.innerText(), /−40%/)
+  await page.getByLabel('Trend metric').selectOption('miss')
+  assert.match(await plot.innerText(), /No matching measurements/)
+  assert.equal(await plot.locator('svg').count(), 0)
+  await page.getByLabel('Trend metric').selectOption('native')
+  const previous = {...snapshot, ...measurement(28,10)}
+  await choose(page, 'compare', previous, {...snapshot, ...measurement(25,9)})
+  await page.locator('[data-action=clear]').waitFor()
+  assert.equal(await plot.locator('svg circle').count(), 4)
+  await page.locator('[data-action=clear]').click()
+  assert.equal(await plot.locator('svg circle').count(), 3)
+})
+
+test('The language ratios use the Lyren median and skip missing compilers', async t => {
+  const page = await open(t)
+  const native = page.locator('.peers')
+  await native.waitFor()
+  assert.match(await native.innerText(), /Rust.*6×/s)
+  assert.match(await native.innerText(), /Go.*3×/s)
+  assert.doesNotMatch(await native.innerText(), /Zig/)
+  const archive = page.locator('.awfy')
+  await archive.locator('summary').click()
+  await archive.getByLabel('Compare Lyren with').selectOption('Rust')
+  assert.equal(await archive.locator('tbody tr').count(), 12)
+  assert.match(await archive.innerText(), /27 Dec 2026/)
+  assert.match(await archive.innerText(), /10\.61×/)
+  await archive.getByLabel('Compare Lyren with').selectOption('Go')
+  assert.match(await archive.innerText(), /7\.18×/)
+  assert.match(await archive.locator('tbody tr').first().innerText(), /json.*25\.7.*16\.98×/s)
+  for (const width of [320, 390, 820, 1360]) {
+    await page.setViewportSize({width,height:900})
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width)
+  }
+  await choose(page,'open',{...current, performanceHistory:[measurement(25,-1)]})
+  await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
+  assert.match(await native.innerText(), /Rust.*6×/s)
+})
+
+test('Malformed peers and unbounded histories never replace the last good data', async t => {
+  const page = await open(t)
+  for (const patch of [
+    {peers:{rust:sample(-3)}}, {peers:{extra:sample(1)}}, {inputs:{mix:'bad'}}
+  ]) {
+    await choose(page,'open',{...current,performance:{...current.performance,...patch}})
+    await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
+    assert.equal(await page.locator('.trend circle').count(), 2)
+    await choose(page,'open',current)
+    await page.getByRole('alert').filter({hasText:'performance'}).waitFor({state:'detached'})
+  }
+  await choose(page,'open',{...current,performanceHistory:Array(31).fill(measurement(26,10))})
+  await page.getByRole('alert').filter({hasText:'performance history'}).waitFor()
+  assert.equal(await page.locator('.trend circle').count(), 2)
+})

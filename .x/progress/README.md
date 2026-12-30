@@ -250,6 +250,8 @@ done
 | `areas` | The area, current state and next step in the [handoff](../../.github/START_HERE.md#current-handoff). These cells retain inline Markdown and the observation date in the guide applies. |
 | `issueLinks` | Array of `{number, kind, target}`. Kind is `case`, `source`, `rule` or `area`. Targets are case IDs, shard paths, rule IDs or original area cells. Older snapshots can omit the array. |
 | `issues` | Optional array of `{number, title, state}` from GitHub. State is `OPEN` or `CLOSED` at collection time. |
+| `performance` | Optional [resource measurements](#performance) taken by CI on this revision. |
+| `performanceHistory` | Up to 30 earlier measurements, each with `generatedAt` and `performance`. Optional. |
 
 One case can claim a passing check and a pending execution. It counts
 once among cases and twice among claims. The pass rate for a phase uses
@@ -308,9 +310,15 @@ while the viewer is open. Press `r` to return to the updated overview.
 
 Open `.work/dashboard.html` after `./x dashboard`. Follow a phase, topic or
 rule to its cases, or search for `#3114` to follow its links. **Open JSON**
-replaces the current view. **Compare** takes an earlier file and shows the
-current counts minus the earlier counts. Save a copy with **Download JSON**
+replaces the current view. **Compare** takes one or more earlier files and shows
+the current counts minus those of the newest file selected. The performance
+chart uses all selected runs. Save a copy with **Download JSON**
 before refreshing if you need a local baseline.
+
+On the overview, **Compare** also matches each claim by case ID and phase.
+It separates claims that now pass, claims that went back to pending, new
+pending claims and pending claims that disappeared. Moving a case to a
+different file keeps the match. Removing a phase does not resolve its claim.
 
 The [viewer](../dashboard/index.html) has no compiler dependency. Open it
 directly and choose a file, or serve the root of the repository over HTTP and open
@@ -322,6 +330,52 @@ For one portable file, `./x dashboard` embeds the saved JSON, the viewer, the
 fonts and the mark in `.work/dashboard.html`. The file loads nothing else. The command
 runs no probes. A previously packaged HTML file keeps its snapshot until you open another
 JSON file or package it again.
+
+### Performance
+
+Open the `dashboard.html` in a [resources artifact](../../.github/workflows/resources.yml)
+or use **Open JSON** with its `progress.json`. Use **Compare** with a second
+artifact's earlier JSON. The browser shows medians, ranges and sample counts.
+The run link leads to the original reports. Local collection and watch mode
+do not run benchmarks. Open a CI snapshot for measured values.
+
+The job attaches `performance` after collection. The reader checks its
+`revision` against the snapshot. `run` is the Actions run ID. `host` records
+the OS, architecture, CPU name, family/model/stepping and logical CPU count.
+The fields `native`, `resources` and `timing` give the step outcomes. A failed,
+cancelled or skipped step contributes no measurements.
+
+| Input | Fields and units |
+| --- | --- |
+| [Native CSV](../bench/native.lyr), Lyren row | `program` holds executable `bytes`, `samples`, `medianNs`, `minNs`, `maxNs` and peak RSS in `peakKiB` (null when unavailable). The [mix](../bench/mix.lyr) time includes startup and file I/O. |
+| Other rows in the same CSV | `peers` holds the same fields for each available compiler among `rust`, `go` and `zig`. Divide the Lyren median by each peer median. Values above 1 mean Lyren took longer. |
+| [Compiler build](../resources.lyr) | `buildKiB.miss` and `buildKiB.hit` are process peaks from separate, verified builds. |
+| Hyperfine exports | `seconds.miss`, `seconds.hit` and `seconds.dag` hold the raw samples for the compiler builds and the [100,000-node graph](../bench/scale.md). These run on the schedule and manual dispatches. |
+| [Boot sizes](../tool_sizes.lyr) | `tools` contains each tool's `name`, `bytes` and byte `limit`. The fullest budgets come first. The change compares bytes even if the limit changed. |
+
+**Trends** covers the 7 or 30 days ending at the current snapshot's UTC time.
+Each point links to a run. The viewer counts a run ID once. It skips missing
+values and different hosts. For native and graph results it also compares
+the Git blob IDs of the two benchmark sources in `inputs.mix` and `inputs.dag`
+respectively. Compiler builds always target `//bootstrap:compiler`.
+
+The resources job restores recent measurements from the Actions cache.
+Only scheduled runs save the next history, keeping at most 30 distinct runs.
+A missing or invalid cache leaves the current snapshot usable. Select
+additional snapshots with **Compare** to fill gaps or include push runs.
+**Clear comparison** removes the selected comparisons and keeps the embedded history.
+
+Percent changes use the earlier measurement as denominator. The chart
+compares its first and last points. **Increases to recheck** compares the
+current value to the previous matching run for each metric. Even with the
+same CPU, CI runs can differ in load and software. Verify a suspected change with repeated
+[paired measurements](../bench/performance.md) of the same workload.
+
+The packaged HTML also embeds the [Are We Fast Yet?](../bench/awfy/README.md)
+table from 27 December 2026. Select a language for the geometric mean of
+12 Lyren-to-peer median ratios. Only Lyren includes startup in this WSL2
+archive. Three workloads still used software floating point. These historical
+values never enter the CI chart or the list of increases.
 
 ### The look
 
@@ -372,7 +426,7 @@ node --test .x/dashboard/terminal.test.mjs
 env -u NO_COLOR expect .x/dashboard/terminal.test.exp
 ./x dashboard
 node --test .x/dashboard/watch.test.mjs
-node --test .x/dashboard/dashboard.test.mjs
+node --test .x/dashboard/{dashboard,performance}.test.mjs
 ```
 
 The tests recount claims, check the manifest, exercise linked issues,

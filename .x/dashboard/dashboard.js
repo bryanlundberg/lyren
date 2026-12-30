@@ -13,6 +13,7 @@ const source = (path, label) => `<a class="external" ${away}
   href="${repo}/blob/${data.revision}/${esc(path)}">${esc(label)}</a>`
 const watchMode = document.documentElement.hasAttribute('data-watch')
 let data, previous, watch
+let comparisonRuns = []
 const root = document.createElement('div')
 root.className = 'enter'
 document.body.append(root)
@@ -68,6 +69,7 @@ function render() {
     <a href="${repo}" ${away}>GitHub</a></footer>`
   if (page === 'overview') {
     $('#view').innerHTML = overview()
+    bindPerformance()
     pluck($('.wheel'))
   } else explorer(page, new URLSearchParams(query))
 }
@@ -94,8 +96,32 @@ function headline() {
     ${wheel()}`
 }
 
+// Count case/phase pairs. A new pending claim and a reopened one both increase
+// the headline, but only the latter used to pass.
+function claimChanges() {
+  let resolved = 0, reopened = 0, added = 0, removed = 0
+  for (const c of data.cases.values()) {
+    const before = previous.cases.get(c.id)?.claims
+    for (const [phase, status] of Object.entries(c.claims)) {
+      if (status === 'pending') {
+        if (before?.[phase] === 'pass') reopened++
+        if (!before?.[phase]) added++
+      } else if (before?.[phase] === 'pending') resolved++
+    }
+  }
+  for (const c of previous.cases.values()) {
+    for (const [phase, status] of Object.entries(c.claims)) {
+      if (status === 'pending' && !data.cases.get(c.id)?.claims[phase]) removed++
+    }
+  }
+  return `<p class="flow">Pending claims · ${fmt(resolved)} now pass · ${fmt(reopened)}
+    reopened · ${fmt(added)} newly added · ${fmt(removed)} removed</p>`
+}
+
 function overview() {
-  return `<div class="grid shares">${phaseRings()}${topicRings()}</div>
+  return `${previous ? claimChanges() : ''}
+    ${performancePanel(data.performance)}
+    <div class="grid shares">${phaseRings()}${topicRings()}</div>
     ${ruleSky()}
     <div class="grid ${data.tickets.size ? 'work' : ''}">
     ${data.tickets.size ? openWork() : ''}
@@ -364,12 +390,28 @@ function errorMessage(err) {
 function openFile(compare) {
   const input = document.createElement('input')
   input.type = 'file'
+  input.multiple = compare
   input.accept = '.json,application/json'
   input.onchange = async () => {
+    if (!input.files.length) return
     try {
-      const snapshot = readSnapshot(await input.files[0].text())
-      if (compare) previous = snapshot
-      else {
+      if (compare) {
+        const runs = []
+        let latest
+        for (const file of input.files) {
+          const next = readSnapshot(await file.text())
+          if (!latest || Date.parse(next.generatedAt) > Date.parse(latest.generatedAt)) {
+            latest = next
+          }
+          if (next.performanceHistory) runs.push(...next.performanceHistory)
+          if (next.performance) {
+            runs.push({generatedAt:next.generatedAt, performance:next.performance})
+          }
+        }
+        previous = latest
+        comparisonRuns = runs
+      } else {
+        const snapshot = readSnapshot(await input.files[0].text())
         if (watch) {
           clearTimeout(watch.timer)
           watch.controller.abort()
@@ -377,6 +419,7 @@ function openFile(compare) {
         }
         data = snapshot
         previous = null
+        comparisonRuns = []
       }
       if (location.hash !== '#overview') location.hash = 'overview'
       else render()
@@ -389,7 +432,7 @@ root.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action
   if (action === 'open' || action === 'compare') openFile(action === 'compare')
   if (action === 'follow') follow()
-  if (action === 'clear') { previous = null; render() }
+  if (action === 'clear') { previous = null; comparisonRuns = []; render() }
   if (action === 'skip') { event.preventDefault(); $('h1').focus() }
   if (action === 'download') {
     const a = document.createElement('a')

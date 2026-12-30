@@ -103,9 +103,11 @@ test('The standalone viewer can open and compare files without any build tools',
   }
   await choose(page, 'compare', base)
   assert.equal(await page.locator('.facts a:has(i.clock) .diff').innerText(), '+1')
+  assert.match(await page.locator('.flow').innerText(), /1 reopened · 0 newly added/)
   assert.ok(await page.locator('.medal .was').count() > 0)
   await page.locator('[data-action=clear]').click()
   assert.equal(await page.locator('.was').count(), 0)
+  assert.equal(await page.locator('.flow').count(), 0)
   await choose(page, 'open', { ...snapshot, caseCount: 0 })
   await page.locator('[role=alert]:not(:empty)').waitFor()
   assert.equal(await page.locator('.wheel').count(), 1)
@@ -129,7 +131,7 @@ test('The served viewer picks up a new JSON file on reload', async t => {
       reads++
       return route.fulfill({ json: value })
     }
-    if (['index.html','style.css','snapshot.js','rings.js','dashboard.js'].includes(path)) {
+    if (['index.html','style.css','snapshot.js','rings.js','performance.js','dashboard.js'].includes(path)) {
       return route.fulfill({ path: '.x/dashboard/' + path })
     }
     return route.abort()
@@ -165,7 +167,7 @@ async function watchPage(t) {
       }
     })
   })
-  for (const name of ['snapshot.js', 'rings.js', 'dashboard.js']) {
+  for (const name of ['snapshot.js', 'rings.js', 'performance.js', 'dashboard.js']) {
     await page.addScriptTag({path:'.x/dashboard/' + name})
   }
   const reply = (status, value, stale = false) => {
@@ -599,4 +601,63 @@ test('A server at the root of the repository finds the snapshot in .work', async
   await page.locator('.wheel').waitFor()
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement)
     .backgroundColor), 'rgb(12, 12, 17)')
+})
+
+test('Performance compares matching hosts and distinguishes missing probes', async t => {
+  const page = await open(t, new URL('index.html', import.meta.url))
+  const perf = {
+    revision:snapshot.revision, run:'123', host:'Linux x86_64 · CPU · 32 CPUs',
+    native:'success', resources:'success', timing:'skipped',
+    program:{bytes:1234, peakKiB:null, samples:7, medianNs:3e6, minNs:2e6, maxNs:4e6},
+    buildKiB:{miss:3072, hit:768}, tools:[{name:'lsp_check', bytes:120, limit:128}]
+  }
+  const current = {...snapshot, performance:perf}
+  await choose(page, 'open', current)
+  const panel = page.locator('.performance')
+  await panel.waitFor()
+  assert.match(await panel.innerText(), /3 ms/)
+  assert.match(await panel.innerText(), /7 runs/)
+  assert.match(await panel.innerText(), /timing skipped/i)
+  assert.doesNotMatch(await panel.innerText(), /0 KiB/)
+  await panel.locator('summary').filter({hasText:'Tool size'}).click()
+  assert.match(await panel.innerText(), /8 B left/)
+  const base = {...perf, program:{...perf.program, medianNs:4e6}}
+  await choose(page, 'compare', {...snapshot, performance:base})
+  await panel.getByText('−25%').waitFor()
+  await choose(page, 'compare', {...snapshot, performance:{...base, host:'different'}})
+  await panel.getByText(/different hosts/i).waitFor()
+  assert.doesNotMatch(await panel.innerText(), /−25%/)
+  await choose(page, 'open', {...snapshot, performance:{...perf, revision:'0'.repeat(40)}})
+  await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
+  assert.match(await panel.innerText(), /different hosts/i)
+  const seconds = {miss:[.007,.009,.005], hit:[.001,.002], dag:[.015]}
+  await choose(page, 'open', {...snapshot, performance:{...perf, timing:'success', seconds}})
+  await panel.getByText('1.5 ms', {exact:true}).waitFor()
+  assert.match(await panel.innerText(), /7 ms/)
+  for (const width of [320, 390, 1360]) {
+    await page.setViewportSize({width, height:850})
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+  }
+  await choose(page, 'open', {...snapshot, performance:undefined})
+  await panel.waitFor({state:'detached'})
+})
+
+test('A failed probe cannot publish measurements or replace the last good report', async t => {
+  const page = await open(t, new URL('index.html', import.meta.url))
+  const perf = {
+    revision:snapshot.revision, run:'12', host:'<b>local</b>', tools:[],
+    native:'failure', resources:'cancelled', timing:'skipped'
+  }
+  await choose(page, 'open', {...snapshot, performance:perf})
+  const panel = page.locator('.performance')
+  await panel.getByText('Native probe failure').waitFor()
+  assert.match(await panel.innerText(), /<b>local<\/b>/)
+  for (const extra of [{buildKiB:{miss:20,hit:10}}, {timing:'success', seconds:{miss:[]}},
+    {run:'<img>'}, {tools:[{name:'cli', bytes:300, limit:0}]}]) {
+    await choose(page, 'open', {...snapshot, performance:{...perf,...extra}})
+    await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
+    assert.match(await panel.innerText(), /Native probe failure/)
+    await choose(page, 'open', {...snapshot, performance:perf})
+    await page.locator('[role=alert]:empty').waitFor({state:'attached'})
+  }
 })

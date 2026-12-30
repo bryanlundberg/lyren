@@ -60,14 +60,88 @@ jobs:
         id: timing
         if: "!cancelled() && steps.pack.outcome == 'success' && github.event_name != 'push'"
         run: probes timing
+      - name: Restore recent nightly measurements
+        if: "!cancelled() && steps.driver.outcome == 'success'"
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          path: .work/performance-history.json
+          key: lyren-perf-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: lyren-perf-v1-
       - name: Collect the progress snapshot
         id: progress
         if: "!cancelled() && steps.driver.outcome == 'success'"
+        env:
+          NATIVE: ${{ steps.native.outcome }}
+          RESOURCES: ${{ steps.resources.outcome }}
+          TIMING: ${{ steps.timing.outcome }}
         run: |
           ./x progress
           jq -e '.caseCount == ([.shards[].cases | length] | add) and
             (.rules | length) == (.ruleCounts | add)' .work/progress.json
+          # Only consume complete probes. The boot writes tool sizes independently.
+          host=$(awk -F ': *' '
+            /^Architecture:/ {arch=$2} /^CPU\(s\):/ {n=$2} /^Model name:/ {cpu=$2}
+            /^CPU family:/ {family=$2} /^Model:/ {model=$2} /^Stepping:/ {step=$2}
+            END {print "Linux", arch, "·", cpu, family "/" model "/" step, "·", n, "CPUs"}
+          ' reports/host.txt)
+          programs='{}'
+          rss=null
+          seconds=null
+          if [[ $NATIVE == success ]]; then
+            programs=$(jq -Rse 'split("\n") | map(split(",") |
+              select(.[0] == "lyr" or .[0] == "rust" or .[0] == "go" or .[0] == "zig") |
+              {key: .[0], value: {
+                bytes: .[1]|tonumber, medianNs: .[2]|tonumber, minNs: .[3]|tonumber,
+                maxNs: .[4]|tonumber, peakKiB: (.[5]|if . == "NA" then null else tonumber end),
+                samples: .[6]|tonumber}}) | from_entries | select(.lyr)' reports/native.csv)
+          fi
+          if [[ $RESOURCES == success ]]; then
+            rss=$(jq -s '{miss: .[0], hit: .[1]}' reports/{miss,hit}.rss)
+          fi
+          if [[ $TIMING == success ]]; then
+            seconds=$(jq -s 'map(.results[0].times) | {miss: .[0], hit: .[1], dag: .[2]}' \
+              reports/{miss,hit,100000}-time.json)
+          fi
+          jq --arg host "$host" --rawfile sizes "$WORK/workspace-tools.sizes.tsv" \
+            --arg mix "$(git hash-object .x/bench/mix.lyr)" \
+            --arg dag "$(git hash-object .x/bench/scale.lyr)" \
+            --argjson programs "$programs" --argjson buildKiB "$rss" --argjson seconds "$seconds" '
+            .performance = {
+              revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID, host: $host,
+              inputs: {mix: $mix, dag: $dag},
+              native: env.NATIVE, resources: env.RESOURCES, timing: env.TIMING,
+              program: $programs.lyr, buildKiB: $buildKiB, seconds: $seconds,
+              tools: ($sizes | split("\n") | map(select(length > 0) | split("\t") |
+                {name: .[2], bytes: .[0]|tonumber, limit: .[1]|tonumber}))
+            } | if .performance.native == "success" then
+              .performance.peers = ($programs | del(.lyr))
+            else . end' -c .work/progress.json > .work/measured.json
+          mv .work/measured.json .work/progress.json
+          # A missing or incompatible cache must not hide today's measurements.
+          if [[ -s .work/performance-history.json ]]; then
+            if jq -ce --slurpfile history .work/performance-history.json \
+                '.performanceHistory = $history[0]' .work/progress.json > .work/history.json &&
+              node -e 'require("./.x/dashboard/snapshot.js").readSnapshot(
+                require("node:fs").readFileSync(".work/history.json", "utf8"))'; then
+              mv .work/history.json .work/progress.json
+            else
+              echo "::warning::Ignoring invalid performance history"
+            fi
+          fi
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            jq -c '[{generatedAt, performance}, .performanceHistory[]?] |
+              unique_by(.performance.run) | sort_by(.generatedAt) | .[-30:]' \
+              .work/progress.json > .work/performance-history.json
+          fi
           cp .work/progress.json reports/
+      - name: Keep the last 30 nightly measurements
+        if: "!cancelled() && steps.progress.outcome == 'success' && github.event_name == 'schedule'"
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: .work/performance-history.json
+          key: lyren-perf-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Package the offline dashboard
         if: "!cancelled() && steps.progress.outcome == 'success'"
         run: |
