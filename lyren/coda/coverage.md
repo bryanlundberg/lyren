@@ -36,7 +36,9 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and a `with defer` that only logs. Design for `mutex`, `rw_lock` and general cleanup |
 | | `lazy` | Design: a [function](programs.md#6-instances) without an input that runs at most once. If it is never forced, its captures are dropped |
-| | `mem.uninit`, bit fields, `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell) |
+| | `mem.uninit` | Now for a `mut` local, its fields and its drops, not for a cell. See [empty_places.lyr](empty_places.lyr) |
+| | Bit fields | Now for reads. The checker takes no write of one |
+| | `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell). The checker has no `ref_cell` yet |
 | | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks) |
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md) in Library mode. Program mode refuses cells that need the bump heap |
 | [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Design: an address with the bounds of its origin, compared as the chapter says |

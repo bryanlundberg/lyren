@@ -1,0 +1,105 @@
+=== uninit_parts
+// A local from mut mem.uninit holds nothing. A write of a field or of the whole fills it,
+// a join of paths remembers which field is there, and an exit ends only those.
+let env.core.(
+  effect.(fail),
+  mem.(box, mem, mut),
+  num.(u32),
+  option.(none, option, some),
+)
+
+let pair := (a : box u32, b : box u32, c : u32)
+
+let get : box u32 -> u32 :=
+  | (box n) -> n
+
+let one : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let p : pair := mut mem.uninit;
+    p.c := n;
+    match n with
+      | 0 -> ()
+      | 1 -> (
+        p.a := box (n + 11);
+      )
+      | 2 -> (
+        p.b := box (n + 22);
+      )
+      | 3 -> (
+        p.a := box (n + 31);
+        p.b := box (n + 32);
+      )
+      | 4 -> (
+        p := pair (a := box (n + 41), b := box (n + 42), c := 5);
+      )
+      | _ -> (
+        p.a := box (n + 51);
+        p.a := box (n + 52);
+        p := pair (a := box (n + 53), b := box (n + 54), c := 55);
+        p.b := box (n + 56);
+      );
+    p.c
+  )
+
+let early : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let f : box u32 := mut mem.uninit;
+    let g : box u32 := mut mem.uninit;
+    f := box (n + 100);
+    let k : u32 := match n with
+      | 0 -> fail 9
+      | m -> m;
+    g := box (n + 200);
+    k + get f + get g
+  )
+
+let scalars : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let x : u32 := mut mem.uninit;
+    let o : option (box u32) := mut mem.uninit;
+    let t : (u32, box u32) := mut mem.uninit;
+    x := n;
+    x := x + 1;
+    o := some (box x);
+    t := (x, box (x + 4));
+    let (a, _) := t;
+    match o with
+      | some (box k) -> a + k
+      | none         -> 0
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, fail u32, diverge :=
+  | 0 kept -> kept
+  | n kept -> (
+    let seen := one 0 + one 1 + one 2 + one 3 + one 4 + one 5 + early 1 + scalars 6;
+    turn (n - 1) seen
+  )
+
+let main : () -> u32 / alloc, fail oom, fail u32, diverge :=
+  | () -> turn 30 0
+
+=== uninit_failure
+// A failure between two writes ends what the first one made.
+let env.core.(
+  effect.(fail),
+  mem.(box, mem, mut),
+  num.(u32),
+)
+
+let get : box u32 -> u32 :=
+  | (box n) -> n
+
+let early : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let f : box u32 := mut mem.uninit;
+    let g : box u32 := mut mem.uninit;
+    f := box (n + 100);
+    let k : u32 := match n with
+      | 0 -> fail 9
+      | m -> m;
+    g := box (n + 200);
+    k + get f + get g
+  )
+
+let main : () -> u32 / alloc, fail oom, fail u32 :=
+  | () -> early 1 + early 0

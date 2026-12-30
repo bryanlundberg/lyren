@@ -1,0 +1,46 @@
+// The frame place of a `mut` local, also one that begins without a value, chapter 26:
+// let x : t := mut mem.uninit. It holds nothing until a write, so its entry on the drop
+// stack of drops.lyr starts as one that moved away. Then the first write of the whole, or
+// of a field, drops nothing, a join of paths takes a flag, and an exit drops what is
+// there, see parts.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_mut_place : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f pat inner rt at -> (
+    let empty := coda_is_uninit b e inner;
+    let (vs, _) := match empty with
+      | true  -> (0, 0)
+      | false -> lower_expr b e f inner false;
+    match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+      | _ -> (
+        let sz   := larger 1 (coda_layout_size e rt at);
+        let al   := coda_layout_align e rt at;
+        let addr := fr_alloc_slot e f sz al at;
+        let _    := match empty with
+          | true  -> 0
+          | false -> coda_layout_store e f rt addr 0 vs at;
+        let _ := fr_bind_place e f pat addr fr_flag_mut_local at;
+        let _ := dr_push_place e f rt pat addr at;
+        match empty with
+          | true  -> dr_mark_moved e f pat at
+          | false -> 0
+      )
+  )
+
+// Whether a node is mem.uninit of the prelude. A local or a declaration can take the name
+// mem, and then this is a field of it.
+let coda_is_uninit : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let place := unwrapped b node;
+    match names_uninit b place with
+      | false -> false
+      | true  -> match marked_meaning e (first_child b place) with
+        | means_local _    -> false
+        | means_declared _ -> false
+        | means_prelude    -> true
+        | means_nothing    -> true
+  )
