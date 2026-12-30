@@ -348,13 +348,19 @@ successive 4,096-word buffers that reuse the same space.
 A [native program](program.md) has 158 MB for blocks and built texts.
 A vec of words grows to 33,554,432 elements, or half of that if its
 buffer is not the last block. Three words per element let it grow to
-8,388,608, and one byte to 134,217,728. Running out of room still ends
-the program with `Not completed: the array space is full`.
+8,388,608, and one byte to 134,217,728.
 
-Ending a program here is a gap in this generator. Under
-[chapter 25](../.x/spec/25-placement.md#backing-storage) the push must
-return its element and `oom` even when the arena has slots
-left. The [one-page test](../../tests/compiler/coda/next/frames.lyr)
+The program allocator also serves a poll module with timers alone.
+It can stretch the last buffer or reuse a free block. If neither works
+and [try_block](program_machine.lyr) finds no fresh space, the vec
+returns the tentative arena debit before reporting
+[`oom`](../.x/spec/25-placement.md#backing-storage). The
+[reserve example](../../tests/compiler/wasm/poll/reserve.lyr) keeps a
+live element while a request for 512 MiB fails, then grows the buffer
+from 9 to 21 slots. A required block for a fixed array can still end the
+program with `Not completed: the array space is full`.
+
+The [one-page test](../../tests/compiler/coda/next/frames.lyr)
 `stress_heap_oom` for the direct Coda path expects `(1, 42, 1)`. A box
 failure was caught, a fresh box held 42 and a refused push left a nonempty
 vec. The [backing cases](../.x/tests/evaluation/units/backing.lyr) also

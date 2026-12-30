@@ -617,10 +617,10 @@ straight to the generator, even those that fail checking.
 
 ## Runtime
 
-A block holds the elements of an array behind a header, and its room without the header
-is a power of two words. A dropped block serves the next array of its size. The user's
-machine has [158 MB](program.md) for them and the built texts together, and the machine of a test
-64 KiB for them alone. A machine without room for a block ends with `array space full`.
+An array block has a header and a power of two words for elements. A dropped
+block serves the next array of its size. A program has [158 MB](program.md)
+for blocks and built texts. Tests have 64 KiB for blocks. A required allocation
+can stop with `array space full`. [Growing a vec](vecs.md#runtime) can return `oom`.
 The place of a new block may have had a [text](runtime.md#room-of-texts) that ended, so
 nothing reads its header before the block has one.
 [ended.lyr](../../tests/next/text/ended.lyr) checks that.

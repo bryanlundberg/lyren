@@ -30,6 +30,13 @@ const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
 const incompatible = /incompatible Lyren async host/i
 
 for (const mode of ['poll', 'workers']) {
+  test(mode + ' can retry a large reserve without a host callback', async () => {
+    const name = mode + 'Reserve'
+    const wasm = build(name, mode, source('reserve'))
+    const { run } = await driver(name)
+    assert.equal(await run({ wasm }), 'value (err oom, 9, ok (), 21, some 7)\n')
+  })
+
   test(mode + ' refuses vec growth without charging for missing storage', async () => {
     const name = mode + 'Backing'
     const wasm = build(name, mode, source('backing'))

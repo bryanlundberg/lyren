@@ -206,28 +206,44 @@ let grow_vec : bytes -> u32 -> u32 -> u32 -> u32 :=
     let size     := extent * count;
     match grant_room m provider count size with
       | false -> 1
-      | true  -> (
-        let _ := move_buffer m vec extent size;
-        let _ := block_put m vec 2 count;
-        0
-      )
+      | true  -> match move_buffer m vec extent size with
+        | 0   -> refuse_growth m provider count
+        | new -> (
+          let _ := block_put m vec 0 new;
+          let _ := block_put m vec 2 count;
+          0
+        )
   )
 
-// The elements move in order and none of them is dropped.
+// The checked machine verifies backing before grant_room debits the
+// provider. A program tries to stretch or reuse the old buffer first.
+// Return only the tentative debit. Its heap never charged any slots.
+let refuse_growth : bytes -> u32 -> u32 -> u32 :=
+  | m handle count -> match provider_number m handle with
+    | 0 -> 1
+    | provider -> (
+      let record := provider_record provider;
+      let _      := set_word m record (word_at m record + count);
+      1
+    )
+
+// Zero leaves the old buffer live. Only move elements after securing
+// their destination, in order and without dropping them.
 let move_buffer : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m vec extent size -> (
     let words := (vec_length m vec * extent + 3) / 4;
     let old   := block_word m vec 0;
     match buffer_kept m vec old size words with
-      | 0   -> (
-        let new := buffer_new m vec size;
-        let _   := match words with
-          | 0 -> 0
-          | _ -> copy_words m (block_start m old) (block_start m new) words;
-        let _ := end_buffer m vec;
-        block_put m vec 0 new
-      )
-      | new -> block_put m vec 0 new
+      | 0   -> match buffer_new m vec size with
+        | 0   -> 0
+        | new -> (
+          let _ := match words with
+            | 0 -> 0
+            | _ -> copy_words m (block_start m old) (block_start m new) words;
+          let _ := end_buffer m vec;
+          new
+        )
+      | new -> new
   )
 
 let end_buffer : bytes -> u32 -> u32 :=

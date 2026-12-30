@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-The [checked machine](../lyren/generate/vecs.md#runtime) now returns `oom` on a refused vec buffer and preserves the old vec and quota. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,blocks}.test.mjs` for [retries](../tests/compiler/wasm/poll/backing.lyr) and [fixed buffer traps](../tests/compiler/wasm/poll/trap.lyr). Next, check backing refusals in the separate program allocator. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+Both [poll allocators](../lyren/generate/vecs.md#runtime) now preserve the vec and arena quota after a failed growth request. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,blocks}.test.mjs` for [checked retries](../tests/compiler/wasm/poll/backing.lyr), [a large reserve](../tests/compiler/wasm/poll/reserve.lyr) and [fixed buffer traps](../tests/compiler/wasm/poll/trap.lyr). Next, check refusal of a push that transfers an owned element. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.
