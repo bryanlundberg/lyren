@@ -49,26 +49,6 @@ let numeral_listed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when same_integer b e (binding_name e i) numeral -> true
     | _ -> numeral_listed b e numeral residue (i + 1) stop
 
-// Whether a pattern takes every value: _, a name or a product of these, whose
-// components may have labels.
-let open_pattern : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
-    let (head, argument) := pattern_parts b node;
-    match node_kind b head with
-      | _ when opposite (elaborate_step e (node_start b head)) -> false
-      | 1 when node_detail b head = text_binder                -> false
-      | 1  -> named_constructor b e head + pattern_word b head argument + argument = 0
-      | 9  -> open_components b e (first_child b head)
-      | 25 -> open_pattern b e (next_sibling b (first_child b head))
-      | _  -> false
-  )
-
-let open_components : bytes -> bytes -> u32 -> bool :=
-  | b e component -> match true with
-    | _ when component = 0 -> true
-    | _ when opposite (open_pattern b e component) -> false
-    | _ -> open_components b e (next_sibling b component)
-
 // A numeral takes just one value at the last point. As before, keep
 // distinct values on the binding stack, with a residue for quick misses.
 // Only taking the last outstanding value closes the point. A possible
@@ -141,11 +121,12 @@ let cover_points : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // and int have more than any match can list. A prior error may leave the
 // type unknown. Its absent width does not describe a one-value integer.
 let fills_type : bytes -> u32 -> u32 -> bool :=
-  | e t count -> match true with
-    | _ when type_kind e t = type_fin    -> index_of e t = count
-    | _ when exact_type e t              -> false
-    | _ when opposite (integer_type e t) -> false
-    | _ -> fills_width count (integer_form e t % integer_signed)
+  | e t count -> match type_kind e t = type_fin with
+    | true  -> index_of e t = count
+    | false -> match integer_form e t with
+      | 0 -> false
+      | form when form < integer_exact -> fills_width count (form % integer_signed)
+      | _                              -> false
 
 // Whether a count is two to the width.
 let fills_width : u32 -> u32 -> bool :=
@@ -233,7 +214,6 @@ let meets : bytes -> bytes -> u32 -> u32 -> u32 :=
           match true with
             | _ when known = known_product ->
               meets_product b e head (first_part e value)
-            | _ when open_pattern b e head -> meets_always
             | _ when known = 0 -> value
             | _                -> meets_maybe
         )
@@ -247,24 +227,15 @@ let meets_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let entry    := name_entry head;
     let declared := get (e, entry) + get (e, entry + 1) * 256;
     let known    := load_word e value;
-    match declared with
-      | 0 -> meets_builtin b e head argument value known
+    let code     := match true with
+      | _ when 0 < declared -> known_constructors + declared - 1
+      | _ when type_kind e (carrier_of e (type_first e value)) = type_lock_error ->
+        lock_case b head
+      | _ -> pattern_word b head argument;
+    match true with
       | _ when opens e declared -> match opens_part e value with
         | true  -> meets b e argument (type_second e value)
         | false -> meets b e argument value
-      | _ when known = 0 -> value
-      | _ when opposite (known = known_constructors + declared - 1) -> meets_never
-      | _ when argument = 0 -> meets_always
-      | _                   -> meets b e argument (type_second e value)
-  )
-
-let meets_builtin : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e head argument value known -> (
-    let code :=
-      match type_kind e (carrier_of e (type_first e value)) = type_lock_error with
-        | true  -> lock_case b head
-        | false -> pattern_word b head argument;
-    match true with
       | _ when code = 0                -> meets_always
       | _ when known = 0               -> value
       | _ when opposite (known = code) -> meets_never
