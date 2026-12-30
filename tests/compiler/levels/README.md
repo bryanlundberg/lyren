@@ -14,6 +14,9 @@ nested inputs, first components and flat tuples at the 32-node limit.
 It also distinguishes a later input from the result after a common prefix
 of arrows. The prefix may use the leading type parameter under different
 names. A free variable with the same spelling must stop the comparison.
+When the hidden mismatch is against a primitive or a constant universe,
+the reply identifies the parameter by role. In particular, a parameter
+named `nat` and the primitive `nat` can differ.
 These controls have no case IDs and do not enter the level listing.
 
 [reader.lyr](reader.lyr) reads each shard as data and runs nothing. It
