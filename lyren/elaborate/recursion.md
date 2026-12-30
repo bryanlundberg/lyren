@@ -279,15 +279,16 @@ name. The filter says whether its group is total or diverges.
   `n`, or two functions share the loop, the group is unsupported `recursion` and not
   rejected, and so is one with a numeral that is below 0, needs more than 32 bits
   or has another spelling than decimal digits, as `0xff`.
-- **Graphs.** Each call of a member records how the callee's first four
+- **Graphs.** Each call of a member records how the callee's first eight
   inputs relate to the caller's: smaller, closer to a bound above, equal or unknown. The graphs
   are closed under composition, and every idempotent graph of a member
   back to itself must shrink one input on its diagonal. A call that
   swaps two inputs, as `f n m` in `| (succ m) (n : nat) -> f n m`,
   shrinks neither on its own, yet two such calls in a row shrink both.
-  A loop may still shrink a later input of a wider member, which no
-  graph shows, so a group with such a member that fails is unsupported
-  `recursion`, not rejected.
+  A later input passed unchanged in its own position cannot shrink.
+  If an omitted input changes or supplies a kept argument, the graph
+  may miss a descent, as in [ninth_rotated](../.x/tests/types/recursion/loops.lyr).
+  A failing proof then gives `unsupported recursion`.
 - **Composition.** Each row of a graph names at most one caller input.
   The argument has one source of size, if any. Settling a bound can
   relabel or erase that relation. To compose two calls, follow a row of

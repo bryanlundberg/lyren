@@ -94,7 +94,7 @@ Three further units check graph composition, each with such a twin.
 
 In a separate function of four inputs one call
 shrinks the fourth and the other loops forever on zero. Their graphs
-differ only in the last entry. Rejection must point at the second call.
+differ only in the fourth row. Rejection must point at the second call.
 
 ## Controls
 
@@ -166,8 +166,9 @@ Each of these changes made the replay fail.
 - Leaving groups of values alone undecided: cases value_cycle and
   value_pair are accepted. Checking groups with stream values for
   termination: case stream_helper is `rejected termination at ones`.
-- Rejecting a failing loop in spite of a member wider than its graphs:
-  case fifth_input is `rejected termination at skip`.
+- With only four rows, fifth_input was `unsupported recursion at skip`.
+  With eight, ninth_rotated and ninth_mutual still need the ninth row.
+  Omitting it is harmless for ninth_unchanged, which must be rejected.
 - Checking the diagonal of every loop, idempotent or not: case
   swapped_descent is `rejected termination at f`, while every other
   fixture passes.
