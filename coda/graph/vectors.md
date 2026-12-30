@@ -403,6 +403,15 @@ use one vector per test. These profiles only change CPU and Wasm code.
 
 The [native program builder](../../lyren/cli/program.lyr) requests
 `bare lanes aarch64` for macOS and `all lanes x64` for Linux on x86-64.
+Both x86-64 profiles end with [`products`](share.lyr). In
+[the mix function](../../tests/compiler/coda/graph/modules/product_order.coda),
+an XOR reads the low product before `mul_high_u`. The high half uses the same
+inputs in either order, so it can come just after the low half. Both inputs are
+already available and every use of either result still follows its definition.
+The pass stays in one block, crosses only pure operations that cannot trap and
+checks [frame space](pressure.lyr) for the longer life. The
+[lowerer](../arch/x64/products.lyr) can then produce both halves with one `mul`.
+
 The Wasm profile is explicit. The graph keeps 128-bit vectors.
 Four i32 or two f64 lanes form a vector. On a 64-word in-place multiply, two vectors
 per test reduced time on an M4 Max. Four did better in V8.
