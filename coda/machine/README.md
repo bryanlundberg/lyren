@@ -120,10 +120,7 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    defined, so a value only has to avoid what lives at its definition.
 4. A value gets the register that it wishes if that is free and a call does not
    change it too early. Else it gets the last free one of those that a call may
-   change, or the first free one of the others if it lives across a call. If the function makes
-   a whole product or a quotient and [the processor takes
-   registers for it](../arch/x64/bank.lyr), those come after the registers that a call leaves
-   alone, since a value in one of them would go to a slot and back around each such operation. Where an operation
+   change, or the first free one of the others if it lives across a call. Where an operation
    [changes its first operand](../arch/x64/bank.lyr) into the result, the register of that
    operand comes before these if the operand ends there, and so does that of the second one if
    the two can change sides. If they cannot, any other free register is better than the second
