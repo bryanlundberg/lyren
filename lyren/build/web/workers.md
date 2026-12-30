@@ -192,7 +192,10 @@ Requests 0 and 1 are exclusive, 2 and 3 shared. Odd requests can wait.
 Use compare-exchange to acquire a free writer or add 4 for a reader.
 Return 1 for a conflict. On poison, reserve an exclusive writer and return
 3 for recovery. Return 0 on ordinary acquisition. Release mode 4 stores 0,
-5 stores 3 and 6 atomically subtracts 4. Notify after publishing.
+5 stores 3 and 6 atomically subtracts 4. Notify after publishing the writer
+state or releasing the last reader. The generated host detects the last
+reader when the atomic subtraction returns 4, even if a new reader
+arrives immediately.
 
 Before parking, reload the state and check that it still conflicts. Pass
 that observed state to [`Atomics.waitAsync`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/waitAsync).

@@ -218,6 +218,38 @@ test('local mutexes work without shared memory when Workers are disabled', async
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
 })
 
+test('only the last shared reader wakes a parked writer', async t => {
+  const tasks = readFileSync('tests/compiler/program/rw_tasks.lyr', 'utf8')
+  const wasm = build('readers', 'workers', `let env.core.(
+  effect.(state), mem.(mut, ref), num.(u32),
+  result.(err, ok), task.(async, future, scope, spawn),
+)
+` + tasks)
+  const { run } = await driver('readers')
+  const { sub } = Atomics
+  // With one Worker starting up, the second read runs on the parent.
+  for (const otherReader of [false, true]) {
+    let parked, stillWaiting
+    const release = t.mock.method(Atomics, 'sub', (words, index, step) => {
+      if (otherReader) Atomics.add(words, index, step)
+      const wait = Atomics.waitAsync(words, index, Atomics.load(words, index))
+      assert.equal(wait.async, true)
+      parked = wait.value
+      queueMicrotask(() => {
+        // Release the extra reader, then count and wake any remaining waiter.
+        if (otherReader) sub(words, index, step)
+        stillWaiting = Atomics.notify(words, index)
+      })
+      return sub(words, index, step)
+    })
+    const output = await run({ wasm, maxWorkers: 1 })
+    release.mock.restore()
+    assert.equal(output, 'value ((1, 1, 31), (1, 1, 31))\n')
+    assert.equal(stillWaiting, otherReader ? 1 : 0)
+    assert.equal(await parked, 'ok')
+  }
+})
+
 test('a mismatched worker never receives guest memory', { timeout: 10000 }, async t => {
   const wasm = build('pool', 'workers', source('workers'))
   build('other', 'workers', heartbeat)

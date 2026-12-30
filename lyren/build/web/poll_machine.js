@@ -56,8 +56,10 @@ async function drive(module, host, snapshot) {
         return host.renew
       case 11: {
         const { words } = host
-        if (b === 6) Atomics.sub(words, a, 4)
-        else Atomics.store(words, a, b === 5 ? 3 : 0)
+        if (b === 6) {
+          // Only the last reader can unblock a writer.
+          if (Atomics.sub(words, a, 4) !== 4) return 0
+        } else Atomics.store(words, a, b === 5 ? 3 : 0)
         Atomics.notify(words, a)
         break
       }
