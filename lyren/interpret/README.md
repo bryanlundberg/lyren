@@ -157,8 +157,8 @@ conversions, which only the generator needs. A row that does not fit the image, 
 the table a `default` call and an operation on two such numerals are
 unsupported 1.
 
-The run filter writes the request, the tree it loaded and the trace: the arena's
-registers, declarations, events, value records and the bytes of the texts that the
+The run filter writes the request, the tree it loaded and the trace: the outcome
+byte, registers from byte one, declarations, events, values and the bytes of texts the
 program read, as `trace_region` in trace.lyr lays them out. The observer reads them back
 at the same places, so both filters must come from the same arena.lyr and trace.lyr. It
 prints as the request asks, and `unsupported tree` when the run filter had no tree or
