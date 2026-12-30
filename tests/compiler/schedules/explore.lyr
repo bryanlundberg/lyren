@@ -6,8 +6,8 @@
 // The search ends with every state that can come up. It says what the program can print, and
 // it fails if a step breaks a rule or a state is left from which no end can follow.
 //
-// With "refuse" behind the program the system may refuse any thread. With "trap" a worker
-// may end in front of any step, without a result and with all that it holds.
+// With "refuse" behind the program the system may refuse any thread. With "trap" each
+// thread may end in front of any step, without a result and with all that it holds.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get)
@@ -18,6 +18,7 @@ let env.package.compiler.schedules.attempts.(next_node, start_program, trapped_n
 let env.package.compiler.schedules.rules.(
   broken, check_meeting, check_step, check_words
 )
+let env.package.compiler.schedules.rules.(caller_end, caller_status)
 let env.package.compiler.schedules.rules.(count_lock, count_pins, count_strong)
 let env.package.compiler.schedules.rules.(count_weak, elsewhere, ending, finding)
 let env.package.compiler.schedules.rules.(mutex_gate)
@@ -44,7 +45,7 @@ let outcomes      := 512
 
 let most_outcomes := 64
 
-// Whether the system may refuse a thread, and whether a worker may trap.
+// Whether the system may refuse a thread, and whether a thread may trap.
 let refuses := 10
 
 let traps   := 11
@@ -96,13 +97,14 @@ let all_steps : bytes -> u32 -> u32 -> u32 :=
     )
 
 let fall : bytes -> u32 -> u32 -> u32 :=
-  | w state thread -> match word w traps * thread with
+  | w state thread -> match word w traps with
     | 0 -> 0
     | _ -> (
       let node := word w (state_at state + state_nodes + thread);
       match word w (node_at node + node_kind) with
         | 0 -> 0
         | 6 -> 0
+        | 8 -> 0
         | _ -> (
           let _ := drafted w state thread (trapped_node w node);
           arrived w state thread
@@ -134,7 +136,7 @@ let step : bytes -> u32 -> u32 -> u32 :=
       | 5  -> joined w state thread node a
       | 7  -> waited w state thread node a
       | 8  -> match others_left w state 1 with
-        | false -> 0
+        | false -> told w state node
         | true  -> ended w state place
       | 9  -> trapped w state a
       | 10 -> looked w state thread node a
@@ -259,6 +261,23 @@ let worker_ended : bytes -> u32 -> u32 -> u32 -> bool :=
         | 0 when word w (spawn + node_a) = file -> true
         | _ -> worker_ended w state file (handle + 1)
     )
+
+// The last routine of the caller is no part of the program under test. Before it waits for
+// its workers it tells them the status. Without "trap" the search leaves that out, so the
+// word that the program puts has to be enough for each end that it makes itself.
+let told : bytes -> u32 -> u32 -> u32 :=
+  | w state node -> (
+    let status := word w traps * word w (node_at node + node_a);
+    match status = word_now w state caller_status with
+      | true  -> 0
+      | false -> (
+        let _      := drafted w state 0 node;
+        let vector := word w (state_at state + state_vector);
+        let after  := vector_with w vector (place_of w caller_status) status;
+        let _      := set w (draft_state + state_vector) after;
+        arrived w state 0
+      )
+  )
 
 // The main thread ends the program once all workers have ended.
 let others_left : bytes -> u32 -> u32 -> bool :=
@@ -489,4 +508,5 @@ let tell_spot : u32 -> spot -> u32 :=
     | count_weak _         -> tell_number " weak count "    at
     | count_pins _         -> tell_number " count pins "    at
     | ending               -> print.text " the end"
+    | caller_end           -> print.text " the status of the caller"
     | elsewhere            -> tell_number " word " at

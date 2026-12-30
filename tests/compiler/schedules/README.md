@@ -12,29 +12,31 @@ any of them, and not only in those that a processor happens to take.
 - it runs the program 40 times with real threads,
 - it searches all orders of the program that the process linker makes,
 - it does so once more with a system that may refuse any of the threads, and once more with
-  workers that may [trap](#a-worker-that-traps) in front of any step,
+  threads that may [trap](#a-thread-that-traps) in front of any step,
 - it searches all orders of the program that [Coda](../../../coda/README.md) makes of it,
   which has to take the same number of states.
 
 `NAME.out` has the answers of all orders, each with its exit status, in the order of their
-texts. The search has to find exactly these, and a real run one of them. The last search
-may also find that a task ended without a result.
+texts. The search has to find exactly these, and a real run one of them. With traps it
+may also find that a task ended without a result or that the caller trapped.
 
 | Program | What it shows | States |
 | --- | --- | --- |
-| [busy](busy.lyr) | Two tasks that do not wait for a mutex. The sum says who found it busy | 961 |
-| [pairs](pairs.lyr) | A reader never sees one word of a writer without the other | 13,592 |
-| [poisoned](poisoned.lyr) | A task fails while another one waits for the mutex | 713 |
-| [crowd](crowd.lyr) | Four tasks wait for one mutex, and no addition is lost | 185,718 |
-| [owners](owners.lyr) | An upgrade beside the last release of a handle | 3,739 |
-| [closed](closed.lyr) | Three tasks give up the handles of a value, whose destructor runs once | 226 |
-| [beside](beside.lyr) | The caller waits for a mutex while a worker comes to its end | 303 |
-| [stopped](stopped.lyr) | A task ends the program with the mutex that all others wait for | 3,133 |
-| [left](left.lyr) | The same for two tasks that a failure cancels | 375 |
+| [busy](busy.lyr) | Two tasks that do not wait for a mutex. The sum says who found it busy | 1,145 |
+| [pairs](pairs.lyr) | A reader never sees one word of a writer without the other | 23,594 |
+| [poisoned](poisoned.lyr) | A task fails while another one waits for the mutex | 937 |
+| [crowd](crowd.lyr) | Four tasks wait for one mutex, and no addition is lost | 412,541 |
+| [owners](owners.lyr) | An upgrade beside the last release of a handle | 4,973 |
+| [closed](closed.lyr) | Three tasks give up the handles of a value, whose destructor runs once | 258 |
+| [beside](beside.lyr) | The caller waits for a mutex while a worker comes to its end | 351 |
+| [stopped](stopped.lyr) | A task ends the program with the mutex that all others wait for | 5,050 |
+| [left](left.lyr) | The same for two tasks that a failure cancels | 523 |
 
 [patient.lyr](patient.lyr) is too long for a search and only runs with real threads. A
 worker keeps a mutex for about a second, and the caller waits as long. In the program of the
-process linker the worker runs out of fuel first, and [all of it ends](spent.out).
+process linker the worker runs out of fuel first, and [all of it ends](spent.out). In
+[fallen.lyr](fallen.lyr) the caller does so while a worker waits, and that
+[ends too](fallen.out).
 
 ## What runs
 
@@ -74,26 +76,34 @@ and [counts.lyr](../../dependent/theorems/counts.lyr). The kernel accepts proofs
 these rules are enough for any number of workers, handles and words. The search shows that
 the program follows them, for the numbers in these programs.
 
-## A worker that traps
+## A thread that traps
 
 A thread that traps or has no fuel left runs none of the runtime any more. It can hold a
 gate, a mutex or the lock of a count at that moment, and nobody opens it again. So with
-`trap` behind the program the search lets each worker end in front of any of its steps. All
-rules above hold on, and an end has to follow from every state. This shows that the others
-[learn of it](../../../lyren/generate/counts.md#a-holder-that-ends) in time. Only crowd
-does without this search, since it has more states than fit.
+`trap` behind the program the search lets each thread end in front of any of its steps, the
+caller as well. All rules above hold on, and an end has to follow from every state. This
+shows that the others [learn of it](../../../lyren/generate/counts.md#a-holder-that-ends)
+in time. Only crowd does without this search, since it has more states than fit.
+
+The caller waits for its workers at its end, and its last routine first tells them its
+status. This routine is no part of the generated text, so explore.lyr does its two steps
+itself. That the routine of each linker does the first one is up to
+[threads.lyr](../files/threads.lyr). Without `trap` the search leaves the status at zero.
+So the word that the program puts in the shared memory has to be enough for all ends that
+the program makes itself.
 
 ## Broken runtimes
 
-[broken.lyr](broken.lyr) has twenty changes of the runtime with one mistake each, such as
+[broken.lyr](broken.lyr) has 21 changes of the runtime with one mistake each, such as
 a gate that opens to everyone, words that follow the release or a caller that does not look
 for a lost lock. The suite makes each of them in the packaged text, and the search has to
-name the rule that it breaks or to find another answer.
+name the rule that it breaks or to find another answer. The last one shows only in the
+search with traps: a worker that does not look at the status of its caller.
 
 ## Run it
 
 The group `reuse` of the [workspace tests](../../../lyren/build/tests/workspace.lyr) runs the
-suite. It takes about 20 seconds with four processors. To run it alone or to search one
+suite. It takes about 25 seconds with four processors. To run it alone or to search one
 program, build it from the root of the repository.
 
 ```sh
@@ -128,9 +138,6 @@ with the rule and all steps up to it. A program that the search cannot follow en
   [rings](../../../lyren/generate/program_lines.lyr) in shared memory, by copies that the
   search does not know. It also has no room for a text of 32 KiB. The
   [corpus](../program/) runs such programs with real threads only.
-- **A trap of the caller.** Only workers trap in the search. The
-  [native test](../files/threads.lyr) checks how a worker learns that
-  [the caller trapped](../../../lyren/generate/counts.md#a-holder-that-ends).
 - **Fairness.** An end can follow from every state, but a thread may wait for as long as
   others come before it.
 - **Other systems.** The programs run on Linux. In a browser the

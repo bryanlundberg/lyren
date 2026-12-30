@@ -108,7 +108,7 @@ of the payload.
 
 No request has priority. Readers that overlap without a gap can keep a
 writer waiting for as long as they go on. A wait has no limit of time, as that
-for a mutex has none. If a worker [ends with the lock](../generate/counts.md#a-holder-that-ends),
+for a mutex has none. If a thread [ends with the lock](../generate/counts.md#a-holder-that-ends),
 the program ends as well. All others wait while a holder computes, so do
 long work before you take the guard.
 

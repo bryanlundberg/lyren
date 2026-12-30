@@ -221,7 +221,9 @@ A trap or spent fuel in the parent can bypass its cleanup. The native
 the parent's status before it joins any worker. Each worker checks that status
 before sleeping on a lock. A nonzero status ends the worker. A long wait
 for a live holder has no deadline. The [thread test](../../tests/compiler/files/threads.lyr)
-checks the notification with a real trap.
+checks the notification with a real trap, and
+[fallen.lyr](../../tests/compiler/schedules/fallen.lyr) spends the fuel of a parent that
+holds the mutex.
 
 ## What confirms the workers
 
@@ -232,8 +234,8 @@ about the others.
 - **Every order.** A [search](../../tests/compiler/schedules/README.md) runs the generated
   programs, as the process linker and Coda make them, in all orders of their accesses to the
   shared words. It compares each answer and checks each step against the rules above. The
-  same search has to find twenty changes of the runtime with one mistake each. It also lets
-  a worker end in front of any step, and the program still comes to an end.
+  same search has to find 21 changes of the runtime with one mistake each. It also lets
+  any thread end in front of any step, and the program still comes to an end.
 - **Any number.** The dependent checker accepts proofs that these rules are enough for any
   number of workers. A [writer has the lock alone](../../tests/dependent/theorems/locks.lyr)
   and no holder sees a part of another value. The

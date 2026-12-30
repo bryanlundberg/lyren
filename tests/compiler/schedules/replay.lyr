@@ -45,9 +45,13 @@ let unmarked : u32 -> bytes -> u32 :=
 let search_all : tried -> u32 -> u32 :=
   | place workers -> (
     let (spent, patient) := start_long place workers;
-    let _ := search_each place workers true [
-      "busy", "pairs", "poisoned", "beside", "stopped", "left", "owners", "closed",
+    let fallen := start_linked place "fallen"
+      (unhooked place workers (program_named "fallen"));
+    let pairs := start_traps place workers "pairs";
+    let _     := search_each place workers true [
+      "busy", "poisoned", "beside", "stopped", "left", "owners", "closed",
     ];
+    let _ := search_each place workers false ["pairs"];
     // With traps this one has more states than the search can hold.
     let _ := search_each place workers false ["crowd"];
     let _ := search_each place workers true [
@@ -55,9 +59,12 @@ let search_all : tried -> u32 -> u32 :=
       "rw_repair", "shared_mutex", "shared_counts", "count_cleanup", "count_drop",
       "count_logs", "count_cancel", "count_submitted",
     ];
-    let count := object_each place workers (mistakes ()) 0;
+    let count := object_each place workers "" (mistakes ()) 0;
+    let count := object_each place workers "\ttrap" (trap_mistakes ()) count;
     let _     := end_long "spent"   spent;
     let _     := end_long "patient" patient;
+    let _     := end_long "fallen"  fallen;
+    let _     := end_traps "pairs" pairs;
     out (append (digits count) (literal " broken runtimes were found.\n"))
   )
 
@@ -67,14 +74,36 @@ let start_long : tried -> u32 -> ((u32, u32, u32), (u32, u32, u32)) :=
   | place workers -> (
     let tried (tools, work, _) := place;
     let bound := unhooked place workers (program_named "patient");
-    let _     := save_process work "spent" (run_filter (under tools "link") bound);
-    let spent := begun (under work "spent");
+    let spent := start_linked place "spent" bound;
     match has_lowerer tools with
       | false -> (spent, (0, 0, 0))
       | true  -> (
         let _ := save_process work "patient" (through_coda tools bound);
         (spent, begun (under work "patient"))
       )
+  )
+
+let start_linked : tried -> bytes -> u32 -> (u32, u32, u32) :=
+  | place name bound -> (
+    let tried (tools, work, _) := place;
+    let _ := save_process work name (run_filter (under tools "link") bound);
+    begun (under work name)
+  )
+
+// With traps this program has more than a million states, so its search runs beside the
+// others.
+let start_traps : tried -> u32 -> bytes -> (u32, u32, u32) :=
+  | place workers name -> (
+    let tried (tools, work, _) := place;
+    let bound := hooked place workers (append (program_named name) (literal ".lyr"));
+    let _     := save_process work name (run_filter (under tools "link") bound);
+    begun (search_command work name "\ttrap")
+  )
+
+let end_traps : bytes -> (u32, u32, u32) -> u32 :=
+  | name child -> (
+    let want := file (append (program_named name) (literal ".out"));
+    agreed name want (without_traps (ended child) 0)
   )
 
 let end_long : bytes -> (u32, u32, u32) -> u32 :=
@@ -91,7 +120,7 @@ let end_long : bytes -> (u32, u32, u32) -> u32 :=
 
 // The program has to print what its .out says in each order, and so does the one that Coda
 // makes of it. One more search lets the system refuse any of the threads, and one lets any
-// worker trap. The program also runs as it is, and what its real threads print has to be
+// thread trap. The program also runs as it is, and what its real threads print has to be
 // one of these answers.
 let search_each : tried -> u32 -> bool -> [bytes] -> u32 :=
   | place workers traps names -> match names with
@@ -135,8 +164,9 @@ let begun : u32 -> (u32, u32, u32) :=
 let ended : (u32, u32, u32) -> u32 :=
   | child -> checked_output (literal "A search") (end_child child)
 
-// A trap ends the program with one line behind what it printed before. Leave out all that
-// end so. Each answer ends with its status.
+// A trap of a worker ends the program with one line behind what it printed before, and the
+// search gives a line to that of the caller. Leave out all that end so. Each answer ends
+// with its status.
 let without_traps : u32 -> u32 -> u32 :=
   | found from -> (
     let b    := buffer found;
@@ -146,10 +176,13 @@ let without_traps : u32 -> u32 -> u32 :=
       | _ -> (
         let stop := part_after b (buffer (literal "\n")) (last + 1) + 1;
         let line := literal "A task ended on its worker without a result\n[1]\n";
+        let lost := buffer line;
+        let own  := buffer (literal "The caller trapped.\n[1]\n");
         let rest := without_traps found stop;
-        match part_after b (buffer line) from < stop with
-          | true  -> rest
-          | false -> append (slice found from stop) rest
+        match true with
+          | _ when part_after b lost from < stop -> rest
+          | _ when part_after b own from < stop  -> rest
+          | _                                    -> append (slice found from stop) rest
       )
   )
 
@@ -259,8 +292,8 @@ let last_line : bytes -> u32 -> u32 :=
       | _  -> last_line b (i - 1)
 
 // The search has to object to each broken runtime.
-let object_each : tried -> u32 -> [mistake] -> u32 -> u32 :=
-  | place workers rows count -> match rows with
+let object_each : tried -> u32 -> bytes -> [mistake] -> u32 -> u32 :=
+  | place workers options rows count -> match rows with
     | [] -> count
     | [mistake (what, name, old, other, finding), ..rest] -> (
       let tried (_, work, _) := place;
@@ -268,7 +301,7 @@ let object_each : tried -> u32 -> [mistake] -> u32 -> u32 :=
       let other := changed workers old other;
       let bound := hooked place other (append path (literal ".lyr"));
       let _     := save_subject place bound;
-      let code  := capture_in (search_command work "subject" "") 0 0;
+      let code  := capture_in (search_command work "subject" options) 0 0;
       let found := stream 1;
       let noted := match size finding with
         | 0 -> match code with
@@ -281,7 +314,7 @@ let object_each : tried -> u32 -> [mistake] -> u32 -> u32 :=
           | _ -> false
         | n -> is (slice found 0 (chunk (n, length found))) finding;
       match noted with
-        | true  -> object_each place workers rest (count + 1)
+        | true  -> object_each place workers options rest (count + 1)
         | false -> (
           let _ := log (cat (literal what) (literal " in ") (literal name));
           let _ := log (append (literal ":\n") found);

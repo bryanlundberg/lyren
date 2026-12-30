@@ -4,7 +4,7 @@
 // and from then on a table has it.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put, size)
 let env.deps.compiler.backends.native.host_process.(host_close, host_dup, host_exec)
 let env.deps.compiler.backends.native.host_process.(host_fork, host_pipe, host_read)
 let env.deps.compiler.backends.native.host_process.(host_write)
@@ -12,7 +12,7 @@ let env.deps.compiler.backends.native.process.(process_exit)
 let env.std.io.print
 let env.package.compiler.schedules.rules.(mode_after, gate_after)
 let env.package.compiler.schedules.tables.(
-  asks_again, asks_join, asks_leave, asks_spawn
+  asks_again, asks_end, asks_join, asks_leave, asks_spawn
 )
 let env.package.compiler.schedules.tables.(attempt_count, blob_draft, blob_of_draft)
 let env.package.compiler.schedules.tables.(copy_words, mixed, most_nodes, node_a)
@@ -62,7 +62,7 @@ let {super} start_program : bytes -> bytes -> u32 :=
 let {super} next_node : bytes -> u32 -> u32 -> u32 :=
   | w node answer -> find_edge w node answer (mixed (mixed 5 node) answer % most_edges)
 
-// The node of a worker that ends in front of its question without a result, as a trap or
+// The node of a thread that ends in front of its question without a result, as a trap or
 // the end of its fuel does it. What it holds stays held.
 let {super} trapped_node : bytes -> u32 -> u32 :=
   | w node -> find_edge w (node + most_nodes) 0 (mixed 7 node % most_edges)
@@ -90,23 +90,46 @@ let find_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// It leaves status 1, no words and no text.
+let caller_trapped := "The caller trapped.\n"
+
+// It leaves status 1. That of a worker has no words and no text. What the caller printed
+// before is not known here, so its text is a line of this file.
 let trapped : bytes -> u32 -> u32 :=
   | w node -> (
     let next  := new_node w node 0 (word w (node_at node + node_depth) + 1);
     let place := node_at next;
-    let draft := blob_draft w 2;
-    let _     := set w draft 0;
-    let _     := set w (draft + 1)         0;
-    let _     := set w (place + node_kind) asks_leave;
+    let (kind, length) := match word w (node_at node + node_root) with
+      | 0 -> (asks_end, size caller_trapped)
+      | _ -> (asks_leave, 0);
+    let words := 2 + length / 4;
+    let draft := blob_draft w words;
+    let _     := clear w draft words;
+    let _     := put_octets w (draft * 4) caller_trapped length;
+    let _     := set w (place + node_kind) kind;
     let _     := set w (place + node_a)    1;
-    let _     := set w (place + node_b)    0;
+    let _     := set w (place + node_b)    length;
     let _     := set w (place + node_more) (blob_of_draft w);
     let _     := set w (place + node_gate)  (word w (node_at node + node_gate));
     let _     := set w (place + node_modes) (word w (node_at node + node_modes));
     let _     := set w node_count (next + 1);
     next
   )
+
+let clear : bytes -> u32 -> u32 -> u32 :=
+  | w at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := set w at 0;
+      clear w (at + 1) (count - 1)
+    )
+
+let put_octets : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | w at text count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (w, at + count - 1, get (text, count - 1));
+      put_octets w at text (count - 1)
+    )
 
 // A new attempt with one more answer.
 let attempt : bytes -> u32 -> u32 -> u32 :=
