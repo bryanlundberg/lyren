@@ -112,8 +112,8 @@ let diagnostics : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32
         | 15 -> (15, next_items server label uri slot snapshot)
         | 18 -> (18, next_items server label uri slot snapshot)
         | 20 -> (6, import_error server label uri snapshot)
-        | _  -> check_snapshot op label snapshot tools;
-    let warnings := required (analyze_source lint label snapshot);
+        | _  -> check_snapshot op label slot snapshot tools;
+    let warnings := required (local_result (slot + 32) lint label snapshot);
     let fd       := io_result (host_memfd label);
     let _        := send_byte fd mode;
     let _        := packet fd uri;
@@ -354,8 +354,21 @@ let ask_driver : bytes -> bytes -> u32 -> u32 -> u32 -> outcome :=
     invoke_next server label tool src
   )
 
-let check_snapshot : u32 -> bytes -> u32 -> analyzers -> (u32, u32) :=
-  | op label snapshot tools -> (
+// Only successful, source-only filter replies belong here. Keep
+// imports, dependent queries and template expansion on their own paths.
+let local_result : u32 -> bytes -> bytes -> u32 -> outcome :=
+  | position path label snapshot -> match load_word (scratch 0) position with
+    | 0     -> (
+      let result := analyze_source path label snapshot;
+      let _      := match result with
+        | accepted h -> keep_cached position h
+        | rejected _ -> 0;
+      result
+    )
+    | saved -> accepted saved
+
+let check_snapshot : u32 -> bytes -> u32 -> u32 -> analyzers -> (u32, u32) :=
+  | op label slot snapshot tools -> (
     let analyzers (check, _, _, _, prefix, fragment, _) := tools;
     // Standalone suites (14) still get lint and optional template checks.
     // They have no enclosing program to check in the renderer.
@@ -365,11 +378,16 @@ let check_snapshot : u32 -> bytes -> u32 -> analyzers -> (u32, u32) :=
       | _  -> (fragment, 8);
     match size path with
       | 0 -> (mode, 0)
-      | _ -> match analyze_source path label snapshot with
-        | rejected result -> (mode, diagnostic prefix result)
-        | accepted result -> match op with
-          | 6 -> (mode, 0)
-          | _ -> (fragment_result mode result, 0)
+      | _ -> (
+        let result := match op with
+          | 6 when size fragment = 0 -> local_result (slot + 36) path label snapshot
+          | _                        -> analyze_source path label snapshot;
+        match result with
+          | rejected result -> (mode, diagnostic prefix result)
+          | accepted result -> match op with
+            | 6 -> (mode, 0)
+            | _ -> (fragment_result mode result, 0)
+      )
   )
 
 // R keeps the router's decision. C means the expansion already passed,
@@ -465,31 +483,31 @@ let format_packet : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The service fills much of a native frame, so hover unpacks it apart
 // from the reply.
-let hover : u32 -> u32 -> u32 -> service -> (u32, u32) :=
-  | op data snapshot host -> (
+let hover : u32 -> u32 -> u32 -> u32 -> service -> (u32, u32) :=
+  | op data slot snapshot host -> (
     let service (_, render, label, tools) := host;
-    let rows := hover_source op data snapshot label render tools;
+    let rows := hover_source op data slot snapshot label render tools;
     hover_reply data snapshot rows label
   )
 
 // A signature row names an original token. Use the ordinary fact renderer
 // even when the declaration surrounding that token is dependent.
-let hover_source : u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
-  | op data snapshot label render tools -> (
+let hover_source : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
+  | op data slot snapshot label render tools -> (
     let analyzers (_, _, _, types, _, _, signatures) := tools;
     match size signatures with
-      | 0 -> ordinary_hover op data snapshot label types render
+      | 0 -> ordinary_hover op data slot snapshot label types render
       | _ -> match analyze_source signatures label snapshot with
         | rejected _    -> 0
         | accepted rows -> match length rows with
-          | 0 -> ordinary_hover op data snapshot label types render
+          | 0 -> ordinary_hover op data slot snapshot label types render
           | _ -> rows
   )
 
-let ordinary_hover : u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
-  | op data snapshot label types render -> match op with
+let ordinary_hover : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
+  | op data slot snapshot label types render -> match op with
     | 13 -> checked_row data snapshot label render
-    | _  -> output_of (analyze_source types label snapshot)
+    | _  -> output_of (local_result (slot + 40) types label snapshot)
 
 // The renderer checks a dependent snapshot and writes the row of lyr types
 // under the cursor. A rejected snapshot or a cursor between occurrences

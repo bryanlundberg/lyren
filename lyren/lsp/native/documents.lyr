@@ -1,7 +1,7 @@
 // Scratch offsets 4 and 8 hold the end of the dense document index and the
 // size of its live records. After the transfer window come the total size of
 // the trees, the current dialect, a byte per URI, the token
-// comparison windows and eight handles per document.
+// comparison windows and eleven handles per document.
 // The URI marks must stay outside the index. During compaction copy_live
 // treats every non-zero word in it as a record handle.
 let env.core.bool.(bool, false, true)
@@ -62,7 +62,7 @@ let edit_data    := delete_key + 32
 let close_edit   := edit_data + 32
 
 // One previous local analysis for the last edited document. Only the
-// six handles from undo_start on move with the live records. Its owner
+// nine handles from undo_start on move with the live records. Its owner
 // is a slot of the index, never a handle in the record store.
 let undo_slot   := close_edit + 32
 
@@ -70,9 +70,9 @@ let undo_size   := undo_slot + 4
 
 let undo_start  := undo_size + 4
 
-let index_start := undo_start + 24
+let index_start := undo_start + 36
 
-let entry_size  := 32
+let entry_size  := 44
 
 let initialize_documents : u32 -> u32 :=
   | _ -> (
@@ -188,20 +188,17 @@ let forget_dialects : u32 -> u32 :=
 // in lookup. Replace the snapshot handle so stale edits are still rejected.
 // Neither live size changes, and a kept parse still belongs to this text.
 let remember : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | op slot uri previous snapshot -> match reusable op slot previous snapshot with
+  | op slot uri previous snapshot -> match reusable previous snapshot with
     | true  ->
       store_word (scratch 0) (slot + 4) snapshot
     | false -> install_snapshot op slot uri previous snapshot
 
-// Only full-dialect snapshots can use the image. Compare every byte after
-// the version word, including bytes outside the first transfer window.
-let reusable : u32 -> u32 -> u32 -> u32 -> bool :=
-  | op slot previous snapshot -> match tree_of slot with
+// All local filters read only the text after the version stamp. The
+// router has already checked the version and applied every edit.
+let reusable : u32 -> u32 -> bool :=
+  | previous snapshot -> match previous with
     | 0 -> false
-    | _ when length previous = length snapshot -> match op with
-      | 15 -> same_source previous snapshot
-      | 18 -> same_source previous snapshot
-      | _  -> false
+    | _ when length previous = length snapshot -> same_source previous snapshot
     | _                                        -> false
 
 // The tree image that lsp_parse wrote for the snapshot in slot, or 0.
@@ -261,6 +258,7 @@ let install_snapshot : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // restores local results, never the version, dialect or token delta base.
 let replace_analysis : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op slot previous snapshot cached -> match op with
+    | 6 when 0 < previous  -> rotate_analysis b slot previous snapshot cached
     | 15 when 0 < previous -> rotate_analysis b slot previous snapshot cached
     | 18 when 0 < previous -> rotate_analysis b slot previous snapshot cached
     | _ -> (
@@ -285,7 +283,7 @@ let rotate_analysis : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> load_word b undo_size;
     let trees := load_word b trees_word - released;
     let cost  := cached + record_size previous;
-    let keep  := match tree_of slot with
+    let keep  := match cached with
       | 0 -> false
       | _ -> trees + cost < tree_budget + 1;
     let added := match keep with
@@ -303,12 +301,19 @@ let rotate_analysis : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let exchange_analysis : bytes -> u32 -> bool -> bool -> u32 :=
   | b slot hit keep -> (
-    let _ := exchange_handle b (slot + 8)  (undo_start + 4)  hit keep;
-    let _ := exchange_handle b (slot + 16) (undo_start + 8)  hit keep;
-    let _ := exchange_handle b (slot + 20) (undo_start + 12) hit keep;
-    let _ := exchange_handle b (slot + 24) (undo_start + 16) hit keep;
-    exchange_handle b (slot + 28) (undo_start + 20) hit keep
+    let _ := exchange_handle b (slot + 8) (undo_start + 4) hit keep;
+    exchange_results b slot 16 hit keep
   )
+
+// The dialect at +12 belongs to the live document. The remaining
+// handles follow the saved image in the same order as in the slot.
+let exchange_results : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b slot i hit keep -> match i with
+    | _ when i = entry_size -> 0
+    | _ -> (
+      let _ := exchange_handle b (slot + i) (undo_start + i - 8) hit keep;
+      exchange_results b slot (i + 4) hit keep
+    )
 
 let exchange_handle : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
   | b active saved hit keep -> (
@@ -340,15 +345,15 @@ let record_size : u32 -> u32 :=
   | h -> 4 + length h
 
 let cached_size : bytes -> u32 -> u32 :=
-  | b slot ->
-    record_size (load_word b (slot + 8))
-      + record_size (load_word b (slot + 16))
-      + record_size (load_word b (slot + 20))
-      + record_size (load_word b (slot + 24))
-      + record_size (load_word b (slot + 28))
+  | b slot -> result_size b slot 16 (record_size (load_word b (slot + 8)))
 
-// Images, verdicts, type marks and both layouts share a cache
-// budget and never count toward the limit of the document store.
+let result_size : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot i total -> match i with
+    | _ when i = entry_size -> total
+    | _ -> result_size b slot (i + 4) (total + record_size (load_word b (slot + i)))
+
+// Local analysis shares a cache budget and never counts toward
+// the limit of the document store.
 let tree_budget := 268435456
 
 // Fill an empty cache slot. A record past the budget stays
@@ -392,15 +397,15 @@ let forget : u32 -> u32 -> u32 :=
         | owner when owner = last -> store_word b undo_slot slot
         | _                       -> 0;
       let _ := put (b, mark_at slot, get (b, mark_at last));
-      let _ := store_word b slot (load_word b last);
-      let _ := store_word b (slot + 4)  (load_word b (last + 4));
-      let _ := store_word b (slot + 8)  (load_word b (last + 8));
-      let _ := store_word b (slot + 12) (load_word b (last + 12));
-      let _ := store_word b (slot + 16) (load_word b (last + 16));
-      let _ := store_word b (slot + 20) (load_word b (last + 20));
-      let _ := store_word b (slot + 24) (load_word b (last + 24));
-      let _ := store_word b (slot + 28) (load_word b (last + 28));
-      store_word b 4 last
+      move_slot b slot last 0
+    )
+
+let move_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot last i -> match i with
+    | _ when i = entry_size -> store_word b 4 last
+    | _ -> (
+      let _ := store_word b (slot + i) (load_word b (last + i));
+      move_slot b slot last (i + 4)
     )
 
 let reclaim : bytes -> u32 :=
