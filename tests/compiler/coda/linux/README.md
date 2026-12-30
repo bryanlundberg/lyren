@@ -22,7 +22,9 @@ and for AVX2, which take about as long as all other runs.
 
 The file of a target also says what starts a program. For another processor that is
 QEMU from the package `qemu-user-static` of Debian or Ubuntu, with the program as its
-argument. So nothing has to tell the system about foreign programs.
+argument. The suite finds QEMU on the
+[runner's search path](../../native/README.md#programs-by-name) before starting it.
+The guest does not inherit that PATH.
 
 Each runs these modules:
 
@@ -246,9 +248,9 @@ of floatless.txt. In these an import has other inputs, or stands beside one of C
 ## Functions of C
 
 The file of a target also says whether a program with imports of C goes to a linker, in
-`links`. Such a target has the runs of [linked.lyr](linked.lyr). On `x64_linux` they take
-`/usr/bin/cc`, which compiles [callee.c](../linked/callee.c) and links it with the object
-file of the module [symbols](../graph/modules/symbols.coda):
+`links`. Such a target has the runs of [linked.lyr](linked.lyr). On `x64_linux` they use
+`cc` from the runner's search path to compile [callee.c](../linked/callee.c) and
+link it with the object file of the module [symbols](../graph/modules/symbols.coda).
 
 - [symbols.txt](symbols.txt) has lines `NAME | REQUEST | END`, where the end can be a
   `signal`. Each END follows from what the C code does. On a Mac
@@ -265,9 +267,9 @@ file of the module [symbols](../graph/modules/symbols.coda):
 
 On `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux` and
 `s390x_linux`, [linked.lyr](linked.lyr) links with the target's cross-GCC
-(`/usr/bin/aarch64-linux-gnu-gcc`, `/usr/bin/riscv64-linux-gnu-gcc`,
-`/usr/bin/loongarch64-linux-gnu-gcc`, `/usr/bin/powerpc64le-linux-gnu-gcc`, or
-`/usr/bin/s390x-linux-gnu-gcc`) and runs under QEMU when that cross-compiler is
+(`aarch64-linux-gnu-gcc`, `riscv64-linux-gnu-gcc`,
+`loongarch64-linux-gnu-gcc`, `powerpc64le-linux-gnu-gcc`, or
+`s390x-linux-gnu-gcc`) and runs under QEMU when that cross-compiler is
 installed, and otherwise validates every emitted ELF64 relocatable object file (headers,
 endianness, `e_machine`, `e_flags`, sections, `main` symbol and `st_other`, call
 relocations and addends, ELFv2 `.TOC.` relocations on ppc64le, and multi-turn

@@ -12,19 +12,19 @@
 // atomicless.txt.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, size)
 
-let c_compiler           := "/usr/bin/cc"
+let c_compiler           := "cc"
 
-let aarch64_compiler     := "/usr/bin/aarch64-linux-gnu-gcc"
+let aarch64_compiler     := "aarch64-linux-gnu-gcc"
 
-let riscv64_compiler     := "/usr/bin/riscv64-linux-gnu-gcc"
+let riscv64_compiler     := "riscv64-linux-gnu-gcc"
 
-let loongarch64_compiler := "/usr/bin/loongarch64-linux-gnu-gcc"
+let loongarch64_compiler := "loongarch64-linux-gnu-gcc"
 
-let ppc64le_compiler     := "/usr/bin/powerpc64le-linux-gnu-gcc"
+let ppc64le_compiler     := "powerpc64le-linux-gnu-gcc"
 
-let s390x_compiler       := "/usr/bin/s390x-linux-gnu-gcc"
+let s390x_compiler       := "s390x-linux-gnu-gcc"
 
 // How many functions the module imports. The code calls each of them at one place.
 let callee_count := 24
@@ -42,8 +42,7 @@ let use_compiler : bytes -> argv -> u32 :=
   | dir args -> (
     let cc    := compiler_for 0;
     let error := append_bytes dir "cc.stderr";
-    let tool  := arg (cc, args);
-    let line  := arg ("/usr/bin/env", arg ("PATH=/usr/bin:/bin", tool));
+    let line  := from_system cc args;
     let pid   := spawn line "/dev/null" "/dev/null" error false;
     expect_exit pid 0 cc
   )
@@ -71,14 +70,31 @@ let linked_line : bytes -> bytes -> u32 :=
   )
 
 let has_compiler : bytes -> bool :=
+  | name -> 0 < size (suite_tool name)
+
+// The suite receives a single PATH= entry from the runner. Search its absolute
+// directories in order for a regular file, as the driver does in native/system.lyr.
+let suite_tool : bytes -> bytes :=
+  | name -> tool_in (search_path 0) 5 (append_bytes "/" name)
+
+let tool_in : bytes -> u32 -> bytes -> bytes :=
+  | list i leaf -> match i < size list with
+    | false -> ""
+    | true  -> (
+      let end  := find list 58 i;
+      let path := append_bytes (slice list i end) leaf;
+      match get (list, i) with
+        | 47 when regular_tool path -> path
+        | _                         -> tool_in list (end + 1) leaf
+    )
+
+let regular_tool : bytes -> bool :=
   | path -> (
-    let fd := open_file path 0 0;
-    match host_error fd with
-      | true  -> false
-      | false -> (
-        let _ := host_close fd;
-        true
-      )
+    let at   := size path + 1;
+    let room := append_bytes path (alloc 145);
+    match host_stat (at, room) with
+      | 0 -> get (room, at + get (room, at) + 1) / 16 = 8
+      | _ -> false
   )
 
 // Verify an ELF64 relocatable object file when no cross-C compiler is present.
