@@ -5,6 +5,8 @@
 let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.tiles
+
 let env.package.spirv.plan
 
 let env.package.spirv.request
@@ -54,11 +56,44 @@ let {pub} layout : bytes -> u32 :=
       let n := plan.c     b;
       match true with
         | _ when 256 < k -> 0
-        | _ when m < n   -> strip m n 1
+        | _ when m < n   -> shape m n k 1
         | _ when n = 1   -> strip n m 2
         | _ when 8 < k   -> 0
-        | _              -> strip n m 2
+        | _              -> shape n m k 2
     )
+
+// Try packing adjacent strips in one group when rounding would leave
+// idle lanes. Charge the extra coordinate arithmetic by requiring a
+// strict improvement over strips and at least 1/3 fewer groups than
+// squares. Never use rectangles for a long inner loop.
+let shape : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | short long k axis -> (
+    let best := strip short long axis;
+    match true with
+      | _ when short < 2         -> best
+      | _ when 4 < short         -> best
+      | _ when 8 < k             -> best
+      | _ when 1073741823 < long -> best
+      | _ -> (
+        let layout := match axis with
+          | 1 when short = 2 -> 3
+          | 1                -> 4
+          | _ when short = 2 -> 6
+          | _                -> 5;
+        let (w, h, _) := plan.tile layout;
+        let cost := match axis with
+          | 1 -> tiles.rectangle short long  h w
+          | _ -> tiles.rectangle long  short h w;
+        let square := tiles.groups long 8;
+        let strips := short * tiles.groups long 64;
+        match true with
+          | _ when strips < cost + 1     -> best
+          | _ when square * 2 < cost * 3 -> best
+          | _ when best = 0              -> layout
+          | _ when strips * 3 < cost * 4 -> best
+          | _                            -> layout
+      )
+  )
 
 // With at most four rows (or columns), an 8 by 8 layout needs one
 // group per eight long-axis elements. Round each candidate up.
@@ -66,8 +101,8 @@ let strip : u32 -> u32 -> u32 -> u32 :=
   | short long kind -> match short with
     | _ when 4 < short -> 0
     | _ -> (
-      let groups := short * (1 + (long - 1) / 64);
-      match (long - 1) / 8 + 1 < 2 * groups with
+      let groups := short * tiles.groups long 64;
+      match tiles.groups long 8 < 2 * groups with
         | true  -> 0
         | false -> kind
     )

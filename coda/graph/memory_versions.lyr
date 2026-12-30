@@ -16,12 +16,17 @@ let env.package.graph.analyses
 
 let env.package.graph.cells
 
+let env.package.graph.code
+
+let env.package.graph.expression_bits
+
 let env.package.graph.affine
 
 let env.package.graph.bounds
 
 // Only the current loads pass owns these rows. The gap cache uses 256
-// bytes and the definition table 384, within the shared scratch space.
+// bytes. Each of 32 definitions needs 44 bytes for its two states, the
+// number of grants and at most eight (address, width) pairs.
 let gaps        := analyses.scratch
 
 let gap_count   := 32
@@ -30,21 +35,32 @@ let definitions := gaps + 8 * gap_count
 
 let capacity    := 32
 
+let stride      := 44
+
 let {pub} begin : bytes -> u32 :=
-  | b -> cells.clear b gaps (definitions + 12 * capacity)
+  | b -> cells.clear b gaps (definitions + stride * capacity)
 
 let row : u32 -> u32 :=
-  | state -> definitions + 12 * (state % capacity)
+  | state -> definitions + stride * (state % capacity)
 
 // Another branch may evict a row. Check the complete outgoing state
 // before following the link, even if the address and width match.
 let {pub} define : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b after before addr width -> (
     let at := row after;
-    let _  := cells.store4 b at after;
+    let _  := range b at 0 addr width;
+    publish b after before 1
+  )
+
+let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k addr width -> cells.store4 b (at + 12 + 4 * k) (addr + 65536 * width)
+
+let publish : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b after before count -> (
+    let at := row after;
     let _  := cells.store4 b (at + 4) before;
-    let _  := cells.store  b (at + 8) addr;
-    cells.store b (at + 10) width
+    let _  := cells.store4 b (at + 8) count;
+    cells.store4 b at after
   )
 
 // Calls order any writes that escaped earlier. Require a module
@@ -58,8 +74,13 @@ let {pub} call : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when get (b, places.threads) = 1 -> fresh
       | _ when 32 < imports.count b        -> fresh
       | _ when 32 < imports.inputs b f     -> fresh
-      | _ when local b imports.first ->
-        grants b (imports.row b f 0) (imports.origin b f) (at + 6) state fresh 0 0
+      | _ when local b imports.first -> (
+        let n := grants b f (at + 6) (row fresh) 0 0;
+        match n with
+          | 0 -> state
+          | 9 -> fresh
+          | _ -> (let _ := publish b fresh state n; fresh)
+      )
       | _                            -> fresh
   )
 
@@ -69,27 +90,43 @@ let local : bytes -> u32 -> bool :=
     | _ when imports.reach b p = words.args -> local b (imports.after b p)
     | _                                     -> false
 
-// Read-only arguments preserve every fact. A single fixed writable
-// range is one possible clobber. Follow it only for disjoint loads.
-let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p end arg state fresh addr width -> match p with
-    | _ when p = end -> match width with
-      | 0 -> state
-      | _ -> (let _ := define b fresh state addr width; fresh)
+// Return nine for an unknown write. Invalidate an evicted definition
+// before writing even one range. A later grant can still abort the scan.
+let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f args to k n -> match k with
+    | _ when k = imports.inputs b f -> n
     | _ -> (
-      let next := p + imports.row_size;
-      let mode := match cells.load b p = words.flat with
-        | true  -> cells.load b (p + 2)
-        | false -> 0;
-      match mode = words.rw with
-        | false -> grants b next end (arg + 2) state fresh addr width
-        | true  -> match true with
-          | _ when 0 < width                -> fresh
-          | _ when 0 < cells.load b (p + 4) -> fresh
-          | _ when 65535 < cells.load4 b (p + 6) -> fresh
-          | _ -> grants b next end (arg + 2) state fresh
-              (cells.load b arg) (cells.load4 b (p + 6))
+      let p := imports.row b f k;
+      match cells.load4 b p = words.flat + 65536 * words.rw with
+        | false -> grants b f args to (k + 1) n
+        | true  -> match extent b f args p with
+          | 0 -> grants b f args to (k + 1) n
+          | width when 65535 < width -> 9
+          | _ when n = 8             -> 9
+          | width -> (
+            let _ := cells.store4 b to 0;
+            let _ := range b to n (cells.load b (args + 2 * k)) width;
+            grants b f args to (k + 1) (n + 1)
+          )
     )
+
+// A dynamic grant uses the *unsigned* length argument times the scale.
+// The set bits known possible bound an i32 on every path. Test the
+// mathematical extent before multiplication and never truncate an i64.
+let extent : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f args p -> (
+    let scale := cells.load4 b (p + 6);
+    match cells.load b (p + 4) with
+      | 0 -> scale
+      | i when 0 < cells.load b (code.inputs b f + 2 * i) -> 65536
+      | i -> (
+        let (_, high) := expression_bits.of_value b (cells.load b (args + 2 * i - 2));
+        match high with
+          | 0 -> 0
+          | _ when 65535 / high < scale -> 65536
+          | _                           -> high * scale
+      )
+  )
 
 // Walk only for a known value of the requested word on the dominator
 // path. A hit requires proving every intervening definition disjoint.
@@ -106,13 +143,19 @@ let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       match cells.load4 b at = state with
         | false -> false
         | true  -> (
-          let target := cells.load b (at + 8);
-          let last   := cells.load b (at + 10) - 1;
-          match separate b addr target last width with
+          let count := cells.load4 b (at + 8);
+          match apart b addr width (at + 12) count with
             | false -> false
             | true  -> walk b addr width (cells.load4 b (at + 4)) prior (left - 1)
         )
     )
+
+let apart : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b addr width p n -> match n with
+    | 0 -> true
+    | _ -> match separate b addr (cells.load b p) (cells.load b (p + 2) - 1) width with
+      | false -> false
+      | true  -> apart b addr width (p + 4) (n - 1)
 
 // A fact of width w at x and a store through y + last can overlap
 // only when y - x is in [-last, w - 1] modulo 2^32. Test both ends.

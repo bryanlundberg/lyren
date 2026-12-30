@@ -18,11 +18,19 @@ let env.package.graph.stand
 
 let env.package.graph.rings
 
+let env.package.graph.affine
+
+let env.package.graph.analyses
+
+let env.package.graph.tiles
+
 let env.package.graph.number.(misses)
 
 let env.package.graph.graft.(number_of, set_number)
 
 let env.package.graph.pen.(cell)
+
+let accesses := analyses.scratch
 
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b reached count -> match true with
@@ -158,6 +166,7 @@ let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when misses (limits b h g op) -> 0
           | _ -> (
             let memory := bounded b h op;
+            let _      := store b accesses 0;
             match true with
               | _ when misses (safe b h h memory) -> 0
               | _ when misses (safe b h g memory) -> 0
@@ -191,14 +200,12 @@ let limits : bytes -> u32 -> u32 -> u32 -> bool :=
         | _                          -> true
     )
 
-// All memory effects must touch word i. The exclusive upper bound is
-// in words, including at 65536 pages. No wrap, trap or overlap with
-// a different turn is possible, even for a nonzero initial index.
+// Even a nonaliasing access must be in bounds. A trap in the first
+// loop must never expose an earlier write from the second loop.
 let bounded : bytes -> u32 -> u32 -> bool :=
   | b h op -> match op with
-    | 1 when stand.is_i32_literal b (limit b h) ->
-      misses (load4 b places.memory * 16384 < stand.word_of b (limit b h))
-    | _                                         -> false
+    | 1 -> stand.is_i32_literal b (limit b h)
+    | _ -> false
 
 // Nothing moved earlier may read the completed state of the first loop.
 // Only its header could dominate a use in the second loop.
@@ -226,8 +233,8 @@ let walk : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> bool :=
     | _ -> (
       let op := code.operation b at;
       let ok := match op with
-        | 28                -> word b g memory at
-        | 34                -> word b g memory at
+        | 28                -> word b h g memory at
+        | 34                -> word b h g memory at
         | _ when op - 4 < 4 -> false
         | _                 -> op < 21;
       let (_, start, stop) := code.operands b at;
@@ -238,15 +245,46 @@ let walk : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> bool :=
         | _                          -> false
     )
 
-let word : bytes -> u32 -> bool -> u32 -> bool :=
-  | b g memory at -> match memory with
+// Remember affine accesses of the first loop only. The addresses use
+// aligned words. Check the domain of every access, including reads.
+let word : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b h g memory at -> match memory with
     | false -> false
     | true  -> (
-      let d := stand.definition b (load b (at + 2));
+      let n := stand.word_of b (limit b h);
+      let (base, scale, offset) := affine.form b (load b (at + 2));
+      let stride := scale / 4;
+      let start  := offset / 4;
+      let cap    := load4 b places.memory * 16384;
+      let count  := load b accesses;
       match true with
-        | _ when misses (stand.is_operation b d 3)     -> false
-        | _ when load b (d + 2) = flow.first_value b g -> literal b (load b (d + 4)) 4
-        | _                                            -> false
+        | _ when misses (base = flow.first_value b g + 1) -> false
+        | _ when stride = 0                 -> false
+        | _ when 0 < scale % 4 + offset % 4 -> false
+        | _ when misses (tiles.fits n cap stride start) -> false
+        | _ when h = g -> match count with
+          | 16 -> false
+          | _  -> (
+            let p := accesses + 4 + 12 * count;
+            let _ := store4 b p stride;
+            let _ := store4 b (p + 4) start;
+            let _ := store b (p + 8) (code.operation b at);
+            let _ := store b accesses (count + 1);
+            true
+          )
+        | _            -> ordered b n stride start (code.operation b at) count
+    )
+
+let ordered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n stride start op left -> match left with
+    | 0 -> true
+    | _ -> (
+      let p := accesses + 4 + 12 * (left - 1);
+      match true with
+        | _ when op + load b (p + 8) = 56 -> ordered b n stride start op (left - 1)
+        | _ when tiles.ordered n (load4 b p) (load4 b (p + 4)) stride start ->
+          ordered b n stride start op (left - 1)
+        | _                                                                 -> false
     )
 
 // Keep one header and join the two bodies. The normal writer carries

@@ -295,9 +295,12 @@ For [load forwarding](../../tests/compiler/coda/graph/forward.md#call-grants),
 use the [host contract](../.x/spec/host.md#33-what-a-pass-may-assume) only
 in a module without threads where every import has `!args` reach. This
 rules out delayed writes and callbacks. A call with no writable ranges
-preserves flat memory. For one fixed writable range of up to 65,535
-bytes, prove the requested load disjoint before reusing it. Stop the
-search on other writes. Inspect at most 32 imports and 32 arguments.
+preserves flat memory. A [memory definition](memory_versions.lyr) can
+record up to eight nonempty writable ranges. Bound each by 65,535 bytes
+and prove the requested load disjoint from all of them before reuse.
+For a scaled i32 length, the possible bits give an unsigned upper bound.
+Check the product before multiplying. Stop on a wider argument, an
+unknown range or a ninth write. Inspect at most 32 imports and 32 arguments.
 A call may read even when it cannot write. Keep preceding stores.
 
 

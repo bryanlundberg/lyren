@@ -88,7 +88,7 @@ the [result](modules/memory_versions_less.coda) with the
 
 The table holds 32 recent definitions. An overwritten slot cannot answer
 for the old state because the query compares its full number. Plain stores and
-[single writable ranges](#call-grants) can link states. Unknown writes, synchronization, mixed states and
+[bounded sets of writable ranges](#call-grants) can link states. Unknown writes, synchronization, mixed states and
 loop entries have no link. Stop after eight links. In `versions_eight`
 four early stores carry the fact eagerly and the remaining eight require
 the walk. One more store in `versions_nine` leaves the load in place.
@@ -114,10 +114,18 @@ first word even when the second address wraps. A range trap on either
 side still stops the call.
 
 One byte of overlap in either direction prevents forwarding. Keep
-loads across an unresolved alias, multiple writable ranges, a dynamic
-size, a defined function or a synchronization point. A module with a
+loads across an unresolved alias, an unbounded write, a defined
+function or a synchronization point. A module with a
 thread or any broader import may have an outstanding writer. Check
 the entire import list, including imports other than the one called.
+
+[Grant sets](modules/grant_sets.coda) place a stored word between two
+possible writes. The first ends just before it and the second starts
+just after it. In `bounded`, the upper bound of `x & 3` proves the
+second grant ends by byte 12. A wider mask or moving the first grant
+one byte earlier invalidates the proof. Keep the call even for an empty
+range. Neither 2³⁰ times four nor the high half of a 64-bit argument
+may be mistaken for a zero byte count.
 
 To replay with a host, compile the original module and the result to
 Wasm. Bind `observe` to a four-byte read, `touch` to a four-byte write

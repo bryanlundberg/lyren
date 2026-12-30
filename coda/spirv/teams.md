@@ -150,6 +150,7 @@ original 8 × 8 mapping, as does a native float dispatch.
 | `matrix-8x8` | 64⌈n/8⌉ × ⌈m/8⌉ | 8 rows × 8 columns |
 | `matrix-1x64` | n × m | 64 adjacent columns |
 | `matrix-64x1` | m × n | 64 adjacent rows |
+| `matrix-2x32`, `matrix-4x16`, `matrix-16x4`, `matrix-32x2` | 64⌈n/w⌉ × ⌈m/h⌉ | h rows × w columns |
 
 For an integer result with at most four rows or columns, compare the
 workgroup counts after rounding up each dimension. Switch to a strip
@@ -158,6 +159,15 @@ Keep the square tile for k above 256, and for strided reads across
 several output columns when k exceeds 8. Strips accumulate one output
 per lane with no shared storage or barriers. Expand up to four terms
 inline. Otherwise use a loop over k.
+
+For a short axis of two to four outputs and k up to eight, also
+compare a [rectangular tile](../graph/tiles.lyr) of 64 lanes. Split the
+lane into row and column by division and remainder with the tile width.
+Guard both coordinates before every memory access. Require fewer groups
+than strips and at least a third fewer groups than squares. If a strip
+already beats the square, the rectangle must save at least a quarter
+of its groups. This avoids switching for just one fewer partial group
+on a very long axis. The launch record and shader use [one shape](plan.lyr).
 
 For calibration, compare both layouts on the same matrices using the
 [timing procedure above](#row-schedules) with 10 rounds of 8 submissions.

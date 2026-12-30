@@ -16,11 +16,25 @@ original headers to 16 inputs in total.
 
 Both bodies can use total integer operations. Exclude charges, calls,
 checks, division, other effects and threaded modules. For an ascending
-loop each ordinary word access may also address four times the current
-index. A constant exclusive limit in words must fit the declared pages.
-The byte intervals of distinct indices are then disjoint, and the
-producer still precedes its consumer within an iteration. An unaligned
-or shifted access or a potentially trapping load keeps both loops.
+loop, [project](tiles.lyr) each 32-bit memory access onto the integer
+domain `0 <= index < limit`. Require an affine word address with a
+positive stride and an aligned offset. Check its last word against
+the declared pages before multiplying. Count up to 16 accesses in
+the first loop.
+
+An access at i in the first loop moves past an access at j in the
+second exactly when j < i. Two reads impose no order. Otherwise
+write their word addresses as a*i+b and c*j+d. On the triangular
+domain 0 <= j < i < limit, the affine difference takes its extrema at
+(1,0), (limit-1,0) and (limit-1,limit-2). A strictly positive or
+strictly negative difference proves safety. So do unequal residues of
+b and d modulo gcd(a,c). Keep both loops if neither proof succeeds.
+
+In [affine_pairs](../../tests/compiler/coda/graph/modules/affine_pairs.coda),
+`fields` uses different fields of each record. In `lag`, a later read
+uses an earlier write. In `ahead`, fusion would read the next word
+before it was written. The trapping `overflow` case must still trap
+at the same step. Suite 52 also checks these [instruction counts](../../tests/compiler/coda/graph/remaining_steps.txt).
 
 ## Replay
 
