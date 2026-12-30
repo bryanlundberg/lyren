@@ -49,12 +49,13 @@ let evaluate_asking : bytes -> bytes -> u32 -> u32 :=
       | 240 -> request_answer b v word at
       | 241 -> leave_request b v word at
       | 248 -> set_aside b v word at
-      | 249 -> settle_value b v word at
-      | _   -> answer_requests b v word at
+      | 249 -> settle_value b v node at
+      | _   -> answer_requests b v node at
   )
 
 let answer_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v word at -> (
+  | b v node at -> (
+    let word  := first_child b node;
     let run   := next_sibling b word;
     let base  := run_binding_count v;
     let set   := held_inputs b v (next_sibling b run);
@@ -70,20 +71,58 @@ let answer_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> (
         let _     := store_word v run_handlers frame;
+        let _     := hand_open v (open_node v node) run;
         let value := evaluate b v run take_consume;
         let _     := store_word v run_handlers outer;
-        let left  := value_first v (frame + 16);
-        match true with
-          | _ when left_to v frame -> taken_request b v (first_child b word) left at
-          | _ when run_halted v    -> drop_inputs b v left at
-          | _ -> (
-            let whole := match left with
-              | 0 -> value
-              | _ -> product_behind v left value at;
-            match lost_among b (first_child b word) 0 with
-              | 0 -> whole
-              | _ -> made_result b v word_ok whole at
-          )
+        match paused v value with
+          | true  -> pause_step v step_answers frame value at
+          | false -> finish_answers b v frame value at
+      )
+  )
+
+// Only the child sees its handler. A repeated pause keeps the same frame,
+// including any inputs that a request replaced on the last turn.
+let resume_handled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v pause slot at -> (
+    let frame := value_first v pause;
+    let outer := load_word v slot;
+    let _     := store_word v slot frame;
+    let value := resume_pause b v (value_third v pause) at;
+    let _     := store_word v slot outer;
+    match true with
+      | _ when paused v value     -> wait_again v pause value
+      | _ when slot = run_settled -> take_waiting b v frame value false at
+      | _                         -> finish_answers b v frame value at
+  )
+
+// Keep the handler in scope for the body's cleanup. Afterwards discard
+// its latest inputs or its pending work without calling the continuation.
+let drop_handled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v pause slot at -> (
+    let frame := value_first v pause;
+    let outer := load_word v slot;
+    let _     := store_word v slot frame;
+    let _     := drop_scope b v pause (run_binding_count v) at;
+    let _     := store_word v slot outer;
+    match slot = run_settled with
+      | true  -> take_waiting b v frame 0 true at
+      | false -> drop_inputs b v (value_first v (frame + 16)) at
+  )
+
+let finish_answers : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v frame value at -> (
+    let name := value_first v frame;
+    let left := value_first v (frame + 16);
+    match true with
+      | _ when left_to v frame -> taken_request b v name left at
+      | _ when run_halted v    -> drop_inputs b v left at
+      | _ -> (
+        let whole := match left with
+          | 0 -> value
+          | _ -> product_behind v left value at;
+        match lost_among b name 0 with
+          | 0 -> whole
+          | _ -> made_result b v word_ok whole at
       )
   )
 

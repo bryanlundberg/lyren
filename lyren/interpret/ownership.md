@@ -367,10 +367,17 @@ failure still reaches the outer handler. Cancellation drops the suspended
 bindings without running a handler arm. See
 [MEM.PLACE.292–297](../.x/tests/ownership/places/iteration_parts.lyr).
 
+A pause in the body of a user-defined handler keeps its current inputs
+and the work waiting after `k`. Only that child sees the handler. On a
+normal return the waiting functions run newest first. Cancellation runs
+the body's cleanup under the handler, then drops the inputs and pending
+work before a sibling's result becomes visible. See
+[EFF.HANDLE.859–866](../.x/tests/effects/handlers/meetings.lyr).
+
 A turn is `unsupported` elsewhere:
 
-- in other arguments, in a guard, in an index or traced write and under a
-  user-defined handler,
+- in other arguments, in a guard, in an index or traced write, in a clause
+  answering a request or in the work after `k`,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 

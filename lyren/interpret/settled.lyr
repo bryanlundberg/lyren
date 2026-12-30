@@ -3,7 +3,7 @@
 // lyren/elaborate/afters.lyr. A record of SETTLED holds the functions, the newest
 // first. The last record of a handler holds the one that belongs to it. Each function
 // takes the value so far and gives the next one, outside of the handler.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -11,20 +11,24 @@ let env.s0.mem.(bytes)
 let run_settled := 1341368
 
 let settle_value : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v word at -> (
+  | b v node at -> (
+    let body   := next_sibling b (first_child b node);
     let around := load_word v run_settled;
     let list   := new_value v value_answers 0 0 0 at;
     let _      := store_word v run_settled list;
+    let _      := hand_open v (open_node v node) body;
     let value  := match run_halted v with
       | true  -> 0
-      | false -> evaluate b v (next_sibling b word) take_consume;
+      | false -> evaluate b v body take_consume;
     let _ := store_word v run_settled around;
-    take_waiting b v list value at
+    match paused v value with
+      | true  -> pause_step v step_settled list value at
+      | false -> take_waiting b v list value false at
   )
 
 // A run that ends drops the functions in the order in which they would have run.
-let take_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v list value at -> (
+let take_waiting : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v list value cancelled at -> (
     let first := match list with
       | 0 -> 0
       | _ -> value_first v list;
@@ -33,10 +37,11 @@ let take_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let waiting := value_first v first;
         let _       := store_word v (list + 4) (value_second v first);
-        let next    := match run_halted v with
-          | true  -> drop_value b v waiting at
-          | false -> call_waiting b v waiting value at;
-        take_waiting b v list next at
+        let next    := match true with
+          | _ when cancelled    -> drop_value b v waiting at
+          | _ when run_halted v -> drop_value b v waiting at
+          | _                   -> call_waiting b v waiting value at;
+        take_waiting b v list next cancelled at
       )
   )
 

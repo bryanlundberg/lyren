@@ -290,3 +290,271 @@ let spent_by_a_block := (
     message := "The second run would close v again.",
   ),
 )
+
+// After two pauses each child still sees the handler that it entered.
+let separate_turns := (
+  id := "EFF.HANDLE.859",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : () -> u32 / ask
+
+    let give : u32 -> (() -> a / (ask, e)) -> a / e :=
+      | n -> (
+        | (ask () k) -> k n
+        | x          -> x
+      )
+
+    let work :=
+      | (n : u32) -> with give n
+        let a := ask ()
+        give_turn ()
+        give_turn ()
+        a + ask ()
+
+    let main :=
+      | () -> (join (future (work 1), future (work 2))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(2, 4)",
+    native := pass,
+  ),
+)
+
+// The peer and the parent see the outer answer while the loser is suspended.
+let cancelled_handler := (
+  id := "EFF.HANDLE.860",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : () -> u32 / ask
+
+    let give : u32 -> (() -> a / (ask, e)) -> a / e :=
+      | n -> (
+        | (ask () k) -> k n
+        | x          -> x
+      )
+
+    let main :=
+      | () -> with give 9
+        let n := (
+          race (
+            future (
+              with (give 1) (
+                give_turn ();
+                ask ()
+              )
+            ),
+            future (ask ())
+          )
+        ).await
+        (n, ask ())
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(9, 9)",
+    native := pass,
+  ),
+)
+
+// Each handler keeps the state left by its first request across a mixed join.
+let counted_turns := (
+  id := "EFF.HANDLE.861",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let get : () -> u32 / get
+
+    let count : u32 -> (() -> a / (get, e)) -> (a, u32) / e :=
+      | s (get () k) -> k (s + 1) s
+      | s x          -> (x, s)
+
+    let read :=
+      | (n : u32) -> with count n
+        let a := get ()
+        give_turn ()
+        a + get ()
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (read 4))
+        (join (t, future (read 8))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((9, 6), (17, 10))",
+    native := pass,
+  ),
+)
+
+// Close the body and drop the handler input before publishing the winning task.
+let unwind_handler := (
+  id := "EFF.HANDLE.862",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let tick : () -> () / tick
+
+    let keep : box u32 -> (() -> a / (tick, e)) -> (a, box u32) / e :=
+      | s (tick () k) -> k s ()
+      | s x           -> (x, s)
+
+    let work :=
+      | () ->
+        let s := box (u32 3)
+        let (n, _) := with keep s
+          tick ()
+          let _ := with defer
+            log "close"
+          log "start"
+          give_turn ()
+          log "never"
+          u32 1
+        n
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (u32 2))
+        let n := (race (future (work ()), t)).await
+        log "won ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "close", "won 2"),
+    drops := ("keep",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The failing child sees its own answer. The caller gets its handler back.
+let failed_turn := (
+  id := "EFF.HANDLE.863",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : () -> u32 / ask
+
+    let give : u32 -> (() -> a / (ask, e)) -> a / e :=
+      | n -> (
+        | (ask () k) -> k n
+        | x          -> x
+      )
+
+    let work :=
+      | () -> with give 3
+        give_turn ()
+        fail (ask ())
+        u32 0
+
+    let main :=
+      | () -> with give 9
+        let x := with attempt
+          (join (future (work ()), future (ask ()))).await
+        (x, ask ())
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(err 3, 9)",
+    native := pass,
+  ),
+)
+
+// A request that never returns still reaches its handler after a pause.
+let leave_after_turn := (
+  id := "EFF.HANDLE.864",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : u32 -> a / stop
+
+    let found : (() -> u32 / (stop, e)) -> option u32 / e :=
+      | (stop n _) -> some n
+      | _          -> none
+
+    let work :=
+      | () -> with found
+        give_turn ()
+        stop 7
+
+    let main :=
+      | () -> (join (future (work ()), future (some (u32 2)))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(some 7, some 2)",
+    native := pass,
+  ),
+)
+
+// Each child runs its own pending work in reverse order, once the body ends.
+let work_after_turns := (
+  id := "EFF.HANDLE.865",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / e :=
+      | (ask n k) -> k n * 10 + n
+      | x         -> x
+
+    let work :=
+      | (n : u32) -> with give
+        let x := ask n
+        give_turn ()
+        x + ask (n + 1)
+
+    let main :=
+      | () -> (join (future (work 1), future (work 3))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(321, 743)",
+    native := pass,
+  ),
+)
+
+// Cancellation discards the work after k without running it.
+let abandoned_work := (
+  id := "EFF.HANDLE.866",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (log, e) :=
+      | (ask n k) -> (
+        let x := k n;
+        log "after";
+        x
+      )
+      | x -> x
+
+    let work :=
+      | (n : u32) -> with give
+        let x := ask n
+        give_turn ()
+        x + ask (n + 1)
+
+    let main :=
+      | () ->
+        let n := (race (future (work 1), future (u32 3))).await
+        log "won ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("won 3",),
+    native := pass,
+  ),
+)

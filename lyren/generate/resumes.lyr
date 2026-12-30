@@ -1,6 +1,42 @@
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
+
+// A handler link is already a bound variable. Before yielding, put back
+// the link outside this function. On resumption, including cancellation,
+// install the innermost link before the child runs or unwinds.
+let emit_turn_handler : bytes -> bool -> u32 :=
+  | g entering -> (
+    let link := turn_link g (unwind_count g) entering 0;
+    match link with
+      | 0 -> 0
+      | _ when entering -> (
+        let _ := emit_on_line g 0 "let _ := set_word m 36 ";
+        let _ := emit_variable g link;
+        emit_byte g 59
+      )
+      | _ -> (
+        let _ := emit_on_line g 4 "let _ := set_word m 36 (block_word m ";
+        let _ := emit_variable g link;
+        emit_text g " 0);"
+      )
+  )
+
+// close_action also encodes links that own their inputs.
+let turn_link : bytes -> u32 -> bool -> u32 -> u32 :=
+  | g entry entering found -> match entry < load_word g generate_entry_floor + 1 with
+    | true  -> found
+    | false -> (
+      let action := unwind_action g entry;
+      let link   := match true with
+        | _ when action = unwind_link    -> true
+        | _ when action = unwind_settled -> true
+        | _                              -> is_product (action - type_result_base);
+      match true with
+        | _ when opposite link -> turn_link g (entry - 1) entering found
+        | _ when entering      -> unwind_operand g entry
+        | _ -> turn_link g (entry - 1) entering (unwind_operand g entry)
+    )
 
 // The functions that go on from the points of the others, those that start a task, and
 // the one that finds them by the number in a frame.
@@ -239,6 +275,7 @@ let share_resume : bytes -> bytes -> u32 :=
         let _     := open_resumed g b index point;
         let _     := absent_groups g 1;
         let _     := load_kept g 1 last 0;
+        let _     := emit_turn_handler g true;
         let _     := open_unit_call g;
         let _     := emit_text g "resume m (frame_child m f) w";
         let _     := close_call_form g call_unit;

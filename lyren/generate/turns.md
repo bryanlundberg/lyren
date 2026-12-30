@@ -19,11 +19,12 @@ the next call and its resume entry tail-call the same check and continuation.
 `resume` finds the function by the number in the frame. A call that ends a body gives
 the frame of its callee on, so a loop of tail calls pauses in constant space.
 
-A long sequence can go on in [parts](parts.lyr) only in a function that never
-pauses. A sequence in a function that pauses must fit the frame.
+After typing, `settle_pauses` propagates pauses from callees to callers.
+Pausing functions must fit a sequence in one frame without [parts](parts.lyr).
 
-Which functions pause is known once all of them have their types: `settle_pauses`
-spreads it from the callees to the callers.
+An open [handler](../elaborate/handlers.md#in-native-code) keeps its link in
+the frame. A pause restores the caller's link. Resuming or cancelling reinstalls
+the child's link before touching its [body](../interpret/ownership.md#turns-of-tasks).
 
 ## Loop parts
 
@@ -662,5 +663,4 @@ while assembling the group, earlier futures drop their captures. An outer
 handle that the next future would have taken stays with the caller. See
 [failure handlers](lowering.md).
 
-A pause is an unsupported `expression` in the code of a handler or while the
-function has a handler of its own open, since its record nests in the machine.
+A handler clause answering a request or running work after `k` cannot itself pause.
