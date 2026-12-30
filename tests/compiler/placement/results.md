@@ -17,6 +17,7 @@ evaluator say of them.
 | result_loop | 9,001 turns each make a result and pass it on. | `value err (4500, 1)` |
 | result_never | `result u8 never` needs no arm for `err`. | `value 7` |
 | result_fail | `main` raises text after a log. | `log 6`, heap 0, `fail "odd 3"` |
+| result_box | A failure after a turn keeps its box for the report. | `heap+3 log cleanup`, heap 1, `fail box 3` |
 | result_stated | `main` leaves out the failure that its call raises. | `value 1` |
 | result_levels | A text passes up to three calls. Both arms of a match raise one. | `value (ok 12, err "low", err "high")` |
 | result_parts | A failure of five words leaves a call that returns three. | `log 18446744073709551615`, then `value err (1, "two", some 4294967299)` |
@@ -63,7 +64,7 @@ evaluator say of them.
 
 The checker accepts the programs of results that pass but result_release, block and
 operand, and their runs give the same values and logs, and `failed` with the same
-value for result_fail and dropped. The run of result_loop reaches limit 7, so its
+value for result_fail, box and dropped. The run of result_loop reaches limit 7, so its
 value comes from the rules, as do the values and events of those two and the events
 of the others. It rejects result_cover, foreign, plain, payload, moved and served
 with the same rules, and result_left for region at its attempt, and accepts

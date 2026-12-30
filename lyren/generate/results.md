@@ -95,6 +95,13 @@ without a type stays unsupported.
   An owned string stays live across [delayed cleanup](turns.md#children-that-pause).
   [RUN.UNIT.810–813](../.x/tests/evaluation/units/deferred_owners.lyr)
   distinguish the error of the body from the error of another child.
+- A failure can also take a box whose payload fits its slot and prints
+  directly. The slot moves to the error, including through a mark after
+  another turn. A discarded attempt drops it only for that failure type.
+  [RUN.UNIT.816–827](../.x/tests/evaluation/units/boxed_failures.lyr) check
+  both directions of the move, including a task and a local future in a
+  join or race. If the failure reaches [main](../../tests/compiler/placement/values/result_box.lyr),
+  the test runtime claims the slot for the report as it does for a result.
 - `x?` gives what `ok` carries and raises what `err` carries. An `x` of another type
   is a type error.
 - Neither the row nor the signature has to name the failure. A row that does, as
@@ -152,7 +159,8 @@ without a type stays unsupported.
 
 ## What is missing
 
-A `fail` or `x?` that raises an owner other than text, a kept attempt that gives a loan,
+A `fail` or `x?` that raises an owner beyond texts and the boxes above,
+a kept attempt that gives a loan,
 a bare `fail` in a row, an initializer of a field that raises, and a kept attempt
 around a call of the function that it is in where no row tells the type. A kept attempt
 right around a division counts its divisor as one that may be zero, also where the

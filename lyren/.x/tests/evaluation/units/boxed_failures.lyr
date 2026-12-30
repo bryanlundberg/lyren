@@ -1,0 +1,510 @@
+// RUN.UNIT - 26, Exit paths, and 29, Scope arbitration. A failure can
+// take a box from a suspended body and carry it past cleanup.
+
+// Discarding the failure ends the box at the attempt.
+let ignored := (
+  id := "RUN.UNIT.816",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let _ := with attempt
+          stop b
+        log "after"
+        u32 99
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// An err retained across a second suspension moves through the mark.
+let raised_again := (
+  id := "RUN.UNIT.817",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        match true with
+          | true  -> fail b
+          | false -> u32 1
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let r := with attempt
+          stop b
+        give_turn ()
+        let answer := with attempt
+          r?
+        match answer with
+          | ok n -> (
+            log "won ${n}";
+            n
+          )
+          | err (box x) -> (
+            log "caught ${x}";
+            x
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "caught 3"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The other future wins before the move to fail.
+let race_cancel := (
+  id := "RUN.UNIT.818",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let main :=
+      | () ->
+        let b      := box (u32 3)
+        let answer := with attempt
+          (race (future (stop b), future (u32 4))).await
+        match answer with
+          | ok n -> (
+            log "won ${n}";
+            n
+          )
+          | err (box x) -> (
+            log "caught ${x}";
+            x
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "won 4"),
+    drops := ("stop",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// After a turn the first future raises its box.
+let race_fail := (
+  id := "RUN.UNIT.819",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        match true with
+          | true  -> fail b
+          | false -> u32 1
+
+    let main :=
+      | () ->
+        let b      := box (u32 3)
+        let answer := with attempt
+          (
+            race (
+              future (stop b),
+              future (
+                give_turn ();
+                u32 4
+              )
+            )
+          ).await
+        match answer with
+          | ok n -> (
+            log "won ${n}";
+            n
+          )
+          | err (box x) -> (
+            log "caught ${x}";
+            x
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "caught 3"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Cancellation drops the losing input and preserves the peer's error.
+let peer_cancel := (
+  id := "RUN.UNIT.820",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let lose : box u32 -> u32 / fail (box u32) :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b      := box (u32 5)
+        let c      := box (u32 6)
+        let answer := with attempt
+          (race (future (stop b), future (lose c))).await
+        match answer with
+          | ok n -> (
+            log "won ${n}";
+            n
+          )
+          | err (box n) -> (
+            log "peer ${n}";
+            n
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 6"),
+    drops := ("stop", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A join also cancels a suspended sibling on failure.
+let joined := (
+  id := "RUN.UNIT.821",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let lose : box u32 -> u32 / fail (box u32) :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b      := box (u32 5)
+        let c      := box (u32 6)
+        let answer := with attempt
+          (join (future (stop b), future (lose c))).await
+        match answer with
+          | ok (a, n)   -> a + n
+          | err (box n) -> (
+            log "peer ${n}";
+            n
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 6"),
+    drops := ("stop", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Failure of a spawned child interrupts the body before it can raise.
+let task := (
+  id := "RUN.UNIT.822",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / fail (box u32) :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b      := box (u32 5)
+        let c      := box (u32 6)
+        let answer := with attempt
+          with scope
+            let _ := spawn (future (lose c))
+            let _ := with defer
+              log "cleanup"
+            give_turn ()
+            fail b
+            u32 1
+        match answer with
+          | ok n -> (
+            log "won ${n}";
+            n
+          )
+          | err (box n) -> (
+            log "peer ${n}";
+            n
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 6"),
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A task raises while the local member of a join is suspended.
+let mixed_join := (
+  id := "RUN.UNIT.823",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let lose : box u32 -> u32 / fail (box u32) :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b      := box (u32 5)
+        let c      := box (u32 6)
+        let answer := with attempt
+          with scope
+            let t := spawn (future (stop b))
+            (
+              join (
+                t,
+                future (
+                  give_turn ();
+                  lose c
+                )
+              )
+            ).await
+        match answer with
+          | ok (x, y)   -> x + y
+          | err (box n) -> (
+            log "peer ${n}";
+            n
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 5"),
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// In a mixed race, the winning failure keeps the box of the task.
+let mixed_race := (
+  id := "RUN.UNIT.824",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let lose : box u32 -> u32 / fail (box u32) :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b      := box (u32 5)
+        let c      := box (u32 6)
+        let answer := with attempt
+          with scope
+            let t := spawn (future (stop b))
+            (
+              race (
+                t,
+                future (
+                  give_turn ();
+                  lose c
+                )
+              )
+            ).await
+        match answer with
+          | ok n -> (
+            log "won ${n}";
+            n
+          )
+          | err (box n) -> (
+            log "peer ${n}";
+            n
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 5"),
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The same discarded attempt on success has no error to drop.
+let succeeded := (
+  id := "RUN.UNIT.825",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        match false with
+          | true  -> fail b
+          | false -> u32 1
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let _ := with attempt
+          stop b
+        log "after"
+        u32 99
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    drops := ("stop",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// With two failure types only the boxed alternative owns the slot.
+let discard_box := (
+  id := "RUN.UNIT.826",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let choose :=
+      | (b : box u32) (which : bool) -> match which with
+        | true  -> stop b
+        | false -> fail (u32 7)
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let _ := with attempt
+          choose b true
+        log "after"
+        u32 99
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The callee drops its input before raising a number instead.
+let discard_number := (
+  id := "RUN.UNIT.827",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let choose :=
+      | (b : box u32) (which : bool) -> match which with
+        | true  -> stop b
+        | false -> fail (u32 7)
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let _ := with attempt
+          choose b false
+        log "after"
+        u32 99
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("after",),
+    drops := ("choose",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
