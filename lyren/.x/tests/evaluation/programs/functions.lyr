@@ -320,3 +320,93 @@ let empty_recursive_row := (
     message := "An attempt around a pure call has error type never.",
   ),
 )
+
+// Chapters 10, 28 and 26 in one program: map runs at option rule and at u32, the
+// first callback matches a record inside some, the second captures bonus, and shift 1
+// is a prefix. weight borrows first before some takes it, so the loan ends first.
+let record_levels := (
+  id := "RUN.PROG.753",
+  source := raw """
+    let env.core.option.(none, option, some)
+
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let shift : u32 -> u32 -> u32 :=
+      | k n -> n + k
+
+    let level_of : option rule -> u32 :=
+      | some (id := _, level := l) -> l
+      | none -> 0
+
+    let weight : ref rule -> u32 :=
+      | r -> r.level * 2
+
+    let main : () -> (u32, u32) / alloc, fail :=
+      | () -> (
+        let first   := rule (id := "R001", level := 2);
+        let second  := rule (id := "R002", level := 3);
+        let heavy   := weight (ref first);
+        let found   := cons (some first, cons (none, cons (some second, nil)));
+        let levels  := map level_of found;
+        let bonus   := u32 10;
+        let raised  := map (| n -> n + bonus) levels;
+        let shifted := map (shift 1) raised;
+        (sum shifted, heavy)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(38, 4)", native := pass),
+)
+
+// The loan that a clause value keeps may not leave the body that owns the record.
+let record_loan_escapes := (
+  id := "RUN.PROG.754",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let weight : ref rule -> u32 :=
+      | r -> r.level * 2
+
+    let make : () -> (() -> u32) :=
+      | () -> (
+        let first := rule (id := "R001", level := 2);
+        let lent  := ref first;
+        | () -> weight lent
+      )
+
+    let main : () -> u32 :=
+      | () -> (make ()) ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 13, text := "| () -> weight lent"),
+    message := "The clause value lends first, which make drops when it returns.",
+  ),
+)
