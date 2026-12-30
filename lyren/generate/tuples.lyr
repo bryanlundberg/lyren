@@ -125,7 +125,7 @@ let tuple_future : bytes -> bytes -> u32 -> bool -> bool :=
     | _ when opposite tuple                -> false
     | _ when opposite (is_function ty)     -> false
     | _ when is_output g (shape_code g ty) -> false
-    | _ when node_kind b (code_value g (shape_code g ty)) = tree_apply -> true
+    | _ when is_kind b (code_value g (shape_code g ty)) tree_apply -> true
     | _ when owned ty -> opposite (copies_function g ty)
     | _               -> false
 
@@ -146,7 +146,7 @@ let placed_part :
 let record_fields : bytes -> u32 -> u32 :=
   | b node -> (
     let inner := unwrapped b node;
-    match node_kind b inner = tree_tuple with
+    match is_kind b inner tree_tuple with
       | true  -> inner
       | false -> sibling_of b (first_child b inner)
   )
@@ -193,8 +193,8 @@ let expect_apart : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let written := part_written b part;
       let _       := match known_type g b row written with
-        | 0 -> expect_written g b row written (part_value b given)
-        | _ -> expect g b (part_value b given) (known_type g b row written);
+        | 0     -> expect_written g b row written (part_value b given)
+        | known -> expect g b (part_value b given) known;
       expect_apart g b row (next_sibling b part) (next_sibling b given)
     )
 
@@ -235,8 +235,8 @@ let binds_all : bytes -> bytes -> u32 -> bool :=
     let inner := bare_pattern b pattern;
     let part  := pattern_tuple g b inner;
     match true with
-      | _ when pattern = 0 -> false
-      | _ when node_kind b inner = tree_name -> true
+      | _ when pattern = 0               -> false
+      | _ when is_kind b inner tree_name -> true
       | _ when part = 0 -> false
       | _               -> parts_bind g b part
   )
@@ -319,8 +319,8 @@ let binds_whole : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when 0 < arm_guard b clause    -> false
       | _ when is_result ty              -> false
       | _ when 0 < payload               -> false
-      | _ when opposite (node_kind b name = tree_name) -> false
-      | _ -> opposite (names_value g b pattern)
+      | _ when not_kind b name tree_name -> false
+      | _                                -> opposite (names_value g b pattern)
   )
 
 // The helper that a program needs to print main's value of the type.
@@ -377,30 +377,29 @@ let say_value : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when is_array ty   -> say_array g word
     | _ when is_box ty     -> say_box g b ty word
     | _ when ty = type_option -> say_plain g ty word
-    | _ when enum_kind ty     -> say_constructor g b (ty - type_enum_base) word
+    | _ when enum_kind ty     -> (
+      // The name of the constructor whose number the word is.
+      let sum := ty - type_enum_base;
+      let _   := emit_text g "\";\n      let _ := match";
+      let _   := emit_said g word (word + 1);
+      let _   := emit_text g " with";
+      let _   := say_cases g b sum (first_constructor g sum 0);
+      emit_text g ";\n      let _ := say m \""
+    )
     | _ when is_option ty     -> say_tagged  g b ty word stands_alone
     | _ when is_outcome ty    -> say_tagged  g b ty word stands_alone
     | _ when is_variant ty    -> say_variant g b ty word stands_alone
-    | _ when sum_kind ty      -> say_sum_part g ty word 0
-    | _ when is_slice ty    ->
-      lacking g lacking_result (entry_place g b (find_main g b 0))
-    | _ when is_stored ty   ->
-      lacking g lacking_result (entry_place g b (find_main g b 0))
-    | _ when is_function ty ->
-      lacking g lacking_result (entry_place g b (find_main g b 0))
-    | _ when is_handler ty  ->
-      lacking g lacking_result (entry_place g b (find_main g b 0))
-    | _                     -> say_plain g ty word
-
-// The name of the constructor whose number the word is.
-let say_constructor : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b sum word -> (
-    let _ := emit_text g "\";\n      let _ := match";
-    let _ := emit_said g word (word + 1);
-    let _ := emit_text g " with";
-    let _ := say_cases g b sum (first_constructor g sum 0);
-    emit_text g ";\n      let _ := say m \""
-  )
+    | _ when sum_kind ty -> say_sum_part g ty word 0
+    | _ -> (
+      let hidden := match true with
+        | _ when is_slice ty    -> true
+        | _ when is_stored ty   -> true
+        | _ when is_function ty -> true
+        | _                     -> is_handler ty;
+      match hidden with
+        | true  -> lacking g lacking_result (entry_place g b (find_main g b 0))
+        | false -> say_plain g ty word
+    )
 
 let first_constructor : bytes -> u32 -> u32 -> u32 :=
   | g sum index -> match constructs g index sum with
@@ -424,20 +423,30 @@ let say_cases : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let say_plain : bytes -> u32 -> u32 -> u32 :=
   | g ty word -> (
-      let _ := emit_text g "\";\n      let _ := ";
-      let _ := match is_sized ty with
-        | true  -> emit_saying g ty
-        | false -> emit_text g (saying (float_storage ty));
-      let _ := emit_said g word (word + words_of ty);
-      emit_text g " \""
-    )
+    let _ := emit_text g "\";\n      let _ := ";
+    let _ := match is_sized ty with
+      | false -> emit_text g (saying (float_storage ty))
+      | true  -> match words_of ty with
+        | 1 -> match signed_integer ty with
+          | true  -> emit_text g "say_signed m"
+          | false -> emit_text g "say_word m"
+        | 2 -> match signed_integer ty with
+          | true  -> emit_text g "say_wide_signed m"
+          | false -> emit_text g "say_wide m"
+        | _ -> (
+          let _ := call_helper g helper_say (integer_form ty);
+          emit_text g " m"
+        );
+    let _ := emit_said g word (word + words_of ty);
+    emit_text g " \""
+  )
 
 // The name of a type stands before what it holds.
 let say_owner : bytes -> bytes -> u32 -> u32 :=
   | g b ty -> match declared_owner g ty with
-    | 0 -> 0
-    | _ -> (
-      let _ := emit_name g b (declared_name g (declared_owner g ty - 1));
+    | 0     -> 0
+    | owner -> (
+      let _ := emit_name g b (declared_name g (owner - 1));
       emit_byte g 32
     )
 
@@ -448,7 +457,14 @@ let say_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let part := part_type g ty index;
     let next := index + 1;
     let last := next = part_count g ty;
-    let _    := say_label g b ty   field;
+    let _    := match field with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_name g b (field_label b field);
+        match has_labels g ty with
+          | true  -> emit_text g " := "
+          | false -> emit_byte g 32
+      );
     let _    := say_value g b part word;
     let lone := match declared_owner g ty with
       | 0 -> part_count g ty = 1
@@ -461,29 +477,6 @@ let say_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         say_parts g b ty (sibling_of b field) next (word + words_of part)
       )
   )
-
-let say_label : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b ty field -> match field with
-    | 0 -> 0
-    | _ -> (
-      let _ := emit_name g b (field_label b field);
-      match has_labels g ty with
-        | true  -> emit_text g " := "
-        | false -> emit_byte g 32
-    )
-
-let emit_saying : bytes -> u32 -> u32 :=
-  | g ty -> match words_of ty with
-    | 1 -> match signed_integer ty with
-      | true  -> emit_text g "say_signed m"
-      | false -> emit_text g "say_word m"
-    | 2 -> match signed_integer ty with
-      | true  -> emit_text g "say_wide_signed m"
-      | false -> emit_text g "say_wide m"
-    | _ -> (
-      let _ := call_helper g helper_say (integer_form ty);
-      emit_text g " m"
-    )
 
 let saying : u32 -> bytes :=
   | ty -> match true with

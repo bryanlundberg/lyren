@@ -57,10 +57,12 @@ and a type with constructor clauses takes no literal, both a type error, as
 what such a literal makes, so request `E` names the declaration for the evaluator and
 the generator, see [the table](README.md).
 
-`settings e` takes a literal, or a product with a name or a path. Behind a `match` or a
-block the product is a value of its own that owns its components already, and the record
-would own them once more. So `settings (match n with …)` is an unsupported expression, and
-each arm makes its own record, see
+`settings e` takes a literal, `()`, or any expression whose type is the labeled product
+of `settings`'s fields—behind a `match`, a `let` block, a local binding or a call. In the
+direct literal and `()` forms, omitted fields run their declared defaults; otherwise the
+checker checks `e` against the labeled product type of the record's fields, and the
+evaluator, generator and `next_coda` hand its components directly into the record without
+double ownership, see
 [made_elsewhere.lyr](../.x/tests/types/products/made_elsewhere.lyr).
 
 ## Expected numbers

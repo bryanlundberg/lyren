@@ -21,6 +21,68 @@ let given_tuple : bytes -> u32 -> u32 :=
     | true  -> argument
     | false -> tuple_in b argument
 
+// Whether a record argument is a direct tuple literal or ().
+let direct_record : bytes -> u32 -> u32 -> bool :=
+  | b argument inner -> match 0 < inner with
+    | true  -> true
+    | false -> match node_kind b argument = tree_group with
+      | true  -> first_child b argument = 0
+      | false -> false
+
+// Construct a record from a direct labeled literal or (). When an explicit
+// value halts, the caller drops the values it gave.
+let fill_given_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v index fields inner at -> (
+    let given := match inner with
+      | 0 -> 0
+      | _ -> first_child b inner;
+    let base := run_binding_count v;
+    let _    := given_values b v given;
+    match run_halted v with
+      | true  -> release b v base at
+      | false -> (
+        let _ := name_given b v fields given base;
+        fill_record b v index fields given base at
+      )
+  )
+
+// Construct a record by evaluating argument to a labeled product and handing
+// its components directly into the record's fields without double ownership.
+let product_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v fields argument at -> (
+    let value := evaluate b v argument take_consume;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (value_kind v value = value_product) ->
+        lacking v lacking_expression at
+      | _ -> (
+        let chain := product_fields b v fields value 0 0 at;
+        match run_halted v with
+          | true  -> 0
+          | false -> new_value v value_record chain (count_chain v chain 0) 0 at
+      )
+  )
+
+let product_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v element component first last at -> match true with
+    | _ when element = 0   -> match component with
+      | 0 -> first
+      | _ -> lacking v lacking_expression at
+    | _ when component = 0 -> lacking v lacking_expression at
+    | _ -> (
+      let part := written_as b v (field_type b element) (value_first v component);
+      let made := new_value v value_field part 0 (field_label b element) at;
+      let next := next_sibling b element;
+      let rest := value_second v component;
+      match last with
+        | _ when made = 0 -> 0
+        | 0               -> product_fields b v next rest made made at
+        | _ -> (
+          let _ := store_word v (last + 8) made;
+          product_fields b v next rest first made at
+        )
+    )
+
 // The components run from left to right. Each value has a hidden owner,
 // which drops it when a later component halts, until the product takes all.
 let plain_product : bytes -> bytes -> u32 -> u32 -> u32 :=

@@ -21,6 +21,17 @@ let with_component : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ -> (first, made)
   )
 
+// The labeled product type with the same labels and types as a record's fields.
+let fields_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e field first last at -> match field with
+    | 0 -> first
+    | _ -> (
+      let name  := field_name b (field_element e field);
+      let label := known_label b e name (load_word e elaborate_labels);
+      let (whole, on) := with_component e first last (field_type e field) label at;
+      fields_product b e (next_field e field) whole on at
+    )
+
 // A label is the name that spelled it first, so two products can compare theirs
 // without the source. The names form a chain from the newest on.
 let type_label := 60
@@ -180,17 +191,6 @@ let earlier_depends : bytes -> u32 -> u32 -> bool :=
       | param -> match holds e (type_first e target) param with
         | true  -> true
         | false -> earlier_depends e (type_second e part) target
-
-// Strip a product binder's internal natural parameter when projecting its own
-// nat component so that parameter does not escape the product.
-let opened_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e held field at -> (
-    let part := part_type e field;
-    let ty   := match dependent_nat_param e part with
-      | 0 -> part
-      | _ -> new_scalar e type_integer integer_exact at;
-    opened b e held ty at
-  )
 
 let product_value : bytes -> bytes -> u32 -> u32 :=
   | b e tuple -> (
@@ -354,11 +354,14 @@ let tuple_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let mut_dep := match type_kind e s = type_mut with
       | true  -> opposite (held = whole)
       | false -> false;
+    let mismatch := match labeled with
+      | true  -> component_label e held = 0
+      | false -> 0 < component_label e held;
     match kind with
       | _ when elaborate_failed e -> 0
-      | 44 when one_labeled e held labeled ->
+      | 44 when mismatch ->
         reject_rule e rule_type (node_start b element)
-      | 44 when mut_dep -> unsupported e missing_pattern at
+      | 44 when mut_dep  -> unsupported e missing_pattern at
       | 44 when descend e at -> (
         let mark := binding_count e;
         let _    := match match_components b e element s held 1 with
@@ -382,12 +385,6 @@ let tuple_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _  -> reject_rule e rule_type at
   )
 
-// Whether only one of the product and a pattern for it has labels.
-let one_labeled : bytes -> u32 -> bool -> bool :=
-  | e product labeled -> match labeled with
-    | true  -> component_label e product = 0
-    | false -> 0 < component_label e product
-
 // Whether the patterns from element on are as many as the components of a
 // product from the one numbered n on. A part behind a loan may hold each loan of
 // the whole. A label that is not the next one of the product is a type error there.
@@ -397,42 +394,37 @@ let match_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e element whole product n -> match element with
     | 0 -> product = 0
     | _ when product = 0 -> false
-    | _ when opposite (has_component b e element product) ->
-      reject_rule e rule_type (node_start b element) = 1
     | _ -> (
-      let named  := component_value b element;
-      let param  := dependent_input e product;
-      let before := binding_count e;
-      let part   := type_first e product;
-      let _      := match type_kind e whole - type_ref < 2 with
+      let (label, named) := labeled_value b element;
+      match has_label b label (component_label e product) with
+        | false -> reject_rule e rule_type (node_start b element) = 1
         | true  -> (
-          let shown := shown_part b e named whole part (node_start b element);
-          match shown with
-            | 0 -> 0
-            | _ -> check_pattern b e named shown
+          let param  := dependent_input e product;
+          let before := binding_count e;
+          let part   := type_first e product;
+          let _      := match type_kind e whole - type_ref < 2 with
+            | true  -> check_shown_part b e named whole part (node_start b element)
+            | false -> (
+              let (first, stop) := enter_part e whole (part_digit n) part;
+              let _ := check_pattern b e named part;
+              watch_rows e first stop
+            );
+          let _ := match true with
+            | _ when param = 0          -> 0
+            | _ when elaborate_failed e -> 0
+            | _ when opposite (binding_count e = before + 1) -> 0
+            | _ when dependent_nat_param e (binding_type e before) = param ->
+              set_local_index e before param
+            | _                                                            -> 0;
+          match_components b e (next_sibling b element) whole (type_second e product)
+            (n + 1)
         )
-        | false -> (
-          let (first, stop) := enter_part e whole (part_digit n) part;
-          let _ := check_pattern b e named part;
-          watch_rows e first stop
-        );
-      let _ := match true with
-        | _ when param = 0          -> 0
-        | _ when elaborate_failed e -> 0
-        | _ when binding_count e = before + 1 ->
-          match dependent_nat_param e (binding_type e before) = param with
-            | true  -> set_local_index e before param
-            | false -> 0
-        | _                                   -> 0;
-      match_components b e (next_sibling b element) whole (type_second e product)
-        (n + 1)
     )
 
-let has_component : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e element product -> (
-    let (name, _) := labeled_value b element;
-    has_label b name (component_label e product)
-  )
+let check_shown_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e named whole part at -> match shown_part b e named whole part at with
+    | 0     -> 0
+    | shown -> check_pattern b e named shown
 
 // An input (p, q) binds the parts of one product, as chapter 04 says. The
 // type that its function accepts, if any is known, gives each part its own,
@@ -442,16 +434,19 @@ let has_component : bytes -> bytes -> u32 -> u32 -> bool :=
 // record apart in a match only, see tuple_pattern, and a product also here.
 let bind_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e tuple accepted at -> (
-    let element := first_child b tuple;
-    let labeled := node_is b element tree_assignment;
-    let wanted  := resolve e accepted;
-    let t       := carrier_of e wanted;
-    let mark    := binding_count e;
-    let ty      := match type_kind e t with
-      | _ when t = 0 -> match descend e at with
+    let element  := first_child b tuple;
+    let labeled  := node_is b element tree_assignment;
+    let wanted   := resolve e accepted;
+    let t        := carrier_of e wanted;
+    let mark     := binding_count e;
+    let mismatch := match labeled with
+      | true  -> component_label e t = 0
+      | false -> 0 < component_label e t;
+    let ty := match type_kind e t with
+      | _ when t = 0     -> match descend e at with
         | false -> 0
         | true  -> ascend e (input_components b e element 0 0 true)
-      | 44 when one_labeled e t labeled ->
+      | 44 when mismatch ->
         reject_rule e rule_type (node_start b element)
       | 44 when descend e at -> (
         let held  := opened_pair e t at;
@@ -508,17 +503,19 @@ let bind_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ when product = 0        -> 0
     | _ when elaborate_failed e -> 0
-    | _ when opposite (has_component b e element product) ->
-      reject_rule e rule_type (node_start b element)
     | _ -> (
-      let at       := node_start b element;
-      let label    := component_label e product;
-      let accepted := type_first e product;
-      let domain   := bind_parameter b e (component_value b element) accepted;
-      let _        := meet_input e domain accepted at;
-      let (start, on) := with_component e first last domain label at;
-      let rest := type_second e product;
-      bind_components b e (next_sibling b element) rest start on
+      let (name, value) := labeled_value b element;
+      let label := component_label e product;
+      match has_label b name label with
+        | false -> reject_rule e rule_type (node_start b element)
+        | true  -> (
+          let at       := node_start b element;
+          let accepted := type_first e product;
+          let domain   := bind_parameter b e value accepted;
+          let _        := meet_input e domain accepted at;
+          let (start, on) := with_component e first last domain label at;
+          bind_components b e (next_sibling b element) (type_second e product) start on
+        )
     )
 
 // A parameter binds its positions immediately. A pattern first gives

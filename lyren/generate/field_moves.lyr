@@ -36,8 +36,13 @@ let release_field : bytes -> bytes -> u32 -> (u32, u32) :=
         let _ := change_order g b local node (order_cell g local) false;
         vacate_place g (place_of_type own) record (node_start b node)
       )
-      | _ when owned_element_array g own ->
-        empty_boxes g b own record (node_start b node)
+      | _ when owned_element_array g own -> (
+        // The block of an array stays with its field, as with a mutable local,
+        // see take_boxes.
+        let at := node_start b node;
+        let (_, block) := read_stored g (place_of_type own) record at;
+        (own, take_boxes g b own (block, 0, 0) at)
+      )
       | _ when receiver           -> not_lowered g (node_start b node)
       | _ when lent_beside b node -> not_lowered g (node_start b node)
       | _ when opposite kept      -> release_rest g b node
@@ -49,13 +54,6 @@ let named_later : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b local node -> (
     let at := node_start b node;
     used_later b (local_name g (local - 1)) at (nodes_at b at)
-  )
-
-// The block of an array stays with its field, as with a mutable local, see take_boxes.
-let empty_boxes : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b ty record at -> (
-    let (_, block) := read_stored g (place_of_type ty) record at;
-    (ty, take_boxes g b ty (block, 0, 0) at)
   )
 
 // Even the last use of the receiver must leave its other fields in
@@ -83,8 +81,7 @@ let used_later : bytes -> u32 -> u32 -> u32 -> bool :=
         | true  -> true
         | false -> used_later b name at (node_before b node)
     )
-    | _ when opposite (node_kind b node = tree_name) ->
-      used_later b name at (node_before b node)
+    | _ when not_kind b node tree_name  -> used_later b name at (node_before b node)
     | _ when node_start b node < at + 1 -> used_later b name at (node_before b node)
     | _ when same_spelling b node name  -> true
     | _                                 -> used_later b name at (node_before b node)
@@ -114,25 +111,25 @@ let keeps_fields : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       let stop  := node_end b (last_sibling b first);
       match moves_field b name start stop (nodes_at b start) with
         | false -> false
-        | true  -> match times_named b name start stop (nodes_at b start) 0 with
-          | 0 -> false
-          | 1 when ends_unseen g b name -> false
-          | _ -> (
-            let _ := note_cell_use g uses_read;
-            true
-          )
+        | true  -> (
+          let keep := match times_named b name start stop (nodes_at b start) 0 with
+            | 0 -> false
+            // Whether nothing shows when the fields beside the one that moves end.
+            | 1 when opposite (destructor_input g b name) -> runs_cleanup g b
+            | _                                           -> true;
+          match keep with
+            | false -> false
+            | true  -> (
+              let _ := note_cell_use g uses_read;
+              true
+            )
+        )
     )
-
-// Whether nothing shows when the fields beside the one that moves end.
-let ends_unseen : bytes -> bytes -> u32 -> bool :=
-  | g b name -> match destructor_input g b name with
-    | true  -> false
-    | false -> opposite (runs_cleanup g b)
 
 let moves_field : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b name start stop node -> match true with
     | _ when node = 0 -> false
-    | _ when opposite (node_kind b node = tree_select) ->
+    | _ when not_kind b node tree_select    ->
       moves_field b name start stop (node_before b node)
     | _ when opposite (index_proved b node) ->
       moves_field b name start stop (node_before b node)
@@ -144,7 +141,7 @@ let moves_field : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 let times_named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b name start stop node count -> match true with
     | _ when node = 0 -> count
-    | _ when opposite (node_kind b node = tree_name)  ->
+    | _ when not_kind b node tree_name ->
       times_named b name start stop (node_before b node) count
     | _ when opposite (lies_within b node start stop) ->
       times_named b name start stop (node_before b node) count
@@ -160,9 +157,9 @@ let release_rest : bytes -> bytes -> u32 -> (u32, u32) :=
     let label := next_sibling b (first_child b node);
     let at    := node_start b node;
     let (ty, operand) := match true with
-      | _ when node_kind b atom = tree_select -> release_rest g b atom
-      | _ when points_into g b atom           -> not_lowered g at
-      | _                                     -> lower_number g b atom;
+      | _ when is_kind b atom tree_select -> release_rest g b atom
+      | _ when points_into g b atom       -> not_lowered g at
+      | _                                 -> lower_number g b atom;
     match true with
       | _ when generation_failed g      -> (0, 0)
       | _ when opposite (is_product ty) -> not_lowered g at
@@ -181,8 +178,8 @@ let release_rest : bytes -> bytes -> u32 -> (u32, u32) :=
 // the records of a local that gives up its value end.
 let points_into : bytes -> bytes -> u32 -> bool :=
   | g b name -> match find_local g b name with
-    | 0 -> false
-    | _ -> match is_storage (local_type g (find_local g b name - 1)) with
+    | 0     -> false
+    | local -> match is_storage (local_type g (local - 1)) with
       | true  -> names_pointers g b
       | false -> false
 

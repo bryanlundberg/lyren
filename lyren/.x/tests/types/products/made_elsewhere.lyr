@@ -1,7 +1,7 @@
 // TYP.PROD - 02-language, Labels, spread and assignment: pair (at := t, n := 1) makes a
-// record, and the product stands right there. Behind a match or a block it is a value of
-// its own that owns t. The record would own t once more, so the checker does not support
-// that yet. Pending until it hands the components over.
+// record directly, and a labeled product behind a match, block, local binding or call
+// hands its components over to the record without double ownership. Escaping loans,
+// local arenas, use-after-move and label mismatches remain rejected.
 
 // An arm makes the product.
 let behind_match := (
@@ -29,7 +29,19 @@ let behind_match := (
         )
       )
     """,
-  check := (status := pending, verdict := accept),
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("end", "end"),
+    destroys := ("hold", "token"),
+    native := pass,
+    heap := "0",
+  ),
 )
 
 // So does a block that has a let first.
@@ -57,7 +69,19 @@ let behind_block := (
         )
       )
     """,
-  check := (status := pending, verdict := accept),
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("end", "end"),
+    destroys := ("hold", "token"),
+    native := pass,
+    heap := "0",
+  ),
 )
 
 // Here each arm makes a whole record.
@@ -93,5 +117,537 @@ let inside_arms := (
     status := pass,
     value := "41",
     native := pass,
+  ),
+)
+
+// A previously bound labeled product hands its components to the record constructor.
+let behind_local := (
+  id := "TYP.PROD.233",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let end : hold -> u32 :=
+      | (at := token k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        let p := (at := x, n := u32 1);
+        end (hold p)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("end", "end"),
+    destroys := ("hold", "token"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A function returning a labeled product hands its components to the record.
+let behind_call := (
+  id := "TYP.PROD.234",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let mk : token -> (at : token, n : u32) :=
+      | t -> (at := t, n := 1)
+
+    let end : hold -> u32 :=
+      | (at := token k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        end (hold (mk x))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("end", "end"),
+    destroys := ("hold", "token"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A block drops its unused local box while handing the returned box to the record once.
+let box_unused_in_block := (
+  id := "TYP.PROD.235",
+  source := raw """
+    let hold := (
+      at : box u32,
+      n  : u32
+    )
+
+    let end : hold -> u32 :=
+      | (at := box k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := box (u32 4);
+        end (
+          hold (
+            let unused := box (u32 99);
+            let n      := u32 1;
+            (at := x, n := n)
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("main", "end", "end"),
+    destroys := ("box", "hold", "box"),
+    native := pass,
+  ),
+)
+
+// A fresh box created inside the block moves into the record while its sibling drops.
+let box_fresh_in_block := (
+  id := "TYP.PROD.236",
+  source := raw """
+    let hold := (
+      at : box u32,
+      n  : u32
+    )
+
+    let end : hold -> u32 :=
+      | (at := box k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> end (
+        hold (
+          let a      := box (u32 4);
+          let unused := box (u32 99);
+          (at := a, n := 1)
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("main", "end", "end"),
+    destroys := ("box", "hold", "box"),
+    native := pass,
+  ),
+)
+
+// A generic record takes a labeled product made behind a match.
+let generic_behind_match := (
+  id := "TYP.PROD.237",
+  source := raw """
+    let token := new u32
+
+    let pair :=
+      | a -> (at : a, n : u32)
+
+    let end : pair token -> u32 :=
+      | (at := token k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        end (
+          pair (
+            match u32 1 with
+              | 0 -> (at := x, n := 2)
+              | _ -> (at := x, n := 1)
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("end", "end"),
+    destroys := ("pair", "token"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A record with defaults accepts a complete labeled product behind a match.
+let default_all_supplied := (
+  id := "TYP.PROD.238",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32 := 9
+    )
+
+    let end : hold -> u32 :=
+      | (at := token k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        end (
+          hold (
+            match u32 1 with
+              | 0 -> (at := x, n := 2)
+              | _ -> (at := x, n := 1)
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "41",
+    drops := ("end", "end"),
+    destroys := ("hold", "token"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Nested match and block inside an outer record construction.
+let nested_match_block := (
+  id := "TYP.PROD.239",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let outer := (
+      h : hold,
+      k : u32
+    )
+
+    let end : outer -> u32 :=
+      | (h := (at := token t, n := m), k := k) -> t * 10 + m + k
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        end (
+          outer (
+            h := hold (
+              let base := u32 1;
+              match base with
+                | 0 -> (at := x, n := 9)
+                | _ -> (
+                  let d := base + 1;
+                  (at := x, n := d)
+                )
+            ),
+            k := 1,
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "43",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Moving an owner into a match arm handed to a record consumes it.
+let reused_after_match := (
+  id := "TYP.PROD.240",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let end : hold -> u32 :=
+      | (at := token k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        let h := hold (
+          match u32 1 with
+            | 0 -> (at := x, n := 2)
+            | _ -> (at := x, n := 1)
+        );
+        let y := x;
+        end h
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 19, text := "x;"),
+    message := "x moved into the product behind the match.",
+  ),
+)
+
+// Moving an owner inside a block handed to a record consumes it too.
+let reused_after_block := (
+  id := "TYP.PROD.241",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let end : hold -> u32 :=
+      | (at := token k, n := m) -> k * 10 + m
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        let h := hold (
+          let n := u32 1;
+          (at := x, n := n)
+        );
+        let y := x;
+        end h
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 18, text := "x;"),
+    message := "x moved into the product behind the block.",
+  ),
+)
+
+// An arm cannot move the same owner into two fields.
+let double_move_in_arm := (
+  id := "TYP.PROD.242",
+  source := raw """
+    let token := new u32
+
+    let two   := (
+      a : token,
+      b : token
+    )
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        two (
+          match u32 1 with
+            | 0 -> (a := x, b := x)
+            | _ -> (a := x, b := x)
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "x)"),
+    message := "The first field already moved x.",
+  ),
+)
+
+// A view of a local string cannot escape the block into a record.
+let escaping_view_in_block := (
+  id := "TYP.PROD.243",
+  source := raw """
+    let view := (
+      seen : str,
+      n    : u32
+    )
+
+    let main :=
+      | () -> (
+        let v := view (
+          let s : string := "abc";
+          (seen := string.view s, n := 1)
+        );
+        v.n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "seen"),
+    message := "s drops at the end of the block.",
+  ),
+)
+
+// A box from a local arena cannot escape the block into a record.
+let escaping_arena_in_block := (
+  id := "TYP.PROD.244",
+  source := raw """
+    let hold := (
+      at : box u32,
+      n  : u32
+    )
+
+    let main :=
+      | () -> (
+        let h := hold (
+          let r := arena 1;
+          let a := with alloc r
+            box (u32 4);
+          (at := a, n := 1)
+        );
+        h.n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "(at := a"),
+    message := "a lives only in the local arena r.",
+  ),
+)
+
+// Moving a string while a record built from a block still views it is rejected.
+let move_while_view_live := (
+  id := "TYP.PROD.245",
+  source := raw """
+    let view := (
+      seen : str,
+      n    : u32
+    )
+
+    let take : string -> u32 :=
+      | _ -> 0
+
+    let main :=
+      | () -> (
+        let s : string := "abc";
+        let v := view (
+          let n := u32 1;
+          (seen := string.view s, n := n)
+        );
+        let _ := take s;
+        v.n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 16, text := "s;"),
+    message := "v still holds a view of s.",
+  ),
+)
+
+// Passing a local product to a record constructor moves it.
+let reused_local_product := (
+  id := "TYP.PROD.246",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        let p := (at := x, n := u32 1);
+        let h := hold p;
+        let q := p;
+        h.n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "p;"),
+    message := "hold moved p.",
+  ),
+)
+
+// Labels in a match arm handed to a record must still match declaration order.
+let wrong_label_order_in_match := (
+  id := "TYP.PROD.247",
+  source := raw """
+    let token := new u32
+
+    let hold  := (
+      at : token,
+      n  : u32
+    )
+
+    let main :=
+      | () -> (
+        let x := token 4;
+        hold (
+          match u32 1 with
+            | 0 -> (n := 2, at := x)
+            | _ -> (n := 1, at := x)
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 13, text := "n := 2"),
+    message := "at comes before n.",
   ),
 )

@@ -36,15 +36,14 @@ let stated_type : bytes -> bytes -> u32 -> u32 :=
   )
 
 // Bind each field after checking its initializer, in declaration order. first
-// and last are the ends of the chain so far, zero for none.
+// and last are the ends of the chain so far, zero for none. A second field of
+// the same name is a scope error.
 let record_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e element mark first last -> match element with
     | 0 -> first
     | _ -> (
+      let field := record_field b e element mark;
       let next  := next_sibling b element;
-      let field := match field_name b element with
-        | 0 -> unsupported e missing_type_form (node_start b element)
-        | _ -> record_field b e element mark;
       match last with
         | _ when field = 0 -> 0
         | 0                -> record_fields b e next mark field field
@@ -54,43 +53,41 @@ let record_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// A second field of the same name is a scope error.
 let record_field : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e element mark -> (
-    let name := field_name b element;
-    let ty   := stated_type b e element;
-    let init := field_initializer b element;
-    // Check an initializer on its own, so its effects are its own. The earlier
-    // fields are bound, so it can read them, and a later one is unknown.
-    let word := match init with
-      | 0 -> 0
-      | _ -> (
-        let saved_effects := own_effects e;
-        let around        := open_given e;
-        let _             := match check_against b e init ty use_consume with
-          | true  -> check_hidden e ty (node_start b init)
-          | false -> reject_rule e rule_type (node_start b init);
-        let _   := close_given e around;
-        let own := body_effects e;
-        let _   := end_effects e saved_effects;
-        match names_open e own with
-          | false -> own
-          | true  -> unsupported e missing_effect_set (node_start b init)
-      );
-    let earlier := find_local b e name;
-    let _       := match mark < earlier with
-      | true  -> reject_because e reason_taken 0 rule_scope (node_start b name)
-      | false -> 0;
-    let _ := push_binding b e name ty;
-    let _ := match holds_guard e ty with
-      | true  -> unsupported e missing_type_form (node_start b element)
-      | false -> 0;
-    let at    := node_start b element;
-    let field := new_type e type_field element ty 0 at;
-    let _     := match field with
-      | 0 -> 0
-      | _ -> match word with
+  | b e element mark -> match field_name b element with
+    | 0    -> unsupported e missing_type_form (node_start b element)
+    | name -> (
+      let ty   := stated_type b e element;
+      let init := field_initializer b element;
+      // Check an initializer on its own, so its effects are its own. The earlier
+      // fields are bound, so it can read them, and a later one is unknown.
+      let word := match init with
         | 0 -> 0
+        | _ -> (
+          let saved_effects := own_effects e;
+          let around        := open_given e;
+          let _             := match check_against b e init ty use_consume with
+            | true  -> check_hidden e ty (node_start b init)
+            | false -> reject_rule e rule_type (node_start b init);
+          let _   := close_given e around;
+          let own := body_effects e;
+          let _   := end_effects e saved_effects;
+          match names_open e own with
+            | false -> own
+            | true  -> unsupported e missing_effect_set (node_start b init)
+        );
+      let _ := match mark < find_local b e name with
+        | true  -> reject_because e reason_taken 0 rule_scope (node_start b name)
+        | false -> 0;
+      let _ := push_binding b e name ty;
+      let _ := match holds_guard e ty with
+        | true  -> unsupported e missing_type_form (node_start b element)
+        | false -> 0;
+      let at    := node_start b element;
+      let field := new_type e type_field element ty 0 at;
+      let _     := match true with
+        | _ when field = 0 -> 0
+        | _ when word = 0  -> 0
         | _ -> (
           let unit  := prim type_unit;
           let arrow := new_type e type_arrow unit unit word at;
@@ -98,8 +95,8 @@ let record_field : bytes -> bytes -> u32 -> u32 -> u32 :=
             | 0 -> 0
             | _ -> store_half e (field + 1) ((arrow - elaborate_type_base) / 16 + 1)
         );
-    field
-  )
+      field
+    )
 
 // A default's failure type survives in the field after record_field
 // restores the surrounding effects.
@@ -236,11 +233,7 @@ let project_field : bytes -> bytes -> u32 -> u32 -> u32 :=
         let part  := part_type e field;
         let digit := field_digit e fields field 1;
         let _     := count_reading b e receiver part how;
-        let lends := match how with
-          | 1 -> true
-          | 2 -> true
-          | _ -> false;
-        let _ := match lends with
+        let _     := match how - 1 < 2 with
           | true  -> take_place e base held digit part
           | false -> take_part e base (portion_of e held digit part);
         let _ := lend_temporary b e receiver found;
@@ -262,22 +255,28 @@ let project_field : bytes -> bytes -> u32 -> u32 -> u32 :=
           reject_rule e rule_type (node_start b member)
         )
       | _ when dependent_part e fields field how -> unsupported e missing_expression at
-      | _ when how = use_exclusive -> (
-        let _ := note_packed b e node found held field;
-        lend_field b e node found (opened_field b e held field at) at longest
+      | _ -> (
+        // Strip a product binder's internal natural parameter when projecting its own
+        // nat component so that parameter does not escape the product.
+        let part := part_type e field;
+        let ty   := match dependent_nat_param e part with
+          | 0 -> part
+          | _ -> new_scalar e type_integer integer_exact at;
+        let result := opened b e held ty at;
+        let _      := match how - 1 < 2 with
+          | true  -> note_packed b e node found held field
+          | false -> 0;
+        match true with
+          | _ when how = use_exclusive -> lend_field b e node found result at longest
+          | _ when how = use_shared    -> result
+          | _ when read_whole e part how     -> (
+            let _ := turn_owners e base place_unused;
+            let _ := end_value e base held_by_value true;
+            result
+          )
+          | _ when leaves_local b e node how -> move_field b e node base result
+          | _                                -> moves_part b e node result how
       )
-      | _ when how = use_shared    -> (
-        let _ := note_packed b e node found held field;
-        opened_field b e held field at
-      )
-      | _ when read_whole e (part_type e field) how -> (
-        let _ := turn_owners e base place_unused;
-        let _ := end_value e base held_by_value true;
-        opened_field b e held field at
-      )
-      | _ when leaves_local b e node how ->
-        move_field b e node base (opened_field b e held field at)
-      | _ -> moves_part b e node (opened_field b e held field at) how
   )
 
 // A body that runs later reads a part of a name through a path of fields and
@@ -391,29 +390,24 @@ let projected_place : bytes -> bytes -> u32 -> u32 :=
   )
 
 // What an argument or a receiver lends in place: the expression in its
-// parentheses, or in a scope what the body names, see lends_body. Each scope
+// parentheses, or in a scope what the body names. attempt and a scope of tasks
+// consume what their body gives, so their result is a new value. Each scope
 // takes a step.
 let lent_node : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
     let whole := unwrapped b node;
-    match lends_body b e whole with
+    let lends := match node_kind b whole with
+      | 28 -> match prelude_handler b e (unwrapped b (first_child b whole)) with
+        | 40 -> false
+        | 79 -> false
+        | _  -> true
+      | _  -> false;
+    match lends with
       | false -> whole
       | true  -> match elaborate_step e 0 with
         | true  -> lent_node b e (second_child b whole)
         | false -> whole
   )
-
-// Whether node is a scope that uses its body as the scope is used, so that an
-// argument lends the place that the body names. attempt consumes what its
-// body gives, and its result is a new value. A scope of tasks consumes it too,
-// since its value waits until they have run.
-let lends_body : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match node_kind b node with
-    | 28 -> match prelude_handler b e (unwrapped b (first_child b node)) with
-      | 40 -> false
-      | 79 -> false
-      | _  -> true
-    | _  -> false
 
 // Whether a part is read from a range, which brings a loan of its own.
 let through_range : bytes -> bytes -> u32 -> bool :=
@@ -460,45 +454,43 @@ let check_explicit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when label = 0 -> unsupported e missing_expression start
         | _ when field = 0 ->
           refuse_label b e label reason_misplaced reason_spread_field rule_type start
-        | _ when 0 < at    -> match true with
-          | _ when field = remaining ->
-            bind_field b e ty value field (field_digit e first field 1)
-          | _ when reordered_field b e remaining field (next_sibling b element) ->
-            refuse_label b e label reason_misplaced reason_spread_field rule_type start
-          | _ -> unsupported e missing_pattern at
-        | _ when fits_field b e value (field_type e field) -> (
-          let _ := hold_part e base (field_digit e first field 1);
-          wait_owned e (field_type e field)
+        | _ when at = 0    -> match fits_field b e value (field_type e field) with
+          | true  -> (
+            let _ := hold_part e base (field_digit e first field 1);
+            wait_owned e (field_type e field)
+          )
+          | false -> reject_rule e rule_type (node_start b value)
+        | _ when field = remaining -> (
+          // Match a field against its pattern, a name, _ or one that takes the field
+          // apart. Behind a loan a field may hold each loan of the whole, as a
+          // component does.
+          let pat_at := node_start b value;
+          let lent   := type_kind e ty - type_ref < 2;
+          let record := match lent with
+            | true  -> shown_type e ty
+            | false -> ty;
+          let held := opened b e record (field_type e field) pat_at;
+          let part := match lent with
+            | true  -> shown_part b e value ty held pat_at
+            | false -> held;
+          match true with
+            | _ when part = 0 -> 0
+            | _ when lent     -> check_pattern b e value part
+            | _ -> (
+              let digit := field_digit e first field 1;
+              let (head, stop) := enter_part e ty digit held;
+              let _ := check_pattern b e value held;
+              watch_rows e head stop
+            )
         )
-        | _ -> reject_rule e rule_type (node_start b value);
+        | _ when reordered_field b e remaining field (next_sibling b element) ->
+          refuse_label b e label reason_misplaced reason_spread_field rule_type start
+        | _ -> unsupported e missing_pattern at;
       match field with
         | 0 -> 0
         | _ ->
           check_explicit b e ty first (next_field e field) (next_sibling b element) at
     )
-
-// Match a field against its pattern, a name, _ or one that takes the field apart.
-// Behind a loan a field may hold each loan of the whole, as a component does.
-let bind_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e ty pattern field digit -> (
-    let at     := node_start b pattern;
-    let lent   := type_kind e ty - type_ref < 2;
-    let record := match lent with
-      | true  -> shown_type e ty
-      | false -> ty;
-    let held := opened b e record (field_type e field) at;
-    let part := match lent with
-      | true  -> shown_part b e pattern ty held at
-      | false -> held;
-    match true with
-      | _ when part = 0 -> 0
-      | _ when lent     -> check_pattern b e pattern part
-      | _ -> (
-        let (first, stop) := enter_part e ty digit held;
-        let _ := check_pattern b e pattern held;
-        watch_rows e first stop
-      )
-  )
 
 // A pattern must cover every field of the record the subject holds or lends.
 // With no known fields, the whole pattern is unsupported.
@@ -540,32 +532,34 @@ let omitted_effects : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       omitted_effects b e (next_field e field) first at joined
     )
 
-// A record is constructed from its fields by label, as in
-// size (width := 512,), or from none, as in size ().
+// A record is constructed from its fields by label, as in size (width := 512,),
+// from none, as in size (), or by handing over a labeled product expression.
 let check_record : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e node record -> (
-    let inner         := first_child b node;
-    let parenthesized := node_with b node tree_group 40;
-    let first         := match node_kind b inner = tree_tuple with
-      | true  -> first_child b inner
-      | false -> 0;
-    let at      := node_start b node;
-    let pending := load_word e duties_pending;
-    let _       := match true with
-      | _ when opposite parenthesized -> unsupported e missing_expression at
-      | _ when inner = 0              -> 0
-      | _ when first = 0              -> unsupported e missing_expression at
+    let inner  := first_child b node;
+    let at     := node_start b node;
+    let fields := type_first e record;
+    let first  := match node_with b node tree_group 40 with
+      | false -> 1
+      | true  -> match inner with
+        | 0 -> 0
+        | _ when node_kind b inner = tree_tuple -> first_child b inner
+        | _                                     -> 1;
+    match first with
+      | 1 -> check_against b e node (fields_product b e fields 0 0 at) use_consume
       | _ -> (
-        let fields := type_first e record;
-        check_explicit b e record fields fields first 0
-      );
-    // The initializers run while the fields that it gives wait.
-    let around := open_duties e;
-    let ran    := run_arrow e (omitted_effects b e (type_first e record) first at 0);
-    let _      := refuse_served_parts e (current_region e) ran record at;
-    let _      := store_word e duties_around  around;
-    let _      := store_word e duties_pending pending;
-    opposite (elaborate_failed e)
+        let pending := load_word e duties_pending;
+        let _       := match first with
+          | 0 -> 0
+          | _ -> check_explicit b e record fields fields first 0;
+        // The initializers run while the fields that it gives wait.
+        let around := open_duties e;
+        let ran    := run_arrow e (omitted_effects b e fields first at 0);
+        let _      := refuse_served_parts e (current_region e) ran record at;
+        let _      := store_word e duties_around  around;
+        let _      := store_word e duties_pending pending;
+        opposite (elaborate_failed e)
+      )
   )
 
 // A record built from () runs every initializer, so each field needs one.
