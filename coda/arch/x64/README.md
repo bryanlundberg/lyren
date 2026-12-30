@@ -111,7 +111,10 @@ operand becomes the result, so it moves there first unless it is already in that
 shift by a value needs cl. A division and `mul_high_u` need rax and rdx.
 [products.lyr](products.lyr) tracks which values live in rax, rcx and rdx across each
 block so those operations only put a register aside when its value outlives them, and
-fuses an adjacent 64-bit `mul` and `mul_high_u` on the same operands into one `mul`.
+fuses a 64-bit `mul` and `mul_high_u` on the same operands into one `mul`.
+The pair may straddle a repeated i64 literal that has no spot. Wire gives each
+occurrence a fresh number, so the lowerer compares the type and both words
+of known literals. Other operands must have the same value number.
 A fused product can restore an i32 sum in rax or rdx with one 32-bit
 `lea` if both inputs outlive the sum in other registers in the same block.
 This preserves wrapping addition even when the sum addresses several loads.
