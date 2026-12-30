@@ -114,11 +114,14 @@ let section : bytes -> u32 -> u32 -> u32 :=
     let start := match get (b, head) with
       | 123 -> after_scope b (head + 1)
       | _   -> head;
-    match get (b, start) with
-      | _ when starts_name (get (b, start)) -> (
-        let end  := scan.past_name b start;
-        let _    := print.text "<section><h2><code>";
-        let _    := escaped b start end;
+    let end := name_end b start;
+    match end with
+      | 0 -> 0
+      | _ -> (
+        let _ := print.text "<section><h2><code>";
+        let _ := match get (b, start) with
+          | 40 -> signature_lines b start end first_line
+          | _  -> escaped b start end;
         let _    := print.text "</code></h2><pre><code>";
         let mark := signature_end b end 0;
         let _    := signature_lines b at mark first_line;
@@ -127,7 +130,6 @@ let section : bytes -> u32 -> u32 -> u32 :=
         let _    := comments b first at;
         print.text "</pre></section>\n"
       )
-      | _                                   -> 0
   )
 
 // Keep the scope in the signature but use the actual name for the title.
@@ -139,10 +141,41 @@ let after_scope : bytes -> u32 -> u32 :=
     | 125 -> scan.past_blanks b (i + 1)
     | _   -> after_scope b (i + 1)
 
-let starts_name : u32 -> bool :=
-  | x -> match x with
-    | 95 -> true
-    | _  -> ascii.letter x
+// This is a source view. Keep the bytes of a non-ASCII name together and
+// leave the choice of allowed scalars to the checker.
+let name_end : bytes -> u32 -> u32 :=
+  | b start -> match get (b, start) with
+    | 40 -> form_end b (start + 1) 1
+    | 95 -> word_end b (start + 1)
+    | x when ascii.letter x -> word_end b (start + 1)
+    | x when 127 < x        -> word_end b (start + 1)
+    | _                     -> 0
+
+let word_end : bytes -> u32 -> u32 :=
+  | b i -> (
+    let end := scan.past_name b i;
+    match 127 < get (b, end) with
+      | true  -> word_end b (end + 1)
+      | false -> end
+  )
+
+// An operator can close on a line of its own. An unfinished name must
+// not take the next declaration or its documentation with it.
+let form_end : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match get (b, i) with
+    | 0                 -> 0
+    | 40                -> form_end b (i + 1) (depth + 1)
+    | 41 when depth = 1 -> i + 1
+    | 41                -> form_end b (i + 1) (depth - 1)
+    | 47 when get (b, i + 1) = 47 -> form_end b (line_end b i) depth
+    | c when line_break c -> (
+      let next := next_line b i;
+      match true with
+        | _ when marker b next      -> 0
+        | _ when declaration b next -> 0
+        | _                         -> form_end b next depth
+    )
+    | _                   -> form_end b (i + 1) depth
 
 let escaped : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match end - i with

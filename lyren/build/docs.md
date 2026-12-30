@@ -26,6 +26,11 @@ name, the declared type and the comment text. Use an empty `///` line to
 separate paragraphs. A blank source line, a regular `//` comment or a
 divider beginning with `////` ends the block.
 
+Headings keep Unicode names such as `名前` and the parentheses of operator
+names such as `(_ ⊕ _)`. A parenthesized name can span lines, including a
+closing parenthesis in column one. The page shows the source spelling.
+Use `lyr check` to check which characters the language allows.
+
 The signature ends where the definition begins, at `:=` or at a lone `=`
 outside brackets. Comparisons such as `≤` stay in the type. In
 the [next dialect](../.x/spec/10-elaboration.md#binding-update-and-equality)

@@ -29,8 +29,9 @@ The same replay compiles [lyr docs](../../../lyren/docs/docs.lyr) and runs
 it on [signatures.lyr](signatures.lyr). Require status 0 and the bytes of
 [signatures.html](signatures.html). The fixture covers types that span
 lines, `==` and `<=` in a type, next-dialect paths before `:=`, comments
-inside a signature, a scope, typed clause heads after `:=` and three
-broken declarations.
+inside a signature, a scope, typed clause heads after `:=`, Unicode names
+and parenthesized operators. A comment containing `)` leaves the name open.
+A broken declaration or unfinished operator must leave the next entry intact.
 
 | Input | Status | Expected stdout |
 | --- | --- | --- |
