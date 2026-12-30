@@ -1,25 +1,12 @@
-// Write a word at once where a program writes it byte by byte:
+// Write a word at once where a program writes it byte by byte or as two 32-bit halves:
 //
-//   store8 a x; store8 (a + 1) (x / 256); store8 (a + 2) (x / 65536); store8 (a + 3) ..
+//   store8 a x; store8 (a + 1) (x / 256); ...       -> store32 a x
+//   store32 a (wrap x); store32 (a + 4) (wrap ...)  -> store64 a x
 //
-// is `store32 a x`, since a word has its lowest byte first. Each byte can be shifted down
-// or divided, and cut to its lowest eight bits, which a store of a byte does anyway.
-//
-// The word is written where its last byte was. All four stores stand in one block, and
-// nothing between them reads or changes the memory. A check may stand there, since what
-// the memory holds after a trap is no part of a run. Because the memory has less than
-// 65,536 pages, the word is outside of it exactly if one of its bytes is, and the run
-// traps then as before. A charge may stand between them only if checks say of every byte
-// before it that it is inside of the memory; otherwise a run could end for want of units
-// where an earlier byte would have trapped.
-//
-// The two halves of a word of 64 bits become one store in the same way:
-//
-//   store32 a (wrap x); store32 (a + 4) (wrap (x shr_u 32))        store64 a x
-//
-// They need no check either, and no charge may stand between them.
-//
-// gather.lyr goes over the function and asks here about each instruction.
+// All stores stand in one block without intervening memory accesses. Because the memory
+// has fewer than 65,536 pages, a word traps iff one of its parts does. A charge may stand
+// between byte stores only if checks prove every earlier byte is inside memory.
+// gather.lyr walks the function and calls here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -47,8 +34,7 @@ let {pub} room := places.notes + 442376
 
 let found      := room
 
-// Counts 1 to 3 are checked bytes; adding `unchecked` marks that at least one byte had
-// no check, so a charge keeps the word apart. `half` stands for one 32-bit store.
+// 1..3: checked bytes; +4: has an unchecked byte; 8: one 32-bit half.
 let unchecked  := 4
 
 let half       := 8
@@ -79,7 +65,7 @@ let {pub} open_function : bytes -> u32 :=
 let {pub} forget : bytes -> u32 :=
   | b -> cells.store b found 0
 
-// Units are paid here. Checked bytes can wait, as none of them could have trapped.
+// Units are paid here; checked bytes can wait.
 let {pub} pay : bytes -> u32 :=
   | b -> match 3 < cells.load b found with
     | true  -> forget b
@@ -104,8 +90,7 @@ let {pub} lets_wait : bytes -> u32 -> bool :=
     | words.joining     -> false
     | words.formless    -> false
 
-// A byte is stored at `key + sum`. `inside` says whether checks prove it is inside of the
-// memory. Return 1 if that is the last one of a word.
+// A byte is stored at `key + sum` (`inside` = proven in bounds). Return 1 if last byte.
 let {pub} store : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b at key sum inside -> (
     let (x, place) := byte_of b (operand b (at + 4));
