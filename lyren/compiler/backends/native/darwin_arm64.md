@@ -135,7 +135,9 @@ and keep their own checks. The header charges at most 2047 records.
 It requires the deepest input below x20 and the highest transient peak
 above it, each at most 31 words. The depth also stays within 31 words
 of the segment's start, so every cached slot is within reach of a
-signed 9-bit LDUR or STUR offset.
+signed 9-bit LDUR or STUR offset. When flushing two adjacent register
+values, STP uses a signed 7-bit offset in words. A constant or a final
+unpaired register still uses STUR.
 
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
@@ -188,6 +190,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | 1, 2 | Exit 1 on Dup with an empty or full stack |
 | 3, 4 | Exit 1 on Add with one input or Const and Call with no free operand |
 | 5 | Reject internal opcode 26 after Halt |
+| 6 | Read AB and write AB99876543210 across a register wrap, a spill and an odd tail |
 | B | Exit 0 after long forward and backward branches across 65,536 records |
 | C, D | Exit 0 at exactly 4,096 calls or 4,096 operands |
 | E | Exit 1 on Read with a full stack |
