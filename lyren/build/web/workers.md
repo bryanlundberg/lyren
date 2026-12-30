@@ -93,6 +93,12 @@ when the lock owner cannot release it. Aborting also interrupts pending
 joins and stops the children. A guest cancellation joins already started
 tasks before releasing their shared records.
 
+In the [cancellation example](../../../tests/compiler/wasm/poll/submitted.lyr),
+the parent checks the mutex immediately after a local race winner and a
+failed join. Giving each child a turn first lets their writes change the
+value from 1 to 11 and then 31. Without a turn both tasks are cancelled
+before they start and both reads return 1.
+
 ## Which tasks leave the parent
 
 The [generator](../../generate/away.lyr) selects private, non-suspending

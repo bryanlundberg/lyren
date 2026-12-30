@@ -12,7 +12,7 @@ const heartbeat = 'tests/compiler/wasm/poll/heartbeat.lyr'
 const taskImports = `let env.core.(
   bool.(bool, decide_bool, false, true), effect.(attempt, fail, log, state),
   failure.(oom, out_of_range), mem.(alloc, box, cell, mut, ref), num.(u8, u32),
-  option.(none, some), result.(err, ok), task.(async, future, scope, spawn),
+  option.(none, some), result.(err, ok), task.(async, future, join, race, scope, spawn),
 )
 `
 const release = 'let env.core.mem.(drop)\n'
@@ -128,6 +128,10 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     ['count_drop', 0],
     ['count_logs', 0],
     ['count_cancel', 0],
+    ['count_race', 0],
+    ['count_join', 0],
+    ['count_row', 0],
+    ['count_submitted', 0],
   ]) {
     test(name + ' matches the native result at both Worker limits', async t => {
       const path = 'tests/compiler/program/' + name
@@ -146,6 +150,25 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
   }
 
   for (const workers of [false, true]) {
+    const submitted = workers ? 'workerSubmitted' : 'localSubmitted'
+    test(submitted + ' collects started children on race and failed join', async t => {
+      build('tests/compiler/wasm/poll/submitted.lyr', submitted, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(submitted + '.js')))
+      const wasm = bytes(submitted)
+      const threads = countWorkers(t)
+      const start = (ready, maxWorkers) =>
+        run({ wasm, imports: { submit: () => ready }, maxWorkers })
+
+      // Without a turn neither cancelled task may touch the mutex.
+      assert.equal(await start(false, 1), 'value (7, 1, err 9, 1)\n')
+      assert.equal(threads(), 0)
+      const expected = 'value (7, 11, err 9, 31)\n'
+      assert.equal(await start(true, 0), expected)
+      assert.equal(threads(), 0)
+      assert.equal(await start(true, 1), expected)
+      assert.equal(threads(), workers ? 1 : 0)
+    })
+
     const name = workers ? 'workerRace' : 'localRace'
     test(name + ' keeps only the winning owner across Promise replies', async t => {
       build('tests/compiler/wasm/poll/owner_race.lyr', name, '--js', null, workers)

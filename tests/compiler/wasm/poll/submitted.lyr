@@ -1,0 +1,46 @@
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  mem.(mut, ref),
+  num.(u32),
+  result.(err, ok),
+  task.(async, future, join, race, scope, spawn),
+)
+
+let submit : () -> bool / async, io
+
+let give_turn : () -> () / async
+
+let start : bool -> () / async :=
+  | true  -> give_turn ()
+  | false -> ()
+
+let refuse : u32 -> u32 / fail u32 :=
+  | n -> fail n
+
+// Observe each change without waiting for a busy worker or leaving the scope.
+let add : ref (mutex u32) -> u32 -> u32 / state :=
+  | m n -> match mutex.try_lock m with
+    | ok held -> (
+      let g   := mut held;
+      let old := mutex.get g;
+      mutex.write g (old + n)
+    )
+    | err _   -> 99
+
+let main :=
+  | () -> (
+    let ready := submit ();
+    let m     := mutex.new (u32 1);
+    with scope 2
+      let a := spawn (future (add m 10))
+      start ready
+      let won   := (race (future (u32 7), a)).await
+      let first := add m 0
+      let b     := spawn (future (add m 20))
+      start ready
+      let caught := with attempt
+        let _ := (join (future (refuse 9), b)).await
+        u32 0
+      (won, first, caught, add m 0)
+  )
