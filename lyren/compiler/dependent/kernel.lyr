@@ -182,8 +182,8 @@ let {super} derive : bytes -> u32 -> u32 -> u32 :=
     let _ := arena.enter b;
     match arena.memo_scope b scope (tag_of b term) term with
       | 0     -> derive_closed b term
-      | 1     -> arena.leave b (derive_step b scope term false)
-      | inner -> arena.leave b (derive_step b inner term false)
+      | 1     -> derive_step b scope term false
+      | inner -> derive_step b inner term false
   )
 
 let derive_closed : bytes -> u32 -> u32 :=
@@ -199,13 +199,13 @@ let derive_step : bytes -> u32 -> u32 -> bool -> u32 :=
     | _ when failed b -> derived b term save 0
     | 11              -> kernel_calls.derive_binder b scope term save
     | 46              -> kernel_calls.derive_binder b scope term save
-    | _ when save     -> derived b term true (derive_other b scope term)
-    | _               -> derive_other b scope term
+    | _               -> derived b term save (derive_other b scope term)
 
-// A closed miss owns the pending leave. All other callers keep their own guard.
+// Every derive_step leaves here, including the one from form_sort.
+// Only a closed derivation miss can enter the cache.
 let derived : bytes -> u32 -> bool -> u32 -> u32 :=
   | b term save result -> match save with
-    | false -> result
+    | false -> arena.leave b result
     | true  -> (
       let _ := arena.memo_derive_save b term result;
       arena.leave b result
@@ -440,16 +440,16 @@ let verify_form_step : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 let form_sort : bytes -> u32 -> u32 -> bool -> u32 :=
   | b scope term save -> (
     let rank := sort_rank b (derive_step b scope term false);
-    checked_form b term save rank
+    record_form b term save rank
   )
 
-let {super} checked_form : bytes -> u32 -> bool -> u32 -> u32 :=
+let {super} record_form : bytes -> u32 -> bool -> u32 -> u32 :=
   | b term save result -> (
     let _ := match true with
       | _ when failed b -> 0
       | _ when save     -> arena.memo_form_put b term
       | _               -> 0;
-    arena.leave b result
+    result
   )
 
 // Pairing (spec 12). The components do not determine the fiber, so a pair

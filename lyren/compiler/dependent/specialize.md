@@ -112,6 +112,11 @@ label of a pair is a spelling. In the same field of a function key a
 written usage can depend on an earlier input, so it requests ordinary
 freshening, as do unknown forms, low stack space and unfinished scans.
 
+Each variable can inspect up to 32 ordinary bindings and a final saved
+call. A longer list falls back to freshening. Otherwise each of the 256
+visits could search the entire enclosing scope again at every binder.
+The actual substitution still looks up keys without this cutoff.
+
 The kernel skips this binding search. So does the substitution of a saved
 call (32). Keeping its returned lambda separate matters when replay checks
 a different result, as in [kernel case 32](../../../tests/compiler/evidence/mutations.md).

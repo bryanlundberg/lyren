@@ -252,8 +252,8 @@ by index i. For i from 2 through n the test defines
 type must check. Returning its input at the preceding type must fail
 with E38 at x.
 
-On a closed miss, `derive_closed`, `derive_step` and `derive_binder` use tail
-calls. Only `closed_binder` waits for the domain's type. The empty scope and
+`derive_step` inherits the pending leave even in an open scope. On a closed
+miss, only `closed_binder` waits for the domain's type. The empty scope and
 the decision to save are implicit in this call and in `form_closed_arrow`.
 Each [tail-calls](../../.x/spec/s0/nested-calls.md#loops) the body check.
 Derivation also passes the domain's rank. Both paths check the binder even
