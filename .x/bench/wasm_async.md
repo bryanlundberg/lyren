@@ -551,3 +551,49 @@ local scope and then a scope of four. Both must read 31 from the lock.
 Local execution won for these small tasks. To decide whether to offload
 larger tasks, compare them with the same `maxWorkers: 0` control. See
 [task eligibility and memory](../../lyren/build/web/workers.md#which-tasks-leave-the-parent).
+
+### Worker snapshots
+
+The generated parent scans memory at spawn and copies the 4 KiB blocks
+that contain data. A dense image uses a full copy. The child restores
+all bytes, including zeros, before it resumes. The [compatibility
+tests](../../tests/compiler/wasm/poll/compat.test.mjs) check both forms
+and reject older Worker scripts before sending memory.
+
+Boot both trusted checkouts as [above](#reproduce-the-measurements). Set
+`prior` to the absolute path of the checkout at `85e82412e5`. Run in
+the updated checkout.
+
+```bash
+out=$(mktemp -d "$PWD/.work/snapshots.XXXXXXXX")
+echo '{"type":"module"}' > "$out/package.json"
+src=tests/compiler/wasm/poll/scopes.lyr
+for version in old new; do
+  root=$PWD
+  if [ "$version" = old ]; then root=$prior; fi
+  "$(cat "$root/.work/boot-path")" build --dialect full --wasm-poll --workers \
+    --js "$src" --out "$out/$version.wasm"
+done
+for n in 1 16 128; do
+  node tests/compiler/wasm/poll/bench_bytes.mjs --scopes "$n" "$out/old" "$out/new"
+done
+```
+
+Each sample checks that one Worker performs all increments and that the
+result equals the scope count. Timing includes startup. A separate run
+sums the buffers in transfer lists before dispatch. This excludes message
+metadata and the shared lock table. The table gives the medians of three
+paired runs on the [same platform](#callbacks) in milliseconds.
+
+| Scopes | Previous | Updated | Buffers before → after |
+| ---: | ---: | ---: | ---: |
+| 1 | 12.763, 12.967, 13.097 | 12.841, 12.960, 12.720 | 1,088 KiB → 40 KiB |
+| 16 | 29.958, 29.703, 29.896 | 27.381, 27.277, 27.092 | 17 MiB → 640 KiB |
+| 128 | 129.642, 127.032, 126.927 | 121.403, 120.189, 121.671 | 136 MiB → 5 MiB |
+
+One scope was 0.078 ms slower in the first pair. The repeated scopes
+were faster in every pair. Node 26.8.2 gave the same buffer sizes and
+also improved at 16 and 128 scopes. These tasks use only ten blocks.
+Programs with data in every block still pay for the scan. The parent
+grew by 1,330 bytes and the child by 516. Wasm, declarations and the
+single-threaded driver matched byte for byte.

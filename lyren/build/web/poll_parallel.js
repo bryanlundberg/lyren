@@ -7,6 +7,30 @@ function validWorkerResult(data) {
     typeof b === 'number' && b === (b | 0)
 }
 
+// Scan at spawn, while the parent is paused. Transfer a private copy so
+// later writes cannot change a job that is waiting for its Worker.
+function captureMemory(buffer) {
+  const words = new Uint32Array(buffer)
+  const offsets = []
+  for (let start = 0; start < words.length; start += blockWords) {
+    for (let i = start; i < start + blockWords; i += 4) {
+      if (words[i] | words[i + 1] | words[i + 2] | words[i + 3]) {
+        offsets.push(start)
+        break
+      }
+    }
+  }
+  const size = offsets.length * blockWords
+  if (size === words.length) return { memory: buffer.slice(0) }
+  const data = new Uint32Array(size)
+  let next = 0
+  for (const start of offsets) {
+    data.set(words.subarray(start, start + blockWords), next)
+    next += blockWords
+  }
+  return { memory: data.buffer, offsets }
+}
+
 // A fresh group per run. An unexpected exit must wake the parent even
 // if it is waiting on a mutex owned by the failed worker.
 export async function run({
@@ -108,7 +132,7 @@ export async function run({
       const slot = pool.find(s => s.job === null) ?? startWorker()
       const { promise, resolve } = Promise.withResolvers()
       const snapshot = {
-        memory: memory.buffer.slice(0), pc: pc.value, sp: sp.value, rp: rp.value,
+        ...captureMemory(memory.buffer), pc: pc.value, sp: sp.value, rp: rp.value,
       }
       slot.job = { id, promise, resolve, snapshot, result: null }
       jobs.set(id, slot)

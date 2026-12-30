@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-The [Worker parent comparison](../.x/bench/wasm_async.md#forwarding-requests-on-the-worker-parent) against `109e141487` took 17.8–18.8 ms per 1 MiB copy. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,poll}.test.mjs`. Next, measure the cost of sending snapshots to a reused Worker. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+The [snapshot comparison](../.x/bench/wasm_async.md#worker-snapshots) against `85e82412e5` reduced transferred buffers from 17 MiB to 640 KiB for 16 scopes on one Worker. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,poll}.test.mjs`. Next, measure the scan and restore costs for denser snapshots. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

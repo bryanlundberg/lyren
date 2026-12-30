@@ -1,6 +1,25 @@
 // Version the messages between the two scripts independently of the Wasm.
-// Older scripts exchange result words without a job ID.
-const workerHostId = hostId + ':2'
+// Version 2 expected every snapshot to contain the entire memory.
+const workerHostId = hostId + ':3'
+
+// A 4 KiB block divides a Wasm page exactly. Offsets count 32-bit words.
+const blockWords = 1024
+
+function restoreMemory(buffer, { memory, offsets }) {
+  const target = new Uint32Array(buffer)
+  const source = new Uint32Array(memory)
+  if (!offsets) {
+    target.set(source)
+    return
+  }
+  // A fresh instance may have initialized data in blocks the parent cleared.
+  target.fill(0)
+  let start = 0
+  for (const offset of offsets) {
+    target.set(source.subarray(start, start + blockWords), offset)
+    start += blockWords
+  }
+}
 
 // The shared record layout is defined in generate/program_mutexes.lyr.
 // Only the state word arbitrates ownership. The holder publishes the
@@ -77,7 +96,7 @@ async function drive(module, host, snapshot) {
   const env = { control, write: output.write }
   const machine = (await WebAssembly.instantiate(module, { env })).exports
   if (snapshot) {
-    new Uint8Array(machine.memory.buffer).set(new Uint8Array(snapshot.memory))
+    restoreMemory(machine.memory.buffer, snapshot)
     for (const key of ['pc', 'sp', 'rp']) machine[key].value = snapshot[key]
   }
   host.signal?.throwIfAborted()

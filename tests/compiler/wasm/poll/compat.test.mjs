@@ -263,15 +263,17 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   })
   await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
   assert.equal(snapshots, 0)
-  // The earlier script knew this Wasm but sent replies without job IDs.
+  // Earlier scripts lacked job IDs or expected a flat memory image.
   const [id] = WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'lyren.host')
-  writeFileSync(dir + '/pool.worker.js', `
-    import { parentPort } from 'node:worker_threads'
-    const hostId = ${JSON.stringify(new TextDecoder().decode(id))}
-    parentPort.on('message', () => parentPort.postMessage({ hostId }))
-  `)
-  await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
-  assert.equal(snapshots, 0)
+  for (const suffix of ['', ':2']) {
+    writeFileSync(dir + '/pool.worker.js', `
+      import { parentPort } from 'node:worker_threads'
+      const hostId = ${JSON.stringify(new TextDecoder().decode(id) + suffix)}
+      parentPort.on('message', () => parentPort.postMessage({ hostId }))
+    `)
+    await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
+    assert.equal(snapshots, 0)
+  }
   writeFileSync(dir + '/pool.worker.js', `
     import { parentPort } from 'node:worker_threads'
     parentPort.on('message', () => parentPort.postMessage([0, 1, 2]))
@@ -279,6 +281,48 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
   assert.equal(snapshots, 0)
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
+})
+
+test('a memory snapshot preserves every byte at spawn', async () => {
+  build('copy', 'workers', source('scopes'))
+  // Expose the private helpers only in this temporary test module.
+  writeFileSync(dir + '/capture.js', readFileSync(dir + '/copy.js', 'utf8') +
+    '\nexport { captureMemory, restoreMemory }\n')
+  const { captureMemory, restoreMemory } = await driver('capture')
+  const sourceBytes = new Uint8Array(65536)
+  function check() {
+    const expected = sourceBytes.slice()
+    const snapshot = captureMemory(sourceBytes.buffer)
+    sourceBytes.fill(99)
+    const target = new Uint8Array(sourceBytes.length).fill(55)
+    restoreMemory(target.buffer, snapshot)
+    assert.deepEqual(target, expected)
+  }
+  check()
+  sourceBytes.fill(0)
+  for (const i of [0, 4095, 4096, 16388, 32776, 65535]) sourceBytes[i] = 128
+  check()
+  for (let i = 0; i < sourceBytes.length; i++) sourceBytes[i] = i
+  check()
+})
+
+test('a reused Worker receives less than a full memory for sparse tasks', async t => {
+  const wasm = build('sparse', 'workers', source('scopes'))
+  const { run } = await driver('sparse')
+  const { instance } = await WebAssembly.instantiate(wasm, {
+    env: { write: assert.fail, control: assert.fail },
+  })
+  const size = instance.exports.memory.buffer.byteLength
+  const sent = []
+  const send = Worker.prototype.postMessage
+  t.mock.method(Worker.prototype, 'postMessage', function (message, transfer) {
+    if (transfer) sent.push(transfer.reduce((n, part) => n + part.byteLength, 0))
+    return send.call(this, message, transfer)
+  })
+  const imports = { rounds: () => 4 }
+  assert.equal(await run({ wasm, maxWorkers: 1, imports }), 'value 4\n')
+  assert.equal(sent.length, 4)
+  for (const bytes of sent) assert.ok(bytes > 0 && bytes < size, String(bytes))
 })
 
 test('a worker must send a complete result after startup', { timeout: 10000 }, async () => {
