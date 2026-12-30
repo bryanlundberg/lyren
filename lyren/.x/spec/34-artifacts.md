@@ -88,6 +88,21 @@ space remains, skip insertion and finish uncached. Eviction cannot change
 the semantic result. A [model](../tests/models.md#cache-model) replays these
 rules.
 
+### Current workspace driver
+
+The [workspace cache](../../build/README.md#budget-of-the-cache) implements
+part of this policy. A shared directory lock takes the place of individual
+leases. Eviction needs the exclusive lock and can wait for a later command.
+The driver checks sizes after a build. It orders entries by their last use in
+`.work/.config/use.log` in place of committed generations and breaks ties in
+age and size by name.
+
+Products of targets still in the workspace stay even over budget. With
+`--cache 0KiB` the driver can evict plans and module rows and still reuse a
+product with its key on the next build. The [driver tests](../../build/tests/budget.lyr)
+check this distinction from the model, along with concurrent use and rebuilding
+an evicted product.
+
 ## Evolution
 
 During pre-alpha replace superseded profiles directly and invalidate
