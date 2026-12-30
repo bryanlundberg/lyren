@@ -26,7 +26,15 @@ stand alone, with no part of a module before it. Copies of the first function of
 in its image must verify. One more unused copy must give `unsupported size`.
 Redirect the call at 243 to the first or last appended copy, at record
 299 or 73,955. Both share the function at 246 and the module fits.
+With input `three.` the image and module must write `5` and spend the
+same units. With a budget of 100 they must both run out before writing.
 A different operand in the called copy must again exceed the limit.
+
+In [reenter.lyr](programs/reenter.lyr), append 4,093 copies of the entry
+body and redirect the recursive call at 295 to the first copy at 313.
+The two buffers must remain distinct. For input `AB` the image, `F` and
+`FE` must all write `BA`. An incorrect single allocation writes `BB`.
+
 With 4,093 copies of the single function in [takes.lyr](programs/takes.lyr)
 behind [pieces.lyr](programs/pieces.lyr), both `F` and `FE` must give valid
 modules. They must differ. The last entry of the table holds the end of

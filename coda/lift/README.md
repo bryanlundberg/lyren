@@ -32,7 +32,8 @@ An `M` asks for a module that calls the [library of macOS](#on-macos) and not Li
 WASI](#in-a-command-of-wasi). The letter stands behind the `F` if both are there.
 
 An `E` asks for the first allocation of a program at the end of its memory, if `main` makes it
-before anything else and its size is a literal. The others then end in front of it. An index
+before anything else and its size is a literal. A call to any head sharing that body
+prevents this placement. The other allocations then end in front of a placed array. An index
 behind that array is an address behind the memory, so WebAssembly [needs no
 check](../graph/webassembly.md#checks-that-the-engine-makes) for it, and neither does
 [x86-64](../arch/x64/README.md#checks-that-an-access-makes). `lyr build` asks for this in a
