@@ -1,6 +1,7 @@
 // Which operations on vectors a processor with AVX2 does two at a time. Two that stand next to
-// each other are one instruction if they are the same on different values. Their results are a
-// pair then, see pairs.lyr of the machine, and the instruction reads pairs, too.
+// each other, or behind literals only, are one instruction if they are the same on different
+// values. Their results are a pair then, see pairs.lyr of the machine, and the instruction
+// reads pairs, too.
 //
 // A pair begins with two loads that such operations read, which can stand further apart. A
 // value that both operations read has to fill both halves of its register. If a literal, a
@@ -100,18 +101,21 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       blocks b reached (k + 1)
     )
 
-// The values of the block begin with this one.
+// The values of the block begin with this one. The second operation of a pair can stand behind
+// literals, which each shift has for its count. Those are not left out of the numbers.
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v start -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let (next, w) := code.step b at v;
+      let (next, w)  := code.step b at v;
+      let (there, u) := pairs.past_literals b next w;
       match next with
-        | _ when next = stop -> 0
-        | _ when is_same b at next -> match are_joined b at next v start with
-          | true  -> body b (code.after b next) stop (w + 1) start
+        | _ when next = stop  -> 0
+        | _ when there = stop -> 0
+        | _ when is_same b at there -> match are_joined b at next there v u start with
+          | true  -> body b (code.after b there) stop (u + 1) start
           | false -> body b next stop w start
-        | _                        -> body b next stop w start
+        | _                         -> body b next stop w start
     )
 
 // Whether two instructions are the same operation, and one that can be done in both halves of
@@ -158,20 +162,21 @@ let is_wide : bytes -> u32 -> u32 -> lanes.vectorial -> bool :=
     | lanes.vfle    -> true
     | lanes.vselect -> true
 
-// Join the two instructions if that is worth it. The first one defines v.
-let are_joined : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at next v start -> (
-    let from  := code.first_vector b at;
-    let there := code.first_vector b next;
-    match are_free b v with
+// Join the two instructions if that is worth it. The first one defines v, and the second one
+// defines w. The first one is followed by next, which is where its operands end.
+let are_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at next there v w start -> (
+    let from := code.first_vector b at;
+    let to   := code.first_vector b there;
+    match are_free b v w with
       | false -> false
-      | true  -> match are_apart b from there next with
+      | true  -> match are_apart b from to next with
         | false -> false
-        | true  -> match value b from there next v start (bonus b at) with
+        | true  -> match value b from to next v start (bonus b at) with
           | false -> false
           | true  -> (
-            let _ := settle b from there next start;
-            let _ := pairs.join b v (v + 1);
+            let _ := settle b from to next start;
+            let _ := pairs.join b v w;
             true
           )
   )
@@ -184,10 +189,12 @@ let bonus : bytes -> u32 -> u32 :=
     | lanes.vdiv  -> 32
     | _           -> 0
 
-let are_free : bytes -> u32 -> bool :=
-  | b v -> match pairs.is_free b v with
-    | true  -> pairs.is_free b (v + 1)
+let are_free : bytes -> u32 -> u32 -> bool :=
+  | b v w -> match w - v < pairs.most_apart with
     | false -> false
+    | true  -> match pairs.is_free b v with
+      | true  -> pairs.is_free b w
+      | false -> false
 
 // What stands for a value of the first instruction in the second one has to be the same
 // everywhere, and nothing can be in both halves in two ways.
@@ -227,7 +234,7 @@ let sort := (
 let sort_of : bytes -> u32 -> u32 -> u32 -> u32 -> sort :=
   | b x y v start -> match marks.kind b x with
     | _ when y = v -> foreign
-    | _ when marks.kind b x < marks.vector -> match x = y with
+    | _ when marks.kind b x < marks.vector -> match is_alike b x y with
       | true  -> filled
       | false -> foreign
     | _ when pairs.is_whole b x y -> match x = y with
@@ -238,6 +245,21 @@ let sort_of : bytes -> u32 -> u32 -> u32 -> u32 -> sort :=
       | false -> brought
     | _ when are_loads b x y start -> whole
     | _                            -> brought
+
+// A number that both operations read, such as the count of a shift. Two literals with the
+// same bits are one, since the assembler writes a literal for each use.
+let is_alike : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match true with
+    | _ when x = y -> true
+    | _ when constants.is_known b x -> same_bits b x y
+    | _                             -> false
+
+let same_bits : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match constants.is_known b y with
+    | false -> false
+    | true  -> match constants.low b x = constants.low b y with
+      | false -> false
+      | true  -> constants.high b x = constants.high b y
 
 let can_fill : bytes -> u32 -> bool :=
   | b v -> match pairs.part_of b v with

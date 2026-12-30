@@ -103,6 +103,7 @@ Functions requiring [`x86_64.avx2`](../../graph/features.md) emit AVX; others st
 
 - **3-operand VEX ([vex.lyr](vex.lyr)):** Eliminates most operand copies and relaxes memory alignment.
 - **256-bit `ymm` pairs ([joins.lyr](joins.lyr), [pairs.lyr](../../machine/pairs.lyr)):** Adjacent vector ops (as from Lyren `simd f32 8`) fuse into one `ymm` op and one register-allocation pair, starting from two loads (even non-adjacent) through all ops except `i8`/`i64` `vmul`, `i64` `vlt_u`, and byte `shuffle`. Operands from literals, `splat`, or loads fill both halves natively; other halves assemble inline only when paired inputs equal or exceed assemblies (except `vsqrt`/`vdiv`). Values crossing edges, calls, or references stay split (e.g., 8-lane loop sums stay 2 `xmm`s). Adjacent stores 16 bytes apart fuse; spilled pairs use adjacent slots written by one 256-bit store (split stores hurt store-forwarding and slowed the plane engine 11–15%).
+- **Shifts by a number:** The assembler writes a literal for each use, so each of two shifts has its own count, and the second count stands between them. Literals may, and two with the same bits are one count. The pair is then one shift by a number. Counts that differ stay two shifts.
 - **Exit transition:** Functions with pairs emit `vzeroupper` before calls and returns to avoid SSE2 transition stalls.
 
 | Scene, one step | SSE2 | AVX2 |

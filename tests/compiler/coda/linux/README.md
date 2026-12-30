@@ -158,8 +158,10 @@ take, and [features.lyr](features.lyr) gives them more to do:
 - 60 modules of grow.lyr of the kind `pairs` go through it, and 20 of each of the kinds `lanes`
   and `real`, before and after all passes.
 - The lines of [features.txt](features.txt) here, in the form of programs.txt, call the modules
-  [twos](../graph/modules/twos.coda) and [packed_lanes](../graph/modules/packed_lanes.coda)
-  this way.
+  [twos](../graph/modules/twos.coda), [literal_counts](../graph/modules/literal_counts.coda)
+  and [packed_lanes](../graph/modules/packed_lanes.coda) this way. In `literal_counts` each
+  shift has a literal for its count, so the two halves of a pair have one each, which stand
+  between the shifts.
 - `TARGET.features.wrong.txt` has [mistakes](#mistakes) in what only such a function has. A
   processor without AVX2 runs none of that code, so the suite leaves them out there and
   says so.
