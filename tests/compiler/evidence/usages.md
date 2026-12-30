@@ -533,6 +533,11 @@ Case 89 compares `p -> (p, p)` with a copy over q in a full arena.
 Case 90 gives the pair the key q, capturing the final component.
 Only 89 expects equality.
 
+Case 91 compares `{x : p} -> (l : p, r : p)` with a copy over q in a
+full arena. Renaming x preserves equality. Cases 92–95 change or drop
+the first or last label. Cases 96–98 remove the braces, write a usage
+or leave p free in the result. Each change must break equality.
+
 For a larger check, start with these declarations.
 
 ```lyren
@@ -560,6 +565,8 @@ For a chain of 256 arrows alternating with 256 pairs, use
 Use `bool` as the final argument of both types in place of a and b.
 The 160 declarations must check and export. Changing only the right
 result to `u32` must give E38 at the first returned x.
+Repeat with `({x : a} -> (l : a, r : b))` in `step`. Both verdicts
+must stay the same.
 
 ### Nested function types
 
@@ -584,9 +591,9 @@ includes elaboration and kernel checks.
 ### Nested pair types
 
 Bytes 193–199 compare two copies of `(x : type 0, q : x, r : nat)`
-with distinct keys for x. Byte 193 leaves two records and gives E39@94.
-The rest leave three and give K if the comparison agrees with the probe.
-Only 194 expects equality. Bytes 195 and 196 rename q or r, 197 and 198
+with distinct keys for x. Byte 193 fills the arena. The rest leave
+three records. All give K if the comparison agrees with the probe.
+Only 193 and 194 expect equality. Bytes 195 and 196 rename q or r, 197 and 198
 drop one label, and 199 uses a free type in place of x for q.
 See also [PRF.PAIR.027–029](../../../lyren/.x/tests/evidence/pairs/structures.lyr)
 for a pair where both fields use the first type.
