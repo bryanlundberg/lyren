@@ -501,8 +501,8 @@ that uses r regardless of its first input.
 
 [`same_input`](substitution.lyr) checks the domains, usages and braces
 first. If both bodies are their own input, opening them would give
-the same variable. If both are among `nat` and `usage`, their tags
-decide equality. Neither case needs a key or bindings.
+the same variable. When both are primitive types (`nat`, `usage`, `u32`,
+`bool`), their tags decide equality. Neither case needs a key or bindings.
 
 For matching binders, `convertible` tail-calls [`direct_binder`](kernel_calls.lyr).
 It reads both domains directly. Opening them in empty environments
