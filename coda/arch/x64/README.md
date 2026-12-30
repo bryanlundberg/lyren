@@ -108,8 +108,10 @@ progress of a long computation.
 An operand can also be in its slot or, as a literal, in the instruction. So no literal of a
 word needs a register, and that of a float [stands elsewhere](#large-literals). The first
 operand becomes the result, so it moves there first unless it is already in that place. A
-shift by a value needs cl. A division and `mul_high_u` need rax and rdx. The lowerer puts
-them aside if the function has values in them.
+shift by a value needs cl. A division and `mul_high_u` need rax and rdx.
+[products.lyr](products.lyr) tracks which values live in rax, rcx and rdx across each
+block so those operations only put a register aside when its value outlives them, and
+fuses an adjacent 64-bit `mul` and `mul_high_u` on the same operands into one `mul`.
 
 A word divided by a literal needs neither. The upper half of a product of 64 bits is
 [the quotient](quotients.lyr), and the rest is what so many times the literal leaves of
@@ -567,6 +569,7 @@ the files of the unit.
 | [forms.lyr](forms.lyr) | Operations that a power of two turns into another one |
 | [encoder.lyr](encoder.lyr) | The instructions as bytes |
 | [quotients.lyr](quotients.lyr) | Quotients of a word and a literal without a division |
+| [products.lyr](products.lyr) | Live tracking for rax/rcx/rdx and fused 64-bit `mul`/`mul_high_u` |
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
 | [layout.lyr](layout.lyr) | How a program divides its memory |
 | [debts.lyr](debts.lyr) | Units that the code has not paid yet |

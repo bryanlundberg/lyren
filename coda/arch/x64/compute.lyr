@@ -36,6 +36,8 @@ let env.package.arch.wides
 
 let env.package.arch.quotients
 
+let env.package.arch.products
+
 let env.package.arch.floats
 
 let env.package.arch.vectors
@@ -166,7 +168,7 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
           | combines op -> combine b type op d x y to
           | subtracts   -> subtract b type d x y to
           | multiplies  -> multiply b at type d x y to
-          | to_upper    -> upper_product b d x y to
+          | to_upper    -> products.upper_product b d x y to
           | shifts op   -> shift b type op d x y to
           | divides s   -> divide b at type s encoder.rax d x y to
           | remains s   -> divide b at type s encoder.rdx d x y to
@@ -352,11 +354,11 @@ let shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> encoder.shift_number b op type d (constants.low b y % (32 * type + 32))
     | false -> (
       let next := values.bring b x bank.spare to
-        |> aside b encoder.rcx d
+        |> products.save_live b encoder.rcx d 16
         |> values.bring b y encoder.rcx
         |> encoder.shift b op type bank.spare
         |> values.move b d bank.spare;
-      back b encoder.rcx d next
+      products.load_live b encoder.rcx d 16 next
     )
 
 // Put a register aside for a moment if the function has it for values and does not
@@ -382,18 +384,6 @@ let {pub} aside_of : u32 -> encoder.place :=
     | 2 -> encoder.fixed layout.other_aside
     | _ -> encoder.fixed layout.aside
 
-// The processor multiplies rax and leaves the upper half in rdx.
-let upper_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b d x y to -> (
-    let (from, next) := outside b y to;
-    let done := aside b encoder.rax d next
-      |> aside b encoder.rdx d
-      |> values.bring b x encoder.rax
-      |> encoder.multiply_whole b from
-      |> values.move b d encoder.rdx;
-    back b encoder.rax d done |> back b encoder.rdx d
-  )
-
 // The processor leaves the result in register r.
 let divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at type sign r d x y to -> match forms.of b at (at + 4) with
@@ -410,13 +400,15 @@ let divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
 let by_division : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type sign r d x y to -> (
     let (from, next) := divisor b type y to;
-    let start := aside b encoder.rax d next
-      |> aside b encoder.rdx d
+    let start := products.save_live b encoder.rax d 16 next
+      |> products.save_live b encoder.rdx d 16
       |> values.bring b x encoder.rax;
     let done := match sign with
       | 0 -> unsigned b type from start
       | _ -> signed b type y from start;
-    values.move b d r done |> back b encoder.rax d |> back b encoder.rdx d
+    values.move b d r done
+      |> products.load_live b encoder.rax d 16
+      |> products.load_live b encoder.rdx d 16
   )
 
 // Whether a product gives the quotient of a word and a number.
@@ -429,16 +421,7 @@ let is_multiplied : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // Find the divisor where the division does not change it.
 let divisor : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
-  | b type y to -> nonzero b type y to |> outside b y
-
-// A place of a value other than rax and rdx.
-let outside : bytes -> u32 -> u32 -> (encoder.place, u32) :=
-  | b y to -> match values.register b y with
-      | _ when is_known b y ->
-        (encoder.register bank.spare, values.bring b y bank.spare to)
-      | 0 -> (encoder.register bank.spare, values.move b bank.spare encoder.rax to)
-      | 2 -> (encoder.register bank.spare, values.move b bank.spare encoder.rdx to)
-      | _ -> (values.place b y, to)
+  | b type y to -> nonzero b type y to |> products.outside b y
 
 let unsigned : bytes -> u32 -> encoder.place -> u32 -> u32 :=
   | b type from to -> encoder.literal b encoder.rdx 0 0 to |> encoder.divide b type from

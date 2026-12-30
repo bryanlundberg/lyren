@@ -1,10 +1,4 @@
-// Lower one function to x86-64. The tables of the verifier describe it. Its
-// values get their spots first, and the witness has to accept those. Then
-// the blocks are written in the order of flow.lyr, so most of them follow a
-// block that leads to them.
-//
-// The first inputs, results and operands of calls stand in the first registers of
-// bank.lyr. The others go through fixed places, see frame.lyr.
+// Lower one function to x86-64.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -89,6 +83,8 @@ let env.package.arch.wides
 let env.package.arch.moves
 
 let env.package.arch.references
+
+let env.package.arch.products
 
 let env.package.arch.compute
 
@@ -289,6 +285,7 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _                      -> flow.nth b reached (k + 1);
       let _ := debts.start_block b n;
       let _ := rooms.start_block b n;
+      let _ := products.start_block b n list;
       jumps.start_block b n to
         |> body b n (code.after_list b list) last v 0
         |> ending b room last follower
@@ -303,30 +300,34 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let end := streaks.end_of b at v;
     match at with
       | _ when at = stop -> to
-      | _ when end = at  -> (
-        let next := match code.form b at with
-          | words.literal     -> compute.instruction b at v to
-          | words.pair        -> compute.instruction b at v to
-          | words.single      -> compute.instruction b at v to
-          | words.calling     -> call b at v to
-          | words.acting      -> actions.instruction b at v to
-          | words.charging    -> actions.charge b at to
-          | words.on_vectors  -> compute.instruction b at v to
-          | words.on_floats   -> compute.instruction b at v to
-          | words.referring   -> compute.instruction b at v to
-          | words.testing     -> compute.instruction b at v to
-          | words.calling_ref -> call_through b at v to
-          | words.atomic      -> atomics.instruction b at v to
-          | words.spawning    -> to
-          | words.joining     -> to
-          | words.formless    -> to;
-        body b n (code.after b at) stop (v + code.defined b at) (i + 1) next
-      )
+      | _ when end = at  -> match products.can_fuse_mul b at stop v with
+        | true  -> (
+          let _    := products.set_live b (i + 2);
+          let next := products.both_products b at v to;
+          let _    := products.note_range b v (v + 2);
+          body b n (code.after b (code.after b at)) stop (v + 2) (i + 2) next
+        )
+        | false -> (
+          let _    := products.set_live b (i + 1);
+          let next := step_one b at v to;
+          let _    := products.note_range b v (v + code.defined b at);
+          body b n (code.after b at) stop (v + code.defined b at) (i + 1) next
+        )
       | _ -> (
         let (then, count, next) := bursts.twice b n at end v i to;
+        let _ := products.note_range b v then;
         body b n end stop then count next
       )
   )
+
+let step_one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> match code.form b at with
+    | words.calling     -> (let _ := products.clear_tracked b; call b at v to)
+    | words.acting      -> actions.instruction b at v to
+    | words.charging    -> actions.charge b at to
+    | words.calling_ref -> (let _ := products.clear_tracked b; call_through b at v to)
+    | words.atomic      -> atomics.instruction b at v to
+    | _                 -> compute.instruction b at v to
 
 let call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
@@ -575,9 +576,7 @@ let edge_is_empty : bytes -> u32 -> bool :=
         | true  -> false
         | false -> true
 
-// Take an edge if the branch w goes. An edge with moves has them right
-// here, and the opposite branch goes around them. If there turns out to be nothing to
-// go around, the branch itself takes the edge.
+// Take an edge if branch w goes, skipping moves when the branch is not taken.
 let case_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b w way to -> (
     let _ := collect b way;

@@ -1,0 +1,259 @@
+// Track live values in rax, rcx and rdx across each block so fixed-register
+// operations only save a register when its value outlives the instruction, and
+// fuse adjacent 64-bit mul + mul_high_u pairs into one mul instruction.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.needs
+
+let env.package.machine.lasts
+
+let env.package.arch.forms
+
+let env.package.arch.encoder
+
+let env.package.arch.layout
+
+let env.package.arch.values
+
+let {pub} start_block : bytes -> u32 -> u32 -> u32 :=
+  | b n list -> (
+    let _ := lasts.block b n;
+    let _ := clear_tracked b;
+    let _ := needs.head b n |> note_needs b;
+    let v := flow.first_value b n;
+    note_range b v (v + cells.load b list)
+  )
+
+let {pub} clear_tracked : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store b (tables.board + 2) 0;
+    let _ := cells.store b (tables.board + 4) 0;
+    cells.store b (tables.board + 6) 0
+  )
+
+let note_needs : bytes -> u32 -> u32 :=
+  | b entry -> match entry with
+    | 0 -> 0
+    | _ -> (
+      let _ := needs.value b entry |> note_value b;
+      needs.next b entry |> note_needs b
+    )
+
+let {pub} note_range : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := note_value b v;
+      note_range b (v + 1) stop
+    )
+
+let note_value : bytes -> u32 -> u32 :=
+  | b v -> (
+    let spot := tables.spot b v;
+    match spot with
+      | 1 -> cells.store b (tables.board + 2) (v + 1)
+      | 2 -> cells.store b (tables.board + 4) (v + 1)
+      | 3 -> cells.store b (tables.board + 6) (v + 1)
+      | _ -> 0
+  )
+
+// Record which of rax (bit 0), rcx (bit 1) and rdx (bit 2) hold a value live past step.
+let {pub} set_live : bytes -> u32 -> u32 :=
+  | b step -> (
+    let m0 := live_bit b 1 step;
+    let m1 := live_bit b 2 step * 2;
+    let m2 := live_bit b 3 step * 4;
+    put (b, tables.taken, m0 + m1 + m2)
+  )
+
+let live_bit : bytes -> u32 -> u32 -> u32 :=
+  | b spot step -> match cells.load b (tables.board + 2 * spot) with
+    | 0 -> 0
+    | h -> match step < lasts.of b (h - 1) with
+      | true  -> 1
+      | false -> 0
+
+let is_live : bytes -> u32 -> bool :=
+  | b x -> (
+    let bit := match x with
+      | 0 -> 1
+      | 1 -> 2
+      | _ -> 4;
+    get (b, tables.taken) / bit % 2 = 1
+  )
+
+let aside_of : u32 -> encoder.place :=
+  | x -> match x with
+    | 2 -> encoder.fixed layout.other_aside
+    | _ -> encoder.fixed layout.aside
+
+let is_dest : u32 -> u32 -> u32 -> bool :=
+  | x d1 d2 -> match x = d1 with
+    | true  -> true
+    | false -> x = d2
+
+let {pub} save_live : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x d1 d2 to -> match is_dest x d1 d2 with
+    | true  -> to
+    | false -> match is_live b x with
+      | true  -> encoder.store b 1 x (aside_of x) to
+      | false -> to
+
+let {pub} load_live : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x d1 d2 to -> match is_dest x d1 d2 with
+    | true  -> to
+    | false -> match is_live b x with
+      | true  -> encoder.load b 1 x (aside_of x) to
+      | false -> to
+
+// A place of a value other than rax and rdx.
+let {pub} outside : bytes -> u32 -> u32 -> (encoder.place, u32) :=
+  | b y to -> match values.register b y with
+    | _ when constants.is_known b y ->
+      (encoder.register bank.spare, values.bring b y bank.spare to)
+    | 0 -> (encoder.register bank.spare, values.move b bank.spare encoder.rax to)
+    | 2 -> (encoder.register bank.spare, values.move b bank.spare encoder.rdx to)
+    | _ -> (values.place b y, to)
+
+// Commute operands of unsigned 64x64 multiply to put an existing rax or literal in rax.
+let ordered_mul : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> match values.register b y with
+    | 0 -> (y, x)
+    | _ -> match constants.is_known b y with
+      | false -> (x, y)
+      | true  -> match prefer_left b x with
+        | true  -> (x, y)
+        | false -> (y, x)
+
+let prefer_left : bytes -> u32 -> bool :=
+  | b x -> match constants.is_known b x with
+    | true  -> true
+    | false -> values.register b x = 0
+
+// The processor multiplies rax and leaves the upper half in rdx.
+let {pub} upper_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d x y to -> (
+    let (a, c)       := ordered_mul b x y;
+    let (from, next) := outside b c to;
+    let done := save_live b encoder.rax d 16 next
+      |> save_live b encoder.rdx d 16
+      |> values.bring b a encoder.rax
+      |> encoder.multiply_whole b from
+      |> values.move b d encoder.rdx;
+    load_live b encoder.rax d 16 done |> load_live b encoder.rdx d 16
+  )
+
+// Whether at and its successor form a 64-bit mul and mul_high_u on the same operands.
+let {pub} can_fuse_mul : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> (
+    let next := code.after b at;
+    match next < stop with
+      | false -> false
+      | true  -> match is_wide_pair b at with
+        | false -> false
+        | true  -> is_matching_pair b at next v
+  )
+
+let is_matching_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at next v -> match is_wide_pair b next with
+    | false -> false
+    | true  -> match is_mul_pair b at next with
+      | false -> false
+      | true  -> match same_pair b at next with
+        | false -> false
+        | true  -> distinct_spots b v
+
+let distinct_spots : bytes -> u32 -> bool :=
+  | b v -> (
+    let s0 := tables.spot b v;
+    let s1 := tables.spot b (v + 1);
+    match s0 with
+      | 0 -> false
+      | _ -> match s1 with
+        | 0              -> false
+        | _ when s0 = s1 -> false
+        | _              -> true
+  )
+
+let is_wide_pair : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.pair -> code.type b at = 1
+    | _          -> false
+
+let is_mul_pair : bytes -> u32 -> u32 -> bool :=
+  | b at next -> match code.operation b at |> words.arithmetic_of with
+    | words.mul   -> match code.operation b next |> words.arithmetic_of with
+      | words.upper -> is_plain_mul b at
+      | _           -> false
+    | words.upper -> match code.operation b next |> words.arithmetic_of with
+      | words.mul -> is_plain_mul b next
+      | _         -> false
+    | _           -> false
+
+let is_plain_mul : bytes -> u32 -> bool :=
+  | b at -> match forms.of b at (at + 4) with
+    | forms.absent -> match forms.of b at (at + 2) with
+      | forms.absent -> true
+      | _            -> false
+    | _            -> false
+
+let same_pair : bytes -> u32 -> u32 -> bool :=
+  | b at next -> (
+    let x1 := cells.load b (at   + 2);
+    let y1 := cells.load b (at   + 4);
+    let x2 := cells.load b (next + 2);
+    let y2 := cells.load b (next + 4);
+    match same_order x1 y1 x2 y2 with
+      | true  -> true
+      | false -> same_order x1 y1 y2 x2
+  )
+
+let same_order : u32 -> u32 -> u32 -> u32 -> bool :=
+  | x1 y1 x2 y2 -> match x1 = x2 with
+    | true  -> y1 = y2
+    | false -> false
+
+// Lower a 64-bit mul + mul_high_u pair with a single mul instruction.
+let {pub} both_products : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
+    let (v_lo, v_hi) := match code.operation b at |> words.arithmetic_of with
+      | words.mul -> (v, v + 1)
+      | _         -> (v + 1, v);
+    let (a, c)       := ordered_mul b (cells.load b (at + 2)) (cells.load b (at + 4));
+    let r_lo := values.register b v_lo;
+    let r_hi := values.register b v_hi;
+    let (from, next) := outside b c to;
+    let mult := save_live b encoder.rax r_lo r_hi next
+      |> save_live b encoder.rdx r_lo r_hi
+      |> values.bring b a encoder.rax
+      |> encoder.multiply_whole b from;
+    let placed := place_both b v_lo v_hi r_lo r_hi mult;
+    load_live b encoder.rax r_lo r_hi placed |> load_live b encoder.rdx r_lo r_hi
+  )
+
+let place_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v_lo v_hi r_lo r_hi to -> match r_lo = encoder.rdx with
+    | false ->
+      values.hand_over b v_lo encoder.rax to |> values.hand_over b v_hi encoder.rdx
+    | true  -> match r_hi = encoder.rax with
+      | false ->
+        values.hand_over b v_hi encoder.rdx to |> values.hand_over b v_lo encoder.rax
+      | true  ->
+        values.move b bank.spare encoder.rdx to
+          |> values.move b encoder.rdx encoder.rax
+          |> values.move b encoder.rax bank.spare
