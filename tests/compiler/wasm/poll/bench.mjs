@@ -30,6 +30,16 @@ async function build(source, mode) {
   return { run, wasm, mode }
 }
 
+// Compare the previous poll build using the same host for both modules.
+function previous(prefix, poll) {
+  for (const ext of ['.js', '.d.ts']) {
+    assert.deepEqual(readFileSync(prefix + ext), readFileSync(dir + '/heartbeat-poll' + ext))
+  }
+  const wasm = readFileSync(prefix + '.wasm')
+  console.log(['heartbeat-previous', wasm.length, statSync(prefix + '.js').size, 0].join('\t'))
+  return { run: poll.run, wasm, mode: 'previous' }
+}
+
 async function sample({ guest, count, workers, limit, task }) {
   const { run, wasm, mode } = guest
   let calls = 0
@@ -89,12 +99,19 @@ try {
   console.log(process.version, process.versions.v8, process.platform, process.arch, cpus()[0].model)
   console.log('build\twasm_bytes\tjs_bytes\tworker_js_bytes')
   const poll = await build('heartbeat', 'poll')
+  const baseline = process.argv[2] && previous(process.argv[2], poll)
   const parent = await build('heartbeat', 'workers')
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
   const scopes = await build('scopes', 'workers')
   const mutex = await build('workers', 'workers')
   console.log('task\tcount\tmode\tlimit\tthreads\tp25_ms\tmedian_ms\tp75_ms')
+  if (baseline) {
+    const current = { ...poll, mode: 'current' }
+    for (const [task, count] of [['callbacks', 10000], ['timers', 20]]) {
+      await compare([baseline, current].map(guest => ({ guest, task, count, workers: 0 })))
+    }
+  }
   for (const [task, count] of [['callbacks', 1], ['callbacks', 10000], ['timers', 20]]) {
     const controls = { task, count, workers: 0 }
     const cases = [{ ...controls, guest: poll }, { ...controls, guest: parent, limit: 1 }]

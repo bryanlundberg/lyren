@@ -41,24 +41,53 @@ one millisecond on every call. Each driver uses its default scheduling.
 The Worker build allows one child here. No case in this table starts one.
 
 The measurements used macOS arm64, Apple M5, Node 24.24.0 and V8
-13.6.233.17-node.66. Both builds of the compiler included the callback
-validation and Worker startup changes. We timed the programs generated
-on top of `0f4b2bb30f`, then rebased those same changes onto `a6f86fa0c6`
-and rebuilt the five programs. All 18 files (Wasm, scripts and declarations)
-matched byte for byte. Each cell gives the median in milliseconds followed
-by the middle half of the samples in parentheses.
+13.6.233.17-node.66. We ran the paired comparison below first, then
+the regular cases in the same process. Each cell gives the median in
+milliseconds followed by the middle half of the samples in parentheses.
 
 | Calls | Poll | Poll with Workers | JSPI |
 | --- | ---: | ---: | ---: |
-| 1 ready | 2.214 (1.977–2.365) | 2.375 (2.324–2.534) | 0.065 (0.060–0.079) |
-| 10,000 ready | 1173.006 (1125.763–1298.300) | 1172.527 (1129.611–1300.922) | 14.135 (13.370–24.134) |
-| 20 timers | 33.350 (32.281–36.206) | 33.734 (32.779–37.097) | 23.628 (23.305–23.916) |
+| 1 ready | 0.109 (0.102–0.158) | 2.274 (1.993–2.505) | 0.048 (0.043–0.059) |
+| 10,000 ready | 24.996 (23.858–27.692) | 1060.815 (996.962–1087.796) | 14.268 (13.660–14.489) |
+| 20 timers | 24.151 (23.678–24.792) | 34.154 (32.303–34.819) | 23.347 (23.110–24.065) |
 
-The gap was largest for ready Promises. The two builds take different
-paths through the compiler. [JSPI](../../lyren/build/web/jspi.md#coda)
-lowered this loop to a 151-byte module. The 165,684-byte poll module
-includes the scheduler. These times cannot isolate the cost of a single
-suspension or predict the cost of a network request.
+[JSPI](../../lyren/build/web/jspi.md#coda) lowered this loop to a 151-byte
+module. Poll includes the scheduler and fuel checks. With `--workers` the
+module still includes the B0 dispatcher and takes 165,997 bytes. These
+times cannot isolate the cost of a single suspension or predict the cost
+of a network request.
+
+### Promise imports through Coda
+
+We compared the stacked emitter at `01ba792a3c` with the
+[Coda adapter](../../coda/graph/poll.md#promise-callbacks) at `ebdce71ed8`.
+Both used the same generated JS, the default fuel policy and no
+Workers. The biggest change was in the loop that never waits for a timer.
+
+| Calls | Previous, 165,684 bytes | Current, 29,814 bytes |
+| --- | ---: | ---: |
+| 10,000 ready | 935.036 (908.170–1012.184) | 24.755 (23.530–26.594) |
+| 20 timers | 27.994 (27.496–28.631) | 23.063 (22.880–23.535) |
+
+To repeat the comparison, run the [setup](#reproduce-the-measurements)
+through `./x boot` in both checkouts. In Bash at the current root, set
+`prior` to the absolute path of the checkout at `01ba792a3c`. The
+following commands build its copy of the loop and run the comparison.
+
+```bash
+old=$(mktemp -d "$prior/.work/wasm-baseline.XXXXXXXX")
+(
+  cd "$prior"
+  "$(cat .work/boot-path)" build --dialect full --wasm-poll --js \
+    tests/compiler/wasm/poll/heartbeat.lyr --out "$old/loop.wasm"
+)
+node tests/compiler/wasm/poll/bench.mjs "$old/loop"
+```
+
+Pass the path without the extension. The host checks that both `.js` and
+`.d.ts` match byte for byte before alternating `previous` and `current`.
+If either check fails, check the two revisions and rebuild both hosts
+before comparing the modules.
 
 ### Where the ready loop spends CPU time
 
@@ -93,18 +122,18 @@ JS
 ```
 
 In `$out/loop.cpuprofile`, count the leaf frame of each sample, grouping
-by function name across callers. On `f83b340044` with the host above,
+by function name across callers. To see the old dispatcher, run the
+setup and profile at `f83b340044`. On that revision with the host above,
 12,251 of 12,677 samples (96.6%) ended in Wasm. Of the Wasm samples,
 4,692 (38.3%) ended in function 8, the poll dispatcher, and 2,110 (17.2%)
 in function 2, which pushes an operand. These are self samples. Counting
 the entire stack under `poll` would also include synchronous JS imports.
 
-For this loop the [driver](../../lyren/cli/poll.lyr) takes the path for
-Promise imports. The [B0 emitter] uses an indirect call per instruction,
-combining some frame operations.
-Reducing dispatches and operand stack traffic is worth testing on this
-path. The profile does not measure time asleep or cover the separate
-[Coda path](../../coda/graph/poll.md) for programs without host imports.
+The [B0 emitter] uses an indirect call per instruction, combining some
+frame operations. The [driver](../../lyren/cli/poll.lyr) now sends this
+loop through Coda, which removes that dispatcher. Function numbers in
+the old profile apply only to that build. Neither profile measures time
+asleep.
 
 [B0 emitter]: ../../lyren/compiler/backends/wasm/README.md#translation-and-checks
 
@@ -120,9 +149,9 @@ local scope and then a scope of four. Both must read 31 from the lock.
 
 | Work in one run | Local, limit 0 | With Workers | Threads started |
 | --- | ---: | ---: | ---: |
-| 1 scope | 2.279 (2.247–2.336) | 13.039 (12.737–13.202) | 1 |
-| 16 scopes | 4.383 (4.259–4.594) | 29.186 (29.062–29.374) | 1 |
-| Mutex example | 2.523 (2.488–2.536) | 13.756 (13.631–13.845) | 3 |
+| 1 scope | 2.477 (2.392–2.847) | 14.700 (14.189–15.111) | 1 |
+| 16 scopes | 4.601 (4.377–4.683) | 29.749 (29.367–30.046) | 1 |
+| Mutex example | 2.528 (2.493–2.577) | 14.161 (13.957–14.491) | 3 |
 
 Local execution won for these small tasks. To decide whether to offload
 larger tasks, compare them with the same `maxWorkers: 0` control. See
