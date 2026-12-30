@@ -78,9 +78,10 @@ imports.
 
 A directory needs no place in the plan of the workspace for this: only its
 `.config.lyr` counts. That file itself is always S0. Several files on the command line
-are one unit, and the last one chooses. Each lookup is kept in `.work/.config`, so
-it costs a run nothing that one could measure. A finding on a file that S0
-accepts says so. The [implementation](dialect.lyr) has the rules in one place.
+form one unit. The last file chooses the dialect. In the full dialect the first
+[standalone expression](../syntax/README.md#grammar) gets its own diagnostic
+before files are joined. [Dialect lookups](dialect.lyr) use `.work/.config`.
+A finding on a file that S0 accepts says so.
 
 ## Units
 

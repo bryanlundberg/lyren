@@ -72,13 +72,23 @@ let unit_from : bytes -> u32 -> bytes :=
     let root  := load_word paths (4 * count - 4);
     let named := alloc (12 * (count + 2));
     let none  := module_lines (0, []);
-    let tally := alloc 12;
+    let tally := alloc 16;
     let place := unit_root (root, shown, tally);
     let (wanted, known) := name_files named paths place 0 none none;
     let met  := line_buffer known;
     let list := line_buffer wanted;
-    let rows := match unmet list 0 met 0 with
-      | 0 -> named
+    // A standalone expression cannot end at an inserted module header.
+    // Give the parser and the diagnostic mapper just its original source.
+    let lone := load_word tally tally_expression;
+    let rows := match true with
+      | _ when 0 < lone -> (
+        let at := 12 * (lone - 1);
+        let _  := enter_file named 0 (load_word named at)
+          (load_word named (at + 4)) (literal "");
+        let _ := store_word named 12 0;
+        named
+      )
+      | _ when unmet list 0 met 0 = 0 -> named
       | _ -> (
         let found := alloc (12 * (count + 303));
         let home  := unit_home of_programs root tally;
@@ -88,8 +98,9 @@ let unit_from : bytes -> u32 -> bytes :=
         append_rows found n named 0
       );
     match load_word tally tally_narrow * load_word tally tally_bare with
-      | 0 -> rows
-      | _ -> tell_place rows 0
+      | 0               -> rows
+      | _ when 0 < lone -> rows
+      | _               -> tell_place rows 0
   )
 
 // Fill from the end to preserve file order and leave a final zero byte.
@@ -109,11 +120,14 @@ let copy_lines : bytes -> u32 -> [u32] -> bytes :=
 // gives a name to some modules only, as let {super} and let {package} do, and whether
 // the root has no header of its own. With a narrow name the parse filter has to know
 // which module the root is.
-let tally_narrow    := 4
+let tally_narrow := 4
 
-let tally_bare      := 8
+let tally_bare   := 8
 
-let unit_byte_limit := 3000000
+// Only name_files records the first standalone row plus one.
+let tally_expression := 12
+
+let unit_byte_limit  := 3000000
 
 // Read a source once for all that this file asks of it, since the driver frees no copy.
 // A unit with fewer bytes than the limit leaves enough memory in memory.lyr (15 MiB) for
@@ -195,6 +209,11 @@ let name_files :
             let name := module_path root path;
             (header_of name, cat own name (lf 0))
           );
+      let _ := match size paths with
+        | 4 -> 0
+        | _ when 0 < load_word tally tally_expression -> 0
+        | _ when expression_source text -> store_word tally tally_expression (row + 1)
+        | _                             -> 0;
       let _     := enter_file named row path source close;
       let _     := store_word named (12 * row + 12) 0;
       let asked := gather_lines wanted more;
