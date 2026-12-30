@@ -14,7 +14,8 @@ index($0, "\"\"\"") {
 }
 
 /^let / {
-    from[++count] = NR
+    flush_lines()
+    from[++count] = blocks + 1
     sum = /^let [a-z0-9_]+ := *[(]?/
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
@@ -31,20 +32,38 @@ sum && index($0, "|") {
     }
 }
 
-{ rows[NR] = $0 }
+# Split reachable declarations into fields a block at a time. Never split
+# a line across blocks, and bound the copying even for a long declaration.
+{
+    pending = pending $0 "\n"
+    lines[count]++
+    if (length(pending) >= 512) flush_lines()
+}
+
+function flush_lines() {
+    if (pending != "") block[++blocks] = pending
+    pending = ""
+}
 
 END {
     if (failed) exit 1
-    from[count + 1] = NR + 1
+    flush_lines()
+    from[count + 1] = blocks + 1
+    FS = "[^a-z0-9_]+"
     while (waiting) {
         i = waits[waiting--]
-        for (j = from[i]; j < from[i + 1]; j++)
-            for (k = split(rows[j], words, /[^a-z0-9_]+/); k; k--)
-                if (words[k] in named) stay_named(words[k])
+        for (j = from[i]; j < from[i + 1]; j++) {
+            $0 = block[j]
+            for (k = NF; k; k--) if ($k in named) stay_named($k)
+        }
     }
-    for (i = 1; i < from[1]; i++) print rows[i]
-    for (i = 1; i <= count; i++)
-        for (j = from[i]; j < from[i + 1]; j++) print (i in stays) ? rows[j] : ""
+    for (i = 1; i < from[1]; i++) printf "%s", block[i]
+    for (i = 1; i <= count; i++) {
+        if (i in stays)
+            for (j = from[i]; j < from[i + 1]; j++) printf "%s", block[j]
+        else
+            for (j = lines[i]; j; j--) print ""
+    }
 }
 
 function stay_named(name, all, i) {
