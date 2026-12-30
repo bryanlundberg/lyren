@@ -121,6 +121,11 @@ An i32 has zeros above it in every register and slot. So an operation that takes
 result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr). A shift of 64 bits to
 the right by 32 or more leaves zeros there as well, so the `wrap` behind it needs no code.
 
+A switch, a check or a division that asks whether a value is zero needs no `test` behind
+the `add`, `sub`, `and`, `or`, `xor`, `inc` or `dec` that just made it, since ZF says so
+already. A shift by zero leaves the flags alone, a product leaves ZF open, and `lea` and
+`movzx` set nothing. [forms.lyr](forms.lyr) keeps where the last such instruction ends.
+
 When [values](values.lyr) or [moves](moves.lyr) brings an i32 to a register, a
 32-bit load restores those zeros. Between low registers it saves the REX prefix.
 [Marks](../../graph/marks.lyr) keeps the i32 tag in the bits that a vector uses
