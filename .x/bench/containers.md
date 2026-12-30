@@ -237,6 +237,38 @@ What is left is the width of a line. The memory moves of Go and Rust ask the pro
 it has and go in lines of 256 bits or more, three times as fast as those of 128. An x86-64
 program of Coda asks for nothing that its first processors did not have.
 
+## Adjacent runs
+
+On 30 December 2026 we timed `dedup` with the index of the last item kept.
+The same comparison handles items before and after the first repeat in
+the vec. The [sweep](std/sweep.lyr) printed `1996281 3225504647`
+before and after. Both executables took 33,896 bytes.
+
+The same Coda build at `1ecdcc14fe` on Apple M5, macOS 26.6.2, compiled
+both versions with `lyr build --dialect full`. Only the library changed.
+Each series ran two warmups, then alternated which process started first.
+The table gives whole-process medians and ranges in milliseconds. The
+last column gives median retired instructions in millions from separate
+`/usr/bin/time -l` runs. Each pair printed the same bytes.
+
+| Input | Before (ms) | After (ms) | Instructions before → after (M) |
+| --- | ---: | ---: | ---: |
+| `sweep` | 24.71 (21.53–109.03) | 24.14 (20.74–220.03) | 296.7 → 292.7 |
+| `n` | 11.79 (10.05–18.55) | 11.81 (9.97–37.22) | 149.6 → 149.9 |
+| `n >> 1` | 11.35 (9.87–19.42) | 11.58 (9.63–26.44) | 154.4 → 145.2 |
+| `n >> 3` | 10.83 (8.72–56.50) | 10.08 (8.68–19.80) | 137.2 → 126.2 |
+| `1` | 9.61 (8.24–18.85) | 9.06 (7.87–18.82) | 125.8 → 113.7 |
+
+For the other four inputs, replace `seed >> 22` in `fill` with the expression
+shown and omit both calls to `retain`, the reversal and the rotation.
+Keep the three million pushes, `dedup`, the length and the checksum.
+
+Two series rotated through all five inputs for 31 and 41 pairs each, with
+9 and 11 counter pairs. A third ran only `sweep` for 81 pairs with 15 counter
+pairs. The new loop finished sooner in 108 of 153 pairs on `sweep`. The
+three median changes were +3.2%, −0.7% and −2.4%. The clearest savings
+came with long runs. Runs of two took 2% longer despite fewer instructions.
+
 ## Short vecs
 
 On 30 December 2026 the [library probe](std/README.md#the-cost-of-growing-a-short-vec)

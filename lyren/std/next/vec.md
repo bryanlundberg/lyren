@@ -173,7 +173,12 @@ compared. No sort can always do with less than 19,053 comparisons.
   [Speed](../core.md#speed) has the times of both.
 - A loop asks for the length once a round, since each index needs a guard. `search`
   halves its range twice in a round, and `retain` and `dedup` move no item before the
-  first one that goes.
+  first one that goes. `dedup` compares each new item with the last one kept.
+  When a new run starts, the item goes just behind that one before the next
+  comparison. An [interrupted comparison](../../../tests/next/vecs/interrupted.lyr)
+  shows the swaps so far with all boxes still present. Only the final
+  truncation drops the others. See the
+  [measurements](../../../.x/bench/containers.md#adjacent-runs).
 
 The lines of twelve [walks](../../../tests/next/vecs/walks.lyr), each of forty changes,
 come from Python's lists. [Orders](../../../tests/next/vecs/orders.lyr) runs both sorts
