@@ -129,6 +129,42 @@ with coefficients xd², yd and z, then add
 This keeps the parity test independent of a. All contributions
 vanish when m = 0. See the [examples and limits](../../tests/compiler/coda/graph/forward.md#runtime-starts).
 
+### Reflected indices
+
+For an independent rectangle try [reflection](reflected.lyr) before
+expanding the update. Collect the coefficients of the accumulator,
+the indices and a constant in the word ring. Allow sums, differences
+and literal multiples of individual indices. Require coefficient one
+on the accumulator and at least two indices with nonzero coefficients.
+Use the single-interval coefficient table for this walk. On failure
+restart the usual walk with its full visit budget and no new nodes.
+
+Let V be the product of the trip counts, including axes with zero
+coefficient. On axis k with start a and m visits at step d, reflection
+maps visit j to m − 1 − j. The indices of the two visits add to
+Eₖ = 2a + d(m − 1), or a + n − 1 at unit step. Reflection permutes
+the rectangle even when a point is its own partner. For coefficients
+cₖ and constant z the total increment is therefore
+
+    V·z + (V·Σ cₖ Eₖ) / 2.
+
+The numerator is even. To halve it with a signed shift, first prove
+that it fits the signed word. Interpret each cₖ by its signed
+representative. For a positive upper bound uₖ on n there are at most
+ceil(uₖ/dₖ) visits and Eₖ ≤ 2(uₖ − 1) whenever the domain is nonempty.
+Divide 2³¹ − 1 by each maximum trip count in turn, rounding down.
+Require the sum of 2|cₖ|(uₖ − 1) to leave a positive remainder.
+Check each term by division before multiplying. Keep the bias and
+the seed outside this proof. Both can wrap. On an empty domain the
+volume is zero even if an endpoint calculation wraps.
+
+Compare [reflected_sums](../../tests/compiler/coda/graph/modules/reflected_sums.coda)
+with its [closed forms](../../tests/compiler/coda/graph/modules/reflected_sums_closed.coda).
+In `near` the maximum numerator estimate is 65·508·255² = 2,147,125,500.
+In `far` the actual numerator at zero starts and bounds 255 is
+2,659,132,350. Keep the per-axis sums there and for the full-width
+bounds of `wide`. In `passive` the middle axis still scales the answer.
+
 ### Reassociated updates
 
 Keep the direct paths for s + f, f + s and s − f, where s is the
@@ -195,7 +231,7 @@ prevents both a carry into another axis and word overflow. The
 [dependent trees](#strictly-nested-bounds) still have degree at most
 eight including their summations.
 
-Limit the input to 128 values and each of the two traversals to 64 visits.
+Limit the input to 128 values and each traversal to 64 visits.
 Plan the arithmetic in [scratch space](analyses.lyr) before marking
 the function for replacement. Exhausting the temporary rows leaves
 the ordinary loop optimizations available. See the [examples and

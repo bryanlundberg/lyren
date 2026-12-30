@@ -1,0 +1,138 @@
+// Pair each point of a rectangle with its reflection in every axis.
+// The two values of an affine expression add to a constant.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells.(clear, load, load4, store, store4)
+
+let env.package.graph.expression_bits
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.sum_plan.(axis, coefficients, input, node, pair, plan)
+
+let env.package.graph.sum_plan.(starts, stride, trips)
+
+let {pub} coordinate : bytes -> u32 -> u32 -> u32 :=
+  | b v k -> match k with
+    | _ when k = load b (plan + 6) -> 65535
+    | _ when load b (axis k) = v   -> k
+    | _                            -> coordinate b v (k + 1)
+
+// The single-axis polynomial table is free for rectangles of rank
+// two or more. Store eight coefficients, the carried sum's multiplier
+// and the constant. Only a literal may multiply an index.
+let record : bytes -> u32 -> u32 -> bool :=
+  | b k amount -> match k with
+    | 65535 -> false
+    | _     -> (
+      let p := coefficients + 4 * k;
+      let _ := store4 b p (load4 b p + amount);
+      true
+    )
+
+let collect : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b s v sign -> match load b (plan + 2) with
+    | 0    -> false
+    | left -> (
+      let _ := store b (plan + 2) (left - 1);
+      let d := stand.definition b v;
+      match d with
+        | _ when v = s -> record b 8 sign
+        | 0            -> record b (coordinate b v 0) sign
+        | _ when load b d = 0             -> record b 9 (sign * stand.word_of b v)
+        | _ when v < flow.first_value b 1 -> false
+        | _ -> (
+          let x := load b (d + 2);
+          let y := load b (d + 4);
+          match load b d with
+            | 3 when stand.is_i32_literal b x ->
+              record b (coordinate b y 0) (sign * stand.word_of b x)
+            | 3 when stand.is_i32_literal b y ->
+              record b (coordinate b x 0) (sign * stand.word_of b y)
+            | 1 when collect b s x sign -> collect b s y sign
+            | 2 when collect b s x sign -> collect b s y (0 - sign)
+            | _                         -> false
+        )
+    )
+
+// For upper bound u and step d there are at most ceil(u/d) visits.
+// In a nonempty rectangle both endpoints are at most u - 1. Divide
+// the signed range by the volume on descent, then deduct each term
+// on return. A zero budget declines the shortcut before making nodes.
+let capacity : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b k room -> match k with
+    | _ when k = load b (plan + 6) -> (room, 0)
+    | _ -> (
+      let (_, upper) := expression_bits.of_value b (load b (axis k + 2));
+      match upper with
+        | 0 -> (0, 0)
+        | _ -> (
+          let bound := upper - 1;
+          let count := bound / stride b k + 1;
+          let (left, used) := capacity b (k + 1) (room / count);
+          let c    := load4 b (coefficients + 4 * k);
+          let size := match c < 2147483648 with
+            | true  -> c
+            | false -> 0 - c;
+          match size with
+            | 0 -> (left, used)
+            | _ when left / size / 2 < bound -> (0, 0)
+            | _                              -> (left - 2 * size * bound, used + 1)
+        )
+    )
+
+// When the rectangle is empty its zero volume suppresses every
+// endpoint, even if subtracting one to get the last index wraps.
+let endpoints : bytes -> u32 -> u32 -> u32 :=
+  | b k m -> (
+    let a := match get (b, starts + k) with
+      | 0 -> node b 0 0 0
+      | v -> input b (v - 1);
+    let one := node b 0 1 0;
+    match stride b k with
+      | 1 -> (
+        let n := input b (load b (axis k + 2));
+        pair b 1 a (pair b 2 n one)
+      )
+      | d -> (
+        let span := pair b 3 (pair b 2 m one) (node b 0 d 0);
+        pair b 1 (pair b 1 a a) span
+      )
+  )
+
+let total : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k volume sum -> match k with
+    | _ when k = load b (plan + 6) -> (
+      let both := pair b 3 volume sum;
+      let half := pair b 13 both (node b 0 1 0);
+      let bias := node b 0 (load4 b (coefficients + 36)) 0;
+      pair b 1 half (pair b 3 volume bias)
+    )
+    | _ -> (
+      let m    := trips b k;
+      let next := match load4 b (coefficients + 4 * k) with
+        | 0          -> sum
+        | 4294967295 -> pair b 2 sum (endpoints b k m)
+        | c          -> pair b 1 sum (pair b 3 (endpoints b k m) (node b 0 c 0));
+      total b (k + 1) (pair b 3 volume m) next
+    )
+
+let {pub} find : bytes -> u32 -> u32 -> u32 :=
+  | b s v -> (
+    let _ := clear b coefficients (coefficients + 40);
+    match true with
+      | _ when misses (collect b s v 1)                 -> 65535
+      | _ when misses (load4 b (coefficients + 32) = 1) -> 65535
+      | _ -> (
+        let (room, used) := capacity b 0 2147483647;
+        match true with
+          | _ when room = 0 -> 65535
+          | _ when used < 2 -> 65535
+          | _               -> total b 0 (node b 0 1 0) (node b 0 0 0)
+      )
+  )

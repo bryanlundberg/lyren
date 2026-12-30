@@ -440,6 +440,9 @@ also keeps the loop. Starting at one skips a zero term. See the
 
 ## Runtime starts
 
+For affine sums over several axes, check the [reflection bound](../../../../coda/graph/reduction.md#reflected-indices)
+before halving a product. Compare `near`, `far` and `wide` in [the runs](field_actions.txt).
+
 In [variable_sums](modules/variable_sums.coda) the first arguments
 give the starts, then the bounds, then the seed. Compare the
 [closed forms](modules/variable_sums_closed.coda) with the original
