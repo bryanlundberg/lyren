@@ -587,8 +587,8 @@ the exit status, the reply and an empty line, as in
   function.
 - A rejection that names it must report the code of its rule at an
   offset within the text of its `at`. Its README gives the codes:
-  `unbound_quantity` is E32, `quantity_kind` E48, and `erased_use` and
-  `unused_linear` E49. A name that no scope resolves is E32 at that name,
+  `unbound_quantity` is E32, `quantity_kind` E48, and `erased_use`,
+  `unused_linear` and `repeated_linear` E49. A name that no scope resolves is E32 at that name,
   so `unbound_name` and `forward_reference`, a later binder's name, are
   E32 too, as INF.NAME.007 and 012 observe. The second declaration of a
   name is E33 at it, so `duplicate_name` is E33, as PRF.UNIT.008 observes. An

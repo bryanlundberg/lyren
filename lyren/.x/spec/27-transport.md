@@ -63,3 +63,26 @@ This is a conservative acceptance boundary. See the [kernel profile](12-kernel.m
 judgments. Check the stated stage even when a later optimizer can erase
 the entire term. A [model of systems](../../../tests/compiler/faces/README.md)
 decides the four about boundaries. The others await an adapter.
+
+## Checked examples
+
+The dependent checker observes four parts of this contract.
+
+- [PRF.POINT.002](../tests/evidence/paths/points.lyr) checks both ends
+  of function extensionality by conversion.
+- [PRF.GLUE.060](../tests/evidence/paths/moves.lyr) proves both inverse
+  laws of Boolean negation and the coherence needed by `ua`. Transport
+  sends true to false and false to true. The endpoints of the type path
+  are both `bool`, so erasing it to the identity would fail both checks.
+- [PRF.HIGHER.001 and 010](../tests/evidence/sums/higher.lyr) check a
+  circle eliminator that reverses its loop and reject a loop method
+  whose endpoints differ from the image of the base.
+- [PRF.PATH.012, 014 and 015](../tests/evidence/paths/induction.lyr)
+  carry an input of usage one across a path. One use transfers the duty.
+  Two uses would give it to both results. Zero uses would abandon it.
+
+These last checks decide usage in the source. Observing calls of an
+actual destructor, the lifetime of a loan or a change of representation
+requires the corresponding execution or lowering adapter. The
+[face model](../../../tests/compiler/faces/rows.txt) keeps those rows
+pending.
