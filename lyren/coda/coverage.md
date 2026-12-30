@@ -30,7 +30,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Open: [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
-| | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers) |
+| | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers). Open for copies of a `nat`, [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
 | | `rational`, `decimal`, rounding | Design: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Design: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
@@ -116,7 +116,7 @@ alone.
 | `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A conversion that can fail is compared first and is a failure |
 | `f16` | Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
 | `f128`, `fma` | Library code on words |
-| Integers of 65 to 65,535 bits | [Now up to 128 bits, and up to 1,024 for all but products, division, text and floats](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
+| Integers of 65 to 65,535 bits | [Now up to 128 bits](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
 | `nat`, `int` | One word for a small number, else the address of a block with length and digits. The digits never change |
 
 A use of a `nat` that reads borrows the digits, and the last use takes them. If two values

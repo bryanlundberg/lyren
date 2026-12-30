@@ -8,10 +8,15 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let words_or_int : bytes -> u32 -> bool :=
-  | e t -> match coda_is_multiword e t with
+let long_or_int : bytes -> u32 -> bool :=
+  | e t -> match coda_is_long e t with
     | true  -> true
     | false -> coda_is_int e t
+
+let coda_is_long : bytes -> u32 -> bool :=
+  | e t -> match true with
+    | _ when coda_int_width e t < 65 -> false
+    | _                              -> coda_int_width e t < 129
 
 // The words of a numeral of the type ty, or of its own type if that is 0.
 let lower_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -19,11 +24,9 @@ let lower_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let t := match ty with
       | 0 -> coda_node_type b e node
       | _ -> resolve e ty;
-    match true with
-      | _ when coda_is_huge e t -> lower_wide_numeral b e f node t at
-      | _ when opposite (coda_is_long e t) ->
-        ir_vlist_one e f (lower_numeral b e f node ty at) at
-      | _ -> (
+    match coda_is_long e t with
+      | false -> ir_vlist_one e f (lower_numeral b e f node ty at) at
+      | true  -> (
         let (ok, (w0, w1, w2, w3)) := long_numeral b node;
         let first  := emit_const64 e f w0 w1 at;
         let second := emit_const64 e f w2 w3 at;
@@ -32,11 +35,6 @@ let lower_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           | true  -> long_two e f (first, second) at
       )
   )
-
-let coda_is_long : bytes -> u32 -> bool :=
-  | e t -> match true with
-    | _ when coda_int_width e t < 65 -> false
-    | _                              -> coda_int_width e t < 129
 
 let long_two : bytes -> bytes -> (u32, u32) -> u32 -> (u32, u32) :=
   | e f value at -> (
@@ -435,33 +433,15 @@ let coda_signs_agree : bytes -> u32 -> u32 -> bool :=
     | true  -> coda_int_signed e right
     | false -> opposite (coda_int_signed e right)
 
-let coda_load_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f t base off at -> (
-    let n     := coda_word_count e t;
-    let start := ir_vlist_start f;
-    let _     := coda_load_word e f base off 0 n at;
-    (start, n)
+let coda_load_long : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f base off at -> (
+    let low  := emit_load64 e f (heap_addr_at e f base off at) at;
+    let high := emit_load64 e f (heap_addr_at e f base (off + 8) at) at;
+    coda_two_i32 e f low high at
   )
 
-let coda_load_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f base off i n at -> match i < n with
-    | false -> 0
-    | true  -> (
-      let v := emit_load64 e f (heap_addr_at e f base (off + 8 * i) at) at;
-      let _ := ir_vlist_push e f v at;
-      coda_load_word e f base off (i + 1) n at
-    )
-
-let coda_store_words :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f t base off vs at -> coda_store_word e f base off vs 0 (coda_word_count e t) at
-
-let coda_store_word :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f base off vs i n at -> match i < n with
-    | false -> 0
-    | true  -> (
-      let addr := heap_addr_at e f base (off + 8 * i) at;
-      let _    := emit_store64 e f addr (ir_vlist_at f (vs + i)) at;
-      coda_store_word e f base off vs (i + 1) n at
-    )
+let coda_store_long : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f base off vs at -> (
+    let _ := emit_store64 e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at;
+    emit_store64 e f (heap_addr_at e f base (off + 8) at) (ir_vlist_at f (vs + 1)) at
+  )
