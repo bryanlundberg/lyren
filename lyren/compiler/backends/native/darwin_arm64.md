@@ -95,7 +95,7 @@ that holds it gets the code in place:
 | 62 | Move the frame pointer | Load it, add or subtract, check for two bytes, store it |
 | 63 | Check an index | Compare with the length, store the index at 4, add the base |
 | 64 | Load a word | Check the last byte, one load |
-| 65 | Write a word | Check the last byte, store at 12, copy four bytes, add 4 |
+| 65 | Write a word | Check the last byte, store at 12, copy to the destination, add 4 |
 
 The first three take the constant in front of the call. No branch may lead to the
 call between them, and the offset of a slot has to be a multiple of four from 16
@@ -106,6 +106,10 @@ A group charges all its records and needs as much room on both stacks as they do
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
 read them. The word at 12 is the only exception: id 66 leaves it out where a later
 store in the same segment replaces it before anything reads it.
+
+Id 65 can store the whole word at addresses from 16 on. Below 16 it copies
+one byte at a time from 12 through 15 in order. A destination of 13, 14 or
+15 changes bytes that the helper has yet to read.
 
 The records of the routines also keep code of their own. So a branch into the
 middle of a routine works, and so does an image with other records there. A call
@@ -232,10 +236,15 @@ stdout and exit status separately.
 | C | X | 0 | Jump directly to the Call after a skipped Const |
 | N | X | 0 | A load with 65792 in place of 256, which differs in the high half |
 | F | X | 1 | Return from a final Const and Call |
+| O | See below | 0 | Copy ABCD to 13, 14, 15 and 16, in order |
 | P | empty | 1 | Last-byte calculation at 0xffffffff |
 | U, X | X | 0 | Exactly the five billion records of 1 MiB, including Halt |
 | V, Y | X | 1 | Fuel runs out before Halt |
 | W, Z | empty | 1 | Fuel runs out before Write |
+
+O writes the next address, the four destination bytes and byte 15 after each
+copy. Expect 11 AAAAA, 12 ABABB, 13 ABCAA and 14 ABCDD with the addresses
+in hex and the letters in ASCII.
 
 U through W call backward into the routines for slots. X through Z call
 forward. The backward cases trade one Dup for the initial Jump. V, W, Y
