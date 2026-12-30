@@ -77,10 +77,13 @@ A step has a number and names earlier steps alone.
   that is not zero. This holds for tuples and for tuples in them. The fields of a record
   are its components in the order of the type, which each pattern has to keep, and those
   behind a `ref` are the same. A record with type parameters is not taken apart, and
-  neither is one behind a `mut` loan. The payload of an option or a result is some value
-  of its type and is taken apart in the same way, as in `some (_, 0)`. Each side of a
-  result has a payload of its own. A value has 64 steps, and behind them no payload and
-  no record is taken apart.
+  neither is one behind a `mut` loan. `ratio (over := 9, under := k)` is the product of
+  its two values, and a match may give a record like a tuple. The payload of an option or
+  a result is some value of its type and is taken apart in the same way, as in
+  `some (_, 0)`. Each side of a result has a payload of its own. A value has 64 steps,
+  and behind them no payload and no record is taken apart.
+  The fields that a program gives a record are matched with those of its type by their
+  labels. One that it leaves out takes a default, which is some value of its type here.
 - **The state of a loop.** A round may begin with the state of any `next`, so only its
   type is known. The clauses of the loop run in order on that one state, and each knows
   that the earlier ones did not match, as an arm does. This ends with the last clause:

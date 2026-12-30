@@ -14,10 +14,11 @@ let match_numbers : bytes -> bytes -> bytes -> u32 -> u32 :=
       | ty when type_kind e ty = type_product -> match tuple_numbers e p ty 8 with
         | 0      -> some_components e p ty (room_from p) 8
         | number -> number
-      | ty when type_kind e ty = type_bool    -> steps.add_flag p
-      | ty when type_kind e ty = type_option  -> some_outcome e p ty (room_from p)
-      | ty when type_kind e ty = type_result  -> some_outcome e p ty (room_from p)
-      | _                                     -> 0
+      | ty when is_record e ty               -> some_whole e p ty (room_from p) 8
+      | ty when type_kind e ty = type_bool   -> steps.add_flag p
+      | ty when type_kind e ty = type_option -> some_outcome e p ty (room_from p)
+      | ty when type_kind e ty = type_result -> some_outcome e p ty (room_from p)
+      | _                                    -> 0
 
 let tuple_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e p ty depth -> match depth with
@@ -42,23 +43,36 @@ let tuple_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
 // knows nothing, such as what a call gave, equals an unread one: no model may choose it.
 let gives_parts : bytes -> bytes -> u32 -> u32 -> steps.part -> u32 :=
   | e p ty made value -> (
-    let held := carrier_of e ty;
+    let held  := carrier_of e ty;
+    let whole := steps.known made;
     match value with
       | steps.unknown    -> steps.add_unread p
       | steps.known step -> match true with
         | _ when type_kind e held = type_product -> (
-          let (head, rest) := steps.components p (steps.known made);
+          let (head, rest) := steps.components p whole;
           let (one, others) := steps.components p value;
           let here := gives_part e p (type_first e held) head one;
           gives_part e p (type_second e held) rest others |> steps.told_also p here
         )
-        | _ when type_kind e held = type_option  -> gives_outcome e p held made value
-        | _ when type_kind e held = type_result  -> gives_outcome e p held made value
-        | _ when type_kind e held = type_bool    -> same_truth p made step
-        | _ when type_kind e held = type_fin -> steps.compare p steps.equal made step
-        | _ when 0 < value_form e held       -> steps.compare p steps.equal made step
-        | _                                  -> 0
+        | _ when is_record e held -> gives_fields e p (fields_of e held) whole value
+        | _ when type_kind e held = type_option -> gives_outcome e p held made value
+        | _ when type_kind e held = type_result -> gives_outcome e p held made value
+        | _ when type_kind e held = type_bool   -> same_truth p made step
+        | _ when type_kind e held = type_fin    -> steps.compare p steps.equal made step
+        | _ when 0 < value_form e held          -> steps.compare p steps.equal made step
+        | _                                     -> 0
   )
+
+let gives_fields :
+  bytes -> bytes -> u32 -> steps.part -> steps.part -> u32 :=
+  | e p field made value -> match field with
+    | 0 -> 0
+    | _ -> (
+      let (head, rest)  := steps.components p made;
+      let (one, others) := steps.components p value;
+      let here := gives_part e p (field_type e field) head one;
+      gives_fields e p (next_field e field) rest others |> steps.told_also p here
+    )
 
 let gives_part : bytes -> bytes -> u32 -> steps.part -> steps.part -> u32 :=
   | e p ty made value -> match made with
@@ -104,6 +118,40 @@ let same_truth : bytes -> u32 -> u32 -> u32 :=
     let both := steps.add_both p left right;
     steps.add_both p (steps.deny p left) (steps.deny p right)
       |> steps.add_either p both
+  )
+
+// Whether a call is that of a record with the product of its fields, as in
+// ratio (over := 9, under := 3). The record is that product, with the fields that it
+// leaves out, see read_fields.
+let makes_record : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node head -> (
+    let argument := next_sibling b head;
+    match true with
+      | _ when 0 < piped_input b node      -> false
+      | _ when argument = 0                -> false
+      | _ when 0 < next_sibling b argument -> false
+      | _ when opposite (names_record b e head) -> false
+      | _ -> node_kind b (unwrapped b argument) = tree_tuple
+  )
+
+let names_record : bytes -> bytes -> u32 -> bool :=
+  | b e head -> is_record e (named_type b e head)
+
+// The type that a name declares, or zero for any other name.
+let named_type : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> (
+    let meaning := marked_meaning e (unwrapped b head);
+    let index   := meaning - declared_meaning - 1;
+    match true with
+      | _ when opposite (names_declaration meaning)               -> 0
+      | _ when opposite (declaration_kind e index = kind_nominal) -> 0
+      | _ -> resolve e (declaration_type e index)
+  )
+
+let record_given : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p head -> (
+    let given := unwrapped b (next_sibling b head);
+    read_labeled b e p (named_type b e head) (first_child b given)
   )
 
 // A call of some, ok or err with its one argument behind it.

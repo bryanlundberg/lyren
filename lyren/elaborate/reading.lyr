@@ -141,7 +141,7 @@ let read_term : bytes -> bytes -> bytes -> u32 -> u32 :=
       | 2  -> read_numeral b e p node
       | 6  -> read_infix   b e p node
       | 7  -> read_piped   b e p node
-      | 9  -> read_product  b e p (first_child b node)
+      | 9  -> read_product b e p node
       | 10 -> read_sequence b e p (first_child b node)
       | 11 -> read_value    b e p (first_child b node)
       | 12 -> read_functions b e p node
@@ -519,13 +519,50 @@ let read_conversion : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     step
   )
 
+// A literal with labels may make a record, which its type says.
 let read_product : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e p part -> match part with
-    | 0 -> steps.add_unread p
-    | _ -> read_tuple b e p part
+  | b e p node -> (
+    let part := first_child b node;
+    match part with
+      | 0 -> steps.add_unread p
+      | _ when field_name b part = 0 -> read_tuple b e p part
+      | _                            -> read_labeled b e p (marked_type b e node) part
+  )
 
-// The components of a product, from the given one on. One with labels is some value,
-// but each field that it is built with has one of its own.
+// Only the literal of a record can leave a field out. Without a type nothing says
+// whether this one does, so it is some value.
+let read_labeled : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p ty part -> match true with
+    | _ when is_record e ty ->
+      read_fields b e p (fields_of e ty) part (room_from p)
+    | _ when type_kind e ty = type_product -> read_tuple b e p part
+    | _ -> (
+      let _ := read_tuple b e p part;
+      steps.add_unread p
+    )
+
+// Each field of a record from the given one on, with the part that has its label. The
+// parts stand in the order of the fields. A field without one takes its default, which
+// is some value of its type here.
+let read_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p field part room -> match field with
+    | 0 -> (
+      let _ := read_tuple b e p part;
+      0
+    )
+    | _ -> (
+      let label := field_name b (field_element e field);
+      let given := match part with
+        | 0 -> false
+        | _ -> same_name b (field_name b part) label;
+      let (first, others) := match given with
+        | true  -> (read_value b e p (field_initializer b part), next_sibling b part)
+        | false -> (some_whole e p (carrier_of e (field_type e field)) room 8, part);
+      read_fields b e p (next_field e field) others room |> steps.add_pair p first
+    )
+
+// The components of a product, from the given one on. The type of a product has no
+// defaults and its labels are in order, so the place of a part is enough.
 let read_tuple : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p part -> match part with
     | 0 -> 0
@@ -536,10 +573,7 @@ let read_tuple : bytes -> bytes -> bytes -> u32 -> u32 :=
       let first := match given with
         | 0 -> steps.add_unread p
         | _ -> read_value b e p given;
-      let rest := read_tuple b e p (next_sibling b part);
-      match field_name b part with
-        | 0 -> steps.add_pair p first rest
-        | _ -> steps.add_unread p
+      read_tuple b e p (next_sibling b part) |> steps.add_pair p first
     )
 
 // xs[i] := e; reads e, then i. The local that x := e; or x.y := e; writes was lent
