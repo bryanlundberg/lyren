@@ -291,10 +291,12 @@ boot, check [both limits, the retry and the branch facts](tests/budget.lyr) with
 
 A later declaration can ask the same question with different step numbers.
 The prover keeps up to 37 short replay frames in 18,944 bytes for this unit.
-It compares the goal and every session command, including the facts. A match
+It looks in at most four rows, stopping at the first vacant one. If all
+four differ, a new short proof replaces the first. Each comparison covers
+the goal and every session command, including the facts. A match
 saves only the search. Tono replays the certificate, the independent replay
 checks it again and a recording still includes this frame. The usual 16
-steps for the session count. A collision, a frame too large for its row or
+steps for the session count. A miss, a frame too large for its row or
 less than a full search allowance takes the ordinary search path.
 
 ## Checks

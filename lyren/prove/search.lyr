@@ -223,15 +223,18 @@ let {package} search : prover -> choice -> subject -> goal -> (finding, bool) :=
 let solve_session : prover -> u32 -> u32 -> u32 -> finding :=
   | tools term at left -> (
     let prover (p, c, _, _, _) := tools;
-    let row := match true with
-      | _ when frame_words < at + 5   -> 0
-      | _ when left < step_limit_of p -> 0
-      | _ -> frames_start + frame_size * (frame_key c 0 at term % frame_rows);
+    let (row, hit) := match true with
+      | _ when frame_words < at + 5   -> (0, false)
+      | _ when left < step_limit_of p -> (0, false)
+      | _ -> (
+        let key    := frame_key c 0 at term;
+        let stride := 1 + key / frame_rows % (frame_rows - 1);
+        frame_slot p c at term (key % frame_rows) stride 0
+      );
     let _ := put4 (p, 60, spent p + session_cost);
-    match row with
-      | 0 -> solve_new tools term at left row
-      | _ when same_goal p row c at term -> replay_again tools term at row
-      | _                                -> solve_new tools term at left row
+    match hit with
+      | true  -> replay_again tools term at row
+      | false -> solve_new tools term at left row
   )
 
 let frame_key : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -239,8 +242,23 @@ let frame_key : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> key
     | true  -> frame_key c (i + 1) at (key * 31 + get4 (c, i * 4))
 
-// A collision is a miss. Compare every command, including the facts
-// and their identities. A cached answer never settles a question.
+// Try at most four distinct rows. The stride is nonzero and the
+// table size prime. A row is never cleared, so the first empty row
+// ends the search. If all four differ, replace the first on success.
+let frame_slot :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, bool) :=
+  | p c at term home stride i -> (
+    let pos := (home + i * stride) % frame_rows;
+    let row := frames_start + frame_size * pos;
+    match true with
+      | _ when get4 (p, row) = 0         -> (row, false)
+      | _ when same_goal p row c at term -> (row, true)
+      | _ when i = 3 -> (frames_start + frame_size * home, false)
+      | _            -> frame_slot p c at term home stride (i + 1)
+  )
+
+// Compare every command, including the facts and their identities.
+// A cached answer never settles a question.
 let same_goal : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
   | p row c at term -> match get4 (p, row) = at with
     | false -> false
