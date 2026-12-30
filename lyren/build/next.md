@@ -348,13 +348,13 @@ or `N39` (limit reached, exit 3) at its source place.
 
 ### Tests
 
-With no arguments, `lyr test` runs the declared suites and test actions.
-It succeeds if there are none. To run a task with its prerequisites, use
-`lyr task NAME`.
+`lyr test` runs all declared suites and test actions and succeeds if there are
+none. `lyr task NAME` runs a task with its prerequisites.
 
 `lyr test FILE...` takes a suite of either dialect, each by its place, or all by
-`--dialect`. One in the full dialect is a program with
-[env.std.testing](../std/next/testing.md), which `lyr test` compiles and runs:
+`--dialect`. Outside a workspace it caches and runs the suite in the current
+directory. A full suite is a program with [env.std.testing](../std/next/testing.md)
+that `lyr test` compiles and runs:
 
 ```lyren full
 let env.package.lines.(count)
