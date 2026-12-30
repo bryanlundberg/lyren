@@ -428,3 +428,151 @@ let row_status : u32 -> u32 -> u32 :=
       | 57 -> 3
       | _  -> 1
     | _  -> 1
+
+// Why the direct Coda compiler did not build a unit.
+let direct_reason := (
+  | no_direct_reason
+  | direct_memory
+  | direct_stack
+  | direct_memory_stack
+  | direct_out_of_fuel
+  | direct_refused (bytes, u32)
+)
+
+// The direct compiler's object or module, or why it left the unit to the generator.
+let direct_result := (
+  | direct_object  u32
+  | direct_skipped direct_reason
+)
+
+let direct_output : direct_result -> u32 :=
+  | result -> match result with
+    | direct_object out -> out
+    | direct_skipped _  -> 0
+
+// Attach a note behind the hint of a generator refusal row, so the user sees why
+// the direct compiler did not take the unit.
+let row_with_note : bytes -> direct_reason -> u32 -> u32 :=
+  | files why row -> (
+    let note := direct_note files why;
+    match length note with
+      | 0 -> row
+      | _ -> cat (slice row 0 (length row - 1)) (literal "\t") (append note (lf 0))
+  )
+
+let direct_note : bytes -> direct_reason -> u32 :=
+  | files why -> match why with
+    | no_direct_reason    -> 0
+    | direct_memory       -> literal "--memory chose the generator"
+    | direct_stack        -> literal "--stack chose the generator"
+    | direct_memory_stack -> literal "--memory and --stack chose the generator"
+    | direct_out_of_fuel -> literal
+      "the direct compiler did not take this unit: out of fuel after 50 billion steps"
+    | direct_refused (unit, verdict) -> refused_note files unit verdict
+
+let refused_note : bytes -> bytes -> u32 -> u32 :=
+  | files unit verdict -> (
+    let lead      := literal "the direct compiler did not take this unit: ";
+    let b         := buffer verdict;
+    let stop      := line_end b 0;
+    let at        := find_byte b 0 stop 64;
+    let has_place := match 0 < at with
+      | false -> false
+      | true  -> match at < stop with
+        | false -> false
+        | true  -> is_offset_digits b (at + 1) stop;
+    match has_place with
+      | false -> append lead (plain_note (verdict_line unit verdict))
+      | true  -> (
+        let detail := plain_note (slice verdict 0 at);
+        let offset := row_offset b (at + 1) stop 0;
+        let place  := match offset with
+          | 0 -> 0
+          | _ -> refusal_place files (joined_parts files) 0 0 offset;
+        match place with
+          | 0 -> append lead detail
+          | _ -> cat lead detail (append (literal " at ") place)
+      )
+  )
+
+// Whether b[i..stop) is a non-empty decimal offset of at most nine digits.
+let is_offset_digits : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match true with
+    | _ when stop < i + 1 -> false
+    | _ when 9 < stop - i -> false
+    | _                   -> all_digits b i stop
+
+let all_digits : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i < stop with
+    | false -> true
+    | true  -> match get (b, i) - 48 < 10 with
+      | false -> false
+      | true  -> all_digits b (i + 1) stop
+
+// Format a byte offset in the unit as PATH:LINE:COLUMN, or 0 if no file holds it.
+let refusal_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | files parts at start offset -> (
+    let path := load_word files at;
+    match path with
+      | 0 -> 0
+      | _ -> (
+        let source := load_word files (at + 4);
+        let texts  := texts_of source (load_word parts (at + 4));
+        let end    := part_end files parts at start;
+        let local  := offset - start;
+        match end - start < local with
+          | true  -> refusal_place files parts (at + 12) (end + 1) offset
+          | false -> (
+            let (shown, _)  := place_in_file texts (line_starts (0, 0)) local;
+            let point := chunk (shown, length source);
+            let (line, col) := source_position (buffer source) point;
+            let nums := cat (digits line) (literal ":") (digits col);
+            cat (plain_note path) (literal ":") nums
+          )
+      )
+  )
+
+// One-based line and character column of point in source, matching diagnostics.lyr.
+let source_position : bytes -> u32 -> (u32, u32) :=
+  | b point -> (
+    let (line, start) := line_of b 0 point 1;
+    (line, utf8_column b start point 1)
+  )
+
+let utf8_column : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i point col -> match i < point with
+    | false -> col
+    | true  -> match get (b, i) < 128 with
+      | true  -> utf8_column b (i + 1) point (col + 1)
+      | false -> (
+        let next := utf8_advance b i;
+        let step := match next = i with
+          | true  -> i + 1
+          | false -> next;
+        match point < step with
+          | true  -> col
+          | false -> utf8_column b step point (col + 1)
+      )
+
+// Keep a note free of TAB, LF and other control bytes so the row keeps its fields.
+let plain_note : u32 -> u32 :=
+  | text -> (
+    let n := length text;
+    let b := buffer text;
+    let w := alloc n;
+    let _ := copy_plain_note b w 0 n;
+    record_bytes w 0 n
+  )
+
+let copy_plain_note : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | src dst i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let c    := get (src, i);
+      let safe := match true with
+        | _ when c < 32  -> 63
+        | _ when c = 127 -> 63
+        | _              -> c;
+      let _ := put (dst, i, safe);
+      copy_plain_note src dst (i + 1) n
+    )

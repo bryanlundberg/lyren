@@ -33,9 +33,9 @@ let main :=
 - A call does not substitute a feature argument into a type yet. The checker
   reports `unsupported type` if a type that mentions `has f` leaves the scope of
   the binder `f`, even inside an option, a function or a record. For example,
-  [returning the test](../../tests/next/feature_escape.lyr) would give the
+  [returning the test](../../tests/next/features/feature_escape.lyr) would give the
   same evidence type to every call. The rule includes
-  [a default that fails with evidence](../../tests/next/feature_failure.lyr),
+  [a default that fails with evidence](../../tests/next/features/feature_failure.lyr),
   since constructing the record later can raise that failure. A match inside
   the scope can still return a Boolean.
 - `avx2` is the one feature with a name, since a name arrives with the first function that

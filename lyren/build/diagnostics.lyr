@@ -319,7 +319,7 @@ let hint_reach := (
 )
 
 // Resolve the message and its optional suffix once, before any output.
-let explanation := new (bytes, span, (u32, u32), hint_reach)
+let explanation := new (bytes, span, span, (u32, u32), hint_reach)
 
 let explain : record -> explanation :=
   | r -> (
@@ -334,17 +334,24 @@ let explain : record -> explanation :=
   )
 
 // A repository rule writes its own title after the position, then an
-// optional TAB and hint. lint_rows has already checked both.
+// optional TAB and hint. lint_rows has already checked both. A next-dialect
+// finding may add a second TAB and a note behind the hint.
 let rule_advice : bytes -> u32 -> u32 -> explanation :=
   | b start stop -> (
-    let tab  := find b start stop 9;
-    let hint := match tab with
-      | _ when tab = stop -> span (b, stop, 0)
-      | _                 -> span (b, tab + 1, stop - (tab + 1));
-    let reach := match tab with
-      | _ when tab < stop -> in_both
-      | _                 -> for_people;
-    explanation ("", hint, (start, tab - start), reach)
+    let tab1 := find b start stop 9;
+    let tab2 := match tab1 < stop with
+      | true  -> find b (tab1 + 1) stop 9
+      | false -> stop;
+    let hint := match tab1 < stop with
+      | true  -> span (b, tab1 + 1, tab2 - (tab1 + 1))
+      | false -> span (b, stop, 0);
+    let note := match tab2 < stop with
+      | true  -> span (b, tab2 + 1, stop - (tab2 + 1))
+      | false -> span (b, stop, 0);
+    let reach := match tab1 + 1 < tab2 with
+      | true  -> in_both
+      | false -> for_people;
+    explanation ("", hint, note, (start, tab1 - start), reach)
   )
 
 let builtin_advice : record -> u32 -> u32 -> explanation :=
@@ -358,7 +365,7 @@ let builtin_advice : record -> u32 -> u32 -> explanation :=
           | _             -> general;
         (span (words, 0, size words), reach_of kind n)
       );
-    explanation (title, hint, extra (r, n), reach)
+    explanation (title, hint, span ("", 0, 0), extra (r, n), reach)
   )
 
 let reach_of : u32 -> u32 -> hint_reach :=
@@ -428,12 +435,13 @@ let has_detail : u32 -> bool :=
   | _  -> false
 
 let json_line : (record, position, explanation) -> u32 :=
-  | (r, loc, explanation (title, hint, detail, reach)) -> (
+  | (r, loc, explanation (title, hint, note, detail, reach)) -> (
     let record (b, _, _) := r;
     let code       := json_code r;
     let path       := json_location (b, loc);
     let message    := json_message (b, title, detail);
     let suggestion := json_hint (reach, hint);
+    let more       := json_note note;
     emit "}\n"
   )
 
@@ -492,6 +500,14 @@ let json_hint : (hint_reach, span) -> u32 :=
     )
     | for_people -> 0
 
+let json_note : span -> u32 :=
+  | (span (b, start, n)) -> match n with
+    | 0 -> 0
+    | _ -> (
+      let label := emit ",\"note\":";
+      quote b start n
+    )
+
 // Resuming at a character boundary also works when offsets arrive out
 // of order. Only a different line invalidates the preceding blocks.
 let column_of : bytes -> u32 -> u32 -> u32 :=
@@ -532,12 +548,14 @@ let column_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   )
 
 let human : (record, position, explanation) -> u32 :=
-  | (r, position (point, row (start, line)), explanation (title, hint, detail, _)) -> (
+  | (r, position (point, row (start, line)), shown) -> (
     let record (b, _, _) := r;
+    let explanation (title, hint, note, detail, _) := shown;
     let path       := human_location b line (column_of b start point);
     let message    := human_message (r, title, detail);
     let context    := excerpt b start point (shown_end b start);
     let suggestion := help hint;
+    let more       := note_line note;
     write 10
   )
 
@@ -575,6 +593,14 @@ let help : span -> u32 :=
     | 0 -> 0
     | _ -> (
       let label := emit "\n  = help: ";
+      terminal b start n
+    )
+
+let note_line : span -> u32 :=
+  | (span (b, start, n)) -> match n with
+    | 0 -> 0
+    | _ -> (
+      let label := emit "\n  = note: ";
       terminal b start n
     )
 

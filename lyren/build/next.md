@@ -409,16 +409,15 @@ compiles it.
 Units inside the [direct Coda fragment](../coda/README.md) compile straight
 from checked terms through `next_coda`, `optimize`, and the host target
 (`x64_linux` to a compact static ELF on Linux, `aarch64_macos` to an arm64
-Mach-O object linked with the active SDK on Apple silicon) without passing
-through S0 or B0. The report of such a build ends with `through Coda`. If one of
-these filters refuses the unit with a line such as `unsupported type@12` or
-`limit steps@0`, the [S0 generator](../generate/README.md) compiles it.
-The generator also takes a program when `next_coda` exits 1 with its exact fuel
-message on stderr and no output or a partial Coda module. The driver discards
-the partial module. Other failures of `next_coda` stop the build with
-`The direct compiler failed in next_coda`. A later filter failure leaves another
-way to build and a message such as `Coda failed in optimize: G6@sum.0.2, so this
-program is built without it.` Such a line is a fault of Lyren and worth an issue.
+Mach-O object linked with the active SDK on Apple silicon) without S0 or B0.
+The build line ends with `through Coda`, or `through the generator` when the
+[S0 generator](../generate/README.md) compiles the unit after a filter refusal
+(`unsupported type@12`, `limit steps@0`). On generator `N38`/`N39`, a note names
+the refusal and its place, or the `--memory`/`--stack` flag.
+The generator also takes a unit when `next_coda` exits 1 with its exact fuel
+message on stderr and no output or a partial Coda module (discarded). Other
+failures of `next_coda` stop with `The direct compiler failed in next_coda`; a
+later filter failure logs `Coda failed in ...` (a fault of Lyren) and falls back.
 Both paths take `comptime` values from the [same tree](../interpret/stages.md).
 The direct path can read a `u64` literal there. Explicit `--memory` selects the
 generator. On Linux [Coda passes](../generate/program.md#through-coda) speed up

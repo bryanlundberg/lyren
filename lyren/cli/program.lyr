@@ -333,24 +333,43 @@ let native_unit : bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
   | files source (native_room (memory, stack)) log -> (
     let unit   := accepted_unit files source (native_aim 0);
     let plain  := valued_image files unit;
-    let object := match memory with
-      | asked_memory _ -> 0
+    let direct := match memory with
+      | asked_memory _ -> match stack with
+        | 0 -> direct_skipped direct_memory
+        | _ -> direct_skipped direct_memory_stack
       | usual_memory   -> match stack with
         | 0 -> coda_program unit (direct_image unit plain) log
-        | _ -> 0;
-    match object with
-      | 0 -> (
-        let table   := generated files next_collector "" [plain];
-        let input   := [memory_text memory, plain, table, solution unit];
-        let text    := generated files next_generator "P" input;
-        let bound   := assembled "bind" (append (joined_runtime text) text);
-        let program := lifted_program bound stack log;
-        match program with
-          | 0 when stack = 0 -> (assembled "link" bound, made)
-          | 0                -> (over_stack files source stack, made)
-          | _                -> (program, made)
-      )
-      | _ -> (object, made_through_coda)
+        | _ -> direct_skipped direct_stack;
+    match direct with
+      | direct_object object -> (object, made_through_coda)
+      | direct_skipped why   -> generated_unit files source
+        (native_room (memory, stack)) (log, why) (unit, plain)
+  )
+
+// lyr cost compares two units through the generator without attributing that choice to
+// --memory, which the command does not accept.
+let cost_unit : bytes -> u32 -> u32 :=
+  | files source -> (
+    let unit  := accepted_unit files source for_value;
+    let plain := valued_image files unit;
+    let (code, _) := generated_unit files source one_way (0, no_direct_reason)
+      (unit, plain);
+    code
+  )
+
+let generated_unit :
+  bytes -> u32 -> native_room -> (u32, direct_reason) -> (accepted, u32) ->
+    (u32, product_state) :=
+  | files source (native_room (memory, stack)) (log, why) (unit, plain) -> (
+    let table   := generated_after files why next_collector "" [plain];
+    let input   := [memory_text memory, plain, table, solution unit];
+    let text    := generated_after files why next_generator "P" input;
+    let bound   := assembled "bind" (append (joined_runtime text) text);
+    let program := lifted_program bound stack log;
+    match program with
+      | 0 when stack = 0 -> (assembled "link" bound, made_through_generator)
+      | 0                -> (over_stack files source stack, made_through_generator)
+      | _                -> (program, made_through_generator)
   )
 
 // The tree for next_coda, see coda_program.
@@ -363,16 +382,17 @@ let direct_image : accepted -> u32 -> u32 :=
     )
 
 // Try the direct Coda pipeline (lsp_check M -> next_coda P -> optimize ->
-// host target) on supported hosts. Return 0 for a unit that one of the filters
-// refuses, and on other hosts, so that native_unit goes on with next_generate.
+// host target) on supported hosts. Return direct_skipped with a reason for a unit
+// that one of the filters refuses, and on other hosts, so that native_unit goes on
+// with next_generate.
 // K retains each checked comptime node and appends its value. Only the
 // original node has a type mark. Both paths read the very same valued tree, but
 // next_coda keeps owners without a name itself, so it needs no names for them.
-let coda_program : accepted -> u32 -> u32 -> u32 :=
+let coda_program : accepted -> u32 -> u32 -> direct_result :=
   | unit plain log -> match record_byte (native_selector 0) 0 with
       | 69 -> coda_target "x64_linux"     "PE" unit plain log
       | 77 -> coda_target "aarch64_macos" "PM" unit plain log
-      | _  -> 0
+      | _  -> direct_skipped no_direct_reason
 
 // The program of a bound image through the passes of Coda, which make it several times
 // as fast as link does. It is 0 for one that asks more of the system than lift can
@@ -386,8 +406,8 @@ let lifted_program : u32 -> u32 -> u32 -> u32 :=
 // A request says what the module may ask of the system, see ../../coda/lift/README.md.
 let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | target request bound stack log -> match ask "lift" request [bound] with
-    | finished module -> lowered_coda target module stack log
-    | stopped verdict -> passed_over "lift" verdict
+    | finished module -> lowered_coda target module stack log |> direct_output
+    | stopped verdict -> passed_over "lift" verdict |> direct_output
 
 // Only the direct pipeline reads the marks.
 let native_aim : u32 -> unit_aim :=
@@ -396,30 +416,26 @@ let native_aim : u32 -> unit_aim :=
     | 77 -> for_program
     | _  -> for_value
 
-let coda_target : bytes -> bytes -> accepted -> u32 -> u32 -> u32 :=
+let coda_target : bytes -> bytes -> accepted -> u32 -> u32 -> direct_result :=
   | target request unit image log -> (
     let accepted (_, _, _, marks) := unit;
-    let marked := coda_answer "lsp_check" (end_of marks);
-    match marked with
-      | 0 -> 0
-      | _ -> checked_target target request [marked, image] log
+    match coda_answer "lsp_check" (end_of marks) with
+      | direct_skipped why   -> direct_skipped why
+      | direct_object marked -> checked_target target request [marked, image] log
   )
 
 // The request asks next_coda for a program. An E behind it says that the program is for
 // Linux on x86-64 and an M that it is for macOS, see ../coda/README.md.
-let checked_target : bytes -> bytes -> [u32] -> u32 -> u32 :=
-  | target request texts log -> (
-    let module := direct_program request texts;
-    match module with
-      | 0 -> 0
-      | _ -> lowered_coda target module 0 log
-  )
+let checked_target : bytes -> bytes -> [u32] -> u32 -> direct_result :=
+  | target request texts log -> match direct_program request texts with
+    | direct_skipped why   -> direct_skipped why
+    | direct_object module -> lowered_coda target module 0 log
 
 // A native program has a second compiler. The direct one can spend its
 // budget before writing anything or during the final Wire write. Only its
 // own complete fuel line and exit 1 identify that limit. The 10 MiB in
 // ../coda/memory.lyr give it 50 billion steps on both native hosts.
-let direct_program : bytes -> [u32] -> u32 :=
+let direct_program : bytes -> [u32] -> direct_result :=
   | request texts -> (
     let err := scratch_file 0;
     let tool_run (pid, dst) := start_tool_onto "next_coda" request texts err;
@@ -427,11 +443,11 @@ let direct_program : bytes -> [u32] -> u32 :=
     let reply  := read_fd dst;
     let reason := read_fd err;
     match status with
-      | 256 when spent_program reply reason -> 0
+      | 256 when spent_program reply reason -> direct_skipped direct_out_of_fuel
       | _ -> (
         let _ := log reason;
         match status with
-          | 0 -> reply
+          | 0 -> direct_object reply
           | _ -> match asks_for_depth request reply with
             | true  -> direct_program (deep_request request) texts
             | false -> coda_refusal "next_coda" reply
@@ -462,69 +478,70 @@ let spent_program : u32 -> u32 -> bool :=
     )
 
 // The program may take this many KiB of stack, or as many as it needs for 0.
-let lowered_coda : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | target module stack log -> (
-    let ready := passes_for target |> shared_coda log module;
-    match ready with
-      | 0 -> 0
-      | _ -> first_code target ready stack |> all_code target ready
-  )
+let lowered_coda : bytes -> u32 -> u32 -> u32 -> direct_result :=
+  | target module stack log ->
+    match passes_for target |> shared_coda log module with
+      | direct_skipped why  -> direct_skipped why
+      | direct_object ready -> first_code target ready stack |> all_code target ready
 
 // With this turn a lowerer can have 16 times the work, as `optimize` behind `wide`.
 // If it has not the budget for that, it ends without a word.
-let first_code : bytes -> u32 -> u32 -> u32 :=
+let first_code : bytes -> u32 -> u32 -> direct_result :=
   | target module stack ->
     match ask target "" [module, run_request widest_turn stack] with
-      | finished output -> output
+      | finished output -> direct_object output
       | stopped verdict -> match length verdict with
         | 0 -> pass_ask target [module, run_request 0 stack]
         | _ -> passed_over target verdict
 
 // A module can be too much for one run of the lowerer. Then the answer is a list of
 // numbers and what the next run needs, which gets it behind the module.
-let all_code : bytes -> u32 -> u32 -> u32 :=
-  | target module answer -> match answer with
-    | 0 -> 0
-    | _ when starts answer "[" ->
-      pass_ask target [module, answer] |> all_code target module
-    | _                        -> answer
+let all_code : bytes -> u32 -> direct_result -> direct_result :=
+  | target module result -> match result with
+    | direct_skipped why   -> direct_skipped why
+    | direct_object answer -> match starts answer "[" with
+      | true  -> pass_ask target [module, answer] |> all_code target module
+      | false -> direct_object answer
 
-let pass_ask : bytes -> [u32] -> u32 :=
+let pass_ask : bytes -> [u32] -> direct_result :=
   | target texts -> match ask target "" texts with
-    | finished output -> output
+    | finished output -> direct_object output
     | stopped verdict -> passed_over target verdict
 
-let coda_ask : bytes -> bytes -> [u32] -> u32 :=
+let coda_ask : bytes -> bytes -> [u32] -> direct_result :=
   | unit request texts -> ask unit request texts |> coda_answer unit
 
-let coda_answer : bytes -> filter_end -> u32 :=
+let coda_answer : bytes -> filter_end -> direct_result :=
   | unit end -> match end with
-    | finished output -> output
+    | finished output -> direct_object output
     | stopped verdict -> coda_refusal unit verdict
 
 // A filter refuses a unit in words, `unsupported type@12` or `limit steps@0`, and
 // then the generator takes it. Any other end is an error of the filter. The generator
 // would hide it, and units that the filter does not refuse may be wrong for the same
 // reason, so the build ends here.
-let coda_refusal : bytes -> u32 -> u32 :=
+let coda_refusal : bytes -> u32 -> direct_result :=
   | unit verdict -> match is_refusal verdict with
-    | true  -> 0
-    | false ->
-      append (literal "The direct compiler failed in ") (verdict_line unit verdict)
-        |> fatal 0 0
+    | true  -> direct_skipped (direct_refused (unit, verdict))
+    | false -> (
+      let _ := append (literal "The direct compiler failed in ")
+        (verdict_line unit verdict)
+        |> fatal 0 0;
+      direct_skipped no_direct_reason
+    )
 
 // The lifter, the passes and the lowerers read a module or an image that a filter wrote.
 // If one of them has an error, the program still has another way, which needs none of
 // them, so the user gets it. A line on stderr says so, and the tests take it for a
 // failure.
-let passed_over : bytes -> u32 -> u32 :=
+let passed_over : bytes -> u32 -> direct_result :=
   | unit verdict -> match is_refusal verdict with
-    | true  -> 0
+    | true  -> direct_skipped (direct_refused (unit, verdict))
     | false -> (
       let lead := literal "Coda failed in ";
       let rest := literal ", so this program is built without it.\n";
       let _    := log (cat lead (verdict_line unit verdict) rest);
-      0
+      direct_skipped no_direct_reason
     )
 
 let is_refusal : u32 -> bool :=
@@ -575,11 +592,15 @@ let unwritten_row : u32 -> u32 :=
     | _                         -> rows
 
 let generated : bytes -> bytes -> bytes -> [u32] -> u32 :=
-  | files unit request texts -> match ask unit request texts with
-      | finished output -> output
-      | stopped verdict -> match length verdict with
-        | 0 -> stopped_early unit
-        | _ -> explain files (refused_row verdict)
+  | files unit request texts ->
+    generated_after files no_direct_reason unit request texts
+
+let generated_after : bytes -> direct_reason -> bytes -> bytes -> [u32] -> u32 :=
+  | files why unit request texts -> match ask unit request texts with
+    | finished output -> output
+    | stopped verdict -> match length verdict with
+      | 0 -> stopped_early unit
+      | _ -> explain files (refused_row verdict |> row_with_note files why)
 
 // The checks accepted the unit, so a verdict on its S0 is about the generator,
 // and the place in it says nothing about the source.

@@ -89,7 +89,8 @@ and a `wasip3` profile. No task, no adapter and no other tool is needed for any,
 `optimize` changes nothing, for there is only one way. [`next_coda`](../coda/README.md) lowers the
 program itself if it can, and the line of the build ends in `through Coda` then. Any other
 program goes through the [generator](../generate/program.md) and the
-[lifter](../../coda/lift/README.md). [webassembly.lyr](../cli/webassembly.lyr) joins the
+[lifter](../../coda/lift/README.md), and its line ends in `through the generator`.
+[webassembly.lyr](../cli/webassembly.lyr) joins the
 filters. The other profiles for WebAssembly refuse such a target.
 
 | | |

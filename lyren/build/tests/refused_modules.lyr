@@ -1,8 +1,8 @@
 // What lyr does if a filter of Coda refuses a unit, and with a log of `optimize` that another
 // build left, for .x/cli_tests.lyr.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes, get, size)
 
 // A filter of Coda that refuses each module leaves the program to link, and nobody asks
 // for the module once more.
@@ -313,3 +313,208 @@ let spent_proof : u32 -> u32 -> u32 -> u32 :=
     let place  := "\"line\":2,\"column\":5,\"offset\":15,";
     ensure (contains both 0 place) "Wrong fuel location.\n"
   )
+
+// When the direct compiler refuses a unit or a flag chooses the generator, an N39
+// finding from the generator carries a note naming the cause and its place.
+let refusal_notes : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let head := literal "let env.core.num.(u32)\n";
+    let body := literal "let {pub} pick : u32 -> u32 := | n -> n\n";
+    let tail := literal "let env.module := env.demo.cause\n";
+    let _    := save (join dir (literal "cause.lyr")) (cat head body tail);
+    let _    := save (join dir (literal "frame.lyr")) (wide_frame_source 0);
+    let _    := direct_place_note dir driver;
+    let _    := nowhere_and_utf8_notes dir driver;
+    let _    := flag_choice_notes dir driver;
+    let _    := fuel_and_pass_notes dir driver;
+    let _    := wasi_and_cost_notes dir driver;
+    generator_json_report dir driver
+  )
+
+let wide_frame_source : u32 -> u32 :=
+  | _ -> (
+    let head := literal "let env.core.num.(u32, u64)\nlet env.demo.cause.(pick)\n\n";
+    let sig  := literal "let wide : u64 -> u64 :=\n  | n -> (\n";
+    let b1   := literal "    let a0 := n + 1; let a1 := n + 2; let a2 := n + 3;\n";
+    let b2   := literal "    let a3 := n + 4; let a4 := n + 5; let a5 := n + 6;\n";
+    let b3   := literal "    let a6 := n + 7; let a7 := n + 8; let a8 := n + 9;\n";
+    let b4   := literal "    let a9 := n + 10; let a10 := n + 11; let a11 := n + 12;\n";
+    let b5   := literal "    let a12 := n + 13; let a13 := n + 14;\n";
+    let b6   := literal "    let a14 := n + 15; let a15 := n + 16;\n";
+    let b7   := literal "    let a16 := n + 17; let a17 := n + 18;\n";
+    let b8   := literal "    let a18 := n + 19; let a19 := n + 20;\n";
+    let b9   := literal "    let a20 := n + 21; let a21 := n + 22;\n";
+    let b10  := literal "    let a22 := n + 23; let a23 := n + 24;\n";
+    let s1   := literal "    a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7\n";
+    let s2   := literal "      + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15\n";
+    let s3 := literal "      + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23\n  )\n\n";
+    let main := literal "let main :=\n  | () -> wide (u64 (pick 1))\n";
+    let p1   := cat (cat b1 b2 b3) (cat b4 b5 b6) (cat b7 b8 b9);
+    let p2   := cat b10 (cat s1 s2 s3) main;
+    cat head sig (append p1 p2)
+  )
+
+let direct_place_note : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let say  := literal "cat > /dev/null\\necho unsupported clauses@33\\nexit 1\\n";
+    let _    := command dir (other_filter "next_coda" say driver);
+    let mute := join dir (literal "mute/lyr");
+    let args := "\tbuild\t--dialect\tfull\tcause.lyr\tframe.lyr";
+    let err  := check_result dir (append mute (literal args)) 3;
+    let lead := literal "  = note: the direct compiler did not take this unit: ";
+    let full := append lead (literal "unsupported clauses at cause.lyr:2:11\n");
+    let _    := ensure (contains (buffer err) 0 "frame.lyr:") "Wrong N39 file.\n";
+    let _    := ensure (has_record err full) "Missing refusal note.\n";
+    let ai   := append mute (append (literal "\t--ai") (literal args));
+    let json := check_result dir ai 3;
+    let key  := literal "\"note\":\"the direct compiler did not take this unit: ";
+    let pair := append key (literal "unsupported clauses at cause.lyr:2:11\"");
+    ensure (has_record json pair) "Missing JSON refusal note.\n"
+  )
+
+// Offset 0 means no source place, so multi-file units never blame their first import.
+// UTF-8 columns and CRLF line breaks match diagnostics.lyr.
+let nowhere_and_utf8_notes : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let say  := literal "cat > /dev/null\\necho limit steps@0\\nexit 1\\n";
+    let _    := command dir (other_filter "next_coda" say driver);
+    let mute := join dir (literal "mute/lyr");
+    let args := "\tbuild\t--dialect\tfull\tcause.lyr\tframe.lyr";
+    let err  := check_result dir (append mute (literal args)) 3;
+    let lead := literal "  = note: the direct compiler did not take this unit: ";
+    let zero := append lead (literal "limit steps\n");
+    let _    := ensure (has_record err zero) "Wrong @0 refusal note.\n";
+    let _    := save (join dir (literal "utf8.lyr")) (utf8_crlf_source 0);
+    let utf  := literal "cat > /dev/null\\necho unsupported clauses@81\\nexit 1\\n";
+    let _    := command dir (other_filter "next_coda" utf driver);
+    let ucmd := append mute (literal "\tbuild\t--dialect\tfull\tutf8.lyr");
+    let uerr := check_result dir ucmd 3;
+    let want := append lead (literal "unsupported clauses at utf8.lyr:4:19\n");
+    ensure (has_record uerr want) "Wrong UTF-8/CRLF refusal place.\n"
+  )
+
+let utf8_crlf_source : u32 -> u32 :=
+  | _ -> (
+    let h1   := literal "let env.core.num.(u64)\r\nlet wide : u64 -> u64 :=\r\n";
+    let h2   := literal "  | n -> (\r\n    let _ := \"\xc3\xa9\"; let a0 := n + 1;\r\n";
+    let b1   := literal "    let a1 := n + 2; let a2 := n + 3; let a3 := n + 4;\r\n";
+    let b2   := literal "    let a4 := n + 5; let a5 := n + 6; let a6 := n + 7;\r\n";
+    let b3   := literal "    let a7 := n + 8; let a8 := n + 9; let a9 := n + 10;\r\n";
+    let b4   := literal "    let a10 := n + 11; let a11 := n + 12;\r\n";
+    let b5   := literal "    let a12 := n + 13; let a13 := n + 14;\r\n";
+    let b6   := literal "    let a14 := n + 15; let a15 := n + 16;\r\n";
+    let b7   := literal "    let a16 := n + 17; let a17 := n + 18;\r\n";
+    let b8   := literal "    let a18 := n + 19; let a19 := n + 20;\r\n";
+    let b9   := literal "    let a20 := n + 21; let a21 := n + 22;\r\n";
+    let b10  := literal "    let a22 := n + 23; let a23 := n + 24;\r\n";
+    let s1   := literal "    a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7\r\n";
+    let s2   := literal "      + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15\r\n";
+    let s3   := literal "      + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23\r\n";
+    let main := literal "  )\r\n\r\nlet main :=\r\n  | () -> wide 1\r\n";
+    let p1   := cat (cat h1 h2 b1) (cat b2 b3 b4) (cat b5 b6 b7);
+    let p2   := cat (cat b8 b9 b10) (cat s1 s2 s3) main;
+    append p1 p2
+  )
+
+let flag_choice_notes : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let base := literal "\tbuild\t--dialect\tfull\t";
+    let pair := literal "\tcause.lyr\tframe.lyr";
+    let mcmd := cat driver base (append (literal "--memory\t16") pair);
+    let m    := check_result dir mcmd 3;
+    let mw   := "  = note: --memory chose the generator\n";
+    let _    := ensure (contains (buffer m) 0 mw) "Missing --memory note.\n";
+    let scmd := cat driver base (append (literal "--stack\t64") pair);
+    let s    := check_result dir scmd 3;
+    let sw   := "  = note: --stack chose the generator\n";
+    let _    := ensure (contains (buffer s) 0 sw) "Missing --stack note.\n";
+    let both := literal "--memory\t16\t--stack\t64";
+    let ms   := check_result dir (cat driver base (append both pair)) 3;
+    let msw  := "  = note: --memory and --stack chose the generator\n";
+    ensure (contains (buffer ms) 0 msw) "Missing --memory and --stack note.\n"
+  )
+
+let fuel_and_pass_notes : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let drain := literal "cat > /dev/null\\n";
+    let line := literal "echo \"next_coda: Out of fuel after 50 billion steps\" >&2\\n";
+    let stop := cat drain line (literal "exit 1\\n");
+    let _    := command dir (other_filter "next_coda" stop driver);
+    let mute := join dir (literal "mute/lyr");
+    let args := literal "\tbuild\t--dialect\tfull\tcause.lyr\tframe.lyr";
+    let fuel := check_result dir (append mute args) 3;
+    let msg  := literal "  = note: the direct compiler did not take this unit: ";
+    let want := append msg (literal "out of fuel after 50 billion steps\n");
+    let _    := ensure (has_record fuel want) "Missing fuel note.\n";
+    let _    := refuse_modules dir driver "optimize";
+    let opt  := check_result dir (append mute args) 3;
+    let pass := append msg (literal "optimize: unsupported size\n");
+    ensure (has_record opt pass) "Missing optimize refusal note.\n"
+  )
+
+// Full-dialect wasip1 fallback reports through the generator and carries refusal notes,
+// and lyr cost (which forces the generator internally) omits any --memory note.
+let wasi_and_cost_notes : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let home := join dir (literal "wasi_gen");
+    let _    := command dir (literal "rm\t-rf\twasi_gen");
+    let _    := command dir (literal "mkdir\t-p\twasi_gen/app");
+    let r1   := literal "let env.std.build.(member, profile, wasip1, workspace)\n";
+    let r2 := literal "let {pub} w := workspace (members := [member (name := \"app\", ";
+    let r3 := literal "path := \"app\")], profiles := [profile (name := \"web\", ";
+    let r4 := literal "backend := wasip1 ())])\n";
+    let root := cat (append r1 r2) r3 r4;
+    let pkg  := cat (literal "let env.std.build.(binary, full, package)\n")
+      (literal "let {pub} app := package (targets := [binary (name := \"list\"), ")
+      (literal "binary (name := \"wide\")], dialect := full)\n");
+    let _    := save (join home (literal ".config.lyr"))     root;
+    let _    := save (join home (literal "app/.config.lyr")) pkg;
+    let _    := save (join home (literal "app/list.lyr")) (listed_number    "8");
+    let _    := save (join home (literal "app/wide.lyr")) (utf8_crlf_source 0);
+    let ccmd := append driver (literal "\tcost\tapp/wide.lyr\tapp/wide.lyr");
+    let cerr := check_result home ccmd 3;
+    let cb   := buffer cerr;
+    let _    := ensure (contains cb 0 "warning[N39]") "Expected N39 from lyr cost.\n";
+    let _    := match contains cb 0 "= note:" with
+      | true  -> fail "Unexpected note from lyr cost.\n"
+      | false -> 0;
+    let utf  := literal "cat > /dev/null\\necho unsupported clauses@81\\nexit 1\\n";
+    let _    := command dir (other_filter "next_coda" utf driver);
+    let mute := join dir (literal "mute/lyr");
+    let lcmd := append mute (literal "\tbuild\t//app:list\t--profile\tweb");
+    let ok   := check_result home lcmd 0;
+    let _    := ensure (contains (buffer ok) 0 " bytes through the generator\n")
+      "Missing WASI generator build report.\n";
+    let wcmd := append mute (literal "\tbuild\t//app:wide\t--profile\tweb");
+    let err  := check_result home wcmd 3;
+    let lead := literal "  = note: the direct compiler did not take this unit: ";
+    let _ := ensure (has_record err (append lead (literal "unsupported clauses at ")))
+      "Missing WASI refusal note.\n";
+    ensure (contains (buffer err) 0 "wide.lyr:4:19\n") "Wrong WASI refusal place.\n"
+  )
+
+let generator_json_report : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let src  := literal "let main :=\n  | () -> 5\n";
+    let _    := save (join dir (literal "gen_ai.lyr")) src;
+    let head := literal "\t--ai\tbuild\t--dialect\tfull\t";
+    let tail := literal "--memory\t16\tgen_ai.lyr\t--out\t/dev/null";
+    let out  := check_result dir (cat driver head tail) 0;
+    ensure (contains (buffer out) 0 "\"through\":\"generator\"")
+      "Missing generator JSON report.\n"
+  )
+
+let has_record : u32 -> u32 -> bool :=
+  | hay needle -> has_span (buffer hay) (length hay) 0 (buffer needle) (length needle)
+
+let has_span : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | hay hlen i needle nlen -> match true with
+    | _ when hlen < i + nlen             -> false
+    | _ when span_eq hay i needle 0 nlen -> true
+    | _                                  -> has_span hay hlen (i + 1) needle nlen
+
+let span_eq : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | hay i needle j nlen -> match nlen - j with
+    | 0 -> true
+    | _ when get (hay, i) = get (needle, j) -> span_eq hay (i + 1) needle (j + 1) nlen
+    | _                                     -> false

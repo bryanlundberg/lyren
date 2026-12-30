@@ -95,25 +95,23 @@ let wasm_writer : wasm_form -> bytes :=
 
 let wasm_unit : wasm_form -> u32 -> bytes -> u32 -> (u32, product_state) :=
   | form target files source -> (
-    let unit   := accepted_unit files source for_program;
-    let plain  := valued_image files unit;
-    let direct := direct_module form unit plain |> short_wasm form;
-    match direct with
-      | 0 -> (
-        let wasm := generated_wasm form target files unit plain;
-        (wasm, made)
+    let unit  := accepted_unit files source for_program;
+    let plain := valued_image files unit;
+    match direct_module form unit plain |> short_wasm form with
+      | direct_object direct -> (direct, made_through_coda)
+      | direct_skipped why   -> (
+        let wasm := generated_wasm form target files why unit plain;
+        (wasm, made_through_generator)
       )
-      | _ -> (direct, made_through_coda)
   )
 
 // The I stands for WASI and the J for a component, as the M of coda_program does for macOS.
-let direct_module : wasm_form -> accepted -> u32 -> u32 :=
+let direct_module : wasm_form -> accepted -> u32 -> direct_result :=
   | form unit image -> (
     let accepted (_, _, _, marks) := unit;
-    let marked := coda_answer "lsp_check" (end_of marks);
-    match marked with
-      | 0 -> 0
-      | _ -> (
+    match coda_answer "lsp_check" (end_of marks) with
+      | direct_skipped why   -> direct_skipped why
+      | direct_object marked -> (
         let request := match form with
           | command_module -> "PI"
           | _              -> "PJ";
@@ -124,13 +122,14 @@ let direct_module : wasm_form -> accepted -> u32 -> u32 :=
 // A module takes its whole memory when it starts, so it has 32 MiB, as that of next_coda.
 let wasm_memory := asked_memory 25
 
-let generated_wasm : wasm_form -> u32 -> bytes -> accepted -> u32 -> u32 :=
-  | form target files unit plain -> (
-    let table := generated files "next_collect" "" [plain];
+let generated_wasm :
+  wasm_form -> u32 -> bytes -> direct_reason -> accepted -> u32 -> u32 :=
+  | form target files why unit plain -> (
+    let table := generated_after files why "next_collect" "" [plain];
     let input := [memory_text wasm_memory, plain, table, solution unit];
     // A WASI command has one worker. The generator still evaluates the
     // scope count and checks each submission before running it locally.
-    let text := generated files "next_generate" "C" input;
+    let text := generated_after files why "next_generate" "C" input;
     match asks_workers text with
       | true  -> broken_wasm "next_generate" (literal "a command asked for workers")
       | false -> (
@@ -204,21 +203,21 @@ let no_names : bytes :=
 let no_system : bytes :=
   " needs channels or other programs. WebAssembly has neither yet."
 
-// 0 for no module, and for one that a tool of Coda refuses.
-let short_wasm : wasm_form -> u32 -> u32 :=
-  | form module -> match module with
-    | 0 -> 0
-    | _ -> match improved_coda 0 module "small\n" with
-      | 0     -> 0
-      | ready -> written_wasm form ready
+// A module of the direct compiler, or why a tool of Coda refused it.
+let short_wasm : wasm_form -> direct_result -> direct_result :=
+  | form result -> match result with
+    | direct_skipped why   -> direct_skipped why
+    | direct_object module -> match improved_coda 0 module "small\n" with
+      | direct_skipped why  -> direct_skipped why
+      | direct_object ready -> written_wasm form ready
 
-let written_wasm : wasm_form -> u32 -> u32 :=
+let written_wasm : wasm_form -> u32 -> direct_result :=
   | form ready -> (
     let writer := wasm_writer form;
     match ask writer (wasm_line form) (wasm_texts form ready) with
-      | finished wasm   -> wasm
+      | finished wasm   -> direct_object wasm
       | stopped verdict -> match lacks_interface form verdict with
-        | true  -> 0
+        | true  -> direct_skipped (direct_refused (writer, verdict))
         | false -> coda_refusal writer verdict
   )
 
@@ -243,7 +242,7 @@ let wasm_texts : wasm_form -> u32 -> [u32] :=
     | _                  -> [module]
 
 let last_wasm : wasm_form -> bytes -> u32 -> u32 :=
-  | form line module -> match improved_coda 0 module "small\n" with
+  | form line module -> match improved_coda 0 module "small\n" |> direct_output with
     | 0     -> broken_wasm "optimize" (literal "no answer")
     | ready -> match ask (wasm_writer form) line (wasm_texts form ready) with
       | finished wasm   -> wasm
