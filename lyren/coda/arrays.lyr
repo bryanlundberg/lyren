@@ -39,37 +39,11 @@ let coda_is_stack_array : bytes -> bytes -> u32 -> bool :=
       | means_local _    -> false
       | means_declared _ -> false
 
-// Lower `stack.array t n`: allocate zero-initialized frame storage.
-// Frame bytes are reused across calls, so `fill` explicitly zeroes them.
-let lower_stack_array : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | e f ty at -> (
-    let len := index_of e ty;
-    match true with
-      | _ when opposite (type_kind e ty = type_array) ->
-        (unsupported e missing_type_form at, 0)
-      | _ when opposite (closed_index len) ->
-        (unsupported e missing_type_form at, 0)
-      | _ -> (
-        let elem   := resolve e (type_first e ty);
-        let stride := coda_layout_size  e elem at;
-        let align  := coda_layout_align e elem at;
-        let total  := fr_array_bytes e len stride at;
-        match true with
-          | _ when elaborate_failed e -> (0, 0)
-          | _ when total = 0          -> ir_vlist_one e f (emit_const32 e f 0 at) at
-          | _ -> (
-            let addr := fr_alloc_slot e f total align at;
-            let _    := emit_fill e f addr (emit_const32 e f 0 at)
-              (emit_const32 e f total at) at;
-            ir_vlist_one e f addr at
-          )
-      )
-  )
-
-// Lower an array literal `[e0, e1, ...]` into frame storage.
-let lower_array_lit : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f node at -> (
-    let ty  := coda_node_type b e node;
+// A stack array has no literal node. Its frame bytes can be left from an
+// earlier call, so clear them before the first read.
+let lower_array_at :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node ty digits at -> (
     let len := index_of e ty;
     match true with
       | _ when opposite (type_kind e ty = type_array) ->
@@ -85,13 +59,17 @@ let lower_array_lit : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
           | _ when elaborate_failed e -> 0
           | _ when total = 0          -> emit_const32 e f 0 at
           | _                         -> fr_alloc_slot e f total align at;
-        let inner := first_child b node;
-        let first := match node_kind b inner = tree_tuple with
-          | true  -> first_child b inner
-          | false -> inner;
-        let mark := dr_mark f;
-        let _    := lower_array_elems b e f first elem addr 0 stride at;
-        let _    := dr_disarm_inflight f mark;
+        let _ := match true with
+          | _ when elaborate_failed e -> 0
+          | _ when 0 < node  -> (
+            let mark  := dr_mark f;
+            let first := table_first b node;
+            let _     := lower_array_elems b e f first elem addr 0 stride digits at;
+            dr_disarm_inflight f mark
+          )
+          | _ when total = 0 -> 0
+          | _ -> emit_fill e f addr (emit_const32 e f 0 at)
+            (emit_const32 e f total at) at;
         match true with
           | _ when elaborate_failed e            -> (0, 0)
           | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
@@ -100,12 +78,14 @@ let lower_array_lit : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   )
 
 let lower_array_elems :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f item elem base off stride at -> match item with
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f item elem base off stride digits at -> match item with
     | 0 -> 0
     | _ when elaborate_failed e -> 0
     | _ -> (
-      let (vs, vc) := lower_array_item b e f item elem at;
+      let (vs, vc) := match digits with
+        | true  -> lower_number b e f (unwrapped b item) elem at
+        | false -> lower_array_item b e f item elem at;
       match true with
         | _ when elaborate_failed e            -> 0
         | _ when ir_blk_ended f (ir_cur_blk f) -> 0
@@ -113,7 +93,7 @@ let lower_array_elems :
           let _ := heap_store_value e f elem base off vs at;
           let _ := dr_push_inflight e f elem vs vc at;
           lower_array_elems b e f (next_sibling b item) elem base
-            (off + stride) stride at
+            (off + stride) stride digits at
         )
     )
 

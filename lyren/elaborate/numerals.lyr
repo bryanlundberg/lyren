@@ -263,7 +263,7 @@ let check_number_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     match local with
       | 0 -> (
         let given := synth b e node how;
-        match meets_expected e expected given with
+        match meets_number_use b e node expected given how with
           | true  -> true
           | false -> blame_quotient b e node expected given
       )
@@ -413,8 +413,8 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
   )
 
 // A declaration without a signature whose type is that of its numerals, or an array of
-// them, leaves the type open where it ends. Its uses give it one type, as those of a
-// local would, and the end of the unit checks each numeral and gives the default.
+// them, leaves the stored type open where it ends. The end of the unit checks
+// each numeral at that width and gives the default where no use fixed it.
 // The last byte of the record then says that the uses of a declaration share it.
 let for_uses := 2
 
@@ -512,8 +512,7 @@ let each_kept : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
       each_kept b e (t + 16) walk
     )
 
-// Uses that met another width shared the type, so a numeral outside the one that they
-// agree on is a type error at the numeral.
+// A numeral outside the stored width is a type error at the numeral.
 let kept_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
   | b e t walk -> match walk with
     | check_values -> fits_kept b e t
@@ -531,3 +530,62 @@ let fits_kept : bytes -> bytes -> u32 -> u32 :=
       | _ when numeral_holds b e numeral ty -> 0
       | _ -> reject_numeral e ty (node_start b numeral)
   )
+
+// Keep the first width for storage. A consuming use at another integer width
+// gets a row on the name, leaving the declaration and earlier uses untouched.
+let meets_number_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node expected given how -> (
+    let target := resolve e expected;
+    let stored := resolve e given;
+    let inner  := unwrapped b node;
+    let digits := match true with
+      | _ when elaborate_failed e           -> 0
+      | _ when opposite (how = use_consume) -> 0
+      | _ when opposite (node_kind b inner = tree_name)   -> 0
+      | _ when opposite (different_width e target stored) -> 0
+      | _ when 0 < find_local b e inner -> 0
+      | _                               -> open_digits b e (find_declaration b e inner);
+    match digits with
+      | 0 -> meets_expected e expected given
+      | _ -> (
+        let want := integer_element e target;
+        match digits_fit b e digits want with
+          | false -> meets_expected e expected given
+          | true  -> (
+            let _ := mark_type e inner target;
+            let _ := mark_type e node  target;
+            0 < defer b e (types_numeral inner) want
+          )
+      )
+  )
+
+let open_digits : bytes -> bytes -> u32 -> u32 :=
+  | b e found -> match found with
+    | 0 -> 0
+    | n -> match kept_for_uses e (numeral_element e (declaration_type e (n - 1))) with
+      | false -> 0
+      | true  -> declared_digits b e (n - 1) (declaration_count e)
+
+let digits_fit : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e digits want -> match node_kind b digits with
+    | 29 -> (
+      let inner := first_child b digits;
+      let first := match node_kind b inner = tree_tuple with
+        | true  -> first_child b inner
+        | false -> inner;
+      elements_fit b e first want
+    )
+    | _ when numeral_holds b e digits want -> true
+    | _ -> 0 < reject_numeral e want (node_start b digits)
+
+let elements_fit : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e item want -> match item with
+    | 0 -> true
+    | _ -> (
+      let literal := unwrapped b item;
+      match true with
+        | _ when opposite (numeral_node b literal) -> false
+        | _ when opposite (numeral_holds b e literal want) ->
+          0 < reject_numeral e want (node_start b literal)
+        | _ -> elements_fit b e (next_sibling b item) want
+    )

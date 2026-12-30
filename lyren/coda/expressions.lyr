@@ -100,8 +100,9 @@ let lower_node_kind : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32
       | 27 -> finish_tail e f (lower_prefix b e f node at) tail
       | 28 when 0 < load_word f fr_timer_off -> (unsupported e missing_expression at, 0)
       | 28 -> lower_scope b e f node tail at
-      | 29 -> finish_tail e f (lower_array_lit b e f node at) tail
-      | 30 -> finish_tail e f (lower_index     b e f node at) tail
+      | 29 -> finish_tail e f
+        (lower_array_at b e f node (coda_node_type b e node) false at) tail
+      | 30 -> finish_tail e f (lower_index b e f node at) tail
       | 31 -> lower_try b e f node tail at
       | _  -> (
         let _ := unsupported e missing_expression at;
@@ -120,24 +121,9 @@ let lower_name : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
         )
       | means_local binder   -> lower_local_var b e f node binder tail at
       | means_declared index -> match declaration_kind e index with
-        | 2 -> (
-          let (fn_id, fn_ty, arity) := inst_for_value b e f node index at;
-          finish_tail e f (lower_decl_value b e f fn_id fn_ty arity at) tail
-        )
-        | 5 -> (
-          let (fn_id, fn_ty, arity) := inst_for_value b e f node index at;
-          finish_tail e f (lower_decl_value b e f fn_id fn_ty arity at) tail
-        )
-        | 3 -> (
-          let _ := inst_enqueue_mono e f index at;
-          match true with
-            | _ when dr_taking f -> lower_direct_call b e f index 0 0 0 0 0
-              (coda_node_type b e node) 0 tail at
-            | _ when fr_place_bytes e index at = 0 ->
-              lower_direct_call b e f index 0 0 0 0 0
-                (coda_node_type b e node) 0 tail at
-            | _ -> lower_lent_constant b e f node index tail at
-        )
+        | 2 -> lower_function_use b e f node index tail at
+        | 5 -> lower_function_use b e f node index tail at
+        | 3 -> lower_constant_use b e f node index tail at
         | 7 -> finish_tail e f (lower_nullary_ctor b e f node index at) tail
         | _ -> (
           let _ := unsupported e missing_expression at;
@@ -147,6 +133,13 @@ let lower_name : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
         let _ := unsupported e missing_expression at;
         (0, 0)
       )
+
+let lower_function_use :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node index tail at -> (
+    let (fn_id, fn_ty, arity) := inst_for_value b e f node index at;
+    finish_tail e f (lower_decl_value b e f fn_id fn_ty arity at) tail
+  )
 
 let lower_local_var :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
@@ -385,7 +378,7 @@ let lower_let_bind_val :
       )
       | _ -> (
         let (vs, vc) := match coda_is_stack_array b e inner with
-          | true  -> lower_stack_array e f ty (node_start b inner)
+          | true  -> lower_array_at b e f 0 ty false (node_start b inner)
           | false -> lower_made b e f inner ty;
         let is_wild := match next_sibling b pat with
           | 0 -> wildcard b pat

@@ -27,8 +27,9 @@ after the tree image and the generator after its table. After `LTR9` comes a cou
 names its node and the nominal declaration whose unit entry it runs. A dictionary place
 names its node and the name chosen for it. Next come the node and type of each numeral
 checked against a type or given one by its uses or by default. A local name in this list
-reads the bound numeral at the indicated integer width, and the name of a declaration
-that [varies](fractions.md#declarations-that-vary) its value at that type. A zero ends
+reads the bound numeral at the indicated integer width. On a declaration use,
+an integer width applies to the numeral or to every element of its literal array.
+A [fraction](fractions.md#declarations-that-vary) takes its indicated type. A zero ends
 the list. Next comes each product and each numeral that makes a value of the type
 [expected](products.md#expected-records) and the name node of the declaration of that
 type. Between these rows stands each name of a declared overload set, or of a type with
