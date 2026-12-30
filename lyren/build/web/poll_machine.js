@@ -39,10 +39,11 @@ function reserve(words, index, request) {
   }
 }
 
-function park(words, index, request, signal) {
+function park(host, index, request) {
+  const { words, signal } = host
   const state = Atomics.load(words, index)
   if (!busy(state, request)) return
-  if (!Atomics.waitAsync) return new Promise(resolve => setTimeout(resolve, 1))
+  if (!Atomics.waitAsync) return host.timeout(1, signal)
   // A release between load and wait returns "not-equal" immediately.
   const wait = Atomics.waitAsync(words, index, state)
   if (!wait.async || !signal) return wait.value
@@ -73,7 +74,7 @@ async function drive(module, host, snapshot) {
       case 8: return Atomics.exchange(host.words, a, b)
       case 9: return reserve(host.words, a, b)
       case 10:
-        pending = park.bind(null, host.words, a, b, host.signal)
+        pending = park.bind(null, host, a, b)
         return host.renew
       case 11: {
         const { words } = host

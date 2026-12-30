@@ -284,6 +284,64 @@ test('local mutexes work without shared memory when Workers are disabled', async
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
 })
 
+test('cancelling a lock wait clears its retry timer', { timeout: 10000 }, async t => {
+  const wasm = build('retryLock', 'workers', source('workers'))
+  const { run } = await driver('retryLock')
+  const stop = new AbortController()
+  const { load, waitAsync } = Atomics
+  const started = t.mock.method(Worker.prototype, 'postMessage')
+  const clear = t.mock.method(globalThis, 'clearTimeout')
+  const schedule = setTimeout
+  const parked = Promise.withResolvers()
+  let held, timer
+  t.after(() => {
+    Atomics.waitAsync = waitAsync
+    stop.abort()
+    clearTimeout(timer)
+  })
+  Atomics.waitAsync = undefined
+  // Hold the lock before the parent's first acquisition after a spawn.
+  t.mock.method(Atomics, 'load', (words, index) => {
+    if (!held && started.mock.callCount()) {
+      assert.equal(Atomics.compareExchange(words, index, 0, 1), 0)
+      held = { words, index }
+    }
+    return load(words, index)
+  })
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (!held || timer) return schedule(fn, ms, ...args)
+    timer = schedule(fn, 60000, ...args)
+    parked.resolve()
+    return timer
+  })
+  const task = run({ wasm, maxWorkers: 1, signal: stop.signal })
+  await parked.promise
+  stop.abort(new Error('cancelled'))
+  await assert.rejects(task, error => error === stop.signal.reason)
+  assert.equal(load(held.words, held.index), 1)
+  assert.ok(clear.mock.calls.some(call => call.arguments[0] === timer))
+})
+
+test('a child retries a lock without waitAsync', { timeout: 10000 }, async () => {
+  const wasm = build('childRetry', 'workers', source('workers'))
+  const path = dir + '/childRetry.worker.js'
+  // Make the first acquisition wait for a turn of the child's event loop.
+  writeFileSync(path, `
+    {
+      Atomics.waitAsync = undefined
+      const load = Atomics.load
+      Atomics.load = (words, index) => {
+        Atomics.load = load
+        if (Atomics.compareExchange(words, index, 0, 1)) throw new Error('already held')
+        setImmediate(() => Atomics.store(words, index, 0))
+        return load(words, index)
+      }
+    }
+  ` + readFileSync(path, 'utf8'))
+  const { run } = await driver('childRetry')
+  assert.equal(await run({ wasm, maxWorkers: 1 }), 'value ((31, 2, 3), (31, 5, 6))\n')
+})
+
 test('only the last shared reader wakes a parked writer', async t => {
   const tasks = readFileSync('tests/compiler/program/rw_tasks.lyr', 'utf8')
   const wasm = build('readers', 'workers', `let env.core.(

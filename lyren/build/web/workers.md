@@ -208,6 +208,7 @@ arrives immediately.
 
 Before parking, reload the state and check that it still conflicts. Pass
 that observed state to [`Atomics.waitAsync`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/waitAsync).
-An intervening release can return immediately. The generated host uses a
-short asynchronous timer on engines without this API. Never block the
-browser's main thread on a lock.
+An intervening release can return immediately. On engines without this
+API, the generated host retries after a short timer. Cancelling the
+parent clears its pending timer and leaves the lock with its owner.
+Never block the browser's main thread on a lock.

@@ -119,6 +119,7 @@ export async function run({
   const host = {
     signal,
     renew,
+    timeout,
     // The parent can pin a lock before the first child receives its snapshot.
     get words() {
       return lockTable ??= new Int32Array(new SharedArrayBuffer(512 * 176))

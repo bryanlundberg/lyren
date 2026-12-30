@@ -1,5 +1,8 @@
 let ready = false
 
+// The parent cancels its own retry timer. Termination clears the child's.
+const timeout = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 // Keep the message port live while Atomics.waitAsync is pending.
 async function child(message, reply) {
   if (!ready) {
@@ -9,7 +12,8 @@ async function child(message, reply) {
   }
   const { id, module, words, snapshot, renew } = message
   try {
-    const result = await drive(module, { words, suspend: p => p, renew }, snapshot)
+    const host = { words, suspend: p => p, renew, timeout }
+    const result = await drive(module, host, snapshot)
     reply({ id, result })
   } catch (error) {
     reply({ error: String(error) })
