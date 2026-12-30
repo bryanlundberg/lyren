@@ -135,13 +135,16 @@ let {super} show_level_name : bytes -> u32 -> u32 :=
       | false -> 0
   )
 
-// A focused name can spell a primitive on the other side, as in
-// forall (nat : type 0) -> ... -> nat. Only its own key identifies it.
-let {super} show_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b pool outer label part -> (
+// A parameter or type field can spell a primitive on the other side.
+// Keep any differing label. Only the binder's own key identifies a use.
+let {super} show_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pool outer label part other -> (
     let _ := match tag_of b outer with
       | 11 when first b outer = part -> print_text "type parameter "
-      | _                            -> show_label b pool label;
+      | 46 when label = 0 -> match parameter_differs b (first b outer) part other with
+        | true  -> print_text "type field "
+        | false -> 0
+      | _                 -> show_label b pool label;
     display_type b pool part
   )
 
@@ -248,10 +251,8 @@ let focus_later : bytes -> u32 -> u32 -> mismatch_place -> u32 -> u32 -> u32 -> 
   | b x y place used budget left right -> match hidden_type b x y used budget with
     | false -> (whole_preview, 0, 0)
     | true  -> (
-      let (i, _, _, _, _) := different_types b x y 1;
+      let (i, _, _, _, _) := different_types b x y 1 left right;
       match i with
-        | 0 when parameter_differs b left  x y -> (place, x, y)
-        | 0 when parameter_differs b right y x -> (place, x, y)
         | 0 -> (whole_preview, 0, 0)
         | _ -> (place, x, y)
     )
@@ -306,7 +307,7 @@ let nested_fields : bytes -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
   | b expected actual budget -> (
     let (depth, inputs, a, c) := nested_path b expected actual 0 0;
-    let (i, _, x, _, y)       := different_types b a c depth;
+    let (i, _, x, _, y)       := different_types b a c depth 0 0;
     match i with
       | 0 -> (whole_preview, 0, expected, 0, actual)
       | _ when hidden_type b x y i budget -> match inputs with
@@ -369,14 +370,14 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
           | _ when same -> pair_difference b (third b x) (third b y) (i + 1) left right
           | _ when leading_type b i a c ->
             pair_difference b (third b x) (third b y) 2 p q
-          | _                           -> different_types b a c i
+          | _                           -> different_types b a c i left right
         // Only the last label differs. Check the first field before it.
         | _ when same_name b (third b p) (third b q) -> match same with
           | true  -> (i + 1, second b p, third b x, second b q, third b y)
-          | false -> different_types b a c i
+          | false -> different_types b a c i left right
         | _                                          -> (i, third b p, a, third b q, c)
     )
-    | _                       -> different_types b x y i
+    | _                       -> different_types b x y i left right
 
 // An unnamed field introduces no name to track. For a leading named type,
 // record its keys only when the offsets agree, even across separate records.
@@ -385,8 +386,11 @@ let leading_type : bytes -> u32 -> u32 -> u32 -> bool :=
     | 1 -> same_constant_universe b x y
     | _ -> false
 
-let different_types : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
-  | b x y i -> match true with
+let different_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32, u32) :=
+  | b x y i left right -> match true with
+    | _ when parameter_differs b left x y  -> (i, 0, x, 0, y)
+    | _ when parameter_differs b right y x -> (i, 0, x, 0, y)
     | _ when closed_levels b x y     -> (
       let a := second b (first b x);
       let c := second b (first b y);

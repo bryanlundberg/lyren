@@ -98,6 +98,13 @@ If the parameter ends in `z : t` for an outer t, the checker says
 `At component 130, expected t, found a.` The scan only pairs the leading
 field. It leaves open levels and maxima to the original type previews.
 
+When a hidden field uses that leading key on one side and a primitive
+or a constant universe on the other, the printer names the key's role.
+After `a : type 0` and fifteen fields of type `a`, a final `a` in place
+of `bool` gives `At component 17, expected bool, found type field a.`
+This also distinguishes a [field named `nat`](../../../tests/compiler/levels/replay.lyr)
+from the primitive `nat` reached through an alias.
+
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
 `At component 17, expected m : nat, found n : nat.` If both labels are `n`,
