@@ -3,37 +3,80 @@
 // prints it as the evaluator does, cons (107, nil) or node (leaf 1, leaf 2), with a
 // function for the sum that walks its slots. A field prints if it takes one word of a
 // number or a bool, also in a type of its own, if its words copy, as a record or a str
-// does, and one of the sum itself prints by the same function.
+// does, and one of the sum itself prints by the same function, one of another sum by
+// the function of that sum, as in cons (node (leaf, leaf), nil).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 
 // Whether main may give a value of the sum type, also in a part, or debug show one,
-// which the program prints.
+// which the program prints: whether each sum that it holds, also in a field of another
+// one, prints its fields. The sums of a check that holds stay listed, so that the
+// report has a function for each, see emit_held_sums.
 let slots_shown : bytes -> u32 -> bool :=
   | g ty -> (
-    let sum := ty - type_sum_base;
-    fields_shown g sum (first_constructor g sum 0)
+    let start := load_word g generate_listed_base;
+    let shown := match list_sum g (ty - type_sum_base) 0 with
+      | true  -> sums_shown g start
+      | false -> false;
+    let _ := match shown with
+      | true  -> 0
+      | false -> store_word g generate_listed_base start;
+    shown
   )
+
+// The sums that the program prints: how many, then the declaration of each in the next
+// words, at most listed_limit. lower_loaded empties the list for each run.
+let generate_listed_base := 25612
+
+let listed_limit         := 64
+
+// List the sum unless one of the rows from row on holds it. Return whether it is
+// listed, which it is not where the list has no room.
+let list_sum : bytes -> u32 -> u32 -> bool :=
+  | g sum row -> match true with
+    | _ when row = load_word g generate_listed_base -> match row = listed_limit with
+      | true  -> false
+      | false -> (
+        let _ := store_word g (generate_listed_base + 4 + row * 4) sum;
+        let _ := store_word g generate_listed_base (row + 1);
+        true
+      )
+    | _ when load_word g (generate_listed_base + 4 + row * 4) = sum -> true
+    | _ -> list_sum g sum (row + 1)
+
+// Whether the fields of each listed sum from row on print. A field of another sum lists
+// that one, so the check reaches each sum once, also where sums hold each other.
+let sums_shown : bytes -> u32 -> bool :=
+  | g row -> match row < load_word g generate_listed_base with
+    | false -> true
+    | true  -> (
+      let sum := load_word g (generate_listed_base + 4 + row * 4);
+      match fields_shown g sum (first_constructor g sum 0) with
+        | true  -> sums_shown g (row + 1)
+        | false -> false
+    )
 
 // Whether the fields of each constructor of the sum from index on print.
 let fields_shown : bytes -> u32 -> u32 -> bool :=
   | g sum index -> match true with
     | _ when opposite (constructs g index sum) -> true
-    | _ when opposite (field_shown g sum (declared_field g index 1)) -> false
-    | _ when opposite (field_shown g sum (declared_field g index 2)) -> false
+    | _ when opposite (field_shown g (declared_field g index 1)) -> false
+    | _ when opposite (field_shown g (declared_field g index 2)) -> false
     | _ -> fields_shown g sum (index + 1)
 
 // No field, a bool, a number in one word, a type of its own around one of these, words
-// that copy, an owned string or the sum itself.
-let field_shown : bytes -> u32 -> u32 -> bool :=
-  | g sum ty -> match true with
+// that copy, an owned string, or a sum, which it lists for sums_shown: the same one or
+// another.
+let field_shown : bytes -> u32 -> bool :=
+  | g ty -> match true with
     | _ when ty = 0            -> true
     | _ when word_shown ty     -> true
     | _ when nominal_word g ty -> true
     | _ when copied_field g ty -> true
     | _ when ty = type_string  -> true
-    | _                        -> ty = type_sum_base + sum
+    | _ when sum_kind ty       -> list_sum g (ty - type_sum_base) 0
+    | _                        -> false
 
 // Words that print as main's value does: a str, an enumeration, a number of fixed
 // width, or a record, a tuple, an option or a result of such words that owns texts at
@@ -66,12 +109,12 @@ let nominal_word : bytes -> u32 -> bool :=
       | true  -> word_shown (part_type g ty 0)
       | false -> false
 
-// The function that prints a value of the sum, then report_product, which calls it on
-// main's value.
+// The functions that print a value of the sum and of the sums that it holds, then
+// report_product, which calls the first on main's value.
 let emit_slot_report : bytes -> bytes -> u32 -> u32 :=
   | g b ty -> (
     let sum := ty - type_sum_base;
-    let _   := emit_say_sum g b reported_sum sum;
+    let _   := emit_held_sums g b 0;
     let _   := emit_text g "\nlet report_product :=\n  | (m : bytes) (outcome result";
     let _   := emit_text g " : u32) : u32 -> match outcome with\n    | 0 -> (";
     let _   := emit_text g "\n      let _ := say m \"value \";\n      let _ := ";
@@ -79,35 +122,17 @@ let emit_slot_report : bytes -> bytes -> u32 -> u32 :=
     emit_text g " m result 0;\n      say m \"\\n\"\n    )\n    | _ -> 0\n"
   )
 
-// The functions that print the sums in slots that the parts of main's value hold, one
-// for each sum in the order of the declarations, before report_product calls them.
-let emit_held_sums : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b ty index -> match index < declared_count g with
+// The functions that print the sums in slots that main's value holds, in a part or in
+// a field of another sum, one for each listed sum from row on, before report_product
+// calls them. The check of main's value listed them, see slots_shown.
+let emit_held_sums : bytes -> bytes -> u32 -> u32 :=
+  | g b row -> match row < load_word g generate_listed_base with
     | false -> 0
     | true  -> (
-      let _ := match holds_sum g ty (type_sum_base + index) with
-        | true  -> emit_say_sum g b reported_sum index
-        | false -> 0;
-      emit_held_sums g b ty (index + 1)
+      let sum := load_word g (generate_listed_base + 4 + row * 4);
+      let _   := emit_say_sum g b reported_sum sum;
+      emit_held_sums g b (row + 1)
     )
-
-// Whether a value of the type is one of the sum or holds one in a part, an option or a
-// result.
-let holds_sum : bytes -> u32 -> u32 -> bool :=
-  | g ty sum -> match true with
-    | _ when ty = sum     -> true
-    | _ when is_option ty -> holds_sum g (option_payload g ty) sum
-    | _ when is_outcome ty -> match holds_sum g (part_type g ty 0) sum with
-      | true  -> true
-      | false -> holds_sum g (part_type g ty 1) sum
-    | _ when is_product ty -> parts_hold_sum g ty sum 0
-    | _                    -> false
-
-let parts_hold_sum : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g ty sum index -> match true with
-    | _ when index = part_count g ty                -> false
-    | _ when holds_sum g (part_type g ty index) sum -> true
-    | _ -> parts_hold_sum g ty sum (index + 1)
 
 // A sum in slots that a part of a value holds prints by the function of the sum, which
 // puts parentheses around a constructor that carries something where inside is one, as
@@ -212,7 +237,9 @@ let say_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A field, which the word slot_first or slot_second of the slot holds, and the text
 // that follows it. start is where its first word lies, see payload_start. A field of
-// another type prints the text with it.
+// another type prints the text with it. One of another sum prints by the function of
+// that sum: emit_held_sums writes the one for main's value, and the helper of debug for
+// the sum the one for debug.
 let say_field :
   bytes -> bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> bytes -> u32 :=
   | g b printer sum ty word start inside after -> match true with
@@ -220,7 +247,8 @@ let say_field :
     | _ when sum_kind ty -> (
       let inner := ty - type_sum_base;
       let _     := match true with
-        | _ when sum = inner -> 0
+        | _ when sum = inner            -> 0
+        | _ when printer = reported_sum -> 0
         | _ when opposite (debug_value g ty) ->
           lacking g lacking_expression (node_start b (declared_name g inner))
         | _ -> note_helper g (helper_debug * 262144 + shown_row g ty 0) 0;
