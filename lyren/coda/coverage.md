@@ -48,7 +48,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt` and provider scopes. Design for general [links and states](suspension.md) |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Design: [scopes](suspension.md#4-scopes-and-cancellation), [reports and repetition](suspension.md#7-time-limits-repetition-and-reports) |
 | | Workers | Design for [Lyren scheduling](suspension.md#6-workers) on targets with thread support |
-| [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Open for the stack, [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575), and `net`, [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |
+| [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Open for [`stack_full`](recursion.md#what-is-left), and `net`, [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |
 | [31](../.x/spec/31-cost.md) | Bounds that a source states | Design: [below](#bounds). The bound of the stack only on Linux |
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests). Design for a guard of `spare` that drops what was written |
@@ -77,7 +77,7 @@ Until then a unit that needs one is refused with its name.
 | Arguments, and `open` and `fcntl`, on macOS | The services of the start, and functions with a variable number of inputs | Coda |
 | Bound of the stack on macOS and a board | The lowerers do not ask for it | Coda |
 | Two libraries linked into one memory | Data that can move, and a convention | Coda, gap 3. Until then each has its own memory, and they meet at exports |
-| A recursion without a bound, memory for work behind `k`, a place of run-time size | A failure that the row names | Lyren, [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) |
+| A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker |
 | Recursive `async` functions, `fork` outside of its scope | Where the state lies | Lyren, [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
 | Texts with holes, memory full behind an arena | The row | Lyren, [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), [#3567](https://github.com/ubugeeei-prod/lyren/issues/3567) |
 | Handles by chapter 21 or 25, `net` in `main` | One reading | Lyren, [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588), [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |

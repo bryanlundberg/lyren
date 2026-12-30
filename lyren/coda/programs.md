@@ -134,13 +134,12 @@ is what it uses. No pass changes a charge
   that leave the cycle. D is the deepest frame of a cleanup: a drop, a
   destructor, a `defer` or a `release`. So a cleanup never asks for room. One without a
   bound is refused.
-- If less is left, no callee starts and the comparison takes its failure edge. **What
-  this edge returns is not decided**, since the row of a recursive function names no such
-  failure ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)). The edge is
-  built like that of any failure and runs all cleanup. Until there is an answer it
-  leads to `main`, which prints `Not completed: the call stack is full` and stops with 3
-  as the [generator](../generate/program.md) does. Such a program is not covered by
-  chapter 30 yet. A library has no `main`, so one with such a cycle is refused.
+- If less is left, no callee starts and the comparison takes its failure edge. By
+  [chapter 31](../.x/spec/31-cost.md#depth-and-effects) this is `fail stack_full`, built
+  like any failure, so that it runs all cleanup and `attempt stack_full` takes it. No
+  checker infers it yet. Until then the comparison
+  [ends the program](recursion.md) with `Not completed: the call stack is full` and status
+  3, as the [generator](../generate/program.md) does, and no cleanup runs.
 - Each call from outside starts with the [full room](../../coda/graph/imports.md), also one
   that comes from inside of an import. It would write over the frames of the call that
   waits. So a unit with such an import has the start of its frames as
@@ -616,7 +615,10 @@ as one of 16 pages had. The [interpreter](../../coda/graph/README.md#run-a-modul
 These are acceptance criteria for the proposal. Parts of steps 1, 2a, 3
 and 4 already run in [suite 75](../../tests/compiler/coda/next/README.md).
 In particular, specializing reachable declarations does not yet provide
-descriptions for arbitrary growing types. Step 2b waits for #3575.
+descriptions for arbitrary growing types. Step 2b runs as far as
+[recursion beside frames](recursion.md) says: the failure edge ends the program.
+[Chapter 31](../.x/spec/31-cost.md#depth-and-effects) wants `fail stack_full` in the row,
+which no checker infers yet.
 
 | Step | Adds | Done when |
 | --- | --- | --- |
@@ -654,7 +656,7 @@ have to agree, and each refusal that stays has a row.
 | Text with holes | [Chapter 14](../.x/spec/14-data.md) gives an owned interpolation the effects of its construction. The checker accepts `u32 -> string := \| n -> "${n}"` without `alloc` or `fail oom`. So a full memory there has no failure to take. Either the row changes or a limit ends the program. To be decided before step 6, in [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
 | Memory full, arena not | The generator ends the program with status 3. Here it is `oom`, which chapters 25 and 30 ask for. The difference shows only when the memory is full. Asked in [#3567](https://github.com/ubugeeei-prod/lyren/issues/3567) |
 | Order of steps 2 and 4 | The old text of the [README](README.md) asked for freeing at the end of a call. That is right for frames and wrong for requests: a push into a `mut` vec of the caller makes a buffer that outlives the call |
-| Room used up | Chapter 30 asks for a bound or a failure that is reported, and the language names none. Today the program ends with `Out of stack` and status 2, without cleanup. Asked in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575). The answer can change the result list of every recursive function, so step 2b waits for it. Work behind `k` and places of a size that is an input have the same gap |
+| Room used up | [Chapter 31](../.x/spec/31-cost.md#depth-and-effects) names the failure `stack_full`, and a row has it where no bound is proved ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)). No checker infers it yet. So a [recursion beside frames](recursion.md) ends the program with status 3 and runs no cleanup, and one without a frame ends with `Out of stack` and status 2. Work behind `k` and places of a size that is an input wait for the same checker |
 | Copies of a `nat` | A pure function may use a number twice, and its digits may be in a block. Asked in [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597), see [numbers](coverage.md#numbers) |
 | Calls of C | A Linux module with a `room` cannot import a function of C. Asked in [#3560](https://github.com/ubugeeei-prod/lyren/issues/3560). Without an answer a unit with a frame calls none there |
 | Room and size of N | The room decides how deep a recursion goes. Today that is the machine stack, and the program ends with `Out of stack` and status 2. The number is to be measured, so that no program of suite 75 nests less deep |

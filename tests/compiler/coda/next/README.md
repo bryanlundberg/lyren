@@ -442,8 +442,9 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [deep.txt](stress/deep.txt) goes further. Each call reads its frame again behind the call
    below, so 130,000 calls that wait give 130,000 only if each has kept its own numbers.
    With 131,073 calls the program ends with status 3 and says that the call stack is full.
-   [deep_refusals.txt](deep_refusals.txt) has a frame that is too large for that, and one
-   that is too large with the input that it writes below itself.
+   [deep_wide.txt](stress/deep_wide.txt) does the same with frames of 100,000 bytes, which
+   the question has to count. [deep_refusals.txt](deep_refusals.txt) has a call below
+   such a frame that takes more than the question leaves for calls that do not ask.
    Two controls in [deep.lyr](deep.lyr) change `next_coda`. The one that gives all frames
    the same address logs 4294967269 in place of 9. Without the question in front of a
    frame, 131,073 calls end in a trap. `deep_owner` runs in no command, since two

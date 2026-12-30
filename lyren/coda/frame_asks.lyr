@@ -10,7 +10,7 @@ let env.s0.mem.(bytes, get)
 // explicit allowance in bytes. The smallest explicit value is 1024.
 let fr_deep_off := fr_meta_base + 124
 
-// 1 if the current function asks.
+// The instruction with the number that the current function asks for, or 0 if it asks none.
 let fr_asks_off := fr_meta_base + 128
 
 // The block behind the question, where the frame starts.
@@ -19,7 +19,8 @@ let fr_body_off := fr_meta_base + 132
 // The most room that a function that asks takes until the next one does, or 0 if none asks.
 let fr_asked_most_off := fr_meta_base + 136
 
-// A function that asks needs so much. It serves all calls below that do not ask.
+// A function that asks needs so much, or more for a large frame. It serves all calls below
+// that do not ask.
 let fr_ask_bytes := 65536
 
 // The room for the frames that wait. A frame has 64 bytes or more, so 130,000 small ones
@@ -87,17 +88,29 @@ let fr_asks : bytes -> u32 -> u32 -> u32 :=
 // End the current block with the question, and go on in the one behind it.
 let fr_ask_room : bytes -> bytes -> u32 -> u32 :=
   | e f at -> (
-    let _      := store_word f fr_asks_off 1;
     let full_b := ir_new_block e f 0 0 at;
     let body_b := ir_new_block e f 0 0 at;
     let left   := emit_room e f at;
-    let few    := emit_binary e f op_lt_u left (emit_const32 e f fr_ask_bytes at) at;
+    let asked  := emit_const32 e f fr_ask_bytes at;
+    let _      := store_word f fr_asks_off (load_word f ir_inst_count_off);
+    let few    := emit_binary e f op_lt_u left asked at;
     let _      := ir_end_test e f few full_b 0 0 body_b 0 0;
     let _      := ir_enter_block f full_b;
     let _      := emit_call e f fr_full_id 0 0 0 at;
     let _      := ir_end_trap f;
     ir_enter_block f body_b
   )
+
+// The frame is known only behind the body, so then the number of the question is set.
+let fr_size_question : bytes -> u32 -> u32 :=
+  | f own -> match load_word f fr_asks_off with
+    | 0    -> 0
+    | inst -> store_word f (ir_inst_row inst + 8) (fr_ask_for own)
+
+// What a question asks for: the bytes of the function and of what it writes below itself,
+// and half of the usual room for the calls that do not ask.
+let fr_ask_for : u32 -> u32 :=
+  | own -> larger fr_ask_bytes (own + fr_ask_bytes / 2)
 
 // A name that is no head of a call. Whoever gets that function can call it at once.
 let fr_note_reference : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -155,11 +168,16 @@ let fr_refuse_cycle : bytes -> bytes -> u32 -> u32 :=
     | 0 -> unsupported e missing_depth  at
     | _ -> unsupported e missing_memory at
 
+// `row` is that of the function, with its frame, what it writes below it and its place in
+// the source. `room` has also the calls below that do not ask.
 let fr_note_asked : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f room at -> match fr_ask_bytes < room with
-    | true  -> unsupported e missing_memory at
-    | false -> store_word f fr_asked_most_off
-      (larger (load_word f fr_asked_most_off) room)
+  | e f room row -> (
+    let own := load_word f (row + 4) + load_word f (row + 8);
+    match fr_ask_for own < room with
+      | true  -> unsupported e missing_memory (load_word f (row + 12))
+      | false -> store_word f fr_asked_most_off
+        (larger (load_word f fr_asked_most_off) room)
+  )
 
 // The room for the frames of a program that wait, behind that of all calls that do not ask.
 let fr_deep_room : bytes -> u32 -> u32 :=
