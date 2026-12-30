@@ -89,6 +89,11 @@ same names with the same types. A build with two files for one module stops with
 an import finds both `text.lyr` and `text/text.lyr` in the same directory.
 The second file in that case is `text/text.lyr`.
 
+The installed standard library combines two source roots. As in a workspace,
+a module from `std/next` takes precedence over a separate library package.
+For example, `env.std.cmp` loads the installed `cmp.lyr`, even though the
+package also ships `cmp/cmp.lyr`.
+
 If the variants differ in more than one module, give each a directory. The
 package names the directory around them in its configuration:
 
