@@ -86,6 +86,11 @@ let header : ref (slice u8) -> option u16 :=
   | _                        -> none
 ```
 
+The evaluator and direct native compiler
+[run this example](../../tests/next/slices/transcript.txt).
+The [S0 generator](../generate/arrays.md#slices) still cannot pass a part of
+`bytes` as a slice with a fixed length.
+
 The [prover](../prove/README.md) finds these proofs, and
 [measured.lyr](measured.lyr) tells it what it needs to know: two names of one slice
 have one length, `xs[a..b]` has the length `b - a`, and `str.len s` is a length too. A
