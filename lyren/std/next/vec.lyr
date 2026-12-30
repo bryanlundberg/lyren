@@ -213,7 +213,7 @@ let {pub} place := (
 let {pub} search :
   (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> place / diverge, e :=
   | order x xs -> (
-    let i := first_from order x xs 0 (vec.len xs);
+    let i := first_from order x (vec.view xs) 0 (vec.len xs);
     match i < vec.len xs with
       | true  -> (
         match order xs[i] x with
@@ -223,37 +223,42 @@ let {pub} search :
       | false -> gap i
   )
 
-// The halves before and after the middle have size / 2 and (size - 1) / 2
-// items, rounded down. Halve those counts again for the same second probe.
+// Track the start and size in one borrowed slice. Left halves the size.
+// Right subtracts one before halving. Going right twice therefore leaves
+// floor((size - 3) / 4) items. Only probe a nonempty half, since the
+// comparator can log or fail even when it sees two equal items.
 let first_from :
-  (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> u32 -> u32 ->
+  (ref a -> ref a -> ordering / e) -> ref a -> ref (slice a) -> u32 -> u32 ->
     u32 / diverge, e :=
-  | order x xs from to when from < to ∧ to ≤ vec.len xs -> (
-    let size   := to - from;
-    let middle := from + (size >> 1);
-    match order xs[middle] x with
-      | less -> (
-        let next := middle + 1 + (size - 1 >> 2);
-        match next < to with
-          | true  -> (
-            match order xs[next] x with
-              | less -> first_from order x xs (next   + 1) to
-              | _    -> first_from order x xs (middle + 1) next
+  | order x xs from size -> (
+    let left   := size >> 1;
+    let middle := from + left;
+    match 0 < size ∧ middle < slice.len xs with
+      | true  -> (
+        match order xs[middle] x with
+          | less -> (
+            let next := middle + 1 + ((size - 1) >> 2);
+            match 2 < size ∧ next < slice.len xs with
+              | true  -> (
+                match order xs[next] x with
+                  | less -> first_from order x xs (next   + 1) ((size - 3) >> 2)
+                  | _    -> first_from order x xs (middle + 1) ((size - 1) >> 2)
+              )
+              | false -> middle + 1
           )
-          | false -> to
-      )
-      | _    -> (
-        let next := from + (size >> 2);
-        match next < middle with
-          | true  -> (
-            match order xs[next] x with
-              | less -> first_from order x xs (next + 1) middle
-              | _    -> first_from order x xs from next
+          | _    -> (
+            let next := from + (size >> 2);
+            match next < middle with
+              | true  -> (
+                match order xs[next] x with
+                  | less -> first_from order x xs (next + 1) ((left - 1) >> 1)
+                  | _    -> first_from order x xs from (size >> 2)
+              )
+              | false -> from
           )
-          | false -> from
       )
+      | false -> from
   )
-  | _ _ _ from _ -> from
 
 // Let the items at two places trade them. Nothing happens where one has no item.
 let {pub} swap : u32 -> u32 -> mut (vec a) -> () / state :=

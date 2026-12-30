@@ -222,6 +222,29 @@ instead of 57 ms respectively. Build each version from the root with
 These are whole process medians on macOS 26.6.2, alternating the order after
 one warmup pair, 15 pairs for the original input and five for the three keys.
 
+The loop borrows a slice once and carries the start and count of the remaining
+items. It still probes the upper midpoint and finally checks the candidate for
+equality. For example, in the 17-item [test](../../../tests/next/vecs/search.lyr)
+the gap query compares indices 8, 13, 11, 12 and 12. The last comparison is
+observable. Another query fails on the third comparison, at index 6.
+
+On an Apple M5 with macOS 26.6.2, the same build command above ran with
+`fd22e759af` and with this change, both through Coda. The numbers are
+whole-process medians and ranges in ms over 21 pairs with alternating
+order after one warmup pair. The last column gives median instructions
+in millions from nine separate pairs with `/usr/bin/time -l`. All runs
+returned the same first line as the corresponding baseline.
+
+| Query in the two million searches | Before | After | Instructions (M) |
+| --- | ---: | ---: | ---: |
+| Original | 145.25 (130.64–167.10) | 140.92 (126.46–177.08) | 488.9 → 439.8 |
+| `rem (seed >> 8) 3` | 25.48 (22.45–52.64) | 20.82 (18.43–33.49) | 450.1 → 372.7 |
+| `rem (seed >> 8) 3 + 150000` | 24.98 (22.46–48.59) | 21.98 (19.36–47.47) | 465.4 → 417.5 |
+| `rem (seed >> 8) 3 + 299997` | 28.10 (24.25–62.89) | 23.13 (21.42–46.06) | 490.8 → 482.7 |
+| `rem (seed >> 8) 3 + 100000` | 21.30 (18.58–40.36) | 19.33 (17.82–25.29) | 474.8 → 418.1 |
+| `rem n 128 + 100000` | 20.15 (18.73–52.14) | 18.39 (16.92–54.16) | 465.1 → 410.8 |
+| `rem n 300000` | 56.66 (53.59–168.55) | 49.68 (47.13–118.67) | 482.3 → 433.0 |
+
 ## Copies of one item
 
 `fill x n xs` leaves `xs` as `grow n (| _ -> x) xs` does, with the same effects, and
