@@ -1,6 +1,10 @@
 // Two's complement has the same low words for signed and unsigned
 // arithmetic. The caller cuts the result to the scalar's width.
-let env.core.(arith.(div, mod), num.(u32))
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, false, true),
+  num.(u32),
+)
 
 // A sum wrapped past the end of a word is smaller than its first addend.
 // In a difference the same test compares the minuend with the subtrahend.
@@ -51,4 +55,57 @@ let {pub} product_pair : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | x high y upper -> (
     let (low, carry) := wide_product x y;
     (low, carry + high * y + x * upper)
+  )
+
+// Complement an input or a result of signed division. A carry of zero
+// on the first word of a negative quotient rounds it down.
+let {pub} turned_word : u32 -> bool -> u32 -> (u32, u32) :=
+  | word flips carry -> match flips with
+    | false -> (word, carry)
+    | true  -> (
+      let sum := 4294967295 - word + carry;
+      (sum, carried sum carry)
+    )
+
+// The power of two that sets the highest bit of a digit.
+let {pub} digit_scale : u32 -> u32 :=
+  | digit -> (
+    let byte := match digit < 256 with
+      | true  -> 256
+      | false -> 1;
+    let four := match digit * byte < 4096 with
+      | true  -> byte * 16
+      | false -> byte;
+    let two := match digit * four < 16384 with
+      | true  -> four * 4
+      | false -> four;
+    match digit * two < 32768 with
+      | true  -> two * 2
+      | false -> two
+  )
+
+// Multiply by a 16-bit factor and add a 16-bit carry. Literal input
+// uses its radix, long division a normalization factor or a trial digit.
+// Even 65535 * 65535 + 65535 fits in a word.
+let {pub} scaled_word : u32 -> u32 -> u32 -> (u32, u32) :=
+  | word base carry -> (
+    let lower := mod word 65536 * base + carry;
+    let upper := div word 65536 * base + div lower 65536;
+    (upper * 65536 + mod lower 65536, div upper 65536)
+  )
+
+// Subtract a trial multiple. The high part of the product and the
+// borrow together fit in one digit. The last half word has its own
+// borrow boundary when the divisor has an odd number of digits.
+let {pub} reduced_word : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | own word times carry -> (
+    let (part, high) := scaled_word word times carry;
+    (own - part, high + carried own part)
+  )
+
+let {pub} reduced_digit : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | own digit times carry -> (
+    let product := digit * times + carry;
+    let part    := mod product 65536;
+    (mod (own + 65536 - part) 65536, div product 65536 + carried own part)
   )

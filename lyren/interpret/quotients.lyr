@@ -61,9 +61,9 @@ let long_division : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _        := size_words v first rest (x + 1);
     let _        := size_words v second divisor y;
     let count    := digits_kept v divisor (y * 2);
-    let scale    := digit_scale (half_at v divisor (count - 1)) 1;
-    let _        := scale_digits v rest 0 (x * 2 + 1) scale 0;
-    let _        := scale_digits v divisor 0 count scale 0;
+    let scale    := digit_scale (half_at v divisor (count - 1));
+    let _        := scale_words v rest 0 (x + 1) scale 0;
+    let _        := scale_words v divisor 0 y scale 0;
     let _        := wide_fill v quotient 0 x 0;
     let _        := quotient_digits v rest divisor quotient count (x * 2 - count);
     (count, scale)
@@ -122,14 +122,6 @@ let copy_size : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
         copy_size v value place (i + 1) words flips next
       )
 
-let turned_word : u32 -> bool -> u32 -> (u32, u32) :=
-  | word flips carry -> match flips with
-    | false -> (word, carry)
-    | true  -> (
-      let sum := 4294967295 - word + carry;
-      (sum, carried sum carry)
-    )
-
 // Give the result the words of a size, which has length of them, and its sign. less
 // asks for one less than a number below zero, whose bits are the others of the size.
 let signed_result : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
@@ -160,21 +152,6 @@ let digits_kept : bytes -> u32 -> u32 -> u32 :=
       | 0 -> digits_kept v place (count - 1)
       | _ -> count
 
-// The power of two that sets the highest bit of a digit.
-let digit_scale : u32 -> u32 -> u32 :=
-  | digit scale -> match digit < 32768 with
-    | true  -> digit_scale (digit * 2) (scale * 2)
-    | false -> scale
-
-let scale_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v place i count scale carry -> match i < count with
-    | false -> 0
-    | true  -> (
-      let whole := half_at v place i * scale + carry;
-      let _     := store_half v place i (whole % 65536);
-      scale_digits v place (i + 1) count scale (whole / 65536)
-    )
-
 // Digit i of the quotient and those below it. The divisor has count digits.
 let quotient_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | v rest divisor quotient count i -> (
@@ -184,7 +161,9 @@ let quotient_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let digit := match guess < 65536 with
       | true  -> guess
       | false -> 65535;
-    let taken := take_digits v place divisor digit 0 count 0;
+    let taken := match digit with
+      | 0 -> 0
+      | _ -> take_digits v place divisor digit count 0;
     let above := half_at v place count - taken;
     let _     := store_half v place count 0;
     let found := give_digits v place divisor count digit above;
@@ -194,20 +173,22 @@ let quotient_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> quotient_digits v rest divisor quotient count (i - 1)
   )
 
-// Take so many times the divisor from the rest and return what the digit above lacks
-// then.
-let take_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v place divisor times i count carry -> match i < count with
-    | false -> carry
-    | true  -> (
-      let whole := half_at v divisor i * times + carry;
-      let own   := half_at v place i;
-      let part  := whole % 65536;
-      let _     := store_half v place i ((own + 65536 - part) % 65536);
-      let next  := match own < part with
-        | true  -> whole / 65536 + 1
-        | false -> whole / 65536;
-      take_digits v place divisor times (i + 1) count next
+// Subtract the trial multiple two digits at a time. A final single
+// digit must leave the digit above it for the correction in quotient_digits.
+let take_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v place divisor times count carry -> match count with
+    | 0 -> carry
+    | 1 -> (
+      let (diff, next) := reduced_digit (half_at v place 0) (half_at v divisor 0)
+        times carry;
+      let _ := store_half v place 0 diff;
+      next
+    )
+    | _ -> (
+      let (diff, next) := reduced_word (load_word v place) (load_word v divisor)
+        times carry;
+      let _ := store_word v place diff;
+      take_digits v (place + 4) (divisor + 4) times (count - 2) next
     )
 
 // The highest digits gave the digit of the quotient or up to two more. The one above

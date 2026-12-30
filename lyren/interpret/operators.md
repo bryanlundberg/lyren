@@ -115,7 +115,12 @@ pin these runs, and
 [division_widths](../../tests/compiler/execution/cases/division_widths.lyr)
 compares each width with a name up to 64 bits with Python's integers.
 [quotients.lyr](quotients.lyr) divides numbers of more bits by long division
-with digits of 16 bits, and
+with digits of 16 bits. The [word operations](words/arithmetic.lyr)
+normalize the divisor and subtract a trial multiple two digits at a time.
+An odd last digit borrows at bit 16, leaving the next digit in the
+dividend for the correction. A zero trial digit skips the subtraction.
+The [boundary cases](../.x/tests/evaluation/numbers/quotient_widths.lyr)
+exercise both lengths. The
 [wide_division](../../tests/compiler/execution/cases/wide_division.lyr) compares
 seven of those widths. Two numbers of a type without a width, as `nat`, do not
 divide yet, which the checker refuses.
