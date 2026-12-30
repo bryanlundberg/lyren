@@ -177,25 +177,26 @@ let p2_emit_partial_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
         addr
       )
 
-// Emit trampoline `cl_<tag>` functions for top-level declarations referenced
-// as first-class P2 function values: ignores arg 0 (`env : i32`) and tail-calls
-// the declaration directly.
-let p2_emit_decl_trampolines : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+// A declaration needs a trampoline only for P2. A constructor always
+// needs a body, with an ignored environment parameter only for P2.
+let cl_emit_named : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f i -> match true with
     | _ when elaborate_failed e -> 0
     | _ when opposite (i < load_word f cl_count_off) -> 0
     | _ -> (
       let row := cl_entry_row i;
-      let _   := match load_word f row = cl_kind_decl with
-        | false -> 0
-        | true  -> match p2_is_p2_arrow e f (load_word f (row + 8)) with
-          | true  -> p2_emit_one_decl_trampoline b e o f i
-          | false -> 0;
-      p2_emit_decl_trampolines b e o f (i + 1)
+      let ty  := load_word f (row + 8);
+      let _   := match load_word f row with
+        | k when k = cl_kind_ctor -> cl_named_body b e o f i (p2_is_p2_arrow e f ty)
+        | k when k = cl_kind_decl -> match p2_is_p2_arrow e f ty with
+          | true  -> cl_named_body b e o f i true
+          | false -> 0
+        | _                       -> 0;
+      cl_emit_named b e o f (i + 1)
     )
 
-let p2_emit_one_decl_trampoline : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e o f tag -> (
+let cl_named_body : bytes -> bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e o f tag pair -> (
     let _      := ir_reset f;
     let _      := eff_reset f;
     let row    := cl_entry_row tag;
@@ -204,9 +205,11 @@ let p2_emit_one_decl_trampoline : bytes -> bytes -> bytes -> bytes -> u32 -> u32
     let arity  := load_word f (row + 12);
     let at     := load_word f (row + 20);
     let astart := load_word f ir_atype_count_off;
-    let _      := ir_push_atype e f coda_i32 at;
+    let env_n  := match pair with
+      | true  -> ir_push_atype e f coda_i32 at
+      | false -> 0;
     let pcount := cl_flatten_n_arrows e f fn_ty arity at;
-    let acount := 1 + pcount;
+    let acount := env_n + pcount;
     let res_ty := cl_arrow_after e fn_ty arity;
     let rstart := load_word f ir_atype_count_off;
     let rcount := coda_flatten_type e f res_ty at;
@@ -222,9 +225,14 @@ let p2_emit_one_decl_trampoline : bytes -> bytes -> bytes -> bytes -> u32 -> u32
         let a_v0 := ir_blk_args_vstart f blk;
         let _    := fr_begin_func e f (cl_fn_base + tag) 0 res_ty false at;
         let vl   := ir_vlist_start f;
-        let _    := ir_vlist_push_seq e f (a_v0 + 1) pcount at;
-        let _    := ir_end_tail f target vl pcount;
-        let _    := fr_finalize_func e f (cl_fn_base + tag) at;
+        let _    := ir_vlist_push_seq e f (a_v0 + env_n) pcount at;
+        let _    := match load_word f row = cl_kind_ctor with
+          | false -> ir_end_tail f target vl pcount
+          | true  -> (
+            let (vs, vc) := inline_constructor e f res_ty target vl pcount at;
+            ir_end_return f vs vc
+          );
+        let _ := fr_finalize_func e f (cl_fn_base + tag) at;
         match elaborate_failed e with
           | true  -> 0
           | false -> (

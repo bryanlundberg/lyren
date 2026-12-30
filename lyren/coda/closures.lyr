@@ -1,7 +1,7 @@
 // Closed defunctionalization for higher-order functions and closures in next_coda.
 //
 // Uniform 1-word i32 representation for every function value (`type_arrow`):
-//   - Non-capturing lambdas, top-level function references, and zero-word partial
+//   - Non-capturing lambdas, declarations, inline constructors and zero-word partial
 //     applications: odd immediate `fn_tag * 2 + 1` (zero heap allocation, no
 //     "memory" field emitted for pure modules).
 //   - Capturing lambdas and non-empty partial applications: 4-byte-aligned flat-
@@ -22,6 +22,8 @@ let cl_kind_decl      := 1
 let cl_kind_lambda    := 2
 
 let cl_kind_partial   := 3
+
+let cl_kind_ctor      := 4
 
 let cl_entry_limit    := 512
 
@@ -183,7 +185,30 @@ let cl_add_lambda :
 let lower_decl_value :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f fn_id fn_ty arity at -> (
-    let tag := cl_register_decl b e f fn_id fn_ty arity at;
+    let tag := cl_register_decl e f cl_kind_decl fn_id fn_ty arity at;
+    cl_named_value e f tag at
+  )
+
+// A constructor has no body to enqueue. Give it a wrapper only when
+// passed as a value. Its payload and result must fit the inline ABI.
+let lower_ctor_value : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f index ty at -> (
+    let result := cl_arrow_after e ty 1;
+    match coda_is_inline_sum e result with
+      | false -> (unsupported e missing_type_form at, 0)
+      | true  -> (
+        let (room, _) := fr_out_bytes_align e result at;
+        match room with
+          | 0 -> (
+            let tag := cl_register_decl e f cl_kind_ctor index ty 1 at;
+            cl_named_value e f tag at
+          )
+          | _ -> (unsupported e missing_memory at, 0)
+      )
+  )
+
+let cl_named_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f tag at -> (
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
@@ -194,9 +219,13 @@ let lower_decl_value :
       )
   )
 
-let cl_register_decl : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f fn_id fn_ty arity at -> (
-    let (existing, bucket) := cl_find_entry f cl_kind_decl fn_id 0 0 0;
+// A generic constructor can occur at distinct payload types in one unit.
+let cl_register_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f kind fn_id fn_ty arity at -> (
+    let key := match kind = cl_kind_ctor with
+      | true  -> resolve e fn_ty
+      | false -> 0;
+    let (existing, bucket) := cl_find_entry f kind fn_id key 0 0;
     match 0 < existing with
       | true  -> existing - 1
       | false -> (
@@ -204,7 +233,7 @@ let cl_register_decl : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u3
         match true with
           | _ when elaborate_failed e -> 0
           | _ when arity = 0          -> unsupported e missing_clause_set at
-          | _ -> cl_push_entry e f cl_kind_decl fn_id fn_ty arity 0 0 0 (0, 0) bucket at
+          | _ -> cl_push_entry e f kind fn_id fn_ty arity 0 0 0 (0, 0) bucket at
       )
   )
 
@@ -544,6 +573,7 @@ let cl_find_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (load_word f (row + 4) = source) -> false
         | _ when kind = cl_kind_lambda -> inst_cl_inst f tag = detail
         | _ when kind = cl_kind_decl   -> true
+        | _ when kind = cl_kind_ctor   -> load_word f (row + 8) = detail
         | _ when opposite (load_half f (row + 16) = detail) -> false
         | _ when opposite (load_half f (row + 18) = flag)   -> false
         | _ -> inst_cl_fail f tag = fbit;
