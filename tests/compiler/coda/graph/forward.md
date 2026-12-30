@@ -423,9 +423,19 @@ For m = 4 and n = 5 this gives 4670. Check the large inputs against the
 [closed form](modules/box_powers_closed.coda). An independent check uses
 the forward differences of xᵈ at zero. Multiply each difference of order
 r by the binomial coefficient C(n, r + 1), then add in unbounded arithmetic
-before reducing to a word. Refuse a sixth power. The `powers_budget`
+before reducing to a word. The two sixth-power edits exercise both
+an ordinary and a dense axis. The `powers_budget`
 edit makes a fourth power of a difference and exhausts the distribution
 budget even though the individual degrees fit.
+
+In [rising_sums](modules/rising_sums.coda), a single interval adds
+the even powers and subtracts the odd powers from degree six through
+ten. Compare the [closed forms](modules/rising_sums_closed.coda) with
+the forward differences above. Check the original at lengths zero
+or one and at 101. Use the reduced forms for large unsigned lengths.
+The eleventh-power edit exceeds the space for one exponent. A check,
+a carried factor, a signed comparison, a nonzero start or a step of
+two also keeps the loop. See the [formulas](../../../../coda/graph/reduction.md#dense-indices-and-shared-factors).
 
 ## Strictly nested sums
 

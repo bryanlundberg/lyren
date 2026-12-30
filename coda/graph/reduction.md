@@ -34,7 +34,10 @@ This identity and the remainder above have [proofs](../rules/README.md#proved).
 
 ## Rectangular nests
 
-[Hoist](box_sums.lyr) follows the edges of two to eight nested loops.
+[Hoist](box_sums.lyr) follows the edges of one to eight nested loops.
+For a single loop, check countdown recurrences and the byte sum first.
+The general walk then handles an ascending interval even when the
+function has just four blocks.
 Each header takes a zero-based index and a running sum. It tests the
 index against an invariant unsigned bound, increments by one on the
 back edge and passes the final sum to its parent. The index reaches
@@ -88,22 +91,38 @@ When a product shares an axis, collect the axes used by the entire
 term. Distribute products over additions and subtractions. Each pending
 factor links to the rest of the product, so both branches of a sum see
 the same factors. A monomial has a coefficient and one exponent per
-axis, each at most five. Its sum is the coefficient times the product
+axis, each at most ten. Its sum is the coefficient times the product
 of the individual power sums. Multiply by a length for exponent zero.
 Apply lengths of axes absent from the whole term only once at the end.
 
-For x from zero to n exclusive, substitute n - 1 in the
-[polynomial sums](#polynomial-sums) below. With T = T(n) from this
-section, the sums for degrees two to five are
+For x from zero to n exclusive, let T = T(n) as above. The
+[power sums](sum_plan.lyr) for degrees two to ten are
 
     T(2n - 1) / 3
     T²
     T(2n - 1)(6T - 1) / 15
     T²(4T - 1) / 3
+    T(2n - 1)(12T² - 6T + 1) / 21
+    T²(6T² - 4T + 1) / 3
+    T(2n - 1)(40T³ - 40T² + 18T - 3) / 45
+    T²(16T³ - 20T² + 12T - 3) / 5
+    T(2n - 1)(48T⁴ - 80T³ + 68T² - 30T + 5) / 33
+
+Each polynomial vanishes at zero. Its forward difference at n equals
+n raised to the corresponding power, using T(n + 1) = T(n) + n.
+After forming T exactly modulo 2³², all remaining divisors are odd.
+Use their modular inverses, including when intermediate products wrap.
+The separate [countdown recurrence](#polynomial-sums) has its own
+degree limit.
 
 Cache each computed power sum by axis and degree. A proved dense index
 may serve as a single axis of length N. Reject a monomial that also
-uses a component of this index, since the two are dependent.
+uses a component of this index, since the two are dependent. Store
+the eight axis exponents and the dense exponent in nine base-11
+digits. Since 11⁹ < 2³², testing a digit before incrementing it
+prevents both a carry into another axis and word overflow. The
+[dependent trees](#strictly-nested-bounds) still have degree at most
+eight including their summations.
 
 Limit the input to 128 values and each of the two traversals to 64 visits.
 Plan the arithmetic in [scratch space](analyses.lyr) before marking

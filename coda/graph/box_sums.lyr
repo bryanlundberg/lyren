@@ -24,7 +24,9 @@ let env.package.graph.number.(misses)
 
 let env.package.graph.stand
 
-let env.package.graph.sum_plan.(axis, input, limit, node, pair, plan, root_factor)
+let env.package.graph.sum_plan.(axis, constant, input, limit, node, pair, plan)
+
+let env.package.graph.sum_plan.(higher)
 
 // Only total i32 operations can disappear. Even an unused check,
 // charge, call or other action in any visited block prevents folding.
@@ -235,9 +237,9 @@ let repeat : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let next := match mask % 2 with
         | 0 -> v
-        | _ when powers % 8 = 0 -> input b (load b (axis k + 2)) |> pair b 3 v
-        | _                     -> moment b k (powers % 8) |> pair b 3 v;
-      repeat b (mask / 2) (k + 1) (powers / 8) next
+        | _ when powers % 11 = 0 -> input b (load b (axis k + 2)) |> pair b 3 v
+        | _                      -> moment b k (powers % 11) |> pair b 3 v;
+      repeat b (mask / 2) (k + 1) (powers / 11) next
     )
 
 // A dense row-major index visits 0..volume-1 exactly once. This shortcut
@@ -290,21 +292,30 @@ let term : bytes -> u32 -> (u32, u32) :=
   | b v -> match load b (plan + 2) with
     | 0    -> (65535, 0)
     | left -> (
-      let _ := store b (plan + 2) (left - 1);
-      let d := stand.definition b v;
-      match true with
+      let _    := store b (plan + 2) (left - 1);
+      let d    := stand.definition b v;
+      let kind := match d with
+        | 0 -> 0
+        | _ -> load b d;
+      match kind with
         | _ when v < flow.first_value b 1 -> (0, input b v)
         | _ when d = 0 -> match coordinate b v 0 with
           | 65535 -> (65535, 0)
           | k     -> (number.power k, moment b k 1)
-        | _ when load b d = 0 -> (0, input b v)
-        | _ when 3 < load b d -> (65535, 0)
+        | 0               -> (0, input b v)
+        | _ when 3 < kind -> (65535, 0)
+        // Count a proved dense index once per factor. Expansion
+        // checks that no component is also used in that monomial.
+        | 1 when dense b v (load b (plan + 6) - 1) 65536 -> (
+          let _ := store b (axis 8) 1;
+          (number.power (load b (plan + 6)) - 1, 0)
+        )
         | _ -> (
           let (a, x) := term b (load b (d + 2));
           let (c, y) := term b (load b (d + 4));
           let both := number.common a c;
           let used := a + c - both;
-          match load b d with
+          match kind with
             | _ when a = 65535           -> (65535, 0)
             | _ when c = 65535           -> (65535, 0)
             | _ when 0 < load b (axis 8) -> (used,  0)
@@ -328,12 +339,14 @@ let coordinate : bytes -> u32 -> u32 -> u32 :=
     | _                            -> coordinate b v (k + 1)
 
 // Sum x^degree for 0 <= x < n in the word ring. The triangular
-// number is T = n(n-1)/2. The remaining denominators 3 and 15 are
+// number is T = n(n-1)/2. The remaining denominators are
 // odd, so division is multiplication by an inverse, also after wrap.
 // Axis 8 represents one complete, proved dense enumeration.
 let moment : bytes -> u32 -> u32 -> u32 :=
   | b k degree -> (
-    let p := axis k + 2 + 2 * degree;
+    let p := match degree with
+      | d when d < 6 -> axis k + 2 + 2 * d
+      | d            -> plan + 916 + 10 * k + 2 * (d - 6);
     match load b p with
       | 0 -> (
         let bound := load b (axis k + 2);
@@ -350,22 +363,11 @@ let moment : bytes -> u32 -> u32 -> u32 :=
             triangle b n (upper < 65537)
           )
           | 3 -> pair b 3 t t
-          | 5 -> (
-            let a    := pair b 3 t (node b 0 4 0);
-            let c    := pair b 2 a (node b 0 1 0);
-            let cube := moment b k 3;
-            pair b 3 cube (pair b 3 c (node b 0 2863311531 0))
-          )
           | d -> (
-            let one    := node b 0 1 0;
-            let a      := pair b 2 (pair b 1 n n) one;
-            let factor := match d with
-              | 2 -> node b 0 2863311531 0
-              | _ -> (
-                let c := pair b 2 (pair b 3 t (node b 0 6 0)) one;
-                pair b 3 c (node b 0 4008636143 0)
-              );
-            pair b 3 t (pair b 3 a factor)
+            let cube := match d % 2 with
+              | 0 -> 0
+              | _ -> moment b k 3;
+            higher b n t cube d
           );
         let _ := store b p result;
         result
@@ -373,7 +375,15 @@ let moment : bytes -> u32 -> u32 -> u32 :=
       | v -> v
   )
 
-// If factors share an axis, distribute their products. One base-eight
+// Each exponent uses one base-11 digit, including a ninth digit
+// for a dense enumeration. Since 11^9 fits in a word, check only
+// the current digit to avoid carrying into a neighbor.
+let place : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 1
+    | _ -> 11 * place (k - 1)
+
+// If factors share an axis, distribute their products. One base-11
 // digit per axis counts occurrences in the current monomial. Do not
 // treat a linearized index and one of its own axes as independent.
 // Each multiplication saves a remaining factor and the previous link.
@@ -419,11 +429,12 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | atom -> (
           let (unit, scale) := match atom with
             | 0 -> (0, pair b 3 coefficient (input b v))
-            | _ -> (number.power (3 * (atom - 4)), coefficient);
+            | _ -> (place (atom - 4), coefficient);
+          let high   := place 8;
           let powers := degrees + unit;
           let fits   := match unit with
             | 0 -> true
-            | _ -> degrees / unit % 8 < 5;
+            | _ -> degrees / unit % 11 < 10;
           match true with
             | _ when misses fits -> 65535
             | _ when 0 < link    -> (
@@ -431,10 +442,10 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
               expand b (load b p) (load b (p + 2)) powers scale sign
             )
             | _ when dependent b -> forest b powers scale sign
-            | _ when powers < 16777216     ->
+            | _ when powers < high     ->
               repeat b (load b (axis 8)) 0 powers scale
-            | _ when 0 < powers % 16777216 -> 65535
-            | _ -> pair b 3 scale (moment b 8 (powers / 16777216))
+            | _ when 0 < powers % high -> 65535
+            | _                        -> pair b 3 scale (moment b 8 (powers / high))
         )
     )
 
@@ -511,12 +522,14 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> total
     | _ -> (
       let k        := left - 1;
-      let exponent := powers / number.power (3 * k) % 8;
+      let exponent := powers / place k % 11;
       let parent   := load b (axis k + 14);
       let degree   := match parent + binomial.degree b k with
         | 0 -> 0
         | _ -> binomial.summed b k exponent (16 < parent);
-      let (defer, scale) := root_factor b k total;
+      let scale := match k with
+        | 0 -> constant b total
+        | _ -> 0;
       match degree with
         | 9 -> 65535
         | 0 -> (
@@ -525,8 +538,8 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | _ -> moment b k exponent;
           pair b 3 total v |> collect b powers sign k
         )
-        | _ when defer -> (
-          let _ := binomial.combine b (sign * scale) degree;
+        | _ when 0 < scale  -> (
+          let _ := binomial.combine b (sign * load4 b scale) degree;
           node b 0 0 0
         )
         | _ when parent = 0 -> (
@@ -624,11 +637,12 @@ let combined : bytes -> u32 -> u32 -> u32 :=
 
 let build : bytes -> u32 -> u32 -> bool :=
   | b s v -> (
-    let _ := store b plan 128;
-    let _ := store b (plan + 2) 64;
-    let _ := match dependent b with
-      | false -> 0
-      | true  -> clear b (plan + 736) (binomial.totals + 36);
+    let _     := store b plan 128;
+    let _     := store b (plan + 2) 64;
+    let start := match dependent b with
+      | false -> plan + 916
+      | true  -> plan + 736;
+    let _ := clear b start (plan + 1006);
     let d := stand.definition b v;
     let (op, total) := match d with
       | 0 -> (0, 65535)

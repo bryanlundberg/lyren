@@ -25,7 +25,8 @@ let env.package.graph.stand
 // The last cell of axis 8 marks a dependence. Rows end at +152,
 // pending factors at +412, eight binomial rows at +736 and eight
 // caches of nine basis terms at +880. The combined coefficients
-// end at +916, before the first temporary at +1080.
+// end at +916. Five more cached power sums for each of nine
+// axes end at +1006, before the first temporary at +1080.
 // Values 0..127 name the original function. Each temporary occupies
 // eight bytes, including a slot for the value number at emission.
 // Rows 128..375 fit in the 3064 scratch bytes. The next row
@@ -54,18 +55,13 @@ let {pub} node : bytes -> u32 -> u32 -> u32 -> u32 :=
       v
     )
 
-let known : bytes -> u32 -> bool :=
-  | b v -> match v < 128 with
-    | true  -> false
-    | false -> load b (row v) = 0
-
-// After processing all other roots, a literal scale can be
-// incorporated into the coefficients of the outermost polynomial.
-let {pub} root_factor : bytes -> u32 -> u32 -> (bool, u32) :=
-  | b k v -> match true with
-    | _ when 0 < k     -> (false, 0)
-    | _ when known b v -> (true, load4 b (row v + 2))
-    | _                -> (false, 0)
+// The location of a known word, including a known zero. No original
+// value or nonliteral temporary has a word in this table.
+let {pub} constant : bytes -> u32 -> u32 :=
+  | b v -> match true with
+    | _ when v < 128            -> 0
+    | _ when load b (row v) = 0 -> row v + 2
+    | _                         -> 0
 
 let {pub} input : bytes -> u32 -> u32 :=
   | b v -> match stand.is_i32_literal b v with
@@ -73,24 +69,76 @@ let {pub} input : bytes -> u32 -> u32 :=
     | false -> v
 
 let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b op x y -> match known b y with
-    | false -> match op with
-      | 1 when known b x -> pair b op y x
-      | 3 when known b x -> pair b op y x
-      | _                -> node b op x y
-    | true  -> (
-      let n := load4 b (row y + 2);
+  | b op x y -> match constant b y with
+    | 0  -> match op with
+      | 1 when 0 < constant b x -> pair b op y x
+      | 3 when 0 < constant b x -> pair b op y x
+      | _                       -> node b op x y
+    | at -> (
+      let n := load4 b at;
+      let p := constant b x;
       match true with
-        | _ when known b x -> (
-          let (_, r, _) := number.pair op 0 (load4 b (row x + 2)) 0 n 0;
+        | _ when 0 < p  -> (
+          let (_, r, _) := number.pair op 0 (load4 b p) 0 n 0;
           node b 0 r 0
         )
-        | _ when op = 3    -> match n with
+        | _ when op = 3 -> match n with
           | 0 -> y
           | 1 -> x
           | _ -> node b op x y
-        | _ when n = 0     -> x
-        | _                -> node b op x y
+        | _ when n = 0  -> x
+        | _             -> node b op x y
+    )
+
+// Power sums two and four through ten. Here t is the triangular
+// number and cube is the sum of cubes, t*t, for the odd degrees.
+// Factor out t(2n-1) for even degrees. All divisors are odd.
+let {pub} higher : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n t cube degree -> match degree with
+    | 5 -> (
+      let a := pair b 3 t (node b 0 4 0);
+      let c := pair b 2 a (node b 0 1 0);
+      pair b 3 cube (pair b 3 c (node b 0 2863311531 0))
+    )
+    | 7 -> (
+      let a := pair b 2 (pair b 3 t (node b 0 6 0)) (node b 0 4 0);
+      let c := pair b 1 (pair b 3 t a) (node b 0 1 0);
+      pair b 3 cube (pair b 3 c (node b 0 2863311531 0))
+    )
+    | 9 -> (
+      let a := pair b 2 (pair b 3 t (node b 0 16 0)) (node b 0 20 0);
+      let c := pair b 1 (pair b 3 t a) (node b 0 12 0);
+      let e := pair b 2 (pair b 3 t c) (node b 0 3  0);
+      pair b 3 cube (pair b 3 e (node b 0 3435973837 0))
+    )
+    | d -> (
+      let one    := node b 0 1 0;
+      let a      := pair b 2 (pair b 1 n n) one;
+      let factor := match d with
+        | 2 -> node b 0 2863311531 0
+        | 4 -> (
+          let c := pair b 2 (pair b 3 t (node b 0 6 0)) one;
+          pair b 3 c (node b 0 4008636143 0)
+        )
+        | 6 -> (
+          let x := pair b 2 (pair b 3 t (node b 0 12 0)) (node b 0 6 0);
+          let c := pair b 1 (pair b 3 t x) one;
+          pair b 3 c (node b 0 1022611261 0)
+        )
+        | 8 -> (
+          let x := pair b 3 (pair b 2 t one) (node b 0 40 0);
+          let y := pair b 1 (pair b 3 t x)   (node b 0 18 0);
+          let c := pair b 2 (pair b 3 t y)   (node b 0 3  0);
+          pair b 3 c (node b 0 2767867813 0)
+        )
+        | _ -> (
+          let x := pair b 2 (pair b 3 t (node b 0 48 0)) (node b 0 80 0);
+          let y := pair b 1 (pair b 3 t x) (node b 0 68 0);
+          let z := pair b 2 (pair b 3 t y) (node b 0 30 0);
+          let c := pair b 1 (pair b 3 t z) (node b 0 5  0);
+          pair b 3 c (node b 0 1041204193 0)
+        );
+      pair b 3 t (pair b 3 a factor)
     )
 
 // Only live nodes reach the output. Each definition is numbered
