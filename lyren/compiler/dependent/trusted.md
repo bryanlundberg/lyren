@@ -251,8 +251,9 @@ by index i. For i from 2 through n the test defines
 type must check. Returning its input at the preceding type must fail
 with E38 at x.
 
-On a closed miss for a binder, `derive_closed` and `derive_step` use tail calls.
-Only `derive_binder` waits for the domain's type. It passes the rank to
+On a closed miss, `derive_closed`, `derive_step` and `derive_binder` use tail
+calls. Only `closed_binder` waits for the domain's type. The empty scope and
+the decision to save are implicit in this call. It passes the rank to
 `derive_body` by [tail call](../../.x/spec/s0/nested-calls.md#loops), so
 the inner scope needs space only while checking the body. The binder is
 checked even on a repeated domain. Only closed results enter the cache.
@@ -505,11 +506,11 @@ the same variable. When both are primitive types (`nat`, `usage`, `u32`,
 `bool`), their tags decide equality. Neither case needs a key or bindings.
 
 For matching binders, `convertible` tail-calls [`direct_binder`](kernel_calls.lyr).
-It reads both domains directly. Opening them in empty environments
-would give the same terms. Under renamings, `compare_open` opens level
-schemas first. For other matching binders it tail-calls `same_binder`
-with both environments. Each path checks the stack and keeps one frame
-while comparing the inputs. Both call `compare_bodies` only on agreement.
+It reads the domains directly in empty environments. For identical primitive
+results with both domains older than their binders, the stack check and
+`same_input` suffice. Each tail call descends to earlier records. Otherwise a
+frame waits to compare the bodies on agreement. Under renamings, `compare_open`
+opens level schemas first and uses `same_binder` with both environments.
 
 In the [closed arrows](#rechecking-closed-terms) with n = 1,024 and
 lag 2, comparing the last two types reaches `nat -> bool` and `bool`

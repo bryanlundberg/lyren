@@ -7,7 +7,7 @@ let env.package.dependent.arena.(failed, first, load32, node, second, tag_of, th
 let env.package.dependent.kernel
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance, project)
-let env.package.dependent.terms.(fresh)
+let env.package.dependent.terms.(fresh, primitive_type)
 
 // Only consecutive calls in the same scope can reuse the head check and
 // its derived type. Each argument and result gets its own scratch space.
@@ -123,10 +123,33 @@ let saved_body : bytes -> u32 -> u32 :=
     | 92 -> third b (third b prev)
     | _  -> third b prev
 
-// Without renamings, opening a domain gives the domain itself. Keep
-// neither environment on the stack while comparing the inputs. Both
-// paths check the same usages, labels and braces before the bodies.
+// With equal primitive results, nothing waits for the answer on the inputs.
+// Both paths check usages, labels and braces in the empty environments.
 let {super} direct_binder : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match same_primitive_result b x y with
+    | false -> compare_direct b x y
+    | true  -> (
+      let _ := arena.enter b;
+      match arena.leave b 1 with
+        | 0 -> false
+        | _ -> substitution.same_input b 0 x 0 y (second b x) (second b y)
+    )
+
+// Tail calls consume no stack. Require descending domain links so even
+// a malformed cycle cannot bypass the stack guard indefinitely.
+let same_primitive_result : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match tag_of b (third b x) with
+    | kind when primitive_type kind -> match kind = tag_of b (third b y) with
+      | true  -> earlier_domains b x y
+      | false -> false
+    | _                             -> false
+
+let earlier_domains : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match second b x < x with
+    | true  -> second b y < y
+    | false -> false
+
+let compare_direct : bytes -> u32 -> u32 -> bool :=
   | b x y -> (
     let same := match arena.enter b with
       | _ when failed b -> false
@@ -334,6 +357,31 @@ let verify_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> cell
       | false -> arena.reject b 38 0
     | _                      -> arena.reject b 38 0
+
+// Scope ty inside left so the two locals can share a stack slot.
+let {super} derive_binder : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b scope term save -> match save with
+    | true  -> closed_binder b term
+    | false -> (
+      let left := (
+        let ty := match second b term with
+          | domain -> kernel.derive b scope domain;
+        kernel.sort_rank b ty
+      );
+      kernel.derive_body b scope term false left
+    )
+
+// A closed miss always has empty scope and saves its result. Leave both
+// constants out of the recursive frame while deriving the domain.
+let closed_binder : bytes -> u32 -> u32 :=
+  | b term -> (
+    let left := (
+      let ty := match second b term with
+        | domain -> kernel.derive b 0 domain;
+      kernel.sort_rank b ty
+    );
+    kernel.derive_body b 0 term true left
+  )
 
 // Check both sides of an arrow without forming their maximum. Keep only
 // the current side on the stack. The binder still needs checking when
