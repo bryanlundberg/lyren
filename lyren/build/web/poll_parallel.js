@@ -1,3 +1,12 @@
+// Check the whole reply before a join can coerce a missing word to i32 zero.
+function validWorkerResult(data) {
+  if (!Array.isArray(data) || data.length !== 3) return false
+  const [tag, a, b] = data
+  return (tag === 0 || (tag === 1 && b === 0)) &&
+    typeof a === 'number' && a === (a | 0) &&
+    typeof b === 'number' && b === (b | 0)
+}
+
 // A fresh group per run. An unexpected exit must wake the parent even
 // if it is waiting on a mutex owned by the failed worker.
 export async function run({
@@ -44,13 +53,17 @@ export async function run({
         if (!signal.aborted) dispatch(slot)
         return
       }
-      if (data.error) return fail(new Error(data.error))
+      if (typeof data?.error === 'string') return fail(new Error(data.error))
+      if (!slot.job || slot.job.result || !validWorkerResult(data)) {
+        return fail(new TypeError('Invalid worker result'))
+      }
       slot.job.result = data
       slot.job.resolve()
     }
     if (node) {
       worker.on('message', done)
       worker.once('error', fail)
+      worker.once('messageerror', fail)
       worker.once('exit', code => {
         if (pool.includes(slot)) fail(new Error('Worker exited early (' + code + ')'))
       })

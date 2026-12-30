@@ -203,6 +203,41 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
 })
 
+test('a worker must send a complete result after startup', { timeout: 10000 }, async () => {
+  const wasm = build('reply', 'workers', source('scopes'))
+  const { run } = await driver('reply')
+  const imports = { rounds: () => 1 }
+  function reply(data) {
+    writeFileSync(dir + '/reply.worker.js', `
+      import { parentPort } from 'node:worker_threads'
+      parentPort.on('message', message => {
+        parentPort.postMessage(message.snapshot ? ${JSON.stringify(data)} : message)
+      })
+    `)
+    return run({ wasm, imports })
+  }
+  for (const data of [
+    null, [], [0, 99], [0, 1.5, 0], [0, 0, 2147483648], [2, 0, 0], [1, 0, 1],
+  ]) {
+    await assert.rejects(reply(data), /Invalid worker result/)
+  }
+  await assert.rejects(reply({ error: 'child stopped' }), /child stopped/)
+  await assert.rejects(reply([1, 0, 0]), { message: 'fail oom' })
+  assert.equal(await reply([0, -1, 0]), 'value 4294967295\n')
+})
+
+test('a worker message error interrupts a pending join', { timeout: 10000 }, async t => {
+  const wasm = build('messageError', 'workers', source('scopes'))
+  const { run } = await driver('messageError')
+  const send = Worker.prototype.postMessage
+  const error = new Error('could not read reply')
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot) this.emit('messageerror', error)
+    return send.call(this, message, ...rest)
+  })
+  await assert.rejects(run({ wasm, imports: { rounds: () => 1 } }), e => e === error)
+})
+
 test('a silent worker times out before receiving guest memory', { timeout: 10000 }, async t => {
   const wasm = build('silent', 'workers', source('workers'))
   writeFileSync(dir + '/silent.worker.js', `
