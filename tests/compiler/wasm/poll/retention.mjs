@@ -87,6 +87,33 @@ async function race(prefix, timeout) {
   assert.equal(result, timeout ? 'value 42\n' : 'value 5\n')
 }
 
+// Keep the adapter and the run signal alive. A closed sink only needs to
+// remember that it cannot be reopened, even if opening itself failed.
+async function writeOnce(prefix, outcome) {
+  const { byteSink } = await import(pathToFileURL(prefix + '.js'))
+  const sink = byteSink(({ signal }) => {
+    refs.push([prefix + ' opener ' + outcome, new WeakRef(signal)])
+    if (outcome === 'refused') return { errno: 28 }
+    if (outcome === 'failed') throw new Error('opening')
+    return new WritableStream()
+  })
+  const run = new AbortController()
+  const options = { lifetime: run.signal, signal: new AbortController().signal }
+  retained.push([sink.write, run.signal])
+  const chunk = Uint8Array.of(1)
+  if (outcome === 'failed') await assert.rejects(sink.write(chunk, options), /opening/)
+  else if (outcome === 'refused') {
+    assert.deepEqual(await sink.write(chunk, options), { errno: 28 })
+  } else {
+    assert.equal(await sink.write(chunk, options), 1)
+    if (outcome === 'closed') await sink.close(options)
+  }
+  if (outcome !== 'aborted') {
+    assert.deepEqual(await sink.write(chunk, options), { errno: 32 })
+  }
+  run.abort('finished')
+}
+
 for (const prefix of process.argv.slice(2)) {
   if (prefix.endsWith('Deadline')) {
     await race(prefix, false)
@@ -97,6 +124,9 @@ for (const prefix of process.argv.slice(2)) {
   if (prefix.endsWith('binary')) {
     await readOnce(prefix, false)
     await readOnce(prefix, true)
+    for (const outcome of ['closed', 'aborted', 'refused', 'failed']) {
+      await writeOnce(prefix, outcome)
+    }
   }
 }
 // A newly created WeakRef keeps its target alive through the current turn.
@@ -110,9 +140,9 @@ for (const signal of losers) {
   assert.equal(signal.aborted, true)
   assert.equal(signal.reason.name, 'AbortError')
 }
-assert.equal(retained.length, 4)
-for (const [next, lifetime] of retained) {
-  assert.equal(typeof next, 'function')
+assert.equal(retained.length, 12)
+for (const [adapter, lifetime] of retained) {
+  assert.equal(typeof adapter, 'function')
   assert.equal(lifetime.aborted, true)
 }
 pending.reject(new Error('late rejection'))

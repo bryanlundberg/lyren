@@ -5,8 +5,13 @@ export function byteSink(open) {
   function send(chunk, { signal, lifetime }) {
     lifetime.throwIfAborted()
     signal.throwIfAborted()
-    if (!sinks.has(lifetime)) sinks.set(lifetime, sinkWriter(open, lifetime))
-    return sinks.get(lifetime)(chunk, signal)
+    let write = sinks.get(lifetime)
+    if (write === null) return { errno: 32 }
+    if (!write) {
+      write = sinkWriter(open, lifetime, sinks)
+      sinks.set(lifetime, write)
+    }
+    return write(chunk, signal)
   }
   return {
     async write(chunk, options) {
@@ -17,9 +22,9 @@ export function byteSink(open) {
   }
 }
 
-function sinkWriter(open, lifetime) {
+function sinkWriter(open, lifetime, sinks) {
   const controller = new AbortController()
-  let writer, request, busy = false, ended = false
+  let writer, request, busy = false
 
   // A ready write can still lose to a deadline before the guest takes it.
   // Watch it until the next call starts or the sink ends.
@@ -30,7 +35,8 @@ function sinkWriter(open, lifetime) {
   }
 
   function release() {
-    ended = true
+    // Mark the sink closed without keeping the opener's signal and listeners.
+    sinks.set(lifetime, null)
     watch()
     lifetime.removeEventListener('abort', stop)
     writer?.releaseLock()
@@ -48,7 +54,6 @@ function sinkWriter(open, lifetime) {
   lifetime.addEventListener('abort', stop, { once: true })
 
   return async (chunk, signal) => {
-    if (ended) return { errno: 32 }
     if (busy) return { errno: 16 }
     busy = true
     watch(signal)
@@ -60,7 +65,7 @@ function sinkWriter(open, lifetime) {
           release()
           return { errno }
         }
-        if (ended) {
+        if (controller.signal.aborted) {
           stream.abort(controller.signal.reason).catch(() => {})
           return { errno: 32 }
         }
