@@ -75,19 +75,33 @@ let note_cleanup_receiver : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// Bit 1 of a type's plain byte says that dropping its value logs. Bit 2 says that the
+// type is still open: nothing but the values given to one unknown relied on bit 1.
+let drop_byte : u32 -> u32 :=
+  | t -> elaborate_plain_base + (t - elaborate_type_base) / 16
+
+let drop_is_open : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 14 -> get (e, drop_byte t) / 4 % 2 = 1
+    | _  -> false
+
 // mode 0 reads bit 1 (0 or 1), mode 1 sets bit 1 on t, mode >= elaborate_type_base
-// copies bit 1 from t (or any product element of t into a future) onto mode.
+// copies bit 1 from t (or any product element of t into a future) onto mode. Whoever
+// reads or copies a zero relies on it, so the type is no longer open.
 let drops_log_flag : bytes -> u32 -> u32 -> u32 :=
   | e t mode ->
     match t - elaborate_type_base < load_word e 116 - elaborate_type_base with
       | false -> 0
       | true  -> (
-        let at   := elaborate_plain_base + (t - elaborate_type_base) / 16;
+        let at   := drop_byte t;
         let byte := get (e, at);
         let bit  := byte / 2 % 2;
+        let _    := match byte / 4 % 2 with
+          | 0 -> 0
+          | _ -> put (e, at, byte % 4);
         match mode with
           | 0 -> bit
-          | 1 -> put (e, at, byte + 2 * (1 - bit))
+          | 1 -> put (e, at, byte % 4 + 2 * (1 - bit))
           | _ when type_kind e t = type_product -> match type_kind e mode with
             | 14 -> (
               let _ := drops_log_flag e (resolve e (type_first e t)) mode;
@@ -98,6 +112,40 @@ let drops_log_flag : bytes -> u32 -> u32 -> u32 :=
           | _ when 0 < bit -> drops_log_flag e mode 1
           | _              -> 0
       )
+
+// What an expected unknown stands for once it takes a value of type ty. A future
+// whose drop is pure gets a copy that a later value of the same unknown can widen, as
+// in second (future 1) (future owner). The value keeps its own type.
+let widened_later : bytes -> u32 -> u32 :=
+  | e ty -> match true with
+    | _ when load_word e first_cleanup = declaration_count e -> ty
+    | _ when compared_both_ways e             -> ty
+    | _ when 0 < type_kind e ty - type_future -> ty
+    | _ when 0 < drops_log_flag e ty 0        -> ty
+    | _ -> (
+      let made := renoted e ty (noted_word e ty) (type_first e ty) (type_second e ty)
+        nowhere;
+      let _ := match made = ty with
+        | true  -> 0
+        | false -> put (e, drop_byte made, 4);
+      made
+    )
+
+// Whether a found arrow or future may stand where left is expected, as far as their
+// drops go. Like a latent effect, a pure drop fits where one may log.
+let drops_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let both  := compared_both_ways e;
+    let found := drops_log_flag e right 0;
+    match true with
+      | _ when both      -> found = drops_log_flag e left 0
+      | _ when found = 0 -> true
+      | _ when drop_is_open e left -> (
+        let _ := drops_log_flag e left 1;
+        true
+      )
+      | _                          -> 0 < drops_log_flag e left 0
+  )
 
 let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e cur at made -> (
@@ -115,6 +163,7 @@ let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> made
       | true  -> (
         let hit := match drops_log_flag e c 0 with
+          | 0 when drop_is_open e (first_type e c) -> 0
           | 0 -> finish_fail_cleanup b e 0 0 (type_first e c) at
           | _ -> 1;
         match hit with

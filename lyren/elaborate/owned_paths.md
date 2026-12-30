@@ -50,7 +50,10 @@ drop-effect flag on their synthesized type (preserved across future/region
 rebuilds and arm joins) so discarding them locally or through a generic requires
 `/ log`, while coercing them to a plain arrow type (including returning one or
 passing one to an effect-polymorphic callback) stops as unsupported rather than
-erasing `/ log` or rejecting non-owning closures. Destructors that move their
+erasing `/ log` or rejecting non-owning closures. Like a latent effect, the flag is
+compared in one direction: a pure drop fits where one may log. An unknown that took
+a plain future widens when a later argument for it has the flag, unless a drop, a
+callback or a copy already relied on the pure drop. Destructors that move their
 own receiver whole stop at the declaration instead of scheduling recursive
 cleanup, and constructors inside a destructor or its helpers are tracked in the
 termination call graph (respecting local shadowing) so wrapped owners cannot
