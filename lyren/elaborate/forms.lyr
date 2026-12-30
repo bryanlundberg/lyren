@@ -29,11 +29,33 @@ let type_of_tree : bytes -> bytes -> u32 -> u32 :=
       | 9 -> product_type b e (first_child b node) 0 0
       | _ -> unsupported e missing_type_form (node_start b node)
 
+// A signed value can itself call the function whose signature we are
+// checking. Read its sort before following that call, so a value used in a
+// type position cannot turn into a recursive type check.
+let reason_value_letter := 165
+
+let signed_value_letter : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node index -> (
+    let name := declaration_name e index;
+    match true with
+      | _ when opposite (parameter_letter b node) -> false
+      | _ when declaration_signature b name = 0   -> false
+      | _ when declares_primitive b name          -> false
+      | _ when 0 < named_entries b name           -> false
+      | _                                         -> declared_sort b name = 0
+  )
+
 // A declaration of a type names it. (u8, u8) as a value is a pair of
 // constructors here, where full Lyren also reads it as a type.
 let declared_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index at -> match declares_family b (declaration_value e index) with
-      | false -> (
+  | b e index node -> (
+    let at := node_start b node;
+    match true with
+      | _ when declares_family b (declaration_value e index) ->
+        applied_sum b e index 0 at
+      | _ when signed_value_letter b e node index ->
+        reject_because e reason_value_letter 0 rule_type at
+      | _ -> (
         let ty    := check_declaration b e index;
         let value := unwrapped b (declaration_value e index);
         match declaration_kind e index with
@@ -42,9 +64,13 @@ let declared_type : bytes -> bytes -> u32 -> u32 -> u32 :=
           | 9 -> own_arrow e ty
           | _ when node_kind b value = tree_tuple ->
             unsupported e missing_type_form at
-          | _                                     -> reject_rule e rule_type at
+          | 2 when parameter_letter b node ->
+            reject_because e reason_value_letter 0 rule_type at
+          | 3 when parameter_letter b node ->
+            reject_because e reason_value_letter 0 rule_type at
+          | _                              -> reject_rule e rule_type at
       )
-      | true  -> applied_sum b e index 0 at
+  )
 
 // An alias of a function type for one use, since each use has its own number of calls,
 // see calls.md.
@@ -117,7 +143,7 @@ let type_name : bytes -> bytes -> u32 -> u32 :=
       | _ when dependent    -> unsupported e missing_type_form at
       | _ when 0 < supplied -> supplied
       | _ when 0 < local    -> value_as_type e local at
-      | _ when 0 < declared -> declared_type b e (declared - 1) at
+      | _ when 0 < declared -> declared_type b e (declared - 1) node
       | _ when 0 < scalar   -> scalar
       | _ when code = word_provider    -> new_provider e 0 at
       | _ when code = word_attempt     -> new_type e type_attempt 0 0 0 at
