@@ -9,6 +9,9 @@ deliberate refusals. It gives little evidence about unseen kernels.
 
 A turn is a transfer back to the header. For tail recursion it is a call
 back to the same function. Count separately for each entry to the loop.
+For a natural loop, `%N` means argument N of the **current invocation**.
+A tail call starts a new invocation with new inputs. For the chain of
+self tail calls itself, read the bound at the start of the chain.
 An upper bound applies even if execution traps earlier. It says nothing
 about memory safety, parallelism, calls to other functions or the time a
 device takes to complete a dispatch. Compilation and launch are unchanged.
@@ -53,7 +56,13 @@ or mutual recursion. A line ending in `none` means no loop in this scope.
 [Controls](../../tests/compiler/coda/spirv/trips.coda) include a stationary
 counter, an even counter which wraps before reaching 4294967295, a
 reloaded limit incremented in the body, and a second latch that repeats
-one. The positive control counts to the second input.
+one. The positive control second counts to the second input.
+
+The growing control distinguishes the two readings. Starting at (4, 1),
+three self tail calls reach (1, 4). Only this invocation enters ^3. It
+takes four turns, exceeding the caller's original second input of one.
+The trace below checks four entries to ^0 followed by five visits to ^3,
+including its exit test.
 
 [Tono comparisons](../../tono/bounds.md) could justify a two-step variant
 given a precondition such as limit <= 4294967294, together with a link
@@ -85,6 +94,7 @@ diff -u - "$D/report" <<'WANT'
 @written ^1 unknown at ^1
 @second ^1 <= %1
 @reset ^1 unknown at ^2
+@growing ^0 <= %0 ^3 <= %1
 WANT
 "$D/trips" < "$D/gpu_auto.cw" | grep -Fx '@stalled ^0 unknown at ^2'
 
@@ -139,6 +149,16 @@ for module in gpu_auto gpu_control gpu_loops controls total_gpu; do
     nested && /^  \^3[(]/ { print "    write 66:i32" }
   ' "$source" | "$D/coda_asm" > "$D/$module.trace"
 done
+
+awk '
+  /^  @/ { active = /@growing[(]/ }
+  { print }
+  active && /^  \^0:/ { print "    write 65:i32" }
+  active && /^  \^3[(]/ { print "    write 66:i32" }
+' tests/compiler/coda/spirv/trips.coda | "$D/coda_asm" > "$D/growing.trace"
+{ echo '1000 growing 4 1'; cat "$D/growing.trace"; } |
+  "$D/evaluate" > "$D/growing.out"
+printf 'AAAABBBBB\nreturn 4\n' | cmp - "$D/growing.out"
 
 observe() {
   local module=$1 name=$2 n=$3 expected=$4
