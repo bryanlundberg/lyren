@@ -7,6 +7,7 @@ octets.
 
 | Program | Shows | Observed |
 | --- | --- | --- |
+| debug_boxes | A list of boxes that goes in and comes out. | `log value cons (box 3, cons (box 4, nil))`, then the same list as the value |
 | debug_fields | A list of records, whose words lie in blocks, that goes in and comes out. | `log value cons (finding (line 1, width 9), cons (...))`, then `value 13` |
 | debug_nested | A tuple and an option that hold a list of trees, which `main` gives in a tuple. | `log value (cons (node (leaf, leaf), nil), 3)`, the option's entry, then both as the value |
 | debug_order | A number in a pipe, a pair and nested arrays, between `log` and `println`. | six entries, then `value 6` |
