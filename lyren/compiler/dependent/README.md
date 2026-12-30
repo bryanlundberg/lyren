@@ -593,6 +593,11 @@ the usual `D` reply. Only a complete offset counts. A progress line says
 nothing about acceptance.
 
 Display uses ellipses for large terms, long names and long numerals.
+When both function types exhaust their 32 preview nodes on nested inputs,
+the mismatch can show the depth and the two types that differ there.
+Depth counts steps into input types. The printer follows only earlier
+nodes with matching input visibility and no written usages. It keeps the
+original previews when it cannot distinguish the two forms without conversion.
 Conversion retains the full values. An expression nests 200 times at most, so 99 parentheses
 can stand in each other. Every walk over a term asks how many more
 [calls can nest](../../.x/spec/s0/nested-calls.md) and stops with E39 when these are

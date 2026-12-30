@@ -1,9 +1,9 @@
-// Render binders, their usages and rows, and differences in pairs and paths.
+// Render binders, their usages and rows, and differences in inputs, pairs and paths.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
-let env.package.dependent.arena.(at_pos, modules)
+let env.package.dependent.arena.(at_pos, modules, print_num)
 let env.package.dependent.facts.(print_text)
 let env.package.dependent.arena.(
   braces, first, load32, second, tag_of, third, zero_inferred
@@ -142,11 +142,31 @@ let {super} show_label : bytes -> bytes -> u32 -> u32 :=
       symbol pool 14 3
     )
 
-// Return the component number and the label and type on each side.
+let {super} show_location : bytes -> u32 -> u32 -> u32 :=
+  | b expected i -> match i with
+    | 0 -> print_text " Expected "
+    | _ when tag_of b expected = 11 -> (
+      let _ := print_text " At depth ";
+      let _ := print_num i;
+      print_text " in the input types, expected "
+    )
+    | _ -> (
+      let _ := print_text " At component ";
+      let _ := print_num i;
+      print_text ", expected "
+    )
+
+// Return the input depth or component number and the label and type on each side.
 // A comma and a primitive type or a variable take two preview nodes.
 // Keep both original types when the difference is visible or uncertain.
 let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | b expected actual budget -> match tag_of b expected with
+    | 11 when tag_of b actual = 11 -> (
+      let (i, _, x, _, y) := input_difference b expected actual 0;
+      match i < budget with
+        | true  -> (0, 0, expected, 0, actual)
+        | false -> (i, 0, x, 0, y)
+    )
     | 46 when tag_of b actual = 46 -> (
       let (i, p, x, q, y) := pair_difference b expected actual 1 0 0;
       match budget / 2 < i with
@@ -154,6 +174,27 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32,
         | false -> (0, 0, expected, 0, actual)
     )
     | _                            -> (0, 0, expected, 0, actual)
+
+// Each function consumes one preview node before its input. Follow only
+// older nodes with matching visibility and no written usages. A variable
+// can refer to an outer binder, so report only different fixed forms.
+let input_difference : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | b x y depth -> match tag_of b x with
+    | _ when x = y -> (0, 0, 0, 0, 0)
+    | 11 when tag_of b y = 11 -> (
+      let a := second b x;
+      let c := second b y;
+      let p := first b x;
+      let q := first b y;
+      match true with
+        | _ when x < a + 1 -> (0, 0, 0, 0, 0)
+        | _ when y < c + 1 -> (0, 0, 0, 0, 0)
+        | _ when 0 < second b p + second b q -> (0, 0, 0, 0, 0)
+        | _ when braces b p = braces b q     -> input_difference b a c (depth + 1)
+        | _                                  -> (0, 0, 0, 0, 0)
+    )
+    | kind when formed kind   -> different_types b x y depth
+    | _                       -> (0, 0, 0, 0, 0)
 
 // Inspect saved normal forms only. Conversion after a rejection can fail
 // or allocate. Carry the two keys of a leading type field. Its uses can
