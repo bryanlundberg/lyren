@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-The [generated poll host](../lyren/build/web/promises.md#stream-binary-data) uses the actual range of each byte view for replies, stream chunks and write counts. After `./x boot`, run `node --test tests/compiler/wasm/poll/{binary,stream,write}.test.mjs` for fixed packet views, UTF-8 splits and size limits. Next, check text streams backed by shared memory in all three browser engines. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+The [poll text adapter](../lyren/build/web/promises.md#read-a-stream) decodes shared and resizable byte views. Run the [browser checks](../lyren/build/web/promises.md#test-browser-io) after `./x boot` to compare split UTF-8 and a malformed continuation. Next, run the [mutex example](../tests/compiler/wasm/poll/workers.lyr) on actual browser Workers and check both writers. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

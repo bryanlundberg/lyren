@@ -95,6 +95,34 @@ for (const engine of [chromium, firefox, webkit]) {
       })
     })
     assert.deepEqual(step, [[1, 0.625], 0xffffffff])
+    const decoded = await page.evaluate(async () => {
+      const { run, textChunks } = await import('/stream.js')
+      const results = []
+      const buffers = [
+        new SharedArrayBuffer(7),
+        new ArrayBuffer(7, { maxByteLength: 9 }),
+      ]
+      for (const buffer of buffers) {
+        const bytes = new Uint8Array(buffer)
+        // Invalid delimiters surround AあB. Split inside the three-byte scalar.
+        bytes.set([255, 65, 0xe3, 0x81, 0x82, 66, 255])
+        const read_chunk = textChunks(() => new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.subarray(1, 3))
+            controller.enqueue(bytes.subarray(3, 6))
+            controller.close()
+          },
+        }))
+        const imports = { read_chunk }
+        results.push(await run({ imports }))
+        bytes[3] = 255
+        results.push(await run({ imports }))
+      }
+      return results
+    })
+    assert.deepEqual(decoded, [
+      'value ok 5\n', 'value err 84\n', 'value ok 5\n', 'value err 84\n',
+    ])
     const copied = await page.evaluate(async () => {
       const { run, byteChunks, byteSink } = await import('/write.js')
       const frame = document.body.appendChild(document.createElement('iframe'))

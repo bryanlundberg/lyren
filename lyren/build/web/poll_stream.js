@@ -118,7 +118,12 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
       // Flush at EOF so a truncated scalar cannot look like clean EOF.
       try {
         if (end) return decoder.decode()
-        const text = decoder.decode(chunk, { stream: true })
+        // Some browsers reject shared or resizable buffers at decode.
+        // Copy only this bounded piece, keeping the decoder's pending bytes.
+        const buffer = byteBuffer.call(chunk)
+        const input = buffer instanceof ArrayBuffer && !buffer.resizable
+          ? chunk : new Uint8Array(chunk)
+        const text = decoder.decode(input, { stream: true })
         if (text) return text
       } catch (error) {
         if (!(error instanceof TypeError)) throw error

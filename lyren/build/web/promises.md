@@ -234,6 +234,9 @@ fresh source on the first request in each run. It accepts a byte stream,
 the run. The [adapter](poll_stream.js) holds one incoming chunk at a time,
 preserves a leading BOM and returns at most 4096 UTF-8 bytes per reply.
 It skips empty network chunks and joins scalars split across reads.
+When a view uses shared or resizable memory, the adapter copies the
+current slice into a fixed buffer before decoding. The rest of the
+source chunk stays in place.
 When a single reply takes many reads, both stream adapters give the event
 loop a turn so timers can run and callers can cancel before the reply is ready.
 Malformed or incomplete UTF-8 gives `err 84`. Overlapping reads on the
