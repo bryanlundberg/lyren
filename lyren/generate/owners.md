@@ -291,9 +291,9 @@ function with owners in one of these, in a sum, an option or a result, one that 
 gives, and a value of more than 40 words are unsupported. An attempt that a sequence
 discards may give one.
 
-A guarded clause cannot yet move its owned product input into a record spread that
-replaces an owned field. For example, `| b when b.at < 1 -> box (..b, line := "x")`
-is accepted by the evaluator but the native generator reports N38 `rejected ownership`.
-A no-guard control that updates the product with a fresh interpolated line compiles. The
-generator does not yet preserve the ownership state of the input between the guard match
-and the selected clause body.
+A guard borrows the product. Once the arm is selected, [its binders](owners.lyr)
+keep field records under the same rules as the inputs of a single clause.
+In [guarded_move](../../tests/next/rules/products/guarded_move.lyr), the spread
+takes the list, replaces the line and still reads the position. Only the old
+line remains for that arm to drop. When the guard fails the next arm can
+return the entire record.
