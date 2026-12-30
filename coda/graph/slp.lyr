@@ -1,0 +1,239 @@
+// The abreast pass prefers loops. In the other functions look for
+// straight-line packs of four stores and their single-use input trees.
+// See vectors.md for the dependence test.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.regroup
+
+let env.package.graph.abreast
+
+let env.package.graph.graft.(number_of)
+
+let env.package.graph.pen
+
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match abreast.function b reached count values with
+    | 0 when cells.load4 b places.memory = 0 -> 0
+    | 0 when get (b, places.threads) = 1     -> 0
+    | 0     -> (
+      let _ := regroup.forget b;
+      blocks b reached 0 0
+    )
+    | loops -> loops
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n     := flow.nth b reached k;
+      let start := flow.start b n |> code.after_list b;
+      let next  := scan b start (flow.ending b n) start 0 0 found;
+      blocks b reached (k + 1) next
+    )
+
+// Four store positions behind the read counts. Do not carry a pack
+// across any other effect, trap or block boundary.
+let row : u32 -> u32 :=
+  | lane -> regroup.after_readers + 4 * lane
+
+let store : bytes -> u32 -> u32 :=
+  | b lane -> cells.load4 b (row lane)
+
+let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last start reads writes found -> match at with
+    | _ when at = last -> found
+    | _ -> (
+      let next := code.after b at;
+      match cells.load b at with
+        | 28 -> scan b next last start (reads + 1) writes found
+        | 34 -> (
+          let _ := cells.store4 b (row writes) at;
+          match writes with
+            | 3 -> scan b next last next 0 0 (found + try_pack b start reads)
+            | _ -> scan b next last start reads (writes + 1) found
+        )
+        | 0  -> scan b next last start reads writes found
+        | _ when 0 < abreast.on_words b at -> scan b next last start reads writes found
+        | _                                -> scan b next last next  0     0      found
+    )
+
+// Every load in the window must occur exactly once in the trees.
+// With four loads a binary operation broadcasts its right operand.
+let try_pack : bytes -> u32 -> u32 -> u32 :=
+  | b start reads -> match reads with
+    | 4 -> candidate b start reads
+    | 8 -> candidate b start reads
+    | _ -> 0
+
+// The value written by a store or the right operand of a binary instruction.
+let second : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 4)
+
+let tree : bytes -> u32 -> u32 :=
+  | b at -> second b at |> stand.definition b
+
+let left : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | 28 -> at
+    | _  -> cells.load b (at + 2) |> stand.definition b
+
+let right : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 4) |> stand.definition b
+
+let candidate : bytes -> u32 -> u32 -> u32 :=
+  | b start reads -> (
+    let first := tree b (store b 0);
+    match true with
+      | _ when first < start -> 0
+      | _ when cells.load b first = 28 -> match reads with
+        | 4 -> lanes b start reads first 0
+        | _ -> 0
+      | _ when 0 < abreast.on_words b first -> lanes b start reads first 0
+      | _                                   -> 0
+  )
+
+// A 16-byte region must fit even in a 65536-page memory. Check before
+// adding the lane offset, so no address in a pack can wrap.
+let address : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 2)
+
+// Only after checking that the address is a known word.
+let base : bytes -> u32 -> u32 :=
+  | b at -> address b at |> stand.constant_low b
+
+let consecutive : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first at lane -> match true with
+    | _ when stand.is_constant b (address b first) -> match true with
+      | _ when cells.load4 b places.memory * 65536 - 16 < base b first -> false
+      | _ when stand.is_constant b (address b at) -> base b at = base b first + 4 * lane
+      | _                                         -> false
+    | _                                            -> false
+
+// A store ending before the next lane's read cannot feed that lane.
+// Reject forward overlaps, including unaligned ones.
+let safe : bytes -> u32 -> bool :=
+  | b first -> (
+    let to   := base b (store b 0);
+    let from := base b first;
+    match to with
+      | _ when from < to -> 15 < to - from
+      | _                -> true
+  )
+
+let stream : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start first at lane -> match true with
+    | _ when at < start        -> false
+    | _ when store b lane < at -> false
+    | _ when cells.load b at = 28 -> match consecutive b first at lane with
+      | false -> false
+      | true  -> match lane with
+        | 0 -> safe b first
+        | _ -> true
+    | _                           -> false
+
+let unique : bytes -> u32 -> bool :=
+  | b v -> regroup.read_count b v = 1
+
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start reads first at lane -> match cells.load b at with
+    | 28 -> stream b start first at lane
+    | _ when unique b (cells.load b (at + 2)) ->
+      match stream b start (left b first) (left b at) lane with
+        | false -> false
+        | true  -> match reads with
+          | 4 -> stand.same b (stand.resolve b (second b at))
+              (stand.resolve b (second b first))
+          | _ when unique b (second b at) ->
+            stream b start (right b first) (right b at) lane
+          | _                             -> false
+    | _                                       -> false
+
+let lanes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start reads first lane -> match lane with
+    | 4 -> commit b reads 0
+    | _ -> (
+      let write := store b lane;
+      let at    := tree b write;
+      match true with
+        | _ when at < start -> 0
+        | _ when write < at -> 0
+        | _ when cells.load b at = cells.load b first ->
+          check_lane b start reads first lane write at
+        | _                                           -> 0
+    )
+
+let check_lane : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start reads first lane write at -> match unique b (second b write) with
+    | false -> 0
+    | true  -> match consecutive b (store b 0) write lane with
+      | false -> 0
+      | true  -> match inputs b start reads first at lane with
+        | false -> 0
+        | true  -> lanes b start reads first (lane + 1)
+
+// All checks precede the first change. Keep the addresses and the
+// broadcast value for the writer. The final store spans three cells,
+// leaving room for the first store position and load count in its notes.
+let commit : bytes -> u32 -> u32 -> u32 :=
+  | b reads lane -> (
+    let write := store b lane;
+    let at    := tree b write;
+    let _     := stand.settle b (left b at);
+    let _     := match reads with
+      | 8 -> stand.settle b (right b at)
+      | _ -> 0;
+    let _ := match cells.load b at with
+      | 28 -> 0
+      | _  -> stand.mark_dead b (second b write);
+    match lane with
+      | 3 -> (
+        let note := stand.note_place b write;
+        let _    := cells.store4 b note (store b 0);
+        let _    := cells.store b (note + 4) reads;
+        let _    := regroup.move_to b write regroup.with_pack;
+        1
+      )
+      | _ -> (
+        let _ := stand.settle b write;
+        commit b reads (lane + 1)
+      )
+  )
+
+let i32x4 := 2 * 256
+
+let load : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> pen.cell b 98 to |> pen.cell b (number_of b (address b at))
+
+let operation : bytes -> u32 -> u32 :=
+  | b at -> match abreast.on_words b at with
+    | op when op < 79 -> op + i32x4
+    | op              -> op
+
+let {pub} emit : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b write to value -> (
+    let note  := stand.note_place b write;
+    let first := cells.load4 b note;
+    let dest  := number_of b (address b first);
+    let at    := tree b first;
+    let x     := load b (left b at) to;
+    match cells.load b at with
+      | 28 -> (pen.three b 99 dest value x, value + 1)
+      | _  -> (
+        let y := match cells.load b (note + 4) with
+          | 8 -> load b (right b at) x
+          | _ -> pen.cell b (72 + i32x4) x |> pen.cell b (number_of b (second b at));
+        let end := pen.three b (operation b at) value (value + 1) y;
+        (pen.three b 99 dest (value + 2) end, value + 3)
+      )
+  )

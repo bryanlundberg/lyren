@@ -107,6 +107,53 @@ shuffle are a part of the name. `dead` drops one that nothing uses. No pass comp
 vectors or moves one out of a loop. A function with vectors can be inlined like any other.
 Only [`abreast`](#loops-in-lanes) and [`across`](#loops-around-others) make some.
 
+### Straight-line packs
+
+When no loop in a function wins, [slp.lyr](slp.lyr) looks for runs
+of four `st32` instructions in one block. This is the straight-line
+part of `abreast`. One reported change means one pack or one loop.
+As for loop vectorization, request `all lanes` or `bare lanes` for
+the usual pipeline with vectors. Plain `all` keeps scalar code.
+
+Each lane copies a word, or applies the same wrapping add, subtract,
+multiply, AND, OR or XOR to a loaded word. The right input is a second
+load or the same scalar in all four lanes. For each stream the four
+addresses must be constants at offsets 0, 4, 8 and 12. Check the first
+against the last legal 16-byte start before adding the offsets, even
+with 65,536 pages. Leave modules with threads alone.
+
+The writer replaces the final store with one or two `ld128` reads,
+a `splat.i32` for a shared operand if needed, the operation and one
+`st128`. To defer the work to that point, require all of the following.
+
+- A lane consumes each of its loads and its computed result exactly
+  once. Count [uses](regroup.lyr) across the function, including edges.
+- The selected loads account for every read in the run. Only integer
+  literals and the allowed arithmetic can come between the accesses.
+  A possible trap, call, fence or other effect ends the run.
+- For each input starting at x and output starting at y, require
+  y ≤ x or y − x ≥ 16. In the first case the last byte written by
+  lane i is below the first input byte of lane i + 1. In the second
+  the streams are disjoint. Reject even a one-byte forward overlap.
+  The next pack starts after the previous store, so it can read it.
+
+[Suite 52](../../tests/compiler/coda/graph/forwarding.txt) compares
+[the input](../../tests/compiler/coda/graph/modules/slp.coda) and
+[the output](../../tests/compiler/coda/graph/modules/slp_less.coda)
+of `write abreast dead`. The return words combine unaligned reads
+across both pairs of output lanes. The [boundary cases](../../tests/compiler/coda/graph/modules/slp_edges.coda)
+include a trap after three stores and a wrap to zero in full memory.
+See the [execution checks](../../tests/compiler/coda/graph/vector_loops.txt).
+
+On this fixture `abreast dead` reduced 340 cells to 210 and `all lanes`
+reduced Wasm from 438 to 313 bytes. For a native timing check, initialize
+64 words to 490561 + 3653i. In a loop over odd factors from 524289 down
+through 3, write out all 64 load, multiply and store triples with literal
+addresses in the body. Repeat with addition. Compile with `all lanes`
+and `aarch64_macos`, link and write all 256 bytes at exit. On an Apple
+M4 Max the median of 32 rotated runs including startup went from 4.57 to
+3.64 ms for multiplication and 4.35 to 3.65 ms for addition.
+
 ### Loops in lanes
 
 [abreast.lyr](abreast.lyr) looks for loops that do the same with one number after another:
