@@ -30,9 +30,11 @@ A third run reads [steps.txt](steps.txt), whose steps and fields have
 A missing separator leaves a missing node. A misplaced sign stays an
 error between the elements. Ambiguous pairs keep their first reading.
 
-A fourth run reads [ungrouped.txt](ungrouped.txt), whose steps and constructors lack the
-[parentheses around them](../../../lyren/syntax/ungrouped.md), and arms of several steps
-that lack their own. Three cases are controls: clauses that lack an arrow, a bar at the
+A fourth run reads [ungrouped.txt](ungrouped.txt). A missing `let` leaves
+one error on its own declaration, even after an import. An argument, a
+continued signature, a group and a clause head keep their original trees.
+Other cases cover steps, constructors and arms of several steps that lack
+[parentheses around them](../../../lyren/syntax/ungrouped.md). Three cases are controls: clauses that lack an arrow, a bar at the
 column of no arm and a bar without an arrow.
 
 A fifth run reads [scopes.txt](scopes.txt), whose handlers have their

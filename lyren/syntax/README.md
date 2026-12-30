@@ -408,6 +408,11 @@ source if there is any.
 
 ## Recovery
 
+After a declaration or import, a name in the first column followed by `:` or
+`:=` on its line can start a declaration missing its `let`. Outside groups and
+unfinished signatures or clause heads, a zero-width `let` starts that tree.
+An error at the name keeps the tree invalid and its layout unchanged.
+
 Recovery scans ahead for an arrow only to tell
 [constructors without parentheses](ungrouped.md) from clauses and the
 [bar of an arm](ungrouped.md#arms-of-several-steps) from an operator. It never consumes the

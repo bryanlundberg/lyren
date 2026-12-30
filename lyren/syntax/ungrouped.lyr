@@ -19,6 +19,9 @@ let drawn_inline := 3
 let block_read : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b kind start end -> (
     let _ := block_handler b kind start;
+    let _ := match kind with
+      | 1 when missing_binding b start end -> block_token b token_let start start
+      | _                                  -> 0;
     match kind with
       | 59 when block_loosens b start -> block_add b token_loose start end 0
       | _ -> (
@@ -32,6 +35,50 @@ let block_read : bytes -> u32 -> u32 -> u32 -> u32 :=
         block_token b kind start end
       )
   )
+
+// A name at column zero followed on the same line by : or := cannot
+// continue a completed declaration. Supply a let of zero width so that
+// the usual block and declaration boundaries keep the previous tree.
+let missing_binding : bytes -> u32 -> u32 -> bool :=
+  | b start end -> match true with
+    | _ when start = 0 -> false
+    | _ when opposite (source_byte b (start - 1) = 10) -> false
+    | _ when token_count b = 0 -> false
+    | _ when opposite (token_kind b 0 = token_let) -> false
+    | _ when binding_mark b end -> between_bindings b (load_word b block_innermost)
+    | _                         -> false
+
+let binding_mark : bytes -> u32 -> bool :=
+  | b i -> match source_byte b i with
+    | 9  -> binding_mark b (i + 1)
+    | 32 -> binding_mark b (i + 1)
+    | 58 -> true
+    | _  -> false
+
+// An import can end in a selected name or a list of names without :=.
+// A type after a colon can still continue on the next line.
+let between_bindings : bytes -> u32 -> bool :=
+  | b entry -> match block_group b entry = syntax_node_base with
+    | false -> false
+    | true  -> match block_head b entry with
+      | 0 -> true
+      | 2 -> match token_kind b (token_count b - 1) with
+        | 1  -> true
+        | 41 -> true
+        | _  -> false
+      | _ -> false
+
+let head_signature := 6
+
+let binding_colon : bytes -> u32 -> u32 :=
+  | b entry -> match block_head b entry = head_binding with
+    | true  -> block_set_head b entry head_signature
+    | false -> 0
+
+let end_binding_head : bytes -> u32 -> u32 :=
+  | b entry -> match block_head b entry = head_signature with
+    | true  -> block_set_head   b entry head_none
+    | false -> block_leave_head b entry head_binding
 
 // In ([x) the ) belongs to the surrounding group. Close the inner one
 // with token_unclosed first so it cannot swallow the next step or clause.
