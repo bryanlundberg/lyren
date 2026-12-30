@@ -173,9 +173,10 @@ separate copies. Each key covers the copy that the suite uses.
   `scales`, and `passes.txt`. Suite 51 reads the same table in the checkout
   and always runs when selected.
 
-The [emulated targets](../coda/linux/README.md)
-and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
-for suite N. Its key hashes that same directory. It has only that processor
+The [Linux targets](../coda/linux/README.md) and the [board](../coda/board/README.md)
+each build and run in `DIR/tree-N` for suite N. This includes the x64 programs
+and vectors (69 and 87) in the native job. Each key hashes the same directory
+that the suite uses. It has only that processor
 under `coda/arch` and only the wrapper and stack size tables from the machine
 tests. Processor trees keep the wire writers `builder.lyr` and `literals.lyr`.
 They omit the other wire tests and the ownership and component tests before
@@ -206,10 +207,12 @@ invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
 invalidates only suite 3. Changing shared S0 also invalidates processor passes.
 
 The probe also changes an AArch64 source and adds a fixture named only by the
-machine tests. Suites 74 and 88 lose their passes and RISC-V suite 76 keeps
-its pass. Changes to the ownership and wire tables invalidate suite 2 while
+machine tests. Suites 74 and 88 lose their passes while RISC-V suite 76 and
+x64 suites 69 and 87 keep theirs. Editing the x64 register bank invalidates
+both x64 passes and leaves the other processors alone. Changes to the
+ownership and wire tables invalidate suite 2 while
 the processor and board passes survive. Editing the shared graph fixture
-`basics.coda` invalidates all three processor passes.
+`basics.coda` invalidates all five processor passes in the probe.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its
