@@ -195,8 +195,14 @@ let nonzero : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when constants.is_nonzero b y -> to
     | _ when constants.is_known b y   -> debts.trap b branches.jump to
     | _ ->
-      zero b type y to
+      if_zero b type y to
         |> debts.trap b (branches.jump_if encoder.equal)
+
+// Set ZF if a value that is no literal is zero, for a branch that reads no other flag.
+let {pub} if_zero : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type v to -> match forms.has_zero b type (values.register b v) to with
+    | true  -> to
+    | false -> zero b type v to
 
 // Compare a value that is no literal with zero.
 let {pub} zero : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -209,6 +215,11 @@ let is_known : bytes -> u32 -> bool :=
 
 // Change a register with any value as the second operand.
 let apply : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
+  | b type op d y to -> match op with
+    | words.eq -> operate b type op d y to
+    | _        -> operate b type op d y to |> forms.note_zero b type d
+
+let operate : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
   | b type op d y to -> match is_short b type y with
       | true  -> encoder.operation_number b op type d (constants.low b y) to
       | false -> (
@@ -313,9 +324,11 @@ let offset : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let increase : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d n to -> match n with
     | 0          -> to
-    | 1          -> encoder.step_by_one b type d 0 to
-    | 4294967295 -> encoder.step_by_one b type d 1 to
-    | _          -> encoder.change_number b words.add type (encoder.register d) n to
+    | 1          -> encoder.step_by_one b type d 0 to |> forms.note_zero b type d
+    | 4294967295 -> encoder.step_by_one b type d 1 to |> forms.note_zero b type d
+    | _ ->
+      encoder.change_number b words.add type (encoder.register d) n to
+        |> forms.note_zero b type d
 
 // The number 2^31 has no opposite among those that an instruction can hold.
 let subtract : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -482,6 +495,7 @@ let keep_bits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when values.register b x = d -> next
           | _                              -> encoder.load b 0 d from next;
         encoder.change_number b words.and 0 (encoder.register d) (ones n) start
+          |> forms.note_zero b type d
       )
       | _ ->
         encoder.load b 1 d from next

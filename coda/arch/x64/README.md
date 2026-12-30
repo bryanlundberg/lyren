@@ -123,6 +123,11 @@ the right by 32 or more leaves zeros there as well, so the `wrap` behind it need
 An `and` that keeps the lowest one or two bytes, or the lower half of a word, is one move
 that extends with zeros.
 
+A switch, a check or a division that asks whether a value is zero needs no `test` behind
+the `add`, `sub`, `and`, `or`, `xor`, `inc` or `dec` that just made it, since ZF says so
+already. A shift by zero leaves the flags alone, a product leaves ZF open, and `lea` and
+`movzx` set nothing. [forms.lyr](forms.lyr) keeps where the last such instruction ends.
+
 When [values](values.lyr) or [moves](moves.lyr) brings an i32 to a register, a
 32-bit load restores those zeros. Between low registers it saves the REX prefix.
 [Marks](../../graph/marks.lyr) keeps the i32 tag in the bits that a vector uses
