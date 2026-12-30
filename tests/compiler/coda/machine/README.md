@@ -364,6 +364,17 @@ entry. The eight operations of `pairs` must run in the public entry.
 Overwriting the first word before the move must break `pairs` and leave
 the mixed module above intact.
 
+[compared_entries](../graph/modules/compared_entries.coda) uses `cmp`
+with registers, a literal and a page count, and `cmn` with 4095.
+The flags survive until `cset` or `csel`. Check both halves of the
+selected word and the zero upper half of each predicate. The seven
+operations of `longer` require the whole module to qualify.
+
+Four [edits](entries.txt) ask about `cmp sp, #0`, `cmp sp, x16`,
+`cset w16, lo` and `csel x2, x16, x3, lt`. Accepting one would end
+the copy before the first instruction of `below`, returning 5 instead
+of 1 for 5 < 9. The model never executes those probe words.
+
 ### Masked inputs
 
 [table_entries](../graph/modules/table_entries.coda) checks a

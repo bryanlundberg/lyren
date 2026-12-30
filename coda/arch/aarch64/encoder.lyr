@@ -119,10 +119,14 @@ let {pub} shift_right :
 let {pub} take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x y to -> word b (on_three (sized type comparison) d x y) to
 
-let {pub} take_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b type d x n to -> word b (on_two (sized type 1895825408 + 1024 * n) d x) to
+let subtract_flags := 1895825408
 
-// `cmp x, y`, and `cmp x, #n` for a number below 4096.
+let add_flags      := 822083584
+
+let {pub} take_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d x n to -> word b (on_two (sized type subtract_flags + 1024 * n) d x) to
+
+// `cmp x, y`, and `cmp x, #n` for a number below 4096 or that many pages.
 let {pub} compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type x y to -> take b type 31 x y to
 
@@ -133,7 +137,7 @@ let {pub} compare_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The addition carries exactly when x >= 2^width - n. Zero would
 // give a different carry and stays with cmp.
 let {pub} compare_opposite : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b type x n to -> word b (on_two (sized type 822083584 + 1024 * n) 31 x) to
+  | b type x n to -> word b (on_two (sized type add_flags + 1024 * n) 31 x) to
 
 // `cmp sp, y`.
 let {pub} compare_stack : bytes -> u32 -> u32 -> u32 :=
@@ -176,13 +180,18 @@ let {pub} mirrored : u32 -> u32 :=
     | 11 -> greater
     | _  -> condition
 
+let conditional_set    := 446629856
+
+let conditional_select := 2592079872
+
 // `cset d, condition` makes 1 or 0.
 let {pub} set_if : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b d condition to -> word b (446629856 + 4096 * opposite condition + d) to
+  | b d condition to -> word b (conditional_set + 4096 * opposite condition + d) to
 
 // `csel d, x, y, condition` takes x if the condition holds and y otherwise.
 let {pub} choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b d x y condition to -> word b (on_three (2592079872 + 4096 * condition) d x y) to
+  | b d x y condition to ->
+    word b (on_three (conditional_select + 4096 * condition) d x y) to
 
 // `ubfx d, x, #r, #n` is `ubfm` with the first and last bit of the field.
 let {pub} extract : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -401,12 +410,15 @@ let {pub} system_call : bytes -> u32 -> u32 :=
 
 // These data processing instructions can move into an entry. Check the
 // actual encoding, since even a constant can be a PC-relative load.
-// Require a destination in x0..x14. The top byte without the width bit
-// identifies multiply-add. For the other groups also ignore bits 30:29
-// selecting the particular operation. Exclude forms that can read sp.
+// Require a destination in x0..x14 except for comparisons that only
+// set flags. The top byte without the width bit identifies multiply-add
+// and the group containing conditional moves. For the other groups also
+// ignore bits 30:29. Exclude forms that can read sp.
 let {pub} register_operation : u32 -> bool :=
   | w -> match w / 16777216 % 128 with
+    | _ when w % 32 = 31 -> flags_only (w % 2147483648)
     | _ when 14 < w % 32 -> false
+    | 26                 -> conditional_move w
     | 27                 -> true
     | byte -> match byte % 32 with
       | 10 -> true                       // Logical, shifted register.
@@ -415,6 +427,38 @@ let {pub} register_operation : u32 -> bool :=
       | 18 -> true                       // Logical immediate or wide move.
       | 19 -> true                       // Bit field or extract.
       | _  -> false
+
+// With destination 31, cmp and cmn discard the arithmetic result.
+// Check the source even for an immediate, where 31 would mean sp.
+// After stripping the width bit, allow the low 22 bits for the
+// registers and immediate. A cmp can also use bit 22 for pages.
+let flags_only : u32 -> bool :=
+  | w -> (
+    let x := w / 32    % 32;
+    let y := w / 65536 % 32;
+    match true with
+      | _ when 14 < x -> false
+      | _ when w - subtract_flags < 8388608 -> true
+      | _ when w - add_flags < 4194304      -> true
+      | _ when 14 < y -> false
+      | _             -> w = on_three comparison 31 x y
+  )
+
+// Both inputs of cset are the zero register. Match the entire
+// instruction so other users of this opcode group stay out.
+let conditional_move : u32 -> bool :=
+  | w -> (
+    let d := w % 32;
+    let x := w / 32    % 32;
+    let y := w / 65536 % 32;
+    let c := w / 4096  % 16;
+    match true with
+      | _ when 13 < c -> false
+      | _ when w = conditional_set + 4096 * c + d -> true
+      | _ when 14 < x -> false
+      | _ when 14 < y -> false
+      | _             -> w = on_three (conditional_select + 4096 * c) d x y
+  )
 
 let {pub} return_word := 3596551104
 
