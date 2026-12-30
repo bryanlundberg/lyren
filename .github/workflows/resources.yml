@@ -60,6 +60,28 @@ jobs:
         id: timing
         if: "!cancelled() && steps.pack.outcome == 'success' && github.event_name != 'push'"
         run: probes timing
+      - name: Time both vector searches on the same queries
+        id: search
+        if: "!cancelled() && steps.driver.outcome == 'success' && github.event_name != 'push'"
+        run: |
+          src=.x/bench/std/search.lyr
+          test "$(grep -c 'vec\.search rising x xs' "$src")" = 1
+          sed 's/vec\.search rising x xs/vec.search_pure rising x xs/' "$src" > .work/pure.lyr
+          lyr build --dialect full "$src" --out .work/search
+          lyr build --dialect full .work/pure.lyr --out .work/search_pure
+          printf '634131037\nvalue ()\n' > .work/expected-search
+          for binary in .work/search .work/search_pure; do
+            "$binary" | cmp - .work/expected-search
+          done
+          hyperfine --shell=none --warmup 1 --runs 7 --export-json reports/search-time.json \
+            .work/search .work/search_pure
+          # Hyperfine 1 stores seconds in times. Version 2 labels each measurement.
+          jq -ce '.results | map(.times // [.measurements[] |
+            select(.exit_code == 0 and .time_wall_clock.unit == "second") |
+            .time_wall_clock.value]) |
+            select(length == 2 and all(.[]; length == 7 and
+              all(.[]; type == "number" and . > 0))) |
+            {regular: .[0], pure: .[1]}' reports/search-time.json > reports/search-seconds.json
       - name: Restore recent nightly measurements
         if: "!cancelled() && steps.driver.outcome == 'success'"
         continue-on-error: true
@@ -75,6 +97,7 @@ jobs:
           NATIVE: ${{ steps.native.outcome }}
           RESOURCES: ${{ steps.resources.outcome }}
           TIMING: ${{ steps.timing.outcome }}
+          SEARCH: ${{ steps.search.outcome }}
         run: |
           ./x progress
           jq -e '.caseCount == ([.shards[].cases | length] | add) and
@@ -88,6 +111,10 @@ jobs:
           programs='{}'
           rss=null
           seconds=null
+          searches=null
+          if [[ $SEARCH == success ]]; then
+            searches=$(cat reports/search-seconds.json)
+          fi
           if [[ $NATIVE == success ]]; then
             programs=$(jq -Rse 'split("\n") | map(split(",") |
               select(.[0] == "lyr" or .[0] == "mix_full" or
@@ -108,11 +135,13 @@ jobs:
           jq --arg host "$host" --rawfile sizes "$WORK/workspace-tools.sizes.tsv" \
             --arg mix "$(git hash-object .x/bench/mix.lyr)" \
             --arg mixFull "$(git hash-object .x/bench/mix_full.lyr)" \
+            --arg search "$(git hash-object .x/bench/std/search.lyr)" --argjson searches "$searches" \
             --arg dag "$(git hash-object .x/bench/scale.lyr)" \
             --argjson programs "$programs" --argjson buildKiB "$rss" --argjson seconds "$seconds" '
             .performance = {
               revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID, host: $host,
-              inputs: {mix: $mix, mixFull: $mixFull, dag: $dag},
+              inputs: {mix: $mix, mixFull: $mixFull, dag: $dag, search: $search},
+              search: env.SEARCH, searchSeconds: $searches,
               native: env.NATIVE, resources: env.RESOURCES, timing: env.TIMING,
               program: $programs.lyr, buildKiB: $buildKiB, seconds: $seconds,
               tools: ($sizes | split("\n") | map(select(length > 0) | split("\t") |

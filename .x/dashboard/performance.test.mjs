@@ -122,6 +122,9 @@ test('Full and S0 times have separate baselines, source IDs and ratios', async t
 test('Malformed peers and unbounded histories never replace the last good data', async t => {
   const page = await open(t)
   for (const patch of [
+    {search:'success'}, {search:'failure',searchSeconds:{}},
+    {search:'success',inputs:{...current.performance.inputs,search:'a'.repeat(40)},
+      searchSeconds:{regular:Array(7).fill(1),pure:[1]}},
     {peers:{rust:sample(-3)}}, {peers:{extra:sample(1)}}, {inputs:{mix:'bad'}},
     {full:sample(3)}, {full:sample(-3),inputs:{...current.performance.inputs,mixFull:'a'.repeat(40)}}
   ]) {
@@ -134,4 +137,32 @@ test('Malformed peers and unbounded histories never replace the last good data',
   await choose(page,'open',{...current,performanceHistory:Array(31).fill(measurement(26,10))})
   await page.getByRole('alert').filter({hasText:'performance history'}).waitFor()
   assert.equal(await page.locator('.trend circle').count(), 2)
+})
+
+test('Search timings compare the same input and exclude failed and older probes', async t => {
+  const page = await open(t)
+  const lookups = (day, ms, hash = 'e') => measurement(day, 30, {
+    inputs:{...current.performance.inputs, search:hash.repeat(64)}, search:'success',
+    searchSeconds:{regular:Array(7).fill(0.1),
+      pure:[1,ms,ms,ms,ms,ms,2].map(n => n / 1000)}
+  })
+  const failed = lookups(29,10)
+  failed.performance.search = 'failure'
+  failed.performance.searchSeconds = null
+  await choose(page,'open',{...snapshot, ...lookups(30,50),
+    performanceHistory:[lookups(26,80),lookups(27,99,'a'),measurement(28,9),failed]})
+  const cards = page.locator('.measures')
+  await cards.getByText('vec.search_pure',{exact:true}).waitFor()
+  assert.match(await cards.innerText(), /vec.search\s+100 ms/)
+  assert.match(await cards.innerText(), /vec.search_pure\s+50 ms/)
+  assert.match(await cards.innerText(), /−50% vs vec.search/)
+  const trend = page.locator('.trend')
+  await page.getByLabel('Trend metric').selectOption('searchPure')
+  assert.equal(await trend.locator('circle').count(), 2)
+  assert.match(await trend.innerText(), /80 ms → 50 ms/)
+  await page.getByLabel('Trend metric').selectOption('search')
+  assert.match(await trend.innerText(), /100 ms → 100 ms/)
+  await choose(page,'open',{...snapshot, ...failed})
+  await cards.getByText('Search probe failure').waitFor()
+  assert.doesNotMatch(await cards.innerText(), /vec.search/)
 })

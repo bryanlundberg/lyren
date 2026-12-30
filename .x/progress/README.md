@@ -349,9 +349,15 @@ cancelled or skipped step contributes no measurements.
 | --- | --- |
 | [Native CSV](../bench/native.lyr), `lyr` and `mix_full` | `program` holds the [S0](../bench/mix.lyr) result and `full` the [full-dialect](../bench/mix_full.lyr) result. Each records executable `bytes`, `samples`, `medianNs`, `minNs`, `maxNs` and peak RSS in `peakKiB` (null when unavailable). Wall time includes startup and file I/O. |
 | Other rows in the same CSV | `peers` holds the same fields for each available compiler among `rust`, `go` and `zig`. |
+| [Vector searches](../bench/std/search.lyr) | `searchSeconds.regular` and `searchSeconds.pure` hold seven process times each for `vec.search` and `vec.search_pure`. Both use the same two million queries and check the result before timing. |
 | [Compiler build](../resources.lyr) | `buildKiB.miss` and `buildKiB.hit` are process peaks from separate, verified builds. |
 | Hyperfine exports | `seconds.miss`, `seconds.hit` and `seconds.dag` hold the raw samples for the compiler builds and the [100,000-node graph](../bench/scale.md). These run on the schedule and manual dispatches. |
 | [Boot sizes](../tool_sizes.lyr) | `tools` contains each tool's `name`, `bytes` and byte `limit`. The fullest budgets come first. The change compares bytes even if the limit changed. |
+
+The search probe runs on scheduled and manual resource jobs. The viewer
+compares both medians within a run. Trends require the same host and
+`inputs.search` source hash. A failed or skipped probe carries its status in
+`search` and no samples. Snapshots from before this probe remain readable.
 
 The comparison table divides the full-dialect median by the median of each
 implementation in that run. Values above 1 mean the full build took longer.

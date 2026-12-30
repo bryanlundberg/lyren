@@ -38,15 +38,19 @@ function checkPerformance(p, revision) {
     && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision)
     && typeof p.run === 'string' && /^[1-9]\d*$/.test(p.run)
     && typeof p.host === 'string' && p.host.trim())
-  if (has(p, 'inputs') || has(p, 'full')) {
+  const search = has(p,'search') || has(p,'searchSeconds') || has(p.inputs || {},'search')
+  if (has(p, 'inputs') || has(p, 'full') || search) {
     const inputs = ['mix', 'dag']
     if (has(p, 'full') || p.inputs?.mixFull !== undefined) inputs.push('mixFull')
+    if (search) inputs.push('search')
     for (const key of inputs) {
       const id = p.inputs?.[key]
       valid(typeof id === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id))
     }
   }
-  for (const step of [p.native, p.resources, p.timing]) {
+  const steps = [p.native, p.resources, p.timing]
+  if (search) steps.push(p.search)
+  for (const step of steps) {
     valid(['success', 'skipped', 'failure', 'cancelled'].includes(step))
   }
   const names = new Set()
@@ -79,11 +83,17 @@ function checkPerformance(p, revision) {
   if (p.resources === 'success') {
     valid(positive(p.buildKiB?.miss) && positive(p.buildKiB.hit))
   } else valid(p.buildKiB == null)
+  const samples = times => Array.isArray(times) && times.length &&
+    times.every(t => typeof t === 'number' && t > 0 && Number.isFinite(t * 1000))
+  if (p.search === 'success') {
+    for (const key of ['regular', 'pure']) {
+      const times = p.searchSeconds?.[key]
+      valid(samples(times) && times.length === 7)
+    }
+  } else valid(p.searchSeconds == null)
   if (p.timing === 'success') {
     for (const key of ['miss', 'hit', 'dag']) {
-      const times = p.seconds?.[key]
-      valid(Array.isArray(times) && times.length &&
-        times.every(t => Number.isFinite(t * 1000) && typeof t === 'number' && t > 0))
+      valid(samples(p.seconds?.[key]))
     }
   } else valid(p.seconds == null)
 }

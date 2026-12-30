@@ -40,6 +40,20 @@ function performancePanel(p) {
       median(msSamples(base.seconds[id]))
     return row(name, median(xs), old, 'ms', spread(xs.length, xs[0], xs.at(-1), old))
   }
+  const searches = () => {
+    if (!p.search) return ''
+    if (!p.searchSeconds) return `<p>Search probe ${p.search}</p>`
+    const prior = base && sameInput(base,p,'search') && base.searchSeconds
+    const regular = msSamples(p.searchSeconds.regular)
+    const card = (key, name, xs, note = '') => {
+      const old = prior && median(msSamples(prior[key]))
+      return row(name, median(xs), old, 'ms', spread(xs.length, xs[0], xs.at(-1), old) + note)
+    }
+    const pure = msSamples(p.searchSeconds.pure)
+    const delta = signed(relative(median(pure), median(regular)))
+    return card('regular', 'vec.search', regular) +
+      card('pure', 'vec.search_pure', pure, ` · ${delta} vs vec.search`)
+  }
   const native = (name, field, input) => {
     const a = p[field]
     if (!a) return ''
@@ -64,6 +78,7 @@ function performancePanel(p) {
   const note = !previous ? '' : mismatch ? 'Different hosts. Card changes hidden.' :
     !base ? 'No measurements in the earlier snapshot.' :
     !sameInput(base,p,'mix') || !sameInput(base,p,'dag') ||
+    (p.searchSeconds && base.searchSeconds && !sameInput(base,p,'search')) ||
     (p.full && base.full && !sameInput(base,p,'mixFull')) ?
       'Different benchmark inputs. Affected changes hidden.' :
     'Changes use comparable measurements in the earlier snapshot. Separate runs can vary.'
@@ -75,6 +90,7 @@ function performancePanel(p) {
       ${native('Lyren full','full','mixFull')}
       ${p.program ? native('Lyren S0','program','mix') :
         `<p>Native probe ${p.native}</p>`}
+      ${searches()}
       ${p.seconds ? timed('miss','Compiler build · miss') + timed('hit','Compiler build · hit')
         + timed('dag','Synthetic graph · 100k nodes') : `<p>Build and graph timing ${p.timing}</p>`}
       ${rss ? row('Build peak RSS · miss', rss.miss, base?.buildKiB?.miss, 'KiB') +
@@ -83,6 +99,9 @@ function performancePanel(p) {
     </div>
     <p class="hint">The native process runs the mix benchmark with startup and file I/O.
     Peak RSS comes from separate runs. ${source('.x/bench/README.md','Benchmarks')}</p>
+    ${p.searchSeconds ? `<p class="hint">Both searches run the same two million
+      ${source('.x/bench/std/search.lyr','random queries')} over 100,000 items.
+      Repeated keys can favor vec.search.</p>` : ''}
     ${trendPanel(p)}
     ${peerPanel(p)}
     ${awfyPanel()}
@@ -98,6 +117,8 @@ const timeFor = key => p => p.seconds && median(msSamples(p.seconds[key]))
 const metrics = {
   full:['Full process', 'ms', p => p.full && p.full.medianNs / 1e6, 'mixFull'],
   native:['S0 process', 'ms', p => p.program && p.program.medianNs / 1e6, 'mix'],
+  search:['vec.search', 'ms', p => p.searchSeconds && median(msSamples(p.searchSeconds.regular)), 'search'],
+  searchPure:['vec.search_pure', 'ms', p => p.searchSeconds && median(msSamples(p.searchSeconds.pure)), 'search'],
   miss:['Compiler build · miss', 'ms', timeFor('miss')],
   hit:['Compiler build · hit', 'ms', timeFor('hit')],
   dag:['Synthetic graph · 100k nodes', 'ms', timeFor('dag'), 'dag'],
