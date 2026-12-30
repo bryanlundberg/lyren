@@ -403,6 +403,12 @@ trap. In [propagated_grants](modules/propagated_grants.coda) the host
 may write at most 3 × 4 bytes before the load at 12. Changing the
 scale to five invalidates the proof, including on [replay](remembered.md).
 
+The child in [process](modules/process.coda) can change the last byte
+of a shared page before the parent returns from waiting. Its creation
+requires `!memory` even though the call takes no address. Keep the
+parent's load across the read-only call to `bytes`. See
+[`copy_shared_last`](../linux/imports.txt).
+
 [An owned slot](../ownership/modules/loaned_cell.coda) lends four
 initialized bytes for reading. The pointer crosses a call and a tail
 call. After lowering, the read in the callee stays and `loads` replaces
