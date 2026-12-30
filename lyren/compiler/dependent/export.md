@@ -33,6 +33,12 @@ Nothing is written if checking or import validation rejects the unit.
 - Declaration names are single non-whitespace tokens (or `_` when anonymous)
   and are informational only; all references use integer node IDs.
 
+For `pi`, `lam` and `sigma`, visit the domain, key and body in that order
+before emitting the binder. A binder has no separate variable ID, so its
+slot in the export table can hold the previous pending binder during the
+walk. Returning from either child takes a tail call. The
+[CLI checks](../../build/tests/export.lyr) cover both directions of nesting.
+
 ## Node Opcodes
 
 ### Declarations

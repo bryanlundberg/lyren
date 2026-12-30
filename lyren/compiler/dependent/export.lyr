@@ -198,15 +198,51 @@ let emit_key : bytes -> bytes -> u32 -> u32 :=
   )
 
 let emit_term : bytes -> bytes -> u32 -> u32 :=
-  | b m term -> match tag_of b term with
-    | 1 -> emit_var b m term
+  | b m term -> walk_term b m 0 term
+
+// A binder never needs a variable ID. Use that word for the previous
+// pending binder. Addresses are multiples of 20. Bit zero says which
+// child is next to return: zero for the domain and one for the body.
+let walk_term : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b m pending term -> match tag_of b term with
+    | 1 -> finish_term b m pending (emit_var b m term)
     | k -> match map_get m term with
+      | 0 when is_binder k -> (
+        let _ := vmap_set m term pending;
+        walk_term b m term (second b term)
+      )
       | 0     -> (
         let id := emit_node b m term k;
         let _  := map_set m term id;
-        id
+        finish_term b m pending id
       )
-      | known -> known
+      | known -> finish_term b m pending known
+
+let is_binder : u32 -> bool :=
+  | 11 -> true
+  | 12 -> true
+  | 46 -> true
+  | _  -> false
+
+let finish_term : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b m pending id -> match pending with
+    | 0 -> id
+    | _ when pending % 2 = 0 -> (
+      let _ := emit_key b m (first b pending);
+      walk_term b m (pending + 1) (third b pending)
+    )
+    | _ -> (
+      let term := pending - 1;
+      let op   := match tag_of b term with
+        | 11 -> "pi"
+        | 12 -> "lam"
+        | _  -> "sigma";
+      let dom  := ref_id b m (second b term);
+      let key  := require_mapped (map_get m (first b term));
+      let node := emit_three m op key dom id;
+      let _    := map_set m term node;
+      finish_term b m (vmap_get m term) node
+    )
 
 let emit_var : bytes -> bytes -> u32 -> u32 :=
   | b m term -> (
@@ -236,11 +272,8 @@ let emit_node : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 15 -> emit_level b m term
     | 16 -> emit_pair_op b m "lmax" term
     | 10 -> emit_pair_op b m "app"  term
-    | 11 -> emit_binder  b m "pi"   term
-    | 12 -> emit_binder  b m "lam"  term
     | 17 -> emit_schema b m term
-    | 46 -> emit_binder b m "sigma" term
-    | 47 -> emit_triple b m "pair"  term
+    | 47 -> emit_triple b m "pair" term
     | 48 -> emit_two m "proj" (emit_term b m (first b term)) (second b term)
     | 94 -> emit_effrow b m term
     | 51 -> emit_sum_el b m term
@@ -302,13 +335,6 @@ let emit_level : bytes -> bytes -> u32 -> u32 :=
       let _  := print_nat b (second b term);
       end_line id
     )
-
-let emit_binder : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b m op term -> (
-    let dom := emit_term b m (second b term);
-    let key := emit_key  b m (first  b term);
-    emit_three m op key dom (emit_term b m (third b term))
-  )
 
 let emit_schema : bytes -> bytes -> u32 -> u32 :=
   | b m term -> (
