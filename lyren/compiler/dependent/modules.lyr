@@ -137,6 +137,7 @@ let path_length : bytes -> u32 -> u32 :=
 // list of closed modules. An import with a scope gives its names on.
 let {super} directive : bytes -> u32 -> u32 :=
   | b reach -> (
+    let env  := here b;
     let _    := advance b;
     let _    := expect b 46;
     let from := here b;
@@ -147,7 +148,7 @@ let {super} directive : bytes -> u32 -> u32 :=
         match names_package b from end with
           | true  -> through_package b reach
           | false -> match arena.token b with
-            | 22 when spells_module b from -> close b (closed_path b)
+            | 22 when names_module b from end -> read_header b env
             | _ -> joined_path b 0 from (path_end b end) |> brought b reach
       )
   )
@@ -202,7 +203,7 @@ let own_module : bytes -> u32 :=
     | 0    -> match next_header b (here b) with
       | 0    -> 0
       | from -> (
-        let path := joined_path b 0 from (line_end b from);
+        let path := joined_path b 0 from (header_end b from);
         let _    := store32 b (package b) path;
         path
       )
@@ -213,22 +214,48 @@ let own_module : bytes -> u32 :=
 let {super} package : bytes -> u32 :=
   | b -> arena.suspects b - 4
 
-let line_end : bytes -> u32 -> u32 :=
+// A generated module path has no layout between its steps.
+let header_end : bytes -> u32 -> u32 :=
   | b i -> match arena.source b i with
-    | 0  -> i
-    | 10 -> i
-    | 32 -> i
-    | _  -> line_end b (i + 1)
+    | 46 -> header_end b (i + 1)
+    | c when syntax.letter c < 37 -> header_end b (i + 1)
+    | _                           -> i
 
 // Where the path behind env. starts in the next header, or 0 at the end of the text.
 let next_header : bytes -> u32 -> u32 :=
   | b i -> match arena.source b i with
     | 0 -> 0
-    | 10 when part_is b (i + 1) header_words 0 (size header_words) ->
-      i + 1 + size header_words
-    | _ -> next_header b (i + 1)
+    | 10 when header_at b (i + 1) -> i + 1 + size header_words
+    | _                           -> next_header b (i + 1)
 
 let header_words : bytes := "let env.module := env."
+
+let header_at : bytes -> u32 -> bool :=
+  | b i -> part_is b i header_words 0 (size header_words)
+
+// A nonempty prefix ends just behind the LF of a header. Check the
+// last line before any declaration can omit its proof. The parser
+// still checks every path in the unit.
+let {super} complete_prefix : bytes -> u32 -> u32 -> bool :=
+  | b count n -> match count with
+    | 0                -> true
+    | _ when n < count -> false
+    | _ when arena.source b (count - 1) = 10 -> (
+      let start := line_start b (count - 1);
+      let path  := start + size header_words;
+      match true with
+        | _ when count < path + 2                -> false
+        | _ when arena.source b (count - 2) = 46 -> false
+        | _ when header_at b start               -> header_end b path = count - 1
+        | _                                      -> false
+    )
+    | _                                      -> false
+
+let line_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when arena.source b (i - 1) = 10 -> i
+    | _                                  -> line_start b (i - 1)
 
 // A package is std, or deps and a name. Any other path names none.
 let package_end : bytes -> u32 -> u32 :=
@@ -329,8 +356,27 @@ let path_end : bytes -> u32 -> u32 :=
     )
     | _  -> end
 
-let spells_module : bytes -> u32 -> bool :=
-  | b from -> syntax.spelling b from (from + 6) 1 = 3495542075
+let names_module : bytes -> u32 -> u32 -> bool :=
+  | b from end -> match end - from with
+    | 6 -> part_is b from "module" 0 6
+    | _ -> false
+
+// Match the same line as the driver and next_header. A dot at the
+// start of the next line cannot extend a path across a module boundary.
+let read_header : bytes -> u32 -> u32 :=
+  | b env -> (
+    let start := line_start b env;
+    match env - start with
+      | 4 when header_at b start -> (
+        let path := closed_path b;
+        let end  := arena.at_pos b path + first b path;
+        match true with
+          | _ when arena.failed b -> 0
+          | _ when end = header_end b (start + size header_words) -> close b path
+          | _ -> arena.reject b 26 env
+      )
+      | _                        -> arena.reject b 26 env
+  )
 
 let closed_path : bytes -> u32 :=
   | b -> (

@@ -222,8 +222,18 @@ again, and the kernel does not.
 - **No header of your own.** A file that closes a module itself, as in
   `let env.module := NAME`, is refused (E26). So it cannot pass for an accepted one.
 
-[proofs.lyr](../../cli/proofs.lyr) has this part of the driver. The checker gets the
-number of the accepted bytes in front of the unit, see [executable.lyr](executable.lyr).
+[proofs.lyr](../../cli/proofs.lyr) sends `K`, a decimal byte count and LF before
+the request letter. Zero asks for a check from the beginning. A positive count
+includes the LF after the last accepted header, before any whitespace or
+comments in the next file. Only the driver knows which proofs already passed.
+[The filter](executable.lyr) checks the boundary before it omits any proof.
+Missing digits, a missing LF or a cut outside a header boundary give E26.
+A count above 1,048,575 gives E39.
+
+The header starts a line with `let env.module := env.` and its path ends
+on the same line. A dot on the next line cannot extend the path. In
+`let env.modulex`, the whole name `modulex` is an import. If no module
+has that name, the checker reports E32 there.
 
 [modules.lyr](modules.lyr) keeps the names of one module at a time in the buckets of the
 arena. A header moves them into a record of the module, so a lookup never meets the names

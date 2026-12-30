@@ -18,6 +18,7 @@ let env.package.dependent.export.(write_export)
 let env.package.dependent.arena.(at_pos, first, second, third)
 let env.package.dependent.facts.(print_slice, print_text)
 let env.package.dependent.facts.(ingest, ingest_up_to)
+let env.package.dependent.modules
 let env.package.dependent.specialize.(specialize)
 
 // P precedes the D reply with each declaration offset and LF for the driver.
@@ -31,58 +32,70 @@ let main : u32 -> u32 :=
     let b    := alloc arena.wide;
     let mode := request b (read 0);
     let unit := match mode with
-      | 76 -> policy_count b 0 (read 0)
-      | 69 -> policy_count b 0 (read 0)
+      | 76 -> byte_count b policy_bytes 69 0 (read 0)
+      | 69 -> byte_count b policy_bytes 69 0 (read 0)
       | _  -> 0;
-    let n := match load32 b (arena.accepted b) with
+    let known := load32 b (arena.accepted b);
+    let n     := match known with
       | 0 -> ingest b 0
-      | _ -> ingest_up_to b 1048576 0;
+      | _ -> ingest_up_to b joined_bytes 0;
     match mode with
-      | 76  -> audit b unit n
-      | 69  -> export_unit b unit n
-      | 68  -> dependent_request b n mode
-      | 80  -> dependent_request b n mode
-      | 88  -> dependent_request b n mode
-      | 65  -> automatic_request b n mode
-      | 84  -> automatic_request b n mode
-      | 10  -> automatic_request b n mode
-      | 116 -> dependent_request b n 84
-      | 71  -> write (match dependent_source b 64 (64 + n) with
-        | true  -> 68
-        | false -> 83)
-      | _   -> write 256
+      | 76 -> audit b unit n
+      | 69 -> export_unit b unit n
+      | _ when modules.complete_prefix b known n -> ordinary b n mode
+      | _ -> (
+        let _ := arena.reject b 26 0;
+        cli_error b false
+      )
   )
+
+let ordinary : bytes -> u32 -> u32 -> u32 :=
+  | b n mode -> match mode with
+    | 68  -> dependent_request b n mode
+    | 80  -> dependent_request b n mode
+    | 88  -> dependent_request b n mode
+    | 65  -> automatic_request b n mode
+    | 84  -> automatic_request b n mode
+    | 10  -> automatic_request b n mode
+    | 116 -> dependent_request b n 84
+    | 71  -> write (match dependent_source b 64 (64 + n) with
+      | true  -> 68
+      | false -> 83)
+    | _   -> write 256
 
 // K and a line with a number stand in front of the letter if the first bytes of the unit,
 // as many as that, are modules that the kernel has accepted.
 let request : bytes -> u32 -> u32 :=
   | b letter -> match letter with
     | 75 -> (
-      let _ := store32 b (arena.accepted b) (number 0 (read 0));
-      read 0
+      let count := byte_count b joined_bytes 26 0 (read 0);
+      match failed b with
+        | true  -> cli_error b false
+        | false -> (
+          let _ := store32 b (arena.accepted b) count;
+          read 0
+        )
     )
     | _  -> letter
 
-let number : u32 -> u32 -> u32 :=
-  | n digit -> match digit with
-    | _ when digit - 48 < 10 -> number (n * 10 + (digit - 48)) (read 0)
-    | _                      -> n
+// The joined source needs its sentinel. A policy request reserves a space
+// after the source even for an empty policy.
+let joined_bytes := 1048576
 
-// Ingest reads one byte past this bound to detect overflow. Reserve a space
-// after the source even for an empty policy. Check each digit before the
-// next multiplication so a long count cannot wrap to a smaller unit.
 let policy_bytes := 131071
 
-let policy_count : bytes -> u32 -> u32 -> u32 :=
-  | b n digit -> match digit - 48 < 10 with
-    | false -> arena.reject b 69 0
+// Require digits and LF. Check the bound before the next multiplication
+// so a long count cannot wrap to a smaller unit or prefix.
+let byte_count : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b limit reason n digit -> match digit - 48 < 10 with
+    | false -> arena.reject b reason 0
     | true  -> (
       let count := n * 10 + (digit - 48);
-      match count < policy_bytes with
-        | false -> arena.reject b 39 (policy_bytes - 1)
+      match count < limit with
+        | false -> arena.reject b 39 (limit - 1)
         | true  -> match read 0 with
           | 10   -> count
-          | next -> policy_count b count next
+          | next -> byte_count b limit reason count next
     )
 
 let dependent_request : bytes -> u32 -> u32 -> u32 :=

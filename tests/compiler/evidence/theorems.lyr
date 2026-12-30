@@ -47,6 +47,7 @@ let run_group : bytes -> theorem_group -> u32 :=
 // Check a grant at the far end. The policy must never enter the source.
 let policy_cases : bytes -> bytes -> u32 :=
   | dir cli -> (
+    let _     := prefix_cases dir cli;
     let pad   := fill_with (alloc 131042) " " 0 131042;
     let unit  := append_bytes pad  "let ok : nat := axiom";
     let allow := append_bytes unit " root.ok";
@@ -55,24 +56,52 @@ let policy_cases : bytes -> bytes -> u32 :=
     let emit  := "E131063\n";
     let row   := "root.ok\tnat\troot.ok\t-\n";
     let proof := "lyren export 1\nnat\naxiom 1 ok\nend 2 1\n";
-    let _     := policy_reply dir cli audit allow 0 row;
-    let _     := policy_reply dir cli emit  allow 0 proof;
-    let _     := policy_reply dir cli audit deny  1 "E69@131058\n";
-    let _     := policy_reply dir cli emit  (append_bytes unit  " ") 1 "E69@131058\n";
-    let _     := policy_reply dir cli audit (append_bytes allow "x") 1 "E39@0\n";
-    let _     := policy_reply dir cli "K1\nE131063\n" allow 1 "E69@0\n";
-    let _     := policy_reply dir cli "D" unit 1 "E39@65535\n";
+    let _     := request_reply dir cli audit allow 0 row;
+    let _     := request_reply dir cli emit  allow 0 proof;
+    let _     := request_reply dir cli audit deny  1 "E69@131058\n";
+    let _     := request_reply dir cli emit  (append_bytes unit  " ") 1 "E69@131058\n";
+    let _     := request_reply dir cli audit (append_bytes allow "x") 1 "E39@0\n";
+    let _     := request_reply dir cli "K1\nE131063\n" allow 1 "E69@0\n";
+    let _     := request_reply dir cli "D" unit 1 "E39@65535\n";
     let wrong := append_bytes pad "let mismatch : 1 = 2 := refl ";
     let error := "E38@131066 Expected (1 = 2), found (1 = 1).\n";
-    let _     := policy_reply dir cli "E131070\n" wrong 1 error;
+    let _     := request_reply dir cli "E131070\n" wrong 1 error;
     let short := "let ok := 1 ";
-    let _     := policy_reply dir cli "E\n" " " 1 "E69@0\n";
-    let _     := policy_reply dir cli "L11\n" "let ok := 1x" 1 "E69@0\n";
-    let _     := policy_reply dir cli "L11x" short 1 "E69@0\n";
-    policy_reply dir cli "E4294967307\n" short 1 "E39@131070\n"
+    let _     := request_reply dir cli "E\n" " " 1 "E69@0\n";
+    let _     := request_reply dir cli "L11\n" "let ok := 1x" 1 "E69@0\n";
+    let _     := request_reply dir cli "L11x" short 1 "E69@0\n";
+    request_reply dir cli "E4294967307\n" short 1 "E39@131070\n"
   )
 
-let policy_reply : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
+// Only a complete module can precede the declarations still to check.
+// The LF after its header belongs to the prefix, the next let does not.
+let prefix_cases : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let first := "let x : nat := 1\nlet env.module := env.m\n";
+    let good  := append_bytes first "let ok : 1 = 1 := opaque refl\n";
+    let bad   := append_bytes first "let bad : 1 = 2 := opaque refl\n";
+    let why   := "E38@67 Expected (1 = 2), found (1 = 1).\n";
+    let _     := request_reply dir cli "K0\nD"  good 0 "D";
+    let _     := request_reply dir cli "K41\nD" good 0 "D";
+    let _     := request_reply dir cli "K41\nD" bad  1 why;
+    let _     := request_reply dir cli "K\nD"   good 1 "E26@0\n";
+    let _     := request_reply dir cli "K41xD"  good 1 "E26@0\n";
+    let _     := request_reply dir cli "K17\nD" good 1 "E26@0\n";
+    let _     := request_reply dir cli "K40\nD" good 1 "E26@0\n";
+    let _     := request_reply dir cli "K42\nD" good 1 "E26@0\n";
+    let _     := request_reply dir cli "K41\nD" "let x := 1" 1 "E26@0\n";
+    let _     := request_reply dir cli "K4294967337\nD" good 1 "E39@1048575\n";
+    let split := "let env.module := env.m.\nn\nlet ok := 1\n";
+    let _     := request_reply dir cli "K25\nD" split 1 "E26@0\n";
+    let more  := "let env.module := env.m\n.n\nlet ok := 1\n";
+    let _     := request_reply dir cli "K24\nD" more 1 "E26@4\n";
+    let _     := request_reply dir cli "D" "let env.modulex := env.m\n" 1 "E32@8\n";
+    let next  := "let env.module := env.modulex\nlet env.modulex\n";
+    let _     := request_reply dir cli "D" next 0 "D";
+    request_reply dir cli "D" "let  env.module := env.m\n" 1 "E26@5\n"
+  )
+
+let request_reply : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
   | dir cli request source status expected -> (
     let _    := require_row request (cli_status dir cli request source = status);
     let text := read_text (append_bytes dir "stdout");

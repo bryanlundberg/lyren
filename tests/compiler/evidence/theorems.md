@@ -8,6 +8,11 @@ For ordinary checks above 65,535 bytes the suite first checks the shared modules
 It gives [request K](../../../lyren/compiler/dependent/modules.md#checked-once)
 only the prefix already checked, through its last module header. Both the
 last proof and the false claim remain outside that prefix.
+`prefix_cases` checks both sides of the terminating LF, a count past
+the input, malformed digits and a count that would wrap onto a real
+boundary. The next file can neither extend the header path nor supply
+a header under a longer name. A false opaque proof still fails at its body.
+
 For `locks` the 65,375-byte unit also checks on its own with request D.
 Its false claim brings the total to 65,674 bytes, so only the prefixed
 request reaches the last line in that case.
