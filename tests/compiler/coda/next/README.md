@@ -261,6 +261,11 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [partial_programs.txt](partial_programs.txt),
    [long_programs.txt](long_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
+   `imported_loop` enters [a loop](../../../../lyren/coda/iterations.lyr)
+   in a closed module. `nested_loop` returns from an inner loop before its outer
+   `next`. `loop_turn` keeps a mutable place but drops a box each turn, and
+   `text_turn` replaces the text of the state. `loop_failure` fails while computing
+   a new state. The declared function in `named_next` is still a call.
    [exchange_programs.txt](exchange_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,

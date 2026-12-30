@@ -1,0 +1,104 @@
+// The arguments of the header are the state of one turn. An ordinary
+// arm gives the result of the loop. Only next jumps back to the header.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_transition : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> match loop_word b (first_child b node) with
+    | 1 -> lower_loop b e f node tail at
+    | 2 -> lower_next b e f (second_child b node) at
+    | _ -> (unsupported e missing_expression at, 0)
+
+let lower_loop : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> (
+    let input := match_input b node;
+    let ty    := coda_node_type b e input;
+    match loop_state e ty at with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
+        let (vs, vc) := lower_expr b e f input false;
+        // An outer binding mentioned in the arms needs its live flag
+        // initialized once, before any turn can move or replace it.
+        let _ := match ir_goes_on e f with
+          | true  -> dr_prepare_branch b e f (matching_arms b node) at
+          | false -> 0;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> enter_loop b e f node (vs, vc, ty) tail at
+      )
+  )
+
+// A turn passes its words by value. Do not turn a loan into a copy or
+// keep a place in the frame alive across a back edge.
+let loop_state : bytes -> u32 -> u32 -> bool :=
+  | e ty at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> false
+      | _ when type_kind e t = type_product -> loop_parts e t at
+      | _ -> match coda_fixed_word e t with
+        | coda_unit     -> true
+        | coda_single _ -> true
+        | coda_inspect  -> coda_is_int e t
+  )
+
+let loop_parts : bytes -> u32 -> u32 -> bool :=
+  | e t at -> match descend_by e 4 at with
+    | false -> false
+    | true  -> (
+      let ok := match loop_state e (type_first e t) at with
+        | false -> false
+        | true  -> match type_second e t with
+          | 0    -> true
+          | rest -> loop_state e rest at;
+      let _ := ascend_by e 4 0;
+      ok
+    )
+
+let enter_loop :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> bool -> u32 -> (u32, u32) :=
+  | b e f node (vs, vc, ty) tail at -> (
+    let start  := load_word f ir_atype_count_off;
+    let n      := coda_flatten_type e f ty at;
+    let header := ir_new_block e f start n at;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when opposite (n = vc)  -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let _     := ir_end_jump f header vs vc;
+        let _     := ir_enter_block f header;
+        let state := ir_vlist_start f;
+        let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f header) n at;
+        let outer := load_word f fr_loop_off;
+        let mark  := load_word f fr_loop_mark_off;
+        let _     := store_word f fr_loop_off header;
+        let _     := store_word f fr_loop_mark_off (dr_mark f);
+        let res   := lower_matched b e f node state tail at;
+        let _     := store_word f fr_loop_mark_off mark;
+        let _     := store_word f fr_loop_off outer;
+        res
+      )
+  )
+
+// Compute the next state before dropping the locals of the current turn.
+// A failing argument has already ended its block.
+let lower_next : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let header := load_word f fr_loop_off;
+    match true with
+      | _ when header = 0             -> (unsupported e missing_expression at, 0)
+      | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (vs, vc) := lower_expr b e f arg false;
+        let _ := match true with
+          | _ when opposite (ir_goes_on e f) -> 0
+          | _ when vc = ir_blk_args_count f header -> (
+            let _ := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
+            ir_end_jump f header vs vc
+          )
+          | _ -> unsupported e missing_expression at;
+        (0, 0)
+      )
+  )

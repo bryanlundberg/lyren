@@ -290,3 +290,79 @@ let main : () -> u32 / diverge :=
     let xs := [u32 1, 2, 3, 5];
     named xs [8, 7, 6, 5] 0 0
   )
+
+=== imported_loop
+let {pub} count : u32 -> u32 / diverge :=
+  | n -> loop (u32 0) with
+    | i when i < n -> next (i + 1)
+    | i -> i
+
+let env.module := env.demo.counter
+
+let env.demo.counter.(count)
+
+let main : () -> (u32, u32) / diverge :=
+  | () -> (count 0, count 10)
+
+=== nested_loop
+// The inner loop ends at a join. The next behind it belongs to the
+// outer loop, whose state and result have different types.
+let tally : u32 -> u64 / diverge :=
+  | n -> loop (n, u64 0) with
+    | (0, total) -> total
+    | (i, total) -> (
+      let add := loop i with
+        | j when 0 < j -> next (j - 1)
+        | j -> j + i;
+      next (i - 1, total + u64 add)
+    )
+
+let main : () -> u64 / diverge :=
+  | () -> tally 10 + 1
+
+=== loop_turn
+// The outer place survives next, while each turn owns a temporary.
+let read : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> (
+    let left := mut (u32 6);
+    let sum := mut (u32 0);
+    loop () with
+      | () when 0 < left -> (
+        let held := box (left + 1);
+        sum := sum + read held;
+        left := left - 1;
+        next ()
+      )
+      | _ -> sum + 1
+  )
+
+=== loop_failure
+let finished : u32 -> u32 / diverge, fail u32 :=
+  | n -> loop n with
+    | 0 -> u32 20
+    | 2 -> next (fail (u32 5))
+    | i -> next (i - 1)
+
+let main : () -> u32 / diverge :=
+  | () -> match with attempt (finished 3) with
+    | err x -> x
+    | ok x -> x + 1
+
+=== named_next
+let next : u32 -> u32 :=
+  | n -> n + 2
+
+let main : () -> u32 :=
+  | () -> next 10
+
+=== text_turn
+let name : u32 -> string :=
+  | n -> "held ${n}"
+
+let main : () -> string / diverge :=
+  | () -> loop (u32 8, name 0) with
+    | (0, s) -> s
+    | (n, _) -> next (n - 1, name (n + 2))
