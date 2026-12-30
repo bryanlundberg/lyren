@@ -17,11 +17,12 @@ static uint32_t shader[max_shader_words];
 
 // LGA1 contains two validated single-function shaders. Walk complete
 // instructions so a literal operand can never impersonate OpFunctionEnd.
-enum { tune_words = 8192, warmups = 3, samples = 5 };
+enum { tune_words = 8192, warmups = 3, samples = 5, chunk_words = 512 };
 struct variant {
   const uint32_t *code;
   size_t length;
   const char *name;
+  uint32_t chunk;
 };
 
 static size_t module_words(const uint32_t *code, size_t words) {
@@ -41,9 +42,26 @@ static int variants(struct variant *plans, size_t words) {
   if (!split || split == words || needs_subgroup(shader, split) ||
       module_words(shader + split, words - split) != words - split ||
       !needs_subgroup(shader + split, words - split)) return 0;
-  plans[0] = (struct variant){shader, 4 * split, "tree"};
-  plans[1] = (struct variant){shader + split, 4 * (words - split), "subgroup"};
+  plans[0] = (struct variant){shader, 4 * split, "tree", 0};
+  plans[1] = (struct variant){shader + split, 4 * (words - split), "subgroup", 0};
+  plans[2] = (struct variant){shader, 4 * split, "split", chunk_words};
   return 1;
+}
+
+// Only new tree modules advertise SpecId 0 for the row width. The two
+// original candidates still work with old bundles and unsplit rows.
+// module_words already walked and checked every instruction length.
+static int can_split(const struct variant *tree, uint32_t width) {
+  if (width < 131072) return 0;
+  const uint32_t *code = tree->code;
+  uint32_t id = 0;
+  for (size_t i = 5; i < tree->length / 4; i += code[i] >> 16) {
+    if (code[i] == 0x40047 && code[i + 2] == 1 && !code[i + 3])
+      id = code[i + 1]; // OpDecorate SpecId 0
+    if (code[i] == 0x40032 && id && code[i + 2] == id)
+      return code[i + 3] == width; // OpSpecConstant
+  }
+  return 0;
 }
 
 static uint64_t nanos(void) {
@@ -58,7 +76,8 @@ static uint64_t nanos(void) {
 
 static int run_rows(struct gpu_session *s, const struct variant *plan,
                     struct binding *b) {
-  if (submit_bindings(s, plan->code, plan->length, 64, 1, b[1].words, 1, 2, b))
+  if (submit_bindings(s, plan->code, plan->length, 64, 1, b[1].words, 1, 2, b,
+                      plan->chunk))
     return 1;
   // LGA1 has exactly one output. Keep the host input intact for validation
   // and for the next upload, even if a rejected shader modified its copy.
@@ -66,19 +85,32 @@ static int run_rows(struct gpu_session *s, const struct variant *plan,
   return 0;
 }
 
+static int input_matches(const struct recording *p, const uint32_t *source) {
+  if (!p->chunk || p->words[2] * p->chunk == p->words[0])
+    return !memcmp(p->mapped[0], source, 4 * (size_t)p->words[0]);
+  uint32_t width = p->words[0] / p->height;
+  uint32_t stride = p->words[2] * p->chunk / p->height;
+  for (uint32_t j = 0; j < p->height; ++j) {
+    const uint32_t *row = p->mapped[0] + j * stride;
+    if (memcmp(row, source + j * width, 4 * (size_t)width)) return 0;
+    for (uint32_t k = width; k < stride; ++k)
+      if (row[k]) return 0;
+  }
+  return 1;
+}
+
 // Let each recording warm up. Time transfers, submission and completion.
 // Reject candidates with any missing write, wrong result or changed input.
 static uint64_t measure(struct gpu_session *s, const struct variant *plan,
                         struct binding *b, const uint32_t *expected) {
   uint64_t times[samples];
-  size_t bytes = 4 * (size_t)b[0].words;
   for (int i = -warmups; i < samples; ++i) {
     for (uint32_t j = 0; j < b[1].words; ++j) b[1].data[j] = ~expected[j];
     uint64_t start = nanos();
     if (run_rows(s, plan, b)) return 0;
     uint64_t end = nanos();
     if (!start || end <= start ||
-        memcmp(s->last.mapped[0], b[0].data, bytes) ||
+        !input_matches(&s->last, b[0].data) ||
         memcmp(expected, b[1].data, 4 * b[1].words)) return 0;
     if (i < 0) continue;
     uint64_t elapsed = end - start;
@@ -132,12 +164,14 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
     }
   }
 
+  uint32_t candidates = can_split(&plans[0], width) ? 3 : 2;
   uint64_t best = 0;
   uint32_t device = 0, plan = 0;
   for (uint32_t d = 0; d < count; ++d) {
     if (select_device(s, devices[d])) continue;
-    for (uint32_t i = 0; i < 2; ++i) {
-      if (i && !s->subgroup) continue;
+    for (uint32_t i = 0; i < candidates; ++i) {
+      if (i == 1 && !s->subgroup) continue;
+      if (plans[i].chunk && s->cpu) continue;
       uint64_t t = measure(s, &plans[i], b, expected);
       if (!t) {
         fprintf(stderr, "rejected device %u %s\n", d, plans[i].name);
@@ -151,7 +185,7 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
   fprintf(stderr, "selected device %u %s\n", device, plans[plan].name);
   for (uint32_t j = 0; j < rows; ++j) b[1].data[j] = ~expected[j];
   if (run_rows(s, &plans[plan], b) ||
-      memcmp(s->last.mapped[0], source, 4 * words) ||
+      !input_matches(&s->last, source) ||
       memcmp(expected, b[1].data, 4 * rows)) goto done;
   choice.gpu = devices[device];
   choice.plan = plan;
@@ -253,7 +287,7 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
       fgetc(f) != EOF || ferror(f)) return 2;
   fclose(f);
 
-  struct variant plans[2];
+  struct variant plans[3];
   if (tuned && (gpu->timeout_ms || typed || n != 64 || depth != 1 || count != 2 ||
                 header[5] != 1 || words[0] % height || words[1] != height ||
                 access[0] != 1 || access[1] != 2 || !variants(plans, length / 4)))

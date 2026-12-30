@@ -322,7 +322,8 @@ a refusal, an instruction trace after `ops` or `run`, a `team` case or a `bundle
 The trace reads instruction word counts and keeps NonWritable
 and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
 (`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
-branches (`J`) and switches (`W`). The cooperative cases also trace
+branches (`J`) and switches (`W`). For wide trees `d` marks SpecId and
+`C` marks OpSpecConstant. The cooperative cases also trace
 barriers (`H`), composite construction (`V`), native arithmetic
 (`+`, `-`, `*`, `/`) and dot products (`D`). For subgroups, `g` and `a` mark
 the basic and arithmetic capabilities. `G` marks the reduction, `E` elects a lane

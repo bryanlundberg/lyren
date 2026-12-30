@@ -139,6 +139,15 @@ Walk instruction lengths past each five-word header through its
 8,192 words across the pair. It checks the framing.
 Validate both modules before using a trusted bundle.
 
+For exact integer tree sums with n ≥ 131,072 the compiler emits the row
+width as a u32 `OpSpecConstant` with `SpecId` 0 and default n. Standalone
+use and ordinary dispatch keep that default. A tuning host can reuse the
+same module for [two passes](../../lyren/std/shader/teams.md#split-wide-rows).
+The loop advances by 64 and zeroes inactive lanes at the specialized
+width. Both passes retain a full 64-lane tree. Wrapping u32 addition is
+associative and has zero as its identity. This argument does not extend
+to native float sums, scans or index-dependent offloaded terms.
+
 ### Matrix schedules
 
 `AP` reports the schedule for `DP`. Use the launch dimensions in the

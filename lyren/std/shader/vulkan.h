@@ -66,7 +66,7 @@ static int buffer(VkPhysicalDevice gpu, VkDevice device, VkBuffer *buf,
   return 1;
 }
 
-// A session owns one device and at most one recorded dispatch. All work
+// A session owns one device and one cached command buffer. All work
 // completes before a binding can be refreshed or its storage reclaimed.
 struct recording {
   uint32_t *shader;
@@ -74,7 +74,9 @@ struct recording {
   uint32_t size, groups, height, depth, count, words[4];
   VkDescriptorSetLayout layout;
   VkPipelineLayout pipeline_layout;
-  VkPipeline pipeline;
+  // A split sum uses buffer 2 for partials. It has no host binding.
+  uint32_t chunk;
+  VkPipeline pipeline[2];
   VkDescriptorPool pool;
   VkCommandPool commands;
   VkCommandBuffer cmd;
@@ -86,7 +88,7 @@ struct recording {
 struct gpu_session {
   VkInstance instance;
   VkPhysicalDevice gpu, primary;
-  int subgroup;
+  int subgroup, cpu;
   VkPhysicalDeviceLimits limits;
   uint32_t family;
   VkDevice device;
@@ -159,6 +161,7 @@ static int open_device(struct gpu_session *s, VkPhysicalDevice gpu) {
   vkGetDeviceQueue(s->device, family, 0, &s->queue);
   s->gpu = gpu;
   s->limits = props.limits;
+  s->cpu = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
   s->family = family;
   return 0;
 }
@@ -167,12 +170,13 @@ static void discard(VkDevice device, struct recording *p) {
   if (!p->shader) return;
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
-  for (uint32_t i = 0; i < p->count; ++i) {
+  for (uint32_t i = 0; i < p->count + (p->chunk != 0); ++i) {
     if (p->mapped[i]) vkUnmapMemory(device, p->memory[i]);
     vkDestroyBuffer(device, p->buffers[i], NULL);
     vkFreeMemory(device, p->memory[i], NULL);
   }
-  vkDestroyPipeline(device, p->pipeline, NULL);
+  vkDestroyPipeline(device, p->pipeline[1], NULL);
+  vkDestroyPipeline(device, p->pipeline[0], NULL);
   vkDestroyPipelineLayout(device, p->pipeline_layout, NULL);
   vkDestroyDescriptorSetLayout(device, p->layout, NULL);
   free(p->shader);
@@ -203,13 +207,49 @@ static void close_device(struct gpu_session *s) {
 static int matches(const struct recording *p, const uint32_t *shader,
                    size_t length, uint32_t size, uint32_t groups,
                    uint32_t height, uint32_t depth, uint32_t count,
-                   const struct binding *bindings) {
+                   const struct binding *bindings, uint32_t chunk) {
   if (!p->shader || p->length != length || p->size != size ||
       p->groups != groups || p->height != height || p->depth != depth ||
-      p->count != count) return 0;
+      p->count != count || p->chunk != chunk) return 0;
   for (uint32_t i = 0; i < count; ++i)
     if (p->words[i] != bindings[i].words) return 0;
   return !memcmp(p->shader, shader, length);
+}
+
+static int pipelines(VkDevice device, struct recording *p, uint32_t passes) {
+  VkShaderModuleCreateInfo si = {
+    .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+    .codeSize = p->length, .pCode = p->shader,
+  };
+  VkShaderModule module;
+  CHECK(vkCreateShaderModule(device, &si, NULL, &module));
+  VkComputePipelineCreateInfo ci = {
+    .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+    .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+              .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"},
+    .layout = p->pipeline_layout,
+  };
+  VkResult status = VK_SUCCESS;
+  for (uint32_t pass = 0; pass < passes; ++pass) {
+    // The same tree first sums chunks, then the partials of each row.
+    uint32_t width = pass ? p->words[2] / p->height : p->chunk;
+    VkSpecializationMapEntry entry = {0, 0, sizeof(width)};
+    VkSpecializationInfo spec = {1, &entry, sizeof(width), &width};
+    if (p->chunk) ci.stage.pSpecializationInfo = &spec;
+    status = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, NULL,
+                                      &p->pipeline[pass]);
+    if (status != VK_SUCCESS) break;
+  }
+  vkDestroyShaderModule(device, module, NULL);
+  CHECK(status);
+  return 0;
+}
+
+// The key keeps the caller's logical lengths. Only a split reduction
+// has a larger physical input, rounded up separately for every row.
+static size_t storage_bytes(const struct recording *p, uint32_t i) {
+  if (!i && p->chunk) return 4 * (size_t)p->words[2] * p->chunk;
+  return 4 * (size_t)p->words[i];
 }
 
 static int record(struct gpu_session *s) {
@@ -232,44 +272,39 @@ static int record(struct gpu_session *s) {
     .pPushConstantRanges = (VkPushConstantRange[]){{compute, 0, 4}},
   };
   CHECK(vkCreatePipelineLayout(device, &pi, NULL, &p->pipeline_layout));
-  VkShaderModuleCreateInfo si = {
-    .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-    .codeSize = p->length, .pCode = p->shader,
-  };
-  VkShaderModule module;
-  CHECK(vkCreateShaderModule(device, &si, NULL, &module));
-  VkComputePipelineCreateInfo ci = {
-    .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-    .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-              .stage = compute, .module = module, .pName = "main"},
-    .layout = p->pipeline_layout,
-  };
-  VkResult status = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci,
-                                              NULL, &p->pipeline);
-  vkDestroyShaderModule(device, module, NULL);
-  CHECK(status);
+  uint32_t passes = p->chunk ? 2 : 1;
+  if (pipelines(device, p, passes)) return 1;
   VkDescriptorPoolCreateInfo pool_info = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-    .maxSets = 1, .poolSizeCount = 1,
-    .pPoolSizes = (VkDescriptorPoolSize[]){{storage, count}},
+    .maxSets = passes, .poolSizeCount = 1,
+    .pPoolSizes = (VkDescriptorPoolSize[]){{storage, count * passes}},
   };
   CHECK(vkCreateDescriptorPool(device, &pool_info, NULL, &p->pool));
   VkDescriptorSetAllocateInfo ai = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-    .descriptorPool = p->pool, .descriptorSetCount = 1, .pSetLayouts = &p->layout,
+    .descriptorPool = p->pool, .descriptorSetCount = passes,
+    .pSetLayouts = (VkDescriptorSetLayout[]){p->layout, p->layout},
   };
-  VkDescriptorSet set;
-  CHECK(vkAllocateDescriptorSets(device, &ai, &set));
-  for (uint32_t i = 0; i < count; ++i) {
-    size_t bytes = 4 * (size_t)p->words[i];
+  VkDescriptorSet sets[2];
+  CHECK(vkAllocateDescriptorSets(device, &ai, sets));
+  for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
+    size_t bytes = storage_bytes(p, i);
     if (buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes,
                &p->mapped[i])) return 1;
-    VkWriteDescriptorSet write = {
-      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = i,
-      .descriptorCount = 1, .descriptorType = storage,
-      .pBufferInfo = (VkDescriptorBufferInfo[]){{p->buffers[i], 0, bytes}},
-    };
-    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+  }
+  for (uint32_t pass = 0; pass < passes; ++pass) {
+    for (uint32_t i = 0; i < count; ++i) {
+      // Single pass uses the original bindings. For a split, route
+      // input -> partials and partials -> output through separate sets.
+      uint32_t k = p->chunk && i != pass ? 2 : i;
+      VkDescriptorBufferInfo buf = {p->buffers[k], 0, storage_bytes(p, k)};
+      VkWriteDescriptorSet write = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[pass],
+        .dstBinding = i, .descriptorCount = 1, .descriptorType = storage,
+        .pBufferInfo = &buf,
+      };
+      vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    }
   }
   VkCommandPoolCreateInfo cp = {
     .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = s->family,
@@ -287,18 +322,23 @@ static int record(struct gpu_session *s) {
     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
   };
   CHECK(vkBeginCommandBuffer(cmd, &begin));
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
-  vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline_layout,
-                          0, 1, &set, 0, NULL);
   vkCmdPushConstants(cmd, p->pipeline_layout, compute, 0, 4, &p->size);
-  vkCmdDispatch(cmd, p->groups, p->height, p->depth);
-  VkMemoryBarrier barrier = {
-    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-    .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
-  };
-  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
+  for (uint32_t pass = 0; pass < passes; ++pass) {
+    int more = pass + 1 < passes;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline[pass]);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline_layout,
+                            0, 1, &sets[pass], 0, NULL);
+    vkCmdDispatch(cmd, p->groups, more ? p->words[2] : p->height, p->depth);
+    VkMemoryBarrier barrier = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+      .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+      .dstAccessMask = more ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_HOST_READ_BIT,
+    };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         more ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                              : VK_PIPELINE_STAGE_HOST_BIT,
+                         0, 1, &barrier, 0, NULL, 0, NULL);
+  }
   CHECK(vkEndCommandBuffer(cmd));
   return 0;
 }
@@ -339,7 +379,7 @@ static int submit_timed(struct gpu_session *s, const VkSubmitInfo *submit) {
 static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
                            size_t length, uint32_t size, uint32_t tile,
                            uint32_t height, uint32_t depth, uint32_t count,
-                           struct binding *bindings) {
+                           struct binding *bindings, uint32_t chunk) {
   uint32_t groups = size ? (size - 1) / (64 * tile) + 1 : 1;
   if (!s->device && (open_instance(s) || select_device(s, s->primary))) return 1;
   if (!s->subgroup && needs_subgroup(shader, length / 4)) {
@@ -354,7 +394,18 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
   for (uint32_t i = 0; i < count; ++i)
     if (bindings[i].words > s->limits.maxStorageBufferRange / 4) return 1;
 
-  if (!matches(p, shader, length, size, groups, height, depth, count, bindings)) {
+  uint32_t partials = 0;
+  if (chunk) {
+    if (count != 2 || !height || groups != 1 || depth != 1 ||
+        !bindings[0].words || bindings[1].words != height ||
+        bindings[0].words % height) return 1;
+    uint32_t width = bindings[0].words / height;
+    partials = ((width - 1) / chunk + 1) * height;
+    if (partials > s->limits.maxComputeWorkGroupCount[1] ||
+        partials > s->limits.maxStorageBufferRange / 4 / chunk) return 1;
+  }
+  if (!matches(p, shader, length, size, groups, height, depth, count, bindings,
+               chunk)) {
     discard(s->device, p);
     p->shader = malloc(length);
     if (!p->shader) return 1;
@@ -365,12 +416,24 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
     p->height = height;
     p->depth = depth;
     p->count = count;
+    p->chunk = chunk;
+    if (chunk) p->words[2] = partials;
     for (uint32_t i = 0; i < count; ++i) p->words[i] = bindings[i].words;
     if (record(s)) { discard(s->device, p); return 1; }
   }
 
-  for (uint32_t i = 0; i < count; ++i)
-    memcpy(p->mapped[i], bindings[i].data, 4 * (size_t)p->words[i]);
+  for (uint32_t i = 0; i < count; ++i) {
+    if (!i && chunk && partials * chunk != p->words[0]) {
+      uint32_t width = p->words[0] / height, stride = partials * chunk / height;
+      for (uint32_t j = 0; j < height; ++j) {
+        uint32_t *row = p->mapped[0] + j * stride;
+        memcpy(row, bindings[0].data + j * width, 4 * (size_t)width);
+        memset(row + width, 0, 4 * (size_t)(stride - width));
+      }
+    } else {
+      memcpy(p->mapped[i], bindings[i].data, 4 * (size_t)p->words[i]);
+    }
+  }
   VkSubmitInfo submit = {
     .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
     .commandBufferCount = 1, .pCommandBuffers = &p->cmd,
@@ -386,7 +449,7 @@ static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
                   uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
                   uint32_t count, struct binding *bindings) {
   int status = submit_bindings(s, shader, length, size, tile, height, depth,
-                               count, bindings);
+                               count, bindings, 0);
   if (status) return status;
   struct recording *p = &s->last;
   for (uint32_t i = 0; i < count; ++i)

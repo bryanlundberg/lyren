@@ -97,7 +97,8 @@ compilation or the [CPU checks](../../../coda/spirv/README.md#tests).
 Only `tuned_rows` requests a device search. The ordinary path keeps the
 first Vulkan device even after a tuned call. Explicit `subgroup_rows`
 fails on that device if the compute stage lacks basic or arithmetic
-subgroup support. Both schedules need a single workgroup per row.
+subgroup support. Both the tree and subgroup variant use one workgroup
+per row by default.
 See the [LGA1 layout and limits](../../../coda/spirv/teams.md#subgroup-sums-and-device-search).
 
 Use the example above to build both variants for four words. Check the
@@ -138,7 +139,8 @@ printf '%s\n' 0 1 2147483648 4294967295 99 > "$D/words"
 ```
 
 The first call times the tree and each supported subgroup variant on
-enumerated Vulkan devices, including software implementations. Only
+enumerated Vulkan devices, including software implementations. It can
+also [split wide rows](#split-wide-rows) across workgroups. Only
 one logical device and one recording are live at a time. For each
 candidate the host warms up three times and takes the median of five
 submissions, including host copies and the wait for queue completion.
@@ -176,6 +178,54 @@ Search includes device setup and compilation. Use it when enough calls
 can share that cost. Timings can vary with load, and the selected plan
 may lose on later calls. Compare warmed timings with `sum_rows` for the
 intended shape, separately from first-call latency.
+
+### Split wide rows
+
+For a tuned row of at least 131,072 words, the host looks for the
+[width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search)
+with a matching default. Older bundles and CPU devices keep the original
+search. The extra candidate uses two pipelines in one command buffer.
+
+1. Upload each row into its own span rounded up to 512 words. Clear the
+   tail on every upload. Each workgroup writes one 512-word sum into a
+   private buffer. The input binding and session lengths stay unpadded.
+2. A compute write-to-read barrier publishes the partials. Run one group
+   per original row with width ⌈n / 512⌉ and read back only the row sums.
+
+The host checks the padded range and group count against device limits.
+A failed candidate cannot win. The recording key includes the chunk size
+because a split and a single dispatch share the same shader bytes. During
+search the input check includes all padding words.
+
+Replay with a trusted bundle on a single device. The test keeps separate
+recordings for the two schedules, changes each row every round and checks
+wrapping results and input preservation. It also switches schedules on one
+device and tests a real search followed by a cache hit.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
+  tests/compiler/coda/spirv/rows.c $(pkg-config --libs vulkan) -o "$D/rows"
+for op in sum subgroup tune; do
+  { echo "DP $op 349525 3 1 sum"; cat "$D/ops.cw"; } |
+    "$D/compile_spirv" > "$D/$op.rows"
+  tail -c +65 "$D/$op.rows" > "$D/$op.body"
+done
+for op in sum subgroup; do
+  spirv-val --target-env vulkan1.1 "$D/$op.body"
+done
+cat "$D/sum.body" "$D/subgroup.body" | cmp - "$D/tune.body"
+"$D/rows" "$D/tune.rows" > "$D/rows.csv"
+test "$(wc -l < "$D/rows.csv")" -eq 32
+```
+
+After six warmups the CSV records width, rows, round and two durations
+in nanoseconds (tree, split). Order alternates. Timings include host
+copies and waiting for completion. They exclude compilation, the initial
+search, input generation and reference checks. On one M2 Max via MoltenVK
+the median for 349,525 × 3 went from 2,754.5 to 368 µs. A second sweep
+in reverse shape order gave 2,871.5 and 378 µs. At 131,072 × 8 the
+first sweep gave 427 and 368 µs. On SwiftShader the forced split lost all
+32 pairs at 349,525 × 3. No timing is a test assertion.
 
 ### Repeated calls
 
