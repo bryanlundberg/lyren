@@ -109,6 +109,10 @@ In [rising_sums.coda](modules/rising_sums.coda), one interval adds even powers a
 
 For affine sums over several axes, check the [reflection bound](../../../../coda/graph/reduction.md#reflected-indices) before halving a product (compare `near`, `far`, and `wide` in [field_actions.txt](field_actions.txt)).
 
+Compare [quadratic_sums.coda](modules/quadratic_sums.coda) with its [closed forms](modules/quadratic_sums_closed.coda). The [shared division](../../../../coda/graph/reduction.md#squares-on-independent-axes) uses a common upper bound in `shifted` and a common start in `reverse`. Equal intervals cancel in `equal`. Check the bias in `opposite` and `weighted`, steps 2 and 3 in `steps`, and the inactive middle index in `passive`.
+
+For `near`, the estimate `6 * 63² * 23 * 62² = 2,105,443,368` fits. At starts 0 and bounds 63 the numerator for `far` reaches `2,183,942,250`. Keep separate sums for `far` and full-width `wide`. [Slot actions](slot_actions.txt) run small originals and check the largest domains on the closed code. [Step counts](remaining_steps.txt) include both fallbacks.
+
 [variable_sums.coda](modules/variable_sums.coda) (args: starts, bounds, seed) matches [variable_sums_closed.coda](modules/variable_sums_closed.coda) on small intervals and unbounded finite differences at the lower endpoint on long intervals (including sign-bit crossings):
 
 - `length` (`+1`), `line` (`seed·i + 3`), `gap`/`stride` (`i - i²`, steps 1 and 7), `tenth` (`i¹⁰`), `third` (differences of `(a + 3j)⁴`, bound up to `2³² - 3`; `+1` wraps).

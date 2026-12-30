@@ -35,11 +35,19 @@ Independent axes retain start SSA values, using known bits to prove empty/`a ≤
 
 ### Reflected indices
 
-For an independent rectangle, try [reflection](reflected.lyr) before expanding the update: collect accumulator, index, and constant coefficients in the word ring (sums, differences, and literal multiples of individual indices; requires accumulator coefficient 1 and ≥ 2 nonzero index coefficients) using the single-interval coefficient table. On failure, restart the usual walk with its full visit budget and no new nodes.
+For an independent rectangle, try [reflection](reflected.lyr) before expanding the update. Collect the accumulator, bias and coefficients of individual indices and their squares in the word ring. This needs accumulator coefficient 1 and at least two active axes. The scratch space for binomial rows is free on independent axes. A failed match or bound leaves no new nodes and restores the visit budget for the usual walk.
 
 With total trip count `V` (including zero-coefficient axes) and axis endpoint sum `E_k = 2a + d(m - 1)` (`a + n - 1` for unit step; reflection `j -> m - 1 - j` permutes the rectangle even when a point pairs with itself), the total increment for coefficients `c_k` and constant `z` is `V*z + (V * Σ c_k E_k) / 2`. The numerator is even; to halve via signed shift, prove it fits the signed word using signed `c_k`, `m ≤ ceil(u_k / d_k)`, and `E_k ≤ 2(u_k - 1)` on nonempty domains (positive upper bound `u_k` on `n`): divide `2^31 - 1` by each max trip count (floor) and require `Σ 2|c_k|(u_k - 1)` to leave a positive remainder (checking each term by division before multiplying). Bias and seed stay outside this proof (both may wrap); empty domains give `V = 0` even if endpoint math wraps.
 
 Compare [reflected_sums](../../tests/compiler/coda/graph/modules/reflected_sums.coda) with its [closed forms](../../tests/compiler/coda/graph/modules/reflected_sums_closed.coda): `near` max estimate is `65*508*255^2 = 2,147,125,500`; `far` actual numerator at zero starts and bounds `255` is `2,659,132,350` (keep per-axis sums there and for full-width `wide`); in `passive`, the middle axis still scales the answer.
+
+### Squares on independent axes
+
+For a nonempty axis with last point `l`, set `E = a + l`. Expanding the sum of `(a + d*j)²` gives six times the mean square `Q = 2(E² - a(l + d)) + dE`. For updates `z + Σ(c_k i_k + q_k i_k²)`, form one numerator `V * Σ(3c_k E_k + q_k Q_k)`. Every axis length divides `V`, so the numerator is a multiple of six. Add `V*z` and the seed separately.
+
+Reserve a factor of three in the signed bound above and charge `2|q_k|(u_k - 1)²` alongside each linear term. Require `u_k - 1 ≤ 65535` before squaring. This proves the final numerator fits even when individual endpoint operations wrap. An empty axis still makes it zero. Halve by signed shift and multiply by `2863311531`, the inverse of three modulo `2^32`.
+
+At unit stride `Q(a,n) = 2(a² + an + n²) - 3(a + n) + 1`. Two axes with opposite square coefficients and a common start or bound `z'` can share a product. With remaining endpoints `x,y`, their difference in `Q` is `(x - y)(2(x + y + z') - 3)`. Their endpoint sums differ by `x - y` too. Move the combined linear coefficient to the second axis and keep both lengths in the volume. See the [quadratic tests](../../tests/compiler/coda/graph/forward.md#runtime-starts).
 
 ### Reassociated updates
 
