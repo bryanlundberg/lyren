@@ -1,0 +1,370 @@
+=== count_ends
+// The last strong handle ends the payload, no matter which one that is. A weak one sees
+// that, and may outlive all of them.
+let env.core.effect.(log)
+
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let main :=
+  | () -> (
+    let a := arc.new (token 7);
+    let w := arc.downgrade a;
+    let v := arc.clone w;
+    w;
+    let x := match arc.upgrade v with
+      | some _ -> true
+      | none   -> false;
+    a;
+    log "after";
+    let y := match arc.upgrade v with
+      | some _ -> true
+      | none   -> false;
+    (x, y)
+  )
+
+=== count_made
+// A handle that is made for one operation ends right behind it.
+let env.core.effect.(log)
+
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let main :=
+  | () -> (
+    let a := rc.clone (rc.new (token 1));
+    log "x";
+    let w := rc.downgrade (rc.new (token 2));
+    log "y";
+    match rc.upgrade w with
+      | some _ -> 1
+      | none   -> 2
+  )
+
+=== count_calls
+// Inputs, loans, records, vecs and boxes hold handles as they hold a box.
+let env.core.effect.(log)
+
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let give : rc token -> u32 / log :=
+  | a -> (
+    log "given";
+    1
+  )
+
+let lend : ref {l} (rc token) -> u32 :=
+  | a -> (
+    let (token n) := rc.view a;
+    n
+  )
+
+let maybe : bool -> rc token -> u32 / log :=
+  | c a -> (
+    let n := match c with
+      | true  -> give a
+      | false -> 5;
+    log "behind";
+    n
+  )
+
+let main : () -> u32 / log, alloc, fail oom, fail out_of_range :=
+  | () -> (
+    let a := rc.new (token 3);
+    let m := give (rc.clone a) + lend a;
+    let n := m + maybe true (rc.clone a) + maybe false (rc.clone a);
+    log "last";
+    let k := maybe false (rc.new (token 4)) + maybe true (rc.new (token 5));
+    n + k
+  )
+
+=== count_parts
+// The parts of a record and the elements of a vec go one by one.
+let env.core.effect.(log)
+
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let hold := (
+  left : rc token,
+  size : u32,
+  right : option (arc token),
+)
+
+let parts : () -> u32 / log, alloc, fail oom, fail out_of_range :=
+  | () -> (
+    let s := some (arc.new (token 2));
+    let h := hold (left := rc.new (token 1), size := 4, right := s);
+    let k := rc.clone h.left;
+    let l := h.left;
+    log "open";
+    l;
+    log "left gone";
+    let r := h.right;
+    h.size
+  )
+
+let elements : () -> u32 / log, state, alloc, fail oom, fail out_of_range :=
+  | () -> (
+    let a := rc.new (token 1);
+    let v := mut (vec.empty ());
+    let _ := vec.push (rc.clone a) v;
+    let _ := vec.push (rc.new (token 6)) v;
+    let _ := vec.push (rc.new (token 7)) v;
+    let w := rc.downgrade a;
+    log "pushed";
+    let c := box (rc.clone a, w);
+    vec.truncate 2 v;
+    log "end";
+    vec.len v
+  )
+
+let main : () -> (u32, u32) / log, state, alloc, fail oom, fail out_of_range :=
+  | () -> (
+    let a := parts ();
+    let b := elements ();
+    (a, b)
+  )
+
+=== count_failures
+// A failure gives back only the handles that are left.
+let env.core.effect.(log)
+
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let step : u32 -> u32 / fail u32 :=
+  | 0 -> fail 7
+  | n -> n - 1
+
+let work :=
+  | (n : u32) -> with attempt (
+    let a := rc.new (token 1);
+    let m := step n;
+    let b := rc.clone a;
+    let k := step m;
+    a;
+    let j := step k;
+    b;
+    j
+  )
+
+let main :=
+  | () -> (
+    let a := work 0;
+    let b := work 1;
+    let c := work 2;
+    let d := work 3;
+    (a, b, c, d)
+  )
+
+=== count_inner
+// A handle in the payload of another one goes with that payload.
+let env.core.effect.(log)
+
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let main :=
+  | () -> (
+    let i := arc.new (token 1);
+    let w := arc.downgrade i;
+    let j := arc.clone i;
+    let a := arc.new i;
+    let b := arc.clone (arc.view a);
+    j;
+    a;
+    log "outer gone";
+    b;
+    log "inner gone";
+    match arc.upgrade w with
+      | some _ -> true
+      | none   -> false
+  )
+
+=== count_views
+// A view reads the payload in its block: words, an array, a cell that a handle changes
+// for all of them, and nodes below a tail call.
+let nums := (
+  | nil
+  | cons (u32, nums)
+)
+
+let big := (
+  rows : array u64 3,
+  tail : f64,
+)
+
+let cat := (
+  name : string,
+  friend : cell (option (rc u32)),
+)
+
+let total : ref {l} nums -> u32 -> u32 / diverge :=
+  | nil sum            -> sum
+  | (cons (n, xs)) sum -> total xs (sum + n)
+
+let listed : u32 -> u32 / alloc, fail oom, fail out_of_range, diverge :=
+  | n -> (
+    let a := rc.new (cons (n, cons (2, cons (3, nil))));
+    let b := rc.clone a;
+    total (rc.view b) 0
+  )
+
+let named : () -> u32 / alloc, state, fail oom, fail out_of_range :=
+  | () -> (
+    let a := rc.new (cat (name := "n${u32 3}", friend := cell none));
+    let b := rc.clone a;
+    let v := rc.view a;
+    cell.set v.friend (some (rc.new 4));
+    cell.set v.friend (some (rc.new 5));
+    str.len (string.view v.name)
+  )
+
+let shared : () -> u32 / alloc, state, fail oom, fail out_of_range :=
+  | () -> (
+    let a := rc.new (cell (u32 1));
+    let b := rc.clone a;
+    cell.set (rc.view a) 5;
+    cell.get (rc.view b)
+  )
+
+let main : () -> (u64, f64, u32, u32, u32) /
+  alloc, state, fail oom, fail out_of_range, diverge :=
+  | () -> (
+    let a := rc.new (big (rows := [1, 2, 3], tail := 2.5));
+    let b := rc.clone a;
+    a;
+    let r := rc.view b;
+    let x := listed 5;
+    let y := named ();
+    let z := shared ();
+    (r.rows[1], r.tail, x, y, z)
+  )
+
+=== count_blocks
+// Whatever a turn takes goes back, though weak handles outlive the payload. One payload
+// wants 16 bytes of alignment, so its counts do not begin the block.
+let plain := (
+  low : u32,
+  high : u32,
+)
+
+let wide := layout (align 16) plain
+
+let once : u32 -> u32 / alloc, fail oom, fail out_of_range :=
+  | n -> (
+    let a := rc.new (n, box n);
+    let b := rc.clone a;
+    let w := rc.downgrade b;
+    let x := rc.clone w;
+    a;
+    w;
+    let d := rc.new (rc.clone b, rc.downgrade b, arc.new "t${n}");
+    b;
+    let k := match rc.upgrade x with
+      | some h -> (
+        let (m, _) := rc.view h;
+        m
+      )
+      | none   -> 1000;
+    let e := arc.new (wide (low := 1, high := 7));
+    let f := arc.clone e;
+    let g := arc.downgrade e;
+    let y := arc.view f;
+    rem k 5 + y.high
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, fail out_of_range, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let k := once n;
+    turn (n - 1) (sum + k)
+  )
+
+let main : () -> u32 / alloc, fail oom, fail out_of_range, diverge :=
+  | () -> turn 30 0
+
+=== count_cycles
+// Types that hold themselves through a strong handle. Both handles of a node go in one
+// loop, and only the last one leads on.
+let one := (
+  | last
+  | node (u32, box (rc one))
+)
+
+let two := (
+  | end_two
+  | link (rc (box two), box u32, u32)
+)
+
+let three := (
+  | end_three
+  | many (vec (rc three))
+)
+
+let ones : u32 -> one -> one / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> ones (n - 1) (node (n, box (rc.new all)))
+
+let twos : u32 -> two -> two / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> twos (n - 1) (link (rc.new (box all), box n, n))
+
+let threes : u32 -> three -> three /
+  alloc, state, fail oom, fail out_of_range, diverge :=
+  | 0 all -> all
+  | n all -> (
+    let a := rc.new all;
+    let v := mut (vec.empty ());
+    let _ := vec.push (rc.clone a) v;
+    let _ := vec.push a v;
+    threes (n - 1) (many v)
+  )
+
+let top : ref {l} one -> u32 :=
+  | last        -> 0
+  | node (n, _) -> n
+
+// A second handle keeps the tail when the first list goes.
+let shared : u32 -> u32 / alloc, fail oom, fail out_of_range, diverge :=
+  | n -> (
+    let a := rc.new (ones n last);
+    let b := node (8, box (rc.clone a));
+    let c := node (9, box (rc.clone a));
+    let k := top b;
+    b;
+    k + top c + top (rc.view a)
+  )
+
+let once : u32 -> u32 / alloc, state, fail oom, fail out_of_range, diverge :=
+  | n -> (
+    let a := ones n last;
+    let k := top a;
+    let b := twos n end_two;
+    let c := threes n end_three;
+    k + shared n
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, fail out_of_range, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let k := once 3;
+    turn (n - 1) (sum + k)
+  )
+
+let main : () -> u32 / alloc, state, fail oom, fail out_of_range, diverge :=
+  | () -> turn 30 0

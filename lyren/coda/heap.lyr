@@ -54,11 +54,11 @@ let lower_cell_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) 
         )
     )
 
-// Lower `box e`: evaluate e, then request a power-of-two block and store e's
-// Chapter 24 layout. On OOM, drops e before raising `fail oom` (storage.md).
+// Lower `box e`, `rc.new e` or `arc.new e`: evaluate e, then request a power-of-two
+// block and store e's Chapter 24 layout. On OOM, drops e before raising `fail oom` (storage.md).
 let lower_box_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f arg ty at -> match true with
-    | _ when opposite (type_kind e ty = type_box) -> (
+    | _ when opposite (coda_makes_block e ty) -> (
       let _ := unsupported e missing_type_form at;
       (0, 0)
     )
@@ -77,7 +77,8 @@ let lower_box_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :
         | _ when elaborate_failed e            -> (0, 0)
         | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
         | _ -> (
-          let (k, al) := req_box_class_align e inner at;
+          let off := count_payload_at e ty at;
+          let (k, al) := req_class_behind e inner off at;
           let addr  := req_emit_box e f k al at;
           let oom_b := ir_new_block e f 0 0 at;
           let ok_b  := ir_new_block e f 0 0 at;
@@ -88,10 +89,18 @@ let lower_box_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :
           let _     := dr_drop_value e f inner vs vc at;
           let _     := eff_raise_or_trap e f (fixed_failure failure_oom) at;
           let _     := ir_enter_block f ok_b;
-          let _     := coda_layout_store e f inner addr 0 vs at;
+          let _     := match off with
+            | 0 -> 0
+            | _ -> count_begin e f addr at;
+          let _ := coda_layout_store e f inner addr off vs at;
           ir_vlist_one e f addr at
         )
     )
+
+let coda_makes_block : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty with
+    | 29   -> true
+    | kind -> kind - type_rc < 2
 
 // Lower `box.init e`: reserve the block BEFORE evaluating e, freeing the raw
 // block on unwind if e fails, then store e's Chapter 24 layout.

@@ -34,7 +34,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | `rational`, `decimal`, rounding | Design: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Design: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
-| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage and owners. Design for [counted owners](programs.md#counted-owners) and general cleanup |
+| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners and [counted owners](programs.md#counted-owners) in one thread. Design for `mutex`, `rw_lock` and general cleanup |
 | | `lazy` | Design: a [function](programs.md#6-instances) without an input that runs at most once. If it is never forced, its captures are dropped |
 | | `mem.uninit`, bit fields, `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell) |
 | | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks) |

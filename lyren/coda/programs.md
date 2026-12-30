@@ -142,7 +142,9 @@ Unit/type-determined words preceding the user address (innermost to outermost, i
 
 ### Counted owners
 
-`rc`/`arc` share one block `[strong, weak, payload]`; all strong owners jointly hold 1 weak count. Last strong drops payload then decrements weak; weak hitting `0` frees the block (preventing weak handles inside payload from freeing underneath). `arc` uses atomic `release` decrements and `acquire` fences before payload drop and block free.
+`rc` and `arc` make one block `[strong, weak, payload]` per payload, see [counted.lyr](counted.lyr): two 32-bit counts, and the payload at byte 8 or at its own alignment if that is more. A handle is the address of the block. All strong handles jointly hold 1 weak count. The last strong one drops the payload, with its [destructor](#destructors), then gives that count up; whoever takes the last weak count frees the block, so a weak handle inside the payload never frees it underneath. `clone`, `downgrade` and `upgrade` check their count before they change it and fail with `out_of_range` when it is full. A handle that is made for one operation ends right behind it, or at the end of the scope if the result is a loan of the payload.
+
+A module has one thread so far, so `arc` counts with plain words. With [workers](suspension.md) it needs atomic `release` decrements and `acquire` fences before the payload drop and the free.
 
 ## 5. Drops
 
@@ -166,7 +168,7 @@ Refused with `unsupported memory` are an owner in the result or a failure of `ma
 
 ### Drops without recursion
 
-Because [chapter 31](../.x/spec/31-cost.md#stack-capacity) bounds destruction stack, a type that holds itself (recursive sums, cycles via `box`/`vec`) drops in one loop, see [owner_trails.lyr](owner_trails.lyr). `rc`, captures, [packages](#6-instances) and [states](suspension.md) are not in the loop yet.
+Because [chapter 31](../.x/spec/31-cost.md#stack-capacity) bounds destruction stack, a type that holds itself (recursive sums, cycles via `box`/`vec`/`rc`/`arc`) drops in one loop, see [owner_trails.lyr](owner_trails.lyr). The loop goes on through a strong handle only if it is the last one. Captures, [packages](#6-instances) and [states](suspension.md) are not in the loop yet.
 
 A *container* is a block or a vec element. A *way* is a handle in it that leads to a container of the same cycle. The loop holds the address of its container and a *trail*: the address of the container above plus the number of the way taken there, or 0 at the end.
 
@@ -214,7 +216,7 @@ Acceptance milestones (parts of 1, 2a, 3, 4 already run in [suite 75](../../test
 | 2b | Frame recursion | Deep array recursion takes failure edge without trapping |
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator |
-| 5 | Cyclic drops and [destructors](#destructors) (done), `rc` (other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
+| 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) (done; other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
 | 6 | Strings (after `#3566` and [#3558](https://github.com/ubugeeei-prod/lyren/pull/3558)) | Same reuse/OOM criteria as step 4 |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.

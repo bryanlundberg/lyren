@@ -84,6 +84,7 @@ too. With [c0_count.lyr](../../.x/c0_count.lyr) the unit had 543,829 of the
    Test the high word first even if the low word is empty. A write after a move drops
    only the live leaves under the target. It sets their bits and those of the leaves
    it restores, keeping the other fields as they were.
+   [counted.lyr](counted.lyr) keeps the two counts of an `rc` or `arc` block.
    [The refill cases](../../tests/compiler/coda/next/place_programs.txt) cover
    assignments inside and after a branch. An element
    that owns requests and moves out of an array refuses with `unsupported memory@<offset>`.

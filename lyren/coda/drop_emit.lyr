@@ -91,8 +91,9 @@ let dr_emit_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 27 -> match 0 < coda_fields_of e t with
         | true  -> dr_drop_fields e f (coda_fields_of e t) vs at
         | false -> dr_emit_body   e f (type_first     e t) vs at
-      | 29 -> dr_drop_box e f t (ir_vlist_at f vs) at
-      | 30 -> dr_drop_vec e f t (ir_vlist_at f vs) at
+      | 29 -> dr_drop_box     e f t (ir_vlist_at f vs) at
+      | 30 -> dr_drop_vec     e f t (ir_vlist_at f vs) at
+      | kind when is_counted_kind kind -> dr_drop_counted e f t (ir_vlist_at f vs) at
       | 33 -> dr_drop_result e f t vs at
       | 43 -> dr_drop_sum    e f t vs at
       | 44 -> dr_drop_prod   e f t vs at
@@ -103,11 +104,12 @@ let dr_emit_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // Whether a drop of this handle comes to another one of its type. Each node does.
 let dr_needs_trail : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f t at -> match true with
-    | _ when opposite (fr_is_prog f)  -> false
-    | _ when type_kind e t = type_box -> trail_begin e f t at
-    | _ when type_kind e t = type_vec -> trail_begin e f t at
-    | _ when coda_is_heap_sum e t     -> trail_begin e f t at
-    | _                               -> false
+    | _ when opposite (fr_is_prog f)     -> false
+    | _ when type_kind e t = type_box    -> trail_begin e f t at
+    | _ when type_kind e t = type_vec    -> trail_begin e f t at
+    | _ when coda_is_heap_sum e t        -> trail_begin e f t at
+    | _ when type_kind e t - type_rc < 2 -> trail_begin e f t at
+    | _                                  -> false
 
 // Drop a `box inner`: drop inner contents if owning, then free the block.
 let dr_drop_box : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -132,7 +134,13 @@ let dr_drop_box : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let dr_free_box : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f inner addr at -> (
-    let (k, al) := req_box_class_align e inner at;
+    dr_free_behind e f inner 0 addr at
+  )
+
+// Free the block of a payload that lies at `off`.
+let dr_free_behind : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f inner off addr at -> (
+    let (k, al) := req_class_behind e inner off at;
     req_emit_free e f addr k al at
   )
 

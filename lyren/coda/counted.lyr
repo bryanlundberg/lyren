@@ -1,0 +1,178 @@
+// Counted owners, chapter 21. All handles of one payload have one block, which begins with
+// two counts of 32 bits:
+//
+//   0  how many strong handles there are
+//   4  how many weak ones, and one more as long as there is a strong one
+//   8  the payload, or further up if it wants more than 8 bytes of alignment
+//
+// The end of the last strong handle drops the payload and takes the weak count that all
+// strong ones have together. Whoever takes the last weak count gives the block back, so a
+// weak handle inside the payload never frees the block below the drop of that payload.
+// The programs of next_coda have one thread. So `arc` counts as `rc` does.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let strong_place := 0
+
+let weak_place   := 4
+
+// What `coda_prelude_code` gives for `rc` and `arc`, which have no code of their own.
+let word_counts := 1000
+
+let count_code : bytes -> u32 -> u32 -> u32 :=
+  | b name code -> match code with
+    | 0 -> match counted_family b name with
+      | 0 -> 0
+      | _ -> word_counts
+    | _ -> code
+
+let count_begin : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f block at -> (
+    let one := emit_const32 e f 1 at;
+    let _   := emit_store32 e f block one at;
+    emit_store32 e f (heap_addr_at e f block weak_place at) one at
+  )
+
+// Lower an operation of `rc` or `arc`. All but `new` borrow a handle.
+let lower_counted :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head arg ty at -> (
+    let member := counted_member_of b (first_child b head);
+    match member with
+      | makes_strong -> lower_box_new b e f arg ty at
+      | no_count     -> (unsupported e missing_expression at, 0)
+      | _ -> match true with
+        | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+        | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+        | _                             -> lower_borrowed_count b e f member arg at
+  )
+
+// A handle that is made for the operation is dropped right behind it, unless the result
+// is a loan of its payload.
+let lower_borrowed_count :
+  bytes -> bytes -> bytes -> counted_member -> u32 -> u32 -> (u32, u32) :=
+  | b e f member arg at -> (
+    let mark := dr_mark f;
+    let (vs, _) := lower_lent b e f arg false;
+    let t := resolve e (coda_unloan e (coda_node_type b e arg));
+    match true with
+      | _ when elaborate_failed e        -> (0, 0)
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when opposite (is_counted_kind (type_kind e t)) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let (rs, rc) := lower_count e f member t (ir_vlist_at f vs) at;
+        let _ := match member with
+          | views_payload -> 0
+          | _             -> dr_emit_drops_to e f mark at;
+        (rs, rc)
+      )
+  )
+
+// A strong or a weak handle of `rc` or `arc`. Between them stands `rw_lock`.
+let is_counted_kind : u32 -> bool :=
+  | kind -> match kind - type_rc < weak_offset + 2 with
+    | false -> false
+    | true  -> opposite (kind = type_arc + 1)
+
+let lower_count :
+  bytes -> bytes -> counted_member -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f member t block at -> match member with
+    | clones_handle -> match is_strong e t with
+      | true  -> count_up e f block strong_place at
+      | false -> count_up e f block weak_place   at
+    | makes_weak    -> count_up e f block weak_place at
+    | tries_strong  -> count_try e f block at
+    | _ -> (
+      let inner := resolve e (type_first e t);
+      coda_layout_load e f inner block (count_payload_at e t at) false at
+    )
+
+// Where the payload lies in the block of a handle. A box has nothing in front of it.
+let count_payload_at : bytes -> u32 -> u32 -> u32 :=
+  | e t at -> match is_counted_kind (type_kind e t) with
+    | false -> 0
+    | true  -> larger 8 (coda_layout_align e (resolve e (type_first e t)) at)
+
+let is_strong : bytes -> u32 -> bool :=
+  | e t -> type_kind e t - type_rc < 2
+
+// Take one more handle. A count that is full fails before it changes.
+let count_up : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f block place at -> (
+    let address := heap_addr_at e f block place at;
+    let count   := emit_load32 e f address at;
+    let full    := emit_const32 e f (0 - 1) at;
+    let ok      := emit_binary e f op_lt_u count full at;
+    let _       := eff_guard_failure e f ok (fixed_failure failure_out_of_range) at;
+    let more    := emit_binary e f op_add count (emit_const32 e f 1 at) at;
+    let _       := emit_store32 e f address more at;
+    ir_vlist_one e f block at
+  )
+
+// `none` once the last strong handle is gone, or else one more.
+let count_try : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f block at -> (
+    let live  := ir_new_block e f 0 0 at;
+    let dead  := ir_new_block e f 0 0 at;
+    let join  := ir_new_i32_block e f 2;
+    let count := emit_load32 e f block at;
+    let _     := host_when e f count live dead;
+    let _     := ir_enter_block f live;
+    let _     := count_up e f block strong_place at;
+    let (some, _) := coda_two_i32 e f (emit_const32 e f 1 at) block at;
+    let _    := ir_end_jump f join some 2;
+    let _    := ir_enter_block f dead;
+    let zero := emit_const32 e f 0 at;
+    let (none, _) := coda_two_i32 e f zero zero at;
+    let _    := ir_end_jump f join none 2;
+    let _    := ir_enter_block     f join;
+    let args := ir_blk_args_vstart f join;
+    coda_two_i32 e f args (args + 1) at
+  )
+
+// The body of the function that drops a handle.
+let dr_drop_counted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t block at -> match is_strong e t with
+    | false -> count_weak_down e f t block at
+    | true  -> (
+      let inner := resolve e (type_first e t);
+      let last  := ir_new_block e f 0 0 at;
+      let done  := ir_new_block e f 0 0 at;
+      let left  := count_down e f block at;
+      let _     := host_when e f left done last;
+      let _     := ir_enter_block f last;
+      let _     := match dr_type_owns e f inner at with
+        | false -> 0
+        | true  -> (
+          let off := count_payload_at e t at;
+          let (vs, vc) := coda_layout_load e f inner block off false at;
+          dr_drop_value e f inner vs vc at
+        );
+      let _ := count_weak_down e f t block at;
+      let _ := ir_end_jump f done 0 0;
+      ir_enter_block f done
+    )
+
+// Take one from a count, and give what is left.
+let count_down : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f address at -> (
+    let count := emit_load32 e f address at;
+    let left  := emit_binary e f op_sub count (emit_const32 e f 1 at) at;
+    let _     := emit_store32 e f address left at;
+    left
+  )
+
+let count_weak_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t block at -> (
+    let last := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let left := count_down e f (heap_addr_at e f block weak_place at) at;
+    let _    := host_when e f left done last;
+    let _    := ir_enter_block f last;
+    let off  := count_payload_at e t at;
+    let _    := dr_free_behind e f (resolve e (type_first e t)) off block at;
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
