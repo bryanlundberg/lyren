@@ -329,6 +329,14 @@ walk. An or of a left shift and a logical right shift of one word becomes
 used only here and have the width of the or. The literal counts, taken
 modulo that width, must add to it. A turn by one needs no immediate byte.
 
+### Sums of a comparison
+
+`add x (lt_u y z)` is `cmp y, z` and `adc x, 0`, and so is `add x (eq y 0)`, which asks
+whether `y <u 1`. The comparison has to stand right in front of the sum and have no other
+reader, and `x` cannot be a literal, since making a zero changes the carry flag.
+[scales.lyr](scales.lyr) marks the two, and the sum writes both instructions. Other
+comparisons still make 1 or 0 first.
+
 ### Distances
 
 An instruction adds a number to the address of its access. So `load8 (add p 4)` needs no sum

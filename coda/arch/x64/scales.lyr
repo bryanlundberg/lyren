@@ -6,6 +6,11 @@
 // The product has to stand in the same block, and nobody else may read it. Then nobody
 // computes it, and y takes its place in the sum. The type of an operation is 0 or 1, and
 // two times k comes on top of that. Only compute.lyr asks what the sum does.
+//
+//   lt_u y z / add x that     cmp y z, adc x 0
+//
+// A sum of a comparison takes its answer from the carry flag. The comparison has to stand
+// right in front and have no other reader. Both get forms.carried as their k.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -22,6 +27,8 @@ let env.package.machine.tables
 let env.package.machine.constants
 
 let env.package.machine.rotations
+
+let env.package.arch.forms
 
 // Two bytes for each value: how many read it, up to 2.
 let reads : u32 -> u32 :=
@@ -122,9 +129,43 @@ let sum : bytes -> u32 -> u32 -> u32 :=
     let first  := exponent b start at (at + 2);
     match second with
       | 0 -> match first with
-        | 0 -> 0
+        | 0 -> carry b start at
         | _ -> scale b at (at + 2) (at + 4) first
       | _ -> scale b at (at + 4) (at + 2) second
+  )
+
+let carry : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match gives_carry b start at y x with
+      | true  -> mark_carry b at x y
+      | false -> match gives_carry b start at x y with
+        | true  -> mark_carry b at y x
+        | false -> 0
+  )
+
+// Whether v is a comparison in front of the sum that only this sum reads. The other
+// operand moves to the result between the two, which for a literal 0 would change CF.
+let gives_carry : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start at v other -> (
+    let from := constants.definition b v;
+    match at - from with
+      | _ when from < start               -> false
+      | _ when 1 < cells.load b (reads v) -> false
+      | _ when constants.is_known b other -> false
+      | 6 -> forms.leaves_carry b from
+      | _ -> false
+  )
+
+// The comparison goes behind the other operand.
+let mark_carry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at x v -> (
+    let from := constants.definition b v;
+    let _    := cells.store b (at + 2) x;
+    let _    := cells.store b (at + 4) v;
+    let _    := put (b, from + 1, code.type b from + 2 * forms.carried);
+    put (b, at + 1, code.type b at + 2 * forms.carried)
   )
 
 // The k of a product that is the operand at a place, or 0. The other operand is no literal,

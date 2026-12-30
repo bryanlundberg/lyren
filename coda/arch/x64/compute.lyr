@@ -162,6 +162,7 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
     let it   := operation b at;
     match tables.spot b v with
       | 0 -> unread b type it y to
+      | _ when is_left_to_sum type it -> to
       | _ -> (
         let d    := values.target b v;
         let done := match kind_of it with
@@ -176,6 +177,12 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
         values.keep b v d done
       )
   )
+
+// A comparison that the sum behind it does, see scales.lyr.
+let is_left_to_sum : u32 -> words.arithmetic -> bool :=
+  | type it -> match kind_of it with
+    | compares -> type / 2 = forms.carried
+    | _        -> false
 
 // A division whose result nobody reads can still trap.
 let unread : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 :=
@@ -242,7 +249,7 @@ let free_beside : u32 -> u32 :=
 let rotate_right := 1
 
 // The operands of the ordinary form can change sides. The upper bits of
-// the type carry the count for a scaled sum or a rotation.
+// the type carry the count for a scaled sum or a rotation, or forms.carried.
 let combine : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type op d x y to -> match type / 2 with
     | k when 0 < k -> (
@@ -250,13 +257,45 @@ let combine : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u3
         | words.or ->
           values.bring b x d to
             |> encoder.shift_number b rotate_right (type % 2) d k
-        | _        -> scaled b (type % 2) k d x y to
+        | _        -> marked_sum b (type % 2) k d x y to
     )
     | _ -> match is_known b x with
       | false -> in_place b type op d x y to
       | true  -> match is_known b y with
         | true  -> values.bring b x d to |> apply b type op d y
         | false -> in_place b type op d y x to
+
+// A sum with a k is scaled, or takes the carry of a comparison.
+let marked_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type k d x y to -> match k = forms.carried with
+    | true  -> add_carry b type d x y to
+    | false -> scaled b type k d x y to
+
+// y is the comparison in front, which wrote nothing. So its `cmp` stands here, and the
+// move of x behind it leaves the flags alone, as x is no literal.
+let add_carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d x y to ->
+    set_carry b (constants.definition b y) to
+      |> values.bring b x d
+      |> encoder.on_number b 129 type add_with_carry (encoder.register d) 0
+
+// Group 1 of the processor uses extension 2 for adc.
+let add_with_carry := 2
+
+// See forms.leaves_carry for the comparisons that come here.
+let set_carry : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match operation b at with
+    | words.eq -> (
+      let x := cells.load b (at + 2);
+      let v := match is_known b x with
+        | true  -> cells.load b (at + 4)
+        | false -> x;
+      encoder.change_number b words.eq (code.type b at % 2) (values.place b v) 1 to
+    )
+    | _ -> (
+      let (_, next) := compare_words b at to;
+      next
+    )
 
 // Only y can be a literal.
 let in_place : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -524,7 +563,7 @@ let {pub} compare : bytes -> u32 -> u32 -> (u32, u32) :=
 
 let compare_words : bytes -> u32 -> u32 -> (u32, u32) :=
   | b at to -> (
-    let type := code.type b at;
+    let type := code.type b at % 2;
     let x    := cells.load b (at + 2);
     let y    := cells.load b (at + 4);
     let yes  := match code.operation b at - words.first_comparison with
