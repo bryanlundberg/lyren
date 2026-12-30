@@ -362,13 +362,12 @@ function follow(path, row, rows, i, n, file, own, around, found) {
 }
 
 # An import with the lines that its list takes, without comments and blanks.
-function whole(path, row, text, more) {
-    text = row
-    sub(/\/\/.*/, "", text)
-    while (gsub(/[(]/, "(", text) > gsub(/[)]/, ")", text) && (getline more < path) > 0) {
-        sub(/\/\/.*/, "", more)
-        text = text more
-    }
+function whole(path, row, text, depth) {
+    do {
+        sub(/\/\/.*/, "", row)
+        depth += gsub(/[(]/, "(", row) - gsub(/[)]/, ")", row)
+        text = text row
+    } while (depth > 0 && (getline row < path) > 0)
     sub(/^let ([{][^}]*[}] *)?/, "", text)
     gsub(/[ \t\r]/, "", text)
     return text
@@ -377,7 +376,7 @@ function whole(path, row, text, more) {
 # A line for each module in the list of an import, as in env.std.(map, text.(ascii)), and
 # in the lists in it. A plain name stands for a module only behind env, env.core, env.std
 # and env.deps.
-function flat(text, open, front, list, i, c, depth, part, rows) {
+function flat(text, open, front, list, i, c, depth, part, rows, start) {
     open = index(text, ".(")
     if (!open) return "let " text
     front = substr(text, 1, open - 1)
@@ -386,19 +385,17 @@ function flat(text, open, front, list, i, c, depth, part, rows) {
     # a different module in each position, so keep expanding those lists.
     if (front !~ /^env([.](core|std|deps))?$/ &&
         list ~ /^[a-z0-9_]+(,[a-z0-9_]+)*,?[)]$/) return "let " front
-    for (i = 1; i <= length(list) && depth >= 0; i++) {
+    for (i = start = 1; i <= length(list) && depth >= 0; i++) {
         c = substr(list, i, 1)
         if (c == "(") depth++
         if (c == ")") depth--
-        if (depth > 0 || (depth == 0 && c != ",")) {
-            part = part c
-            continue
-        }
+        if (depth > 0 || (depth == 0 && c != ",")) continue
+        part = substr(list, start, i - start)
+        start = i + 1
         sub(/^[a-z0-9_]*:=/, "", part)
         if (part ~ /[.]/ || front ~ /^env([.](core|std|deps))?$/)
             rows = rows (part == "" ? "" : flat(front "." part) "\n")
         else if (part != "") rows = rows "let " front "\n"
-        part = ""
     }
     return rows
 }
