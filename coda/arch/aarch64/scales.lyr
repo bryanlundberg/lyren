@@ -469,7 +469,7 @@ let shift : bytes -> u32 -> u32 -> u32 :=
     match from with
       | 0 -> 0
       | _ -> match code.operation b from with
-        | 3  -> literal_of b from |> power b |> allowed b at place from
+        | 3  -> literal_of b from |> product b |> allowed b at place from
         | 11 -> counted b from |> allowed b at place from
         | 12 -> counted b from |> right |> allowed b at place from
         | 4  -> match literal_of b from with
@@ -491,6 +491,10 @@ let allowed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let other := 2 * at + 6 - place;
       match code.operation b at with
         | 2 when place = at + 2 -> 0
+        | op when 128 < k -> match true with
+          | _ when 2 < op             -> 0
+          | _ when is_literal b other -> 0
+          | _                         -> k
         | 5 -> extract b at other k
         | _ when is_literal b other -> with_literal b at other k
         | _                         -> k
@@ -537,6 +541,16 @@ let literal_of : bytes -> u32 -> u32 :=
 let is_literal : bytes -> u32 -> bool :=
   | b place -> cells.load b place |> constants.is_known b
 
+// A negative power can change a register add into a subtract or vice
+// versa. Mark it above both shift ranges until scale changes the opcode.
+let product : bytes -> u32 -> u32 :=
+  | b place -> match place with
+    | 0 -> 0
+    | _ -> match cells.load b place |> forms.times b with
+      | forms.left k      -> k
+      | forms.neg_shift k -> 128 + k
+      | _                 -> 0
+
 let power : bytes -> u32 -> u32 :=
   | b place -> match place with
     | 0 -> 0
@@ -556,7 +570,10 @@ let scale : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := cells.load b (2 * at + 6 - place) |> cells.store b (at + 2);
         cells.load b y |> cells.store b (at + 4)
       );
-    put (b, at + 1, code.type b at + 2 * k)
+    let _ := match 128 < k with
+      | true  -> put (b, at, 3 - code.operation b at)
+      | false -> 0;
+    put (b, at + 1, code.type b at + 2 * (k % 128))
   )
 
 // Adding the sign bit modulo 2^32 flips just that bit. So the unsigned order

@@ -102,6 +102,14 @@ Six [edits](entries.txt) probe stack operands, a read or write of x16 and a cond
 Four more edits use the same `below` test to reject pairs that read or
 write the result pointer, mix widths or disagree on the source.
 
+[shift_products.coda](../graph/modules/shift_products.coda) fits seven
+products in a direct entry. `short_masks` and `long_masks` use 63 in
+place of 3 to keep testing two-word products. `wide` checks carries
+between halves, including the positive `4294967293` and a shift by 63.
+`scaled` covers both directions of subtraction, a shared product, a
+bitwise use and an immediate add. `minus` folds a shift by 33. The
+[mutations](wrong.txt) change each input sign and the consuming opcode.
+
 ### Masked inputs
 
 [table_entries.coda](../graph/modules/table_entries.coda) checks two-register [lookups](../../../../coda/arch/aarch64/lookups.lyr) for sole-`i32`-input functions starting with literal mask + AND: 4, 8, or 16 indices evaluated before selection, 32/16/8-bit answers with one zero/sign extension, variable right shift (low 6 bits) + bit 6 selecting register, emitted only if smaller (128-word scratch; first 127 exports fit). `steps` computes `C(n+4, 5)` for `x & 7`; with `P(n) = n + n² + ... + n⁸`, word table holds `65537 P(x & 3)` and signed byte table holds `(P(x & 15) mod 256) - 128`; `mixed` (`-1` at 0, `253` at 2), `raw` (`7` vs. `-1`, bit 31), and `tie` (12 instructions each -> keep copy) fail when [entries.txt](entries.txt) breaks inline copies. [objects.txt](objects.txt) checks zeroed upper words for negative `i32`.

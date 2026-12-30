@@ -29,6 +29,17 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 - **Unsigned intervals**. For `(x - y) × (y <u x)` in either product order, [scales.lyr](scales.lyr) uses `subs` and `csel` to keep the difference only when x is above y. Both i32 operations must read the same registers in reverse order and have only the product as a reader in the block.
 - **Issue [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829) check:** Building `lyr build --dialect full .x/bench/awfy/bounce.lyr --out .work/bounce` after `./x boot` shows direct comparisons with `500` and `0` in `otool -tvV .work/bounce`. On an M2 Max vs `ac8e465f8` (9 alternating pairs after warm-up via `/usr/bin/time -l`), median retired instructions dropped from 755.54 M to 644.11 M (both printed `Bounce 1500`).
 
+[Literal products](forms.lyr) split the multiplier into its low bit and
+the remaining even part. For `1 ± 2^k` add or subtract the shifted input
+from itself. For `-2^k` subtract the shifted input from zero. Negate at the
+operand width so an `i64` with low half `0xfffffffd` and high half zero
+stays distinct from `-3`. Multiplication by three uses one shifted add.
+Other low masks keep the two-word shift and subtract sequence.
+
+A single-use negative power product in the same block can also reverse
+the [register add or subtract](scales.lyr) consuming it. Subtraction
+requires the product on the right. Both operations need the same width.
+
 ## Floats and vectors
 
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `v` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits are unspecified). Values live across calls spill to slots (`v8`–`v15` are unused so C calls need no float callee-saves).

@@ -25,6 +25,9 @@ let {pub} form := (
   | plus         u32
   | minus        u32
   | low_product  u32
+  | plus_shift   u32
+  | minus_shift  u32
+  | neg_shift    u32
   | left         u32
   | right        u32
   | signed_right u32
@@ -114,6 +117,9 @@ let exists : form -> bool :=
     | plus _         -> true
     | minus _        -> true
     | low_product _  -> true
+    | plus_shift _   -> true
+    | minus_shift _  -> true
+    | neg_shift _    -> true
     | left _         -> true
     | right _        -> true
     | signed_right _ -> true
@@ -194,14 +200,39 @@ let distance_of : u32 -> u32 -> u32 -> range :=
       | 4294967295 when 4294963200 < low -> below (0 - low)
       | _                                -> far
 
-// Powers of two need only a shift, including the identity. A nonempty
-// run of k low ones gives (x << k) - x. The count stays below the width.
-let times : bytes -> u32 -> form :=
-  | b v -> match constants.exponent b v with
-    | constants.exactly k -> left k
-    | constants.other     -> match constants.ones b v with
-      | constants.exactly k -> low_product k
-      | constants.other     -> absent
+// Split the multiplier into its low bit and an even part. If the
+// latter is a signed power of two the unshifted input is x or zero.
+// Prefer x + (x << 1) to the two instructions for (x << 2) - x.
+let {pub} times : bytes -> u32 -> form :=
+  | b v -> (
+    let low := constants.low  b v;
+    let hi  := constants.high b v;
+    let bit := low % 2;
+    let lo  := low - bit;
+    match constants.power lo hi with
+      | constants.exactly k -> match bit with
+        | 0 -> left k
+        | _ -> plus_shift k
+      | constants.other     -> (
+        // Negate at the operand width, borrowing only for a nonzero low half.
+        let upper := match constants.type b v with
+          | 0             -> 0
+          | _ when lo = 0 -> 0 - hi
+          | _             -> 4294967295 - hi;
+        match constants.power (0 - lo) upper with
+          | constants.exactly k -> match bit with
+            | 0 -> neg_shift k
+            | _ -> minus_shift k
+          | constants.other     -> by_ones b v
+      )
+  )
+
+let by_ones : bytes -> u32 -> form :=
+  | b v -> match constants.ones b v with
+    | constants.other     -> absent
+    | constants.exactly k -> match k with
+      | 1 -> left 0
+      | _ -> low_product k
 
 let divided : bytes -> u32 -> u32 -> form :=
   | b at v -> match constants.exponent b v with
