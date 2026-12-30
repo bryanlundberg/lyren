@@ -70,9 +70,11 @@ to an outer `y` in `succ y` needs ordinary substitution, even if its name
 matches a binder. The rest of the methods still receive their substitutions.
 
 When the target becomes a variable and the new rule has no hypotheses,
-the result is the waiting induction itself. A constructor still selects
-its method. [Suite 35](../../../tests/compiler/evidence/rows.lyr) checks
-both cases and a method with a captured variable.
+the result is the waiting induction itself. The temporary rule with no
+hypotheses and the waiting induction can each reuse a live record with
+the same three fields. A constructor still selects its method.
+[Suite 35](../../../tests/compiler/evidence/rows.lyr) checks both cases
+and a method with a captured variable.
 
 ## Booleans
 

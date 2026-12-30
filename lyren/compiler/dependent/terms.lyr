@@ -23,12 +23,12 @@
 // A neutral variable is identified by its allocation, never its spelling.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(bytes, get, size, slack)
 let env.package.dependent.arena
 let env.package.dependent.trust
 let env.package.dependent.ledger
 let env.package.dependent.arena.(first, load32, node, second, store32, tag_of, third)
-let env.package.dependent.faces.(true_face)
+let env.package.dependent.faces.(binding, true_face)
 let env.package.dependent.kernel_sums.(goal_at, head_of)
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(apply, convertible, instance, project)
@@ -404,10 +404,61 @@ let {super} primitive_type : u32 -> bool :=
   | 35   -> true
   | kind -> scalar_type kind
 
+// In elaboration an ordinary list of bindings can miss the whole binder.
+// Keep saved calls (32) on their own path: a returned lambda must stay
+// separate from the body whose reduction the kernel checks.
+let {super} unchanged_binder : bytes -> u32 -> u32 -> bool :=
+  | b env term -> match tag_of b term with
+    | 11 when primitive_fields b term -> true
+    | 46 when primitive_fields b term -> true
+    | _ when 0 < load32 b 44          -> false
+    | _ when tag_of b env = 25        -> 0 < scan b env term 128
+    | _                               -> false
+
+// Spend one step per visit, sharing the budget between siblings even
+// on a DAG. Zero requests ordinary substitution. A variable counts by
+// identity, including occurrences in domains and deep in a method.
+let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term left -> match tag_of b term with
+    | _ when left < 2 -> 0
+    | _ when slack () < arena.walk_reserve -> 0
+    | 0 -> left - 1
+    | 1 when binding b env term = 0 -> left - 1
+    | 2                 -> left - 1
+    | 3                 -> scan b env (first b term) (left - 1)
+    | 10                -> scan_two b env (first b term) (second b term) (left - 1)
+    | k when k - 11 < 2 -> scan_binder b env term (left - 1)
+    | 15                -> scan b env (first b term) (left - 1)
+    | 36                -> scan_three  b env term (left - 1)
+    | 46                -> scan_binder b env term (left - 1)
+    | 48                -> scan b env (first b term) (left - 1)
+    | k when k - 49 < 2 -> left - 1
+    | 51                -> scan_three b env term (left - 1)
+    | 53                -> scan_three b env term (left - 1)
+    | 67                -> left - 1
+    | 68                -> scan_two b env (first b term) (third  b term) (left - 1)
+    | k when k - 69 < 2 -> scan_two b env (first b term) (second b term) (left - 1)
+    | 71                -> scan_three b env term (left - 1)
+    | 72                -> scan_two b env (first b term) (second b term) (left - 1)
+    | kind when primitive_type kind -> left - 1
+    | _                             -> 0
+
+let scan_two : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env x y left -> scan b env y (scan b env x left)
+
+let scan_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term left -> match second b (first b term) with
+    | 0 -> scan_two b env (second b term) (third b term) left
+    | _ -> 0
+
+let scan_three : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term left ->
+    scan b env (third b term) (scan_two b env (first b term) (second b term) left)
+
 // A function or pair of primitive types contains no variables in either
 // child. A written usage on the key can still mention an outer variable.
 // Leave a final pair label on the ordinary path too.
-let {super} primitive_fields : bytes -> u32 -> bool :=
+let primitive_fields : bytes -> u32 -> bool :=
   | b term -> match second b (first b term) with
     | 0 -> both_primitive (tag_of b (second b term)) (tag_of b (third b term))
     | _ -> false

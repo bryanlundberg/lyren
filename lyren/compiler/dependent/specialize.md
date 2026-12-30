@@ -91,6 +91,22 @@ can still need the types for a weaker bound or a diagnostic.
 The [path probes](../../../tests/compiler/evidence/mutations.md) compare
 two functions again at the same addresses, with and without a free variable.
 
+### Keeping a binder
+
+For a list of bindings (25), the elaborator can keep a function, lambda or
+pair type when no binding reaches it. [The scan](terms.lyr) compares keys
+by identity. It follows both the domain and the body, including arguments
+of applications, and spends at most 128 visits across all branches. An
+unknown form, a written usage, a final pair label, little stack space or
+an unfinished scan takes the ordinary freshening path.
+
+The kernel skips this scan. So does the immediate substitution of a saved
+call (32). Keeping its returned lambda separate matters when replay checks
+a different result, as in [kernel case 32](../../../tests/compiler/evidence/mutations.md).
+Record cases 57–59 check an unused binding and a captured function in
+the same body. The [CLI suite](../../build/tests/export.lyr) exports the
+scheduling, maximum flow and Reed–Solomon proofs with their imports.
+
 ## Executing on real inputs
 
 S0 calls `main` with zero and ignores the result. To test a function at

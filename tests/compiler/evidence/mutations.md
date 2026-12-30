@@ -249,8 +249,8 @@ parameter and 165 if a mark from before the check counts.
 Without the comparison of the parameters case 143 fails only at the
 declaration of `nil`. Several checks refuse case 146.
 
-[Record mutations](../../../lyren/compiler/dependent/tests/cases.records.lyr) must exit 1
-with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50, 51 and 56 give K.
+[Record cases](../../../lyren/compiler/dependent/tests/cases.records.lyr) 31, 38, 50, 51,
+56, 57 and 59 give K. The others exit 1 with [E38 or E39](damaged.lyr) and LF.
 
 | Byte | Evidence |
 | --- | --- |
@@ -295,11 +295,11 @@ with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50, 51 and 56 give 
 | 51 | Keep the inferred level and type of the identity applied to true |
 | 52–54 | Supply true for its level, u32 for its type or false for its result |
 | 55–56 | In the signature `t -> t`, change the key's first field as in 49 or leave it intact |
+| 57–59 | Under `g := f`, open `\| x -> f x` in a full arena. Add `f := g` for E39 at 49. With room the body must be `g x` |
 
 Case 0 gives the k in `p k` a newer key. Substitution skips terms older
 than the key, so applying the rule `p k -> q k` at 0 would still ask for
-`p k`. The kernel disables this shortcut for terms with newer parts.
-Without this check the case gives K.
+`p k`. Without the order check for newer parts this case gives K.
 
 Cases 32 and 33 give K if the kernel trusts opaque types too early, 34 and
 36 if it skips verification, and 37 if it trusts a mark from a previous check.

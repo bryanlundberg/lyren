@@ -1,10 +1,13 @@
 // Evidence that no source leads to, so the elaborator would need a fault to
 // build it. The kernel has to refuse each case. This variant needs none of the
 // other files.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
+let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put)
+let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, node, second, store32, third)
-let env.package.dependent.substitution.(apply)
+let env.package.dependent.substitution.(apply, subst)
 let env.package.dependent.syntax.(limb)
 let env.package.dependent.terms.(fresh, globals, level, universe)
 let env.package.dependent.tests.mutations.(copy_specimen)
@@ -48,6 +51,8 @@ let {super} copy_case : bytes -> u32 -> u32 :=
     | 50 -> copy_case b 48
     | 55 -> copy_specimen b "let t := bool let main : t -> t := | (x : t) -> x" 0 0
     | 56 -> copy_case b 55
+    | _ when 56 < id ->
+      copy_specimen b "let main := | (f g : nat -> nat) (x : nat) -> f x" 0 0
     | _ when 50 < id -> copy_parts b "let main := (| {u : level} {a : type u} "
                                       "(x : a) -> x) true"
     | _ when 37 < id ->
@@ -84,12 +89,44 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
     | 50             -> 0
     | 55             -> change_repeated_key b (second b entry) 8
     | 56             -> 0
+    | _ when 56 < id -> open_last b id (first b entry)
     | _ when 50 < id -> inferred_prefix b id (first_call b 65620)
     | _ when 37 < id -> change_prefix b id (first_call b 65620)
     | _ when 30 < id -> change_opaque b id entry
     | _ when 19 < id -> break_rule b id entry
     | _ when id < 7  -> change_number    b id entry
     | _              -> change_reference b id entry
+
+// In | x -> f x, g is absent. In a full arena g := f fits, but a binding
+// for f behind it needs space. With room, f := g must give g, even though
+// the same simultaneous substitution also binds g.
+let open_last : bytes -> u32 -> u32 -> u32 :=
+  | b id value -> (
+    let saved := load32 b 20;
+    let f     := first b value;
+    let g     := first b (third b value);
+    let fn    := third b (third b value);
+    let tail  := match id with
+      | 57 -> 0
+      | _  -> node b 25 0 f g 0;
+    let env := node b 25 0 g f tail;
+    let _   := match id with
+      | 59 -> 0
+      | _  -> store32 b 20 (arena.blocks b);
+    let term := subst b env fn;
+    let head := first b (third b term);
+    let arg  := second b (third b term);
+    let key  := first b term;
+    let want := match id with
+      | 57 -> f
+      | _  -> g;
+    let _ := store32 b 20 saved;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when 0 < arg - key  -> write 256
+      | _ when head = want    -> 0
+      | _                     -> write 256
+  )
 
 // In t -> t the body shares the domain. Put that type in the key's usage
 // or in its first field, which must be zero. Mutate the value for

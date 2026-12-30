@@ -568,11 +568,11 @@ variables the same comparison still runs out of space.
 [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse small closed
 motives and methods. Suite 35 tests two 80-addition folds and a step capturing an input.
 [Type comparisons](../lyren/compiler/dependent/specialize.md#sharing-during-checking)
-release scratch so Hall and interpolation export with their proofs.
+release scratch for Hall and interpolation. The CLI exports schedule,
+max_flow and reed_solomon by [reusing binders](../lyren/compiler/dependent/specialize.md#keeping-a-binder).
 Suite 20 checks [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
 and [their domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions).
-The CLI exports followers, roots, monads, lists, stable and the
-[range proof and two transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set).
+Other exports include monads, lists, stable and the [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set).
 
 For [nested function types](../tests/compiler/evidence/usages.md#nested-function-types)
 or [dependent pairs](../tests/compiler/evidence/usages.md#nested-pair-types),
