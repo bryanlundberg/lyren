@@ -193,11 +193,7 @@ if [ "${1:-}" = "--lower-file" ] || [ "${1:-}" = "--lower-full" ]; then
     exit 0
 fi
 
-listing=0
-raw=0
-tools_dir=""
-list_to=""
-lowered=""
+listing=0 raw=0 tools_dir="" list_to="" lowered=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --files) listing=1; shift ;;
@@ -212,7 +208,10 @@ if [ -z "$lowered" ] && [ -n "$tools_dir" ] && [ -d "$tools_dir/lowered" ]; then
     lowered=$tools_dir/lowered
 fi
 
-awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" \
+# Some awk versions lose the exit status of a pipe in close. Keep the joined
+# text on the original stdout (4) and capture only a failure from --used (3).
+exec 4>&1
+failed=$(awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" \
     -v list_to="$list_to" -v lowered="$lowered" '
 # The text between the quotes behind the label in a row.
 function field(row, label) {
@@ -405,7 +404,7 @@ function flat(text, open, front, list, i, c, depth, part, rows, start) {
 
 # Expand nested lists. A missing source or list names its parent.
 function expand(path, list, row, state) {
-    if (path == "--used") { used = "awk -f .x/used.awk"; return }
+    if (path == "--used") { used = "awk -f .x/used.awk || { echo 1 >&3; exit 1; }"; return }
     if (path ~ /[.]files$/) {
         opened[++lists] = path
         while ((state = (getline row < path)) > 0)
@@ -663,4 +662,5 @@ END {
     if (used && close(used) != 0) exit 1
     if (list_to != "") write_list()
 }
-' "$@"
+' "$@" 3>&1 >&4)
+[[ -z $failed ]]
