@@ -5,7 +5,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(alloc, bytes, get)
 
 let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b kept count owner name plain again -> (
@@ -13,6 +13,9 @@ let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> 
     let after := load_word g generate_taken_base;
     let prior := (load_word kept 28, load_word kept 32);
     let (pass, peak) := retry_progress prior (count, after);
+    let _ := match pass with
+      | 1 -> retry_ranges (alloc 104) 4
+      | _ -> 0;
     let _     := store_word kept 28 pass;
     let _     := store_word kept 32 peak;
     let _     := retry_field "retry pass=" pass;
@@ -79,6 +82,38 @@ let retry_message : retry_reason -> u32 :=
   | retry_product words -> retry_field " product-limit words=" words
   | retry_full          -> write_text " retry-limit"
   | retry_stopped       -> write_text " stopped"
+
+// On the first pass exercise every tail up to three complete blocks.
+// A word on each side must survive, including for an empty range.
+let retry_ranges : bytes -> u32 -> u32 :=
+  | data stop -> (
+    let _ := retry_seed data stop;
+    let _ := clear_registers data 4 stop;
+    let _ := retry_verify data 0 stop;
+    match stop with
+      | 100 -> 0
+      | _   -> retry_ranges data (stop + 4)
+  )
+
+let retry_seed : bytes -> u32 -> u32 :=
+  | data i -> (
+    let _ := store_word data i 4294967295;
+    match i with
+      | 0 -> 0
+      | _ -> retry_seed data (i - 4)
+  )
+
+let retry_verify : bytes -> u32 -> u32 -> u32 :=
+  | data i stop -> (
+    let expected := match i with
+      | 0               -> 4294967295
+      | _ when i = stop -> 4294967295
+      | _               -> 0;
+    match true with
+      | _ when opposite (load_word data i = expected) -> write 256
+      | _ when i = stop -> 0
+      | _               -> retry_verify data (i + 4) stop
+  )
 
 // Measure the actual ranges passed to clear_registers in run_again.
 let retry_clear : bytes -> bytes -> u32 -> u32 -> u32 :=

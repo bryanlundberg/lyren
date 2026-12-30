@@ -46,7 +46,10 @@ Run both blocks in the same Bash session from the repository root. The
 first adds six words to the saved header in a copy of the boot unit.
 It saves the request before `note_taken` consumes it and calls
 [retries.lyr](retries.lyr) after the retry decision. It counts the bytes
-passed to `clear_registers` in `run_again`. At the end of each pass it checks
+passed to `clear_registers` in `run_again`. On the first pass it checks
+[the clearing loop](../../lyren/generate/registers.lyr) on every length
+from zero to 24 words with a nonzero word on either side of the range.
+At the end of each pass it checks
 for both a read and a call from the dispatcher to each recorded arm.
 After each reset it checks that every call mark is zero before restoring
 the tables, including in rows the reset skipped. A missing or stale mark

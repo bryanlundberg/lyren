@@ -39,9 +39,9 @@ The sequential bootstrap builds `next_module` before either filter. It lowers
 for both filters. It also lowers [function phases](phases/phases.lyr) for the
 generator. Keep these full-dialect files first so their imports precede the S0
 declarations in each joined unit.
-Both tools use the parser's arena, the tree loader and
-[shared.files](shared.files):
+Both use the parser's arena, the tree loader and [shared.files](shared.files):
 [arena.lyr](arena.lyr), which holds the registers, tables, limits and verdicts,
+[registers.lyr](registers.lyr), which clears word ranges in both filters,
 [names.lyr](names.lyr), which finds names and reads numerals and the prelude's words,
 [declarations.lyr](declarations.lyr), which reads the results and fields that the unit
 writes, [written_types.lyr](written_types.lyr), which reads written types,
