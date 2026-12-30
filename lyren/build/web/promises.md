@@ -149,10 +149,14 @@ let exchange :
 ```
 
 Pass `bytes` anywhere among the inputs, including a view of a `vec u8`.
-The host gets a copy and can keep or modify it. To receive bytes, add a
-final `mut (vec u8)`, declare `alloc` and `state` alongside `async` and
-one host effect, and return `result u32 u32`. The destination stays in
-the guest. The caller owns it across suspension.
+Each byte argument owns a new `ArrayBuffer`, even in a Worker build.
+The callback can keep or modify the copy. In TypeScript you can pass it
+or a subarray directly as the `body` of a
+[fetch request](../../../tests/compiler/wasm/poll/types.mts).
+
+To receive bytes, add a final `mut (vec u8)`, declare `alloc` and `state`
+alongside `async` and one host effect, and return `result u32 u32`. The
+destination stays in the guest. The caller owns it across suspension.
 
 For binary replies and stream chunks, the generated host accepts a
 `Uint8Array` from another same-origin frame. A subarray contributes only
@@ -275,8 +279,9 @@ JS
 
 Expect `value ok 70001`. The opener can also return `response.body` from
 `fetch`, `null` or an errno. Both stream adapters share the cancellation
-and concurrency rules [above](#read-a-stream). Each binary reply owns its
-bytes. The adapter retains the unread part of the current source chunk.
+and concurrency rules [above](#read-a-stream). Each binary reply owns a
+new `ArrayBuffer`, even if the source uses a `SharedArrayBuffer`. The
+adapter retains the unread part of the current source chunk.
 
 `chunkSize` defaults to 4096. Use an integer from 1 to 16384. A smaller
 limit helps when the guest arena is small. Leave space for vector growth

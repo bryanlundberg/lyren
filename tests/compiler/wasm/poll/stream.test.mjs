@@ -117,15 +117,17 @@ test('an eight MiB read fits the poll instruction budget', async () => {
 })
 
 test('coalescing fills each reply and flushes a short tail at EOF', async () => {
+  const shared = new Uint8Array(new SharedArrayBuffer(6))
+  shared.set([1, 2, 3, 4, 5, 6])
   const open = () => bytes(
-    Uint8Array.of(0), new Uint8Array(),
-    Uint8Array.of(1, 2, 3, 4, 5, 6), Uint8Array.of(7, 8),
+    Uint8Array.of(0), new Uint8Array(), shared, Uint8Array.of(7, 8),
   )
   for (const options of [{ chunkSize: 4 }, { chunkSize: 4, coalesce: true }]) {
     const next = raw.byteChunks(open, options)
     const parts = []
     const result = await raw.read(async request => {
       const part = await next(request)
+      assert.ok(part.buffer instanceof ArrayBuffer)
       assert.equal(part.buffer.byteLength, part.length)
       parts.push([...part])
       return part

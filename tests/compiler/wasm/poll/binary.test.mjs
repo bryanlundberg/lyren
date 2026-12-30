@@ -33,12 +33,16 @@ test('byte replies append to the destination only on success', async () => {
   const invoke = reply => run({ wasm, imports: {
     async exchange(data, n, { signal }) {
       assert.deepEqual(data, Uint8Array.of(0, 255))
+      assert.ok(data.buffer instanceof ArrayBuffer)
       assert.equal(n, 7)
       assert.equal(signal.aborted, false)
       return reply
     },
   } })
   assert.equal(await invoke(Uint8Array.of(128, 0)), 'value (ok 2, some 0, some 128)\n')
+  const shared = new Uint8Array(new SharedArrayBuffer(2))
+  shared.set([128, 0])
+  assert.equal(await invoke(shared), 'value (ok 2, some 0, some 128)\n')
   assert.equal(await invoke(new Uint8Array()), 'value (ok 0, some 1, none)\n')
   assert.equal(await invoke({ errno: 5 }), 'value (err 5, some 1, none)\n')
   assert.equal(await invoke(new Uint8Array(8)), 'value (err 12, some 1, none)\n')

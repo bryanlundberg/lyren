@@ -104,14 +104,21 @@ fileHost.env.control(3, 0, 0)
 fileHost.env.control = async () => 0
 
 import { run as binary, type HostImports as BinaryImports } from './binary.js'
+import type { HostImports as ManualBinary } from './bareBinary.d.ts'
+import type { HostImports as WorkerBinary } from './workerBinary.js'
 
 const bytes: BinaryImports = {
   async exchange(data, n, { signal }) {
     if (signal.aborted) return { errno: 125 }
+    await fetch('/upload', { method: 'POST', body: data.subarray(0, n), signal })
     return data.subarray(0, n)
   },
 }
 const exchanged: Promise<string> = binary({ imports: bytes })
+const sharedReply: BinaryImports['exchange'] = data =>
+  new Uint8Array(new SharedArrayBuffer(data.length))
+const manualExchange: ManualBinary['exchange'] = bytes.exchange
+const workerExchange: WorkerBinary['exchange'] = bytes.exchange
 fileHost.env.control(25, 0, 0)
 local.env.control(25, 0, 0)
 // @ts-expect-error The guest receives a count, the callback returns bytes.
@@ -206,6 +213,9 @@ const readBytesChunk = byteChunks(async ({ signal }) => {
   return response.ok ? response.body : { errno: response.status }
 }, { chunkSize: 1024, coalesce: true })
 const byteImports: ByteImports = { read_chunk: readBytesChunk }
+const { signal } = new AbortController()
+const chunk = await readBytesChunk({ signal, lifetime: signal })
+if (!('errno' in chunk)) new Response(chunk)
 const received: Promise<string> = readBytes({ imports: byteImports })
 const fromWorkerBytes: typeof readBytesChunk = workerBytes(() => null)
 // @ts-expect-error A text chunk cannot fill a byte vector.
