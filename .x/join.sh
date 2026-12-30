@@ -239,10 +239,10 @@ function declare(dir, row, path) {
     close(path)
 }
 
-# Return the path of the module. Leave that of its package in package, and the
-# development directory around the file, or nothing, in scope. The directory with
-# variants that holds the file is left in all, and the one of its variant in one.
-function locate(path, dir, best, last) {
+# Remember the module, package and enclosing .x directory by source path.
+# choose reads the variant group and directory from all and one right away.
+function locate(original, path, dir, best, last, scope) {
+    path = original
     scope = match(path, /^(.*\/)?[.]x\//) ? substr(path, 1, RLENGTH) : ""
     if (scope != "") path = "x/" substr(path, RLENGTH + 1)
     else for (dir in member)
@@ -261,11 +261,13 @@ function locate(path, dir, best, last) {
     sub(/^\./, "", path)
     sub(/([.][^.\/]*)?[.]lyr$/, "", path)
     gsub("/", ".", path)
-    package = best == "" ? substr(path, 1, index(path, ".") - 1) : member[best]
+    scope_of[original] = scope
+    if (best == "") owner_of[original] = substr(path, 1, index(path, ".") - 1)
+    else owner_of[original] = member[best]
     last = path
     sub(/.*\./, "", last)
     if (path ~ ("[.]" last "[.]" last "$")) sub(/[.][^.]*$/, "", path)
-    return path
+    logical[original] = path
 }
 
 function exists(path, row) {
@@ -321,6 +323,7 @@ function search(row, around, dir, path, last, place, own) {
 # A listed file says from which variant the unit takes the files of a directory.
 function choose(path) {
     locate(path)
+    known[logical[path]] = 1
     if (one == "") return
     if (all in chosen && chosen[all] != one) {
         print ".x/join.sh: " leader[all] " and " path " are of two variants" \
@@ -335,9 +338,8 @@ function choose(path) {
 # Collect the modules that a file imports, each behind its own imports. A
 # listed variant stands for its module.
 function follow(path, row, rows, i, n, file, own, around, found) {
-    locate(path)
-    own = package
-    around = scope
+    own = owner_of[path]
+    around = scope_of[path]
     while ((getline row < path) > 0) {
         if (row !~ /^let /) continue
         if (row !~ /^let ([{][^}]*[}] )?env[.]/) break
@@ -347,8 +349,7 @@ function follow(path, row, rows, i, n, file, own, around, found) {
             sub(/env[.]package/, "env." own, row)
             file = imported(row, around)
             if (file == "") continue
-            # Only the name is shared. Each call of follow sets its own scope.
-            if (!(file in logical)) logical[file] = locate(file)
+            if (!(file in logical)) locate(file)
             found = logical[file]
             imports[path, found] = 1
             if (found in known) continue
@@ -519,8 +520,8 @@ BEGIN {
         owner = field(row, "name")
         if (row ~ /^ *member / && dir != "") member[dir] = owner == "std" ? owner : "deps." owner
     }
+    # Every listed path is known before the first import is followed.
     for (i = 1; i < ARGC; i++) choose(ARGV[i])
-    for (i = 1; i < ARGC; i++) known[locate(ARGV[i])] = 1
     modular = starts_import(ARGV[ARGC - 1])
     for (i = 1; i < ARGC; i++) {
         if (ARGV[i] == "--") {
@@ -533,7 +534,7 @@ BEGIN {
         }
     }
     if (listing) {
-        for (i = 1; i <= units; i++) print unit[i], locate(unit[i]), package
+        for (i = 1; i <= units; i++) print unit[i], logical[unit[i]], owner_of[unit[i]]
         exit
     }
     for (i = 1; i <= units; i++) ARGV[i] = unit[i]
@@ -544,7 +545,7 @@ FNR == 1 {
     flush_lines()
     first[++files] = blocks + 1
     name[files] = FILENAME
-    module[files] = locate(FILENAME)
+    module[files] = logical[FILENAME]
     top = 1
     depth = 0
 }
@@ -564,7 +565,7 @@ top && /^let env[.](core|s0)[.]/ && !is_full(FILENAME) { listed = 1 }
 # Imports stand before the first declaration.
 top && !listed && /^let / {
     if ($0 !~ /^let ([{][^}]*[}] )?env[.]/) top = 0
-    else if (modular) sub(/env[.]package/, "env." package)
+    else if (modular) sub(/env[.]package/, "env." owner_of[FILENAME])
     else if ($0 ~ /[.][(]/) listed = 1
     else {
         print ".x/join.sh: " FILENAME " imports a module in an older unit" \
