@@ -45,6 +45,12 @@ spaces. The scanner checks the tool and version before skipping arguments.
 [Suite 9](../../tests/compiler/workspace/refusals.lyr) distinguishes a space
 inside the version from a missing field.
 
+The same module finds the first slash in a nested package name and the
+first colon in a request or dependency label. It checks the leading
+`//` and both nonempty parts before replacing the colon with a zero
+for the two trie lookups. On refusal the whole label stays available
+for the diagnostic. Neither scan reads into the owner table.
+
 Tags and backend names use the same whole-word test. A tab or line feed
 ends the word inside the graph. Neither a longer name like `wasip10` nor
 a matching prefix up to the owner table counts. The planner still gets the
