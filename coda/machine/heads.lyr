@@ -88,7 +88,7 @@ let {pub} repeat_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> branches.unless w;
       case_edge b from branch taken next |> plain_last_edge b follower rest
     )
-    | on_value (last, invert, taken, rest) -> match settled b way n last with
+    | on_value (last, invert, taken, rest) -> match settled b follower way n last with
       | 0    -> test_value b from follower last invert taken rest to
       | goes -> plain_last_edge b follower goes to
 
@@ -107,8 +107,8 @@ let test_value : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 
 // The test of a pure header reads an input of n, a value from above or a literal that
 // it defines. If the edge `way` gives that input a literal, the test has its answer
 // here, and this returns the edge that it takes. Otherwise it returns 0.
-let settled : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b way n last -> (
+let settled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower way n last -> (
     let i := cells.load b (last + 2) - flow.first_value b n;
     match way with
       | 0 -> 0
@@ -116,10 +116,35 @@ let settled : bytes -> u32 -> u32 -> u32 -> u32 :=
         let given := cells.load b (way + 4 + 2 * i);
         match constants.is_known b given with
           | false -> 0
-          | true  -> constants.low b given |> answer b last
+          | true  -> (
+            let k := constants.low b given;
+            answer b last k |> following_test b follower (cells.load b (last + 2)) k
+          )
       )
       | _                                 -> 0
   )
+
+// A loop can dispatch the same input twice. Follow one more pure test
+// if no inputs move on the way there. Keep the ordinary edge unless
+// the second test compares that very input with a known i32.
+let following_test : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower subject k way -> match cells.load b (way + 2) with
+    | 0 -> match head_of b follower (cells.load b way) with
+      | on_test (last, _, _, _) -> (
+        let at := last - 6;
+        match code.operation b at with
+          | words.first_comparison when cells.load b (at + 2) = subject -> (
+            let other := cells.load b (at + 4);
+            match constants.is_known b other with
+              | false -> way
+              | true  -> match constants.low b other = k with
+                | true  -> answer b last 1
+                | false -> answer b last 0
+          )
+          | _                                                           -> way
+      )
+      | _                       -> way
+    | _ -> way
 
 // The first edge of a two-way switch has its number, and the other one takes the rest.
 let answer : bytes -> u32 -> u32 -> u32 :=
