@@ -14,6 +14,16 @@ let env.package.graph.analyses
 
 let env.package.graph.number.(misses)
 
+// A pair needs both seeds. A product needs a bounded loop on the
+// short path. Only an ordinary sum can be folded at dispatch time.
+let {pub} sum         := 0
+
+let {pub} two_sums    := 1
+
+let {pub} sum_product := 2
+
+let {pub} factorial   := 3
+
 let {pub} find : bytes -> u32 -> bool :=
   | b f -> match analyses.tag b analyses.polynomial with
     | 0 -> analyses.save b analyses.polynomial (inspect b f)
@@ -30,23 +40,29 @@ let inspect : bytes -> u32 -> bool :=
       | _ when misses (load4 b (code.results b f) = 1) -> false
       | _ when 0 < load b (at + 2) -> false
       | _ -> match load b (code.blocks b f) with
-        | 3 -> header b 0 0 25 (load b f)
+        | 3 -> header b 0 0 25 (load b f) 2
         | 4 -> preheader b at (flow.ending b 0)
         | _ -> false
   )
 
 let preheader : bytes -> u32 -> u32 -> bool :=
   | b at end -> match true with
-    | _ when misses (load b end = 23)         -> false
+    | _ when misses (load b end = 23) -> false
+    | _ when load b (end + 4) = 3     -> match true with
+      | _ when misses (end = at + 8)            -> false
+      | _ when misses (three b at 3 0 0)        -> false
+      | _ when 0 < load b (at + 6)              -> false
+      | _ when misses (three b (end + 6) 0 1 2) -> false
+      | _ -> header b (load b (end + 2)) 3 23 (load b (end + 2)) 3
     | _ when misses (three b (end + 4) 2 0 1) -> false
     | _ -> (
       let h := load b (end + 2);
       match load b at with
         | 2 when end = at + 6  -> match load b (at + 4) with
-          | 0 -> header b h 2 23 h
+          | 0 -> header b h 2 23 h 2
           | _ -> false
         | 1 when end = at + 10 -> match three b (at + 4) 0 0 0 with
-          | true  -> header b h 2 23 h
+          | true  -> header b h 2 23 h 2
           | false -> false
         | _                    -> false
     )
@@ -59,17 +75,18 @@ let three : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 // The sole test is i = 0. Neither edge has arguments. The zero case
 // returns the accumulator unchanged. Check every instruction on the
 // other edge, including unused results, before replacing the function.
-let header : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b h i op target -> (
+let header : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h i op target n -> (
     let start := flow.start  b h;
     let at    := flow.ending b h;
     match true with
       | _ when misses (flow.first_value b h = i) -> false
-      | _ when misses (three b start 2 0 0)      -> false
-      | _ when misses (at = start + 6)           -> false
-      | _ when misses (three b at 24 i 1)        -> false
-      | _ when 0 < load4 b (at + 6)              -> false
-      | _ when 0 < load b (at + 12)              -> false
+      | _ when misses (three b start n 0 0)      -> false
+      | _ when misses (at = start + 2 + 2 * n)   -> false
+      | _ when n = 3 -> pair_header b at i target
+      | _ when misses (three b at 24 i 1) -> false
+      | _ when 0 < load4 b (at + 6)       -> false
+      | _ when 0 < load b (at + 12)       -> false
       | _ -> (
         let out  := load b (at + 10);
         let body := load b (at + 14);
@@ -81,35 +98,66 @@ let header : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
           | _ when misses (three b ret 22 1 (i + 1))   -> false
           | _ when misses (three b end op target 2)    -> false
           | _ when misses (flow.first_value b body = i + 2) -> false
-          | _ -> turn b (flow.start b body + 2) end i
+          | _ -> turn b (flow.start b body + 2) end i 2
       )
   )
 
-// Row v stands for a + b*i + c*i^2 + d*i^3 + e*acc. The two header
-// inputs and at most 62 instructions use 1280 bytes. A reference to a
-// preheader value falls outside these local rows and is refused.
-let row : u32 -> u32 :=
-  | v -> analyses.scratch + 20 * v
-
-let turn : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at end i -> match 62 * 6 < end - at with
-    | true  -> false
-    | false -> (
-      let _ := clear b (row 0) (row 2);
-      let _ := store4 b (row 0 + 4)  1;
-      let _ := store4 b (row 1 + 16) 1;
-      body b at end i 2
+// Two carried words after a fusion or an explicit three-input loop.
+// The exit adds the two values and nothing can observe either separately.
+let pair_header : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at i h -> match true with
+    | _ when 0 < load b (at - 2)        -> false
+    | _ when misses (three b at 24 i 1) -> false
+    | _ when 0 < load4 b (at + 6)       -> false
+    | _ when 0 < load b (at + 12)       -> false
+    | _ when 0 < load b (at + 16)       -> false
+    | _ -> (
+      let out  := load b (at + 10);
+      let body := load b (at + 14);
+      let ret  := flow.ending b out;
+      let end  := flow.ending b body;
+      match true with
+        | _ when misses (ret = flow.start b out + 8)                -> false
+        | _ when misses (three b (ret - 6) 1 (i + 1) (i + 2))       -> false
+        | _ when misses (three b ret 22 1 (flow.first_value b out)) -> false
+        | _ when misses (three b end 23 h 3)              -> false
+        | _ when misses (flow.first_value b body = i + 3) -> false
+        | _ -> turn b (flow.start b body + 2) end i 3
     )
 
-let body : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at end i v -> match at with
+// Each row is a polynomial through i^5 followed by s, t, i*s, i*t.
+// At most 64 rows and one temporary fit in the 3064 scratch bytes.
+let row : u32 -> u32 :=
+  | v -> analyses.scratch + 40 * v
+
+let turn : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at end i n -> match (64 - n) * 6 < end - at with
+    | true  -> false
+    | false -> (
+      let _ := clear b (row 0) (row n);
+      let _ := store4 b (row 0 + 4)  1;
+      let _ := store4 b (row 1 + 24) 1;
+      let _ := match n with
+        | 3 -> store4 b (row 2 + 28) 1
+        | _ -> 0;
+      body b at end i n n
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at end i n v -> match at with
     | _ when at = end -> (
       let step := load b (end + 6) - i;
       let next := load b (end + 8) - i;
       match true with
         | _ when misses (step < v) -> false
         | _ when misses (next < v) -> false
-        | _                        -> finish b (row step) (row next)
+        | _ when misses (load4 b (row step) = 4294967295) -> false
+        | _ when misses (load4 b (row step + 4) = 1)      -> false
+        | _ when 1 < degree b (row step) 9                -> false
+        | _ when n = 2 -> single b (row next)
+        | _ -> match load b (end + 10) - i with
+          | t when t < v -> pair b (row next) (row t)
+          | _            -> false
     )
     | _ -> (
       let op := load b at;
@@ -128,12 +176,12 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _                     -> combine b op (row x) (row y) (row v) 0;
       match ok with
         | false -> false
-        | true  -> body b (at + 6) end i (v + 1)
+        | true  -> body b (at + 6) end i n (v + 1)
     )
 
 let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b op x y to k -> match k with
-    | 20 -> true
+    | 40 -> true
     | _  -> (
       let a := load4 b (x + k);
       let c := load4 b (y + k);
@@ -144,75 +192,104 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       combine b op x y to (k + 4)
     )
 
-// Degree 4 marks dependence on the accumulator. Such a row may only
-// be multiplied by a constant. Never truncate an unsupported product.
+let degree : bytes -> u32 -> u32 -> u32 :=
+  | b x k -> match k with
+    | 0 -> 0
+    | _ when 0 < load4 b (x + 4 * k) -> k
+    | _                              -> degree b x (k - 1)
+
 let product : bytes -> u32 -> u32 -> u32 -> bool :=
   | b x y to -> (
-    let dx := degree b x;
-    let dy := degree b y;
+    let dx := degree b x 9;
+    let dy := degree b y 9;
+    let _  := clear b to (to + 40);
     match true with
-      | _ when dx = 0      -> scale b (load4 b x) y to 0
-      | _ when dy = 0      -> scale b (load4 b y) x to 0
-      | _ when 3 < dx + dy -> false
-      | _ -> (
-        let a := load4 b x;
-        let c := load4 b (x + 4);
-        let d := load4 b (x + 8);
-        let p := load4 b y;
-        let q := load4 b (y + 4);
-        let r := load4 b (y + 8);
-        let _ := store4 b to (a * p);
-        let _ := store4 b (to + 4) (a * q + c * p);
-        let _ := store4 b (to + 8) (a * r + c * q + d * p);
-        let _ := store4 b (to + 12) (c * r + d * q);
-        let _ := store4 b (to + 16) 0;
-        true
-      )
+      | _ when dx = 0      -> scale b (load4 b x) y to 10
+      | _ when dy = 0      -> scale b (load4 b y) x to 10
+      | _ when dx + dy < 6 -> convolve b x y to dx dy
+      | _ when dx = 1      -> times_index b x y to dy
+      | _ when dy = 1      -> times_index b y x to dx
+      | _                  -> false
   )
 
-let degree : bytes -> u32 -> u32 :=
-  | b x -> match true with
-    | _ when 0 < load4 b (x + 16) -> 4
-    | _ when 0 < load4 b (x + 12) -> 3
-    | _ when 0 < load4 b (x + 8)  -> 2
-    | _ when 0 < load4 b (x + 4)  -> 1
-    | _                           -> 0
-
-let scale : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n x to k -> match k with
-    | 20 -> true
-    | _  -> (
-      let _ := store4 b (to + k) (n * load4 b (x + k));
-      scale b n x to (k + 4)
-    )
-
-// Require i' = i - 1 and acc' = acc + P(i). The zero test makes
-// termination independent of any wraps in the polynomial.
-let finish : bytes -> u32 -> u32 -> bool :=
-  | b step next -> match true with
-    | _ when misses (load4 b step = 4294967295) -> false
-    | _ when misses (load4 b (step + 4) = 1)    -> false
-    | _ when 0 < load4 b (step + 8)             -> false
-    | _ when 0 < load4 b (step + 12)            -> false
-    | _ when 0 < load4 b (step + 16)            -> false
-    | _ when misses (load4 b (next + 16) = 1)   -> false
+// Only a bare accumulator times the counter has a separate product slot.
+let times_index : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y to d -> match true with
+    | _ when d < 6         -> false
+    | _ when 7 < d         -> false
+    | _ when 0 < load4 b x -> false
+    | _ when 0 < load4 b y -> false
+    | _ when 0 < degree b y (d - 1) -> false
     | _ -> (
-      let _ := save b next;
+      let _ := store4 b (to + 8 + 4 * d) (load4 b (x + 4) * load4 b (y + 4 * d));
       true
     )
 
-// With T = n(n+1)/2 the sum is A*n + T*(B + C*n + D*T).
-// Three times the sum of squares is T*(2*n+1), and 3*2863311531
-// is 1 modulo 2^32. The sum of cubes is T*T.
-let save : bytes -> u32 -> u32 :=
-  | b next -> (
-    let at := analyses.result analyses.polynomial;
-    let k  := load4 b (next + 8) * 2863311531;
-    let _  := store4 b at (load4 b next);
-    let _  := store4 b (at + 4) (load4 b (next + 4) + k);
-    let _  := store4 b (at + 8) (2 * k);
-    store4 b (at + 12) (load4 b (next + 12))
+let convolve : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y to i j -> (
+    let _ := scale b (load4 b (x + 4 * i)) y (to + 4 * i) (j + 1);
+    match i with
+      | 0 -> true
+      | _ -> convolve b x y to (i - 1) j
   )
+
+let scale : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n x to k -> match k with
+    | 0 -> true
+    | _ -> (
+      let _ := store4 b to (load4 b to + n * load4 b x);
+      scale b n (x + 4) (to + 4) (k - 1)
+    )
+
+let pure_product : bytes -> u32 -> u32 -> bool :=
+  | b x d -> match true with
+    | _ when misses (degree b x 9 = d)        -> false
+    | _ when misses (load4 b (x + 4 * d) = 1) -> false
+    | _ when 0 < degree b x (d - 1)           -> false
+    | _                                       -> load4 b x = 0
+
+let single : bytes -> u32 -> bool :=
+  | b x -> match true with
+    | _ when pure_product b x 8            -> save b x factorial
+    | _ when misses (degree b x 9 = 6)     -> false
+    | _ when misses (load4 b (x + 24) = 1) -> false
+    | _                                    -> save b x sum
+
+let pair : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
+    let _ := combine b 1 x y (row 64) 0;
+    match true with
+      | _ when misses (load4 b (row 64 + 24) = 1) -> false
+      | _ when 0 < load4 b (row 64 + 32)          -> false
+      | _ when 0 < load4 b (row 64 + 36) -> match true with
+        | _ when misses (degree b x 9 = 6) -> false
+        | _ when pure_product b y 9        -> save b x sum_product
+        | _                                -> false
+      | _ when load4 b (row 64 + 28) = 1 -> save b (row 64) two_sums
+      | _                                -> false
+  )
+
+// T = n(n+1)/2. S4 = T(2n+1)(6T-1)/15, S5 = T^2(4T-1)/3.
+// Keep only odd denominators after forming T. Both clients consume
+// the same six coefficients and choose their own evaluation schedule.
+let save : bytes -> u32 -> u32 -> bool :=
+  | b next kind -> (
+    let at := analyses.result analyses.polynomial;
+    let k  := load4 b (next + 8)  * 2863311531;
+    let r  := load4 b (next + 16) * 4008636143;
+    let p  := load4 b (next + 20) * 2863311531;
+    let _  := store4 b at (load4 b next);
+    let _  := store4 b (at + 4) (load4 b (next + 4) + k - r);
+    let _  := store4 b (at + 8) (2 * (k - r));
+    let _  := store4 b (at + 12) (load4 b (next + 12) + 6 * r - p);
+    let _  := store4 b (at + 16) (12 * r);
+    let _  := store4 b (at + 20) (4  * p);
+    let _  := store4 b (at + 24) kind;
+    true
+  )
+
+let {pub} kind : bytes -> u32 :=
+  | b -> load4 b (analyses.result analyses.polynomial + 24)
 
 let {pub} coefficients : bytes -> (u32, u32, u32, u32) :=
   | b -> (
@@ -220,9 +297,16 @@ let {pub} coefficients : bytes -> (u32, u32, u32, u32) :=
     (load4 b at, load4 b (at + 4), load4 b (at + 8), load4 b (at + 12))
   )
 
+let {pub} highest : bytes -> (u32, u32) :=
+  | b -> (
+    let at := analyses.result analyses.polynomial;
+    (load4 b (at + 16), load4 b (at + 20))
+  )
+
 let {pub} total : bytes -> u32 -> u32 :=
   | b n -> (
     let (a, l, q, c) := coefficients b;
+    let (d, e) := highest b;
     let t := (n + (1 - n % 2)) * (n / 2 + n % 2);
-    a * n + t * (l + q * n + c * t)
+    a * n + t * (l + q * n + t * (c + d * n + e * t))
   )

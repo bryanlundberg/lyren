@@ -217,7 +217,7 @@ not instantiate the module's memory or replay its data segments.
 A countdown starts at n and exits on zero. A self tail call takes a
 seed. A loop has an initial sum of zero or a seed from its second input.
 For a [polynomial sum](../graph/reduction.md#polynomial-sums) through
-degree three, the compiler evaluates the contribution at n. Only lane
+degree five, the compiler evaluates the contribution at n. Only lane
 zero reads the optional seed and writes the result. This schedule needs
 no workgroup storage, loop or barrier. It keeps the dispatch and bindings.
 

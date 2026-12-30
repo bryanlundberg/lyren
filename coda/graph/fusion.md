@@ -40,5 +40,6 @@ Expect two changes, 188 to 135 cells, and 2210 from adding 3 through
 66 to the seed 2. After sharing addresses and forwarding the store,
 [suite 52](../../tests/compiler/coda/graph/remaining_steps.txt) counts
 1,353 guest instructions instead of 2,064. For 128 turns of the two
-reductions it counts 1,928 instead of 2,830. These are Wasm engine
+reductions, fusion alone brings 2,830 down to 1,928. The later
+[paired reduction](reduction.md#two-accumulators-and-products) leaves 25. These are Wasm engine
 steps, independent of the time taken by the host.

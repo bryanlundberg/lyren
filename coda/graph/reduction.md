@@ -34,33 +34,65 @@ This identity and the remainder above have [proofs](../rules/README.md#proved).
 
 ## Polynomial sums
 
-The analysis tracks `a + b*i + c*i² + d*i³ + e*s` for each local word in
-the body, including constants. Addition and subtraction combine coefficients.
-Products require a constant factor or two polynomials in i whose degrees
-sum to at most three. Refuse higher degrees even if a later term might
-cancel them. Check every instruction, including unused results. Limit the
-body to 62 instructions including literals. Require the exact step and
-coefficient one on s in the new accumulator.
+The [analysis](recurrence.lyr) tracks a polynomial in i through degree
+five, two accumulator coefficients and the products i*s and i*t.
+Convolution rejects an unsupported degree before dropping any term.
+Products with an accumulator require a constant or a bare counter times
+a bare accumulator. Check every instruction, even one with no users.
+Count header inputs and literals toward the limit of 64 local values.
 
-All coefficients are words modulo 2³². Three times the sum of squares from
-1 through n is T(2n + 1). Since 3 × 2863311531 = 1 modulo 2³², multiplying
-by that inverse gives the sum without a division of a wrapped value. The
-sum of cubes is T². Set k = c × 2863311531. The result is
+All coefficients are words modulo 2³². With T as above, the sums of
+powers one through five are
 
-    seed + a*n + T*((b + k) + (2*k)*n + d*T)
+    T
+    T(2n + 1) / 3
+    T²
+    T(2n + 1)(6T - 1) / 15
+    T²(4T - 1) / 3
 
-[Native and Wasm lowering](reduction.lyr) share T and skip zero terms.
-[Explicit GPU offload](../spirv/teams.md) knows n and folds the contribution
-before emitting SPIR-V. The proofs linked above cover the triangular identity.
-The [examples](../../tests/compiler/coda/graph/modules/polynomials.coda)
-and [runs](../../tests/compiler/coda/graph/runs.txt) also check squares,
-a mixed cubic and wrapping inputs. Fourth powers keep their loop.
+Subtract the expression at n - 1 from each expression at n to recover
+the summand. Each expression vanishes at zero. The only denominators
+left are odd. Multiplication by 2863311531 for 3 or 4008636143 for 15
+is exact in the word ring. Dividing a wrapped numerator would be wrong.
+
+Store the resulting six coefficients and the kind of recurrence once per
+function. [Native and Wasm lowering](reduction.lyr) emit the nonzero
+parts of `a*n + T*(b + c*n + T*(d + e*n + f*T))`, sharing T.
+[Explicit GPU offload](../spirv/teams.md) evaluates this same expression
+at dispatch size n for single sums. A product or a second seed cannot
+use the single-sum ABI. A sixth power still needs the ordinary loop or
+the tree schedule. See the [degree boundary](../../tests/compiler/coda/graph/modules/higher.coda)
+and the [device cases](../../tests/compiler/coda/graph/kernels.txt).
+
+### Two accumulators and products
+
+A [fused pair](fusion.md) can return s + t. If the sum of its two
+updates is s + t + P(i), reduce that one recurrence. When the updates
+are s + P(i) and i*t, reduce only the first and guard the second. In
+either case check the unit step and the exit that adds the results.
+No separate use of the final accumulators can survive the rewrite.
+
+For a standalone or paired product, the result is seed times n!.
+There are 17 + 8 + 4 + 2 + 1 factors of two in 34! and only 31 in 33!.
+The product is zero for every n >= 34. Below that threshold multiply i by i - 1
+while i > 1 and decrement by two. The remaining factor for zero or
+one is one. Both cases leave the seed unchanged.
+This argument depends on wrapping arithmetic and absence of other effects.
+
+After invariant inputs go away, a loop may carry only its counter.
+Remove the canonical decrement-to-zero loop when its exit just returns
+a literal or a preheader value. A different step may fail to terminate.
+Keep a loop containing any check, charge or other additional operation.
 
 ### Replaying the comparison
 
 Suite 52 checks [Wasm instruction counts](../../tests/compiler/coda/graph/remaining_steps.txt).
 At n = 129 and seed = 1, the square sum takes 1423 steps before the passes
-and 20 after. The cubic takes 2844 and 29. Fourth powers take 1810 both ways.
+and 20 after. The cubic takes 2844 and 29. Fourth powers take 1810
+and 29. Fifth powers take 2068 and 23. The sixth-power control keeps
+all 2068 steps. With 128 trips, the sum and product in
+[siblings](../../tests/compiler/coda/graph/modules/siblings.coda)
+take 2830 steps before the passes and 25 after them.
 For SPIR-V, assemble the example and ask for `KP auto 129 1 1 squares`
 followed by `kernel squares` and the Wire bytes. Against 4093ee48f9,
 the shader shrank from 2404 to 912 bytes and lost all 11 barriers.
