@@ -285,23 +285,57 @@ let lower_match_seq :
           let _        := ir_push_case e f 0 next_blk 0 0 at;
           let _        := ir_end_switch f tv cstart 1 pass_blk 0 0;
           let _        := ir_enter_block f pass_blk;
-          let _        := coda_bind_arm b e f subject pat subj_ty svs at;
-          let r1       := match guard with
-            | 0 -> coda_lower_arm_body b e f body join_blk tail
-            | _ -> (
-              let gv       := lower_scalar b e f (first_child b guard) at;
-              let body_blk := ir_new_block e f 0 0 at;
-              let cs2      := ir_case_start f;
-              let _        := ir_push_case e f 0 next_blk 0 0 at;
-              let _        := ir_end_switch f gv cs2 1 body_blk 0 0;
-              let _        := ir_enter_block f body_blk;
-              coda_lower_arm_body b e f body join_blk tail
-            );
+          let (r1, rest) := lower_tested_arms b e f subject subj_ty svs arm
+            join_blk next_blk tail at;
           let _  := ir_enter_block f next_blk;
-          let r2 := lower_match_seq b e f subject subj_ty svs (next_sibling b arm)
-            join_blk tail at;
+          let r2 := lower_match_seq b e f subject subj_ty svs rest join_blk tail at;
           coda_either r1 r2
         )
+    )
+
+// Test some once. Guard failure advances one arm, tag failure skips the group.
+let lower_tested_arms :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 ->
+    (bool, u32) :=
+  | b e f subject ty svs arm join_blk miss tail at -> (
+    let _    := coda_bind_arm b e f subject (first_child b arm) ty svs at;
+    let next := next_sibling b arm;
+    let body := clause_body b arm;
+    match coda_arm_guard b arm with
+      | 0     -> (coda_lower_arm_body b e f body join_blk tail, next)
+      | guard -> (
+        let gv    := lower_scalar b e f (first_child b guard) at;
+        let hit   := ir_new_block e f 0 0 at;
+        let later := match true with
+          | _ when opposite (tests_some b e arm) -> miss
+          | _ when tests_some b e next           -> ir_new_block e f 0 0 at
+          | _                                    -> miss;
+        let start   := ir_case_start f;
+        let _       := ir_push_case  e f  0     later 0   0 at;
+        let _       := ir_end_switch f gv start 1     hit 0 0;
+        let _       := ir_enter_block f hit;
+        let reached := coda_lower_arm_body b e f body join_blk tail;
+        match true with
+          | _ when later = miss       -> (reached, next)
+          | _ when elaborate_failed e -> (false, 0)
+          | _ -> (
+            let _ := ir_enter_block f later;
+            let (more, rest) := lower_tested_arms b e f subject ty svs next
+              join_blk miss tail at;
+            (coda_either reached more, rest)
+          )
+      )
+  )
+
+let tests_some : bytes -> bytes -> u32 -> bool :=
+  | b e arm -> match arm with
+    | 0 -> false
+    | _ -> (
+      let (head, held) := pattern_parts b (first_child b arm);
+      match true with
+        | _ when held = 0 -> false
+        | _ when coda_prelude_code b e head = 1 -> coda_plain_pattern b e held
+        | _                                     -> false
     )
 
 // Whether one of two arms jumped to the join block. Both are lowered before.
