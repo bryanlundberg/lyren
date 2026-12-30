@@ -516,7 +516,7 @@ in the program behind it 5 percent slower, although each instruction was the sam
 have both.
 
 A conditional edge with moves has a branch around the moves and the jump to
-the target. [The lowerer](lower.lyr) uses a two-byte branch when the function
+the target. [The lowerer](dispatch.lyr) uses a two-byte branch when the function
 has no late NaN repairs and the edge has at most three moves. A cycle takes
 one extra step and needs at least two moves, so there are at most four
 steps. Each takes at most 24 bytes, enough for two stores of a literal to
