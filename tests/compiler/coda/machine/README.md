@@ -437,9 +437,11 @@ shift with addition or a bitwise operation when the literal already needs
 a register. The examples put the literal on either side, use both word
 widths and include a product and an unsigned quotient. Other readers
 keep a shift separate. Small immediates, bit fields and a signed comparison
-still use their own forms. A remainder by 4097 needs the shifted value
-even though the divisor takes a register. A shift on the divisor side
-can make it zero and must still trap in that case.
+still use their own forms. The remainders by 4097 and 4294967297 each need
+the shifted dividend. The second divisor exceeds 32 bits, so even a
+lowerer with reciprocal division by a 32-bit literal needs a register
+for it. Each shift has just one reader. A shift on the divisor side can
+make it zero and must still trap in that case.
 
 The `differences` case subtracts a shifted operand with a wrapped count,
 an unsigned quotient and a product from a literal. Subtraction keeps
