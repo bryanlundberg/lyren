@@ -15,9 +15,8 @@ let {super} verify_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
   | b env scope base prior prior_ty item -> match tag_of b item with
     | _ when failed b -> 0
     | 32 when third b (third b item) = env -> (
-      let _    := kernel.next_round b;
-      let head := first b item;
-      let (kept, ty) := cached_head b scope base prior prior_ty head;
+      let _ := kernel.next_round b;
+      let (kept, ty) := cached_head b scope base prior prior_ty item;
       let end := load32 b 20;
       let _   := replay b scope kept ty item;
       let _   := arena.store32 b 20 end;
@@ -26,18 +25,22 @@ let {super} verify_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
     | _                                    -> item
 
 let cached_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b scope base prior prior_ty head -> match prior with
-    | _ when 0 < prior -> match head = prior with
+  | b scope base prior prior_ty item -> match prior with
+    | _ when 0 < prior -> match first b item = prior with
       | true  -> (prior, prior_ty)
-      | false -> reset_head b scope base head
-    | _                -> reset_head b scope base head
+      | false -> reset_head b scope base item
+    | _                -> reset_head b scope base item
 
+// Only derive a head ahead of time if the next call could reuse it.
+// Otherwise verify_input checks it after we release the result check.
 let reset_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b scope base head -> (
-    let _ := arena.store32 b 20 base;
+  | b scope base item -> (
+    let _    := arena.store32 b 20 base;
+    let head := first b item;
+    let next := arena.at_pos b item;
     match tag_of b head with
-      | 12 -> (head, kernel.verify_open b scope head)
-      | _  -> (0, 0)
+      | 12 when first b next = head -> (head, kernel.verify_open b scope head)
+      | _                           -> (0, 0)
   )
 
 // The kernel checks each saved call in scratch by ordinary single
@@ -46,29 +49,40 @@ let reset_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let replay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b scope prior prior_ty redex -> (
     let entry := third b redex;
-    let head  := replay_head b scope (first b redex) redex;
-    let arg   := second b redex;
-    let ty    := kernel.verify_input b scope prior prior_ty head arg;
     match tag_of b entry with
       | _ when failed b -> 0
       | 19 when arena.at_pos b entry = redex -> (
+        let start := load32 b 20;
+        let _     := kernel.verify_typed b scope (first b entry) (second b entry);
+        let _     := release_check b start;
+        match failed b with
+          | true  -> 0
+          | false -> replay_input b scope prior prior_ty redex
+      )
+      | _                                    -> kernel.invalid_evidence b
+  )
+
+// Only the reconstructed head is needed to compare the two bodies.
+// The derived function type and its instance can go after conversion.
+let replay_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope prior prior_ty redex -> (
+    let head     := replay_head b scope (first b redex) redex;
+    let arg      := second b redex;
+    let start    := load32 b 20;
+    let ty       := kernel.verify_input b scope prior prior_ty head arg;
+    let expected := instance b ty arg;
+    let entry    := third b redex;
+    match true with
+      | _ when failed b     -> 0
+      | _ when expected = 0 -> kernel.invalid_evidence b
+      | _ when convertible b expected (second b entry) -> (
+        let _   := release_check b start;
         let env := match head = first b redex with
           | true  -> redex
           | false -> bind_argument b head arg 0;
-        let normal   := first b entry;
-        let claim    := second b entry;
-        let expected := instance b ty arg;
-        let start    := load32 b 20;
-        let _        := kernel.verify_typed b scope normal claim;
-        let _        := release_check b start;
-        match true with
-          | _ when failed b         -> 0
-          | _ when expected = 0     -> kernel.invalid_evidence b
-          | _ when expected = claim -> check_call b env head normal
-          | _ when convertible b expected claim -> check_call b env head normal
-          | _                                   -> kernel.invalid_evidence b
+        check_call b env head (first b entry)
       )
-      | _                                    -> kernel.invalid_evidence b
+      | _                                              -> kernel.invalid_evidence b
   )
 
 let check_call : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -104,8 +118,8 @@ let replay_step : bytes -> u32 -> u32 -> u32 :=
       | _                                         -> kernel.invalid_evidence b
   )
 
-// Only the verdict survives these checks. The head or expected type
-// already lies below start. Invalidate every scratch type and application
+// Only the verdict survives these checks. All inputs still needed
+// lie below start. Invalidate every scratch type and application
 // before reusing addresses. Small checks keep their round and its cache.
 let release_check : bytes -> u32 -> u32 :=
   | b start -> match true with

@@ -363,6 +363,14 @@ to its key by computation. Records with
 [different keys](../../../tests/dependent/library/wrong_class.lyr)
 cannot be identified by their counts.
 
+The proof uses three laws shared with the range construction.
+Given a proof `law x : g (f x) = p x` for every `x`,
+`covers_factor f g p law` sends coverage of `p` to coverage of `g`.
+For an injection `g` into a set, `of_bijection h g one all` contracts
+each fiber. A contraction is unique, so the proof can use the mere
+existence of a preimage. Finally `equal_sets h g e` turns the equivalence
+`e` into a path of types whose forward transport computes by `g`.
+
 ### Recovering the range of any map into a set
 
 [range.lyr](range.lyr) defines `range f` by the mere existence of a preimage.
@@ -375,9 +383,15 @@ range. The law `factor h f x` identifies the result on `project f x` with
 `restrict f x`. Each class merely has a representative (`represented f`).
 Conversely, each value in the range determines a unique class. This gives
 `equivalent h f` and the path `identify h f : coimage f = member (range f)`.
-In the [doubling example](../../../tests/dependent/library/range.lyr), transporting
-the class of `(3, 1)` computes a member with value 6. The checker
-[rejects 7](../../../tests/dependent/library/wrong_range.lyr).
+In the [doubling example](../../../tests/dependent/library/range.lyr), transport
+maps the classes of `(4, 1)` and `(3, 1)` to members with values 8 and 6.
+The checker [rejects 7](../../../tests/dependent/library/wrong_range.lyr).
+Export both the general proof and its use to recheck the full imports.
+
+```sh
+lyr check --dependent --export - lyren/std/proof/range.lyr
+lyr check --dependent --export - tests/dependent/library/range.lyr
+```
 
 ## Pushouts
 

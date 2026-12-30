@@ -569,9 +569,9 @@ The [sum rules](../lyren/compiler/dependent/sums.md#sharing-a-closed-method)
 reuse small closed motives and methods. Suite 35 checks a composition
 of two folds with 80 additions each and a step that captures an input.
 [Transparent calls](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
-can delay opening the body across explicit inputs. Suite 20 checks that
-[the kernel](../lyren/compiler/dependent/kernel_calls.lyr) still catches
-a wrong argument, even an unused one.
+can delay opening the body. Suite 20 checks even an unused argument.
+[Call replay](../lyren/compiler/dependent/kernel_calls.lyr) now fits the
+[range proof and two transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set) in one export.
 
 When comparing
 [nested function types](../tests/compiler/evidence/usages.md#nested-function-types)

@@ -228,8 +228,9 @@ only when the kernel has verified that children precede parents.
 The wide arena has 1,024 slots for derivations and 512 for formation.
 Each table checks the full term address. A formation result, a permanent
 type or a constant universe encoded by its level lasts for one recheck.
-A scratch type lasts one round. [Call replay](kernel_calls.lyr) starts a
-fresh round before reusing space from a large input or result check.
+A scratch type lasts one round. [Call replay](kernel_calls.lyr) checks the
+saved result before rebuilding the call. It starts a fresh round before
+reusing space from a large check of the result, an input or its instance.
 
 On a formation miss, the kernel can use a derivation of `t : type k`
 for the same closed t. Only the code `sort_code + k` establishes that
@@ -293,9 +294,8 @@ the kernel checks the method there, in the form that it has behind the functions
 nested_maps.lyr. A part of a method that this form no longer has was checked by the
 elaborator alone. The calls inside a method keep records of their own.
 
-A prefix belongs only to the head of a call record (32). It never
-enters the language of normal values. The [replay](kernel_calls.lyr) reads
-the next lambda directly from the preceding record. It walks
+A prefix can only head a call record (32). [Replay](kernel_calls.lyr)
+reads the next lambda from the preceding record. It walks
 the prefixes from the first argument on, checks each input against
 its instantiated domain and substitutes one argument at a time. It
 checks the final reduction by conversion, including a call whose
