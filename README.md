@@ -10,23 +10,44 @@
   <a href="https://lyren.cc/ja/learn/reading/">日本語ドキュメント</a> ·
   <a href="#get-started">Get started</a> ·
   <a href="lyren/examples/README.md">Examples</a> ·
-  <a href="site/README.md">Web Playground</a> ·
+  <a href="https://lyren.cc/playground/">Web Playground</a> ·
   <a href="https://github.com/ubugeeei-prod/lyren/releases">Nightlies</a> ·
   <a href="lyren/.x/spec/README.md">Specification</a> ·
   <a href=".github/START_HERE.md">Contribute</a>
 </p>
 
-**Lyren is a functional language for systems programming.** Values have one owner and
-can be borrowed. The type of a function names its effects. The compiler proves bounds
-from the conditions of a program and compiles it to native code.
+**Lyren is a functional language for systems programming.** You can lend a value
+without giving up ownership, name effects in a function's type and use a guard
+to prove that an array access is safe.
 
-> **Pre-alpha.** Small programs run today. The full language, the dependent
-> checker and the self-hosting bootstrap still have [different entry points](#what-works-today).
+> **Pre-alpha.** The full dialect, the dependent checker and the self-hosting
+> bootstrap have [different entry points](#what-works-today).
+
+## Get started
+
+Try the [playground](https://lyren.cc/playground/), [start a project](#start-a-project)
+with Nix or download a [Linux x86-64 nightly](.x/nightly/README.md#try-a-build).
+
+To run the packet parser below, open Bash at the root of a trusted checkout.
+Build tasks run without a sandbox. On Apple silicon you need the Xcode Command
+Line Tools. On Linux x86-64 you need procfs, Git, GNU coreutils, findutils,
+grep, sed and awk. See [setup](.x/setup.md) for Nix, WSL 2 and boot problems.
+
+```sh
+./x boot
+lyr=$(cat .work/boot-path)
+"$lyr" run lyren/compiler/examples/next/frames.lyr
+"$lyr" run --interpret lyren/compiler/examples/next/frames.lyr
+```
+
+In the full dialect, `run` builds a native program and stops if compilation fails.
+Use `--interpret` to run the same source through the [evaluator](lyren/interpret/).
+Both runs give the output below. Keep this shell open for the other examples.
 
 ## A first look
 
-The packet declares a length of 300 in its first two bytes. Give the parser the
-whole header, then lend it just one byte.
+The packet declares a length of 300 in its first two bytes. Lend the
+[parser](lyren/compiler/examples/next/frames.lyr) the whole header, then just one byte.
 
 ```lyren full
 let env.core.(
@@ -57,6 +78,7 @@ let length : ref (slice u8) -> option u16 :=
 ```text
 the frame has 300 bytes
 the packet is too short
+value ()
 ```
 
 The guard proves both reads safe on the first branch. The second branch
@@ -71,13 +93,13 @@ Weaken the guard by one and the compiler points to the second read.
 
 > `error[N30]` Nothing shows that the index 1 is below the length of xs.
 
-[Run the parser](lyren/compiler/examples/next/frames.lyr) ·
-[Read the rejected version](lyren/compiler/examples/next/reject/frames.lyr) ·
-[See the compiler output](lyren/compiler/examples/next/transcript.txt)
+`"$lyr" check lyren/compiler/examples/next/reject/frames.lyr` exits with status 1.
+[Rejected version](lyren/compiler/examples/next/reject/frames.lyr) ·
+[Full diagnostic](lyren/compiler/examples/next/transcript.txt)
 
 [Syntax](#clauses) · [Effects](#effects-in-the-type) ·
 [Memory](#memory-without-a-collector) · [Types and proofs](#dependent-types-and-proofs) ·
-[Self-hosting](#self-hosting) · [Builds](#build-time-and-disk-use)
+[SIMD and GPU](#native-simd-and-gpu-compute) · [Self-hosting](#self-hosting)
 
 ## Clauses
 
@@ -112,8 +134,8 @@ of `work` says exactly which effect the caller must account for.
 
 ## Effects in the type
 
-Whatever a function does besides returning a result appears after the slash in its type.
-Here it asks for a tax rate, and the caller answers:
+The effects a function requires appear after the slash in its type. Here
+`total` asks for a tax rate and the caller supplies a different answer each time.
 
 ```lyren full
 let env.core.(arith.(div), num.(u32))
@@ -140,20 +162,16 @@ let taxed : u32 -> (() -> a / (rate, e)) -> a / e :=
   )
 ```
 
-- **No hidden control flow.** Without the `/ rate` the compiler refuses `total`.
-- **One mechanism.** [Failures](lyren/compiler/examples/next/failures.lyr),
-  [tasks](lyren/compiler/examples/next/tasks.lyr), state and allocation stand in the same
-  row. A failure needs no exception, and a task cannot outlive its scope.
-- **Yours to define.** `rate` is no part of the language. A test can answer it with
-  another handler and leave `total` as it is.
-
-This is [effects.lyr](lyren/compiler/examples/next/effects.lyr), and it compiles to a
-native program. [Operations and handlers](lyren/elaborate/handlers.md) has the limits.
+Omit `/ rate` and the compiler [rejects
+`total`](lyren/compiler/examples/next/reject/effects.lyr). A test can supply
+its own handler without changing `total`.
+[effects.lyr](lyren/compiler/examples/next/effects.lyr) compiles to a native program.
+See [operations and handlers](lyren/elaborate/handlers.md) for the limits.
 
 ## Memory without a collector
 
-Here the compiler builds a four-entry Gray code table. Only the four values
-`[0, 1, 3, 2]` need to survive into the program.
+In [tables.lyr](lyren/compiler/examples/next/tables.lyr), `comptime` builds the
+Gray code table `[0, 1, 3, 2]` before the program runs.
 
 ```lyren full
 let env.core.(array.(array), num.(u32))
@@ -164,22 +182,41 @@ let gray : u32 -> u32 :=
   | n -> n ^ (n >> 1)
 ```
 
-- **One owner.** A value is dropped when its owner goes out of scope, in a fixed order. There is no
-  garbage collector and no reference count. A loan reads or changes the value
-  meanwhile, and [using it after a move](lyren/compiler/examples/next/reject/owners.lyr)
-  does not compile.
-- **You say where memory comes from.** `with alloc scratch` serves each allocation of the
-  block below it from [an arena](lyren/compiler/examples/next/arenas.lyr), which gives
-  everything back at once.
-- **What needs no memory takes none.** Tuples, records and functions held in a value
-  are plain machine words. A function that ends by calling itself runs in one frame.
-- **Work moves to the compiler.** `comptime` leaves [a finished
-  table](lyren/compiler/examples/next/tables.lyr) in the program, and a proved bound
-  leaves no check.
+- **Ownership.** A loan lets another function use a value. A move hands it
+  over, and [using it again](lyren/compiler/examples/next/reject/owners.lyr)
+  fails to compile. For shared ownership, [`rc` and `arc`](lyren/elaborate/sharing.md)
+  count references explicitly.
+- **Allocation.** In [arenas.lyr](lyren/compiler/examples/next/arenas.lyr),
+  `with alloc scratch` puts both boxes in one arena. The arena gives their
+  storage back all at once.
 
-Still to come are updates in place for a value with one owner, and results that are built
-where the caller wants them. The [plan](coda/optimizations/memory.md) compares 21 such
-optimizations with LLVM, MLIR, V8, JavaScriptCore, Cranelift and Zig.
+## Native SIMD and GPU compute
+
+[After boot](#get-started), try these commands from the repository root without a GPU.
+
+```sh
+"$lyr" run --dialect full tests/compiler/judgments/cases/lanes_alias.lyr
+"$lyr" run tests/next/gpu/ordinary.lyr
+"$lyr" check tests/next/gpu/total.lyr
+```
+
+The [first program](tests/compiler/judgments/cases/lanes_alias.lyr) adds two
+vectors of four bytes and checks that every lane holds 7. It prints `value true`.
+[Coda](lyren/coda/README.md#vectors-of-lanes) uses native vector instructions
+on Apple silicon and Linux x86-64. The [evaluator](lyren/elaborate/lanes.md#where-vectors-run)
+works lane by lane and accepts some forms that native builds refuse.
+
+The [second program](tests/next/gpu/ordinary.lyr) uses `gpu.offload` to describe
+a kernel. An ordinary call sums 1 through 129 on the CPU and adds the seed 1,
+printing `value 8386`. The last command checks [a call to
+`gpu.dispatch`](tests/next/gpu/total.lyr) without running it.
+
+[Build `compile_spirv`](coda/spirv/README.md#try-it) to emit SPIR-V for
+[recognized loops](coda/spirv/teams.md#recognizing-a-loop). The
+[dispatch example](lyren/std/shader/teams.md#offload-an-ordinary-loop) shows how
+to run `vulkan --typed PROGRAM FILE` with the program and its matching shader.
+Without the [Vulkan host](lyren/std/shader/compute.md#a-vector-and-a-scalar),
+[dispatch fails](lyren/std/next/gpu.md#native-session).
 
 ## Dependent types and proofs
 
@@ -230,49 +267,36 @@ let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
   [cubical paths](lyren/compiler/examples/dependent/paths.lyr). Two functions with equal
   results are equal, and a type can have [paths of its
   own](lyren/compiler/examples/dependent/circle.lyr), as the circle has.
-- **Nothing left at run time.** Proofs, levels and types [leave no
-  code](lyren/compiler/dependent/polymorphism.md).
+- **Specialization.** For [programs it can lower to S0](lyren/compiler/dependent/specialize.md),
+  the specializer removes levels, types and proofs used only as evidence.
 
-These examples use the [dependent checker](#what-works-today). For propositions
-as types, start with [logic.lyr](lyren/compiler/examples/dependent/logic.lyr).
+[After boot](#get-started), check both examples with
+`"$lyr" check --dependent lyren/compiler/examples/dependent/numbers.lyr`.
+Success is silent. For propositions as types, start with
+[logic.lyr](lyren/compiler/examples/dependent/logic.lyr).
 
 ## Self-hosting
 
-The compiler, the build system, the test runner, the formatter, the language server and
-the optimizer are written in Lyren, and a boot needs no other compiler. It starts from
-two small files: a 171 KB image of the compiler, and a translator to machine code, which
-is 71 KB on Linux. From there it compiles the whole toolchain from the sources of your
-checkout. The compiler compiles itself on the way, and that must produce [the same image
-again](lyren/bootstrap/c0/core/README.md#rebuild-the-compiler), byte for byte.
+Lyren's compiler and tools are written in Lyren. A [native seed](lyren/bootstrap/b0/native/README.md)
+translates the checked-in compiler image to machine code. The compiler then
+[rebuilds itself](lyren/bootstrap/c0/core/README.md#rebuild-the-compiler)
+from source. The two images must agree byte for byte.
 
 ## Build time and disk use
 
-| Step | Time |
-| --- | ---: |
-| `./x boot` in a fresh checkout, the whole toolchain from source | 12 s |
-| `lyr build` of all 63 programs of this workspace | 1.7 s |
-| The same after a change in one file, or in none | 0.1 s |
-| `lyr check` of the example above | 0.03 s |
+On 26 December 2026, `lyr build //bootstrap:compiler` took a median of 36.0 ms
+without the target's cache key and 19.7 ms on repeat builds. The
+[measurements and recipe](.x/bench/latency.md) cover 20 runs each on an Apple
+M5 Pro with macOS 26.4.1 at `5ee7910888`.
 
-Measured on 25 December 2026 on an Apple M5 Pro that had other work to do.
+The [cache budget](lyren/build/README.md#budget-of-the-cache) defaults to 512 MiB.
+Current build products can stay even when `.work` exceeds the budget.
 
-- **Nothing is built twice.** A product is used again if its whole input is the same,
-  byte for byte and not only by a hash. All others build side by side.
-- **Bounded disk use.** After those steps `.work` took 37 MB. What lyr keeps there has
-  a [budget](lyren/build/README.md#budget-of-the-cache), 512 MiB unless you set another
-  one, and what was not used for the longest time goes first.
-- **Little memory.** Building the compiler peaks at 2.2 MB. CI has a
-  [ceiling](.x/resources.lyr) for that, for the size of each tool and for the storage.
-- **Small programs.** `frames` above compiles to an 85 KB native binary.
-
-## Get started
-
-[Linux x86-64 nightlies](https://github.com/ubugeeei-prod/lyren/releases) use
-`nightly-YYYY-MM-DD.N`. The [release guide](.x/nightly/README.md) explains
-how to verify a download, try the examples and identify the exact commit.
+## Start a project
 
 With [Nix](https://nixos.org/download/) on Apple silicon or Linux x86-64, try
-`lyr` without a checkout. On a Mac install the Xcode Command Line Tools first.
+`lyr` without a checkout. Enable `nix-command` and `flakes`. On a Mac install
+the Xcode Command Line Tools first.
 
 ```sh
 lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
@@ -287,45 +311,19 @@ nix shell "$lyren" -c lyr test
 `lyr run` reuses the build and prints `Hello, hello!`. The default
 [`dev` profile](lyren/build/README.md#native-binaries-in-new-projects) builds
 a native executable. Run `lyr test` to check the two greetings in the suite.
-The [Nix guide](.x/setup.md#pin-lyren-in-a-flake) shows how to pin the compiler.
-With [your own nixpkgs](.x/setup.md#use-your-own-nixpkgs), build the compiler from
-[package.nix](package.nix) with `pkgs.callPackage ./package.nix { }` in a Lyren
-checkout. This works without flakes.
-
-Use a checkout that you trust, since a build runs its tasks without a sandbox.
-
-| System | Before the first boot |
-| --- | --- |
-| NixOS on x86-64, or Nix on Linux x86-64 and Apple silicon | `./x dev` opens the development shell |
-| Mac with Apple silicon | `xcode-select --install` |
-| Linux on x86-64 | Bash, Git and GNU coreutils, wherever the system keeps them |
-| Windows on x86-64 | `wsl --install`, then `./x.ps1` in place of `./x` |
-
-Build the toolchain and try the packet example from the repository root.
-
-```sh
-./x boot
-lyr=$(cat .work/boot-path)
-"$lyr" run lyren/compiler/examples/next/frames.lyr
-"$lyr" run --interpret lyren/compiler/examples/next/frames.lyr
-```
-
-In the full dialect, `run` compiles ahead of time (AOT) and runs the native
-program. The second command uses the [reference evaluator](lyren/interpret/).
-Both report a 300-byte frame and a short packet. If the compiler cannot build
-a program, `run` stops. Use `--interpret` explicitly to try the evaluator.
-
-The [setup guide](.x/setup.md) has the details of each system, other linkers and what to
-do if a boot fails.
+See how to [pin Lyren](.x/setup.md#pin-lyren-in-a-flake) or use
+[`pkgs.callPackage ./package.nix { }`](.x/setup.md#use-your-own-nixpkgs) without flakes.
 
 ## Everyday commands
+
+At the [repository root](#get-started), use `"$lyr"` in place of `lyr`.
 
 | Command | What it does |
 | --- | --- |
 | `./x` | List all tasks |
 | `./x boot` | Build the toolchain again after a pull |
-| `./x check` | Run lint and tests side by side |
-| `./x build` | Build every program of the workspace |
+| `./x check` | Run the [workspace checks](.config.lyr) |
+| `./x build` | Build the workspace binaries |
 | `lyr check` | Check the project without running it |
 | `lyr run` | Build and run the only binary in the current package or workspace |
 | `lyr run --bin NAME` | Choose a binary by name |
@@ -348,18 +346,19 @@ do if a boot fails.
 
 ## What works today
 
-The language arrives in three parts, which are still separate:
-
-| Part | Try it with | Today |
+| Part | How to select it | What it does |
 | --- | --- | --- |
-| The [language of the design](lyren/build/next.md), as above | `lyr new`, or `dialect := full` in a [package](lyren/build/next.md#dialects) | Checks, runs and compiles small programs. It says `Not checked yet` about the rest. |
-| [Dependent types and proofs](lyren/compiler/dependent/README.md) | `check --dependent` | Checks proofs, also with cubical paths. It is not joined with the part above yet. |
-| [S0](lyren/.x/spec/s0/README.md), a small subset | `dialect := s0` | Bootstraps the compiler and runs in the browser editor. |
+| [Full dialect](lyren/build/next.md) | `lyr new` or `dialect := full` | Check, evaluate or compile programs like the packet parser. |
+| [Dependent checker](lyren/compiler/dependent/README.md) | `lyr check --dependent FILE` | Check types and proofs, including cubical paths. |
+| [S0](lyren/.x/spec/s0/README.md) | `dialect := s0` | Bootstrap the compiler and write workspace tools. |
+
+You can [override the package dialect](lyren/build/next.md#dialects) with
+`--dialect full` or `--dialect s0`. A file can pass `check` and still be
+[unsupported](lyren/build/next.md#tests) by the evaluator or compiler.
 
 The [template queue](lyren/compiler/macros/queue/slots.lyr),
 [reactive graph](lyren/std/reactive/signal.lyr), [cache policy](lyren/std/web/policy/cache.lyr)
-and [animation curves](site/core/motion.lyr) use the full dialect. The build
-lowers these modules to the bootstrap representation before native and Wasm emission.
+and [animation curves](site/core/motion.lyr) use the full dialect.
 
 [Coverage](.x/coverage.md) counts the rules that have tests, and
 [Start here](.github/START_HERE.md) lists what is missing.
