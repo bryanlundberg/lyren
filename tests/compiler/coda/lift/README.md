@@ -49,6 +49,13 @@ Append one more wrapper at 73,971. It multiplies the previous zero by
 units. Replacing the multiplication at 73,975 with division leaves
 one body too many.
 
+In a separate 4,096-function image the leaf at 73,955 computes
+`65537 * 65536 - 65515` modulo 2^32. Its caller at 73,965 subtracts
+`3 * 7` to give zero. Five more distinct bodies call that wrapper.
+Expanding both at six sites must preserve the output `5` and cost of
+1,831 units. Changing the inner product in the wrapper to division
+or adding a seventh call must give `unsupported size`.
+
 Replace the final filler with two ten-record functions at 73,937 and
 73,947. Each has a conditional jump to offset six and an unconditional
 jump to offset seven. The second function provides the starting zero

@@ -99,17 +99,18 @@ keep it. The temporary tables reuse the empty value and join rows.
 The module still has to fit with all imports and helpers.
 
 On that same retry a called leaf can give its constant at the call site.
-Accept just a literal or two literals followed by an add, subtract or
-multiply, between matching frame moves. A wrapper called at up to five
-sites can replace the first literal with a call to an earlier expanded
-body. Allow at most two wrappers before a leaf starting with a literal.
+Between matching frame moves, accept one to three literals combined
+by addition, subtraction or multiplication. Evaluate either grouping
+in B0 stack order with wrapping word arithmetic. A wrapper called at
+up to six sites can replace the first literal with a call to an earlier
+expanded body. Allow at most two wrappers before a literal leaf.
 Keep the entry, imports, unused functions and every jump target numbered.
 
 [The walk](body.lyr) keeps every frame move and pays the leaf's original
 records in a separate segment. Each wrapper pays through its call before
 entering the next body and pays for the rest only after that body returns.
 The site limit bounds duplication of these extra frames and segments.
-The call counts saturate at six in the same byte used to mark targets.
+The call counts saturate at seven in the same byte used to mark targets.
 
 In [the scratch space](room.lyr) each name has a function number.
 Only the 125 system names need separate slots for string numbers.
