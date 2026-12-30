@@ -145,6 +145,15 @@ number too large for the run ends it with a limit, never with wrong bits:
 | Reading a numeral | one step per six digits, and for a decimal one per six products of a word | a decimal numeral of 20,000 digits, then `limit 6` |
 | Printing in decimal | 6n² + 20n of the observer's 4,750,000 units for n words, see [digits.lyr](digits.lyr) | 28,000 bits, then `value other` |
 
+[Decimal arithmetic](words/decimal.lyr) works on 16-bit halves in both
+filters. The evaluator appends up to four digits at a time. When a program
+reads an interpolated text, the evaluator and the observer use the same
+[magnitude and division](numbers.lyr) to recover eight digits per pass.
+For a negative number whose stored words are all zero, negating them
+leaves a carry of one. Feed that carry into the first division. Dropping
+it would turn -2^64 into "-0" in text read by the program. See the
+[integer cases](../.x/tests/evaluation/numbers/exact_integers.lyr).
+
 [The evaluator](operators.lyr) reads each number's first word address, stride
 and count from its [record](numbers.lyr). Different signs or word counts
 decide the order without a walk. Otherwise both numbers have a word at

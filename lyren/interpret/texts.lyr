@@ -297,8 +297,8 @@ let copy_text : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // A number in decimal. Its magnitude goes behind the room of the digits, ten for
-// each word, and loses its last digit until nothing is left, so the digits come from
-// the last to the first and then move to their place.
+// each word, and loses eight digits at a time. The groups come from the
+// last to the first and then move to their place.
 let write_number : bytes -> u32 -> u32 -> u32 :=
   | v value at -> (
     let words := number_count v value;
@@ -310,11 +310,9 @@ let write_number : bytes -> u32 -> u32 -> u32 :=
       | true  -> (
         let scratch  := byte_place (used + room);
         let negative := number_negative v value;
-        let _        := match negative with
-          | true  -> flipped_words v value scratch 0 words 1
-          | false -> same_words v value scratch 0 words;
-        let first := write_digits v scratch words (scratch - 1);
-        let from  := match negative with
+        let carry    := magnitude_words v v value scratch words negative;
+        let first    := write_digits v scratch words (scratch - 1) carry;
+        let from     := match negative with
           | false -> first
           | true  -> (
             let _ := put (v, first - 1, 45);
@@ -326,59 +324,38 @@ let write_number : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-let same_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v value to i words -> match words - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := store_word v (to + i * 4) (number_word v value i);
-      same_words v value to (i + 1) words
-    )
-
-// The two's complement of a negative number: each word flipped, and one more.
-let flipped_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v value to i words carry -> match words - i with
-    | 0 -> 0
-    | _ -> (
-      let word := 4294967295 - number_word v value i + carry;
-      let next := match word with
-        | 0 -> carry
-        | _ -> 0;
-      let _ := store_word v (to + i * 4) word;
-      flipped_words v value to (i + 1) words next
-    )
-
-// Write the digits of the number of so many words at a place, the last one at to
-// and the others before it, and give where the first one is.
-let write_digits : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | v number words to -> (
-    let digit := tenth_part v number words 0;
-    let _     := put (v, to, 48 + digit);
-    let left  := words_beyond v number words;
+// Only the leading group drops zeros. Even a zero value writes one digit.
+let write_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v number words to carry -> (
+    let (group, left) := decimal_step v number words carry;
     match left with
-      | 0 -> to
-      | _ -> write_digits v number left (to - 1)
+      | 0 -> (
+        let _ := put (v, to, 48 + group % 10);
+        leading_digits v (to - 1) (group / 10)
+      )
+      | _ -> (
+        let _ := write_quad v to (group % 10000);
+        let _ := write_quad v (to - 4) (group / 10000);
+        write_digits v number left (to - 8) 0
+      )
   )
 
-// Divide by ten from the highest word on, each in 16-bit halves with the remainder
-// before it, so no step leaves a word, and give the remainder.
-let tenth_part : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | v number words rest -> match words with
-    | 0 -> rest
-    | _ -> (
-      let place := number + words * 4 - 4;
-      let word  := load_word v place;
-      let upper := rest * 65536 + word / 65536;
-      let lower := upper % 10 * 65536 + low_half word;
-      let _     := store_word v place (upper / 10 * 65536 + lower / 10);
-      tenth_part v number (words - 1) (lower % 10)
-    )
+let write_quad : bytes -> u32 -> u32 -> u32 :=
+  | v to group -> (
+    let (a, b, c, d) := decimal_digits group;
+    let _ := put (v, to, 48 + d);
+    let _ := put (v, to - 1, 48 + c);
+    let _ := put (v, to - 2, 48 + b);
+    put (v, to - 3, 48 + a)
+  )
 
-let words_beyond : bytes -> u32 -> u32 -> u32 :=
-  | v number words -> match words with
-    | 0 -> 0
-    | _ -> match load_word v (number + words * 4 - 4) with
-      | 0 -> words_beyond v number (words - 1)
-      | _ -> words
+let leading_digits : bytes -> u32 -> u32 -> u32 :=
+  | v to group -> match group with
+    | 0 -> to + 1
+    | _ -> (
+      let _ := put (v, to, 48 + group % 10);
+      leading_digits v (to - 1) (group / 10)
+    )
 
 // The word that stands for an operation on texts as a value, which keeps the name
 // before the dot. No prelude word has it, nor is it word_init.

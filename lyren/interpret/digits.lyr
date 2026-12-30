@@ -71,30 +71,19 @@ let print_number : bytes -> bytes -> u32 -> u32 :=
           | 0               -> print_wide (0 - high) 0
           | _               -> print_wide (4294967295 - high) (0 - low)
       | _ -> (
-        let words := apart + 1;
-        let _     := copy_words v out value 0 words;
-        let _     := match negative with
-          | true  -> negate_words out 0 words 1
-          | false -> 0;
-        print_long out words
+        let carry := magnitude_words v out value 0 apart negative;
+        print_long out apart carry
       )
   )
 
-// A number of the words high and low in decimal: the quotient by ten, then
-// the last digit. The division takes the high word, then each 16-bit half
-// of the low one with the remainder before it, so no step leaves a word.
+// A nonzero high word leaves at least one digit before the last group.
 let print_wide : u32 -> u32 -> u32 :=
   | high low -> match high with
     | 0 -> print_decimal low
     | _ -> (
-      let upper    := high / 10;
-      let middle   := (high - upper * 10) * 65536 + low / 65536;
-      let rest     := middle - middle / 10 * 10;
-      let lower    := rest * 65536 + low_half low;
-      let quotient := middle / 10 * 65536 + lower / 10;
-      let digit    := lower - lower / 10 * 10;
-      let _        := print_wide upper quotient;
-      write (48 + digit)
+      let (next, group) := decimal_group low (high % 10000);
+      let _ := print_wide (high / 10000) next;
+      print_quad group
     )
 
 // 2^64, the one magnitude that needs a third word: its tenth and a last 6.
@@ -104,83 +93,45 @@ let print_beyond : u32 -> u32 :=
     write 54
   )
 
-// The first of so many words of a number, in two's complement.
-let copy_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | v out value i words -> match words - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := store_word out (i * 4) (number_word v value i);
-      copy_words v out value (i + 1) words
-    )
-
-// The two's complement of the words that copy_words left: each flipped, and
-// one more.
-let negate_words : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | out i words carry -> match words - i with
-    | 0 -> 0
-    | _ -> (
-      let word := 4294967295 - load_word out (i * 4) + carry;
-      let next := match word with
-        | 0 -> carry
-        | _ -> 0;
-      let _ := store_word out (i * 4) word;
-      negate_words out (i + 1) words next
-    )
-
-// A magnitude of so many words at the start of out. Each division by 10,000
-// leaves the next four digits in a word past them.
+// A magnitude of so many words at the start of out. Each division by 10^8
+// leaves the next eight digits in a word past them.
 let print_groups := 32768
 
-let print_long : bytes -> u32 -> u32 :=
-  | out words -> (
-    let count := print_divided out words 0;
+let print_long : bytes -> u32 -> u32 -> u32 :=
+  | out words carry -> (
+    let count := print_divided out words 0 carry;
     let _     := print_decimal (load_word out (print_groups + count * 4 - 4));
-    print_quads out (count - 1)
+    print_pairs out (count - 1)
   )
 
 // Divide the number of so many words until nothing is left, and give how
-// many groups of four digits it has, at least one.
-let print_divided : bytes -> u32 -> u32 -> u32 :=
-  | out words count -> (
-    let rest := print_quotient out words 0;
-    let _    := store_word out (print_groups + count * 4) rest;
-    let left := print_words out words;
+// many groups of eight digits it has, at least one.
+let print_divided : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out words count carry -> (
+    let (rest, left) := decimal_step out 0 words carry;
+    let _ := store_word out (print_groups + count * 4) rest;
     match left with
       | 0 -> count + 1
-      | _ -> print_divided out left (count + 1)
+      | _ -> print_divided out left (count + 1) 0
   )
 
-// Divide by 10,000 from the highest word on, each in 16-bit halves with the
-// remainder before it, so no step leaves a word, and give the remainder.
-let print_quotient : bytes -> u32 -> u32 -> u32 :=
-  | out words rest -> match words with
-    | 0 -> rest
-    | _ -> (
-      let at    := words * 4 - 4;
-      let word  := load_word out at;
-      let upper := rest * 65536 + word / 65536;
-      let lower := upper % 10000 * 65536 + word % 65536;
-      let _     := store_word out at (upper / 10000 * 65536 + lower / 10000);
-      print_quotient out (words - 1) (lower % 10000)
-    )
+let print_quad : u32 -> u32 :=
+  | group -> (
+    let (a, b, c, d) := decimal_digits group;
+    let _ := write (48 + a);
+    let _ := write (48 + b);
+    let _ := write (48 + c);
+    write (48 + d)
+  )
 
-let print_words : bytes -> u32 -> u32 :=
-  | out words -> match words with
-    | 0 -> 0
-    | _ -> match load_word out (words * 4 - 4) with
-      | 0 -> print_words out (words - 1)
-      | _ -> words
-
-let print_quads : bytes -> u32 -> u32 :=
+let print_pairs : bytes -> u32 -> u32 :=
   | out count -> match count with
     | 0 -> 0
     | _ -> (
-      let quad := load_word out (print_groups + count * 4 - 4);
-      let _    := write (48 + quad / 1000);
-      let _    := write (48 + quad / 100 % 10);
-      let _    := write (48 + quad / 10  % 10);
-      let _    := write (48 + quad % 10);
-      print_quads out (count - 1)
+      let pair := load_word out (print_groups + count * 4 - 4);
+      let _    := print_quad (pair / 10000);
+      let _    := print_quad (pair % 10000);
+      print_pairs out (count - 1)
     )
 
 // An octet as a byte literal spells it: a printable ASCII character stands for

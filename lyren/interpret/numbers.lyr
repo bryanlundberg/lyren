@@ -2,7 +2,7 @@
 // use words/widths.lyr to decode the scalar and decide where its words live.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, get4, put4)
 
 let number_apart : bytes -> u32 -> u32 :=
   | v value -> get (v, value + 2) + get (v, value + 3) * 256
@@ -37,3 +37,48 @@ let number_word : bytes -> u32 -> u32 -> u32 :=
       | _ when number_negative v value -> 4294967295
       | _                              -> 0
   )
+
+// Copy the magnitude into scratch of either filter. A negative value
+// starts with a carry of one, passed through any low words of zero.
+let magnitude_words : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | v out value to words negative ->
+    copy_magnitude v out value to 0 words negative (match negative with
+      | true  -> 1
+      | false -> 0
+    )
+
+let copy_magnitude :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | v out value to i words negative carry -> match words - i with
+    | 0 -> carry
+    | _ -> (
+      let word := number_word v value i;
+      let next := match negative with
+        | true  -> 4294967295 - word + carry
+        | false -> word;
+      let over := match next with
+        | 0 -> carry
+        | _ -> 0;
+      let _ := store_word out (to + i * 4) next;
+      copy_magnitude v out value to (i + 1) words negative over
+    )
+
+// Divide scratch by 10^8 in place. Return the group and the number
+// of words up to the first nonzero quotient word seen from the top.
+// If every kept word of a negative number was zero, its magnitude
+// begins with a one just above scratch. Use it as the first remainder.
+let decimal_step : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | out start words carry -> divide_group out start words carry 0
+
+let divide_group : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | out start words rest kept -> match words with
+    | 0 -> (rest, kept)
+    | _ -> (
+      let at := start + words * 4 - 4;
+      let (next, group) := decimal_pair (get4 (out, at)) rest;
+      let _     := put4 (out, at, next);
+      let count := match kept with
+        | 0 when 0 < next -> words
+        | _               -> kept;
+      divide_group out start (words - 1) group count
+    )
