@@ -510,7 +510,9 @@ place of a `{b : type 0}` and lives above it. `brief` is at an owner without a
 name that ends before a loan of it does, see [lasting.lyr](lasting.lyr). `no_room` gives
 the name of the vec that has no free slot for sure at a `put`. `outlived` is a loan that
 a value takes out of a scope that drops its owner, see `leave_from` in
-[loans.lyr](loans.lyr). `no_case` gives
+[loans.lyr](loans.lyr). `not_result` gives the type of the operand of `?` when
+it needs a result. The message keeps that expectation even if the type is too
+long to print. `no_case` gives
 the type of a capability of `derive` and its labels, which lack a case for the type of a
 field. `fixed_call` gives the two types of `expects` and the call that a local without a
 written type holds. Such a local is not generalized, so an earlier use fixed the input,
