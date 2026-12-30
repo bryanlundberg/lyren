@@ -16,7 +16,7 @@
 // A constructor can carry an extractor, see payload_match.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(alloc, bytes, put)
 
 // The codes of some, none and option in install_prelude.
 let word_some   := 1
@@ -120,8 +120,9 @@ let open_match : bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when arm = 0 -> 0
       | _ when opened_height < tallest b first 0 -> 0
-      | _ when runs_nothing b place -> open_arms b unit chosen place prior arm pattern
-      | _ when tight b 8 start      -> 0
+      | _ when repeatable_place b place pattern  ->
+        open_arms b unit chosen place prior arm pattern
+      | _ when tight b 8 start -> 0
       | _ -> (
         let inner   := new_node b tree_match (node_detail b chosen) start end;
         let held    := new_node b tree_name 1 (node_start b subject) end;
@@ -139,11 +140,26 @@ let open_match : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+// Give even a literal an address for the lifetime of the match.
+// In particular, a computed text must not be built again on a miss.
+let repeatable_place : bytes -> u32 -> u32 -> bool :=
+  | b place pattern -> match node_kind b place with
+    | 3 when node_kind b pattern = tree_string -> false
+    | _                                        -> runs_nothing b place
+
 // Return the preceding arm, the extracting arm and its pattern. Skip the last arm.
 let extracting_arm : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b unit prior arm -> match arm with
     | 0 -> (0, 0, 0)
-    | _ when next_sibling b arm = 0 -> (0, 0, 0)
+    | _ when next_sibling b arm = 0 -> (
+      let pattern := extractor b unit (arm_application b arm) true;
+      let _       := match pattern with
+        | 0 -> 0
+        | _ when node_kind b pattern = tree_string ->
+          bad_capture b arm 3 (node_start b pattern)
+        | _                                        -> 0;
+      (0, 0, 0)
+    )
     | _ -> match extractor b unit (arm_application b arm) true with
       | 0       -> extracting_arm b unit arm (next_sibling b arm)
       | pattern -> (prior, arm, pattern)
@@ -163,6 +179,7 @@ let arm_application : bytes -> u32 -> u32 :=
 let extractor : bytes -> u32 -> u32 -> bool -> u32 :=
   | b unit pattern outer -> match pattern with
     | 0 -> 0
+    | _ when node_kind b pattern = tree_string -> pattern
     | _ -> (
       let head  := first_child b pattern;
       let input := next_sibling b head;
@@ -180,9 +197,10 @@ let extractor : bytes -> u32 -> u32 -> bool -> u32 :=
     )
 
 let applied : bytes -> u32 -> u32 :=
-  | b pattern -> match node_kind b pattern = tree_apply with
-    | true  -> pattern
-    | false -> 0
+  | b pattern -> match node_kind b pattern with
+    | 7 -> pattern
+    | 3 when 0 < first_child b pattern -> pattern
+    | _                                -> 0
 
 // What a declaration says of its value first: its signature, or else the value.
 let declared_value : bytes -> u32 -> u32 :=
@@ -303,12 +321,14 @@ let match_arms : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // asked becomes the match of what the extractor of arm gives.
 let ask_extractor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit asked place arm pattern -> match node_kind b pattern with
+    | 3 -> ask_text     b unit asked place arm pattern
+    | _ -> ask_function b unit asked place arm pattern
+
+let ask_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b unit asked place arm pattern -> (
-    let end   := node_end b asked;
     let head  := first_child b pattern;
     let input := next_sibling b head;
-    let after := next_sibling b arm;
-    let word  := new_word b word_some (node_start b head);
     let taken := one_input b input;
     let outer := arm_application b arm;
     let apply := new_node b tree_apply 0 (node_start b head) (node_end b head);
@@ -332,6 +352,15 @@ let ask_extractor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _                                               -> given;
         payload_match b outer test (hold b apply head)
       );
+    take_result b unit asked place arm outer call taken
+  )
+
+let take_result :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit asked place arm outer call taken -> (
+    let end   := node_end b asked;
+    let after := next_sibling b arm;
+    let word  := new_word b word_some (node_start b outer);
     let next  := new_node b tree_match 0 (node_start b after) end;
     let again := copy_place b place;
     let _     := store_word b (word + 16) taken;
@@ -352,3 +381,224 @@ let one_input : bytes -> u32 -> u32 :=
   | b input -> match next_sibling b input with
     | 0 -> input
     | _ -> grouped b tree_tuple input
+
+// Reuse the malformed-pattern marker at the offending capture. Its detail
+// selects the diagnostic in check_pattern, including in a constructor arm.
+let bad_capture : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b arm why at -> match tight b 1 at with
+    | true  -> 0
+    | false -> (
+      let name := new_word b word_misshaped at;
+      let _    := put (b, name + 1, 80 + why);
+      hold b (first_child b arm) name
+    )
+
+let capture_name : bytes -> u32 -> u32 :=
+  | b hole -> (
+    let term := first_child b hole;
+    match node_kind b term with
+      | 1 -> term
+      | 7 -> next_sibling b (first_child b term)
+      | _ -> 0
+  )
+
+let prior_capture : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b name first stop -> match first = stop with
+    | true  -> false
+    | false -> match alike b name (capture_name b first) with
+      | true  -> true
+      | false -> prior_capture b name (next_sibling b first) stop
+
+let check_captures : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit arm first hole -> match hole with
+    | 0 -> 0
+    | _ -> (
+      let term := first_child b hole;
+      let name := capture_name b hole;
+      let at   := node_start b hole;
+      match true with
+        | _ when name = 0 -> bad_capture b arm 2 at
+        | _ when opposite (node_kind b name = tree_name) -> bad_capture b arm 2 at
+        | _ when 0 < next_sibling b name                 -> bad_capture b arm 2 at
+        | _ when opposite (term = name) -> match extractor b unit term false with
+          | 0 -> bad_capture b arm 2 at
+          | _ -> check_capture_name b unit arm first hole name
+        | _                             -> check_capture_name b unit arm first hole name
+    )
+
+let check_capture_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit arm first hole name -> match lone_hole b name with
+    | true  -> check_captures b unit arm first (next_sibling b hole)
+    | false -> match prior_capture b name first hole with
+      | true  -> bad_capture b arm 1 (node_start b name)
+      | false -> check_captures b unit arm first (next_sibling b hole)
+
+// A text with holes is an extractor. Test the prefix, then the suffix,
+// then the intervening pieces in order. Only a complete match passes
+// the views on to the source pattern and its guard.
+let ask_text : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit asked place arm literal -> (
+    let start := node_start b literal;
+    let end   := node_end   b literal;
+    let first := first_child b literal;
+    let count := node_count b first 0;
+    let room  := (end - start) * 2 + (count + 1) * 3;
+    match true with
+      | _ when opened_height < count * 9 + tallest b arm 0 ->
+        match_arms b asked (copy_place b place) arm
+      | _ when 0 < check_captures b unit arm first first   ->
+        match_arms b asked (copy_place b place) arm
+      | _ when tight b (60 + count * 40 + 3 * path_length b place 1) start -> 0
+      | _ when syntax_source_limit < source_length b + room ->
+        syntax_fail b failed_source start
+      | _ -> (
+        let out   := alloc (8 + (end - start));
+        let last  := last_sibling b first;
+        let front := fixed_text b out literal start (node_start b first);
+        let back  := fixed_text b out literal (node_end b last) end;
+        let outer := arm_application b arm;
+        let given := copy_place b place;
+        let input := match literal = outer with
+          | true  -> given
+          | false -> bare_name b (next_sibling b (first_child b outer));
+        let rest  := bare_name b front;
+        let inner := bare_name b back;
+        let body  := read_parts b out arm literal first inner;
+        match true with
+          | _ when front = 0 -> match_arms b asked given arm
+          | _ when back = 0  -> match_arms b asked given arm
+          | _ when body = 0  -> match_arms b asked given arm
+          | _ -> (
+            let tail := test_part b 2 back rest inner (bare_name b literal) body;
+            let read := test_part b 1 front input (bare_name b literal) rest tail;
+            let call := match literal = outer with
+              | true  -> (
+                let _ := put (b, outer, tree_apply);
+                let _ := put (b, outer + 1, 0);
+                read
+              )
+              | false -> read_payload b outer given read;
+            let names := part_names b first;
+            take_result b unit asked place arm outer call (one_input b names)
+          )
+      )
+  )
+
+// Inspect an owned string through a loan of the constructor. In particular
+// a failed guard can fall through to a clause consuming the original path.
+let read_payload : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b outer given read -> (
+    let row  := constructor_row b (first_child b outer);
+    let test := match row with
+      | 0 -> given
+      | _ -> match type_word b (next_sibling b (load_word b row)) with
+        | 7 -> grouped_word b word_lent given
+        | _ -> given;
+    payload_match b outer test read
+  )
+
+// Each hole supplies a pattern. The corresponding value uses the entire
+// hole as its private name, so no written name can refer to it.
+let part_names : bytes -> u32 -> u32 :=
+  | b hole -> match hole with
+    | 0 -> 0
+    | _ -> (
+      let name := capture_name b hole;
+      let next := part_names b (next_sibling b hole);
+      let _    := store_word b (name + 16) next;
+      name
+    )
+
+let read_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b out arm literal hole input -> (
+    let next := next_sibling b hole;
+    match true with
+      | _ when next = 0 -> (
+        let first := first_child b literal;
+        let parts := part_values b first input;
+        let body  := grouped_word b word_some (one_input b parts);
+        run_captures b first input body
+      )
+      | _ -> (
+        let gap := fixed_text b out literal (node_end b hole) (node_start b next);
+        match gap with
+          | 0 -> 0
+          | _ when node_end b gap = node_start b gap + 2 -> (
+            let _ := bad_capture b arm 0 (node_start b next);
+            0
+          )
+          | _ -> (
+            let rest := bare_name b gap;
+            match read_parts b out arm literal next rest with
+              | 0    -> 0
+              | body -> test_part b 3 gap input (bare_name b hole) rest body
+          )
+      )
+  )
+
+let part_values : bytes -> u32 -> u32 -> u32 :=
+  | b hole last -> match next_sibling b hole with
+    | 0    -> bare_name b last
+    | next -> (
+      let name := bare_name b hole;
+      let _    := store_word b (name + 16) (part_values b next last);
+      name
+    )
+
+// Wrap the continuation from the right so the first extractor runs
+// first, once all separators have matched. Bind its answer under the
+// private name of its input. A miss bypasses every later extractor.
+let run_captures : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b hole last body -> match hole with
+    | 0 -> body
+    | _ -> (
+      let term := first_child b hole;
+      let next := next_sibling b hole;
+      let rest := run_captures b next last body;
+      match node_kind b term with
+        | 7 -> (
+          let start := node_start b hole;
+          let end   := node_end   b hole;
+          let input := match next with
+            | 0 -> last
+            | _ -> hole;
+          let head := copy_node b (first_child b term);
+          let _    := store_word b (head + 16) (bare_name b input);
+          let call := hold b (new_node b tree_apply 0 start end) head;
+          on_part b call (bare_name b input) rest
+        )
+        | _ -> rest
+    )
+
+// match split piece input with | some (left, right) -> body | _ -> none
+let test_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mode piece input left right body -> (
+    // Report a bad subject at its pattern, not at the appended prefix.
+    let origin := match mode with
+      | 1 -> left
+      | _ -> piece;
+    let start := node_start b origin;
+    let end   := node_end   b origin;
+    let atom  := new_word b word_str start;
+    let _     := store_word b (atom + 16) (new_word b mode start);
+    let head  := hold b (new_node b tree_select 0 start end) atom;
+    let _     := store_word b (head + 16) piece;
+    let _     := store_word b (piece + 16) (copy_place b input);
+    let call  := hold b (new_node b tree_apply 0 start end) head;
+    let _     := store_word b (left + 16) right;
+    on_part b call (grouped b tree_tuple left) body
+  )
+
+let on_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b call pair body -> (
+    let start := node_start b call;
+    let end   := node_end   b call;
+    let some  := new_word b word_some start;
+    let _     := store_word b (some + 16) pair;
+    let names := hold b (new_node b tree_patterns 0 start end) some;
+    let _     := store_word b (names + 16) body;
+    let arm   := hold b (new_node b tree_clause 0 start end) names;
+    let other := other_arm b (start + 1) end (new_word b word_none start);
+    let _     := store_word b (arm + 16) other;
+    match_arms b (new_node b tree_match 0 start end) call arm
+  )

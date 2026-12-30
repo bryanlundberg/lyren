@@ -230,3 +230,90 @@ let after_spelled : u32 -> u32 -> u32 :=
     | 0    -> i + 1
     | 1564 -> i + 2
     | _    -> i + 3
+
+// The prefix (1) and suffix (2) come off first. For each interior piece
+// (3), take the first occurrence in what remains. Valid UTF-8 pieces
+// always start and end at scalar boundaries. A miss is past the end.
+let pattern_offset : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m start length part n mode -> match true with
+    | _ when length < n -> length + 1
+    | _ when mode = 3   -> (
+      let (a, p) := piece_suffix m part n 0 1 0 1 0;
+      let (b, q) := piece_suffix m part n 0 1 0 1 1;
+      let (cut, step) := match a < b with
+        | true  -> (b, q)
+        | false -> (a, p);
+      let (shift, keep) := match piece_end m part (part + step) 0 cut = cut with
+        | true  -> (step, n - step)
+        | false -> match cut < n - cut + 1 with
+          | true  -> (n - cut + 1, 0)
+          | false -> (cut, 0);
+      find_piece m start length part n cut shift keep 0 0
+    )
+    | _ -> (
+      let i := match mode with
+        | 2 -> length - n
+        | _ -> 0;
+      match piece_end m (start + i) part 0 n = n with
+        | true  -> i
+        | false -> length + 1
+    )
+
+// Two-way search as in std/next/text/search.lyr, on a pair of byte spans.
+// Find the maximal suffix in both orders. The later one determines the
+// cut. Its period can skip an overlap only if the left half agrees too.
+let piece_suffix :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m part n best j k period reverse -> match j + k < n with
+    | false -> (best, period)
+    | true  -> (
+      let a     := get (m, part + best + k);
+      let b     := get (m, part + j    + k);
+      let order := match a < b with
+        | true  -> 1
+        | false -> 0;
+      match true with
+        | _ when a = b -> match k + 1 = period with
+          | true  -> piece_suffix m part n best (j + period) 0 period reverse
+          | false -> piece_suffix m part n best j (k + 1) period reverse
+        | _ when order = reverse ->
+          piece_suffix m part n best (j + k + 1) 0 (j + k + 1 - best) reverse
+        | _                      -> piece_suffix m part n j (j + 1) 0 1 reverse
+    )
+
+// Test the right half first. Failure there rules out an offset for
+// every matching byte, plus one. Otherwise shift by the period and
+// remember the overlap already known, without revisiting those bytes.
+let find_piece :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m start length part n cut shift keep i known -> match length - n < i with
+    | true  -> length + 1
+    | false -> (
+      let from := match known < cut with
+        | true  -> cut
+        | false -> known;
+      let end := piece_end m (start + i) part from n;
+      match true with
+        | _ when end < n ->
+          find_piece m start length part n cut shift keep (i + end - cut + 1) 0
+        | _ -> match piece_end m (start + i) part known cut < cut with
+          | false -> i
+          | true  -> find_piece m start length part n cut shift keep (i + shift) keep
+    )
+
+let piece_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m a b i end -> match i < end with
+    | false -> i
+    | true  -> match get (m, a + i) = get (m, b + i) with
+      | true  -> piece_end m a b (i + 1) end
+      | false -> i
+
+// option (str, str). The two views exclude the matched piece.
+let pattern_split :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | m start length part n mode -> (
+    let i := pattern_offset m start length part n mode;
+    match length < i with
+      | true  -> (0, 0, 0, 0, 0)
+      | false -> (2, start, i, start + i + n, length - i - n)
+  )

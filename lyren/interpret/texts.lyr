@@ -372,14 +372,15 @@ let word_text := 2049
 // local or a declaration may hide.
 let names_text : bytes -> bytes -> u32 -> bool :=
   | b v atom -> match text_member_of b atom with
-    | no_operation  -> false
-    | counts_bytes  -> hides_nothing b v atom
-    | reads_byte    -> hides_nothing b v atom
-    | cuts_part     -> hides_nothing b v atom
-    | gives_octets  -> hides_nothing b v atom
-    | checks_octets -> hides_nothing b v atom
-    | lends_text    -> hides_nothing b v atom
-    | gives_owner   -> hides_nothing b v atom
+    | no_operation      -> false
+    | counts_bytes      -> hides_nothing b v atom
+    | reads_byte        -> hides_nothing b v atom
+    | partitions_text _ -> true
+    | cuts_part         -> hides_nothing b v atom
+    | gives_octets      -> hides_nothing b v atom
+    | checks_octets     -> hides_nothing b v atom
+    | lends_text        -> hides_nothing b v atom
+    | gives_owner       -> hides_nothing b v atom
 
 let hides_nothing : bytes -> bytes -> u32 -> bool :=
   | b v atom -> match local_place b v atom with
@@ -389,11 +390,11 @@ let hides_nothing : bytes -> bytes -> u32 -> bool :=
 // The operations. A call takes all of its arguments at once, and the text comes last.
 let apply_text : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v atom argument at -> match text_member_of b atom with
-    | counts_bytes  -> (
+    | counts_bytes -> (
       let (_, length) := last_text b v argument at;
       number_of v length word_u32 at
     )
-    | reads_byte    -> (
+    | reads_byte   -> (
       let index := bound_value b v argument;
       let (start, length) := last_text b v (after_argument b argument) at;
       match true with
@@ -404,10 +405,11 @@ let apply_text : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
         | _                     -> shared_value shared_none
     )
-    | cuts_part     -> cut_text b v argument at
-    | gives_octets  -> text_octets b v argument at
-    | checks_octets -> checked_text b v argument at
-    | lends_text    -> (
+    | partitions_text mode -> split_pattern b v argument mode at
+    | cuts_part            -> cut_text b v argument at
+    | gives_octets         -> text_octets b v argument at
+    | checks_octets        -> checked_text b v argument at
+    | lends_text   -> (
       let given := evaluate b v argument take_loan;
       let place := node_start b argument;
       let text  := match run_marked v mark_updates with
@@ -423,8 +425,8 @@ let apply_text : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           new_value v (value_string + start * 256) 0 0 (length + 1) at
         )
     )
-    | gives_owner   -> copied_text b v atom argument at
-    | no_operation  -> lacking v lacking_expression at
+    | gives_owner  -> copied_text b v atom argument at
+    | no_operation -> lacking v lacking_expression at
 
 // string.copy runs its text and then requests a slot, as box does. Bytes never change, so
 // the owner shares them. It keeps the word before the dot for its literal, which tells
@@ -507,6 +509,33 @@ let cut_of : bytes -> u32 -> u32 -> u32 -> u32 -> cut :=
     | _ when inside_scalar v start length first -> cut_breaks first
     | _ when inside_scalar v start length last  -> cut_breaks last
     | _                                         -> cut_fits
+
+// Both views keep the original owner, including when the input was a slice.
+let split_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v arg mode at -> (
+    let gap  := given_text b v arg;
+    let text := match argument_last b v (after_argument b arg) at with
+      | false -> 0
+      | true  -> lent_text b v (evaluate b v (next_sibling b arg) take_loan) at;
+    let (start, length) := read_text b v text at;
+    let (part, n)       := read_text b v gap at;
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let i := pattern_offset v (byte_place start) length (byte_place part) n mode;
+        match length < i with
+          | true  -> shared_value shared_none
+          | false -> (
+            let owner := value_first v text;
+            let left  := new_value v (value_string + start * 256) owner 0 (i + 1) at;
+            let kind  := value_string + (start + i + n) * 256;
+            let right := new_value v kind owner 0 (length - i - n + 1) at;
+            let last  := new_value v value_product right 0    0 at;
+            let pair  := new_value v value_product left  last 0 at;
+            plain_value v value_some pair at
+          )
+      )
+  )
 
 let cut_text : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v from at -> (

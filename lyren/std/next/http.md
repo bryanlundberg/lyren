@@ -55,8 +55,12 @@ stands in the [transcript](../../../tests/next/http/transcript.txt).
 
 For example, `/notes/a%2Fb` gives `get "/notes/a/b"`. The original
 boundary is lost. The [URL parser](url.md#the-parts) retains the escapes.
-The [text patterns and segment extractor](../../.x/spec/14-data.md#matching-path-segments)
-in the language specification are not available at this stage.
+The [segment extractor](../../.x/spec/14-data.md#matching-path-segments)
+takes a `str` at this stage. It returns that view when nonempty and free
+of slashes. In `(get "/notes/${segment id}")`, the path above fails this
+test. With `(get "/notes/${id}")` it gives `id` the value `"a/b"`.
+A [directly constructed request](../../../tests/next/text/captures/segment.lyr)
+does not run the decoder again.
 
 Two effects tell the rest, so only a handler that needs it says so. `query "cup"` is the
 first value of a name behind the `?`, and `field "Accept"` is a header field, whose name

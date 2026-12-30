@@ -72,10 +72,34 @@ What follows from that:
   a lookup. An earlier equal literal marks the later test with the guard
   detail `guard_repeats_text`. The settling filter rejects it at its bar.
   Texts nested in product patterns still lower to guards only.
-- This stage does not yet handle [literals with holes](../.x/spec/14-data.md#text-patterns),
-  `bytes` literals or more than 27 texts in one pattern.
+- This stage does not yet handle `bytes` literals or more than 27 plain texts
+  in one pattern.
 
-[chosen.lyr](../../tests/next/text/chosen.lyr) shows them.
+[chosen.lyr](../../tests/next/text/chosen.lyr) shows plain literals.
+
+### Text captures
+
+In a [text pattern](../.x/spec/14-data.md#text-patterns), `"/notes/${id}"`
+binds the whole tail, including any slash. Use
+[`segment`](../std/next/http.md#requests) for one nonempty path component.
+At this stage a capture is a `str` borrowing the subject. The
+[ownership pair](../../tests/soundness/ownership/pattern_capture.lyr) checks
+that the view cannot outlive a local owner.
+
+The [parse filter](extractors.lyr) opens a text pattern in an extractor
+position, including the single payload of a constructor. It asks a private
+operation for two views separated by a fixed piece. Reserve the prefix and
+suffix without overlap, then split at the first occurrence of each interior
+piece. The [shared search](../generate/runtime_utf8.lyr) takes linear time
+and constant scratch space per piece. Only after all pieces match can
+extractors in the holes run. A failed extractor or guard takes the next
+arm without trying another split.
+
+Write a fresh name, `_` or an option-returning extractor with a single
+binder in each hole. Separate holes with nonempty text. Include a fallback,
+even for `"${x}"`. The stage still needs one tested column for an extractor.
+The [examples](../../tests/next/text/captures/transcript.txt) check both
+execution paths.
 
 ## Extractors
 
