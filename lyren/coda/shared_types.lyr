@@ -1,0 +1,57 @@
+// The types that substitution makes for an instance of a generic function. Each pass
+// over a node asks for its type again, and each asking made the same records again.
+// A unit of a few generic functions at a few types used up the 32,768 records of the
+// table and ended with `limit types`. Now a record with the same four words is found
+// in a table of slots, one word each, behind the checker's records. The settling
+// filter puts 4,096 records there, which next_coda never runs. Only what a
+// substitution makes is shared: the unknowns of the checker still change in place.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
+let coda_shared_slots  := 16384
+
+let coda_shared_probes := 8
+
+let coda_shared_reset : bytes -> u32 :=
+  | e -> clear_words e last_type_end (last_type_end + coda_shared_slots * 4)
+
+let coda_shared_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e kind first second third ->
+    coda_shared_from e kind first second third
+      (coda_shared_hash kind first second third) 0
+
+let coda_shared_hash : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | kind first second third ->
+    (kind % 1021 + first / 16 % 4093 * 7 + second / 16 % 4093 * 13 + third % 4093 * 3)
+      % coda_shared_slots
+
+let coda_shared_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e kind first second third start probe -> match probe < coda_shared_probes with
+    | false -> new_type e kind first second third 0
+    | true  -> (
+      let slot  := last_type_end + (start + probe) % coda_shared_slots * 4;
+      let found := load_word e slot;
+      match true with
+        | _ when found = 0 -> coda_shared_add e slot
+          (new_type e kind first second third 0)
+        | _ when coda_shared_same e found kind first second third -> found
+        | _ -> coda_shared_from e kind first second third start (probe + 1)
+    )
+
+let coda_shared_add : bytes -> u32 -> u32 -> u32 :=
+  | e slot made -> match made with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word e slot made;
+      made
+    )
+
+// A table that was cut back may leave a slot behind that names a place behind its
+// end, or one that holds another type now. The words tell, and so does the end.
+let coda_shared_same : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e t kind first second third -> match true with
+    | _ when load_word e 12 < t + 16                 -> false
+    | _ when opposite (load_word e t = kind)         -> false
+    | _ when opposite (load_word e (t + 4) = first)  -> false
+    | _ when opposite (load_word e (t + 8) = second) -> false
+    | _                                              -> load_word e (t + 12) = third
