@@ -16,7 +16,7 @@
 //   4    the type and 8 the operand of the subject
 //   12   the source offset of the match
 //   16   the heads that the open branches name, and 20 up to 256 of them
-//   1044 one byte for each arm, 1 once a decision selects it
+//   1044 one bit for each arm, 1 once a decision selects it
 //   1300 the facts, 12 bytes each: the place, 1 for a head and 2 for none
 //        of the heads named there, and the head
 //   1660 the type of the value at the place that a branch tests
@@ -50,11 +50,11 @@ let decide : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when open = 0            -> refuse g violated_coverage at
       | _ when place = 0 -> match arm_guard b open with
         | 0 -> (
-          let _ := put (g, arm_mark number, 1);
+          let _ := note_selected_arm g number;
           emit_decimal g number
         )
         | _ -> (
-          let _ := put (g, arm_mark number, 1);
+          let _ := note_selected_arm g number;
           decide g b (sibling_of b open) (number + 1)
         )
       | _ when undecided g place -> exceeded g exceeded_groups at
@@ -421,7 +421,7 @@ let heads_of : bytes -> u32 -> u32 :=
     | _ when ty = type_box_base -> 1
     | _ when sum_kind ty            -> variants g (ty - type_sum_base)  0 0
     | _ when enum_kind ty           -> variants g (ty - type_enum_base) 0 0
-    | _ when is_variant ty          -> part_count g ty
+    | _ when is_variant ty          -> inhabited_parts g ty 0 0
     | _ when ty = type_outcome_base -> result_cases g (decision_word g 1660)
     | _                             -> 2
 
@@ -445,6 +445,8 @@ let branch_cases :
       | _ when whole               -> 0
       | _ when clause = 0          -> branch_case g b place 2 0 0 rest number true
       | _ when excluded g b clause 0 ->
+        branch_cases g b next (index + 1) place all floor rest number
+      | _ when empty_head g (place_type g place) ty head ->
         branch_cases g b next (index + 1) place all floor rest number
       | _ when 0 < ty   -> (
         let _ := match named_head g head floor top with
@@ -562,6 +564,7 @@ let emit_shape : bytes -> bytes -> u32 -> u32 :=
 // No value can select it, even if it were the only arm.
 let empty_head : bytes -> u32 -> u32 -> u32 -> bool :=
   | g ty own tag -> match true with
+    | _ when is_variant own    -> empty_payload g (carried_part g own tag)
     | _ when own = type_option -> match tag = option_some with
       | true  -> empty_payload g (option_payload g ty)
       | false -> false
@@ -570,21 +573,44 @@ let empty_head : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when is_lock_error g ty                 -> false
     | _                                         -> empty_payload g (part_type g ty tag)
 
+let empty_pattern : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b pattern given -> (
+    let ty := seen_type given;
+    let (own, tag) := typed_head g b ty pattern;
+    let (_, payload) := pattern_parts b pattern;
+    match true with
+      | _ when pattern = 0   -> false
+      | _ when is_product ty -> empty_parts g b (pattern_tuple g b pattern) ty 0
+      | _ when empty_head g ty own tag -> true
+      | _ when own = type_option ->
+        empty_pattern g b payload (option_payload g ty)
+      | _ when own = type_outcome_base ->
+        empty_pattern g b payload (part_type g ty tag)
+      | _ when is_variant own -> empty_pattern g b payload (carried_part g own tag)
+      | _                     -> false
+  )
+
+let empty_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b part ty i -> match part with
+    | 0 -> false
+    | _ when empty_pattern g b part (part_type g ty i) -> true
+    | _ -> empty_parts g b (next_sibling b part) ty (i + 1)
+
 let every_arm : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b clause index -> (
     let patterns := child_of b clause;
     let next     := sibling_of b clause;
-    let (own, tag) := pattern_head g b patterns;
+    let (own, _) := pattern_head g b patterns;
     let spare := match true with
       | _ when 0 < next -> false
       | _ when has_constructors (decision_word g 4) -> false
       | _                                           -> own = 0;
     match true with
-      | _ when generation_failed g -> 0
-      | _ when clause = 0          -> 0
-      | _ when spare               -> 0
-      | _ when get (g, arm_mark index) = 1 -> every_arm g b next (index + 1)
-      | _ when empty_head g (decision_word g 4) own tag ->
+      | _ when generation_failed g  -> 0
+      | _ when clause = 0           -> 0
+      | _ when spare                -> 0
+      | _ when arm_selected g index -> every_arm g b next (index + 1)
+      | _ when empty_pattern g b patterns (decision_word g 4) ->
         every_arm g b next (index + 1)
       | _ -> lacking g lacking_expression (node_start b patterns)
   )
@@ -596,7 +622,18 @@ let set_decision : bytes -> u32 -> u32 -> u32 :=
   | g at n -> store_word g (generate_decision_base + at) n
 
 let arm_mark : u32 -> u32 :=
-  | index -> generate_decision_base + 1044 + index
+  | index -> generate_decision_base + 1044 + index / 8
+
+let arm_selected : bytes -> u32 -> bool :=
+  | g index -> get (g, arm_mark index) / two_to (index % 8) % 2 = 1
+
+let note_selected_arm : bytes -> u32 -> u32 :=
+  | g index -> match arm_selected g index with
+    | true  -> 0
+    | false -> (
+      let at := arm_mark index;
+      put (g, at, get (g, at) + two_to (index % 8))
+    )
 
 let fact_record : u32 -> u32 :=
   | fact -> 1300 + fact * 12

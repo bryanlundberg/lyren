@@ -370,7 +370,12 @@ let meets_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // a single arm, 2 and 3 stand for unseen and seen in isolation. Never
 // visit the next arm in that walk, even on mismatch or a false guard.
 let cover : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e clause value row at -> match clause with
+  | b e clause value row at -> cover_until b e clause value row at 0
+
+// Return the next arm that splits the same scalar, saving its row in the
+// exclusion list. Its alternatives are siblings, regardless of their number.
+let cover_until : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e clause value row at scalar -> match clause with
     | 0 when uninhabited e (type_first e value) -> 0
     | 0 -> (
       let _ := keep_case b e value;
@@ -393,11 +398,23 @@ let cover : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when node_kind b slot = tree_guard                 -> false
         | _                                                    -> found = meets_always;
       match true with
-        | _ when done                -> 0
-        | _ when meets_maybe < found -> split b e clause value found row at
-        | _ when alone               -> 0
-        | _ -> cover b e (next_sibling b clause) value (row + 1) at
+        | _ when done -> 0
+        | _ when same_split found scalar -> (
+          let _ := store_word e (type_second e scalar + 12) row;
+          clause
+        )
+        | _ when meets_maybe < found     -> (
+          let _ := split b e clause value found row at;
+          0
+        )
+        | _ when alone -> 0
+        | _ -> cover_until b e (next_sibling b clause) value (row + 1) at scalar
     )
+
+let same_split : u32 -> u32 -> bool :=
+  | found scalar -> match scalar with
+    | 0 -> false
+    | _ -> found = scalar
 
 let split : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e clause value unknown row at -> (
@@ -451,17 +468,30 @@ let split_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Only a finite domain can lose its last value. Text always has a remainder.
 let split_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e clause value unknown row at -> (
-    let mark    := load_word e 12;
+    let mark   := load_word e 12;
+    let others := type_second e unknown;
+    let _      := literal_cases b e clause value unknown row at;
+    let _      := store_word e (unknown + 8) others;
+    forget_types e mark
+  )
+
+let literal_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e clause value unknown row at -> (
     let others  := type_second  e unknown;
     let literal := type_effects e unknown;
     let ty      := resolve e (type_first e unknown);
     let _       := follow b e clause value unknown known_literal literal row at;
     let list    := new_type e 0 literal others 0 at;
-    let _       := match fills_type e ty (excluded_count e list 0) with
-      | true  -> 0
-      | false -> follow b e clause value unknown 0 list row at;
-    let _ := store_word e (unknown + 8) others;
-    forget_types e mark
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when fills_type e ty (excluded_count e list 0) -> 0
+      | _ -> (
+        let _    := store_word e (unknown + 8) list;
+        let next := cover_until b e clause value row at unknown;
+        match next with
+          | 0 -> 0
+          | _ -> literal_cases b e next value unknown (type_effects e list) at
+      )
   )
 
 let split_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

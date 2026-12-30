@@ -16,7 +16,7 @@
 | 10 | 24 functions typed within one another, including cycles and their callers, generic instances and [selected overloads](../../tests/compiler/placement/cycles.md) |
 | 11 | 16 local providers per function |
 | 12 | 2,048 decoded text literals with 32,768 bytes of text |
-| 13 | 256 arms of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |
+| 13 | 512 arms and 256 distinct heads of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |
 | 14 | 512 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 512 kinds of function values, 512 functions in places and 2,048 words for the types of tuples and records |
 | 15 | 96 types of options, results, [arrays and `fin`s](arrays.md#limits) that a `none` and literals are checked against |
 
@@ -94,7 +94,7 @@ Work without output or for a draft takes steps too. Each walk from an arm down t
 place that a decision asks about counts as four steps for every pattern on the way,
 so fourteen arms that each test other places of three levels reach limit 4. Each
 numeral arm of a match is compared with every earlier one, which counts as
-eight steps. A match of 256 arms, the most that limit 13 allows, takes a third
+eight steps. A match of 256 numeral arms takes a third
 of the steps.
 
 What the tree tells about one declaration costs a walk over the nodes of that one, not
