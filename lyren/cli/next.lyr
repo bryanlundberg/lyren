@@ -198,7 +198,8 @@ let accepted_image : bytes -> u32 -> unit_aim -> bytes -> accepted :=
     let scopes := start_tool "next_groups" "N" [image];
     let (types, marked) := checked_types image aim;
     let decided := finish_tool scopes |> end_of;
-    let line    := last_line decided |> accept files image;
+    let ruling  := group_verdict image (last_line decided) (end_of types);
+    let line    := accept files image ruling;
     let known   := match end_of types with
       | finished found -> [found, image]
       | stopped _      -> [explain files (framed "v" 0 image)];
@@ -213,6 +214,43 @@ let accepted_image : bytes -> u32 -> unit_aim -> bytes -> accepted :=
       | for_program -> evaluate_stages files unit;
     unit
   )
+
+// A constructor can take the place of a decreasing input. Only an earlier
+// constructor mismatch explains that failure. Keep the group verdict on
+// unrelated errors and when either type filter stops.
+let group_verdict : u32 -> filter_end -> filter_end -> filter_end :=
+  | image ruling types -> match ruling with
+    | stopped _     -> ruling
+    | finished line -> match starts line "rejected termination@" with
+      | false -> ruling
+      | true  -> match types with
+        | stopped _      -> ruling
+        | finished found -> constructor_verdict image line found
+
+let constructor_verdict : u32 -> u32 -> u32 -> filter_end :=
+  | image line found -> match ask next_settler "W" [found, image] with
+    | stopped _ -> finished line
+    | finished detail -> match earlier_constructor line detail with
+      | true  -> finished detail
+      | false -> finished line
+
+// W writes rejected type@OFFSET foreign followed by a tab and the type.
+let earlier_constructor : u32 -> u32 -> bool :=
+  | line detail -> match starts detail "rejected type@" with
+    | false -> false
+    | true  -> (
+      let b     := buffer detail;
+      let start := size "rejected type@";
+      let end   := digits_end b start;
+      let tag   := " foreign\t";
+      match true with
+        | _ when length detail < end + size tag -> false
+        | _ when starts_at b end tag 0 -> (
+          let call := decimal_at (buffer line) (size "rejected termination@") 0;
+          decimal_at b start 0 < call
+        )
+        | _                            -> false
+    )
 
 // How the checker ended without and with the marks for next_coda. Request M writes what C
 // writes and the marks behind it, and lsp_settle takes both, so a program needs one run.
