@@ -64,6 +64,28 @@ let after : u8 -> bytes -> u32 -> bytes :=
   | _ text _ -> text
 ```
 
+A helper such as `has_header xs` returning `bool` gives the caller its answer.
+The caller cannot use a comparison inside the helper to prove that `xs[1]`
+exists. Keep `1 < slice.len xs` or `2 ≤ slice.len xs` in the guard at the read.
+To split the work, [pass the first two bytes](../../tests/next/slices/header.lyr)
+to a reader whose input type records their count.
+
+```lyren full
+let env.core.(
+  array.(array, slice),
+  mem.(ref),
+  num.(u8, u16),
+  option.(none, option, some),
+)
+
+let read_pair : ref (slice u8 2) -> u16 :=
+  | xs -> ((u16 xs[0] << 8) | u16 xs[1])
+
+let header : ref (slice u8) -> option u16 :=
+  | xs when 2 ≤ slice.len xs -> some (read_pair xs[0..2])
+  | _                        -> none
+```
+
 The [prover](../prove/README.md) finds these proofs, and
 [measured.lyr](measured.lyr) tells it what it needs to know: two names of one slice
 have one length, `xs[a..b]` has the length `b - a`, and `str.len s` is a length too. A
