@@ -78,7 +78,7 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
         if (end) return empty
         if (result.done) close()
         else {
-          if (!(result.value instanceof Uint8Array)) {
+          if (!isByteArray(result.value)) {
             throw new TypeError('Expected a byte stream')
           }
           if (!result.value.length) continue

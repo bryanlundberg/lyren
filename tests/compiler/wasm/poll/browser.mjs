@@ -95,6 +95,35 @@ for (const engine of [chromium, firefox, webkit]) {
       })
     })
     assert.deepEqual(step, [[1, 0.625], 0xffffffff])
+    const copied = await page.evaluate(async () => {
+      const { run, byteChunks, byteSink } = await import('/write.js')
+      const frame = document.body.appendChild(document.createElement('iframe'))
+      const Bytes = frame.contentWindow.Uint8Array
+      const part = Bytes.of(7, 255, 128, 9).subarray(1, 3)
+      const pull = byteChunks(() => new ReadableStream({
+        start(controller) {
+          controller.enqueue(part)
+          controller.close()
+        },
+      }))
+      const output = []
+      const sink = byteSink(() => new WritableStream({
+        write(chunk) { output.push(...chunk) },
+      }))
+      let first = true
+      const value = await run({ imports: {
+        read_chunk(options) {
+          if (!first) return pull(options)
+          first = false
+          return part
+        },
+        send(chunk, options) { return sink.write(new Bytes(chunk), options) },
+        finish: sink.close,
+      } })
+      frame.remove()
+      return [value, output]
+    })
+    assert.deepEqual(copied, ['value ok 4\n', [255, 128, 255, 128]])
     const mismatch = await page.evaluate(async () => {
       const { run } = await import('/mixed.js')
       return run().catch(error => error.message)

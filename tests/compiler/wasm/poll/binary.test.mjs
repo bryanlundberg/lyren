@@ -43,7 +43,14 @@ test('byte replies append to the destination only on success', async () => {
   assert.equal(await invoke({ errno: 5 }), 'value (err 5, some 1, none)\n')
   assert.equal(await invoke(new Uint8Array(8)), 'value (err 12, some 1, none)\n')
   assert.equal(await invoke(new Uint8Array(16385)), 'value (err 27, some 1, none)\n')
-  await assert.rejects(invoke('text'), /Invalid result for Lyren import exchange/)
+  const signed = new Int8Array(2)
+  Object.defineProperty(signed, Symbol.toStringTag, { value: 'Uint8Array' })
+  for (const invalid of [
+    'text', signed, new Uint8ClampedArray(2), new Uint16Array(1),
+    new DataView(new ArrayBuffer(2)),
+  ]) {
+    await assert.rejects(invoke(invalid), /Invalid result for Lyren import exchange/)
+  }
 })
 
 test('a destination alone accepts a reply without a JS input', async () => {

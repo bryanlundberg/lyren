@@ -154,6 +154,10 @@ final `mut (vec u8)`, declare `alloc` and `state` alongside `async` and
 one host effect, and return `result u32 u32`. The destination stays in
 the guest. The caller owns it across suspension.
 
+For binary replies and stream chunks, the generated host accepts a
+`Uint8Array` from another same-origin frame. A subarray contributes only
+the bytes in its view. Other typed arrays and `DataView` are rejected.
+
 ```bash
 binary=tests/compiler/wasm/poll/binary.lyr
 "$lyr" build --dialect full --wasm-poll --js "$binary" --out "$out/binary.wasm"

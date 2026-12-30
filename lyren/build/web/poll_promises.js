@@ -1,6 +1,16 @@
 
 const maxReplyBytes = 16384
 
+// An iframe has its own Uint8Array constructor. Ask the shared typed array
+// getter for the element type, even if the object supplies its own tag.
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag,
+).get
+
+function isByteArray(value) {
+  return typedArrayName.call(value) === 'Uint8Array'
+}
+
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
 function promiseHost(imports, { wait, signal, readFile, now = () => performance.now() }) {
@@ -51,7 +61,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     }
     const kind = job.kind % 10
     job.status = 0
-    if ((kind === 2 && value instanceof Uint8Array) ||
+    if ((kind === 2 && isByteArray(value)) ||
         (kind === 3 && typeof value === 'string')) {
       const data = kind === 2 || value.length > maxReplyBytes
         ? value : new TextEncoder().encode(value)

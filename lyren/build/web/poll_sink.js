@@ -10,7 +10,7 @@ export function byteSink(open) {
   }
   return {
     async write(chunk, options) {
-      if (!(chunk instanceof Uint8Array)) throw new TypeError('Expected a byte chunk')
+      if (!isByteArray(chunk)) throw new TypeError('Expected a byte chunk')
       return send(chunk, options)
     },
     async close(options) { return send(undefined, options) },
