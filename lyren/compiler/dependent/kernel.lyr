@@ -139,15 +139,22 @@ let {super} verify_value : bytes -> u32 -> u32 -> u32 -> u32 :=
     let result := match tag_of b claim with
       | _ when failed b             -> 0
       | 17 when tag_of b value = 12 -> verify_schema b scope value claim
-      | _ -> (
-        let actual := derive b scope value;
-        match true with
-          | _ when actual = 0     -> invalid_evidence b
-          | _ when actual = claim -> 0
-          | _ when substitution.convertible b actual claim -> 0
-          | _                                              -> invalid_evidence b
-      );
+      | _                           -> verify_instance b scope value 0 claim;
     arena.leave b result
+  )
+
+// Neither the derived type nor the opened domain escapes into the next step.
+let verify_instance : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope value env ty -> (
+    let start  := arena.load32 b 20;
+    let actual := derive b scope value;
+    let claim  := opened b env ty;
+    match true with
+      | _ when actual = 0     -> invalid_evidence b
+      | _ when actual = claim -> kernel_calls.release_check b start
+      | _ when substitution.convertible b actual claim ->
+        kernel_calls.release_check b start
+      | _                                              -> invalid_evidence b
   )
 
 // Leading level binders form a schema outside ordinary Pi formation.
@@ -351,13 +358,8 @@ let apply_spine : bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
       | _ when failed b -> (0, 0)
       | 17              -> step_spine b ty (verify_rank b scope arg) env
       | 11 -> (
-        let actual := derive b scope arg;
-        let dom    := opened b env (second b ty);
-        match true with
-          | _ when actual = 0   -> (invalid_evidence b, 0)
-          | _ when actual = dom -> step_spine b ty arg env
-          | _ when substitution.convertible b actual dom -> step_spine b ty arg env
-          | _                                            -> (invalid_evidence b, 0)
+        let _ := verify_instance b scope arg env (second b ty);
+        step_spine b ty arg env
       )
       | _ when env = 0 -> (invalid_evidence b, 0)
       | _              -> apply_spine b scope (opened b env ty, 0) arg

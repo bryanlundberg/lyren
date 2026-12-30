@@ -120,15 +120,22 @@ let replay_step : bytes -> u32 -> u32 -> u32 :=
 
 // Only the verdict survives these checks. All inputs still needed
 // lie below start. Invalidate every scratch type and application
-// before reusing addresses. Small checks keep their round and its cache.
-let release_check : bytes -> u32 -> u32 :=
-  | b start -> match true with
-    | _ when failed b -> 0
-    | _ when (arena.blocks b - start) / 8 < load32 b 20 - start -> (
-      let _ := kernel.next_round b;
-      arena.store32 b 20 start
-    )
-    | _                                                         -> 0
+// before reusing addresses. Outside replay, or with no fresh round
+// available, leave the cursor alone. Small checks keep their cache.
+let {super} release_check : bytes -> u32 -> u32 :=
+  | b start -> match load32 b 20 - start with
+    | 0 -> 0
+    | n when (arena.blocks b - start) / 32 < n -> match true with
+      | _ when failed b        -> 0
+      | _ when load32 b 44 = 0 -> 0
+      | _ when load32 b 52 = 0 -> 0
+      | _ when load32 b 52 = kernel.last_round -> 0
+      | _ -> (
+        let _ := kernel.next_round b;
+        let _ := arena.store32 b 20 start;
+        0
+      )
+    | _                                        -> 0
 
 // The first step starts at the outer lambda. A later one starts
 // at the lambda checked against the previous prefix's third field.

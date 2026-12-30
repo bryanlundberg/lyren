@@ -81,6 +81,20 @@ last argument, apply all pending bindings to the remaining type.
 [Suite 20](../../../tests/compiler/evidence/replay.lyr) checks the domains,
 the result, a partial application, a usage and a level.
 
+## Calls of transparent functions
+
+When a [lambda waits for more arguments](trusted.md#delayed-unfolding),
+the same entry (105) can hold its prefix (92) in place of the application.
+For example, in `take u32 1 2` with `take := | (a : type 0) (x y : a) -> x`,
+both domains open to `u32`. The original lambdas still refer to `a`.
+
+Only a plain explicit term input can take this path. The next body must
+be a lambda and the argument must leave it in place. An argument that is
+itself a lambda can expose another call, so finish the prefix first. A
+method of a nested induction keeps its own rule. The final call record
+always has the full result type. Replay uses the original lambdas and
+arguments, without consulting the bindings of the pending entry.
+
 ## Families of types
 
 An implicit input can be a family of types, or any other function. A call reads it off a

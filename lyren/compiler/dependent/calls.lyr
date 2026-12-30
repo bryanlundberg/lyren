@@ -1,6 +1,6 @@
 // Only the head of a call in check.lyr or implicits.lyr can wait for another
 // argument. A transparent function keeps the previous head, argument and
-// next lambda (92). A neutral call can wait to open the rest of its type (105).
+// next lambda (92). Either kind of head can wait to open its type (105).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -21,11 +21,16 @@ let {super} supplied : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 
 let transparent : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b env fn value more -> (
-    let result := substitution.instance b (second b fn) value;
-    let head   := first b fn;
-    match takes_method b (clause b head) with
-      | true  -> with_method b head value result more
-      | false -> reduce_call b env fn value result more
+    let head := first b fn;
+    let lam  := clause b head;
+    let body := third b lam;
+    match tag_of b body with
+      | _ when takes_method b lam ->
+        with_method b head value (result_type b fn value) more
+      | 12 when more -> match tag_of b value with
+        | 12 -> finish b env head value (result_type b fn value) body
+        | _  -> extend_call b env fn value body
+      | _            -> finish b env head value (result_type b fn value) body
   )
 
 // A pending entry (105) holds the application, the next original binder
@@ -35,25 +40,30 @@ let {super} domain : bytes -> u32 -> u32 :=
     | 105 -> arena.at_pos b fn
     | _   -> second b (second b fn)
 
+let result_type : bytes -> u32 -> u32 -> u32 :=
+  | b fn value -> (
+    let ty := second b fn;
+    match held b fn with
+      | 0     -> substitution.instance b ty value
+      | names -> substitution.subst b (bind_argument b ty value names) (third b ty)
+  )
+
+let held : bytes -> u32 -> u32 :=
+  | b fn -> match tag_of b fn with
+    | 105 -> third b fn
+    | _   -> 0
+
 // A neutral head stays an application. Record it at every step. Only its
 // type can wait, and a partial application needs the full remaining type.
 let neutral : bytes -> u32 -> u32 -> bool -> u32 :=
   | b fn value more -> (
     let ty    := second b fn;
     let next  := third b ty;
-    let names := match tag_of b fn with
-      | 105 -> third b fn
-      | _   -> 0;
     let term  := substitution.apply b (first b fn) value;
     let _     := ledger.application b value term;
     let entry := match can_wait b next more with
-      | true  -> pending b term next (bind_argument b ty value names)
-      | false -> (
-        let result := match names with
-          | 0 -> substitution.instance b ty value
-          | _ -> substitution.subst b (bind_argument b ty value names) next;
-        typed b term result
-      );
+      | true  -> pending b term next (bind_argument b ty value (held b fn))
+      | false -> typed b term (result_type b fn value);
     let _ := match tag_of b ty with
       | 17 when 0 < tag_of b (second b entry) - 17 -> trust.instantiated b term
       | _                                          -> 0;
@@ -102,20 +112,25 @@ let with_method : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       )
   )
 
-// Stop at a function argument. Substituting it can reveal another
-// redex, so compute it before accepting more inputs and keep the
-// resource boundary of higher-order calls. Stop at computed heads and
-// partial applications that escape as well.
-let reduce_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b env fn arg result more -> (
+// Here the next body is a lambda and the argument is not. For a plain
+// explicit input we already know that follows holds. Otherwise opening
+// the result may itself reveal a function type.
+let extend_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env fn arg body -> (
     let head := first b fn;
-    let body := third b (clause b head);
-    match tag_of b body with
-      | _ when tag_of b arg = 12 -> finish b env head arg result body
-      | 12 when more -> match follows b (second b fn) result with
-        | true  -> typed b (node b 92 0 head arg body) result
-        | false -> finish b env head arg result body
-      | _            -> finish b env head arg result body
+    let ty   := second b fn;
+    let next := third b ty;
+    match tag_of b next with
+      | 11 when plain_input b (first b next) -> (
+        let names := bind_argument b ty arg (held b fn);
+        pending b (node b 92 0 head arg body) next names
+      )
+      | _ -> (
+        let result := result_type b fn arg;
+        match follows b ty result with
+          | true  -> typed b (node b 92 0 head arg body) result
+          | false -> finish b env head arg result body
+      )
   )
 
 // At an inferred input, filled_call already holds the explicit argument

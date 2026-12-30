@@ -570,8 +570,8 @@ motives and methods. Suite 35 tests two 80-addition folds and a step capturing a
 [Type comparisons](../lyren/compiler/dependent/specialize.md#sharing-during-checking)
 release scratch so Hall and interpolation export with their proofs.
 Suite 20 checks [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
-and [neutral calls](../lyren/compiler/dependent/implicits.md#calls-of-neutral-functions).
-The CLI exports `followers.lyr`, `roots.lyr` and the
+and [their domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions).
+The CLI exports followers, roots, monads, lists, stable and the
 [range proof and two transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set).
 
 For [nested function types](../tests/compiler/evidence/usages.md#nested-function-types)

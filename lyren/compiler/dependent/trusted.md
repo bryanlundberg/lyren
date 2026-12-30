@@ -228,9 +228,9 @@ only when the kernel has verified that children precede parents.
 The wide arena has 1,024 slots for derivations and 512 for formation.
 Each table checks the full term address. A formation result, a permanent
 type or a constant universe encoded by its level lasts for one recheck.
-A scratch type lasts one round. [Call replay](kernel_calls.lyr) checks the
-saved result before rebuilding the call. It starts a fresh round before
-reusing space from a large check of the result, an input or its instance.
+A scratch type lasts one round. A [value check](kernel.lyr) needs only its
+verdict. If it uses over 1/32 of the remaining records, [replay](kernel_calls.lyr)
+starts a fresh round before reusing them. All inputs predate the check.
 
 On a formation miss, the kernel can use a derivation of `t : type k`
 for the same closed t. Only the code `sort_code + k` establishes that
@@ -285,8 +285,8 @@ all bindings, by key. The occurrence still names `f` and the type of this use.
 
 Partial applications that escape get normal values. Function arguments, named
 arguments, computed heads and choices of clauses stop the prefix.
-A [neutral call](implicits.md#calls-of-neutral-functions) can delay opening
-its type. The kernel still sees every application.
+Both neutral and [transparent calls](implicits.md#calls-of-transparent-functions)
+can open just the next domain. The kernel still checks every argument.
 
 An induction over [nested types](sums.md#nested-types) is a function of its methods too.
 Each of them stays in the induction that comes out, so its call leaves no record (32) and
@@ -635,7 +635,7 @@ a unit that should fail.
   also hides the use in the
   [normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form).
 - **Completeness.** The kernel checks the declarations and calls that it finds among the
-  records. `read_unit`, `check_unit` and [`reduce_call`](calls.lyr) have to hand
+  records. `read_unit`, `check_unit` and [`finish`](calls.lyr) have to hand
   over all of them. A delayed call records the prefix arguments and one final
   result. The kernel reconstructs the intermediate calls in scratch space.
 - **Names.** The elaborator checks duplicate declarations and resolves
