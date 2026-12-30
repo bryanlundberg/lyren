@@ -447,9 +447,9 @@ sum, a signed start test and a different end.
 ## Shortened length
 
 In [shortened_window](modules/shortened_window.coda), `last` and `reverse`
-check `15 < n` and `x < n - 15` in either order. The subtraction is exact
-on every path reaching the return, so `x + 15 < n`. A signed comparison
-of x or a different end for the subtraction breaks the proof.
+check `15 < n` and `x < n - 15` in either order. See the [runs](access_actions.txt).
+The subtraction is exact on every path reaching the return, so `x + 15 < n`.
+A signed comparison of x or a different end for the subtraction breaks the proof.
 
 In `outer` both subtractions precede the guards. The earlier bound on
 `n - 15` need not say anything useful. At the reads of that value the
