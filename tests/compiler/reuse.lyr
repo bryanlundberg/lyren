@@ -1,7 +1,7 @@
 // Take the pass of a suite from an earlier run that gave it the same bytes.
 //
-// The suites of inputs.lyr run in DIR/tree or DIR/tree-N, with only the files they may
-// read. The key of a suite is the SHA-256 of what it can see: this tree, the tools of
+// The suites of inputs.lyr run in DIR/tree, DIR/cases or DIR/tree-N.
+// The key of a suite is the SHA-256 of what it can see: this tree, the tools of
 // suite 0, the parts of its source and the system. If it takes in a module of the full
 // dialect, it sees the S0 of those modules but not the tools that wrote it.
 // The file of results has a line for each pass, its key and its suite. A failure
@@ -35,6 +35,12 @@ let preparation := (
   | with_modules
 )
 
+let view := (
+  | all_modules
+  | named_only
+  | individual
+)
+
 // Call this once suite 0 has passed, since its tools are part of each key.
 let {super} settle : board -> u32 :=
   | b -> match prepare_for b 0 no_tree with
@@ -58,12 +64,20 @@ let is_asked : board -> u32 -> bool :=
 
 let settle_tree : board -> bool -> u32 :=
   | b lower -> (
-    let _ := initialize_driver 0;
-    let _ := step (program_bytes "mkdir") (arg ("tree", no_args)) "reuse.out";
-    let _ := copy 0 (append_bytes (inputs.sources 0) "bind link lower");
-    let _ := prune (inputs.prune 0);
-    let _ := copy 0 inputs.documents;
-    let _ := graph_trees b;
+    let _      := initialize_driver 0;
+    let _      := step (program_bytes "mkdir") (arg ("tree", no_args)) "reuse.out";
+    let _      := copy 0 (append_bytes (inputs.sources 0) "bind link lower");
+    let _      := prune (inputs.prune 0);
+    let _      := copy 0 inputs.documents;
+    let _      := graph_trees b;
+    let shared := shared_views b 0 (false, false);
+    let (_, cases) := shared;
+    let _ := match cases with
+      | false -> 0
+      | true  -> (
+        let _ := link_inputs "tree" "cases";
+        keep_cases "cases"
+      );
     let _ := match lower with
       | true  -> lower_modules b
       | false -> 0;
@@ -71,7 +85,7 @@ let settle_tree : board -> bool -> u32 :=
     let board (wishes := wishes (results := results, ..), ..) := b;
     match size results with
       | 0 -> 0
-      | _ -> look_up b results lower
+      | _ -> look_up b results lower shared
   )
 
 // Keep the two private sets disjoint. Select processor fixtures only after
@@ -84,13 +98,42 @@ let graph_trees : board -> u32 :=
         let root := root_name inputs.verifier;
         let _    := link_inputs "tree" root;
         let _    := prune (inputs.prune_passes root);
-        copy inputs.verifier (inputs.shader_sources 0)
+        let _    := copy inputs.verifier (inputs.shader_sources 0);
+        keep_cases root
       );
     let _ := prune (inputs.prune_verifier 0);
     let _ := match is_asked b inputs.pass_suite with
-      | true  -> link_inputs "tree" (root_name inputs.pass_suite)
-      | false -> 0;
+      | false -> 0
+      | true  -> (
+        let root := root_name inputs.pass_suite;
+        let _    := link_inputs "tree" root;
+        keep_cases root
+      );
     prune (inputs.prune_passes "tree")
+  )
+
+// Hash each shared directory once, only if a selected suite uses it.
+let shared_views : board -> u32 -> (bool, bool) -> (bool, bool) :=
+  | b i seen -> match i = suites_of b with
+    | true  -> seen
+    | false -> (
+      let (full, cases) := seen;
+      let next := match is_asked b i with
+        | false -> seen
+        | true  -> match view_of i with
+          | all_modules -> (true, cases)
+          | named_only  -> (full, true)
+          | individual  -> seen;
+      shared_views b (i + 1) next
+    )
+
+// Take names from the remaining tables of this view alone. An unrelated
+// suite being selected must not change the set or the key.
+let keep_cases : bytes -> u32 :=
+  | root -> (
+    let _     := prune (inputs.prune_machine root);
+    let tests := append_bytes root "/tests/compiler/coda/";
+    named_modules tests (append_bytes tests "graph/modules")
   )
 
 let prune : bytes -> u32 :=
@@ -151,16 +194,19 @@ let copy : u32 -> bytes -> u32 :=
 let {super} tree : u32 -> bytes :=
   | i -> below (root_name i)
 
-let root_name : u32 -> bytes :=
-  | i -> match separate_tree i with
-    | false -> "tree"
-    | true  -> append_bytes "tree-" (digits i)
-
-let separate_tree : u32 -> bool :=
+let view_of : u32 -> view :=
   | i -> match true with
-    | _ when i = inputs.verifier   -> true
-    | _ when i = inputs.pass_suite -> true
-    | _                            -> 0 < size (inputs.processor i)
+    | _ when i = inputs.verifier           -> individual
+    | _ when i = inputs.pass_suite         -> individual
+    | _ when 0 < size (inputs.processor i) -> individual
+    | _ when inputs.named_cases i          -> named_only
+    | _                                    -> all_modules
+
+let root_name : u32 -> bytes :=
+  | i -> match view_of i with
+    | all_modules -> "tree"
+    | named_only  -> "cases"
+    | individual  -> append_bytes "tree-" (digits i)
 
 let processor_trees : board -> u32 -> bool -> u32 :=
   | b i ready -> match true with
@@ -212,40 +258,57 @@ let link_inputs : bytes -> bytes -> u32 :=
 let link_files : bytes -> argv -> u32 :=
   | to files -> step (program_bytes "cp") (arg ("-lt", arg (to, files))) "reuse.out"
 
-// A program names its fixtures in a table or as a literal. Keep every
+let fixtures := "tree/tests/compiler/coda/graph/modules"
+
+// A suite names its fixtures in a table or as a literal. Keep every
 // matching word, including false positives. An unlisted module is absent
 // from the working tree as well as the key, so opening it fails.
 let named_modules : bytes -> bytes -> u32 :=
   | tests modules -> (
     let paths := arg (program_bytes "basename", path_args "-a -s .coda {} +" 0);
-    let names := arg ("*.coda",  arg ("-exec", paths));
-    let find  := arg ("modules", arg ("-name", names));
+    let names := arg ("*.coda", arg ("-exec", paths));
+    let find  := arg (fixtures, arg ("-name", names));
     let _     := step (program_bytes "find") find "fixtures";
     let words := arg ("-rhoE", arg ("[a-zA-Z0-9_]+", arg (tests, no_args)));
     let grep  := program_bytes "grep";
     let _     := step grep words "tokens";
     let _     := step (program_bytes "sort") (path_args "-u tokens" 0) "words";
     let _     := step grep (path_args "-Fx -f words fixtures" 0) "used";
-    link_files modules (module_paths (text "used") 0)
+    link_modules modules (text (alloc 65536) "used") 0 no_args 0
   )
 
-let module_paths : bytes -> u32 -> argv :=
-  | names at -> match list_entry_at names at with
-    | no_entry -> no_args
+// spawn limits the packed arguments to 32768 bytes. Leave room for the
+// executable, the working directory and the destination in every batch.
+let link_modules : bytes -> bytes -> u32 -> argv -> u32 -> u32 :=
+  | to names at files used -> match list_entry_at names at with
+    | no_entry -> link_files to files
     | one_entry (name, next) -> (
-      let file := append_bytes "modules/" (append_bytes name ".coda");
-      arg (file, module_paths names next)
+      let file  := append_bytes fixtures (append_bytes "/" (append_bytes name ".coda"));
+      let total := used + size file + 1;
+      match 24576 < total with
+        | false -> link_modules to names next (arg (file, files)) total
+        | true  -> (
+          let _ := link_files to files;
+          link_modules to names next (arg (file, no_args)) (size file + 1)
+        )
     )
 
-let look_up : board -> bytes -> bool -> u32 :=
-  | b results lower -> (
+let look_up : board -> bytes -> bool -> (bool, bool) -> u32 :=
+  | b results lower shared -> (
+    // The scheduler is idle during lookup. Each read copies out its prefix
+    // so all the sums can share the board's 64 KiB log buffer.
+    let board (text := buf, ..) := b;
     let sums := program_bytes "sha256sum";
-    let _    := sum_files sums "tree";
+    let (all, named) := shared;
+    let full := match all with
+      | true  -> tool_sums buf "tree"
+      | false -> "";
+    let cases := match named with
+      | true  -> tool_sums buf "cases"
+      | false -> "";
     let kept := match lower with
       | false -> ""
-      | true  -> module_sums 0;
-    let files := append_bytes "tree.sums " (inputs.basic_tools 0);
-    let _     := step sums (path_args files 0) "tools.sums";
+      | true  -> module_sums buf 0;
     // A system without one of these files has no line for it.
     let pid := start (arg (sums, inputs.system 0)) "system.sums";
     let _   := wait_process pid;
@@ -253,10 +316,19 @@ let look_up : board -> bytes -> bool -> u32 :=
     let grep  := arg (program_bytes "grep", path_args "-owm1 avx2 /proc/cpuinfo" 0);
     let pid   := start grep "processor";
     let _     := wait_process pid;
-    let host  := append_bytes (text "system.sums") (text "processor");
-    let names := key_files b (text "tools.sums", host) kept 0;
+    let host  := append_bytes (text buf "system.sums") (text buf "processor");
+    let names := key_files b (full, cases, host) kept 0;
     let _     := step sums (path_args names 0) "keys";
-    take b (text "keys") (lines_of results) 0 0
+    take b (text buf "keys") (lines_of results) 0 0
+  )
+
+let tool_sums : bytes -> bytes -> bytes :=
+  | buf root -> (
+    let sums := program_bytes "sha256sum";
+    let _    := sum_files sums root;
+    let list := append_bytes (append_bytes root ".sums ") (inputs.basic_tools 0);
+    let _    := step sums (path_args list 0) "tools.sums";
+    text buf "tools.sums"
   )
 
 // Write the SHA-256 of each file in the directory DIR/name to DIR/name.sums, by path.
@@ -272,14 +344,11 @@ let sum_files : bytes -> bytes -> u32 :=
     expect_exit pid 0 (append_bytes "sort " list)
   )
 
-let text : bytes -> bytes :=
-  | name -> (
-    let region := alloc 65536;
-    slice region 0 (checked (read_file (below name) region) name)
-  )
+let text : bytes -> bytes -> bytes :=
+  | buf name -> slice buf 0 (checked (read_file (below name) buf) name)
 
 // Write what the key of each suite stands for to a file of its own. Return their names.
-let key_files : board -> (bytes, bytes) -> bytes -> u32 -> bytes :=
+let key_files : board -> (bytes, bytes, bytes) -> bytes -> u32 -> bytes :=
   | b shared lowered i -> match i = suites_of b with
     | true  -> ""
     | false -> match is_asked b i with
@@ -288,10 +357,15 @@ let key_files : board -> (bytes, bytes) -> bytes -> u32 -> bytes :=
         let _    := require (only_tools (needs i)) "a suite with inputs has needs";
         let name := append_bytes "key." (digits i);
         let (_, parts) := members i;
-        let (tools, host) := shared;
-        let seen  := append_bytes scheme (append_bytes (tool_sums i tools) host);
+        let board (text := buf, ..) := b;
+        let (full, cases, host) := shared;
+        let tools := match view_of i with
+          | all_modules -> full
+          | named_only  -> cases
+          | individual  -> tool_sums buf (root_name i);
+        let seen  := append_bytes scheme (append_bytes tools host);
         let known := match true with
-          | _ when i = inputs.pass_suite  -> append_bytes seen (module_sums i)
+          | _ when i = inputs.pass_suite  -> append_bytes seen (module_sums buf i)
           | _ when inputs.takes_lowered i -> append_bytes seen lowered
           | _                             -> seen;
         // Include the implicit host calls, in the order used by compose_in.
@@ -299,24 +373,12 @@ let key_files : board -> (bytes, bytes) -> bytes -> u32 -> bytes :=
         append_bytes (append_bytes name " ") (key_files b shared lowered (i + 1))
       )
 
-let module_sums : u32 -> bytes :=
-  | i -> (
+let module_sums : bytes -> u32 -> bytes :=
+  | buf i -> (
     let name := inputs.lowered i;
     let _    := sum_files (program_bytes "sha256sum") name;
-    text (append_bytes name ".sums")
+    text buf (append_bytes name ".sums")
   )
-
-let tool_sums : u32 -> bytes -> bytes :=
-  | i full -> match separate_tree i with
-    | false -> full
-    | true  -> (
-      let sums := program_bytes "sha256sum";
-      let root := root_name i;
-      let _    := sum_files sums root;
-      let list := append_bytes (append_bytes root ".sums ") (inputs.basic_tools 0);
-      let _    := step sums (path_args list 0) "private.sums";
-      text "private.sums"
-    )
 
 // Another need would leave files that are in no key.
 let only_tools : bytes -> bool :=
@@ -325,25 +387,26 @@ let only_tools : bytes -> bool :=
     | _ -> false
 
 // The passes so far. There are none before the first run has made the file. A file that
-// is too long fails no run, but it is of no use any more.
-let lines_of : bytes -> bytes :=
+// is too long fails no run, but it is of no use any more. Carry the length
+// with the buffer to avoid a second copy of up to 1 MiB in the runner.
+let lines_of : bytes -> (bytes, u32) :=
   | results -> (
     let region := alloc 1048576;
     let n      := read_file results region;
     match n with
-      | _ when n = 0 - 2  -> ""
+      | _ when n = 0 - 2  -> ("", 0)
       | _ when n = 0 - 27 -> (
         let _ := show results;
         let _ := show " is longer than 1 MiB, so its passes do not count\n";
-        ""
+        ("", 0)
       )
-      | _                 -> slice region 0 (checked n results)
+      | _                 -> (region, checked n results)
   )
 
 let key_size := 64
 
 // Give each suite its key, in the order of key_files.
-let take : board -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let take : board -> bytes -> (bytes, u32) -> u32 -> u32 -> u32 :=
   | b sums lines i at -> match i = suites_of b with
     | true  -> 0
     | false -> match is_asked b i with
@@ -354,7 +417,7 @@ let take : board -> bytes -> bytes -> u32 -> u32 -> u32 :=
         let _      := match has_pass lines sums at suffix 0 false with
           | true  -> found b i
           | false -> 0;
-        take b sums lines (i + 1) (next_line sums at)
+        take b sums lines (i + 1) (next_line sums (size sums) at)
       )
 
 let keep_key : board -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -368,18 +431,23 @@ let keep_key : board -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Only a complete pass for this suite counts. A malformed or truncated
 // record for this key also supersedes the previous pass.
-let has_pass : bytes -> bytes -> u32 -> bytes -> u32 -> bool -> bool :=
-  | lines sums at suffix line last -> match line = size lines with
-    | true  -> last
-    | false -> (
-      let next := next_line lines line;
-      let keep := match same_key lines line sums at 0 with
-        | false -> last
-        | true  -> match next - line = key_size + size suffix with
-          | false -> false
-          | true  -> same_end lines (line + key_size) suffix 0;
-      has_pass lines sums at suffix next keep
-    )
+let has_pass : (bytes, u32) -> bytes -> u32 -> bytes -> u32 -> bool -> bool :=
+  | history sums at suffix line last -> (
+    let (lines, end) := history;
+    match line = end with
+      | true  -> last
+      | false -> (
+        let next     := next_line lines end line;
+        let expected := key_size + size suffix;
+        let keep     := match true with
+          | _ when next - line < key_size -> last
+          | _ when same_key lines line sums at 0 -> match next - line = expected with
+            | false -> false
+            | true  -> same_end lines (line + key_size) suffix 0
+          | _                                    -> last;
+        has_pass history sums at suffix next keep
+      )
+  )
 
 let same_end : bytes -> u32 -> bytes -> u32 -> bool :=
   | lines start suffix k -> match k = size suffix with
@@ -396,11 +464,11 @@ let same_key : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
       | true  -> same_key lines line sums at (k + 1)
       | false -> false
 
-let next_line : bytes -> u32 -> u32 :=
-  | lines at -> match true with
-    | _ when at = size lines      -> at
+let next_line : bytes -> u32 -> u32 -> u32 :=
+  | lines end at -> match true with
+    | _ when at = end             -> at
     | _ when get (lines, at) = 10 -> at + 1
-    | _                           -> next_line lines (at + 1)
+    | _                           -> next_line lines end (at + 1)
 
 // A suite that is taken as passed gets no time, as the order of the rest depends on it.
 let found : board -> u32 -> u32 :=

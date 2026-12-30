@@ -161,9 +161,13 @@ matching key must say exactly `KEY suite N` with the expected suite number
 and a final line feed. A failed, malformed or truncated row with that key
 supersedes the previous pass.
 
-The shared copy is `DIR/tree`. The following graph suites build and run in
-separate copies. Each key covers the copy that the suite uses.
+The machine tests (55 and 64) and the suites that enumerate graph modules
+(86 and 89) use `DIR/tree`. It keeps every processor and every graph module,
+including new files that no table mentions. The following suites build and
+run in smaller copies. Each key covers the copy that the suite uses.
 
+- Suites 2, 62, 80, 82, 83 and 85 share `DIR/cases`. They keep the wire,
+  ownership and component tests. Suites 82 and 85 build the x64 target.
 - The [verifier](../coda/graph/verify.lyr) builds the SPIR-V compiler and
   shader examples. Only `DIR/tree-3` has `coda/spirv`, the selected sources
   from `lyren/std/shader`, `verify.lyr`, `team.lyr`, `kernels.txt`, `spirv.txt`
@@ -173,6 +177,11 @@ separate copies. Each key covers the copy that the suite uses.
   `scales`, and `passes.txt`. Suite 51 reads the same table in the checkout
   and always runs when selected.
 
+These three copies keep only x64 under `coda/arch` and only the wrapper and
+stack size tables from the machine tests. Each collects graph module names
+from its own remaining tests. A module named only by a machine table can
+therefore change without invalidating any of these passes.
+
 The [Linux targets](../coda/linux/README.md) and the [board](../coda/board/README.md)
 each build and run in `DIR/tree-N` for suite N. This includes the x64 programs
 and vectors (69 and 87) in the native job. Each key hashes the same directory
@@ -181,15 +190,14 @@ under `coda/arch` and only the wrapper and stack size tables from the machine
 tests. Processor trees keep the wire writers `builder.lyr` and `literals.lyr`.
 They omit the other wire tests and the ownership and component tests before
 collecting graph module names. Fixtures used only there stay out of the processor
-keys and working directories. The suites that read them use the shared copy.
-These views share files by hard link inside DIR. Keep the inputs
-read-only in the suites and write outputs in the suite directories.
+keys and working directories. These views share files by hard link inside DIR.
+Keep the inputs read-only and write outputs in the suite directories.
 
-These suites open graph modules by name. The runner keeps every module whose
-name occurs as a word in the remaining Coda tests, even in comments. Use a
+Suites in the smaller copies open graph modules by name. The runner keeps
+every module named by a word in the remaining Coda tests, even in comments. Use a
 literal name of letters, digits and underscores in a table or the suite.
-A missing input fails when the suite tries to read it. Suites 86 and 89
-enumerate modules, so they always see the complete set of graph modules.
+A missing input fails when the suite tries to read it. Keep any new suite
+that discovers files by listing the directory on `DIR/tree`.
 
 Only when a selected suite needs modules of the full dialect does the runner lower
 the shared modules once into `DIR/lowered`. Suite 52 gets `DIR/pass-tools/lowered`
@@ -207,12 +215,14 @@ invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
 invalidates only suite 3. Changing shared S0 also invalidates processor passes.
 
 The probe also changes an AArch64 source and adds a fixture named only by the
-machine tests. Suites 74 and 88 lose their passes while RISC-V suite 76 and
-x64 suites 69 and 87 keep theirs. Editing the x64 register bank invalidates
-both x64 passes and leaves the other processors alone. Changes to the
-ownership and wire tables invalidate suite 2 while
-the processor and board passes survive. Editing the shared graph fixture
-`basics.coda` invalidates all five processor passes in the probe.
+machine tests. Suites 55, 64, 74, 86, 88 and 89 lose their passes. The suites
+in `cases`, the verifier, pass tests, RISC-V and x64 keep theirs. Adding an
+unlisted module alone also invalidates suites 86 and 89. Editing the x64
+register bank invalidates suites 69, 82, 85 and 87 and leaves the other
+processors alone. Changes to the ownership and wire tables invalidate suite 2
+while the processor and board passes survive. Editing the shared graph fixture
+`basics.coda` invalidates suites 2, 3, 52 and all five processor passes in the
+probe. The test of malformed rows fills the results file to the 1 MiB limit.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its
