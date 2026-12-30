@@ -170,7 +170,9 @@ one gives zero. A factor of 2^n on either side of Mul gives a 32-bit
 left shift. The result replaces the lower operand. Multiplying by one
 therefore needs at most a register move. The segment still charges every
 original record. Other operations use a 12-bit immediate where possible
-and registers otherwise. Swap moves values
+and registers otherwise. For Add and Sub, a right operand from
+−4095 to −1 modulo 2^32 becomes the positive immediate of the opposite
+operation. Eq and unsigned Lt keep the original value. Swap moves values
 between the two registers. Drop of an uncached slot only lowers the
 virtual top. A push that needs a tenth position first stores the
 lowest one. Before a header, a self-checked record or a record that
@@ -233,6 +235,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | a | A zero byte gives A and a nonzero byte gives B after Dup |
 | b | A zero byte jumps to an empty Zero and traps. A nonzero byte exits 0 |
 | c | Read A and write GFEDC, two zero bytes and BA across three flushes |
+| d | Read A and write five ones for unsigned Lt and wrapping Add and Sub at −4095 and −4096 |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
