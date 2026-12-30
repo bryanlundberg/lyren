@@ -155,7 +155,10 @@ instance. A guest failure rejects with an Error containing the transcript.
 A trap in the calling thread propagates as a `WebAssembly.RuntimeError`.
 If the guest wrote a final `fault:` line before trapping, the generated
 host appends that line to the engine message. For example, a program
-that exhausts the bounded array space can report `fault: array space full`.
+that exhausts the bounded array space with a fixed buffer can report
+`fault: array space full`. When a growable vec needs a larger buffer
+on the [checked machine](../../generate/vecs.md#runtime), push and
+reserve can instead return `oom` and leave the old contents intact.
 Earlier log lines stay out of the message. A [Worker](workers.md) sends
 the message back to the parent, which rejects with an `Error`.
 

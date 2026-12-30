@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-The [poll host](../lyren/build/web/poll.md) now preserves the final fault line on a trap in the caller or a Worker. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,poll}.test.mjs`. The [array growth probe](../tests/compiler/wasm/poll/trap.lyr) reaches the checked array limit before filling most of a [Worker snapshot](../.x/bench/wasm_async.md#worker-snapshots). Next, separate array capacity from the cost of copying dense snapshots. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+The [checked machine](../lyren/generate/vecs.md#runtime) now returns `oom` on a refused vec buffer and preserves the old vec and quota. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,blocks}.test.mjs` for [retries](../tests/compiler/wasm/poll/backing.lyr) and [fixed buffer traps](../tests/compiler/wasm/poll/trap.lyr). Next, check backing refusals in the separate program allocator. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

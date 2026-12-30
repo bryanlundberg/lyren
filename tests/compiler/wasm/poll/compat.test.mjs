@@ -30,18 +30,32 @@ const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
 const incompatible = /incompatible Lyren async host/i
 
 for (const mode of ['poll', 'workers']) {
+  test(mode + ' refuses vec growth without charging for missing storage', async () => {
+    const name = mode + 'Backing'
+    const wasm = build(name, mode, source('backing'))
+    const { run } = await driver(name)
+    const start = n => run({ wasm, imports: { count: () => n } })
+    assert.equal(await start(3),
+      'value (ok (), 4, 4, some 91, ok (), ok (), 8192, ok (), 4096)\n')
+    // The first vec spent 8191 slots. Both attempts to get 8192 more
+    // fit the quota but lack backing. Two smaller requests consume
+    // the remaining quota by using the same 4096-word block in turn.
+    assert.equal(await start(4096),
+      'value (err (91, oom), 4096, 4096, some 1, err oom, ok (), 4096, ok (), 4096)\n')
+  })
+
   test(mode + ' keeps the runtime fault when a resumed guest traps', async () => {
     const name = mode + 'Trap'
     const wasm = build(name, mode, source('trap'))
     const { run } = await driver(name)
     const start = (count, maxWorkers = 0) => run({ wasm, maxWorkers, imports: { count } })
-    assert.equal(await start(() => 3), 'log before\nvalue 3\n')
+    assert.equal(await start(() => 0), 'log before\nvalue 0\n')
     const reason = new WebAssembly.RuntimeError('host')
     await assert.rejects(start(() => Promise.reject(reason)), error => error === reason)
     assert.equal(reason.message, 'host')
 
-    // 16,385 u32s cannot fit in the checked machine's 64 KiB array space.
-    const large = () => 16385
+    // The fixed buffer alone would take all 64 KiB, leaving no room for its header.
+    const large = () => 1
     const fault = /fault: array space full$/
     await assert.rejects(start(large), error => {
       assert.ok(error instanceof WebAssembly.RuntimeError)

@@ -332,13 +332,24 @@ buffer moved: it only lacks free blocks whose words it never took. `buffer_new`,
 this. The capacity and the slots of the arena stay the same, and a test has a block for
 each buffer.
 
-A machine of a test has 64 KiB for all blocks, that of a user [158 MB](program.md) for
-the blocks and the built texts. Without room a test ends with `fault: array space full`
-and a program with `Not completed: the array space is full`. A block takes a power of
-two of words and its header. In a test the old and the new buffer live together for a
-moment, so a vec of words grows to 4,096 elements. For a user it grows to 33,554,432,
-or to half of that if its buffer is not the last block. Three words for each element let
-it grow to 8,388,608, and one byte to 134,217,728.
+The checked machine for placement replay and [poll](../build/web/poll.md)
+has 64 KiB for all blocks. Each block takes a power of two words and its
+header. When a vec grows, both buffers must fit at once. Before charging
+the provider, [grant_room](runtime_events.lyr) looks for a free block of
+the requested size or room for a fresh one. If neither fits, reserve
+returns `err oom` and push returns its element with `oom`. The old vec
+and quota stay intact. Creating a fixed buffer can still trap.
+
+In the [poll example](../../tests/compiler/wasm/poll/backing.lyr), a vec
+of 4,096 words has spent 8,191 slots. The next 8,192-word block cannot
+fit. After two refusals the remaining 8,192 slots still pay for two
+successive 4,096-word buffers that reuse the same space.
+
+A [native program](program.md) has 158 MB for blocks and built texts.
+A vec of words grows to 33,554,432 elements, or half of that if its
+buffer is not the last block. Three words per element let it grow to
+8,388,608, and one byte to 134,217,728. Running out of room still ends
+the program with `Not completed: the array space is full`.
 
 Ending a program here is a gap in this generator. Under
 [chapter 25](../.x/spec/25-placement.md#backing-storage) the push must
