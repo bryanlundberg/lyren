@@ -26,7 +26,7 @@ let env.package.machine.tables
 
 let env.package.machine.tests
 
-let env.package.machine.constants
+let env.package.arch.dispatch
 
 let env.package.machine.pairs
 
@@ -454,7 +454,7 @@ let repeat_head : bytes -> u32 -> u32 -> u32 -> u32 :=
     | on_value (last, invert, taken, rest) -> (
       let v := cells.load b (last + 2);
       let (way, _)   := code.first_edge b last;
-      let next   := is_number b v (cells.load4 b (way - 4)) to;
+      let next   := dispatch.is_number b v (cells.load4 b (way - 4)) to;
       let w      := branches.jump_if encoder.equal;
       let branch := match invert with
         | false -> w
@@ -497,8 +497,8 @@ let head_switch : bytes -> u32 -> u32 -> u32 -> u32 -> header :=
         | true  -> match tests.free_literals b first (last - 6) v with
           | false -> keep_jump
           | true  -> (
-            let yes := way_for b 1 way 2;
-            let no  := way_for b 0 way 2;
+            let yes := dispatch.way_for b 1 way 2;
+            let no  := dispatch.way_for b 0 way 2;
             choose_head b follower true last yes no
           )
       | forms.value -> match tests.free_literals b first last v with
@@ -626,41 +626,42 @@ let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b follower v way left to -> match left with
-    | 1 -> last_edge b follower way to
+    | 2 -> (
+      let next := dispatch.is_number b v (cells.load4 b (way - 4)) to;
+      two_ways b follower encoder.equal way (code.after_edge b way) next
+    )
     | _ -> (
-      let n    := cells.load4 b (way - 4);
-      let next := is_number b v n to;
-      let w    := branches.jump_if encoder.equal;
-      let (following, rest) := code.next_edge b way left;
-      match rest with
-        | 1 -> two_ways b follower w way following next
-        | _ -> case_edge b w way next |> cases b follower v following rest
+      let (next, misses) := tree b v way (left - 1) 0 to;
+      dispatch.resolve b misses next
+        |> last_edge b follower (dispatch.default_edge b way (left - 1))
     )
 
-// Compare the value of a switch with a number.
-let is_number : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v n to -> match n with
-    | _ when constants.is_known b v ->
-      values.literal b v bank.spare to
-        |> encoder.change_number b words.eq 0 (encoder.register bank.spare) n
-    | 0 -> compute.zero b 0 v to
-    | _ -> encoder.change_number b words.eq 0 (values.place b v) n to
+let tree : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v way count misses to -> match count with
+    | 0 -> (to, misses)
+    | _ -> match dispatch.plan b v way count with
+      | dispatch.split (half, middle)    -> (
+        let key   := cells.load4 b (middle - 4);
+        let start := dispatch.is_number b v key to
+          |> branches.wait b (branches.unless encoder.less) 0;
+        let (end, pending) := tree b v way half misses start;
+        let right := branches.wait b branches.jump pending end;
+        let _     := branches.aim b (start - 4) right;
+        tree b v middle (count - half) (right - 4) right
+      )
+      | dispatch.group (used, following) -> (
+        let (w, guard, next) := dispatch.test b v way used to;
+        let end := case_edge b w way next;
+        let _   := dispatch.resolve b guard end;
+        tree b v following (count - used) misses end
+      )
 
 // A switch on the comparison in front of it, which gives 1 or 0.
 let on_flags : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b follower at to -> (
     let (condition, next) := compute.compare b (at - 6) to;
     let (way, left)       := code.first_edge b at;
-    let yes := way_for b 1 way left;
-    let no  := way_for b 0 way left;
+    let yes := dispatch.way_for b 1 way left;
+    let no  := dispatch.way_for b 0 way left;
     two_ways b follower (branches.jump_if condition) yes no next
   )
-
-let way_for : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n way left -> match left with
-    | 1 -> way
-    | _ when cells.load4 b (way - 4) = n -> way
-    | _ -> (
-      let (following, rest) := code.next_edge b way left;
-      way_for b n following rest
-    )

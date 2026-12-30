@@ -525,6 +525,17 @@ most 13 bytes, the change of room 7 and the jump 5. Together these take at
 most 121 bytes of the 127 that the branch can skip. Longer plans and
 functions that can need repairs keep the four-byte displacement.
 
+[Switches](dispatch.lyr) with eight or more keys split at the signed middle key
+unless the first group already covers half the keys rounded down. A miss in the
+lower half jumps to the same default edge as a miss in the upper half. Only
+edges with the same target and the same argument values can share a test.
+For a run from `a` to `b`, the unsigned comparison `x - a <= b - a` excludes
+values below `a` even when the run crosses zero. For three or more keys in
+0 through 63 with gaps and a selector in a register, a mask tests membership.
+The unsigned guard matters because `bt` would otherwise treat 73 like 9.
+[Dispatch](../../../tests/compiler/coda/graph/modules/dispatch.coda) checks
+that distinction and passes different arguments to one block.
+
 On a backward jump to a pure two-way `switch` header (at most a fused comparison and
 eight unspotted literals, with no fuel charges) whose back-edge into the loop needs
 no moves or room changes, [lower.lyr](lower.lyr) can repeat the test in place of the
