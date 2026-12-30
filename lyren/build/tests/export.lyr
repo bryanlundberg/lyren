@@ -3,7 +3,7 @@
 // multi-module units and CLI error handling.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, size)
 
 let export_checks : u32 -> u32 -> u32 :=
   | dir driver -> (
@@ -11,6 +11,7 @@ let export_checks : u32 -> u32 -> u32 :=
     let _ := sum_nat_export dir driver;
     let _ := axiom_export dir driver;
     let _ := module_export dir driver;
+    let _ := export_boundary 0;
     let _ := joint_proofs dir driver;
     let _ := replay_space driver;
     let _ := neutral_calls driver;
@@ -122,11 +123,11 @@ let joint_proofs : u32 -> u32 -> u32 :=
     let cmd    := append driver
       (literal "\tcheck\t--dependent\t--export\tjoint.out\tjoint.lyr");
     let _ := command dir cmd;
-    let b := buffer (file (join dir (literal "joint.out")));
-    let _ := ensure (contains b 0 " recover\n")         "Missing coimage proof.\n";
-    let _ := ensure (contains b 0 " member_set\n")      "Missing subset proof.\n";
-    let _ := ensure (contains b 0 " recover_members\n") "Missing composition.\n";
-    ensure (contains b 0 " control\nend ") "Missing final declaration or trailer.\n"
+    let b := file (join dir (literal "joint.out"));
+    let _ := ensure (proof_has b " recover\n")         "Missing coimage proof.\n";
+    let _ := ensure (proof_has b " member_set\n")      "Missing subset proof.\n";
+    let _ := ensure (proof_has b " recover_members\n") "Missing composition.\n";
+    ensure (proof_has b " control\nend ") "Missing final declaration or trailer.\n"
   )
 
 // Yoneda needs room for several stages of a call. Reusing a stale type
@@ -136,21 +137,21 @@ let joint_proofs : u32 -> u32 -> u32 :=
 let replay_space : u32 -> u32 :=
   | driver -> (
     let yoneda := proof_export driver "tests/dependent/theorems/yoneda.lyr";
-    let _ := ensure (contains yoneda 0 " callback\nend ") "Incomplete Yoneda export.\n";
+    let _ := ensure (proof_has yoneda " callback\nend ") "Incomplete Yoneda export.\n";
     let batch := proof_export driver "tests/dependent/cache_batch.lyr";
-    let _     := ensure (contains batch 0 " frames_ready\nend ") "Incomplete batch.\n";
+    let _     := ensure (proof_has batch " frames_ready\nend ") "Incomplete batch.\n";
     let hall  := proof_export driver "tests/dependent/theorems/hall.lyr";
-    let _     := ensure (contains hall 0 " hall\n") "Missing Hall construction.\n";
-    let _ := ensure (contains hall 0 " hall_needed\nend ") "Missing Hall converse.\n";
+    let _     := ensure (proof_has hall " hall\n") "Missing Hall construction.\n";
+    let _    := ensure (proof_has hall " hall_needed\nend ") "Missing Hall converse.\n";
     let poly := proof_export driver "tests/dependent/theorems/polynomials.lyr";
-    let _ := ensure (contains poly 0 " through_all\n") "Missing interpolation proof.\n";
-    let _ := ensure (contains poly 0 " points_spaced\nend ") "Missing final proof.\n";
+    let _ := ensure (proof_has poly " through_all\n") "Missing interpolation proof.\n";
+    let _ := ensure (proof_has poly " points_spaced\nend ") "Missing final proof.\n";
     let proof := proof_export driver "lyren/std/proof/range.lyr";
-    let _   := ensure (contains proof 0 " identify\nend ") "Missing range identity.\n";
-    let use := proof_export driver "tests/dependent/library/range.lyr";
-    let _   := ensure (contains use 0 " by_key\n")  "Missing specialized identity.\n";
-    let _   := ensure (contains use 0 " at_four\n") "Missing first transport.\n";
-    ensure (contains use 0 " read\nend ") "Missing transport computation.\n"
+    let _     := ensure (proof_has proof " identify\nend ") "Missing range identity.\n";
+    let use   := proof_export driver "tests/dependent/library/range.lyr";
+    let _     := ensure (proof_has use " by_key\n")  "Missing specialized identity.\n";
+    let _     := ensure (proof_has use " at_four\n") "Missing first transport.\n";
+    ensure (proof_has use " read\nend ") "Missing transport computation.\n"
   )
 
 // A partial application of an opaque theorem can still have many inputs.
@@ -158,17 +159,57 @@ let replay_space : u32 -> u32 :=
 let neutral_calls : u32 -> u32 :=
   | driver -> (
     let chain := proof_export driver "tests/dependent/theorems/followers.lyr";
-    let _     := ensure (contains chain 0 " konig\n")     "Missing Konig proof.\n";
-    let _     := ensure (contains chain 0 " ended\nend ") "Missing last follower.\n";
+    let _     := ensure (proof_has chain " konig\n")     "Missing Konig proof.\n";
+    let _     := ensure (proof_has chain " ended\nend ") "Missing last follower.\n";
     let roots := proof_export driver "tests/dependent/theorems/roots.lyr";
-    let _     := ensure (contains roots 0 " root_least\n") "Missing least root.\n";
-    ensure (contains roots 0 " primitive_root\nend ") "Missing final root.\n"
+    let _     := ensure (proof_has roots " root_least\n") "Missing least root.\n";
+    ensure (proof_has roots " primitive_root\nend ") "Missing final root.\n"
   )
 
-let proof_export : u32 -> bytes -> bytes :=
+let proof_export : u32 -> bytes -> u32 :=
   | driver path -> (
     let mode := literal "\tcheck\t--dependent\t--export\t-\t";
-    buffer (command 0 (cat driver mode (literal path)))
+    command 0 (cat driver mode (literal path))
+  )
+
+// Large exports live in the record store. Copying every one into the
+// command suite's arena would keep all their bytes until the suite exits.
+let proof_has : u32 -> bytes -> bool :=
+  | h text -> (
+    let _ := ensure (size text - 1 < 32768) "Invalid export marker length.\n";
+    proof_window (h + 4) (length h) text
+  )
+
+// Read from the end, where the client's declarations and the trailer
+// occur. Keep the first letters of this window for any marker that
+// crosses its left edge.
+let proof_window : u32 -> u32 -> bytes -> bool :=
+  | at left text -> match left < size text with
+    | true  -> false
+    | false -> (
+      let n     := chunk (left, 32768);
+      let start := window_at (at + left - n) 16 n;
+      let step  := n + 1 - size text;
+      match in_window (scratch 0) start step text with
+        | true  -> true
+        | false -> proof_window at (left - step) text
+    )
+
+let in_window : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b i count text -> match count with
+    | 0 -> false
+    | _ when starts b i text 0 -> true
+    | _                        -> in_window b (i + 1) (count - 1) text
+
+let export_boundary : u32 -> u32 :=
+  | _ -> (
+    let pad   := slice (doubled (literal "x")) 0 32764;
+    let whole := append (literal " first\n") pad;
+    let short := slice whole 1 (length whole);
+    let _     := ensure (proof_has whole " first\n") "Missed a split export marker.\n";
+    match proof_has short " first\n" with
+      | true  -> fail "Read past the end of an export.\n"
+      | false -> 0
   )
 
 let export_errors : u32 -> u32 -> u32 :=
