@@ -13,10 +13,8 @@ let tree_clause   := 13
 let future_prepare : bytes -> bytes -> u32 :=
   | b e -> (
     let last := load_word b 20;
-    let unit := future_node b e (tree_group + 40 * 256) 0 0;
-    let _    := mark_type e unit (prim type_unit);
     let _    := future_types e elaborate_type_base (load_word e 12);
-    future_nodes b e unit syntax_node_base last
+    future_nodes b e syntax_node_base last
   )
 
 // future t with the row of its body becomes () -> t with that row.
@@ -35,24 +33,25 @@ let future_types : bytes -> u32 -> u32 -> u32 :=
       future_types e (t + 16) last
     )
 
-let future_nodes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e unit node last -> match node < last with
+let future_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
     | false -> 0
     | true  -> (
       let _ := match node_kind b node with
-        | 7  -> future_made    b e unit node
-        | 26 -> future_awaited b e unit node
+        | 7  -> future_made    b e last node
+        | 26 -> future_awaited b e last node
         | _  -> 0;
-      future_nodes b e unit (node + 20) last
+      future_nodes b e (node + 20) last
     )
 
 // future e becomes | () -> e in the nodes of the call and of its head.
 let future_made : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e unit node -> (
+  | b e last node -> (
     let head := first_child b node;
     match coda_prelude_code b e head = word_future with
       | false -> 0
       | true  -> (
+        let unit := future_unit b e last;
         let work := next_sibling b head;
         let _    := store_word b node (tree_clauses + future_detail * 256);
         let _    := store_word b head tree_clause;
@@ -61,10 +60,21 @@ let future_made : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+// Share the first node after the parsed tree. A program without a future can
+// use the entire node arena, as in direct_limits in the CLI tests.
+let future_unit : bytes -> bytes -> u32 -> u32 :=
+  | b e last -> match last < load_word b 20 with
+    | true  -> last
+    | false -> (
+      let unit := future_node b e (tree_group + 40 * 256) 0 0;
+      let _    := mark_type e unit (prim type_unit);
+      unit
+    )
+
 // x.await calls x with (), and (future e).await is (e). That of join or race keeps its
 // form.
 let future_awaited : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e unit node -> (
+  | b e last node -> (
     let given := first_child b node;
     let work  := future_work b given;
     match true with
@@ -78,7 +88,7 @@ let future_awaited : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (type_kind e (marked_type b e given) = type_arrow) -> 0
       | _ -> (
         let _ := store_word b node tree_apply;
-        store_word b (given + 16) unit
+        store_word b (given + 16) (future_unit b e last)
       )
   )
 
