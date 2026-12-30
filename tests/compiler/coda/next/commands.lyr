@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, get, size)
 
 // Each program of program mode is a command of WASI too, see
 // lyren/coda/command.md. The engine of the Wasm suite is the host.
@@ -37,22 +37,44 @@ let run_command_program : bytes -> bytes -> u32 :=
 // entry_lane_programs.txt. The answer for these and those of beyond_engine is false.
 let made_command : bytes -> bytes -> bool :=
   | dir name -> (
-    let pair    := load_within 131072 (append_bytes dir "entry-pair");
-    let request := append_bytes dir "command-pair";
-    let _       := save request (append_bytes "PI\x02" (slice pair 1 (size pair)));
-    let module  := append_bytes dir "command.cw";
-    let _       := run dir (append_bytes dir "coda-emit") request module 0;
-    let _       := observe_file dir (append_bytes dir "check") module 0 "";
-    let _       := optimized dir "optimize" "small" module "command-opt.cw";
-    let opt     := append_bytes dir "command-opt.cw";
-    let front   := append_bytes dir "command-front";
-    let _       := save front (append_bytes "front\n" (load opt));
+    let pair := load_within 131072 (append_bytes dir "entry-pair");
+    let from := match get (pair, 1) with
+      | 82 -> 2
+      | _  -> 1;
+    let module := append_bytes dir "command.cw";
+    let _      := lower_command dir (slice pair from (size pair)) module;
+    let _      := observe_file dir (append_bytes dir "check") module 0 "";
+    let _      := optimized dir "optimize" "small" module "command-opt.cw";
+    let opt    := append_bytes dir "command-opt.cw";
+    let front  := append_bytes dir "command-front";
+    let _      := save front (append_bytes "front\n" (load opt));
     let _ := run dir (append_bytes dir "wasi") front (append_bytes dir "case.wasm") 0;
     match true with
       | _ when equal_prefix name "lane_" 5 -> false
       | _ when same name "text_scan"       -> false
       | _ when beyond_engine name          -> false
       | _                                  -> true
+  )
+
+// As in the driver, ask for checks only when the command itself needs
+// them. A recursion in the native request may use no frame on Wasm.
+let lower_command : bytes -> bytes -> bytes -> u32 :=
+  | dir images module -> (
+    let request := append_bytes dir "command-pair";
+    let tool    := append_bytes dir "coda-emit";
+    let err     := append_bytes dir "command-err";
+    let _       := save request (append_bytes "PI\x02" images);
+    let code    := run_with tool no_args request module err;
+    let _       := expect tool err (alloc 0);
+    match code with
+      | 0 -> 0
+      | 1 -> (
+        let reason := load module;
+        let _      := begins_with reason "unsupported recursion@" "command refused";
+        let _      := save request (append_bytes "PIR\x02" images);
+        run dir tool request module 0
+      )
+      | _ -> unexpected tool " exit " code
   )
 
 // One runs longer than the budget of the engine, one asks for its arguments, which the

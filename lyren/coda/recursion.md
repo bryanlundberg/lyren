@@ -15,6 +15,27 @@ Only the graph of all calls shows whether a unit has frames and such a cycle, an
 functions are written. By default `lyr build` asks a second time, with the `R`. A unit that `P`
 accepts never gets one, and its module stays as it was.
 
+## WebAssembly
+
+A Wasm engine keeps its own call stack. A cycle consumes linear memory on
+each turn only if a caller waits with a frame. For instance, a function
+that reads an array element after a recursive call keeps the array, while
+a tail call passes its input on and leaves the frame.
+
+* A command (`PI` or `PJ`) reports `unsupported recursion` for a growing
+  cycle. The driver retries with `PIR` or `PJR`, using the same checks and
+  exit as above within the [command allowance](command.md#nodes). Asking
+  only on retry keeps that space available to the heap in other commands.
+* A core library (`A`, `B`, `G`, including `lyr build --wasm-core`) has no
+  command exit. It refuses such a cycle. The plain Wire request used by
+  native library tests keeps its existing charges.
+
+Suite 93 exercises both [core exports and commands](../../tests/compiler/coda/next/entry_refusals.lyr).
+With [large frames](../../tests/compiler/coda/next/stress/deep_wide.txt),
+the first nine calls sum to 45. The longer run exits with status 3 on
+WASI Preview 1. Exhaustion of the engine stack and a catchable
+`stack_full` remain separate from this check ([#8206](https://github.com/ubugeeei-prod/lyren/issues/8206)).
+
 ## Choosing the room
 
 For one full-dialect unit on Linux x86-64 or macOS arm64, use

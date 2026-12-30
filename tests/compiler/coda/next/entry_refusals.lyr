@@ -8,6 +8,7 @@ let copies_head := "let copies : ref string -> string :=\n  | s -> "
 let run_entry_refusals : bytes -> u32 :=
   | dir -> (
     let _  := files_for_a_command dir;
+    let _  := wasm_frames dir;
     let _  := kept_holes dir;
     let _  := repeated_text dir;
     let at := append_bytes (digits (size copies_head)) "\n";
@@ -64,6 +65,33 @@ let files_for_a_command : bytes -> u32 :=
     let source := append_bytes head "    | err n -> n\n";
     let _      := accepts dir "saves_component" "PJ" source;
     accepts dir "saves_command" "PI" source
+  )
+
+// A library has no command exit. Refuse a cycle that keeps an array
+// across a call. Moving the call into tail position releases the frame.
+let wasm_frames : bytes -> u32 :=
+  | dir -> (
+    let head := "let {pub} down : u32 -> u32 / diverge :=\n  | 0 -> 0\n  | n -> (\n";
+    let body := append_bytes head "    let a := [n, n, n, n];\n    ";
+    let kept := append_bytes body "down (n - 1) + a[3]\n  )\n";
+    let tail := append_bytes body "down (a[3] - 1)\n  )\n";
+    let why  := "unsupported recursion@10\n";
+    let _    := expect_refusal dir "core_map"   "A" kept why;
+    let _    := expect_refusal dir "core_types" "B" kept why;
+    let _    := expect_refusal dir "core_js"    "G" kept why;
+    let _    := accepts dir "core_tail" "A" tail;
+    let src  := next_file "stress/deep_wide.txt";
+    let _    := command_guard dir src "PIR";
+    command_guard dir src "PJR"
+  )
+
+// The 100,000 byte frame needs its own space and 32 KiB for calls
+// below it. The test engine cannot distinguish stderr from a trap.
+let command_guard : bytes -> bytes -> bytes -> u32 :=
+  | dir src request -> (
+    let text := made_entry dir src request "dig" |> text_of dir;
+    let _    := require (has_part text " <u 132768:i32" 0) "missing frame check";
+    require (has_part text "stop 3:i32" 0) "missing stack exit"
   )
 
 let expect_entry_refusal : bytes -> bytes -> bytes -> bytes -> u32 :=
