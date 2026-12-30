@@ -26,7 +26,7 @@ let env.package.compiler.needs.(needs)
 let env.package.compiler.suites.(members, suite_files)
 
 // The version of all this. Another one makes all keys new.
-let scheme : bytes := "lyren suites 6\n"
+let scheme : bytes := "lyren suites 7\n"
 
 // Only the suites that wait for suite 0 decide what to prepare.
 let preparation := (
@@ -60,15 +60,11 @@ let settle_tree : board -> bool -> u32 :=
   | b lower -> (
     let _ := initialize_driver 0;
     let _ := step (program_bytes "mkdir") (arg ("tree", no_args)) "reuse.out";
-    let _ := copy (append_bytes (inputs.sources 0) "bind link lower");
-    let _ := step (program_bytes "find") (path_args (inputs.prune 0) 0) "reuse.out";
-    let _ := copy inputs.documents;
-    let _ := match is_asked b inputs.pass_suite with
-      | true  -> link_inputs "tree" (root_name inputs.pass_suite)
-      | false -> 0;
-    let prune := path_args (inputs.prune_passes 0) 0;
-    let _     := step (program_bytes "find") prune "reuse.out";
-    let _     := match lower with
+    let _ := copy 0 (append_bytes (inputs.sources 0) "bind link lower");
+    let _ := prune (inputs.prune 0);
+    let _ := copy 0 inputs.documents;
+    let _ := graph_trees b;
+    let _ := match lower with
       | true  -> lower_modules b
       | false -> 0;
     let _ := processor_trees b 0 false;
@@ -77,6 +73,28 @@ let settle_tree : board -> bool -> u32 :=
       | 0 -> 0
       | _ -> look_up b results lower
   )
+
+// Keep the two private sets disjoint. Select processor fixtures only after
+// both sets are gone from the shared tree.
+let graph_trees : board -> u32 :=
+  | b -> (
+    let _ := match is_asked b inputs.verifier with
+      | false -> 0
+      | true  -> (
+        let root := root_name inputs.verifier;
+        let _    := link_inputs "tree" root;
+        let _    := prune (inputs.prune_passes root);
+        copy inputs.verifier (inputs.shader_sources 0)
+      );
+    let _ := prune (inputs.prune_verifier 0);
+    let _ := match is_asked b inputs.pass_suite with
+      | true  -> link_inputs "tree" (root_name inputs.pass_suite)
+      | false -> 0;
+    prune (inputs.prune_passes "tree")
+  )
+
+let prune : bytes -> u32 :=
+  | paths -> step (program_bytes "find") (path_args paths 0) "reuse.out"
 
 // Finish the shared S0 first. Only the pass suite sees the additional modules.
 let lower_modules : board -> u32 :=
@@ -122,9 +140,9 @@ let below : bytes -> bytes :=
   | name -> append_bytes (path_arg 2) (append_bytes "/" name)
 
 // ./bind, ./link and ./lower can be links to files elsewhere.
-let copy : bytes -> u32 :=
-  | paths -> (
-    let into := arg ("-rLt", arg (tree 0, path_args paths 0));
+let copy : u32 -> bytes -> u32 :=
+  | i paths -> (
+    let into := arg ("-rLt", arg (tree i, path_args paths 0));
     let args := arg (program_bytes "cp", arg ("--parents", into));
     expect_exit (launch args "reuse.out") 0 "copy the inputs of the suites"
   )
@@ -139,9 +157,10 @@ let root_name : u32 -> bytes :=
     | true  -> append_bytes "tree-" (digits i)
 
 let separate_tree : u32 -> bool :=
-  | i -> match i = inputs.pass_suite with
-    | true  -> true
-    | false -> 0 < size (inputs.processor i)
+  | i -> match true with
+    | _ when i = inputs.verifier   -> true
+    | _ when i = inputs.pass_suite -> true
+    | _                            -> 0 < size (inputs.processor i)
 
 let processor_trees : board -> u32 -> bool -> u32 :=
   | b i ready -> match true with

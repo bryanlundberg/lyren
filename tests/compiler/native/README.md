@@ -161,12 +161,17 @@ matching key must say exactly `KEY suite N` with the expected suite number
 and a final line feed. A failed, malformed or truncated row with that key
 supersedes the previous pass.
 
-The shared copy is `DIR/tree`. Of the suites with keys, only the
-[pass tests](../coda/graph/README.md#passes) need `passes.txt`, the sources
-`passes.lyr`, `forward.lyr` and `scaled.lyr`, and the packages `masks` and
-`scales`. When suite 52 is selected, the runner keeps them in `DIR/tree-52`
-before removing them from the shared copy. Suite 51 reads the same table
-in the checkout and always runs when selected.
+The shared copy is `DIR/tree`. The following graph suites build and run in
+separate copies. Each key covers the copy that the suite uses.
+
+- The [verifier](../coda/graph/verify.lyr) builds the SPIR-V compiler and
+  shader examples. Only `DIR/tree-3` has `coda/spirv`, the selected sources
+  from `lyren/std/shader`, `verify.lyr`, `team.lyr`, `kernels.txt`, `spirv.txt`
+  and `spirv.hex`.
+- Only `DIR/tree-52` has the [pass tests](../coda/graph/README.md#passes)
+  `passes.lyr`, `forward.lyr` and `scaled.lyr`, the packages `masks` and
+  `scales`, and `passes.txt`. Suite 51 reads the same table in the checkout
+  and always runs when selected.
 
 The [emulated targets](../coda/linux/README.md)
 and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
@@ -197,7 +202,8 @@ or `pass_modules` in [inputs.lyr](../inputs.lyr).
 The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and
 with a selection of other suites. Changing the writer keeps all passes until
 its S0 changes. Changing `passes.txt`, `forward.lyr` or the S0 of `masks` alone
-invalidates only suite 52. Changing shared S0 also invalidates processor passes.
+invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
+invalidates only suite 3. Changing shared S0 also invalidates processor passes.
 
 The probe also changes an AArch64 source and adds a fixture named only by the
 machine tests. Suites 74 and 88 lose their passes and RISC-V suite 76 keeps
