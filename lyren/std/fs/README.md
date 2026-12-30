@@ -61,7 +61,7 @@ backup: absent.txt: there is no such file
 | `hard_link original link` | `fs.write` | A second path for the same file |
 | `symlink_to original link` | `fs.write` | A link that keeps the text `original` |
 | `read_link path` | `fs.read` | The text that a link keeps |
-| `canonicalize path` | `fs.read` | The path from the root without `.`, `..` and links |
+| `canonicalize path` | `fs.read` | The path from the root without `.`, `..` and links. Following a 41st link returns `err failed` |
 | `current_dir ()` | `fs.read` | The directory in which the program runs |
 
 `facts` has the fields `kind`, `size`, `permissions` and `modified`. The kind is `file`,
