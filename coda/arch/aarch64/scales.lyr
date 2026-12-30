@@ -18,8 +18,8 @@
 // can meet a literal low mask, see extract below. A rotation keeps its
 // count literal instead, see rotations.lyr.
 //
-// The same count of readers lets a signed comparison take the place of a sum
-// and an unsigned comparison, see compare below.
+// The same counts identify a clipped unsigned difference and let a signed
+// comparison take the place of a sum and an unsigned comparison.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -169,6 +169,10 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         combine b start (at + 6) stop busy
       )
       | 43 -> runs.wide_run b at stop |> combine b start (at + 6) stop
+      | 3  -> (
+        let _ := clip b start at;
+        combine b start (at + 6) stop busy
+      )
       | 16 when code.type b at = 0 -> (
         let _ := compare b start at;
         combine b start (at + 6) stop busy
@@ -177,6 +181,49 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> combine b start (at + 6)  stop busy
         | _ -> combine b start (at + 16) stop busy
       | _  -> combine b start (code.after b at) stop busy
+
+// Find the subtraction in (x - y) * (y <u x), in either product order.
+// Both definitions must be plain i32 pairs. The first walk asks with
+// start = 1 to exclude inputs. The second requires this block.
+let {pub} difference : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> match cells.load b at with
+    | 3 -> (
+      let a := cells.load b (at + 2) |> constants.definition b;
+      let c := cells.load b (at + 4) |> constants.definition b;
+      match true with
+        | _ when a < start          -> 0
+        | _ when c < start          -> 0
+        | _ when cells.load b a = 2 -> reversed b a c
+        | _ when cells.load b c = 2 -> reversed b c a
+        | _                         -> 0
+    )
+    | _ -> 0
+
+let reversed : bytes -> u32 -> u32 -> u32 :=
+  | b sub test -> match cells.load b test with
+    | 16 -> (
+      let x := cells.load b (sub + 2);
+      let y := cells.load b (sub + 4);
+      match cells.load4 b (test + 2) = y + 65536 * x with
+        | true  -> sub
+        | false -> 0
+    )
+    | _  -> 0
+
+// The product now reads x and y. Neither may select a literal form.
+// Mark the product with 128 for the register path in operations.lyr.
+let clip : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> match difference b start at with
+    | 0   -> 0
+    | sub -> match true with
+      | _ when 1 < cells.load b (reads (cells.load b (at + 2))) -> 0
+      | _ when 1 < cells.load b (reads (cells.load b (at + 4))) -> 0
+      | _ when is_literal b (sub + 2) -> 0
+      | _ when is_literal b (sub + 4) -> 0
+      | _ -> (
+        let _ := cells.load4 b (sub + 2) |> cells.store4 b (at + 2);
+        put (b, at + 1, 128)
+      )
 
 // For a sum modulo 2^64, sum <u either addend is the carry out.
 // Match only add, lt_u, extend_u and add together in the same block.

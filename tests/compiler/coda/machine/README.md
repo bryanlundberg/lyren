@@ -91,7 +91,11 @@ Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AA
 
 [entry_words.coda](../graph/modules/entry_words.coda) checks [entry.lyr](../../../../coda/arch/aarch64/entry.lyr) and [encoder.lyr](../../../../coda/arch/aarch64/encoder.lyr). An ordinary integer entry needs `≥ 11` instructions + 1 load/arg; a direct entry uses `4` + loads + copied operations for frameless register-integer functions (saving result pointer in `x16`, loading last arg back to `x0`, pairing adjacent `i64` slots). [entries.txt](entries.txt) breaks inline copies for `echo`, `six`, `seven`, `scaled`, and `paired` (8 ops via paired load), while `eight`, `nine`, `far` (PC-relative literal), `checked` (trap branch), and `forward` (tail jump to `six`) keep ordinary entries; `woven` ([objects.txt](objects.txt)) pairs around an `i32` whose upper half must clear.
 
-[packed_entries.coda](../graph/modules/packed_entries.coda) tests modules where every export has `≤ 64` register operations and no relocations (built behind code and moved over it; falls back if any export fails or space lacks; tests reordered exports including 0-arg, `pairs` 8 ops, and word-0 corruption). [compared_entries.coda](../graph/modules/compared_entries.coda) tests `cmp` (reg/literal/page count), `cmn` 4095, `cset`/`csel` (`clipped`), and four [entries.txt](entries.txt) probes (`cmp sp, #0`, `cmp sp, x16`, `cset w16, lo`, `csel x2, x16, x3, lt` whose acceptance breaks `below`, returning `5` vs. `1` for `5 < 9`).
+[packed_entries.coda](../graph/modules/packed_entries.coda) tests modules where every export has `≤ 64` register operations and no relocations (built behind code and moved over it; falls back if any export fails or space lacks; tests reordered exports including 0-arg, `pairs` 8 ops, and word-0 corruption).
+
+[compared_entries.coda](../graph/modules/compared_entries.coda) tests `cmp` with registers, a literal and a page count, and `cmn` with 4095. Check both halves after `cset` and `csel`. Breaking the first word of the packed entries must break `clipped`. For `distance` and `swapped`, `(x - y) × (y <u x)` becomes `subs` and `csel d, d, xzr, hi`. Changing the condition to signed greater must fail across the sign boundary.
+
+Six [edits](entries.txt) probe stack operands, a read or write of x16 and a conditional increment disguised as a select. Accepting one would stop the copy at the start of `below`, returning 5 instead of 1 for `5 < 9`. The model never executes those probe words.
 
 ### Masked inputs
 
