@@ -55,11 +55,15 @@ add y (of x) = of (x ++ y)
   this repository, and `fnv.byte b h` adds a single byte. The key of a map in a program
   wants a [hash](../next/hash.md) of 64 bits.
 
-`crc32` takes a word and one more byte in a step. Each group of four
-bits contributes one table entry. Eight tables also serve a final word,
-and two more account for the first byte of a five-byte group.
+`crc32` takes seven bytes at a time. The first four combine with the
+incoming sum. The last three can contribute independently. Each byte
+uses two tables of 16 words, one per group of four bits. Fewer than
+seven bytes go through the single-byte update. This keeps the
+[WASI command](../../build/wasm.md) within its size bounds.
 [The streaming test](../../../tests/next/checksum/eights.lyr) checks
-every index against two separate four-byte updates.
+every table index in an unaligned group, a group plus one byte and
+two consecutive groups against updates of at most six bytes.
+
 `adler32` adds 5,552 bytes before it takes a remainder,
 the most for which no sum passes 32 bits. A step borrows a slice of 64
 bytes. It reads each group of four as a little-endian word and keeps
