@@ -2,8 +2,8 @@
 // a tuple, a record, an option or a result, and what debug shows of one. The program
 // prints it as the evaluator does, cons (107, nil) or node (leaf 1, leaf 2), with a
 // function for the sum that walks its slots. A field prints if it takes one word of a
-// number or a bool, also in a type of its own, and one of the sum itself prints by the
-// same function.
+// number or a bool, also in a type of its own, if its words copy, as a record or a str
+// does, and one of the sum itself prints by the same function.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
@@ -24,14 +24,29 @@ let fields_shown : bytes -> u32 -> u32 -> bool :=
     | _ when opposite (field_shown g sum (declared_field g index 2)) -> false
     | _ -> fields_shown g sum (index + 1)
 
-// No field, a bool, a number in one word, a type of its own around one of these or the
-// sum itself.
+// No field, a bool, a number in one word, a type of its own around one of these, words
+// that copy or the sum itself.
 let field_shown : bytes -> u32 -> u32 -> bool :=
   | g sum ty -> match true with
     | _ when ty = 0            -> true
     | _ when word_shown ty     -> true
     | _ when nominal_word g ty -> true
+    | _ when copied_field ty   -> true
     | _                        -> ty = type_sum_base + sum
+
+// Words that copy and print as main's value does: a str, an enumeration, a number of
+// fixed width, or a record, a tuple, an option or a result of such words. They lie in
+// the words of the slot or in a block of their own, which a claim keeps for the report,
+// see left_block.
+let copied_field : u32 -> bool :=
+  | ty -> match true with
+    | _ when ty = type_str    -> true
+    | _ when ty = type_option -> true
+    | _ when enum_kind ty     -> true
+    | _ when is_exact ty      -> false
+    | _ when number_type ty   -> true
+    | _ when in_line ty       -> printable ty
+    | _                       -> false
 
 let word_shown : u32 -> bool :=
   | ty -> match true with
@@ -178,25 +193,28 @@ let say_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := emit_text g "(\n        let _ := match inside with";
         let _ := emit_text g " | 0 -> 0 | _ -> say m \"(\";\n        let _ := say m \"";
         let _ := emit_name g b (declared_name g index);
-        let _ := match second with
+        let at_first  := payload_start g index 1;
+        let at_second := payload_start g index 2;
+        let _         := match second with
           | 0 -> (
             let _ := emit_text g " \";";
-            say_field g b printer sum first "first" 1 ""
+            say_field g b printer sum first "first" at_first 1 ""
           )
           | _ -> (
             let _ := emit_text g " (\";";
-            let _ := say_field g b printer sum first "first" 0 ", ";
-            say_field g b printer sum second "second" 0 ")"
+            let _ := say_field g b printer sum first "first" at_first 0 ", ";
+            say_field g b printer sum second "second" at_second 0 ")"
           );
         emit_text g "\n        match inside with | 0 -> 0 | _ -> say m \")\"\n      )"
       )
   )
 
 // A field, which the word slot_first or slot_second of the slot holds, and the text
-// that follows it. A field of another type prints the text with it.
+// that follows it. start is where its first word lies, see payload_start. A field of
+// another type prints the text with it.
 let say_field :
-  bytes -> bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
-  | g b printer sum ty word inside after -> match true with
+  bytes -> bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> bytes -> u32 :=
+  | g b printer sum ty word start inside after -> match true with
     | _ when is_text ty  -> say_slot_text g ty word inside after
     | _ when sum_kind ty -> (
       let inner := ty - type_sum_base;
@@ -213,7 +231,7 @@ let say_field :
       say_after g after
     )
     | _ when nominal_word g ty -> say_nominal g b ty word inside after
-    | _ -> (
+    | _ when word_shown ty     -> (
       let _ := emit_text g "\n        let _ := ";
       let _ := emit_text g (field_function ty);
       let _ := say_slot_word g word;
@@ -221,10 +239,36 @@ let say_field :
       let _ := emit_text g after;
       emit_text g "\";"
     )
+    | _                        -> say_copied g b ty word start inside after
 
-// Only debug reads texts while their slots and blocks are still live.
-// A lone str uses both slot words. Beside another field its words are in
-// a block. An owned string uses the word after the block's drop tag.
+// Copied words print as main's value does, from the words of the slot where they fit
+// there, else from their block, which the slot's word names. Alone in the slot a value
+// stands in parentheses where it is an application, as leaf (point (x 1, y 2)).
+let say_copied : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> bytes -> u32 :=
+  | g b ty word start inside after -> (
+    let in_words := start < block_word_base;
+    let _        := emit_text g "\n        let _ := (\n          let ";
+    let _        := match in_words with
+      | true  -> emit_text g "b := h;"
+      | false -> (
+        let _ := emit_text g "array := slot_";
+        let _ := emit_text g word;
+        emit_text g " m h;\n          let at := 0;"
+      );
+    let base := match in_words with
+      | true  -> box_word_base + start
+      | false -> element_word;
+    let _ := emit_text g "\n          let _ := say m \"";
+    let _ := match inside with
+      | 0 -> say_value   g b ty base
+      | _ -> say_payload g b ty base;
+    let _ := emit_text g after;
+    emit_text g "\";\n          0\n        );"
+  )
+
+// A lone str uses both slot words. Beside another field its words are in a block,
+// which a claim keeps for the report. An owned string uses the word after the block's
+// drop tag, and only debug reads one, while its slot and block are still live.
 let say_slot_text : bytes -> u32 -> bytes -> u32 -> bytes -> u32 :=
   | g ty word alone after -> (
     let _ := emit_text g "\n        let _ := ";
