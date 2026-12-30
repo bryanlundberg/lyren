@@ -507,10 +507,10 @@ the same variable. When both are primitive types (`nat`, `usage`, `u32`,
 
 For matching binders, `convertible` tail-calls [`direct_binder`](kernel_calls.lyr).
 With older domains, the stack check and `same_input` suffice for identical
-primitive results or two [copies](arena.lyr) of the respective domains.
-Each copy must precede its key in an ordered graph. Each tail call descends
-to earlier records. Other bodies wait for agreement on the inputs. Under
-renamings, `compare_open` opens schemas and uses both environments.
+primitive results, two [copies](arena.lyr) of the respective domains or
+a shared result. In an ordered graph each copy must precede its own key
+and a shared result must precede both keys. Under renamings, `compare_open`
+opens schemas and uses both environments.
 
 In the [closed arrows](#rechecking-closed-terms) with n = 1,024 and
 lag 2, comparing the last two types reaches `nat -> bool` and `bool`

@@ -482,6 +482,13 @@ to each comparison and gives K, except where allocation must fail.
 | 184–185 | `nat` and `usage` in either order | Unequal |
 | 186–187 | Same result with different input usages or domains | Unequal |
 
+Byte 202 leaves no room for a key and compares two functions with the
+same earlier result `nat -> nat`. Both inputs are `nat`, so it gives K.
+Byte 203 sets the unordered graph flag. The result now needs opening,
+which gives E39@30. Byte 204 reverses byte 183 with enough room to open
+both bodies. The shared x is free on the left and bound on the right.
+The probe gives K only if conversion distinguishes the two clauses.
+
 ### Nested function types
 
 Bytes 188–191 leave three records for a common variable and the two
