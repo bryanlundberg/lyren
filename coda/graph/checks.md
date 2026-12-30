@@ -253,9 +253,12 @@ be divided or shifted down, and cut with `rem_u` 256 or a mask of 255.
 
 - The word is written where its last byte was. The four stores stand in one block, the
   lowest byte first, and nothing between them reads or changes the memory.
-- A check or a charge may stand between them, since what the memory holds after a trap is
-  no part of a run.
-- Checks say of all four bytes that they are inside of the memory. Else the stores stay.
+- A check may stand between them, since what the memory holds after a trap is no part of a
+  run. Because the memory has less than 65,536 pages, the word is outside of it exactly if
+  one of its bytes is, so unchecked bytes join too.
+- A charge may stand between them only if checks say of every byte before it that it is
+  inside of the memory; otherwise a run could end for want of units where an earlier byte
+  would have trapped.
 - The address needs no alignment, as for a load.
 
 The highest byte first, eight bytes and bytes in several blocks are not joined yet. So an

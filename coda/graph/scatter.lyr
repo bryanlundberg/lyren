@@ -6,17 +6,18 @@
 // or divided, and cut to its lowest eight bits, which a store of a byte does anyway.
 //
 // The word is written where its last byte was. All four stores stand in one block, and
-// nothing between them reads or changes the memory. A check or a charge may stand there,
-// since what the memory holds after a trap is no part of a run. Checks say of all four
-// bytes that they are inside of the memory, so none of the stores could have trapped.
+// nothing between them reads or changes the memory. A check may stand there, since what
+// the memory holds after a trap is no part of a run. Because the memory has less than
+// 65,536 pages, the word is outside of it exactly if one of its bytes is, and the run
+// traps then as before. A charge may stand between them only if checks say of every byte
+// before it that it is inside of the memory; otherwise a run could end for want of units
+// where an earlier byte would have trapped.
 //
 // The two halves of a word of 64 bits become one store in the same way:
 //
 //   store32 a (wrap x); store32 (a + 4) (wrap (x shr_u 32))        store64 a x
 //
-// They need no check. The memory has less than 65,536 pages, so the word is outside of it
-// exactly if one of its halves is, and the run traps then as before. But no charge may
-// stand between them, since a run can also end there for want of units.
+// They need no check either, and no charge may stand between them.
 //
 // gather.lyr goes over the function and asks here about each instruction.
 let env.core.bool.(bool, false, true)
@@ -46,7 +47,10 @@ let {pub} room := places.notes + 442376
 
 let found      := room
 
-// Stands there in place of a count while the last store was one of 32 bits.
+// Counts 1 to 3 are checked bytes; adding `unchecked` marks that at least one byte had
+// no check, so a charge keeps the word apart. `half` stands for one 32-bit store.
+let unchecked  := 4
+
 let half       := 8
 
 let root       := room + 4
@@ -75,11 +79,11 @@ let {pub} open_function : bytes -> u32 :=
 let {pub} forget : bytes -> u32 :=
   | b -> cells.store b found 0
 
-// Units are paid here. Bytes can wait, as they are inside of the memory.
+// Units are paid here. Checked bytes can wait, as none of them could have trapped.
 let {pub} pay : bytes -> u32 :=
-  | b -> match cells.load b found with
-    | 8 -> forget b
-    | _ -> 0
+  | b -> match 3 < cells.load b found with
+    | true  -> forget b
+    | false -> 0
 
 // Whether the bytes before an instruction can wait until the one behind it.
 let {pub} lets_wait : bytes -> u32 -> bool :=
@@ -100,32 +104,41 @@ let {pub} lets_wait : bytes -> u32 -> bool :=
     | words.joining     -> false
     | words.formless    -> false
 
-// A byte is stored at `key + sum`, surely inside of the memory. Return 1 if that is the
-// last one of a word.
-let {pub} store : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at key sum -> (
+// A byte is stored at `key + sum`. `inside` says whether checks prove it is inside of the
+// memory. Return 1 if that is the last one of a word.
+let {pub} store : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at key sum inside -> (
     let (x, place) := byte_of b (operand b (at + 4));
-    let count   := cells.load b found;
+    let state := cells.load b found;
+    let count := match state with
+      | 8 -> 0
+      | _ -> state % unchecked;
     let follows := match count with
       | 0 -> false
       | _ when 0 < (place - count)            -> false
       | _ when 0 < (cells.load b whole - x)   -> false
       | _ when 0 < (cells.load4 b root - key) -> false
       | _                                     -> cells.load4 b there + count = sum;
+    let safe := match inside with
+      | false -> false
+      | true  -> state < unchecked;
     match follows with
-      | true  -> next_byte b at count
-      | false -> first_byte b at key sum x place
+      | true  -> next_byte b at count safe
+      | false -> first_byte b at key sum x place inside
   )
 
-let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at key sum x place -> match place with
+let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at key sum x place inside -> match place with
     | 0 -> (
+      let mark := match inside with
+        | true  -> 1
+        | false -> 1 + unchecked;
       let _ := cells.store4 b root  key;
       let _ := cells.store4 b there sum;
       let _ := cells.store  b whole x;
       let _ := cells.store b address (operand b (at + 2));
       let _ := cells.store4 b bytes_at at;
-      let _ := cells.store  b found    1;
+      let _ := cells.store  b found    mark;
       0
     )
     | _ -> (
@@ -133,15 +146,18 @@ let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       0
     )
 
-let next_byte : bytes -> u32 -> u32 -> u32 :=
-  | b at count -> match count with
+let next_byte : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b at count safe -> match count with
     | 3 -> (
       let _ := forget b;
       end_word b at (cells.load b word_count)
     )
     | _ -> (
+      let mark := match safe with
+        | true  -> count + 1
+        | false -> count + 1 + unchecked;
       let _ := cells.store4 b (bytes_at + 4 * count) at;
-      let _ := cells.store b found (count + 1);
+      let _ := cells.store b found mark;
       0
     )
 
