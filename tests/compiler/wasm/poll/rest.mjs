@@ -7,13 +7,24 @@ import { pathToFileURL } from 'node:url'
 
 const heartbeat = 'tests/compiler/wasm/poll/heartbeat.lyr'
 
-// The native lock fixtures get these imports implicitly.
-const lockImports = `let env.core.(
-  bool.(bool, decide_bool, false, true), effect.(attempt, fail, state),
-  mem.(cell, mut, ref), num.(u8, u32), result.(err, ok),
-  task.(async, future, scope, spawn),
+// The native task fixtures get these imports implicitly. Only import drop
+// for explicit releases, since some programs define their own destructor.
+const taskImports = `let env.core.(
+  bool.(bool, decide_bool, false, true), effect.(attempt, fail, log, state),
+  failure.(oom, out_of_range), mem.(alloc, box, cell, mut, ref), num.(u8, u32),
+  option.(none, some), result.(err, ok), task.(async, future, scope, spawn),
 )
 `
+const release = 'let env.core.mem.(drop)\n'
+
+// Native output has one line per log, then the value and exit status.
+function nativeTrace(path) {
+  const lines = readFileSync(path, 'utf8').split('\n')
+  assert.deepEqual(lines.splice(-2), ['[0]', ''])
+  const value = lines.pop()
+  assert.match(value, /^value /)
+  return [...lines.map(line => 'log ' + line), value, ''].join('\n')
+}
 
 function countWorkers(t) {
   let count = 0
@@ -101,7 +112,8 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
 
   // Each outstanding job needs a Worker. Sequential repairs reuse one.
   // A cell stays local, as does a lock reached through a record.
-  for (const [name, children] of [
+  // Units with counted handles keep all tasks on the parent.
+  for (const [name, children, extra = ''] of [
     ['mutex_tasks', 3],
     ['mutex_busy', 2],
     ['mutex_held', 1],
@@ -110,12 +122,18 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     ['mutex_repair', 1],
     ['rw_tasks', 2],
     ['rw_repair', 1],
+    ['shared_mutex', 0, release],
+    ['shared_counts', 0, release],
+    ['count_cleanup', 0, release],
+    ['count_drop', 0],
+    ['count_logs', 0],
+    ['count_cancel', 0],
   ]) {
     test(name + ' matches the native result at both Worker limits', async t => {
       const path = 'tests/compiler/program/' + name
-      const expected = readFileSync(path + '.out', 'utf8').replace(/\[0\]\n$/, '')
+      const expected = nativeTrace(path + '.out')
       const source = readFileSync(path + '.lyr', 'utf8')
-      writeFileSync(file(name + '.lyr'), lockImports + source)
+      writeFileSync(file(name + '.lyr'), taskImports + extra + source)
       build(file(name + '.lyr'), name, '--js', null, true)
       const { run } = await import(pathToFileURL(file(name + '.js')))
       const wasm = bytes(name)

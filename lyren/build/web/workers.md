@@ -99,8 +99,16 @@ The [generator](../../generate/away.lyr) selects private, non-suspending
 task bodies with plain captures or direct loans of a mutex or reader-writer
 lock containing plain data. A frame can carry up to 31 captured words and
 return up to two plain words. Tasks using timers, logging, owned captures,
-value-carrying failures or nested workers stay local. Units with counted
-handles also stay local. The parent handles timers through the same
+value-carrying failures or nested workers stay local.
+
+If a unit uses reference-counted handles, all its tasks stay on the parent,
+even with `--workers`. For example, a [mutex held in an
+`arc`](../../../tests/compiler/program/shared_mutex.lyr) stays local. When a
+[sibling fails](../../../tests/compiler/program/count_cancel.lyr), the last
+release logs `closed 7` once before `after`. The weak handle can no longer
+be upgraded.
+
+The parent handles timers through the same
 `wait(seconds, nanos)` Promise hook as an ordinary poll build. The parent
 also handles all [Promise imports](promises.md), including [file
 reads](files.md). An import can use the same callback with or without workers.
