@@ -173,6 +173,11 @@ let copy_down : bytes -> u32 -> (u32, u32) :=
     (backward, next)
   )
 
+// Check the entire interval first. Duplicate the low byte in v29. Short
+// stores use its low half. From 16 through 31 bytes the two ends may overlap.
+// At 256 or more bytes, bring the target to a 128-byte boundary. For
+// offset k > 0 write one line, then back up k bytes. This consumes 128 - k
+// bytes. The full lines or the tail can write the same byte again.
 let fill : bytes -> u32 -> u32 -> u32 :=
   | b outside done -> (
     let one := finish b done;
@@ -189,31 +194,44 @@ let fill : bytes -> u32 -> u32 -> u32 :=
       |> store_four b target 0 source
       |> encoder.store_half_at b source target count
       |> finish b;
-    let loop := below b 8 four short
+    let pair := encoder.float_bits b 1 source 29 short
+      |> below b 8 four
       |> encoder.sub_number b 1 count count 8
       |> encoder.store_at b source target 31
       |> encoder.store_at b source target count
       |> finish b;
-    let test := encoder.store_two b source source target 0 loop
-      |> encoder.store_two b source source target 2
-      |> encoder.add_number b 1 target target 32;
-    let start := lines b loop done test
+    let test_pair := packed.store_next b 29 29 target pair;
+    let bulk      := lines b 32 pair done test_pair
       |> below b 16 short
-      |> encoder.store_two b source source target 0
-      |> encoder.add b 1 target target count
-      |> encoder.store_two b source source target (0 - 2)
+      |> encoder.sub_number b 1 count count 16
+      |> packed.store b 29 target 0
+      |> packed.store_at b 29 target count
       |> finish b;
+    let test_bulk := line b bulk;
+    let start     := lines b 128 bulk done test_bulk
+      |> branches.back b branches.jump test_pair;
     let _ := cells.store4 b tables.fill start;
     save b start
       |> inside b outside target
       |> encoder.add b 1 target target bank.memory
       |> below b 2 one
-      |> encoder.keep_bits b 0 source source 8
-      |> encoder.literal b 1 16843009 16843009
-      |> encoder.operation b words.mul 1 source source 1
+      |> packed.spread_word b 0 29 source
       |> below b 16 short
-      |> branches.back b branches.jump test
+      |> below b 256 test_pair
+      |> encoder.keep_bits b 1 0 target 7
+      |> branches.back b (branches.jump_if_zero 1 0) test_bulk
+      |> line b
+      |> encoder.operation b words.sub 1 target target 0
+      |> encoder.sub_number b 1 count count 128
+      |> encoder.add b 1 count count 0
+      |> branches.back b branches.jump test_bulk
   )
+
+let line : bytes -> u32 -> u32 :=
+  | b to -> packed.store_next b 29 29 target to
+    |> packed.store_next b 29 29 target
+    |> packed.store_next b 29 29 target
+    |> packed.store_next b 29 29 target
 
 // Pass the register later so suite 72 does not read it as a state offset.
 let store_four : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -224,12 +242,12 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 :=
     encoder.compare_number b 1 count n to
       |> branches.back b (branches.jump_if encoder.below) dest
 
-// Subtract before the loop, then recover the remaining 0 to 31 bytes.
-let lines : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b loop done to ->
-    encoder.take_number b 1 count count 32 to
+// Subtract before the loop, then recover the remaining bytes.
+let lines : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b size loop done to ->
+    encoder.take_number b 1 count count size to
       |> branches.back b (branches.jump_if encoder.not_below) loop
-      |> encoder.add_number b 1 count count 32
+      |> encoder.add_number b 1 count count size
       |> branches.back b empty done
 
 // x1 has the size of the memory until all ranges are compared.
