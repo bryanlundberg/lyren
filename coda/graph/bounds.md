@@ -636,11 +636,11 @@ the body and 11 on exit. Only the body may drop a check for less than 10.
 
 ## Items of a window
 
-[window.lyr](window.lyr) uses switches and successful checks to prove x < n for
+[window.lyr](window.lyr) proves unsigned order for comparisons and
 [division and remainder](../../tests/compiler/coda/graph/runs.md#guarded-parts).
-For `n ≥ c`, knowing `x < n - c` proves `x + d < n` for d from zero through c.
-With `x ≤ n - c` only d below c is safe. For example, `x ≤ n - 4` covers four
-bytes if `n ≥ 4`. Without the length test the subtraction can wrap.
+Given `n ≥ c`, [`x < n - c`](../../tests/compiler/coda/graph/runs.md#shortened-length)
+proves `x + d < n` for d up to c. With `≤` only d below c is safe. Given `x < n`,
+[`c < n - x`](../../tests/compiler/coda/graph/runs.md#remaining-length) also covers 0 to c.
 
 In the other direction, `x + 3 < n` proves `x < n` if x is at most 2^32 − 4,
 or if the sum is at least 3. Either bound excludes wrap. Without both,

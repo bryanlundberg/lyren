@@ -76,6 +76,8 @@ Those of [data.txt](data.txt) read the [start data](../../../../coda/graph/data.
 the interpreter the longest segment that it can keep and one with a byte more. The
 programs for [Linux](../linux/README.md) and [macOS](../machine/README.md) have start
 data as well, and the one for a [board](../board/README.md) is refused.
+The board runs the action tables, so initialise bytes there with stores,
+as in [guarded_window](modules/guarded_window.coda).
 
 The interpreter also runs three modules from [limits.lyr](limits.lyr). Each has
 four blocks. With `Q4992` the code takes two bytes of the first block row.
@@ -420,3 +422,42 @@ last position for a four-byte read, as in
 excludes wrap in the subtraction. Both the first and last byte fit, but
 the next index equals the length. Keep its comparison. Without that guard
 `short 0 3` traps and `short -1 3` wraps the index to 2 and returns it.
+
+## Remaining length
+
+In [guarded_window](modules/guarded_window.coda), `pair` reads bytes 14 and 15
+of a window starting at x. Both guards dominate the reads. With unsigned
+`x < n`, the difference `n - x` is exact. If `15 < n - x`, then adding any
+offset through 15 to x stays below n without wrapping. The same facts hold
+after the two checks in `reverse`, where the subtraction comes first.
+
+The [result](modules/guarded_window_less.coda) still checks both guards.
+After `ranges` decides the two inner switches, `line` puts the reads in one
+block. [Gather](../../../../coda/graph/checks.md#bytes-that-make-a-word) can
+now let a single `ld16` trap for either byte. The index proof says nothing
+about the base address. In `pair 0 16 65521` the second byte is at 65536,
+so the load still traps. With length 15 the function skips both reads.
+
+In `used` the low byte has another reader. In `short 0 15` the last index
+equals the length. The store and output of A precede the failing check.
+The [edits](forwarding.txt) change each guard and the starting index.
+The [runs](field_actions.txt) also cover a wrapped subtraction, a wrapped
+sum, a signed start test and a different end.
+
+## Shortened length
+
+In [shortened_window](modules/shortened_window.coda), `last` and `reverse`
+check `15 < n` and `x < n - 15` in either order. The subtraction is exact
+on every path reaching the return, so `x + 15 < n`. A signed comparison
+of x or a different end for the subtraction breaks the proof.
+
+In `outer` both subtractions precede the guards. The earlier bound on
+`n - 15` need not say anything useful. At the reads of that value the
+current lower bound on n is 113, so the difference is at least 98.
+Since `x < n - 112`, each offset from 0 through 97 gives a sum below
+`n - 15`. The seven comparisons at offsets 0, 16, …, 96 and the six
+checks go. The [edit](forwarding.txt) with 98 keeps the final comparison.
+
+In `short` the lower bound on n is only 1. Subtracting 15 from that
+bound would wrap. For `short 0 16` the outer limit wraps but the inner
+one is 1, so the final comparison must return 0.
