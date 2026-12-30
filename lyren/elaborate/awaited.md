@@ -219,7 +219,7 @@ as `mapped := | f -> map f xs` that gives `xs` to `map`, is one value, so it tak
 letters once at the binding, as one use would, and its uses share them. Then
 `mapped (| x -> x + bonus)` fixes what `f` gives, and a second call uses a moved value,
 as with `(f : u32 -> u32)` written, see
-[INF.NAME.600–609](../.x/tests/inference/names/once_locals.lyr).
+[INF.NAME.600–615](../.x/tests/inference/names/once_locals.lyr).
 Repeated calls of the same input, as in `twice := | f x -> f (f x)`, share
 one row in `(a -> a / e) -> a -> a / e`. Each call still counts, so a callback
 that can run only once is rejected. See

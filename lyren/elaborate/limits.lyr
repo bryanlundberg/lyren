@@ -229,10 +229,51 @@ let refuses_runs : bytes -> u32 -> u32 -> bool :=
     let _ := match runs_known e wanted with
       | _ when opposite (found = runs_once) -> unsupported e missing_generic nowhere
       | 0 when written_input e wanted ->
-        reject_because e reason_once 0 rule_ownership nowhere
+        reject_because e reason_once 0 rule_ownership (spent_place e)
       | _                             -> unsupported e missing_generic nowhere;
     false
   )
+
+// A callback that calls a local function which runs once runs once itself. Where more
+// calls could follow, that use of the local is the wrong one, as in the callback of
+// map (| y -> sum (mapped (| x -> x + y))) ys, which gives away what mapped holds. One
+// that gives an owner away itself is wrong as a whole. The words keep the use of the
+// oldest such name, as calls_owner does, in one number with the name, plus one.
+let spent_step := 262144
+
+let note_spent : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> match is_arrow e (resolve e (binding_type e index)) with
+    | true  -> keep_oldest e once_spent (index * spent_step + at + 1)
+    | false -> 0
+
+let enter_spent : bytes -> u32 :=
+  | e -> (
+    let around := load_word e once_spent;
+    let _      := store_word e once_spent 0;
+    around
+  )
+
+// The clause value has been checked. A name from beyond the one around it counts there
+// too. The place is told where the clause value itself is what a call takes, and not a
+// part of it, a result or a value in an arm, see calls_through.
+let leave_spent : bytes -> u32 -> u32 :=
+  | e around -> (
+    let own  := load_word e once_spent;
+    let told := match load_word e calls_through with
+      | 0 -> 0
+      | 2 -> 0
+      | _ -> own;
+    let _ := store_word e once_told  told;
+    let _ := store_word e once_spent around;
+    match (own - 1) / spent_step < load_word e calls_floor with
+      | true  -> keep_oldest e once_spent own
+      | false -> 0
+  )
+
+let spent_place : bytes -> u32 :=
+  | e -> match load_word e once_told with
+    | 0    -> nowhere
+    | told -> (told - 1) % spent_step
 
 // The type of a value that is about to be checked. A signature, the annotation of a
 // result or of a local and the goal of a clause tell the shape alone, and the value

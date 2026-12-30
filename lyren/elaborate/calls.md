@@ -159,6 +159,11 @@ let twice : (() -> ()) -> () :=
   )
 ```
 
+The error stands at the argument, but where a clause value calls or moves a captured
+local function that runs once, it stands at that use:
+`map (| y -> sum (mapped (| x -> x + y))) ys` is wrong at `mapped`, see
+[INF.NAME.609–615](../.x/tests/inference/names/once_locals.lyr).
+
 A written signature changes nothing, as the body tells. Where no body tells, the
 function may be called again: the input of an input, a field of a record, the
 payload of a sum, the element of an array and a
@@ -206,6 +211,9 @@ no type. [Programs](../../tests/next/rules/evaluation/not_demanded.lyr) and
   value which none of the places above receives, or that is called with some of its
   arguments. After that a function that runs once is unsupported `generic` as the
   argument.
+- A polymorphic function that gives its input to itself loses count of it, unless the same
+  path has called the input before. Then this is a second use, as in
+  `each f (cons (x, xs))` with `f x + each f xs`.
 - The uses of a [polymorphic input](declarations.md#polymorphic-inputs) are not
   counted, so there a function that runs once is unsupported `generic` as well.
 - A local function that was given an exclusive loan and still takes two arguments runs

@@ -365,10 +365,225 @@ let once_mapped_again := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := use_after_move,
     at := (line := 21, text := "mapped"),
     message := "Each y calls mapped, which gives xs away the first time.",
+  ),
+)
+
+// add holds nothing, so each y may call it, and mapped runs once beside that.
+let once_beside_copied := (
+  id := "INF.NAME.610",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil            -> 0
+      | cons (x, rest) -> x + sum rest
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let xs     := cons (u32 1,  cons (u32 2,  nil));
+        let ys     := cons (u32 10, cons (u32 20, nil));
+        let mapped :=
+          | f -> map f xs;
+        let add :=
+          | x -> x + u32 1;
+        sum (map (| y -> add y) ys) + sum (mapped (| x -> add x))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "37", native := pass),
+)
+
+// Another name for mapped takes it over, and with it the one call.
+let once_mapped_renamed := (
+  id := "INF.NAME.611",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil            -> 0
+      | cons (x, rest) -> x + sum rest
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let xs     := cons (u32 1,  cons (u32 2,  nil));
+        let ys     := cons (u32 10, cons (u32 20, nil));
+        let mapped :=
+          | f -> map f xs;
+        let other := mapped;
+        sum (map (| y -> sum (other (| x -> x + y))) ys)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 22, text := "other (| x -> x + y)"),
+    message := "Each y calls other, which is mapped.",
+  ),
+)
+
+// outer calls mapped, so it runs once as well, and map calls it for each y.
+let once_mapped_outer := (
+  id := "INF.NAME.612",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil            -> 0
+      | cons (x, rest) -> x + sum rest
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let xs     := cons (u32 1,  cons (u32 2,  nil));
+        let ys     := cons (u32 10, cons (u32 20, nil));
+        let mapped :=
+          | f -> map f xs;
+        let outer :=
+          | (y : u32) -> sum (mapped (| x -> x + y));
+        sum (map outer ys)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 23, text := "outer ys"),
+    message := "map calls outer for each y, which calls mapped.",
+  ),
+)
+
+// run calls its input once, so a callback may call ended there.
+let once_in_single_call := (
+  id := "INF.NAME.613",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let run : (() -> u32) -> u32 :=
+      | f -> f ()
+
+    let main : () -> u32 :=
+      | () -> (
+        let held  := token 5;
+        let ended :=
+          | f -> f (end held);
+        run (| () -> ended (| n -> n + 1))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+// The callback calls ended through g, and run calls the callback again.
+let once_in_nested_call := (
+  id := "INF.NAME.614",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let run : (() -> u32) -> u32 :=
+      | f -> f () + f ()
+
+    let main : () -> u32 :=
+      | () -> (
+        let held  := token 5;
+        let ended :=
+          | f -> f (end held);
+        run (
+          | () -> (
+            let g :=
+              | () -> ended (| n -> n + 1);
+            g ()
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 17, text := "ended (| n -> n + 1)"),
+    message := "The second call of the callback calls ended again.",
+  ),
+)
+
+// each calls f and gives it to itself at any type. The callback gives held away itself,
+// so it is wrong as a whole.
+let once_given_to_itself := (
+  id := "INF.NAME.615",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let each : (a -> u32) -> list a -> u32 :=
+      | _ nil            -> 0
+      | f (cons (x, xs)) -> f x + each f xs
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let held := token 5;
+        each (| y -> y + end held) (cons (u32 3, nil))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 19, text := "(| y -> y + end held)"),
+    message := "each calls a function again that gives held away.",
   ),
 )
