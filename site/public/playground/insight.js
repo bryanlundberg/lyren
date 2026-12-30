@@ -380,7 +380,8 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   }
 
   source.onkeydown = event => {
-    if (event.isComposing || event.keyCode === 229) return
+    // Shift goes down before Tab in Shift+Tab and must not take back the release of Tab.
+    if (event.isComposing || event.keyCode === 229 || event.key === 'Shift') return
     const { key, ctrlKey, metaKey, altKey, shiftKey } = event
     const passTab = releaseTab
     releaseTab = false
