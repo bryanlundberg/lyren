@@ -93,16 +93,15 @@ use the same boundary.
 The allocator is quick. It gives each value one spot, and no code moves it to another
 ([row G9](../optimizations/machine.md)).
 
-1. [needs.lyr](needs.lyr) lists for each block the values that it needs from
-   above. The checker numbers values in block order. Only values below the
-   first number of the last block can come from above anywhere. A block
-   starting at zero still contributes its outgoing edges. Each value used
-   from above climbs from block to block up to its definition.
-   This pass clears the table of [last uses](lasts.lyr) once per function.
-   In each block a value from the list has a local use or appears on a
-   successor's list. The same holds for each local definition with a
-   reachable use. The walk records the last use here or marks the value
-   as living beyond the ending. Unused definitions keep their zero.
+1. [needs.lyr](needs.lyr) lists the values each block needs from above.
+   In block order only values below the last block's first value can qualify.
+   A block starting at zero still contributes its outgoing edges. Each value
+   climbs to its definition. Blocks with the same list share its storage
+   and queue separately so the walk visits every incoming path.
+   The table of [last uses](lasts.lyr) starts clear once per function.
+   Each listed value and each local definition with a reachable use has
+   a last use here or lives on in a successor. The walk marks which.
+   Unused definitions keep their zero.
 2. [wishes.lyr](wishes.lyr) finds the values that live across a call, and for
    each value a spot that would save a move. A value wishes the register that
    it arrives in or is passed in. An input of a block and the operand on the
@@ -223,7 +222,8 @@ values here: 1 and 5 have no spot, and `%1` of [the text](../examples/sum.coda) 
 | Lines as above | 0 | The witness accepted every function |
 | `P...`, `G...` | 1 | The [refusal](../graph/README.md#refusals) of the module |
 | `W...` | 1 | The witness refused the spots of a function |
-| `unsupported size` | 1 | The module [costs](#several-runs) more than 33,000,000, or a function has more than 12,288 entries in its lists |
+| `unsupported size` | 1 | The module [costs](#several-runs) more than 33,000,000 or exceeds another table limit |
+| `unsupported live-in lists` | 1 | A function needs at least 12,288 distinct nonempty lists. Entry zero denotes the empty list, leaving 12,287 entries. The refusal reports the first count that would not fit and the limit. |
 | `unsupported number of slots` | 1 | More than 200 values of a function need a slot at once, where a vector counts twice. The other processors have 222 slots |
 
 Lines of earlier functions can stand before a refusal.

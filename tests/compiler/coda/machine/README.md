@@ -22,6 +22,14 @@ types of values, every block row and the order of the reachable blocks.
 In [joins](../graph/modules/joins.coda) only four of five blocks are reachable.
 The price must match a separate walk as well.
 
+[live_in.lyr](live_in.lyr) builds a chain of 224 calls, each with an early
+exit on zero. The first half keeps the inputs that the second half adds
+back one by one. Starting at 1 gives 1 + 224 + (1 + ... + 112) = 6553.
+Starting at -100 leaves on the hundredth call and returns the original
+input. See [runs.txt](runs.txt). Without sharing, the 112 values each live
+across at least 112 edges. The 12,544 entries alone exceed the list table.
+The edit in [wrong.txt](wrong.txt) disables sharing and checks the refusal.
+
 [spots.txt](spots.txt) states the spots of every value.
 
 ```text

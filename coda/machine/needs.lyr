@@ -2,6 +2,7 @@
 // names an earlier value, so one that is older than the block's own values
 // comes from above. Such a need climbs from block to block until it comes to
 // the one that has the value.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put4)
 let env.package.graph.places
@@ -50,6 +51,7 @@ let {pub} function : bytes -> u32 -> u32 -> outcome :=
     let _     := cells.clear b tables.newest (tables.newest + 2 * limit);
     let _     := cells.store b tables.use_count  1;
     let _     := cells.store b tables.list_count 1;
+    let _     := put4 (b, tables.extensions, 0);
     let _     := look b reached 0 1;
     let steps := allowance.steps b;
     let left  := values b 0 limit steps;
@@ -172,9 +174,9 @@ let values : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> match cells.load b (tables.newest + 2 * v) with
       | 0 -> values b (v + 1) stop left
       | newest -> (
-        let first := cells.load b tables.list_count;
-        let _     := start b v newest;
-        climb b v first left |> values b (v + 1) stop
+        let _ := cells.store b tables.origins 1;
+        let _ := start b v newest;
+        climb b v 1 left |> values b (v + 1) stop
       )
 
 let start : bytes -> u32 -> u32 -> u32 :=
@@ -186,10 +188,11 @@ let start : bytes -> u32 -> u32 -> u32 :=
       start b v (link / 65536)
     )
 
-// Every new entry sends the need on, also to entries behind it.
+// Every block sends the need on, even when it shares its list with another
+// block. The mark in need admits each block to this queue at most once.
 let climb : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v entry left -> match entry with
-    | _ when entry = cells.load b tables.list_count -> left
+    | _ when entry = cells.load b tables.origins -> left
     | _ when left = 0 -> 0
     | _ -> (
       let n := cells.load b (tables.origins + 2 * entry);
@@ -217,10 +220,35 @@ let need : bytes -> u32 -> u32 -> u32 :=
 
 let add : bytes -> u32 -> u32 -> u32 :=
   | b n v -> (
+    let tail  := head b n;
+    let last  := cells.load4 b (tables.extensions + 4 * tail);
+    let entry := match last % 65536 with
+      | tag when tag = v + 1 -> last / 65536
+      | _                    -> extend b tail v;
+    let _ := cells.store b (tables.block n) entry;
+    let i := cells.load b tables.origins;
+    let _ := cells.store b (tables.origins + 2 * i) n;
+    cells.store b tables.origins (i + 1)
+  )
+
+// Values climb in increasing order. For a given tail only the latest
+// extension can have the current value. Tag it with v + 1 so that zero
+// means no extension, even while value zero climbs.
+let extend : bytes -> u32 -> u32 -> u32 :=
+  | b tail v -> (
     let entry := cells.load b tables.list_count;
-    let _     := fits entry tables.list_room;
-    let _     := put4 (b, tables.lists + 4 * entry, v + 65536 * head b n);
-    let _     := cells.store b (tables.block n) entry;
-    let _     := cells.store b (tables.origins + 2 * entry) n;
-    cells.store b tables.list_count (entry + 1)
+    let _     := match entry < tables.list_room with
+      | true  -> 0
+      | false -> (
+        let _ := text.show    "unsupported live-in lists: need at least ";
+        let _ := text.decimal entry;
+        let _ := text.show    " entries, limit ";
+        let _ := text.decimal (tables.list_room - 1);
+        text.stop ""
+      );
+    let _ := put4 (b, tables.lists + 4 * entry, v + 65536 * tail);
+    let _ := put4 (b, tables.extensions + 4 * entry, 0);
+    let _ := put4 (b, tables.extensions + 4 * tail, v + 1 + 65536 * entry);
+    let _ := cells.store b tables.list_count (entry + 1);
+    entry
   )
