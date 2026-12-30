@@ -42,6 +42,12 @@ let main :=
       limited ()
     with it "reports the source position of every delivered byte"
       positions ()
+    with it "keeps chunk boundaries and column wraps across long transfers"
+      long_chunks ()
+    with it "preserves capacity boundaries and error precedence in tight arenas"
+      tight_arenas ()
+    with it "handles spaces across four-byte scan boundaries"
+      spaced_runs ()
 
 let writes : () -> () / missed :=
   | () -> (
@@ -129,3 +135,100 @@ let positions : () -> () / missed :=
 
 let mark : string -> u32 -> u8 -> string :=
   | made at byte -> "${made}${at}/${u32 byte} "
+
+let long_chunks : () -> () / alloc, missed :=
+  | () -> (
+    expect (quoted.encode quoted.lines (str.bytes "")) "";
+    expect (quoted.encode quoted.data  (str.bytes "")) "";
+    let line75   := text.repeat 15 "abcde";
+    let expected := "${line75}=\r\n${line75}=\r\n${line75}=\r\n${line75}=\r\n${line75}";
+    let exp_view := string.view expected;
+    let plain375 := text.repeat 5 (string.view line75);
+    let plain_raw := str.bytes (string.view plain375);
+    let got_lines := quoted.encode quoted.lines plain_raw;
+    let got_data  := quoted.encode quoted.data  plain_raw;
+    expect got_lines "${exp_view}";
+    expect got_data  "${exp_view}";
+    let eq25     := text.repeat 25 "=";
+    let esc25    := text.repeat 25 "=3D";
+    let eq_many  := text.repeat 4 (string.view eq25);
+    let eq_raw   := str.bytes (string.view eq_many);
+    let esc_many := "${esc25}=\r\n${esc25}=\r\n${esc25}=\r\n${esc25}";
+    let esc_view := string.view esc_many;
+    let got_eq   := quoted.encode quoted.data eq_raw;
+    expect got_eq "${esc_view}";
+    let room := arena 2048;
+    let out  := mut (vec.empty_in room ());
+    expect (put out (str.bytes exp_view)) "375";
+    expect "${vec.len out}" "375";
+    let out2 := mut (vec.empty_in room ());
+    expect (put out2 (str.bytes esc_view)) "100";
+    expect "${vec.len out2}" "100";
+    let esc260  := text.repeat 260 "=3D";
+    let eq260   := text.repeat 260 "=";
+    let esc_in  := str.bytes (string.view esc260);
+    let eq_want := hex.encode hex.lower (str.bytes (string.view eq260));
+    let room2   := arena 2048;
+    let out3    := mut (vec.empty_in room2 ());
+    expect (put out3 esc_in) "260";
+    expect "${vec.len out3}" "260";
+    expect (hex.encode hex.lower (vec.view out3)) eq_want
+  )
+
+let tight_arenas : () -> () / alloc, missed :=
+  | () -> (
+    let plain32 := str.bytes "0123456789abcdef0123456789abcdef";
+    let esc16   := str.bytes "=30=31=32=33=34=35=36=37=38=39=3a=3b=3c=3d=3e=3f";
+    let esc24   :=
+      str.bytes
+        "=30=31=32=33=34=35=36=37=38=39=3a=3b=3c=3d=3e=3f=40=41=42=43=44=45=46=47";
+    check_tight 30 plain32 "full 8"  8  8  "3031323334353637";
+    check_tight 62 plain32 "full 16" 16 16 "30313233343536373839616263646566";
+    check_tight 30 esc16   "full 24" 8  8  "3031323334353637";
+    check_tight 62 esc24   "full 48" 16 16 "303132333435363738393a3b3c3d3e3f";
+    check_tight 30 (str.bytes "01234567=ZZ")  "bad 8"  8 8 "3031323334353637";
+    check_tight 30 (str.bytes "012345678=ZZ") "full 8" 8 8 "3031323334353637";
+    check_tight 30 (
+      str.bytes "=30=31=32=33=34=35=36=37=ZZ"
+    ) "bad 24" 8 8 "3031323334353637";
+    check_tight 30 (
+      str.bytes "=30=31=32=33=34=35=36=37=ZZ=39"
+    ) "bad 24" 8 8 "3031323334353637";
+    check_tight 30 (
+      str.bytes "=30=31=32=33=34=35=36=37=\r\n=39"
+    ) "full 27" 8 8 "3031323334353637";
+    check_tight 30 (
+      str.bytes "=30=31=32=33=34=35=36=37=38=ZZ"
+    ) "full 24" 8 8 "3031323334353637";
+    reads (
+      str.bytes "=30=31=32=33=34=35=36=37=38=39=ZZ"
+    ) "30313233343536373839" "bad 30"
+  )
+
+let check_tight :
+  u32 -> bytes -> string -> u32 -> u32 -> string -> () / alloc, missed :=
+  | slots input wanted_status wanted_len wanted_cap wanted_hex -> (
+    let room := arena slots;
+    let out  := mut (vec.empty_in room ());
+    expect (put out input) wanted_status;
+    expect "${vec.len out}" "${wanted_len}";
+    expect "${vec.capacity out}" "${wanted_cap}";
+    expect (hex.encode hex.lower (vec.view out)) wanted_hex
+  )
+
+let spaced_runs : () -> () / alloc, missed :=
+  | () -> (
+    reads (str.bytes "ab c de f gh i \r\n") "61622063206465206620676820690d0a" "16";
+    reads (str.bytes "ab c de f gh i  \n")  "61622063206465206620676820690a"   "15";
+    reads (str.bytes "ab c de f gh i ")     "6162206320646520662067682069"     "14";
+    reads (bytes "ab c de f\x00") "616220632064652066" "bad 9";
+    reads (str.bytes "ab c de \r")  "6162206320646520" "bad 8";
+    reads (str.bytes "ab c =\r\nd") "616220632064"     "6";
+    expect (quoted.encode quoted.lines (str.bytes "ab c de f \n")) "ab c de f=20\r\n";
+    expect (quoted.encode quoted.lines (str.bytes "ab c de f "))   "ab c de f=20";
+    expect (quoted.encode quoted.data  (str.bytes "ab c de f \n")) "ab c de f =0A";
+    reads (str.bytes "abc ") "616263" "3";
+    reads (str.bytes "abcdabc ") "61626364616263" "7";
+    expect (quoted.encode quoted.lines (str.bytes "abc "))     "abc=20";
+    expect (quoted.encode quoted.lines (str.bytes "abcdabc ")) "abcdabc=20"
+  )
