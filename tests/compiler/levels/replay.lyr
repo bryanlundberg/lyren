@@ -22,6 +22,7 @@ let main : u32 -> u32 :=
     let _       := hidden_levels dir cli;
     let _       := field_levels dir cli;
     let _       := later_inputs dir cli;
+    let _       := dependent_inputs dir cli;
     let _       := constant_results dir cli;
     let listing := append_bytes dir "levels-listing";
     let fd      := checked (open_file listing 577 384) listing;
@@ -133,6 +134,45 @@ let later_inputs : bytes -> bytes -> u32 :=
     let big := input_copies 11 "type 1000000000 -> ";
     explained dir cli (after_fields big "nat" "u32") "E38@455 "
       "After 11 inputs, expected u32, found nat.\n"
+  )
+
+// The leading type takes three preview nodes. Its fourteen uses leave
+// room for a result, but a fifteenth use hides it. The keys can differ.
+let dependent_inputs : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let lhs   := "\xe2\x88\x80 (a : type 0) -> ";
+    let rhs   := "\xe2\x88\x80 (b : type 0) -> ";
+    let left  := append_bytes lhs (input_copies 14 "a -> ");
+    let right := append_bytes rhs (input_copies 14 "b -> ");
+    let seen  := after_fields "" (append_bytes left "bool") (append_bytes right "u32");
+    let _     := rejected_as dir seen (cli_status dir cli "D" seen) "E38@218 Expected ";
+    let a     := append_bytes left  "a -> ";
+    let b     := append_bytes right "b -> ";
+    let same  := after_fields "" (append_bytes a "a") (append_bytes b "b");
+    let _     := require_row same (cli_status dir cli "D" same = 0);
+    let ret   := after_fields "" (append_bytes a "bool") (append_bytes b "u32");
+    let _     := explained dir cli ret "E38@228 "
+      "After 16 inputs, expected u32, found bool.\n";
+    let x := append_bytes a "bool -> nat";
+    let y := append_bytes b "u32 -> nat";
+    let _ := explained dir cli (after_fields "" x y) "E38@242 "
+      "At input 17, expected u32, found bool.\n";
+    // Only the left a refers to its leading binder. On the right it is free.
+    let head := append_bytes "let main := | (a : type 0) (v : (" a;
+    let mid  := append_bytes "bool)) : (" rhs;
+    let tail := append_bytes (input_copies 15 "a -> ") "u32) -> v";
+    let diff := append_bytes head (append_bytes mid tail);
+    let _    := rejected_as dir diff (cli_status dir cli "D" diff) "E38@241 Expected ";
+    // Two references to one outer type agree. A different outer type stops the walk.
+    let uses  := input_copies 16 "a -> ";
+    let pre   := append_bytes "let main := | (a b : type 0) (v : (" uses;
+    let open  := append_bytes pre "bool)) : (";
+    let close := "u32) -> v";
+    let free  := append_bytes open (append_bytes uses close);
+    let _     := explained dir cli free "E38@213 "
+      "After 16 inputs, expected u32, found bool.\n";
+    let other := append_bytes open (append_bytes (input_copies 16 "b -> ") close);
+    rejected_as dir other (cli_status dir cli "D" other) "E38@213 Expected "
   )
 
 let after_fields : bytes -> bytes -> bytes -> bytes :=
