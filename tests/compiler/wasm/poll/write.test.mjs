@@ -193,6 +193,19 @@ test('successive writes drop old listeners but keep watching the run', async () 
   }
 })
 
+test('a sink counts the bytes of the view sent to the writer', async () => {
+  class Packet extends Uint8Array {
+    get byteLength() { return 0 }
+  }
+  const signal = new AbortController().signal
+  const options = { signal, lifetime: signal }
+  const sink = host.byteSink(() => new WritableStream({
+    write(chunk) { assert.deepEqual([...chunk], [1, 2]) },
+  }))
+  assert.equal(await sink.write(new Packet([1, 2]), options), 2)
+  await sink.close(options)
+})
+
 test('overlapping calls are busy and an explicit close ends the sink', async () => {
   const signal = new AbortController().signal
   const options = { signal, lifetime: new AbortController().signal }

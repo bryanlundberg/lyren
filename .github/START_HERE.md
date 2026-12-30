@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-A [refused push](../tests/compiler/wasm/poll/owned_push.lyr) now has [poll coverage](../lyren/generate/vecs.md#runtime) through a Promise and a child task. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,blocks}.test.mjs` to check the returned owner, arena quota and fixed buffer traps. Next, check that an input stream of `Uint8Array` subclasses respects the requested chunk size. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+The [generated poll host](../lyren/build/web/promises.md#stream-binary-data) uses the actual range of each byte view for replies, stream chunks and write counts. After `./x boot`, run `node --test tests/compiler/wasm/poll/{binary,stream,write}.test.mjs` for fixed packet views, UTF-8 splits and size limits. Next, check text streams backed by shared memory in all three browser engines. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

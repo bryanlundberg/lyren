@@ -1,11 +1,13 @@
 
 const maxReplyBytes = 16384
 
-// An iframe has its own Uint8Array constructor. Ask the shared typed array
-// getter for the element type, even if the object supplies its own tag.
-const typedArrayName = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag,
+// An iframe has its own Uint8Array constructor. A subclass can override
+// the tag and size. Read both from the underlying typed array.
+const typedArrayGetter = key => Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), key,
 ).get
+const typedArrayName = typedArrayGetter(Symbol.toStringTag)
+const byteLength = typedArrayGetter('byteLength')
 
 function isByteArray(value) {
   return typedArrayName.call(value) === 'Uint8Array'
@@ -85,14 +87,15 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
 
   let encoder, spareText
   function storeData(job, kind, value) {
-    if (value.length > maxReplyBytes) return false
     if (kind === 2) {
+      if (byteLength.call(value) > maxReplyBytes) return false
       job.data = new Uint8Array(value)
       job.status = job.data.length
       return true
     }
     // A text reply owns its bytes until release. Keep one spare per run.
     // A UTF-16 code unit needs at most three UTF-8 bytes.
+    if (value.length > maxReplyBytes) return false
     encoder ??= new TextEncoder()
     const size = Math.min(maxReplyBytes, value.length * 3)
     if (!spareText || spareText.length < size) spareText = new Uint8Array(size)

@@ -110,6 +110,42 @@ test('binary streams preserve every byte and reuse a bounded guest vector', asyn
   }
 })
 
+// The packet constructor takes a whole frame and skips its two delimiters.
+class Packet extends Uint8Array {
+  constructor(buffer) { super(buffer, 1, buffer.byteLength - 2) }
+}
+
+for (const coalesce of [false, true]) {
+  test('chunk a fixed packet view with coalesce=' + coalesce, async () => {
+    const packet = new Packet(Uint8Array.of(99, 1, 2, 3, 99).buffer)
+    const next = raw.byteChunks(() => bytes(packet), { chunkSize: 2, coalesce })
+    const expected = [[1, 2], [3], []]
+    const result = await raw.read(async request => {
+      const chunk = await next(request)
+      assert.deepEqual([...chunk], expected.shift())
+      return chunk
+    })
+    assert.equal(result, 'value ok 3\n')
+    assert.deepEqual(expected, [])
+  })
+}
+
+test('text chunks split a packet inside a UTF-8 scalar', async () => {
+  const text = 'x'.repeat(4092) + 'あ'
+  const frame = new TextEncoder().encode('[' + text + ']')
+  const next = textChunks(() => bytes(new Packet(frame.buffer)))
+  let received = ''
+  const result = await read(async request => {
+    const chunk = await next(request)
+    assert.ok(Buffer.byteLength(chunk) <= 4096)
+    received += chunk
+    assert.ok(received.length <= text.length)
+    return chunk
+  })
+  assert.equal(result, 'value ok 4095\n')
+  assert.equal(received, text)
+})
+
 test('an eight MiB read fits the poll instruction budget', async () => {
   const part = new Uint8Array(65536).fill(255)
   const next = raw.byteChunks(() => bytes(...Array(128).fill(part)))

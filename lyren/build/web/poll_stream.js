@@ -28,11 +28,14 @@ function streamChunks(open, options) {
   }
 }
 
+const byteBuffer = typedArrayGetter('buffer')
+const byteOffset = typedArrayGetter('byteOffset')
+
 function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
   const decoder = decodeText
     ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) : null
   const empty = decoder ? '' : new Uint8Array()
-  let reader, bytes, last
+  let reader, bytes, last, offset = 0, remaining = 0
   let end = false
 
   function close() {
@@ -46,6 +49,20 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
     }
   }
   lifetime.addEventListener('abort', close, { once: true })
+
+  // subarray calls the subclass constructor, which may ignore its range.
+  // Make a plain view only when we need part of the input.
+  function take(size) {
+    let chunk = bytes
+    if (offset || size < remaining) {
+      const start = byteOffset.call(bytes) + offset
+      chunk = new Uint8Array(byteBuffer.call(bytes), start, size)
+    }
+    offset += size
+    remaining -= size
+    if (!remaining) bytes = undefined
+    return chunk
+  }
 
   async function pull() {
     if (end) return empty
@@ -78,23 +95,23 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
         if (end) return empty
         if (result.done) close()
         else {
-          if (!isByteArray(result.value)) {
-            throw new TypeError('Expected a byte stream')
-          }
-          if (!result.value.length) continue
-          bytes = result.value
+          const part = result.value
+          if (!isByteArray(part)) throw new TypeError('Expected a byte stream')
+          remaining = byteLength.call(part)
+          if (!remaining) continue
+          bytes = part
+          offset = 0
         }
       }
-      const room = chunkSize - used
-      const chunk = bytes?.subarray(0, room)
-      bytes = bytes?.length > room ? bytes.subarray(room) : undefined
+      const size = Math.min(chunkSize - used, remaining)
+      const chunk = end ? undefined : take(size)
       if (!decoder) {
         if (end) return batch ? batch.slice(0, used) : empty
         // A view would also expose the unread part through chunk.buffer.
-        if (!coalesce || chunk.length === chunkSize) return new Uint8Array(chunk)
+        if (!coalesce || size === chunkSize) return new Uint8Array(chunk)
         batch ??= new Uint8Array(chunkSize)
         batch.set(chunk, used)
-        used += chunk.length
+        used += size
         if (used === chunkSize) return batch
         continue
       }

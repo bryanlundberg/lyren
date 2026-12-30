@@ -40,6 +40,10 @@ test('byte replies append to the destination only on success', async () => {
     },
   } })
   assert.equal(await invoke(Uint8Array.of(128, 0)), 'value (ok 2, some 0, some 128)\n')
+  class Packet extends Uint8Array {
+    get length() { return 20000 }
+  }
+  assert.equal(await invoke(new Packet([128, 0])), 'value (ok 2, some 0, some 128)\n')
   const shared = new Uint8Array(new SharedArrayBuffer(2))
   shared.set([128, 0])
   assert.equal(await invoke(shared), 'value (ok 2, some 0, some 128)\n')

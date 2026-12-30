@@ -71,7 +71,7 @@ function sinkWriter(open, lifetime) {
         release()
         return
       }
-      const length = chunk.byteLength
+      const length = byteLength.call(chunk)
       await writer.write(chunk)
       return length
     } catch (error) {
