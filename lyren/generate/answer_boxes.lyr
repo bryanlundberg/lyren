@@ -1,11 +1,18 @@
-// A clause may receive the box itself if every pause keeps it live.
-// The caller can be lowered after the clause. Keep the evidence in
-// the high bit of its point count (points run from 1 through 63).
+// Every pause must keep the box live in the clause or its direct
+// replacement call. The caller can be lowered before the callee.
+// Keep the point of the move and check the callee in restore_answer_box.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
 let missing_input := 128
+
+// One word per declaration. Zero means no handoff. The low six bits
+// are a point in the caller (1..63), the rest the callee's index.
+let generate_handoff_end := generate_demand_end + generate_declaration_limit * 4
+
+let box_call : bytes -> u32 -> u32 :=
+  | g index -> load_word g (generate_demand_end + index * 4)
 
 let no_saved_input : bytes -> u32 :=
   | g -> match true with
@@ -20,8 +27,26 @@ let record_points : bytes -> u32 -> u32 :=
     put (g, slot, flag + pause_register g 4)
   )
 
-// A direct tail call saves no frame. Otherwise v1 occupies word 2.
-// Check that the original owner still has its drop entry as well.
+// Only the one call that takes v1 as its first owned word can
+// suspend with v1 in the next frame. Direct tail calls have no frame,
+// and a scope driving its own queue need not save this call at all.
+let note_box_call : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | g callee direct base sent -> match true with
+    | _ when direct                -> 0
+    | _ when sent = 0              -> 0
+    | _ when goes_on g             -> 0
+    | _ when 0 < task_register g 4 -> 0
+    | _ when opposite (unwind_operand g (base + 1) = 1)          -> 0
+    | _ when opposite (unwind_action g (base + 1) = unwind_drop) -> 0
+    | _ -> (
+      let caller := load_word g 92 - 1;
+      match box_call g caller with
+        | 0 -> store_word g (generate_demand_end + caller * 4)
+            (callee * 64 + pause_register g 4 + 1)
+        | _ -> no_saved_input g
+    )
+
+// Otherwise v1 occupies word 2. Check that it still has its drop entry.
 let check_saved_input : bytes -> u32 :=
   | g -> (
     let first := local_floor g;
@@ -30,11 +55,34 @@ let check_saved_input : bytes -> u32 :=
       | _ when opposite (is_box (local_type g first)) -> no_saved_input g
       | _ when opposite (local_operand g first = 1)   -> no_saved_input g
       | _ when get (g, bound_mark 1) = 0              -> no_saved_input g
+      | _ when box_call g (load_word g 92 - 1) % 64 = pause_register g 4 + 1 -> 0
       | _ -> match local_entry g first with
         | 0 -> no_saved_input g
         | entry when opposite (unwind_operand g entry = 1) -> no_saved_input g
         | entry when unwind_action g entry = unwind_drop   -> 0
         | _                                                -> no_saved_input g
+  )
+
+// The callee must keep the very same parameter through all its
+// suspensions. A further transfer would require following another frame.
+let holds_box_input : bytes -> u32 -> bool :=
+  | g index -> match get (g, point_count index) with
+    | 0      -> false
+    | points -> points < missing_input
+
+let emit_box_frame : bytes -> u32 -> u32 -> u32 :=
+  | g index call -> (
+    let _ := emit_text g "\n      let _ := match w with\n        | 0 -> 0";
+    let _ := emit_text g "\n        | _ -> block_put m ";
+    let _ := match call with
+      | 0 -> emit_text g "(block_word m f 1)"
+      | _ -> (
+        let _ := emit_text g "(let c := block_word m f 1; match block_word m c 0 with";
+        let _ := emit_text g "\n          | ";
+        let _ := emit_decimal g (index * 64 + call % 64);
+        emit_text g " -> block_word m c 1\n          | _ -> c)"
+      );
+    emit_text g " 2 immediate_base;"
   )
 
 // The link still holds the last committed handle. On cancellation
@@ -46,12 +94,11 @@ let restore_answer_box : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let (first, _, _) := code_parts b (declared_value g index);
       let at := node_start b first;
-      match get (g, point_count index) with
-        | 0 -> lacking g lacking_expression at
-        | _ when 0 < load_word g (row + 16)  -> lacking g lacking_expression at
-        | points when points < missing_input -> (
-          let _ := emit_text g "\n      let _ := match w with\n        | 0 -> 0";
-          emit_text g "\n        | _ -> block_put m (block_word m f 1) 2 immediate_base;"
-        )
-        | _                                  -> lacking g lacking_expression at
+      match box_call g index with
+        | _ when 0 < load_word g (row + 16)         -> lacking g lacking_expression at
+        | _ when opposite (holds_box_input g index) -> lacking g lacking_expression at
+        | 0 -> emit_box_frame g index 0
+        | call when 0 < box_call g (call / 64)    -> lacking g lacking_expression at
+        | call when holds_box_input g (call / 64) -> emit_box_frame g index call
+        | _                                       -> lacking g lacking_expression at
     )

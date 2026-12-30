@@ -416,11 +416,18 @@ if allocation fails. The next request starts with what reached `k`.
 See [EFF.HANDLE.895–906](../.x/tests/effects/handlers/replacements.lyr).
 
 The input must be the first argument to a named helper in this position,
-with no other use of the name. The [generator](../generate/answer_boxes.lyr)
-requires the box in the first parameter word at every suspension.
-A pause inside the helper after the transfer, or in the answer after
-the replacement, leaves no original owner to take back. Both are
-[unsupported](../../tests/compiler/placement/futures.md).
+with no other use of the name. The helper itself may pause before it
+consumes the box. In that case cancellation takes the input back from
+the helper. Its other locals drop before those of the clause. In
+[EFF.HANDLE.912](../.x/tests/effects/handlers/handoffs.lyr) the sibling
+fails and cleanup drops the helper's scratch box, the clause's guard
+and finally the handler's box.
+
+The [generator](../generate/answer_boxes.lyr) records the call's pause
+point and checks that the helper still owns the first parameter at
+every suspension. At earlier points the clause itself owns it. A
+further move before a pause, or a pause in the answer after the helper
+returns, remains [unsupported](../../tests/compiler/placement/futures.md).
 
 In generated code the link keeps its last inputs, a busy flag and both
 ends of the queue. A waiter uses the point of its answer row plus

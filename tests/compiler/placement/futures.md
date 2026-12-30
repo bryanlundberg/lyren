@@ -36,7 +36,8 @@ and the evaluator say of them.
 | turn_words | Frames and results of several words, and pauses between two functions that call each other. | `value ((20000000000, "t", 5000000000), 8, 4, 98)` |
 | turn_shared | The second call returns at once, is cancelled with a live array or pauses twice before reading the array. A word returned between pairs of pauses survives the next pair. | `value (7, 9, 7, 11)`, no live block |
 | turn_box_after | The answer pauses after the shared box moved into the first argument of `k`. | unsupported expression at `s` |
-| turn_box_call | A replacement helper takes the shared box and pauses. | unsupported expression at `s` |
+| turn_box_call | A losing helper still holds the shared box in its first parameter. | `heap+3 heap-3`, then `value 9` |
+| turn_box_spent | The helper pauses again after a call that can destroy the input. | unsupported expression at `s` |
 | turn_chain | A caller keeps one input across 32 unit calls, each of which pauses twice. | 32 times `log done`, then `value 6` |
 | turn_sequence | A peer runs during a nested pause. The caller then yields 31 more times with its input still live. | `log peer`, `log inner`, then `value (6, 7)` |
 | turn_scopes | A scope in the body of another one, both of which pause. | `log in`, `log b1`, `log b2`, `log six`, `log end`, then `value 10` |
@@ -80,7 +81,7 @@ task_alone unsupported.
 It accepts every turn program. It gives the same values and logs for turn_arms,
 turn_operand, turn_words, turn_chain, turn_sequence, turn_shared, turn_peer,
 turn_scopes, turn_table, turn_times, turn_race, turn_join, turn_joins_failed,
-turn_join_nested, turn_race_tasks, turn_nested and turn_loop. A provider around a
-pause is unsupported there, and so is turn_arena. Both turn_box programs
-are accepted by the checker. The evaluator reports an unsupported call
-at the suspension that no longer has the original box.
+turn_join_nested, turn_race_tasks, turn_nested, turn_loop and turn_box_call.
+A provider around a pause is unsupported there, and so is turn_arena.
+For turn_box_after and turn_box_spent the evaluator reports an unsupported
+call at the suspension without the original parameter owner.
