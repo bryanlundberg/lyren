@@ -38,8 +38,9 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 - **Byte constants** use `movi vD.16b, #n` for the low byte of a constant
   `splat.i8` and for a repeated 32-bit word with four equal bytes. The
   [byte test](../../../tests/compiler/coda/graph/modules/packed_lanes.coda)
-  prints `ABCDEF` with input 69. It checks the last lane, unequal bytes,
-  different halves of a 64-bit lane, a variable byte and a 16-bit splat.
+  prints `ABCDEFGH` with input 69. It checks the last lane, unequal bytes,
+  different halves of a 64-bit lane, a variable byte, a 16-bit splat and two
+  32-bit splats that differ by one byte.
 - **Multi-instruction vector ops:** Most vector ops emit one non-destructive instruction; exceptions:
 
 | Operation | Lowering |
