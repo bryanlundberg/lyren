@@ -29,7 +29,9 @@ let main : u32 -> u32 :=
     let sums  := every_line dir (lift_file "counts.txt") counted;
     let _     := report sums " counts of instructions were as stated\n";
     let _     := in_child dir "" rewritten;
-    let _     := in_child dir "" function_limit;
+    let _     := in_child dir "function limit"   function_limit;
+    let _     := in_child dir "shared entry"     shared_main;
+    let _     := in_child dir "allocation limit" allocation_limit;
     let _     := in_child dir "" import_limit;
     let _     := in_child dir "" piece_room;
     let _     := every_line dir (lift_file "changed.txt")   changed_run;
@@ -121,6 +123,8 @@ let task := (
   | counted
   | rewritten
   | function_limit
+  | shared_main
+  | allocation_limit
   | import_limit
   | piece_room
   | changed_run
@@ -146,6 +150,8 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | counted             -> count_line dir line
     | rewritten           -> write_reals dir
     | function_limit      -> many_functions dir
+    | shared_main         -> shared_entry dir
+    | allocation_limit    -> placed_array dir
     | import_limit        -> imported_limit dir
     | piece_room          -> piece_over_ways dir
     | changed_run         -> change_line dir line
@@ -221,11 +227,6 @@ let piece_line : bytes -> bytes -> u32 :=
       | true  -> same usual module |> demand "not the module without it" ""
       | false -> 0 < times 0 0 (append_bytes place ":i32") module |> demand "no " place
   )
-
-let with_changes : bytes -> bytes -> bytes :=
-  | image edits -> match same edits "-" with
-    | true  -> image
-    | false -> with_edits image edits 0
 
 let ask_line : bytes -> bytes -> u32 :=
   | dir line -> (
@@ -391,15 +392,24 @@ let many_functions : bytes -> u32 :=
   | dir -> (
     let _     := program "turns" |> make_image dir;
     let path  := image_path dir;
-    let image := load path;
-    let first := slice image (4 + 5 * 246) (4 + 5 * 264);
-    let full  := append_bytes image (function_copies first 4092);
+    let base  := load path;
+    let first := slice base (4 + 5 * 246) (4 + 5 * 264);
+    let full  := append_bytes base (function_copies first 4092);
     let _     := bound_module dir full;
-    let _     := save path (append_bytes full first);
+    let image := append_bytes full first;
+    let _     := save path image;
     let _     := must_refuse dir path "unsupported size";
-    let _     := called_copies dir full first;
-    let _     := shared_entry dir;
-    // The end of the last function takes a head of its own. Keep E clear of it.
+    // Redirect the entry to copies before another head and before the end marker.
+    let _ := with_edits image "record 243 14 73955" 0 |> redirected dir;
+    let _ := with_edits image "record 243 14 299"   0 |> redirected dir;
+    let _ := with_edits image "record 303 1 1" 0 |> save (image_path dir);
+    must_refuse dir (image_path dir) "unsupported size"
+  )
+
+// The end of the last function takes a head of its own. Keep E clear of it.
+let placed_array : bytes -> u32 :=
+  | dir -> (
+    let path  := image_path dir;
     let _     := program "takes" |> make_image dir;
     let takes := load path;
     let body  := slice takes (4 + 5 * 246) (size takes);
@@ -419,28 +429,14 @@ let shared_entry : bytes -> u32 :=
   | dir -> (
     let _     := program "reenter" |> make_image dir;
     let path  := image_path dir;
-    let image := load path;
-    let first := slice image (4 + 5 * 246) (4 + 5 * 258);
-    let full  := append_bytes image (function_copies first 4093);
-    let _     := with_edits full "record 295 14 313" 0 |> save path;
+    let full  := reentrant_image (load path);
+    let _     := save path full;
     let input := append_bytes dir "input";
     let _     := save input "AB";
     let ended := image_outcome dir input (size full) 10000000;
     let _     := must_end ended "BA" "return";
     let _     := compare_free dir "F" input ended;
     compare_free dir "FE" input ended
-  )
-
-// Redirect the entry to the first or last copy. Both can share the
-// original at 246, leaving a gap before another head or the end marker.
-// Changing just the pushed constant makes the first copy distinct.
-let called_copies : bytes -> bytes -> bytes -> u32 :=
-  | dir full first -> (
-    let image := append_bytes full first;
-    let _     := with_edits image "record 243 14 73955" 0 |> redirected dir;
-    let _     := with_edits image "record 243 14 299"   0 |> redirected dir;
-    let _     := with_edits image "record 303 1 1" 0 |> save (image_path dir);
-    must_refuse dir (image_path dir) "unsupported size"
   )
 
 let redirected : bytes -> bytes -> u32 :=
