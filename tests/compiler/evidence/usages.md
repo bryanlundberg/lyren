@@ -530,13 +530,16 @@ make one change each and leave room for conversion to find inequality.
 | 88 | Write a usage on the last input |
 
 Case 89 compares `p -> (p, p)` with a copy over q in a full arena.
-Case 90 gives the pair the key q, capturing the final component.
-Only 89 expects equality.
+Case 90 must fail equality when the pair key q captures the last use.
 
 Case 91 compares `{x : p} -> (l : p, r : p)` with a copy over q in a
 full arena. Renaming x preserves equality. Cases 92–95 change or drop
 the first or last label. Cases 96–98 remove the braces, write a usage
 or leave p free in the result. Each change must break equality.
+
+Case 99 compares `{x @ 0 : p} -> (y @ 1 : p) -> p` with a copy over q in
+a full arena. Cases 100–105 omit, flip or replace either usage with a
+variable. Case 106 leaves p free. Only 99 expects equality.
 
 For a larger check, start with these declarations.
 
@@ -565,8 +568,7 @@ For a chain of 256 arrows alternating with 256 pairs, use
 Use `bool` as the final argument of both types in place of a and b.
 The 160 declarations must check and export. Changing only the right
 result to `u32` must give E38 at the first returned x.
-Repeat with `({x : a} -> (l : a, r : b))` in `step`. Both verdicts
-must stay the same.
+Repeat with `({x : a} -> (l : a, r : b))` or `((x @ 1 : a) -> (y @ 0 : a) -> b)`.
 
 ### Nested function types
 
