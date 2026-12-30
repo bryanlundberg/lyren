@@ -9,7 +9,7 @@
 // vector.
 //
 // The ordinary entry keeps x29 on its frame, see frame.lyr. Word 12 holds
-// the result pointer. A short integer leaf can keep it in x16 instead.
+// the result pointer. An integer leaf can keep it in x16 instead.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -64,23 +64,33 @@ let {pub} exits : bytes -> u32 -> u32 :=
 let answer : bytes -> u32 -> u32 -> u32 :=
   | b n to -> encoder.literal b 0 n 0 to |> jumps.to_known b branches.jump tables.leave
 
-// The entry of the exported function f. The stack may grow by 256 KiB.
-let {pub} function : bytes -> u32 -> u32 -> u32 :=
-  | b f to -> (
+// Return the address of the return instruction if the whole entry
+// can move. The caller limits how many instructions may be copied.
+let {pub} direct : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f stop limit -> (
     let list    := names.code b f |> code.inputs  b;
     let results := names.code b f |> code.results b;
     let count   := cells.load b list;
     let start   := jumps.function_place b f;
-    let end     := match true with
+    match true with
       | _ when start = 0            -> 0
       | _ when 0 < names.frame b f  -> 0
       | _ when bank.passing < count -> 0
       | _ when cells.load b results = 1 -> match cells.load b (results + 2) with
         | t when t < 2 -> match integers b list count with
           | false -> 0
-          | true  -> body b start to 6
+          | true  -> body b start stop limit
         | _            -> 0
-      | _                               -> 0;
+      | _                               -> 0
+  )
+
+// The entry of the exported function f. The stack may grow by 256 KiB.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f end to -> (
+    let list    := names.code b f |> code.inputs  b;
+    let results := names.code b f |> code.results b;
+    let count   := cells.load b list;
+    let start   := jumps.function_place b f;
     match end with
       | 0 -> (
         frame.open b frame.changed to

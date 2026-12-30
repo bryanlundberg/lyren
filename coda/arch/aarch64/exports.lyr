@@ -1,5 +1,6 @@
 // Lower a module whose exports C can call. The ways out and the entries stand behind
 // the functions, so both know which registers those change.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -7,6 +8,10 @@ let env.package.graph.places
 let env.package.graph.cells
 
 let env.package.graph.names
+
+let env.package.arch.bank
+
+let env.package.machine.tables
 
 let env.package.machine.jumps
 
@@ -24,19 +29,59 @@ let env.package.machine.turns
 // export's entry, in the steps of the processor.
 let {pub} module : bytes -> u32 :=
   | b -> (
-    let _    := jumps.begin b;
-    let _    := debts.disable b;
-    let _    := modes.choose b;
-    let _    := sizes.measure b;
-    let stop := entry.gates b places.other_code |> turns.all b |> entry.exits b;
-    entries b 0 (cells.load b places.export_count) stop
+    let _     := jumps.begin b;
+    let _     := debts.disable b;
+    let _     := modes.choose b;
+    let _     := sizes.measure b;
+    let stop  := entry.gates b places.other_code |> turns.all b |> entry.exits b;
+    let count := cells.load b places.export_count;
+    match can_pack b count stop with
+      | false -> entries b 0 count 0 stop
+      | true  -> (
+        let end := entries b 0 count (jumps.steps stop) stop;
+        cells.copy b stop end places.other_code
+      )
   )
 
-let entries : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k count to -> match k with
+// If all public entries are independent of the rest of the code,
+// no call, trap or reference can reach it. Keep just the entries.
+// Reserve space for them behind the originals before moving any.
+// Each needs at most two moves, one load per argument, its body,
+// a store, the status and the return. Counts are bounded by name_room.
+let limit := 64
+
+let can_pack : bytes -> u32 -> u32 -> bool :=
+  | b count stop -> match count with
+    | 0 -> false
+    | _ when 0 < cells.load b tables.call_count -> false
+    | _ when places.other_stop < stop + count * 4 * (limit + bank.passing + 5) ->
+      false
+    | _ -> independent b count stop
+
+// Remember the ends only until the entries take their final places.
+let independent : bytes -> u32 -> u32 -> bool :=
+  | b left stop -> match left with
+    | 0 -> true
+    | _ -> (
+      let f := names.exported b (left - 1);
+      match entry.direct b f stop limit with
+        | 0   -> false
+        | end -> (
+          let _ := names.set_values b f end;
+          independent b (left - 1) stop
+        )
+    )
+
+// With no prefix removed, keep each internal address usable and
+// only copy a body that makes the entry no larger than a call.
+let entries : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k count skip to -> match k with
     | _ when k = count -> to
     | _ -> (
-      let f := names.exported b k;
-      let _ := jumps.steps to |> names.set_values b f;
-      entry.function b f to |> entries b (k + 1) count
+      let f   := names.exported b k;
+      let end := match skip with
+        | 0 -> entry.direct b f to 6
+        | _ -> names.values b f;
+      let _ := names.set_values b f (jumps.steps to - skip);
+      entry.function b f end to |> entries b (k + 1) count skip
     )

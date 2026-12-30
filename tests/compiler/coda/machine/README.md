@@ -338,7 +338,7 @@ loads for one integer result. A direct entry needs at most five plus those
 loads and the copied instructions. Require a frameless function, integer
 arguments that fit in registers, one integer result and a return after at
 most six [register operations](../../../../coda/arch/aarch64/encoder.lyr).
-The internal entry stays in place for calls and references.
+In a mixed module the internal entry stays in place for calls and references.
 
 In [entries.txt](entries.txt) replace the copy with an unknown instruction.
 It must run for `echo`, `six` and `scaled`. The public caller supplies
@@ -350,6 +350,19 @@ The seventh instruction in `seven` would grow the entry. In `far` the
 load refers to a literal by distance. In `checked` a branch can leave
 through the trap handler. In `forward` the tail jump must still reach
 the internal entry of `six`. All four keep the ordinary entry.
+
+In [packed_entries](../graph/modules/packed_entries.coda) every export
+returns after at most 64 register operations. There are no relocations.
+The writer can build the entries behind the original code, then move
+them over it. Fall back to the six-operation rule if any export fails
+or if the buffer lacks space for the temporary copies. No register
+operation can branch to an internal function or a shared exit.
+
+The order of exports differs from the order of definitions. Check the
+first, middle and last symbols in the object, including the zero-argument
+entry. The eight operations of `pairs` must run in the public entry.
+Overwriting the first word before the move must break `pairs` and leave
+the mixed module above intact.
 
 ## Wrong lowerers
 
