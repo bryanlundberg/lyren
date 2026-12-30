@@ -66,8 +66,8 @@ or an answer by id.
 
 ## Controls
 
-In TYP.LEVEL.019, `large` applies `step` 256 times. Both sides apply
-`large` twelve times, so deciding equality reaches 3,072 nested inputs.
+In TYP.LEVEL.019, `large` and `other` each apply a step 256 times.
+Twelve blocks on each side give 3,072 nested inputs.
 The [comparison](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
 and [kernel](../../../lyren/compiler/dependent/kernel.lyr) now both handle
 the original depth of 512. [Suite 35](../evidence/rows.lyr) checks equality
@@ -77,10 +77,11 @@ cases with larger blocks passed conversion but ran out of stack in kernel
 formation at the end of the source. Now only one frame waits for each
 domain check. Changing the innermost input requires E38 at x in either
 construction. With `a -> u32` or `a -> a` the inputs decide conversion.
-Suite 35 also checks `a -> (u32 -> u32)` and `a -> (nat, usage)`.
-Substitution can keep the inner type in both examples. TYP.LEVEL.019
-uses `a -> (u32 -> (u32 -> u32))` to keep a comparison pending for
-the enclosing arrow. It still stops at `same` on line 25.
+Suite 35 also checks `a -> (u32 -> u32)`, `a -> (nat, usage)` and
+`a -> (u32 -> (u32 -> u32))`. Substitution keeps the inner type when
+both sides use the same step. TYP.LEVEL.019 builds `a -> (u32 -> u32)`
+twice. Each side keeps its own result arrow. Comparing those arrows
+must wait for the inputs, so conversion stops at `same` on line 26.
 
 The [constant result checks](replay.lyr) build two independent blocks
 of 256 arrows returning `type 1000000000`. The offsets have equal digits
