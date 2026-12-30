@@ -15,7 +15,7 @@ let dialect_word := 32788
 let marks_start  := 32792
 
 // Compare two compact JSON arrays without allocating per request. The
-// serial alternates between the windows. A slot of zero has no result.
+// windows alternate only on a new array. A slot of zero has no result.
 // These bytes are separate from both the transfer window and the live
 // handles that compaction moves.
 let token_slot   := 65560
@@ -24,7 +24,11 @@ let token_serial := 65564
 
 let token_end    := 65568
 
-let token_base   := 65572
+let token_at     := 65572
+
+let token_dirty  := 65576
+
+let token_base   := 65580
 
 let token_limit  := 524288
 
@@ -69,6 +73,8 @@ let initialize_documents : u32 -> u32 :=
     let _ := store_word b trees_word   0;
     let _ := store_word b token_slot   0;
     let _ := store_word b token_serial 0;
+    let _ := store_word b token_at     token_base;
+    let _ := store_word b token_dirty  0;
     let _ := token_pieces b;
     store_word b 4 index_start
   )
@@ -221,6 +227,10 @@ let install_snapshot : u32 -> u32 -> u32 -> u32 -> u32 :=
             store_word b 4 (slot + entry_size)
           )
           | _ -> 0;
+        // The previous array is still a delta base, but no longer the answer.
+        let _ := match load_word b token_slot with
+          | owner when owner = slot -> store_word b token_dirty 1
+          | _                       -> 0;
         let _ := store_word b 8 total;
         let _ := store_word b trees_word trees;
         let _ := store_word b slot uri;
@@ -338,9 +348,6 @@ let copy_live : u32 -> u32 -> u32 -> u32 -> u32 :=
 // replace both brackets by commas. A matched comma completes an integer
 // even if the other array has more entries. The empty array has a single
 // delimiter. All offsets below point to delimiters in the two windows.
-let token_window : u32 -> u32 :=
-  | serial -> token_base + serial % 2 * token_limit
-
 let load_tokens : bytes -> u32 -> u32 -> u32 :=
   | b at data -> (
     let n := length data;
@@ -350,6 +357,22 @@ let load_tokens : bytes -> u32 -> u32 -> u32 :=
     match n with
       | 2 -> 0
       | _ -> n - 1
+  )
+
+// A full reply needs brackets again. Copy the array to its reply record
+// and restore the two delimiters before any following delta.
+let saved_tokens : bytes -> u32 :=
+  | b -> (
+    let at   := load_word b token_at;
+    let last := match load_word b token_end with
+      | 0 -> at + 1
+      | n -> at + n;
+    let _     := put (b, at,   91);
+    let _     := put (b, last, 93);
+    let array := record_bytes b at (last + 1);
+    let _     := put (b, at,   44);
+    let _     := put (b, last, 44);
+    array
   )
 
 // Count equal integers from the front, then compare from the back down

@@ -410,10 +410,17 @@ an insertion there can be
 An unchanged array has no edits. A range request leaves the result ID
 alone. Closing the owning document invalidates it.
 
+The array depends only on the local tree. While the document keeps the
+same bytes, another full request or a stale ID gets the saved array and
+a matching ID gets no edits. Both get a new ID without running the filter.
+The window advances only when the host installs a new array. Replacing the
+snapshot keeps the old array for comparison but invalidates reuse, including
+when the next parse gives no tokens or a null reply.
+
 Operation 27 carries a byte count, that many bytes of a decoded previous
 ID (zero for a full request or an ID longer than ten bytes), then the
-encoded request ID. The host sends V and the current tree image to
-`lsp_names`. The filter computes the same array as T and writes just that
+encoded request ID. On a miss the host sends V and the current tree
+image to `lsp_names`. The filter computes the same array as T and writes just that
 array or `null`. Two alternating 512 KiB windows in the host hold the
 compact arrays across record compactions. A larger array travels in full
 without an ID.

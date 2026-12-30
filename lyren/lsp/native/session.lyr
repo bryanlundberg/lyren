@@ -130,6 +130,27 @@ let answer : u32 -> u32 -> u32 -> u32 -> service -> u32 :=
 // deltas. V reads the same image as T but leaves the envelope to the host.
 let token_reply : service -> u32 -> u32 -> u32 -> u32 :=
   | host data slot doc -> (
+    let cut    := 1 + first_byte data;
+    let prior  := slice data 1 cut;
+    let id     := consume data cut;
+    let begin  := token_piece rpc_id;
+    let head   := cat begin id (token_piece rpc_result);
+    let b      := scratch 0;
+    let serial := load_word b token_serial;
+    match serial with
+      | 4294967295 -> compute_tokens host head slot doc prior
+      | _ when 0 < load_word b token_dirty   -> compute_tokens host head slot doc prior
+      | _ when load_word b token_slot = slot -> (
+        let part := match use_tokens b slot prior serial with
+          | true  -> token_piece no_edits
+          | false -> append (token_piece data_key) (saved_tokens b);
+        cat head (numbered_tokens b serial part) (token_piece close_result)
+      )
+      | _                                    -> compute_tokens host head slot doc prior
+  )
+
+let compute_tokens : service -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | host head slot doc prior -> (
     let service (server, _, label, _) := host;
     let image := match tree_of slot with
       | 0    -> output_of (next_on_text server label next_parse_tool 73 doc)
@@ -138,11 +159,6 @@ let token_reply : service -> u32 -> u32 -> u32 -> u32 :=
     let _     := send_byte fd 86;
     let _     := emit_data fd image;
     let array := required (invoke_next server label next_names_tool fd);
-    let cut   := 1 + first_byte data;
-    let prior := slice data 1 cut;
-    let id    := consume data cut;
-    let begin := token_piece rpc_id;
-    let head  := cat begin id (token_piece rpc_result);
     match first_byte array with
       | 110 -> append head (token_piece null_result)
       | 91  -> cat head (cached_tokens slot prior array) (token_piece close_result)
@@ -160,19 +176,29 @@ let cached_tokens : u32 -> u32 -> u32 -> u32 :=
       | _ when token_limit < length array -> append (token_piece full_array) array
       | _ when serial = 4294967295        -> append (token_piece full_array) array
       | _ -> (
-        let fresh := token_window (serial + 1);
-        let past  := load_tokens b fresh array;
-        let end   := load_word b token_end;
-        let part  := match use_tokens b slot prior serial with
+        let old   := load_word b token_at;
+        let fresh := match old with
+          | n when n = token_base -> token_base + token_limit
+          | _                     -> token_base;
+        let past := load_tokens b fresh array;
+        let end  := load_word b token_end;
+        let part := match use_tokens b slot prior serial with
           | false -> append (token_piece data_key) array
-          | true  -> token_edit b (token_window serial) fresh end past;
-        let _     := store_word b token_slot slot;
-        let _     := store_word b token_serial (serial + 1);
-        let _     := store_word b token_end past;
-        let id    := digits (serial + 1);
-        let first := cat (token_piece result_key) id (token_piece after_key);
-        append first part
+          | true  -> token_edit b old fresh end past;
+        let _ := store_word b token_slot  slot;
+        let _ := store_word b token_at    fresh;
+        let _ := store_word b token_end   past;
+        let _ := store_word b token_dirty 0;
+        numbered_tokens b serial part
       )
+  )
+
+let numbered_tokens : bytes -> u32 -> u32 -> u32 :=
+  | b serial part -> (
+    let _     := store_word b token_serial (serial + 1);
+    let id    := digits (serial + 1);
+    let first := cat (token_piece result_key) id (token_piece after_key);
+    append first part
   )
 
 let use_tokens : bytes -> u32 -> u32 -> u32 -> bool :=
