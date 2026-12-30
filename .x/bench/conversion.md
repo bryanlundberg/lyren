@@ -25,11 +25,11 @@ scratch.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | pair | yes | 7/0 | 512/0 | 0/0 | 0/0 | 0 | 4480 / 4218 |
 | pair-late | E37@2431 at v | 3/0 | 258/0 | 0/0 | 0/0 | 0 | 3033 / 2771 |
-| path4 | yes | 471/264 | 1808/614 | 120/88 | 44/12 | 12 | 1653 / 1047 |
-| path8 | yes | 942/613 | 3117/1138 | 2040/1976 | 92/28 | 28 | 2357 / 1407 |
-| path-late | E38@357 at refl | 82/44 | 984/369 | 16/0 | 16/0 | 0 | 1067 / 1049 |
-| path16 | yes | 2339/1522 | 5855/2225 | 22982/22854 | 188/60 | 60 | 4070 / 2220 |
-| path16-late | E38@405 at refl | 211/102 | 1892/768 | 32/0 | 32/0 | 0 | 1626 / 1608 |
+| path4 | yes | 444/257 | 1808/614 | 120/88 | 44/12 | 12 | 1621 / 1041 |
+| path8 | yes | 917/607 | 3098/1128 | 2040/1976 | 92/28 | 28 | 2286 / 1376 |
+| path-late | E38@357 at refl | 81/44 | 953/355 | 16/0 | 16/0 | 0 | 1052 / 1034 |
+| path16 | yes | 1738/1322 | 5691/2146 | 22982/22854 | 188/60 | 60 | 3557 / 2049 |
+| path16-late | E38@405 at refl | 131/76 | 1750/699 | 32/0 | 32/0 | 0 | 1550 / 1532 |
 
 C, S and P give total requests / repeats of the same ordered records
 since the last arena rewind or write to the round counter. C counts
@@ -43,7 +43,7 @@ on reuse. Neither negative path has a hit. Counts refer to the whole
 check, including any kernel replay.
 
 At depth 16 the walk can reach its visit limit and fall back to ordinary
-conversion. This changes the other counts too. The walk peaks at 2,245
+conversion. This changes the other counts too. The walk peaks at 2,104
 records. All builds skip [demand at multiplier zero](../../lyren/compiler/dependent/uses.lyr)
 after checking the scope. Before that change, opening the type of f while
 counting uses of the inserted endpoints exhausted the arena at 191,555
@@ -54,29 +54,44 @@ elapsed times only at depths where both revisions finish successfully.
 
 K counts calls to [`application_key`](../../lyren/compiler/dependent/substitution.lyr)
 in the probe, including substitutions, comparisons and kernel replay.
-Run the script below on both revisions to compare the same inputs.
-The C, S, P, hit and record counts above stayed the same.
+Both K and A come from the probe with reuse. A counts misses in
+`apply` for semantic applications in the wide arena. A miss requests a
+record even if an earlier error prevents allocation. Counting all records
+with tag 10 would include parsed applications too.
+Run the script below on each revision to compare the same inputs.
 
-| Source | K at `8dbc829141` | K with direct lookup |
-| --- | ---: | ---: |
-| pair | 2 | 2 |
-| pair-late | 0 | 0 |
-| path4 | 2883 | 2083 |
-| path8 | 6055 | 4309 |
-| path-late | 1477 | 958 |
-| path16 | 13411 | 9661 |
-| path16-late | 3267 | 2142 |
+| Source | K at `8dbc829141` | K at `ef4dbb4a94` | K now | A at `ef4dbb4a94` | A now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pair | 2 | 2 | 2 | 1 | 1 |
+| pair-late | 0 | 0 | 0 | 1 | 1 |
+| path4 | 2883 | 2083 | 2036 | 290 | 258 |
+| path8 | 6055 | 4309 | 4248 | 655 | 585 |
+| path-late | 1477 | 958 | 923 | 272 | 258 |
+| path16 | 13411 | 9661 | 8454 | 1644 | 1129 |
+| path16-late | 3267 | 2142 | 1832 | 591 | 515 |
 
 An application stores its key and result in its own record. Substitution
 used to compute a key for a separate cell first, even though
 [`keeps`](../../lyren/compiler/dependent/arena.lyr) excludes applications.
-Apply just the change to `substitution.lyr` first to measure that lookup.
-On path16 the count drops to 10,276. The
+Applying just the change to `substitution.lyr` in `ef4dbb4a94` drops the
+path16 count to 10,276. The
 [kernel](../../lyren/compiler/dependent/kernel.lyr) saves the other 615
 by using the value it just found for a whole application or its prefix.
 The [shared application test](../../tests/compiler/evidence/rows.lyr)
 uses both forms and checks that switching the first argument still changes
 the result type.
+
+The [application table](../../lyren/compiler/dependent/substitution.lyr)
+shares 8,192 slots with other terms. Both addresses are multiples of
+four, so the low 13 bits of their weighted sum selected only 2,048 slots.
+Taking bits 2 through 14 instead leaves the table size unchanged. A hit
+still requires a live application with the same head and argument.
+Changing slots can also displace other terms. Measure each workload.
+
+The [repeated paths row](../../tests/compiler/evidence/rows.lyr) checks
+160 goals at depth 32 with fresh inputs. At `ef4dbb4a94` both versions
+ran out of records at E39@15523. The CLI filter now accepts the first
+and reports E38@17086 at the final `refl` when only the last p becomes q.
 
 ## Reproduce
 
@@ -115,6 +130,10 @@ sed '
   /^let {super} application_key :/,/^$/ {
     /let prefix := arena.load32 b 52;/a\
     let _ := arena.observe 75 prefix key 0;
+  }
+  /^let {super} apply :/,/^$/ {
+    /let _ := arena.store32 b slot p;/a\
+          let _ := arena.observe 65 head arg slot;
   }
   /:= arena.store32 b (root + 4) (visits + 1);/a\
         let _ := arena.observe_match env x y kind;
@@ -162,20 +181,22 @@ for name in pair pair-late path4 path8 path-late path16 path16-late; do
       $1=="#N" { if (!nodes) base=$2; nodes++; if (peak<$2) peak=$2 }
       $1=="#H" { hits++ }
       $1=="#K" { keys++ }
+      $1=="#A" { apps++ }
       $1~/^#[CSP]$/ {
         n[$1]++
         if (seen[epoch,$0]++) repeated[$1]++
       }
       END {
         if (!nodes || !n["#C"] || !n["#S"]) exit 1
-        printf "C=%d/%d S=%d/%d P=%d/%d H=%d K=%d N=%d peak=%d\n",
+        printf "C=%d/%d S=%d/%d P=%d/%d H=%d K=%d A=%d N=%d peak=%d\n",
           n["#C"], repeated["#C"], n["#S"], repeated["#S"],
-          n["#P"], repeated["#P"], hits, keys, nodes, 1+(peak-base)/20
+          n["#P"], repeated["#P"], hits, keys, apps, nodes, 1+(peak-base)/20
       }' "$trace"
   done
 done
 test "$(grep -c '^#P ' "$u/path8.probe")" -lt "$(grep -c '^#P ' "$u/path8.walk")"
 grep -q '^#H ' "$u/path8.probe"
 grep -q '^#K ' "$u/path8.probe"
+grep -q '^#A ' "$u/path8.probe"
 test "$(grep -c '^#H ' "$u/path8.walk")" = 0
 ```

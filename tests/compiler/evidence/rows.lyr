@@ -28,6 +28,7 @@ let main : u32 -> u32 :=
     let _   := path_dimensions dir cli;
     let _   := hidden_points dir cli 5  "E38@431 " "E38@435 ";
     let _   := hidden_points dir cli 16 "E38@497 " "E38@501 ";
+    let _   := repeated_paths dir cli;
     let _   := glued_face dir cli;
     let _   := square_rows dir cli;
     let _   := rectangle_row dir cli "+3)"   "E38@262 ";
@@ -339,6 +340,37 @@ let path_dimensions : bytes -> bytes -> u32 :=
     rejected_as dir turn (cli_status dir cli "D" turn) "E38@375 "
   )
 
+// Each goal has fresh inputs. With only a quarter of the application
+// slots in use, the arena filled before the final comparison.
+let repeated_paths : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let f     := "(f : nat -> nat -> nat) ";
+    let start := append_bytes (path_run f 32) (append_bytes "let hold := | " f);
+    let ends  := "(x y : nat) (p : x = y) : run f x = run f y -> ";
+    let hold  := append_bytes start (append_bytes ends "(| i -> run f (p i)) ");
+    let tail  := "(x y : nat) (p q : x = y) : hold f x y p = hold f x y ";
+    let goal  := append_bytes " := | " (append_bytes f tail);
+    let row   := append_bytes goal "p -> refl ";
+    let count := 159;
+    let rows  := alloc (count * (size "let goal000" + size row));
+    let last  := write_goals rows row count 0 0;
+    let head  := append_bytes hold (slice rows 0 last);
+    let final := append_bytes head (append_bytes "let main" goal);
+    let _ := observe dir cli (append_bytes "D" (append_bytes final "p -> refl")) 0 "D";
+    let code := append_bytes "E38@" (digits (size final + size "q -> "));
+    explained dir cli (append_bytes final "q -> refl") (append_bytes code " ")
+      ". The left path uses p i and the right uses q i.\n"
+  )
+
+let write_goals : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | rows row count i at -> match i with
+    | _ when i = count -> at
+    | _ -> (
+      let name := copy_into rows at "let goal" 0;
+      let body := copy_into rows name (digits i) 0;
+      write_goals rows row count (i + 1) (copy_into rows body row 0)
+    )
+
 // Both previews of the equality end at the same ellipsis. The paths can
 // differ in the input path or in the direction of the bound dimension.
 // At depth 16, expanding both uses in each f v v exhausted the arena
@@ -346,13 +378,7 @@ let path_dimensions : bytes -> bytes -> u32 :=
 let hidden_points : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
   | dir cli depth other reversed -> (
     let f     := "(f : nat -> nat -> nat) ";
-    let twice := append_bytes "let d := | " (append_bytes f "(v : nat) -> f v v ");
-    let run   := append_bytes "let run := | " f;
-    let open  := fill_with (alloc (5 * depth)) "d f (" 0 (5 * depth);
-    let close := fill_with (alloc depth) ")" 0 depth;
-    let head  := append_bytes "(v : nat) -> " open;
-    let body  := append_bytes head (append_bytes "v" (append_bytes close " "));
-    let start := append_bytes twice (append_bytes run body);
+    let start := path_run f depth;
     let ty    := "(x : nat) (p : x = x) : run f x = run f x -> ";
     let hold  := append_bytes f (append_bytes ty "(| i -> run f (p ");
     let one   := append_bytes start (append_bytes "let one := | "     hold);
@@ -366,6 +392,17 @@ let hidden_points : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
     let turn := append_bytes two (append_bytes "(\xc2\xaci)" goal);
     explained dir cli (append_bytes turn "p -> refl") reversed
       ". The left path uses p i and the right uses p (\xc2\xaci).\n"
+  )
+
+let path_run : bytes -> u32 -> bytes :=
+  | f depth -> (
+    let twice := append_bytes "let d := | " (append_bytes f "(v : nat) -> f v v ");
+    let run   := append_bytes "let run := | " f;
+    let open  := fill_with (alloc (5 * depth)) "d f (" 0 (5 * depth);
+    let close := fill_with (alloc depth) ")" 0 depth;
+    let head  := append_bytes "(v : nat) -> " open;
+    let body  := append_bytes head (append_bytes "v" (append_bytes close " "));
+    append_bytes twice (append_bytes run body)
   )
 
 // The outer line is constant on its face, but the line of bases
