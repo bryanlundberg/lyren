@@ -553,13 +553,13 @@ function start_files(path) {
 
 FNR == 1 { start_files(FILENAME); top = 1; depth = parens = listed = 0 }
 
-# A comment leaves an empty line in its place.
-!depth && /^[ \t]*\/\// { $0 = "" }
-
-# The header that asks for memory opens the unit.
-!depth && /^let env[.]memory :=/ {
-    header = $0
-    $0 = ""
+# A comment leaves an empty line. A memory request opens the unit.
+!depth {
+    if (index($0, "//") && /^[ \t]*\/\//) $0 = ""
+    else if (index($0, "let env.memory :=") == 1) {
+        header = $0
+        $0 = ""
+    }
 }
 
 # Leave imports of S0 words to the checker in files of the full dialect.
