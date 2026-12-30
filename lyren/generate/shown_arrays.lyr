@@ -1,6 +1,6 @@
-// What main gives as a tuple or a record with whole arrays in it. The program prints it
-// as report_product does, and each array as report_array does. An array lies in a word of
-// the value, which names the functions of its levels.
+// A fixed array in a part of the result or a slot prints as report_array does.
+// Its word holds the block handle. The array type names the functions of its
+// levels, shared by the report and debug.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -13,7 +13,7 @@ let shown_value : bytes -> u32 -> bool :=
     | _ when owns_texts g ty    -> true
     | _ when shows_arrays g ty  -> true
     | _ when sum_kind ty        -> slots_shown g ty
-    | _                         -> shows_slots g ty
+    | _                         -> shows_slots g ty false
 
 // Whether a value holds a raw pointer, whose words are no value to print.
 let holds_pointer : bytes -> u32 -> bool :=
@@ -33,17 +33,19 @@ let parts_hold_pointer : bytes -> u32 -> u32 -> bool :=
 
 // Whether main may give a value whose only owners are boxes that fit their slots and
 // sums in slots that print, as (cons (4, nil), 9) or ok (cons (4, nil)).
-let shows_slots : bytes -> u32 -> bool :=
-  | g ty -> match true with
+// Only a slot claims the array blocks in its fields, including the active
+// arm of an option or result. A top-level product counts its arrays separately.
+let shows_slots : bytes -> u32 -> bool -> bool :=
+  | g ty field -> match true with
     | _ when is_box ty                 -> box_shown g (box_held g ty)
     | _ when opposite (holds_owner ty) -> false
     | _ when shows_product ty          -> false
     | _ when packed_place < words_of ty -> false
-    | _ when is_option ty               -> slot_part_shown g (option_payload g ty)
-    | _ when is_outcome ty -> match slot_part_shown g (part_type g ty 0) with
-      | true  -> slot_part_shown g (part_type g ty 1)
+    | _ when is_option ty               -> slot_part_shown g (option_payload g ty) field
+    | _ when is_outcome ty -> match slot_part_shown g (part_type g ty 0) field with
+      | true  -> slot_part_shown g (part_type g ty 1) field
       | false -> false
-    | _ when is_product ty -> slot_parts_shown g ty 0
+    | _ when is_product ty -> slot_parts_shown g ty 0 field
     | _                    -> false
 
 let box_shown : bytes -> u32 -> bool :=
@@ -51,19 +53,27 @@ let box_shown : bytes -> u32 -> bool :=
     | false -> false
     | true  -> printable inner
 
-let slot_part_shown : bytes -> u32 -> bool :=
-  | g ty -> match true with
+let shown_array_field : bytes -> u32 -> bool :=
+  | g ty -> match holds_pointer g ty with
+    | true  -> false
+    | false -> prints_items g ty
+
+let slot_part_shown : bytes -> u32 -> bool -> bool :=
+  | g ty field -> match true with
     | _ when ty = type_never  -> true
     | _ when printable ty     -> true
     | _ when ty = type_string -> true
     | _ when sum_kind ty      -> slots_shown g ty
-    | _                       -> shows_slots g ty
+    | _ when is_array ty -> match field with
+      | true  -> shown_array_field g ty
+      | false -> false
+    | _                  -> shows_slots g ty field
 
-let slot_parts_shown : bytes -> u32 -> u32 -> bool :=
-  | g ty index -> match index = part_count g ty with
+let slot_parts_shown : bytes -> u32 -> u32 -> bool -> bool :=
+  | g ty index field -> match index = part_count g ty with
     | true  -> true
-    | false -> match slot_part_shown g (part_type g ty index) with
-      | true  -> slot_parts_shown g ty (index + 1)
+    | false -> match slot_part_shown g (part_type g ty index) field with
+      | true  -> slot_parts_shown g ty (index + 1) field
       | false -> false
 
 // Claim the slots of the boxes and sums that main's value owns when outcome is zero.
@@ -153,32 +163,20 @@ let arrays_shown : bytes -> u32 -> u32 -> bool :=
 
 let packed_place := 38
 
-// The lines for each array in a value whose first word is given.
-let emit_levels : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b ty word -> match true with
-    | _ when is_array ty       -> emit_level g b ty (first_level g word)
-    | _ when shows_arrays g ty -> emit_part_levels g b ty 0 word
-    | _                        -> 0
-
-// The number of the first level of the array in a word. The levels of an array that is
-// the whole result count from zero, and no type is so deep that they get here. Those of
-// a helper of debug stand behind a number of its own, see debug.lyr.
+// A debug helper for a vec or slice has its own range of levels.
 let first_level : bytes -> u32 -> u32 :=
   | g word -> load_word g (generate_shown_base + 4) + (word + 1) * 1000
 
-let emit_part_levels : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b ty index word -> match index = part_count g ty with
-    | true  -> 0
-    | false -> (
-      let part := part_type g ty index;
-      let _    := emit_levels g b part word;
-      emit_part_levels g b ty (index + 1) (word + words_of part)
-    )
+// Different constructors and result arms can put different arrays at the same
+// word. Share their printers by type, past the levels of the debug helpers.
+let array_level : u32 -> u32 :=
+  | ty -> (generate_shown_limit + 1 + ty - type_array_base) * 100000
 
-let say_array : bytes -> u32 -> u32 :=
-  | g word -> (
+let say_array : bytes -> u32 -> u32 -> u32 :=
+  | g ty word -> (
+    let _ := note_helper g (helper_array * 262144 + ty) 0;
     let _ := emit_text g "[\";\n      let _ := say_items_";
-    let _ := emit_decimal g (first_level g word);
+    let _ := emit_decimal g (array_level ty);
     let _ := emit_text g " m";
     let _ := emit_said g word (word + 1);
     emit_text g " 0 0;\n      let _ := say m \"]"
@@ -198,18 +196,12 @@ let arrays_in : bytes -> u32 -> u32 -> u32 :=
     )
 
 // The value that main fails with prints as one that main gives does. The machine
-// kept all of its words, so they count from one. Only a type that is raised alone may
-// have arrays, see with_failure in raised.lyr. Main may give an array in the same word,
-// so the levels of the failure stand behind a number of their own, past those of debug.
+// kept all of its words, so they count from one.
 let emit_failure_report : bytes -> bytes -> u32 -> u32 :=
   | g b raised -> (
-    let _ := store_word g (generate_shown_base + 4)
-      ((generate_shown_limit + 1) * 100000);
-    let _ := emit_levels g b (raised_at g raised 0) 1;
     let _ := emit_text g "\nlet report_failure :=\n  | (m : bytes) (outcome : u32)";
     let _ := emit_text g " : u32 -> match raised_value m outcome with\n    | 0 -> 0";
-    let _ := emit_reports g b raised 0;
-    store_word g (generate_shown_base + 4) 0
+    emit_reports g b raised 0
   )
 
 let emit_reports : bytes -> bytes -> u32 -> u32 -> u32 :=

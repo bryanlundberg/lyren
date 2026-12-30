@@ -328,9 +328,10 @@ elements into the block that the array already has, see
   field no other one.
 - **Cost.** The first three and an exchange of a row are passes over the elements, as any
   copy of an array is.
-- **Results.** `main` may give arrays in a tuple or a record, which
-  [shown_arrays.lyr](shown_arrays.lyr) prints. In a test the program tells the
-  machine how many blocks such a value has.
+- **Results.** [shown_arrays.lyr](shown_arrays.lyr) prints arrays in tuples, records
+  and sum slots. A test counts blocks in a returned product. A slot claims its own
+  blocks, including arrays in the active arm of an option or result, and keeps them
+  readable until the report has printed.
 
 ## Writes
 
