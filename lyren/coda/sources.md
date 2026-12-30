@@ -124,7 +124,8 @@
     [providers.lyr](providers.lyr) selects the provider of a `box`.
     [links.lyr](links.lyr) lowers [handlers](links.md), and
     [link_requests.lyr](link_requests.lyr) their requests. [link_exits.lyr](link_exits.lyr)
-    has the requests that never come back.
+    has the requests that never come back, and [link_work.lyr](link_work.lyr) the work
+    behind `k`.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

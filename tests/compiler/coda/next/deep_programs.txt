@@ -496,3 +496,64 @@ let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
 
 let main : () -> u32 / alloc, fail oom, diverge :=
   | () -> turn 30 0
+
+=== deep_later
+// Each level asks and puts a handler around the level below, so each list has records of
+// several levels. The work asks a handler outside of its own.
+let ask : u32 -> u32 / ask
+
+let tell : u32 -> u32 / tell
+
+let some_wait : (() -> u32 / (ask, e)) -> result u32 u32 / tell, e :=
+  | (ask n k) -> (
+    match n with
+      | 0 -> k 7
+      | 1 -> (
+        match k (tell 1) with
+          | ok r  -> err (r + tell 2)
+          | err r -> ok r
+      )
+      | _ -> (
+        let twice := n * 2;
+        let r     := k twice;
+        match r with
+          | ok a  -> ok (a + twice)
+          | err a -> err (a * tell a)
+      )
+  )
+  | x -> ok x
+
+let hear : (() -> a / (tell, e)) -> (a, u32) / e :=
+  | (tell n k) -> (
+    let (x, sum) := k (n + 1);
+    (x, sum * 3 + n)
+  )
+  | x -> (x, 1)
+
+let give : (() -> u32 / (ask, e)) -> u32 / e :=
+  | (ask n k) -> k (n + 1) * 2 + n
+  | x         -> x
+
+let level : u32 -> u32 / ask, diverge :=
+  | n -> match n with
+    | 0 -> ask 0
+    | _ -> ask n + level (n - 1)
+
+let nest : u32 -> u32 / ask, diverge :=
+  | n -> match n with
+    | 0 -> ask 1
+    | _ -> with give (ask n + nest (n - 1)) + ask n
+
+let left : u32 -> u32 / ask, fail u32, diverge :=
+  | n -> match n with
+    | 0 -> fail (ask 3)
+    | _ -> with give (ask n + left (n - 1)) + ask n
+
+let main :=
+  | () -> (
+    let a := with hear (with some_wait (ask 0 + ask 1 + ask 2 + ask 5));
+    let b := with give (level 9);
+    let c := with give (nest 5);
+    let d := with attempt (with give (left 5));
+    (a, b, c, d)
+  )

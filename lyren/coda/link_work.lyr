@@ -1,0 +1,382 @@
+// The work that a clause does behind k, see links.md. SETTLED (e) stands around such a
+// handler and LATER x f at the end of its clause: it gives x and sets f aside, to run on
+// the value of e. See lyren/elaborate/afters.lyr for how the parse filter makes them.
+//
+// SETTLED opens a link whose number no handler has. A clause runs under the link around
+// its own handler, which is that one, so LATER finds the list there:
+//
+//   +0   the address of the link around this one, or 0
+//   +4   link_limit, which no handler has
+//   +12  the newest record, or 0
+//
+// A record is a block of the request heap:
+//
+//   +0   the record that was there before, or 0
+//   +4   the number of the function times 32, and the class of the block
+//   then what the function captures, as in the environment of a closure
+//
+// The address of that environment is the first one behind 4 that has its alignment. Its
+// first word is not in use, so it can be the second one of the record.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let link_work_head := 12
+
+// Behind the numbers of the functions for requests, see links.lyr.
+let link_settle_id := 3960000
+
+let link_drop_id   := 3970000
+
+let link_block_id  := 3970001
+
+// Run e under such a link. If it leaves, the word goes back and the records do, too.
+let lower_settled : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> (
+    let run    := next_sibling b (first_child b node);
+    let ty     := coda_node_type b e node;
+    let _      := link_plain e ty at;
+    let index  := link_settle_type e f ty at;
+    let link   := fr_alloc_slot e f 16 4 at;
+    let around := emit_load32 e f (link_word e f at) at;
+    let _      := emit_store32 e f link around at;
+    let nobody := emit_const32 e f link_limit at;
+    let _      := emit_store32 e f (heap_addr_at e f link 4 at) nobody at;
+    let place  := heap_addr_at e f link link_work_head at;
+    let _      := emit_store32 e f place (emit_const32 e f 0 at) at;
+    let mark   := dr_mark f;
+    let _      := dr_push_raw e f dr_kind_work 0 0 place  0 at;
+    let _      := dr_push_raw e f dr_kind_link 0 0 around 0 at;
+    let _      := emit_store32 e f (link_word e f at) link at;
+    let (vs, vc) := lower_expr b e f run false;
+    let _ := dr_set_count f mark;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _     := emit_store32 e f (link_word e f at) around at;
+        let first := emit_load32 e f place at;
+        let args  := ir_vlist_start f;
+        let _     := ir_vlist_push e f first at;
+        let _     := ir_vlist_push_range e f vs vc at;
+        let got   := emit_call e f (link_settle_id + index) args (1 + vc) vc at;
+        let own   := ir_vlist_start f;
+        let _     := ir_vlist_push_seq e f got vc at;
+        finish_tail e f (own, vc) tail
+      )
+  )
+
+// What an entry among the owners does, see dr_emit_entry_body.
+let link_drop_work : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> (
+    let args := ir_vlist_push e f (emit_load32 e f place at) at;
+    let _    := emit_call e f link_drop_id args 1 0 at;
+    0
+  )
+
+// The number of such a type among those of all SETTLED.
+let link_settle_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
+    let n     := load_word f link_settle_off;
+    let found := link_find_settle e f ty 0 n;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when found < n          -> found
+      | _ when opposite (n < link_part_limit) -> exhausted e limit_steps at
+      | _ -> (
+        let row := link_settle_rows + n * 8;
+        let _   := store_word f row ty;
+        let _   := store_word f (row + 4) at;
+        let _   := store_word f link_settle_off (n + 1);
+        n
+      )
+  )
+
+let link_find_settle : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty i n -> match i < n with
+    | false -> n
+    | true  -> match cl_same_type e (load_word f (link_settle_rows + i * 8)) ty with
+      | true  -> i
+      | false -> link_find_settle e f ty (i + 1) n
+
+// The value comes first, and then the function takes what it captures.
+let lower_later : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> (
+    let given := next_sibling b (first_child b node);
+    let set   := next_sibling b given;
+    let (vs, vc) := lower_expr b e f given false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let tag := cl_register_lambda_ex b e f set true at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> (
+            let row   := cl_entry_row tag;
+            let ty    := link_never_fails e (load_word f (row + 8)) 1;
+            let _     := store_word f (row + 8) ty;
+            let index := link_settle_type e f (type_first e ty) at;
+            let _     := link_push_work e f index tag at;
+            let _     := link_set_aside e f tag at;
+            finish_tail e f (vs, vc) tail
+          )
+      )
+  )
+
+let link_push_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f index tag at -> (
+    let n := load_word f link_work_off;
+    match true with
+      | _ when link_has_work f tag 0 n        -> 0
+      | _ when opposite (n < link_part_limit) -> exhausted e limit_steps at
+      | _ -> (
+        let row := link_work_rows + n * 12;
+        let _   := store_word f row index;
+        let _   := store_word f (row + 4) tag;
+        store_word f link_work_off (n + 1)
+      )
+  )
+
+let link_has_work : bytes -> u32 -> u32 -> u32 -> bool :=
+  | f tag i n -> match i < n with
+    | false -> false
+    | true  -> match load_word f (link_work_rows + i * 12 + 4) = tag with
+      | true  -> true
+      | false -> link_has_work f tag (i + 1) n
+
+// Fill a record and put it in front of the list.
+let link_set_aside : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f tag at -> (
+    let row := cl_entry_row tag;
+    let cs  := load_half f (row + 16);
+    let cc  := load_half f (row + 18);
+    let _   := link_keeps_plain e f cs cc at;
+    let (room, align) := cl_caps_room e f cs 0 cc 4 4 at;
+    let class := req_size_class (align + room) 0 8;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let args := ir_vlist_push e f (emit_const32 e f class at) at;
+        let made := emit_call e f link_block_id args 1 1 at;
+        let env  := link_environment e f made align at;
+        let _    := cl_store_caps e f cs 0 cc env 4 at;
+        let word := emit_const32 e f (tag * 32 + class) at;
+        let _    := emit_store32 e f (heap_addr_at e f made 4 at) word at;
+        let link := emit_load32 e f (link_word e f at) at;
+        let head := heap_addr_at e f link link_work_head at;
+        let _    := emit_store32 e f made (emit_load32 e f head at) at;
+        emit_store32 e f head made at
+      )
+  )
+
+// The clause ends before the work runs, and nobody drops what a record holds.
+let link_keeps_plain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs left at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let ty := load_word f (cl_cap_row cs + 4);
+      let _  := match dr_type_owns e f ty at with
+        | true  -> unsupported e missing_memory at
+        | false -> 0;
+      link_keeps_plain e f (cs + 1) (left - 1) at
+    )
+
+// A block begins at a multiple of 8.
+let link_environment : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f made align at -> match align < 9 with
+    | true  -> heap_addr_at e f made align at
+    | false -> (
+      let past := emit_binary e f op_add made (emit_const32 e f (align + 3) at) at;
+      emit_binary e f op_and past (emit_const32 e f (0 - align) at) at
+    )
+
+// The functions for all such work of the unit, when all lambdas are known.
+let link_emit_works : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word f link_settle_off with
+    | 0 -> 0
+    | n -> (
+      let _ := link_emit_settles b e o f 0 n;
+      let _ := link_emit_drop b e o f;
+      link_emit_block b e o f
+    )
+
+let link_emit_settles : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := link_emit_settle b e o f i;
+      link_emit_settles b e o f (i + 1) n
+    )
+
+// cl_settle_<i>(first, value) -> value: take a value of a type through a list, the newest
+// record first, and give each block back.
+let link_emit_settle : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f index -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let _      := ir_reset f;
+      let _      := eff_reset f;
+      let ty     := load_word f (link_settle_rows + index * 8);
+      let at     := load_word f (link_settle_rows + index * 8 + 4);
+      let astart := load_word f ir_atype_count_off;
+      let _      := ir_push_atype e f coda_i32 at;
+      let count  := coda_flatten_type e f ty at;
+      let rstart := load_word f ir_atype_count_off;
+      let _      := coda_flatten_type e f ty at;
+      match true with
+        | _ when elaborate_failed e -> 0
+        | _ when 127 < count        -> exhausted e limit_bindings at
+        | _ -> (
+          let fn_id := link_settle_id + index;
+          let _     := store_word f ir_fres_start_off rstart;
+          let _     := store_word f ir_fres_count_off count;
+          let blk   := ir_new_block e f astart (1 + count) at;
+          let _     := ir_enter_block     f blk;
+          let given := ir_blk_args_vstart f blk;
+          let _     := fr_begin_func e f fn_id 0 ty false at;
+          let _     := link_emit_turns e f index astart given count at;
+          cl_finish_func b e o f fn_id at
+        )
+    )
+
+let link_emit_turns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f index astart given count at -> (
+    let turn_b := ir_new_block e f astart (1 + count) at;
+    let look_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let args   := ir_vlist_start f;
+    let _      := ir_vlist_push_seq e f given (1 + count) at;
+    let _      := ir_end_jump f turn_b args (1 + count);
+    let _      := ir_enter_block     f turn_b;
+    let first  := ir_blk_args_vstart f turn_b;
+    let _      := ir_end_test e f first look_b 0 0 done_b 0 0;
+    let _      := ir_enter_block f done_b;
+    let values := ir_vlist_start f;
+    let _      := ir_vlist_push_seq e f (first + 1) count at;
+    let _      := ir_end_return f values count;
+    let _      := ir_enter_block f look_b;
+    let later  := emit_load32 e f first at;
+    let word   := emit_load32 e f (heap_addr_at e f first 4 at) at;
+    let tag    := emit_binary e f op_shr_u word (emit_const32 e f 5  at) at;
+    let class  := emit_binary e f op_and   word (emit_const32 e f 31 at) at;
+    let none_b := ir_new_block e f 0 0 at;
+    let last   := load_word f link_work_off;
+    let _      := link_open_works e f index 0 last at;
+    let cstart := ir_case_start f;
+    let cases  := link_push_works e f index 0 last 0 at;
+    let _      := match cases with
+      | 0 -> ir_end_jump f none_b 0 0
+      | _ -> ir_end_switch f tag cstart cases none_b 0 0;
+    let _ := ir_enter_block f none_b;
+    let _ := ir_end_trap f;
+    link_emit_works_of e f index 0 last turn_b (first, count) (later, class) at
+  )
+
+let link_open_works : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f index i last at -> match i < last with
+    | false -> 0
+    | true  -> (
+      let row := link_work_rows + i * 12;
+      let _   := match load_word f row = index with
+        | false -> 0
+        | true  -> store_word f (row + 8) (ir_new_block e f 0 0 at);
+      link_open_works e f index (i + 1) last at
+    )
+
+let link_push_works : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f index i last count at -> match i < last with
+    | false -> count
+    | true  -> (
+      let row := link_work_rows + i * 12;
+      match load_word f row = index with
+        | false -> link_push_works e f index (i + 1) last count at
+        | true  -> (
+          let tag := load_word f (row + 4);
+          let _   := ir_push_case e f tag (load_word f (row + 8)) 0 0 at;
+          link_push_works e f index (i + 1) last (count + 1) at
+        )
+    )
+
+let link_emit_works_of :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 ->
+    u32 :=
+  | e f index i last turn_b value record at -> match i < last with
+    | false -> 0
+    | true  -> (
+      let row := link_work_rows + i * 12;
+      let _   := match load_word f row = index with
+        | false -> 0
+        | true  -> (
+          let _ := ir_enter_block f (load_word f (row + 8));
+          link_emit_work e f (load_word f (row + 4)) turn_b value record at
+        );
+      link_emit_works_of e f index (i + 1) last turn_b value record at
+    )
+
+let link_emit_work :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | e f tag turn_b (first, count) (later, class) at -> (
+    let row  := cl_entry_row tag;
+    let held := load_word f (row + 24);
+    let (_, align) := cl_caps_room e f (load_half f (row + 16)) 0
+      (load_half f (row + 18)) 4 4 at;
+    let env := match held with
+      | 0 -> 0
+      | _ -> link_environment e f first align at;
+    let args := ir_vlist_start f;
+    let _    := match held with
+      | 0 -> 0
+      | _ -> ir_vlist_push e f env at;
+    let _    := ir_vlist_push_seq e f (first + 1) count at;
+    let got  := emit_call e f (cl_fn_base + tag) args (held + count) count at;
+    let _    := link_free_record e f first class at;
+    let next := ir_vlist_start f;
+    let _    := ir_vlist_push e f later at;
+    let _    := ir_vlist_push_seq e f got count at;
+    ir_end_jump f turn_b next (1 + count)
+  )
+
+let link_free_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f first class at -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push e f first at;
+    let _    := ir_vlist_push e f class at;
+    emit_rt_call_n e f req_rt_free args 2 0 at
+  )
+
+// rt_work_drop(first) -> (): give all blocks of a list back.
+let link_emit_drop : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let given  := ir_begin_words e f 1 0;
+    let turn_b := ir_new_block e f 0 1 0;
+    let some_b := ir_new_block e f 0 0 0;
+    let done_b := ir_new_block e f 0 0 0;
+    let _      := ir_end_jump f turn_b (ir_vlist_push e f given 0) 1;
+    let _      := ir_enter_block     f turn_b;
+    let first  := ir_blk_args_vstart f turn_b;
+    let _      := host_when e f first some_b done_b;
+    let _      := ir_enter_block f some_b;
+    let later  := emit_load32 e f first 0;
+    let word   := emit_load32 e f (heap_addr_at e f first 4 0) 0;
+    let class  := emit_binary e f op_and word (emit_const32 e f 31 0) 0;
+    let _      := link_free_record e f first class 0;
+    let _      := ir_end_jump f turn_b (ir_vlist_push e f later 0) 1;
+    let _      := ir_enter_block f done_b;
+    let _      := ir_end_return f 0 0;
+    ir_add_func b e o f link_drop_id
+  )
+
+// rt_work_block(class) -> block: room for a record. No row names a failure for it, so the
+// program ends where there is none, as at the end of the call stack.
+let link_emit_block : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let class  := ir_begin_words e f 1 1;
+    let made_b := ir_new_block e f 0 0 0;
+    let full_b := ir_new_block e f 0 0 0;
+    let made   := emit_rt_call_n e f req_rt_alloc (ir_vlist_push e f class 0) 1 1 0;
+    let _      := host_when e f made made_b full_b;
+    let _      := ir_enter_block f made_b;
+    let _      := host_return e f made;
+    let _      := ir_enter_block f full_b;
+    let _      := host_stop e f "Not completed: the space for waiting work is full" 3;
+    ir_add_func b e o f link_block_id
+  )

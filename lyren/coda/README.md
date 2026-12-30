@@ -125,7 +125,7 @@ Fully applied overloaded calls (e.g. [`vec.fill`](../std/next/vec/fill.lyr)) [se
 
 ### Handlers
 
-A handler whose clauses end with `k` or never call it is for Program mode too; see [links.md](links.md).
+A handler is for Program mode too, see [links.md](links.md).
 
 ### Vectors of lanes
 

@@ -3,8 +3,9 @@
 [`lsp_parse`](../elaborate/handlers.md#how-it-works) leaves `ANSWERS` for a handler and
 `REQUEST` for a request. [links.lyr](links.lyr) and [link_requests.lyr](link_requests.lyr)
 lower them for Program mode, where each clause ends with `k`. One that never calls it is
-a [way out](#a-request-that-never-comes-back). [Futures, handlers and workers](suspension.md#2-handlers) has the
-design for the rest.
+a [way out](#a-request-that-never-comes-back), and what one does behind `k` is
+[work that waits](#work-behind-k). [Futures, handlers and workers](suspension.md#2-handlers)
+has the design for the rest.
 
 ## The word of the innermost link
 
@@ -73,6 +74,32 @@ failure of the source is the same one.
 The nearest handler in place is also the nearest edge, so no address has to say which
 link is meant.
 
+## Work behind `k`
+
+`SETTLED (e)` stands around a handler with such work, and `LATER x f` at the end of its
+clause. [link_work.lyr](link_work.lyr) lowers both. `LATER` gives `x`, which answers the
+request, and leaves a record for `f` in a list. When `e` is done, its value goes through
+the list, the newest record first.
+
+- `SETTLED` opens a link of its own around that of the handler. No handler has its
+  number, so requests pass it. It holds the address of the newest record. A clause runs
+  under the link around its handler, so `LATER` finds the list in the innermost one.
+- A record is a block of the request heap: the address of the one before, a word with the
+  number of the function and the class of the block, and the captures of the function as
+  in the environment of a closure. The clause has returned when the work runs, so a frame
+  could not hold them.
+- `cl_settle_<n>` takes a value of one type through a list. It is a loop, so the length of
+  the list costs no stack. It chooses the function by its number, calls it and gives the
+  block back. The link is closed by then, so the work asks the handlers outside.
+- An entry among the owners gives all blocks back if `e` leaves by a failure or a request
+  that never comes back, and no work runs. One that ends at the handler itself does not
+  leave `e`, so the work runs with what its clause gives.
+
+The checker lets such work neither fail nor stop, and lets it hold no loan. The block is
+no request to a provider, and no row names it. So a full memory ends the program with
+`Not completed: the space for waiting work is full` and status 3, without any cleanup, as
+the end of the [call stack](recursion.md#what-is-left) does.
+
 ## Recursions
 
 A handler calls its body, a body can ask, and a clause can install a handler. The calls
@@ -86,7 +113,7 @@ the functions of requests ask for room in the stack like a function value.
 | Program | Verdict |
 | --- | --- |
 | A handler in a library or a world, which has no such header | `unsupported effects` |
-| Work behind `k`, `LATER` | `unsupported expression` |
+| Work behind `k` that holds an owner, as a box. No closure can hold one yet, and a list that is discarded would have to drop it | `unsupported type` |
 | A clause for an operation of the [host](coverage.md#operations-of-the-host) | `unsupported effects` |
 | A vec, an array or a cell as an input of a handler or a request, since its elements lie in the frame of the clause | `unsupported memory` |
 | An operation whose row has a type, as `get s`, in a function that is an instance | `unsupported generic` |
@@ -95,4 +122,5 @@ the functions of requests ask for room in the stack like a function value.
 The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75 agree with
 the evaluator, and `deep_links` of [deep_programs.txt](../../tests/compiler/coda/next/deep_programs.txt)
 puts a handler around itself. `links_turns` uses up, returns and loses a box in the link
-20,000 times in one page.
+20,000 times in one page, and `later_turns` does so with 60,000 records, most of which
+no work takes.

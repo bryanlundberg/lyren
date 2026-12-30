@@ -58,9 +58,9 @@ keeps, the link and the provider around it, and what its clauses capture.
   clause gives.
 - Each `LATER` record reserves a block without asking a provider. Charge the
   attempt even if it fails and the bytes for as long as the record lives.
-  This lowering is forbidden under [`no_alloc`](coverage.md#bounds). No row
-  names a failure for a full memory. That question remains in
-  [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575).
+  This lowering is forbidden under [`no_alloc`](coverage.md#bounds). [Chapter 31](../.x/spec/31-cost.md#depth-and-effects)
+  names a full memory `stack_full`, but no checker infers it yet, so the
+  [program ends](links.md#work-behind-k) there.
 - A clause for an operation of the host with `async`, as `take_file`, answers at once and
   is a call like any other. The function that asks is a state only because the host may
   answer instead.
@@ -93,7 +93,7 @@ let main : () -> u32 :=
 | `k n + 1` | 0 | 1 | Reject at the dynamic reservation for `LATER` |
 
 These are tests for steps 7 and 8. Program mode lowers the first one without
-a block and refuses the second one. The [S0 generator](../generate/settled.lyr) uses blocks even for
+a block and the second one with one block, as no program can ask for `no_alloc` yet. The [S0 generator](../generate/settled.lyr) uses blocks even for
 [links](../generate/requests.lyr). Its slot check alone cannot establish
 either bound. For several deferred requests, [EFF.HANDLE.075](../.x/tests/effects/handlers/after.lyr)
 also checks that the newest work runs first.
@@ -320,7 +320,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | Step | Adds | Done when |
 | --- | --- | --- |
 | 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
-| 8 | `LATER` | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
+| 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9 | States, `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10 | `join`, `race`, scopes on one worker, cancellation | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
@@ -332,6 +332,6 @@ these on x86-64 Linux, so its suites say what to expect.
 | Subject | State |
 | --- | --- |
 | Recursive `async` functions, `fork` outside of its scope | [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582). If the language allows them with `alloc` in the row, the state of the child is a block of the provider, and that of a task is a block in a list of the scope. If not, they stay refused |
-| Memory for `LATER` | [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) |
+| Memory for `LATER` | Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
 | Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |
 | Segments as functions | To be measured against one function with a `switch`, where the target allows that |
