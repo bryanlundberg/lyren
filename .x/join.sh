@@ -553,7 +553,7 @@ FNR == 1 {
 !depth && /^[ \t]*\/\// { $0 = "" }
 
 # The header that asks for memory opens the unit.
-/^let env[.]memory :=/ {
+!depth && /^let env[.]memory :=/ {
     header = $0
     $0 = ""
 }

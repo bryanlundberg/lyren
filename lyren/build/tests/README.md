@@ -161,10 +161,10 @@ page alternates long and short S0 blocks, keeps a verbatim block and needs
 one change in its last full-dialect block. Both commands must name the page,
 only the write may change it and a second check must succeed silently.
 
-[join.lyr](join.lyr) joins [one file](join/comments.in) with
-[join.sh](../../../.x/join.sh). Each line that holds only a comment must come out
-empty, so that the others keep their numbers. A multiline string must keep its
-lines, also one that starts with `//`. Two files under different `.x`
+[join.lyr](join.lyr) checks that [join.sh](../../../.x/join.sh) empties
+[comment lines](join/comments.in) without changing the line numbers. Inside a
+multiline string it must keep both comments and [memory headers](join/memory.in)
+as text. Two files under different `.x`
 directories import `env.x.shared`. Only the second directory has that module.
 The list of files must name it before the second importer.
 
