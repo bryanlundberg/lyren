@@ -4,9 +4,9 @@
 [Coverage](coverage.md)
 
 This proposal uses the [storage design](programs.md) for places, drops,
-instances and failures. Program mode already handles [provider scopes](providers.md)
-and `attempt`. The general links, suspended states and worker policy below
-are proposed for `next_coda`. The available [thread operations](#6-workers)
+instances and failures. Program mode already handles [provider scopes](providers.md),
+`attempt` and [handlers whose clauses end with `k`](links.md). The other clauses, suspended
+states and worker policy below are proposed for `next_coda`. The available [thread operations](#6-workers)
 depend on the target.
 
 ## 1. Two mechanisms
@@ -27,29 +27,22 @@ lower these words.
 
 ### Links
 
-A link has a number for the code of its clauses, the inputs that the handler keeps, and
-the links that its clauses need for their own requests outward.
+A [link](links.md) has a number for the code of its clauses, the inputs that the handler
+keeps, the link and the provider around it, and what its clauses capture.
 
-- A function gets one input for each operation in its row: the address of the link that
-  answers, or 0 for the host. Installing a handler makes a place in the frame and passes
-  its address for the operations that it names. All others are passed on.
-- An effect of the host, as `io`, has several operations, and the row does not say which
-  are used. A function with such an effect gets a link for each of its operations that
-  some handler of the unit names.
-- A request is a call of the clause by a `switch` over the handlers of the unit that name
-  this operation, as for [functions](programs.md#6-instances). If there is only one, it is
-  a direct call.
-- The clause gets the links that its own link holds, and so the handlers around the
-  installation. The [key of an instance](programs.md#6-instances) has only *which*
-  operations the row and its letters stand for. So a function that puts a handler around
-  a call of itself has one instance.
-- A letter in a row stands for the operations that its use has. A function value gets the
-  links when it is called.
-- The provider of `with (alloc r)` is such an input too, for the effect `alloc`. A call
-  without the scope gets the one from before, so every exit restores it.
-- A link or a provider in this frame counts as a loan of the frame, also inside of a
-  capture or of another link. So a call that gets one is no
-  [tail call](programs.md#calls).
+- Installing a handler makes a place in the frame, and a word of the request header names
+  the innermost one. No function gets an input for it. An input for each operation of a
+  row would save the walk, but every type of a function value would then need the
+  operations of its row in its key.
+- A request walks from there to the nearest link that names the operation, by a `switch`
+  over the handlers of the unit, and calls the clause.
+- The clause runs under the link and the provider around its own link, and so under the
+  handlers around the installation. A function that puts a handler around a call of itself
+  has one instance.
+- An operation of the host, as one of `io`, has to look at the word before the import.
+  Only the operations that some handler of the unit names need that.
+- The body of a handler ends in no [tail call](programs.md#calls), since the word goes back
+  behind it. A state has to keep the word and to put it in place at each poll.
 
 ### What a clause does
 
@@ -99,8 +92,8 @@ let main : () -> u32 :=
 | `k n` | 0 | 0 | Accept with a fixed frame link |
 | `k n + 1` | 0 | 1 | Reject at the dynamic reservation for `LATER` |
 
-These are tests for steps 7 and 8. Program mode currently refuses both
-units. The [S0 generator](../generate/settled.lyr) uses blocks even for
+These are tests for steps 7 and 8. Program mode lowers the first one without
+a block and refuses the second one. The [S0 generator](../generate/settled.lyr) uses blocks even for
 [links](../generate/requests.lyr). Its slot check alone cannot establish
 either bound. For several deferred requests, [EFF.HANDLE.075](../.x/tests/effects/handlers/after.lyr)
 also checks that the newest work runs first.
@@ -326,7 +319,7 @@ these on x86-64 Linux, so its suites say what to expect.
 
 | Step | Adds | Done when |
 | --- | --- | --- |
-| 7 | Links, `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
+| 7 | [Links](links.md) and `with (alloc r)`, both done, and `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8 | `LATER` | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9 | States, `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10 | `join`, `race`, scopes on one worker, cancellation | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |

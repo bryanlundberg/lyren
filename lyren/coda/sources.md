@@ -121,6 +121,8 @@
     growable vecs (`vec.empty_in`/`push`/`append`/`pop`/`truncate`/`len`/`capacity`/`view`),
     and general `len`. [vec_turns.lyr](vec_turns.lyr) has `vec.turn` and `vec.pour`, and
     [providers.lyr](providers.lyr) selects the provider of a `box`.
+    [links.lyr](links.lyr) lowers [handlers](links.md), and
+    [link_requests.lyr](link_requests.lyr) their requests.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

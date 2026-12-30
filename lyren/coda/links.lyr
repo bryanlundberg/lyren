@@ -1,0 +1,376 @@
+// The handlers of a program whose operations come back, see links.md.
+//
+// A handler puts a link into the frame of its function, and a word of the request
+// header names the innermost one. A request walks from there to the nearest link whose
+// handler answers its operation, and calls the clause:
+//
+//   +0   the address of the link around this one, or 0
+//   +4   the number of the handler
+//   +8   the provider in place around the handler, see providers.lyr
+//   +12  a word for each operation, the environment of its clause or 0
+//   then the inputs that the handler keeps, each at its own alignment
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The word of the request header that holds the address of the innermost link.
+let req_link_off     := 108
+
+let link_fn_base     := 3950000
+
+let link_envs        := 12
+
+let link_table       := dr_arena_total
+
+let link_count_off   := link_table
+
+let link_clauses_off := link_table + 4
+
+let link_states_off  := link_table + 8
+
+let link_asked_off   := link_table + 12
+
+// A handler: its first clause and how many it has, the same of its inputs, and where
+// they start in the link. A clause: the name of its operation, the function that
+// answers, its type and whether it has an environment. An input: its type and place.
+// A request: the name of its operation, its type and where it stands first.
+let link_limit       := 256
+
+let link_part_limit  := 1024
+
+let link_rows        := link_table + 16
+
+let link_clause_rows := link_rows        + link_limit      * 16
+
+let link_state_rows  := link_clause_rows + link_part_limit * 16
+
+let link_asked_rows  := link_state_rows  + link_part_limit * 8
+
+let link_arena_total := link_asked_rows  + link_part_limit * 12
+
+let link_reset : bytes -> u32 :=
+  | f -> (
+    let _ := store_word f link_count_off   0;
+    let _ := store_word f link_clauses_off 0;
+    let _ := store_word f link_states_off  0;
+    store_word f link_asked_off 0
+  )
+
+// with h (body) applies h to the body where h is a function, and the parse filter has
+// made a function of the body, see lyren/elaborate/scoped.lyr. So the scope becomes
+// that call before anything else reads the tree. Its type is that of the scope.
+let link_apply_handlers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_scope with
+        | false -> 0
+        | true  -> link_apply_one b e node;
+      link_apply_handlers b e (node + 20) last
+    )
+
+let link_apply_one : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let handler := first_child b node;
+    let body    := next_sibling b handler;
+    let ty      := marked_type b e handler;
+    match true with
+      | _ when opposite (node_kind b body = tree_clauses) -> 0
+      | _ when opposite (type_kind e ty = type_arrow)     -> 0
+      | _ -> (
+        let call := unwrapped b handler;
+        let _    := put (b, node, tree_apply);
+        let _    := put (b, node + 1, 0);
+        let _    := put (b, node + 3, 0);
+        match link_joins b call with
+          | false -> 0
+          | true  -> (
+            let _ := store_word b (last_sibling b (first_child b call) + 16) body;
+            store_word b (node + 12) (first_child b call)
+          )
+      )
+  )
+
+// Whether the body can follow the first inputs in one call.
+let link_joins : bytes -> u32 -> bool :=
+  | b call -> match node_kind b call = tree_apply with
+    | false -> false
+    | true  -> node_detail b call = 0
+
+// Whether a request with this name in a row is a call of link_emit_asked, which changes
+// no list of results.
+let links_answer : bytes -> u32 -> bool :=
+  | f name -> match links_asked f with
+    | false -> false
+    | true  -> match is_operation name with
+      | false -> false
+      | true  -> opposite (is_lost name)
+
+let links_asked : bytes -> bool :=
+  | f -> match fr_is_prog f with
+    | false -> false
+    | true  -> opposite (sep_is_object f)
+
+let link_is_word : u32 -> bool :=
+  | code -> match true with
+    | _ when code - word_request < 3 -> true
+    | _                              -> code - word_later < 2
+
+// ANSWERS or REQUEST. A prelude word has no other call.
+let lower_link_word :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node code tail at -> (
+    let name := first_child b (first_child b node);
+    match true with
+      | _ when opposite (links_asked f) -> (unsupported e missing_expression at, 0)
+      | _ when link_names_other b name  -> (unsupported e missing_expression at, 0)
+      | _ when code = word_answers      -> lower_answers b e f node tail at
+      | _ when code = word_request      -> lower_request b e f node name tail at
+      | _                               -> (unsupported e missing_expression at, 0)
+  )
+
+// Whether one of the names is an operation of the host or one that never comes back.
+let link_names_other : bytes -> u32 -> bool :=
+  | b name -> match name with
+    | 0 -> false
+    | _ -> match 0 < node_fact b name with
+      | true  -> true
+      | false -> link_names_other b (next_sibling b name)
+
+// Run the inputs, make the functions, and run the computation under them. The result
+// has the inputs that are left in front of its value.
+let lower_answers : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> (
+    let word  := first_child b node;
+    let run   := next_sibling b word;
+    let input := next_sibling b run;
+    let held  := load_word f link_states_off;
+    let mark  := dr_mark f;
+    let (vs, _) := link_inputs b e f input 0 0 0 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _     := dr_disarm_inflight f mark;
+        let count := load_word f link_states_off - held;
+        let set   := link_first_set b input;
+        let first := load_word f link_clauses_off;
+        let _     := link_make_clauses b e f (first_child b word) set at;
+        let last  := load_word f link_clauses_off;
+        let (size, align) := link_place_states e f held count
+          (link_envs + 4 * (last - first)) 4 at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> (
+            let row  := link_push_handler e f first (last - first) held count at;
+            let link := fr_alloc_slot e f size align at;
+            let _    := link_store_envs b e f link first 0 (last - first) set at;
+            let _    := link_store_states e f link held count vs at;
+            lower_under_link b e f run link row tail at
+          )
+      )
+  )
+
+// The computation cannot end in a tail call, since the word goes back behind it. On a
+// failure an entry among the owners writes it back, and then the inputs are dropped.
+let lower_under_link :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f run link row tail at -> (
+    let held   := load_word f (row + 8);
+    let count  := load_word f (row + 12);
+    let around := emit_load32 e f (link_word e f at) at;
+    let _      := emit_store32 e f link around at;
+    let number := emit_const32 e f ((row - link_rows) / 16) at;
+    let _      := emit_store32 e f (heap_addr_at e f link 4 at) number at;
+    let _      := match fr_has_scopes f with
+      | false -> 0
+      | true  -> (
+        let chosen := emit_load32 e f (emit_scope_word e f at) at;
+        emit_store32 e f (heap_addr_at e f link 8 at) chosen at
+      );
+    let mark := dr_mark f;
+    let _    := link_push_states e f link held count at;
+    let _    := dr_push_raw e f dr_kind_link 0 0 around 0 at;
+    let _    := emit_store32 e f (link_word e f at) link at;
+    let (rs, rc) := lower_expr b e f run false;
+    let goes := ir_goes_on e f;
+    let _    := dr_set_count f mark;
+    match goes with
+      | false -> (0, 0)
+      | true  -> (
+        let _ := emit_store32 e f (link_word e f at) around at;
+        let (ss, sc) := link_load_states e f link held count 0 0 at;
+        let whole := ir_collect_part e f ss sc rs rc at;
+        finish_tail e f (ir_finish_parts e f whole (sc + rc)) tail
+      )
+  )
+
+let link_word : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_const32 e f (fr_base_addr f - req_hdr_size + req_link_off) at
+
+// What an entry among the owners does, see dr_emit_entry_body.
+let link_restore : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f around at -> emit_store32 e f (link_word e f at) around at
+
+// Run the inputs from left to right, and note their types.
+let link_inputs :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f input n acc_s acc_c at -> match true with
+    | _ when opposite (ir_goes_on e f) -> (0, 0)
+    | _ when input = 0                 -> ir_finish_parts e f acc_s acc_c
+    | _ when node_kind b input = tree_clauses -> ir_finish_parts e f acc_s acc_c
+    | _ -> (
+      let ty := coda_node_type b e input;
+      let (vs, vc) := lower_expr b e f input false;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let _    := dr_push_inflight e f ty vs vc at;
+          let k    := load_word f link_states_off;
+          let _    := link_plain e ty at;
+          let row  := link_state_rows + k * 8;
+          let made := ir_collect_part e f acc_s acc_c vs vc at;
+          match k < link_part_limit with
+            | false -> (exhausted e limit_steps at, 0)
+            | true  -> (
+              let _ := store_word f row ty;
+              let _ := store_word f link_states_off (k + 1);
+              link_inputs b e f (next_sibling b input) (n + 1) made (acc_c + vc) at
+            )
+        )
+    )
+
+// An array, a cell or a vec lies in the frame of whoever holds it. The clause would
+// leave its new one in a frame that is gone.
+let link_plain : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match fr_owned_bytes e ty at with
+    | 0 -> 0
+    | _ -> unsupported e missing_memory at
+
+let link_first_set : bytes -> u32 -> u32 :=
+  | b input -> match input with
+    | 0 -> 0
+    | _ when node_kind b input = tree_clauses -> input
+    | _                                       -> link_first_set b (next_sibling b input)
+
+// Register the clause of each operation as a lambda that its caller knows.
+let link_make_clauses : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name set at -> match name with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when set = 0            -> unsupported e missing_clause_set at
+    | _ -> (
+      let k   := load_word f link_clauses_off;
+      let tag := cl_register_lambda_ex b e f set true at;
+      match true with
+        | _ when elaborate_failed e             -> 0
+        | _ when opposite (k < link_part_limit) -> exhausted e limit_steps at
+        | _ -> (
+          let row := link_clause_rows + k * 16;
+          let own := cl_entry_row tag;
+          let ty := link_never_fails e (load_word f (own + 8)) (load_word f (own + 12));
+          let _  := store_word f (own + 8) ty;
+          let _  := store_word f row name;
+          let _  := store_word f (row + 4) (cl_fn_base + tag);
+          let _  := store_word f (row + 8) ty;
+          let _  := store_word f (row + 12) (load_word f (own + 24));
+          let _  := store_word f link_clauses_off (k + 1);
+          link_make_clauses b e f (next_sibling b name) (next_sibling b set) at
+        )
+    )
+
+// The row of a clause is that of the handler, which the computation shares. But the
+// checker lets no clause fail that comes back, so its function has the plain results.
+let link_never_fails : bytes -> u32 -> u32 -> u32 :=
+  | e ty arity -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> t
+      | true  -> (
+        let (rest, row) := match arity < 2 with
+          | true  -> (type_second e t, 0)
+          | false -> (
+            link_never_fails e (type_second e t) (arity - 1),
+            type_effects e t
+          );
+        new_type e (noted_word e t) (type_first e t) rest row 0
+      )
+  )
+
+let link_place_states :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f k left off align at -> match left with
+    | 0 -> (off, align)
+    | _ when elaborate_failed e -> (off, align)
+    | _ -> (
+      let row := link_state_rows + k * 8;
+      let ty  := load_word f row;
+      let (size, own)   := cl_arg_layout e ty at;
+      let (start, next) := cl_place e (size, own) off at;
+      let _ := store_word f (row + 4) start;
+      link_place_states e f (k + 1) (left - 1) next (larger align own) at
+    )
+
+let link_push_handler : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f first clauses held count at -> (
+    let k := load_word f link_count_off;
+    match k < link_limit with
+      | false -> exhausted e limit_steps at
+      | true  -> (
+        let row := link_rows + k * 16;
+        let _   := store_word f row first;
+        let _   := store_word f (row + 4)  clauses;
+        let _   := store_word f (row + 8)  held;
+        let _   := store_word f (row + 12) count;
+        let _   := store_word f link_count_off (k + 1);
+        row
+      )
+  )
+
+let link_store_envs :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f link first i count set at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let row := link_clause_rows + (first + i) * 16;
+      let _   := match load_word f (row + 12) with
+        | 0 -> 0
+        | _ -> (
+          let (es, _) := lower_lambda_env b e f set at;
+          let place := heap_addr_at e f link (link_envs + 4 * i) at;
+          emit_store32 e f place (ir_vlist_at f es) at
+        );
+      link_store_envs b e f link first (i + 1) count (next_sibling b set) at
+    )
+
+let link_store_states : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f link k left vs at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let row := link_state_rows + k * 8;
+      let ty  := load_word f row;
+      let _   := coda_layout_store e f ty link (load_word f (row + 4)) vs at;
+      link_store_states e f link (k + 1) (left - 1) (vs + coda_flat_count e f ty at) at
+    )
+
+let link_push_states : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f link k left at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let row   := link_state_rows + k * 8;
+      let place := heap_addr_at e f link (load_word f (row + 4)) at;
+      let _     := dr_push_place e f (load_word f row) 0 place at;
+      link_push_states e f link (k + 1) (left - 1) at
+    )
+
+let link_load_states :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f link k left acc_s acc_c at -> match left with
+    | 0 -> (acc_s, acc_c)
+    | _ when elaborate_failed e -> (0, 0)
+    | _ -> (
+      let row := link_state_rows + k * 8;
+      let (vs, vc) := coda_layout_load e f (load_word f row) link
+        (load_word f (row + 4)) false at;
+      let made := ir_collect_part e f acc_s acc_c vs vc at;
+      link_load_states e f link (k + 1) (left - 1) made (acc_c + vc) at
+    )

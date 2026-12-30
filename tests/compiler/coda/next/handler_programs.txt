@@ -1,0 +1,275 @@
+=== links_ask
+// The clause gives the answer, and the request goes on with it.
+let ask : u32 -> u32 / ask
+
+let give : (() -> u32 / (ask, e)) -> u32 / e :=
+  | (ask n k) -> k (n + 1)
+  | x         -> x
+
+let main : () -> u32 :=
+  | () -> with give (ask 7 * 10 + ask 1)
+
+=== links_count
+// Each request leaves its new inputs in the link. The first clause sees the old ones, and
+// the inputs of the handler run before the body.
+let tell : u32 -> u32 / tell
+
+let counted : u32 -> u8 -> (() -> a / (tell, e)) -> (a, u32, u8) / e :=
+  | sum turn (tell n k) -> k (sum + n) (turn + 1) sum
+  | sum turn x          -> (x, sum, turn)
+
+let noted : u32 -> u32 / log :=
+  | n -> (
+    log "note";
+    n
+  )
+
+let main : () -> (((u32, u32), u32), u32, u8) / log :=
+  | () -> with (counted (noted 1) 250) (
+    let first := tell (noted 10);
+    ((first, tell 100), tell 1000)
+  )
+
+=== links_two_names
+// One handler has two operations, whose clauses share its input.
+let push : u32 -> () / push
+
+let last : () -> u64 / last
+
+let kept : u32 -> (() -> a / (push, last, e)) -> (a, u32) / e :=
+  | s (push n k)  -> k (s * 10 + n) ()
+  | s (last () k) -> k (s + 1) (u64 s * 5000000000)
+  | s x           -> (x, s)
+
+let main : () -> ((u64, u64), u32) :=
+  | () -> with (kept 1) (
+    push 2;
+    let a := last ();
+    push 3;
+    (a, last ())
+  )
+
+=== links_outward
+// The clause of the inner handler asks the outer one, and what it captures lies in the
+// frame of the function that installs it.
+let ask : () -> u32 / ask
+
+let tell : u32 -> u64 / tell
+
+let give : u32 -> (() -> u64 / (ask, e)) -> u64 / e :=
+  | n -> (
+    | (ask () k) -> k n
+    | x          -> x
+  )
+
+let told : u32 -> (() -> u32 / (tell, e)) -> u64 / ask, e :=
+  | by -> (
+    | (tell n k) -> k (u64 (n * by + ask ()))
+    | x          -> u64 x
+  )
+
+let half : u64 -> u32 :=
+  | n -> match n < 100 with
+    | true  -> 1
+    | false -> 2
+
+let main : () -> u64 :=
+  | () -> with (give 5) (
+    let inner := with (told 3) (half (tell 10) * 10 + half (tell 100));
+    inner * 10 + u64 (ask ())
+  )
+
+=== links_far_below
+// A function between the handler and the request has no handler and passes nothing.
+let ask : u32 -> u32 / ask
+
+let deep : u32 -> u32 / ask :=
+  | n -> match n < 3 with
+    | true  -> ask n + 1
+    | false -> middle (n - 3) * 2
+
+let middle : u32 -> u32 / ask :=
+  | n -> ask n + ask 1
+
+let give : u32 -> (() -> a / (ask, e)) -> (a, u32) / e :=
+  | used (ask n k) -> k (used + 1) (n * n)
+  | used x         -> (x, used)
+
+let main : () -> ((u32, u32), u32) :=
+  | () -> with (give 0) (deep 2, deep 9)
+
+=== links_after_failure
+// A failure drops the box in the link and puts back the link from before. So the next
+// request finds the outer handler. The third box finds the arena full.
+let ask : u32 -> u32 / ask
+
+let far : u32 -> (() -> a / (ask, e)) -> a / e :=
+  | n -> (
+    | (ask m k) -> k (n + m)
+    | x         -> x
+  )
+
+let opened : box u32 -> u32 :=
+  | box n -> n
+
+let near : box u32 -> (() -> u32 / (ask, e)) -> u64 / e :=
+  | s (ask n k) -> k s (n * 2)
+  | s x         -> u64 (x + opened s)
+
+let stop : u32 -> u32 / fail u8 :=
+  | n -> match n < 5 with
+    | true  -> n
+    | false -> fail (u8 9)
+
+let tried : u32 -> u64 / ask, alloc, fail oom, fail u8 :=
+  | n -> with (near (box 100)) (stop (ask n))
+
+let main :=
+  | () -> with (far 1000) (
+    let r := arena 2;
+    let a := with (attempt oom) (with (attempt u8) (with (alloc r) (tried 1)));
+    let b := with (attempt oom) (with (attempt u8) (with (alloc r) (tried 4)));
+    let c := ask 1;
+    let d := with (attempt oom) (with (attempt u8) (with (alloc r) (tried 2)));
+    (a, b, c, d)
+  )
+
+=== links_box_dropped
+// The first clause uses up the box of the handler. A dropped box has spent its slot, so
+// the arena serves nobody behind it.
+let tell : u32 -> u32 / tell
+
+let opened : box u32 -> u32 :=
+  | box n -> n
+
+let spent : option (box u32) -> (() -> a / (tell, e)) -> (a, bool) / e :=
+  | (some b) (tell n k) -> k none (opened b + n)
+  | none     (tell n k) -> k none n
+  | (some _) x          -> (x, true)
+  | none     x          -> (x, false)
+
+let slot : u32 -> u32 / alloc :=
+  | n -> match with (attempt oom) (box n) with
+    | ok _  -> n
+    | err _ -> 100
+
+let main : () -> ((u32, u32, u32, u32), bool) / alloc, fail oom :=
+  | () -> (
+    let r := arena 1;
+    with (alloc r)
+      with (spent (some (box 5))) (slot 1, tell 2, slot 3, tell 4)
+  )
+
+=== links_provider
+// The provider around the handler serves its clauses, and the inner one serves the body
+// again behind each request.
+let ask : u32 -> u32 / ask
+
+let slot : u32 -> u32 / alloc :=
+  | n -> match with (attempt oom) (box n) with
+    | ok _  -> n
+    | err _ -> 100
+
+let give : (() -> a / (ask, e)) -> a / alloc, e :=
+  | (ask n k) -> k (slot n)
+  | x         -> x
+
+let main : () -> (u32, u32, u32) / alloc :=
+  | () -> (
+    let full := arena 0;
+    let free := arena 4;
+    let a := with (alloc free) (with give (with (alloc full) (ask 1 + slot 2)));
+    let b := with (alloc full) (with give (with (alloc free) (ask 1 + slot 2)));
+    (a, b, slot 3)
+  )
+
+=== links_generic
+// One function of a letter handles bodies of several types, and requests inside of a
+// closure go to the handler around its call.
+let ask : () -> u32 / ask
+
+let give : u32 -> (() -> a / (ask, e)) -> a / e :=
+  | n -> (
+    | (ask () k) -> k n
+    | x          -> x
+  )
+
+let twice : (u32 -> u32 / e) -> u32 -> u32 / e :=
+  | f n -> f (f n)
+
+let main : () -> (u32, (bool, u64), u8) :=
+  | () -> (
+    let a := with (give 3) (twice (| n -> n * 10 + ask ()) 1);
+    let b := with (give 4) (ask () < 5, u64 (ask ()) * 5000000000);
+    let c := with (give 5) (
+      let _ := ask ();
+      u8 7
+    );
+    (a, b, c)
+  )
+
+=== links_text
+// Inputs, answers and requests of several words.
+let shape := (
+  | dot
+  | line u32
+  | tag  (u32, string)
+)
+
+let swap : (shape, u64) -> (string, shape) / swap
+
+let kept : shape -> (() -> a / (swap, e)) -> (a, shape) / e :=
+  | old (swap (new, n) k) -> k new ("${n}!", old)
+  | old x                 -> (x, old)
+
+let size : shape -> u32 :=
+  | dot          -> 0
+  | line n       -> n
+  | tag (n, name) -> n * 10 + str.len (string.view name)
+
+let main :=
+  | () -> (
+    let (seen, end) := with (kept dot) (
+      let (a, first)  := swap (tag (4, "abc"), 5000000000);
+      let (b, second) := swap (line 8, 7);
+      (str.len (string.view a), str.len (string.view b), size first, size second)
+    );
+    (seen, size end)
+  )
+
+=== links_turns
+// A box that a clause uses up, one that the handler returns and one that a failure drops
+// in the link go back in each turn. The stress test gives the program one page.
+let tell : u32 -> u32 / tell
+
+let opened : box u32 -> u32 :=
+  | box n -> n
+
+let spent : option (box u32) -> (() -> u32 / (tell, e)) -> (u32, option (box u32)) / e :=
+  | (some b) (tell n k) -> k none (opened b + n)
+  | none     (tell n k) -> k none n
+  | s        x          -> (x, s)
+
+let kept : box u32 -> (() -> u32 / (tell, e)) -> u32 / e :=
+  | b (tell n k) -> k b (n + 1)
+  | b x          -> x + opened b
+
+let stop : u32 -> u32 / fail u8 :=
+  | n -> match mod n 3 with
+    | 0 -> n
+    | _ -> fail (u8 1)
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let (a, _) := with (spent (some (box n))) (tell 1 + tell 2);
+      let (b, _) := with (spent (some (box n))) (a + 1);
+      let c := match with attempt (with (kept (box 4)) (stop (tell n))) with
+        | ok m  -> m
+        | err _ -> 7;
+      turn (n - 1) (sum + mod (a + b + c) 100)
+    )
+
+let main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> turn 30 0

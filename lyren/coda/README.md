@@ -336,6 +336,10 @@ Check wide indices before narrowing them. See
 and puts the surrounding provider back on every exit. A body that may request is for
 Program mode, see [providers.md](providers.md).
 
+### Handlers
+
+A handler whose clauses end with `k` is for Program mode too, see [links.md](links.md).
+
 ### Vectors of lanes
 
 A [`simd t n`](../elaborate/lanes.md) is a row of `v128`: one for `simd f32 4`, two for the
