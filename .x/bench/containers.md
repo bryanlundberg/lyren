@@ -264,3 +264,29 @@ Both programs reached a median peak RSS of 1,408 KiB. A million new vecs
 do not need to be live at once. The Rust ports used a common function for
 one batch with inlining disabled, a new `Vec` or `clear`, and 16 pushes
 without a reservation.
+
+## Multiplication in a fold on AArch64
+
+Each batch in [reuse](std/batches.lyr) folds the words with `31 * h + x`.
+For a multiplier of `2^k - 1` the [lowerer](../../coda/arch/aarch64/forms.lyr)
+can shift by k and subtract the original word. Both operations keep the
+low bits of the same width. The [model cases](../../tests/compiler/coda/graph/modules/low_ones_products.coda)
+cover both operand orders, overflow, the full mask and nearby multipliers.
+
+On an Apple M5 with macOS 26.6.2, compare `94b14f171a` with the same sources
+and this lowering. Boot each revision and build each [program](std/README.md)
+with `lyr build --dialect full`. The output matched on every run. After two
+warmups, 21 pairs alternated which executable ran first. Times are medians
+and ranges in ms including startup. The last column gives median cycles in
+millions from seven separate pairs with `/usr/bin/time -l`.
+
+| Program | Before | After | Cycles (M) |
+| --- | ---: | ---: | ---: |
+| `reuse` | 19.38 (18.95–19.96) | 16.04 (15.58–21.20) | 77.9 → 63.0 |
+| `fresh` | 39.19 (37.56–67.70) | 38.21 (34.56–45.46) | 161.7 → 157.1 |
+| `sweep` | 21.64 (21.14–32.33) | 21.23 (20.78–25.19) | 87.0 → 85.1 |
+
+The shift and subtraction cost an extra instruction when the multiplier
+already had a register. On `reuse` the median instruction count rose from
+480.1 to 495.1 million. Each step depends on the previous result, and the
+shorter time here need not carry over to independent products.
