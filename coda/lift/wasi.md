@@ -44,18 +44,22 @@ into offsets in its own bytes.
 | 30, `wasi_readlink` | `path_readlink` |
 | 31, `wasi_entries` | `fd_readdir` |
 | 32, `wasi_desk` | None. It keeps bytes as `host_scratch` does, at other addresses |
-| 34, `wasi_wait` | `poll_oneoff`, with one subscription: the clock of `host_monotonic` and the time that it has to show |
+| 34, `wasi_wait` | `clock_time_get` and, for a future deadline, `poll_oneoff` with one relative timeout |
 | 38 and 39, `wasi_env_sizes` and `wasi_env_get` | `environ_sizes_get` and `environ_get` |
 
-Each one is an import from `wasm` and one call. [wasi_files.lyr](wasi_files.lyr) has a row for
+Each host function is an import from `wasm`. [wasi_files.lyr](wasi_files.lyr) has a row for
 each that says how the inputs become those of the function, and which words the program gets
 behind the error. A range is checked as for every other import. `fd_read` and `fd_write` take
 a list of ranges, which has one entry at address 24. Answers of up to eight bytes go to
 address 16 and the 64 bytes on a file to address 64. The subscription of `poll_oneoff` stands
 at address 128 and its event at 176. All this is in the room of the frames.
 
-`wasi_wait` takes the seconds and the nanoseconds that `host_monotonic` gives at that time. A
-time that is over does not wait. Its answer is the error of the host, or 0. The [event
+`wasi_wait` takes an absolute deadline in seconds and nanoseconds. Read the same
+monotonic clock again, even if the program makes no clock call of its own.
+Return 0 for a deadline already reached. Otherwise pass the remaining nanoseconds
+as a relative timeout. This also works with hosts that read an absolute time as a
+delay ([#6970](https://github.com/ubugeeei-prod/lyren/issues/6970)).
+The answer is the error of the poll or 0. The [event
 loop](../../lyren/generate/turns.md#tasks-that-wait-for-the-host) of a program with files needs
 no more, for WASI has every file at once and no descriptor for which a task could wait.
 

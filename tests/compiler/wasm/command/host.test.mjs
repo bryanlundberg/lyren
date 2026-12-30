@@ -9,7 +9,7 @@ import { after, test } from 'node:test'
 const lyr = resolve(process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim())
 const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
-const names = ['given', 'moment', 'drawn', 'paired', 'timers', 'lanes', 'varied', 'refill']
+const names = ['given', 'moment', 'drawn', 'paired', 'timers', 'lanes', 'varied', 'refill', 'twice']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -153,7 +153,9 @@ test('no command has more than 1,023 pages, and none grows', () => {
   assert.equal(withArguments([]).pages, 1023)
   for (const key of names) {
     const exports = WebAssembly.Module.exports(built[key].module)
-    assert.deepEqual(exports.map(({ name }) => name).sort(), ['_start', 'memory'])
+    // The lifted command also exports the entry point called by _start.
+    const expected = key === 'twice' ? ['_start', 'main', 'memory'] : ['_start', 'memory']
+    assert.deepEqual(exports.map(({ name }) => name).sort(), expected)
   }
 })
 
@@ -191,6 +193,7 @@ function timers(wake, name = 'paired', writeTime = 0n) {
       assert.equal(view.getUint32(sub + 16, true), 1)
       const timeout = view.getBigUint64(sub + 24, true)
       const absolute = view.getUint16(sub + 40, true) & 1
+      if (name === 'twice') assert.equal(absolute, 0)
       const delay = absolute ? timeout - now : timeout
       assert.ok(delay > 0n && waits.length < 10)
       now += wake(delay, waits.length)
@@ -204,6 +207,26 @@ function timers(wake, name = 'paired', writeTime = 0n) {
   assert.equal(answer.status, 0)
   return { out: answer.out, waits }
 }
+
+test('a lifted command gives the host relative waits even above 2 ** 53 ns', () => {
+  const { waits } = timers(delay => delay, 'twice')
+  assert.deepEqual(waits, [10n, 20n, 10n])
+})
+
+test('a lifted wait skips a deadline reached before the poll', () => {
+  let now = 2n ** 53n + 7n
+  const answer = run('twice', {
+    clock_time_get(view, clock, precision, place) {
+      assert.equal(clock, 1)
+      view.setBigUint64(place, now, true)
+      now += 40n
+      return 0
+    },
+    poll_oneoff() { assert.fail('polled after the deadline') },
+  })
+  assert.equal(answer.trapped, false)
+  assert.equal(answer.status, 0)
+})
 
 test('a join waits only for the time left and a race drops the later timer', () => {
   const { out, waits } = timers((delay, i) => i === 0 ? delay / 2n : delay)
