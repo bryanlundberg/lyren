@@ -1,0 +1,232 @@
+// The program drivers and Coda's check of literal connection targets
+// must agree on which strings require no name lookup.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put, put4)
+
+// The numbers of an address, as 127.0.0.1, from the octet i to the end. No number has a
+// zero in front.
+let read_address : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m place at i end value digits -> (
+    let c := match i < end with
+      | true  -> get (m, i)
+      | false -> 46;
+    match true with
+      | _ when c - 48 < 10 -> (
+        let next := value * 10 + c - 48;
+        match true with
+          | _ when 255 < next -> false
+          | _ when digits = 0 -> read_address m place at (i + 1) end next 1
+          | _ when value = 0  -> false
+          | _                 -> read_address m place at (i + 1) end next 1
+      )
+      | _ when digits = 0  -> false
+      | _ when 46 < c -> false
+      | _ when c < 46 -> false
+      | _ -> (
+        let _ := put (place, at, value);
+        match true with
+          | _ when at = 7  -> i = end
+          | _ when i < end -> read_address m place (at + 1) (i + 1) end 0 0
+          | _              -> false
+      )
+  )
+
+// Both TCP drivers take the same addresses. Keep read_address numeric for the
+// addresses in hosts and resolv.conf. The local rule asks no name server.
+let tcp_address : bytes -> bytes -> u32 -> u32 -> bool :=
+  | m place from length -> (
+    let end := from + length;
+    match true with
+      | _ when read_address m place 4 from end 0 0 -> true
+      | _ when 254 < length -> false
+      | _ when names_itself m from end -> match opposite_name m from end with
+        | true  -> false
+        | false -> (
+          let _ := put4 (place, 4, 16777343);
+          true
+        )
+      | _                              -> false
+  )
+
+// Whether the text is no name of a host. A name has parts of 1 to 63 letters, digits, - and
+// _ with a dot between two of them, and one more dot may end it. The last part has not
+// only digits, so an address with a mistake is no name.
+let opposite_name : bytes -> u32 -> u32 -> bool :=
+  | m from end -> name_wrong m from (name_end m from end) 0 false
+
+let name_end : bytes -> u32 -> u32 -> u32 :=
+  | m from end -> match from < end with
+    | false -> end
+    | true  -> match get (m, end - 1) with
+      | 46 -> end - 1
+      | _  -> end
+
+let name_wrong : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | m i end run letters -> (
+    let c := match i < end with
+      | true  -> get (m, i)
+      | false -> 46;
+    match true with
+      | _ when c < 46  -> match c with
+        | 45 when run < 63 -> name_wrong m (i + 1) end (run + 1) true
+        | _                -> true
+      | _ when 46 < c  -> match run < 63 with
+        | false -> true
+        | true  -> match true with
+          | _ when c - 48 < 10 -> name_wrong m (i + 1) end (run + 1) letters
+          | _ when small_letter c - 97 < 26 -> name_wrong m (i + 1) end (run + 1) true
+          | _ when c = 95 -> name_wrong m (i + 1) end (run + 1) true
+          | _             -> true
+      | _ when run = 0 -> true
+      | _ when i < end -> name_wrong m (i + 1) end 0 false
+      | _ when letters -> false
+      | _              -> true
+  )
+
+let small_letter : u32 -> u32 :=
+  | c -> match c - 65 < 26 with
+    | true  -> c + 32
+    | false -> c
+
+// localhost and each name below it are this machine, RFC 6761.
+let names_itself : bytes -> u32 -> u32 -> bool :=
+  | m from end -> (
+    let stop  := name_end m from end;
+    let start := stop - 9;
+    match true with
+      | _ when stop - from < 9 -> false
+      | _ when start = from    -> is_word m start stop word_localhost
+      | _ -> match get (m, start - 1) with
+        | 46 -> is_word m start stop word_localhost
+        | _  -> false
+  )
+
+// The words that the files and the names are compared with, each as three numbers with four
+// octets of it. A text of the source would take new memory each time.
+let word_localhost : (u32, u32, u32) := (1633906540, 1936681068, 116)
+
+// Whether the octets are those of the word, in small or in large letters.
+let is_word : bytes -> u32 -> u32 -> (u32, u32, u32) -> bool :=
+  | m i end word -> (
+    let (first, second, third) := word;
+    match letters m i end = first with
+      | false -> false
+      | true  -> match letters m (i + 4) end = second with
+        | false -> false
+        | true  -> match i + 12 < end with
+          | true  -> false
+          | false -> letters m (i + 8) end = third
+  )
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> (
+    let low  := letter_at m i end + letter_at m (i + 1) end * 256;
+    let high := letter_at m (i + 2) end + letter_at m (i + 3) end * 256;
+    low + high * 65536
+  )
+
+let letter_at : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i < end with
+    | true  -> small_letter (get (m, i))
+    | false -> 0
+
+// Parse an IPv6 literal into octets 8 through 23 of a socket address.
+// A gap marks the single ::. Move the groups after it only once we know
+// how many zero groups it stands for. No brackets or zone id belong here.
+let read_ipv6 : bytes -> bytes -> u32 -> u32 -> bool :=
+  | m place from length -> match true with
+    | _ when length < 2  -> false
+    | _ when 45 < length -> false
+    | _ when get (m, from) = 58 -> (
+      match get (m, from + 1) with
+        | 58 -> ipv6_groups m place (from + 2) (from + length) 8 8
+        | _  -> false
+    )
+    | _                         -> ipv6_groups m place from (from + length) 8 0
+
+let ipv6_groups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m place at end to gap -> match true with
+    | _ when at = end -> ipv6_finish place to gap
+    | _ when to = 24  -> false
+    | _ -> (
+      let (next, value) := ipv6_group m at end 0 0;
+      match true with
+        | _ when next = at  -> false
+        | _ when next = end -> (
+          let _ := ipv6_put place to value;
+          ipv6_finish place (to + 2) gap
+        )
+        | _ when get (m, next) = 46 -> ipv6_tail m place at end to gap
+        | _ when get (m, next) = 58 -> (
+          let _ := ipv6_put place to value;
+          ipv6_colon m place (next + 1) end (to + 2) gap
+        )
+        | _                         -> false
+    )
+
+let ipv6_colon : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m place at end to gap -> match true with
+    | _ when at = end -> false
+    | _ when get (m, at) = 58 -> (
+      match gap with
+        | 0 -> ipv6_groups m place (at + 1) end to to
+        | _ -> false
+    )
+    | _                       -> ipv6_groups m place at end to gap
+
+let ipv6_group : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m at end digits value -> match true with
+    | _ when at = end   -> (at, value)
+    | _ when digits = 4 -> (at, value)
+    | _ -> (
+      let c := get (m, at);
+      let n := match true with
+        | _ when c - 48 < 10 -> c - 48
+        | _ when c - 65 < 6  -> c - 55
+        | _ when c - 97 < 6  -> c - 87
+        | _                  -> 16;
+      match n with
+        | 16 -> (at, value)
+        | _  -> ipv6_group m (at + 1) end (digits + 1) (value * 16 + n)
+    )
+
+let ipv6_put : bytes -> u32 -> u32 -> u32 :=
+  | place to value -> (
+    let _ := put (place, to, value / 256);
+    put (place, to + 1, value % 256)
+  )
+
+// A final dotted quad takes two groups. Use the same decimal rules as
+// IPv4 and move the result out of the space for the flow information.
+let ipv6_tail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m place at end to gap -> match true with
+    | _ when 20 < to -> false
+    | _ when read_address m place 4 at end 0 0 -> (
+      let _ := ipv6_put place to (get (place, 4) * 256 + get (place, 5));
+      let _ := ipv6_put place (to + 2) (get (place, 6) * 256 + get (place, 7));
+      ipv6_finish place (to + 4) gap
+    )
+    | _                                        -> false
+
+let ipv6_finish : bytes -> u32 -> u32 -> bool :=
+  | place to gap -> match gap with
+    | 0              -> to = 24
+    | _ when to = 24 -> false
+    | _              -> ipv6_expand place to gap (24 - to)
+
+let ipv6_expand : bytes -> u32 -> u32 -> u32 -> bool :=
+  | place to gap width -> match to = gap with
+    | true  -> ipv6_zeros place gap width
+    | false -> (
+      let _ := put (place, to + width - 1, get (place, to - 1));
+      ipv6_expand place (to - 1) gap width
+    )
+
+let ipv6_zeros : bytes -> u32 -> u32 -> bool :=
+  | place at left -> match left with
+    | 0 -> true
+    | _ -> (
+      let _ := put (place, at, 0);
+      ipv6_zeros place (at + 1) (left - 1)
+    )

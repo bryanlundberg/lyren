@@ -143,7 +143,11 @@ A single task can [accept or connect](../../tests/next/commands/peers.lyr).
 If an operation would block, [sockets.lyr](sockets.lyr) registers a wait,
 sleeps only if the host returns an event number and retries. A failed
 connect closes its handle in the host. A successful one lends the stream
-to the callback under the same cleanup as a listener.
+to the callback under the same cleanup as a listener. For a direct connect,
+[the shared parser](../generate/socket_literals.lyr) checks every call site.
+Only literal IP addresses and local names such as `localhost` can skip
+the lookup in [dial](../std/next/net/tcp.lyr). A computed host or a name
+that may need DNS keeps the command on the generator.
 
 The same loop waits for bytes or room to send. [A read](files.lyr) reserves
 space for up to 65,536 bytes before calling the host. A failed reservation

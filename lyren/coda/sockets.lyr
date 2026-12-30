@@ -2,7 +2,7 @@
 // answer is the negated error number expected by env.std.host.named.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
 let socket_listen    := 118
 
@@ -92,16 +92,16 @@ let socket_before : bytes -> u32 -> u32 :=
 
 let lower_socket : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f code arg at -> match asked_operation code with
-    | op_open_port   -> lower_socket_start b e f arg socket_listen  at
-    | op_call_peer   -> lower_socket_start b e f arg socket_connect at
-    | op_tell_peer   -> lower_socket_send b e f arg at
-    | op_pour_peer   -> match in_component f with
+    | op_open_port -> lower_socket_start b e f arg socket_listen  at
+    | op_call_peer -> lower_socket_start b e f arg socket_connect at
+    | op_tell_peer -> lower_socket_send b e f arg at
+    | op_pour_peer -> match in_component f with
       | true  -> lower_filled b e f fill_socket arg at
       | false -> (unsupported e missing_expression at, 0)
-    | op_take_peer   -> lower_socket_number b e f arg socket_accept at
-    | op_read_port   -> lower_socket_number b e f arg socket_port   at
-    | op_drop_peer   -> lower_socket_number b e f arg socket_close  at
-    | _ -> (unsupported e missing_expression at, 0)
+    | op_take_peer -> lower_socket_number b e f arg socket_accept at
+    | op_read_port -> lower_socket_number b e f arg socket_port   at
+    | op_drop_peer -> lower_socket_number b e f arg socket_close  at
+    | _            -> (unsupported e missing_expression at, 0)
 
 let lower_socket_start :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -237,3 +237,98 @@ let socket_interest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let socket_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f stop at ->
     emit_rt_call_n e f socket_next (ir_vlist_push e f stop at) 1 1 at
+
+// connect specializes on the callback, so several calls can share a body.
+// Check every use, including calls that reuse an instance. A computed name,
+// a function value or a name needing a lookup keeps the whole command on
+// the driver that implements find_host.
+let socket_needs_lookup : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f index arg count -> match true with
+    | _ when opposite (in_component f) -> false
+    | _ when socket_dial b e index = 0 -> false
+    | _ when opposite (count = 3)      -> true
+    | _ when opposite (node_kind b arg = tree_text) -> true
+    | _ when 0 < first_child b arg -> true
+    | _ -> (
+      let from    := syntax_source_base + node_start b arg + 1;
+      let length  := node_end b arg - node_start b arg - 2;
+      let address := alloc 24;
+      match tcp_address b address from length with
+        | true  -> false
+        | false -> opposite (read_ipv6 b address from length)
+    )
+
+// Only replace the checked call in this specialization. An unrelated
+// function named dial must never acquire a connection.
+let socket_direct_dial : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match inst_cur f with
+    | 0 -> false
+    | n -> match in_component f with
+      | false -> false
+      | true  -> socket_dial b e (inst_get_decl f (n - 1)) = node
+
+let socket_dial : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let name := declaration_name e index;
+    match true with
+      | _ when opposite (host_spells b name "connect") -> 0
+      | _ when name_module b name = 0 -> 0
+      | _ -> (
+        let clause := only_clause b (declaration_value e index);
+        let call   := socket_forward b e clause 3;
+        match socket_decl b e call with
+          | 4294967295 -> 0
+          | dial -> (
+            let target := declaration_name e dial;
+            let inner  := only_clause b (declaration_value e dial);
+            let peer   := socket_forward b e inner 2;
+            match true with
+              | _ when opposite (host_spells b target "dial")                -> 0
+              | _ when opposite (name_module b name = name_module b target)  -> 0
+              | _ when opposite (socket_request b e peer = socket_connected) -> 0
+              | _ when socket_retry b e inner -> call
+              | _                             -> 0
+          )
+      )
+  )
+
+// The first operation must use the first two parameters in order.
+let socket_forward : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e clause count -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let host := spread_parts b (first_child b clause) tree_patterns count;
+      let body := unwrapped b (clause_body b clause);
+      let call := first_child b body;
+      let head := spread_parts b call tree_apply 3;
+      let arg  := next_sibling b head;
+      match true with
+        | _ when host = 0 -> 0
+        | _ when head = 0 -> 0
+        | _ when opposite (node_kind b body = tree_match) -> 0
+        | _ when opposite (spread_local b e arg host)     -> 0
+        | _ when spread_local b e (next_sibling b arg) (next_sibling b host) -> call
+        | _                                                                  -> 0
+    )
+
+// The library only tries a name on err 22 with a valid port. Its
+// unguarded second arm must pass every other reply through unchanged.
+let socket_retry : bytes -> bytes -> u32 -> bool :=
+  | b e clause -> (
+    let port := next_sibling b (first_child b (first_child b clause));
+    let arm  := first_arm b (unwrapped b (clause_body b clause));
+    let (err, code) := pattern_parts b (first_child b arm);
+    let test  := first_child b (coda_arm_guard b arm);
+    let left  := first_child b test;
+    let rest  := next_sibling b arm;
+    let other := first_child b (first_child b rest);
+    match true with
+      | _ when opposite (cl_count_siblings b arm = 2)          -> false
+      | _ when opposite (coda_prelude_code b e err = word_err) -> false
+      | _ when opposite (spread_number b code "22")            -> false
+      | _ when opposite (node_with b test tree_infix 60)       -> false
+      | _ when opposite (spread_local b e left port)           -> false
+      | _ when opposite (spread_number b (next_sibling b left) "65536") -> false
+      | _ when 0 < coda_arm_guard b rest -> false
+      | _                                -> spread_local b e (arm_value b rest) other
+  )
