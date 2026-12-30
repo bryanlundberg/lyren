@@ -1,6 +1,6 @@
 // Execute the integer team fixtures without a GPU. Each lane runs to a
-// barrier or return. Every lane must reach the same instruction. Reject
-// shared reads and writes to one word between the same two barriers.
+// barrier, reduction or return. Every lane must reach the same instruction.
+// Only atomic updates may share a written word between barriers.
 let env.memory := 3
 
 let env.core.bool.(bool, true, false)
@@ -24,6 +24,11 @@ let tile     := 116384
 let flags    := tile + 512
 
 let lanes    := 120000
+
+// Interleave subgroups. Lane 63 is the first member of group 0.
+let stride  := 65560
+
+let reduced := 65564
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -55,6 +60,9 @@ let copy : bytes -> u32 -> u32 :=
 // Shape, input counts and output count are independent expectations.
 let setup : bytes -> u32 -> u32 :=
   | b test -> match test with
+    | 72 -> (let _ := put4 (b, stride, 16); shape b 64 2 258 0 2) // H width 4
+    | 85 -> (let _ := put4 (b, stride, 2);  shape b 64 2 258 0 2)  // U width 32
+    | 80 -> (let _ := put4 (b, stride, 1);  shape b 64 2 14  0 2)   // P width 64
     | 73 -> shape b 64  2 2   0   2       // I single word
     | 74 -> shape b 64  3 6   0   6       // J two-word prefix
     | 75 -> shape b 64  2 14  0   2      // K padded reduction
@@ -120,6 +128,9 @@ let results : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let expected : u32 -> u32 -> u32 :=
   | test i -> match test with
+    | 72 -> 8385 + 16641 * i
+    | 85 -> 8385 + 16641 * i
+    | 80 -> 28 + 49 * i
     | 73 -> i + 1
     | 74 -> prefix 2 i
     | 75 -> 28 + 49 * i
@@ -200,7 +211,8 @@ let groups : bytes -> u32 -> u32 -> u32 :=
   | b x y -> match true with
     | _ when y = get4 (b, 8) -> 0
     | _ when x < get4 (b, 4) -> (
-      let _ := put4 (b, 65544, y);
+      let _ := put4 (b, 65544,   y);
+      let _ := put4 (b, reduced, 0);
       let _ := reset b 0;
       let _ := phase b x 1 0 0;
       groups b (x + 64) y
@@ -220,11 +232,20 @@ let reset : bytes -> u32 -> u32 :=
 let phase : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x round i stop -> match i with
     | 64 when stop = 0 -> 0
-    | 64               -> phase b x (round + 1) 0 0
-    | _ -> (
+    | 64 when get4 (b, stop) % 65536 = 349 -> (
+      // A collective waits for its operands without ordering shared memory.
+      let _    := check (get4 (b, reduced) = 0);
+      let _    := put4 (b, reduced, 1);
+      let step := get4 (b, stride);
+      let _    := check (0 < step);
+      let _    := reduce b stop step 0;
+      phase b x round 0 0
+    )
+    | 64 -> phase b x (round + 1) 0 0
+    | _  -> (
       let _    := check (round < 128);
       let _    := put4 (b, 65540, x + i);
-      let _    := put4 (b, 65556, 2 * round);
+      let _    := put4 (b, 65556, 4 * round);
       let base := lanes + i * 16400;
       let at   := get4 (b, base);
       let here := get4 (b, base + 4);
@@ -234,6 +255,33 @@ let phase : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> check (stop = pc);
       phase b x round (i + 1) pc
+    )
+
+// Read the contribution in every suspended lane and broadcast the
+// modular sum to the result register in that subgroup only.
+let reduce : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at step i -> match i with
+    | _ when i = step -> 0
+    | _ -> (
+      let sum := contributions b (at + 20) step i 0;
+      let _   := broadcast b (at + 8) step i sum;
+      reduce b at step (i + 1)
+    )
+
+let broadcast : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p step i sum -> match i with
+    | _ when 63 < i -> 0
+    | _ -> (
+      let _ := put4 (b, slot b (lanes + 16400 * i) p, sum);
+      broadcast b p step (i + step) sum
+    )
+
+let contributions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p step i total -> match i with
+    | _ when 63 < i -> total
+    | _ -> (
+      let x := value b (lanes + 16400 * i) p;
+      contributions b p step (i + step) (total + x)
     )
 
 let value : bytes -> u32 -> u32 -> u32 :=
@@ -261,10 +309,12 @@ let run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := check (value b base x = 2);
         let _ := check (value b base (x + 4) = 2);
         let _ := check (value b base (x + 8) = 264);
-        let _ := put4 (b, base, next);
-        let _ := put4 (b, base + 4, here);
-        let _ := put4 (b, base + 8, prev);
-        at
+        suspend b base at next here prev
+      )
+      | 349 -> (
+        let _ := check (value b base (x + 8) = 3);
+        let _ := check (get4 (b, x + 12) = 0);
+        suspend b base at next here prev
       )
       | 248 -> run b base next (get4 (b, x)) here (fuel - 1)
       | 249 -> run b base (value b base x) here prev (fuel - 1)
@@ -287,6 +337,14 @@ let run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           );
         run b base next here prev (fuel - 1)
       )
+  )
+
+let suspend : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base at next here prev -> (
+    let _ := put4 (b, base, next);
+    let _ := put4 (b, base + 4, here);
+    let _ := put4 (b, base + 8, prev);
+    at
   )
 
 let choose : bytes -> u32 -> u32 -> u32 :=
@@ -320,6 +378,20 @@ let calculate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           )
           | _               -> check (i < 64);
         put4 (b, dest, x + 4 * i)
+      )
+      | 333 -> (
+        let _ := check (x = 3);
+        let i := (base - lanes) / 16400;
+        put4 (b, dest, number.truth (63 - i < get4 (b, stride)))
+      )
+      | 234 -> (
+        let _   := check (x = tile);
+        let _   := check (value b base (p + 4) = 2);
+        let _   := check (value b base (p + 8) = 0);
+        let _   := access b x 2;
+        let old := get4 (b, x);
+        let _   := put4 (b, x, old + value b base (p + 12));
+        put4 (b, dest, old)
       )
       | 80  -> construct b base dest p 0
       | 81  -> (
@@ -357,6 +429,8 @@ let access : bytes -> u32 -> u32 -> u32 :=
       let old  := get4 (b, mark);
       let now  := get4 (b, 65556);
       let _    := match storing with
+        | 2 when old = now + 2 -> 0
+        | 2 -> (let _ := check (0 < old); check (old < now))
         | 1 -> check (old < now)
         | _ -> (let _ := check (0 < old); check (old < now + 1));
       put4 (b, mark, now + storing)
