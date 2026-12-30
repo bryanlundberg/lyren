@@ -168,12 +168,9 @@ let show_head : bytes -> bytes -> u32 -> u32 :=
 // So each of them has parentheses as an argument, also behind a node that only wraps it.
 let {super} show_argument : bytes -> bytes -> u32 -> u32 :=
   | b pool x -> match arena.tag_of b x with
-    | 10 -> enclosed b pool x
-    | 11 -> enclosed b pool x
-    | 12 -> enclosed b pool x
-    | 17 -> enclosed b pool x
-    | 64 -> enclosed b pool x
-    | 65 -> enclosed b pool x
+    | k when k - 10 < 3 -> enclosed b pool x
+    | 17                -> enclosed b pool x
+    | k when k - 64 < 2 -> enclosed b pool x
     | 72 when 0 < second b x             -> show_argument b pool (second b x)
     | 85 when second b x + third b x = 0 -> show_argument b pool (first  b x)
     | _                                  -> show_term b pool x
@@ -211,13 +208,7 @@ let show_sum : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool sum open -> (
     let count := second b sum |> first b;
     let rest  := third b sum;
-    let times := match count with
-      | 1 -> 0
-      | _ -> (
-        let _ := show_nat b pool count numeral_limbs;
-        symbol pool 112 3
-      );
-    let _ := show_product_of b pool (first b sum);
+    let _     := show_multiple b pool count (first b sum);
     match arena.tag_of b rest with
       | _ when load32 b 44 = 0  -> write 41
       | 2 when first b rest = 0 -> write 41
@@ -227,6 +218,17 @@ let show_sum : bytes -> bytes -> u32 -> u32 -> u32 :=
         let last := show_product_of b pool rest;
         write 41
       )
+  )
+
+let show_multiple : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool count product -> (
+    let _ := match count with
+      | 1 -> 0
+      | _ -> (
+        let _ := show_nat b pool count numeral_limbs;
+        symbol pool 112 3
+      );
+    show_product_of b pool product
   )
 
 // The factors of a product, without parentheses around them.
@@ -561,31 +563,33 @@ let explain_sides : bytes -> bytes -> u32 -> u32 -> u32 :=
     let a := constant b x;
     let c := constant b y;
     match compare_nat b a c 0 with
-      | 0 -> explain_counts b pool x y
+      | 0 -> explain_counts b pool x y x y 4
       | _ -> (
         let _ := print_text ". The constant term";
         show_difference b pool a c
       )
   )
 
-// Skip the common prefix. At a change in order try just the first
-// remaining product on each side, at most two scans of the saved sums.
-let explain_counts : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b pool x y -> (
+// Skip the common prefix. Once terms move, keep both suffixes for up
+// to four lookups each. A later term can match one already passed.
+let explain_counts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pool x y lhs rhs probes -> (
     let (p, a, xs) := parts b x;
     let (q, c, ys) := parts b y;
     match p with
       | 0 when q = 0 -> 0
       | _ when same_term b p q -> match compare_nat b a c 0 with
-        | 0 -> explain_counts b pool xs ys
-        | _ -> show_count b pool p a c
+        | 0 when x = lhs -> explain_counts b pool xs ys xs  ys  probes
+        | 0              -> explain_counts b pool xs ys lhs rhs probes
+        | _              -> show_count b pool p a c
+      | _ when probes = 0 -> 0
       | _ -> (
-        let right := lookup_count b p y a;
+        let right := lookup_count b p rhs a;
         match compare_nat b a right 0 with
           | 0 -> (
-            let left := lookup_count b q x c;
+            let left := lookup_count b q lhs c;
             match compare_nat b left c 0 with
-              | 0               -> 0
+              | 0               -> explain_counts b pool xs ys lhs rhs (probes - 1)
               | _ when left = 0 -> show_missing b pool q c    false
               | _               -> show_count   b pool q left c
           )
@@ -598,7 +602,6 @@ let explain_counts : bytes -> bytes -> u32 -> u32 -> u32 :=
 let same_term : bytes -> u32 -> u32 -> bool :=
   | b p q -> match p with
     | _ when p = q -> true
-    | _ when q = 0 -> false
     | _ when small_product b p -> match all_variables b q with
       | true  -> same_factors b p q
       | false -> false
@@ -606,10 +609,9 @@ let same_term : bytes -> u32 -> u32 -> bool :=
 
 // Limit each lookup to a query of at most four fresh variables.
 let small_product : bytes -> u32 -> bool :=
-  | b p -> match p with
-    | 0 -> false
-    | _ when all_variables b p -> degree b p 0 < 5
-    | _                        -> false
+  | b p -> match all_variables b p with
+    | true  -> degree b p 0 < 5
+    | false -> false
 
 // Return the original count when we cannot establish a difference.
 let lookup_count : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -641,14 +643,8 @@ let show_missing : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
     let _ := match left with
       | true  -> print_text ". Only the left side has the term "
       | false -> print_text ". Only the right side has the term ";
-    let _ := match n with
-      | 1 -> 0
-      | _ -> (
-        let _ := show_nat b pool n numeral_limbs;
-        symbol pool 112 3
-      );
     let _ := arena.store32 b 44 12;
-    show_product_of b pool p
+    show_multiple b pool n p
   )
 
 let show_difference : bytes -> bytes -> u32 -> u32 -> u32 :=

@@ -71,13 +71,18 @@ and factors have moved. The renderer finds the same product x*y on
 both sides and reports the counts 2 and 3. For `s + 2*x = s + 3*y`
 it says that only the left side has the term 2*x.
 
-For a reflexive natural equality, inspect the saved terms only when
-the goal fills its preview budget. After a
-common prefix, look up the first remaining product on each side in the
-opposite sum. These two searches can miss a later difference. Each
-query takes at most four fresh variables, counting repeats. A search
-stops at an unknown factor such as `f x` and makes no claim of absence.
-This calls no solver and builds no second normal form.
+The renderer uses the saved terms only when the goal fills its preview
+budget. It compares aligned terms in order. At the first change of order
+it keeps the start of each remaining sum. For example, in
+`s + x + y + z = s + y + z + x + 2*x*y`, looking for the left y must
+include the right y that the walk has already passed. The extra term
+on the right is `2*x*y`.
+
+At most four pairs out of order get a lookup on each side. A later
+difference can still go unreported. Each query takes at most four fresh
+variables, counting repeats. A search stops at an unknown factor such as
+`f x` and makes no claim of absence. This calls no solver and builds no
+second normal form.
 
 An equality between paths can hide the point where they differ too.
 When the witness repeats the left path and the preview runs out, the

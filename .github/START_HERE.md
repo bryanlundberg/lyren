@@ -583,8 +583,8 @@ the outer variable and its two bindings.
 When a long natural equality hides the right side of a goal for `refl`,
 the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 can show a differing constant, a term on only one side or a differing
-coefficient even when terms and factors move. It looks up at most one
-product per side, so a later difference can still escape the preview.
+coefficient even when terms and factors move. It looks up at most four
+products per side and can still miss a difference beyond those changes.
 
 In the full dialect, request `I` of the settling filter shows the
 [index at each use](../lyren/elaborate/indices.md#reading-the-index-of-a-use)

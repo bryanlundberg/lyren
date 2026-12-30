@@ -107,13 +107,6 @@ check and print braces and each written usage in its interface.
 Its `clause_results` reports a wrong body below a declared type at the body, with the
 result under the names of the clause, and a name without an input at that name.
 
-The same replay checks [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
-for both a signature and a clause. The constant or coefficient hidden by
-the preview must appear in the detail after E38. The rows move both
-a term and its factors, change one count, and restore it. Changing x to y
-on one side must identify a missing term. A neutral application in the
-way prevents that conclusion.
-
 ## Erasure
 
 The erasure rows are the cases TYP.ERASE.001 to 022 of the
@@ -473,6 +466,15 @@ Run both suites with `./replay LOWER0 DIR --only "35 92" 1` after the
 [native build](../native/README.md#build). Keeping the rows in one unit
 hit C0's instruction limit with one extra false claim.
 See [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933).
+
+The [library replay](library.lyr) checks
+[long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
+for both a signature and a clause. The constant or coefficient hidden by
+the preview must appear in the detail after E38. The rows move both
+a term and its factors, change one count, and restore it. After swapping
+two terms or rotating three, the renderer must still find a later wrong
+count or a term on just one side. A neutral application in the way
+prevents a claim of absence, also after a swap.
 
 [theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md)
 and one [false claim](theorems.md) behind each of them.

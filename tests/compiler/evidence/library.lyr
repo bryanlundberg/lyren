@@ -17,9 +17,73 @@ let verify_library : bytes -> u32 :=
         let _   := tally_cases dir cli;
         let _   := proof_program dir cli "path/carry";
         let _   := proof_program dir cli "algebra/regroup";
+        let _   := long_equalities dir cli;
         process_exit 0
       )
       | _ -> expect_exit pid 0 "library proofs"
+  )
+
+// The two previews run out before showing the right endpoint. Check the
+// difference in the written equation, with the type on either side of :=.
+let long_equalities : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let p     := "(x+y+z)*(x+y+z)*(x+y+z)*(x+y+z)";
+    let typed := append_bytes "let t : \xe2\x88\x80 (x y z : nat) -> " p;
+    let sides := append_bytes (append_bytes typed " = ") p;
+    let one   := append_bytes sides " + 1 := | x y z -> refl";
+    let why   := "The constant term is 0 on the left and 1 on the right.\n";
+    let _     := explained dir cli one "E38@113 " why;
+    let head  := append_bytes "let t := | (x y z : nat) : " p;
+    let left  := append_bytes (append_bytes head " + 2*x = ") p;
+    let more  := append_bytes left " + 3*x -> refl";
+    let count := "The coefficient of x is 2 on the left and 3 on the right.\n";
+    let _     := explained dir cli more "E38@108 " count;
+    let other := append_bytes left " + 3*y -> refl";
+    let lone  := "Only the left side has the term 2 * x.\n";
+    let _     := explained dir cli other "E38@108 " lone;
+    let extra := append_bytes (append_bytes head " = ") p;
+    let right := append_bytes extra " + 2*y -> refl";
+    let _     := explained dir cli right "E38@102 "
+      "Only the right side has the term 2 * y.\n";
+    let mixed   := append_bytes (append_bytes head " + 2*x*y + z = ") p;
+    let swap    := append_bytes mixed " + z + 3*y*x -> refl";
+    let pair    := "The coefficient of x * y is 2 on the left and 3 on the right.\n";
+    let _       := explained dir cli swap "E38@120 " pair;
+    let equal   := append_bytes mixed " + z + 2*y*x -> refl";
+    let _       := require_row equal (cli_status dir cli "D" equal = 0);
+    let _       := later_products dir cli head p;
+    let fn_head := "let t := | (x y z : nat) (f : nat -> nat) : ";
+    let fn_left := append_bytes (append_bytes fn_head p) " + f x = ";
+    let call    := append_bytes fn_left (append_bytes p " + 3*y -> refl");
+    let _       := unknown_factor dir cli call "E38@125 ";
+    let later   := append_bytes (append_bytes fn_head p) " + x + y + f z = ";
+    let last    := append_bytes later (append_bytes p " + y + x + 2*z -> refl");
+    unknown_factor dir cli last "E38@141 "
+  )
+
+let unknown_factor : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir cli source code -> (
+    let _    := rejected_as dir source (cli_status dir cli "D" source) code;
+    let text := read_text (append_bytes dir "stdout");
+    require_row source (key_end text 0 (size text) "Only the" = 0)
+  )
+
+// The first two terms trade places. Neither is missing. In the rotation,
+// y on the left has already gone by on the right when we get to it.
+let later_products : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir cli head p -> (
+    let moved := append_bytes (append_bytes head " + x + y + 2*x*z = ") p;
+    let wrong := append_bytes moved " + y + x + 3*z*x -> refl";
+    let count := "The coefficient of x * z is 2 on the left and 3 on the right.\n";
+    let _     := explained dir cli wrong "E38@128 " count;
+    let same  := append_bytes moved " + y + x + 2*z*x -> refl";
+    let _     := require_row same (cli_status dir cli "D" same = 0);
+    let gone  := append_bytes moved " + y + x -> refl";
+    let _     := explained dir cli gone "E38@120 "
+      "Only the left side has the term 2 * x * z.\n";
+    let cycle := append_bytes (append_bytes head " + x + y + z = ") p;
+    let extra := append_bytes cycle " + y + z + x + 2*x*y -> refl";
+    explained dir cli extra "E38@128 " "Only the right side has the term 2 * x * y.\n"
   )
 
 // A rejection names its code and the text at the reported offset. A line
