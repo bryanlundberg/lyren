@@ -19,11 +19,16 @@ let sizes    := 95000
 
 let bindings := 100000
 
-let tile     := 116384
+// Four storage bindings, each large enough for two wide scan rows.
+let binding_bytes := 32768 * 4
 
-let flags    := tile + 512
+let tile          := bindings + 4 * binding_bytes
 
-let lanes    := 120000
+let flags         := tile + 512
+
+let lanes         := flags + 512
+
+let writes        := lanes + 64 * 16400
 
 // Interleave subgroups. Lane 63 is the first member of group 0.
 let stride  := 65560
@@ -32,7 +37,7 @@ let reduced := 65564
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b    := alloc 1300000;
+    let b    := alloc (writes + 4 * binding_bytes);
     let test := read 0;
     let end  := copy b 0;
     let _    := check (get4 (b, 0)  = 844121932);
@@ -63,10 +68,13 @@ let setup : bytes -> u32 -> u32 :=
     | 72 -> (let _ := put4 (b, stride, 16); shape b 64 2 258 0 2) // H width 4
     | 85 -> (let _ := put4 (b, stride, 2);  shape b 64 2 258 0 2)  // U width 32
     | 80 -> (let _ := put4 (b, stride, 1);  shape b 64 2 14  0 2)   // P width 64
-    | 73 -> shape b 64  2 2   0   2       // I single word
-    | 74 -> shape b 64  3 6   0   6       // J two-word prefix
-    | 75 -> shape b 64  2 14  0   2      // K padded reduction
-    | 76 -> shape b 64  2 128 0   128   // L full prefix
+    | 73 -> shape b 64 2 2   0 2       // I single word
+    | 74 -> shape b 64 3 6   0 6       // J two-word prefix
+    | 75 -> shape b 64 2 14  0 2      // K padded reduction
+    | 76 -> shape b 64 2 128 0 128   // L full prefix
+    | 49 -> wide_scan b 8192 // 1 complete scan chunks
+    | 50 -> wide_scan b 8193 // 2 one final word
+    | 51 -> wide_scan b 10239 // 3 one missing word
     | 78 -> shape b 64  2 258 0   258   // N repeated carry
     | 82 -> shape b 64  2 130 0   2     // R reduction
     | 83 -> shape b 64  2 130 0   130   // S scan
@@ -91,6 +99,9 @@ let setup : bytes -> u32 -> u32 :=
     | 67 -> shape b 64  1 0   0   1       // C countdown
     | _  -> write 256
 
+let wide_scan : bytes -> u32 -> u32 :=
+  | b n -> shape b 64 2 (2 * n) 0 (2 * n)
+
 let shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b w h x y z -> (
     let _ := check (get4 (b, 4) = w);
@@ -99,6 +110,7 @@ let shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := check (get4 (b, 16) = n + 1);
     let _ := init b 0 x;
     let _ := init b 1 y;
+    let _ := check (z < binding_bytes / 4 + 1);
     let _ := check (get4 (b, 32 + 4 * n) = z);
     let _ := check (get4 (b, 48 + 4 * n) = 2);
     put4 (b, 65536, w)
@@ -108,9 +120,10 @@ let init : bytes -> u32 -> u32 -> u32 :=
   | b k count -> match count with
     | 0 -> 0
     | _ -> (
+      let _ := check (count < binding_bytes / 4 + 1);
       let _ := check (get4 (b, 32 + 4 * k) = count);
       let _ := check (get4 (b, 48 + 4 * k) = 1);
-      fill b (bindings + 4096 * k) 0 count
+      fill b (bindings + binding_bytes * k) 0 count
     )
 
 let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -125,9 +138,9 @@ let results : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b test k i -> match i with
     | _ when i = get4 (b, 32 + 4 * k) -> 0
     | _ -> (
-      let offset := 4 * (1024 * k + i);
+      let offset := binding_bytes * k + 4 * i;
       let _      := check (get4 (b, bindings + offset) = expected test i);
-      let _      := check (get4 (b, 1200000 + offset) = 1);
+      let _      := check (get4 (b, writes + offset) = 1);
       results b test k (i + 1)
     )
 
@@ -139,8 +152,11 @@ let expected : u32 -> u32 -> u32 :=
     | 73 -> i + 1
     | 74 -> prefix 2 i
     | 75 -> 28 + 49 * i
-    | 76 -> prefix 64  i
-    | 78 -> prefix 129 i
+    | 76 -> prefix 64    i
+    | 49 -> prefix 8192  i
+    | 50 -> prefix 8193  i
+    | 51 -> prefix 10239 i
+    | 78 -> prefix 129   i
     | 82 -> 2145 + 4225 * i
     | 83 -> prefix 65 i
     | 69 -> match i % 67 with
@@ -196,7 +212,7 @@ let index : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
         | 23 -> put4 (b, sizes + 4 * first, x)
         | 43 -> global b id x
-        | 71 when id = 33 -> global b first (bindings + 4096 * x)
+        | 71 when id = 33 -> global b first (bindings + binding_bytes * x)
         | 59 when x = 1   -> global b id 65540
         | 59 when x = 9   -> global b id 65536
         | 59 when x = 4   -> global b id (tile + 256 * tiles)
@@ -383,8 +399,9 @@ let calculate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := match x with
           | 65536 -> check (i = 0)
           | _ when x < tile -> (
-            let _ := check (value b base (p + 4) = 0);
-            check (i < get4 (b, 32 + 4 * ((x - bindings) / 4096)))
+            let _       := check (value b base (p + 4) = 0);
+            let binding := (x - bindings) / binding_bytes;
+            check (i < get4 (b, 32 + 4 * binding))
           )
           | _               -> check (i < 64);
         put4 (b, dest, x + 4 * i)
@@ -426,12 +443,12 @@ let access : bytes -> u32 -> u32 -> u32 :=
     | _ when addr < bindings -> write 256
     | _ when addr < tile     -> (
       let offset := addr - bindings;
-      let _      := check (get4 (b, 48 + 4 * (offset / 4096)) = storing + 1);
+      let _      := check (get4 (b, 48 + 4 * (offset / binding_bytes)) = storing + 1);
       match storing with
         | 0 -> 0
         | _ -> (
-          let _ := check (get4 (b, 1200000 + offset) = 0);
-          put4 (b, 1200000 + offset, 1)
+          let _ := check (get4 (b, writes + offset) = 0);
+          put4 (b, writes + offset, 1)
         )
     )
     | _ when addr < flags    -> (

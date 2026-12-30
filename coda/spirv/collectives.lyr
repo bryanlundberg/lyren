@@ -11,7 +11,7 @@ let env.package.spirv.integers.(
 
 let env.package.spirv.workgroup.(
   width, row, lane, left_tile, right_tile, synchronize, shared, share, padded,
-  write_if, begin, finish, multiply, plus, subgroup_sum,
+  read_at, store_at, write_if, begin, finish, multiply, plus, subgroup_sum,
 )
 
 let env.package.spirv.plan
@@ -42,6 +42,16 @@ let {pub} scalable : bytes -> u32 -> bool :=
     | _                          -> false
 
 let {pub} rows : bytes -> u32 -> u32 :=
+  | b op -> match op with
+    | 2 when wide b -> scan b
+    | _             -> scalar b op
+
+let wide : bytes -> bool :=
+  | b -> match plan.fast b with
+    | true  -> false
+    | false -> 8191 < plan.a b
+
+let scalar : bytes -> u32 -> u32 :=
   | b op -> (
     let (span, _, looped) := schedule.rows b op;
     let n := match scalable b op with
@@ -89,16 +99,65 @@ let {pub} rows : bytes -> u32 -> u32 :=
           | true  -> (
             let value := plus b (h + 2) local;
             let _     := write_if b 1 at valid value;
-            // Six prefix stages end on the right tile. Publish
-            // the carry on the left, then protect its next use.
-            let _     := share b left_tile i value;
-            let _     := synchronize b;
-            let carry := shared b left_tile (lit b 63);
-            let _     := synchronize b;
-            finish b h (lit b width) carry
+            advance b i h width value
           )
       )
   )
+
+// Six prefix stages end on the right tile. Publish the carry on the
+// left, then protect its next use. Every lane reaches both barriers.
+let advance : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i h step value -> (
+    let _     := share b left_tile i value;
+    let _     := synchronize b;
+    let carry := shared b left_tile (lit b 63);
+    let _     := synchronize b;
+    finish b h (lit b step) carry
+  )
+
+// A lane owns consecutive positions. Scan the lane totals once per
+// chunk. Only integer addition can recover the preceding prefix by
+// subtracting the lane total from its inclusive result.
+let per_lane := 32
+
+let scan : bytes -> u32 :=
+  | b -> (
+    let n     := lit b (plan.a b);
+    let start := multiply b (row b) n;
+    let i     := lane b;
+    let h     := begin b n;
+    let at    := add b (h + 1) (multiply b i (lit b per_lane));
+    let (value, _) := block b start i at h 0 zero;
+    advance b i h (width * per_lane) value
+  )
+
+// Unroll at emission time. Keep local prefixes in registers and emit
+// the stores on return, once the offset for this lane is available.
+let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b start i at h step sum -> match step with
+    | _ when step = per_lane -> (
+      let total := prefix b i sum 1 width left_tile;
+      let value := add b (h + 2) total;
+      (value, sub b value sum)
+    )
+    | _ -> (
+      let x     := add b at (lit b step);
+      let pos   := add b start x;
+      let tail  := plan.a b % (width * per_lane);
+      let valid := match tail with
+        | 0 -> 0
+        | _ -> less b x (lit b (plan.a b));
+      let word := match tail with
+        | 0 -> read_at b 0 pos
+        | _ -> padded b 0 pos valid;
+      let next := add b sum word;
+      let (value, before) := block b start i at h (step + 1) next;
+      let result := add b before next;
+      let _      := match tail with
+        | 0 -> store_at b 1 pos result
+        | _ -> write_if b 1 pos valid result;
+      (value, before)
+    )
 
 // The next publication goes to the other tile. Its barrier orders
 // every read of this tile before its next write. One stage uses

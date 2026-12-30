@@ -67,7 +67,7 @@ operation needs synchronization across workgroups.
 
 - [Exchange](collectives.lyr) reads lane `lane XOR mask` in the same group
   and row. A missing peer reads as zero.
-- One group owns a whole row for sums and inclusive scans. A sum accumulates
+- One group owns a whole row for ordinary sums and inclusive scans. A sum accumulates
   every 64th element per lane and combines partials at decreasing XOR
   distances down to 1. Only lane zero writes the result. A scan combines successively
   longer prefixes at doubling distances and adds the carry from the
@@ -109,6 +109,47 @@ of 12 submissions after three warmups, waiting for queue idle each time.
 Use a separate recording for each shader, with no transfers in the timed
 region. At 64 words and 8,192 rows the sum was about 157 µs in both and
 the scan went from 168 to 171 µs. These timings depend on the device.
+
+### Wide integer scans
+
+At 8,192 or more words per row each lane first accumulates 32 consecutive
+prefixes in registers. The group scans the 64 lane totals, then adds the
+carry from the preceding 2,048-word chunk. Subtracting the local total
+gives the offset to add to each local prefix. Integer arithmetic wraps
+modulo 2³². This subtraction would change native floating-point results,
+so floats and shorter rows keep the single-word path.
+
+For a partial chunk, pad missing inputs with zero and guard the stores.
+All lanes still reach all eight barriers. For a full row of 1,048,576
+words this reduces the barrier count from 131,072 to 4,096. On shorter
+rows with many workgroups the larger shader can lose, as it did for
+1,024 words × 1,024 rows on an M2 Max.
+
+To [compare two compilers](../../tests/compiler/coda/spirv/rows.c), start
+with the [host setup](../../lyren/std/shader/teams.md#prepare-the-shaders).
+Set `before` to the trusted executable from before the scan change.
+Use the same Wire module for both compilers.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
+  tests/compiler/coda/spirv/rows.c $(pkg-config --libs vulkan) -o "$D/rows"
+for dims in '8191 2' '8192 2' '8193 2' '10239 2' '349525 3' '1048576 1'; do
+  { echo "DP scan $dims 1 sum"; cat "$D/ops.cw"; } > "$D/request"
+  "$before" < "$D/request" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/request" > "$D/new.rows"
+  for file in old new; do
+    tail -c +65 "$D/$file.rows" | spirv-val --target-env vulkan1.1 -
+  done
+  "$D/rows" "$D/old.rows" "$D/new.rows"
+done > "$D/scans.csv"
+```
+
+After six warmups the CSV gives width, rows, round and two durations in
+nanoseconds (old, new). The 32 pairs alternate order, including copies
+and queue completion. Each round changes every row and checks every
+prefix and both input copies. On one M2 Max via MoltenVK, the median
+for 1,048,576 × 1 went from 14,046 to 2,087 µs. SwiftShader went from
+43,321 to 3,754.5 µs. At 8,191 × 2 both compilers emit the same shader.
 
 ### Subgroup sums and device search
 

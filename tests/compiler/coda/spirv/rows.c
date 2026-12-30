@@ -1,10 +1,10 @@
-// Replay a trusted DP tune bundle on one device. Time the same tree
-// with and without the split. No driver timing is a pass condition.
+// Replay a trusted DP tune bundle or compare two trusted DP scans.
+// No driver timing is a pass condition.
 #define main vulkan_main
 #include "../../../../lyren/std/shader/vulkan.c"
 #undef main
 
-static uint32_t input[max_count], output[16384], reference[16384];
+static uint32_t input[max_count], output[max_count], reference[max_count];
 
 static int trial(struct gpu_session *gpu, const struct variant *plan,
                  struct binding *b, uint64_t *elapsed) {
@@ -73,7 +73,65 @@ static int compare(struct gpu_session *gpu, struct variant *plans,
          memcmp(output, reference, 4 * rows);
 }
 
+// Read matching dispatches from the two compiler revisions. The edit
+// moves every round and changes all later prefixes in the same row.
+static int scans(char **paths) {
+  static uint32_t code[2][tune_words], source[max_count];
+  uint32_t header[2][16];
+  size_t length[2];
+  for (unsigned k = 0; k < 2; ++k) {
+    FILE *f = fopen(paths[k], "rb");
+    if (!f) return 2;
+    size_t fields = fread(header[k], 4, 16, f);
+    length[k] = fread(code[k], 1, sizeof(code[k]), f);
+    int bad = fields != 16 || !length[k] || length[k] % 4 ||
+              fgetc(f) != EOF || ferror(f);
+    fclose(f);
+    if (bad) return 2;
+  }
+  uint32_t *h = header[0], rows = h[2], words = h[8];
+  if (memcmp(h, header[1], sizeof(header[0])) || memcmp(h, "LGP2", 4) ||
+      h[1] != 64 || !rows || rows > 65535 || h[3] != 1 || h[4] != 2 ||
+      h[5] != 1 || !words || words > max_count || words % rows ||
+      h[9] != words || h[12] != 1 || h[13] != 2) return 2;
+
+  struct gpu_session gpu = {0};
+  struct binding b[] = {{input, words}, {output, words}};
+  uint32_t width = words / rows;
+  for (uint32_t i = 0; i < words; ++i)
+    source[i] = input[i] = ((i + 5) * UINT32_C(2654435769) ^ (i >> 6)) - 3;
+  for (unsigned round = 0; round < 38; ++round) {
+    for (uint32_t j = 0; j < rows; ++j) {
+      uint32_t start = j * width, at = start + (round * 101 + 17) % width;
+      input[at] = source[at] += j + 1;
+      uint32_t sum = 0;
+      for (uint32_t i = start; i < start + width; ++i)
+        reference[i] = (sum += source[i]);
+    }
+    uint64_t times[2];
+    for (unsigned j = 0; j < 2; ++j) {
+      unsigned k = j ^ (round & 1);
+      for (uint32_t i = 0; i < words; ++i) output[i] = ~reference[i];
+      uint64_t start = nanos();
+      int status = launch(&gpu, code[k], length[k], 64, 1, rows, 1, 2, b);
+      uint64_t end = nanos();
+      if (status || !start || end <= start || memcmp(input, source, 4 * words) ||
+          memcmp(output, reference, 4 * words)) {
+        close_device(&gpu);
+        return 1;
+      }
+      times[k] = end - start;
+    }
+    if (round >= 6)
+      printf("%u,%u,%u,%" PRIu64 ",%" PRIu64 "\n",
+             width, rows, round - 6, times[0], times[1]);
+  }
+  close_device(&gpu);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 3) return scans(argv + 1);
   if (argc != 2) return 2;
   FILE *f = fopen(argv[1], "rb");
   if (!f) return 2;
