@@ -35,6 +35,11 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 
 - **`fpcr` & C ABI:** Standalone Linux programs set `fpcr` at startup; macOS and linked Linux programs save/restore caller `fpcr` in the [frame](frame.lyr) (skipped by [modes.lyr](modes.lyr) if the module has no float/vector ops and no imports). Bit `DN` is set so hardware produces canonical NaNs without extra checks. [C functions](../../system/README.md#functions-of-c) pass the first 8 floats in `s0`/`d0`–`s7`/`d7` (excess packed on stack on macOS, 8-byte slots on Linux) and return in `s0`/`d0`.
 - **Conversions & immediates:** `fcvtzu`/`fcvtzs` saturate out-of-range inputs, so truncated values are bounds-checked first (NaN fails the upper check). `fmov` materializes [short floats](wides.lyr) (e.g., `1.0`, `0.5`) directly.
+- **Byte constants** use `movi vD.16b, #n` for the low byte of a constant
+  `splat.i8` and for a repeated 32-bit word with four equal bytes. The
+  [byte test](../../../tests/compiler/coda/graph/modules/packed_lanes.coda)
+  prints `ABCDEF` with input 69. It checks the last lane, unequal bytes,
+  different halves of a 64-bit lane, a variable byte and a 16-bit splat.
 - **Multi-instruction vector ops:** Most vector ops emit one non-destructive instruction; exceptions:
 
 | Operation | Lowering |
