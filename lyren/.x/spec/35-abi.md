@@ -242,6 +242,11 @@ Elementwise beside `+`, `-`, `*` and float `/`:
 | `simd.lt`, `simd.le` | `lanes[A,N]`, `lanes[A,N]` | `mask[N]`, `false` on NaN |
 | `simd.and`, `simd.or` | `mask[N]`, `mask[N]` | `mask[N]` |
 | `simd.any`, `simd.all` | `mask[N]` | `bool` |
+| `simd.bitmask` | `mask[N]`, `1 <= N <= 32` | `u32` |
 | `simd.lane` | literal `< N`, `lanes[A,N]` | `A` |
 | `simd.shuffle` | `M` literals `< 2N`, `lanes[A,N]`, `lanes[A,N]` | `lanes[A,M]` (second input indexed from `N`) |
 | `simd.bits`, `simd.from_bits` | `lanes[f32\|f64,N]` <-> `lanes[u32\|u64,N]` | Bit-preserving cast |
+
+In `simd.bitmask m`, bit i is one exactly when lane i of m is true. Lane zero
+gives the least significant bit. Bits from N upwards are zero. Reject a vector
+argument or a mask with more than 32 lanes as a type error.
