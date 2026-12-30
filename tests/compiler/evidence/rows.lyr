@@ -18,6 +18,7 @@ let main : u32 -> u32 :=
     let _   := shared_application dir cli;
     let _   := nested_inputs dir cli 512;
     let _   := nested_inputs dir cli 1024;
+    let _   := nested_inputs dir cli 1408;
     let _   := closed_arrows dir cli 640  192 " Expected ";
     let _   := closed_arrows dir cli 1024 80  " Expected ";
     let _   := closed_arrows dir cli 1536 512 " Expected ";
@@ -63,29 +64,33 @@ let shared_application : bytes -> bytes -> u32 :=
     check_tree dir cli head "(f y x)" "(f x y)" "E37@159 Expected p y, found p x.\n"
   )
 
-// Apply a block of 64 or 128 inputs eight times on the left and
-// four times doubled on the right. Only the innermost input can differ.
+// Each pair of 64-input blocks on the left matches one double block
+// on the right. Only the innermost input can differ.
 let nested_inputs : bytes -> bytes -> u32 -> u32 :=
   | dir cli depth -> (
     let step  := "let step := | (a : type 0) : type 0 -> (a -> u32) ";
     let twice := "let twice := | (g : type 0 -> type 0) (a : type 0) : type 0 -> ";
     let four  := "g (g a) let four := twice (twice step) ";
-    let grow  := "let block := twice (twice (twice (twice ";
-    let base  := match depth with
-      | 512 -> "four"
-      | _   -> "(twice four)";
-    let group := append_bytes grow (append_bytes base "))) ");
-    let left  := "let l := block (block (block (block (block (block (block (block ";
-    let mid   := "u32))))))) let r := twice block (twice block (twice block (twice ";
+    let group := "let block := twice (twice (twice (twice four))) let l := ";
+    let pairs := depth / 128;
+    let left  := input_copies (pairs * 2) "block (";
+    let end   := append_bytes "u32" (input_copies (pairs * 2) ")");
+    let right := append_bytes " let r := " (input_copies pairs "twice block (");
     let part  := append_bytes (append_bytes step twice) (append_bytes four group);
-    let head  := append_bytes part (append_bytes left (append_bytes mid "block "));
-    let tail  := "))) let same := | (x : l) : r -> x";
-    let ok    := append_bytes "u32"  tail;
-    let bad   := append_bytes "bool" tail;
-    let code  := append_bytes "E38@" (digits (size head + size bad - 1));
+    let head  := append_bytes part (append_bytes left (append_bytes end right));
+    let tail := append_bytes (input_copies pairs ")") " let same := | (x : l) : r -> x";
+    let ok   := append_bytes "u32"  tail;
+    let bad  := append_bytes "bool" tail;
+    let code := append_bytes "E38@" (digits (size head + size bad - 1));
     let where := append_bytes " At depth " (digits depth);
     let msg   := " in the input types, expected bool, found u32.\n";
     check_tree dir cli head ok bad (append_bytes code (append_bytes where msg))
+  )
+
+let input_copies : u32 -> bytes -> bytes :=
+  | count text -> (
+    let n := count * size text;
+    fill_with (alloc n) text 0 n
   )
 
 // Each arrow shares an earlier domain and returns the previous type.
