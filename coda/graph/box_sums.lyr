@@ -26,7 +26,7 @@ let env.package.graph.stand
 
 let env.package.graph.sum_plan.(axis, constant, input, limit, node, pair, plan)
 
-let env.package.graph.sum_plan.(higher)
+let env.package.graph.sum_plan.(coefficients, falling, higher, quadratic, triangle)
 
 // Only total i32 operations can disappear. Even an unused check,
 // charge, call or other action in any visited block prevents folding.
@@ -217,17 +217,6 @@ let update : bytes -> u32 -> u32 -> u32 -> bool :=
         true
       )
       | _                                  -> build b s (load b (at + 8))
-  )
-
-// Sum 0..n-1 in the word ring. Halve the even factor first unless
-// the entire product is known to fit. For n = 0 the zero factor wins.
-let triangle : bytes -> u32 -> bool -> u32 :=
-  | b n small -> (
-    let one  := node b 0 1 0;
-    let last := pair b 2 n one;
-    match small with
-      | true  -> pair b 12 (pair b 3 n last) one
-      | false -> pair b 3 (pair b 12 n one) (pair b 9 last one)
   )
 
 // Multiply by each included power sum, or by the trip count at degree zero.
@@ -442,6 +431,7 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
               expand b (load b p) (load b (p + 2)) powers scale sign
             )
             | _ when dependent b -> forest b powers scale sign
+            | _ when count = 1   -> accumulate b powers scale sign
             | _ when powers < high     ->
               repeat b (load b (axis 8)) 0 powers scale
             | _ when 0 < powers % high -> 65535
@@ -449,31 +439,14 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Scale the falling product by removing every two in k! before
-// reducing modulo 2^32. For k = 2m, each consecutive pair contributes
-// its odd member and half its even member. The halves form the falling
-// product of length m at floor(n/2), so recurse on those. For n < k
-// a zero factor survives, even if later factors wrap.
-let falling : bytes -> u32 -> u32 -> u32 :=
-  | b n k -> match k with
-    | 1 -> n
-    | 2 -> triangle b n false
-    | _ when k % 2 = 1 -> (
-      let x := pair b 2 n (node b 0 (k - 1) 0);
-      falling b n (k - 1) |> pair b 3 x
-    )
-    | _ -> (
-      let half := pair b 12 n (node b 0 1 0);
-      falling b half (k / 2) |> odds b n k
-    )
-
-let odds : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n k total -> match k with
-    | 0 -> total
-    | _ -> (
-      let x := pair b 2 n (node b 0 (k - 1) 0);
-      let y := pair b 9 x (node b 0 1 0);
-      pair b 3 total y |> odds b n (k - 2)
+let accumulate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k scale sign -> match constant b scale with
+    | _ when 10 < k -> 65535
+    | 0             -> repeat b 1 0 k scale
+    | at -> (
+      let p := coefficients + 4 * k;
+      let _ := store4 b p (load4 b p + sign * load4 b at);
+      node b 0 0 0
     )
 
 let basis : bytes -> u32 -> u32 -> u32 :=
@@ -635,6 +608,27 @@ let combined : bytes -> u32 -> u32 -> u32 :=
       | _ -> 65535
   )
 
+// On a single axis add each surviving literal coefficient only once.
+// The half in the triangular sum cancels for like parities.
+let polynomial : bytes -> u32 -> u32 -> u32 :=
+  | b k total -> (
+    let c := load4 b (coefficients + 4 * k);
+    match k with
+      | 2 -> (
+        let y := load4 b (coefficients + 4);
+        let t := match (c + y) % 2 with
+          | 0 -> 0
+          | _ -> moment b 0 1;
+        let n := input b (load b (axis 0 + 2));
+        quadratic b n t c y (load4 b coefficients) |> pair b 1 total
+      )
+      | _ when c = 0 -> polynomial b (k - 1) total
+      | _ -> (
+        let part := pair b 3 (moment b 0 k) (node b 0 c 0);
+        pair b 1 total part |> polynomial b (k - 1)
+      )
+  )
+
 let build : bytes -> u32 -> u32 -> bool :=
   | b s v -> (
     let _     := store b plan 128;
@@ -642,7 +636,10 @@ let build : bytes -> u32 -> u32 -> bool :=
     let start := match dependent b with
       | false -> plan + 916
       | true  -> plan + 736;
-    let _ := clear b start (plan + 1006);
+    let end := match load b (plan + 6) with
+      | 1 -> coefficients + 44
+      | _ -> plan + 1006;
+    let _ := clear b start end;
     let d := stand.definition b v;
     let (op, total) := match d with
       | 0 -> (0, 65535)
@@ -655,9 +652,10 @@ let build : bytes -> u32 -> u32 -> bool :=
     match total with
       | 65535   -> false
       | partial -> (
-        let sum := match dependent b with
-          | true  -> evaluate b 0 binomial.totals 8 partial
-          | false -> partial;
+        let sum := match load b (plan + 6) with
+          | 1 when 0 < load b (axis 8) -> polynomial b 10 partial
+          | _ when dependent b         -> evaluate b 0 binomial.totals 8 partial
+          | _                          -> partial;
         let seed := input b (load b (flow.ending b 0 + 8));
         let _    := store b (plan + 4) (pair b op seed sum);
         load b plan < limit

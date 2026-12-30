@@ -130,6 +130,31 @@ the function for replacement. Exhausting the temporary rows leaves
 the ordinary loop optimizations available. See the [examples and
 counterexamples](../../tests/compiler/coda/graph/forward.md#rectangular-sums).
 
+### Coefficients on a single interval
+
+During expansion on one axis, collect literal coefficients by degree
+in eleven words of the [plan](sum_plan.lyr). Each subtraction changes
+the sign of the right subtree. Replace a collected term by zero in
+the residual expression so it contributes exactly once. Leave runtime
+coefficients in that expression. Sum only the surviving powers.
+
+For the terms a·i² + b·i + c, start with
+
+    T(n) · (2an + 3b − a) / 3 + cn.
+
+If a and b have different parity, retain the exact triangular number.
+Otherwise let q = a/3 in the word ring and take r = (b − a)/2.
+The result factors as
+
+    n · ((qn + r)n + c − q − r).
+
+Either half of the even word works. The two choices differ by 2³¹
+and multiply n(n − 1), which is always even. Choose the half in
+[−2³⁰, 2³⁰) to keep small signed constants. For c = 0 and a ≠ 0
+use n(n − 1) · (an + (3b − a)/2) / 3. In particular the sum of
+i − i² becomes n(n − 1)(2 − n)/3 for every unsigned word n.
+See the [boundary cases](../../tests/compiler/coda/graph/forward.md#factored-sums).
+
 ## Strictly nested bounds
 
 The same [header and latch checks](box_sums.lyr) also admit

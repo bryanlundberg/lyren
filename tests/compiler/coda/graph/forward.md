@@ -437,6 +437,29 @@ The eleventh-power edit exceeds the space for one exponent. A check,
 a carried factor, a signed comparison, a nonzero start or a step of
 two also keeps the loop. See the [formulas](../../../../coda/graph/reduction.md#dense-indices-and-shared-factors).
 
+## Factored sums
+
+In [factored_sums](modules/factored_sums.coda), compare the original
+loops with the [single-interval reductions](modules/factored_sums_closed.coda).
+Use lengths 0 or 1 and 101 for both forms. For large unsigned n, compute
+T = n(n − 1)/2 and Q = n(n − 1)(2n − 1)/6 in unbounded integers. Add
+the following amounts to the seed before reducing to a word.
+
+| Function | Amount | Reason |
+| --- | --- | --- |
+| `fall` | T − Q | Subtracting the difference restores the accumulator. |
+| `square` | n² | Consecutive squares telescope. |
+| `cube` | n³ | Consecutive cubes telescope. |
+| `mixed` | −2³¹Q + (2³¹ − 2 + u)T + 7n | The third input u stays dynamic. |
+| `odd` | −Q − 2T − 3n | The linear and quadratic coefficients differ in parity. |
+| `powers` | T² | The two tenth powers cancel. |
+| `wrapped` | 3Q + (2³¹ − 1)T | The outer subtraction reverses both signs. |
+| `seed` | 0 | (i + 1)(i − 1) − i² + 1 vanishes. |
+
+The [edits](forwarding.txt) keep loops with a carried product, a changed
+accumulator coefficient, a signed comparison, a larger step or a check.
+For the parity argument see [the derivation](../../../../coda/graph/reduction.md#coefficients-on-a-single-interval).
+
 ## Strictly nested sums
 
 In [chain_sums](modules/chain_sums.coda), `pairs` adds i² + j for

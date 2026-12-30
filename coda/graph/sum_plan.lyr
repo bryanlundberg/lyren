@@ -26,7 +26,8 @@ let env.package.graph.stand
 // pending factors at +412, eight binomial rows at +736 and eight
 // caches of nine basis terms at +880. The combined coefficients
 // end at +916. Five more cached power sums for each of nine
-// axes end at +1006, before the first temporary at +1080.
+// axes end at +1006. Eleven word coefficients for one interval
+// end at +1052, before the first temporary at +1080.
 // Values 0..127 name the original function. Each temporary occupies
 // eight bytes, including a slot for the value number at emission.
 // Rows 128..375 fit in the 3064 scratch bytes. The next row
@@ -88,6 +89,92 @@ let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
           | _ -> node b op x y
         | _ when n = 0  -> x
         | _             -> node b op x y
+    )
+
+let {pub} coefficients := plan + 1008
+
+// Sum a*i^2 + y*i + z. For unlike parities keep the exact
+// triangle t and multiply it by (2*a*n+3*y-a)/3. Otherwise take
+// q = a/3 and r = (y-a)/2 to get n*((q*n+r)*n+z-q-r).
+// Changing the high bit of r adds a multiple of 2^32 since n*(n-1)
+// is even. If z vanishes factor out n*(n-1) and divide just once.
+let {pub} quadratic : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n t a y z -> match true with
+    | _ when (a + y) % 2 = 1 -> (
+      let p := match a with
+        | 0            -> pair b 3 t (node b 0 y 0)
+        | _ when y = 0 -> pair b 3 (higher b n t 0 2) (node b 0 a 0)
+        | _ -> (
+          let x := pair b 3 n (node b 0 (2 * a) 0);
+          let v := pair b 1 x (node b 0 (3 * y - a) 0);
+          pair b 3 t (pair b 3 v (node b 0 2863311531 0))
+        );
+      pair b 1 p (pair b 3 n (node b 0 z 0))
+    )
+    | _ when a = 0 -> match y with
+      | 0 -> pair b 3 n (node b 0 z 0)
+      | _ -> (
+        let r := signed_half y;
+        let x := pair b 3 n (node b 0 r 0);
+        pair b 3 n (pair b 1 x (node b 0 (z - r) 0))
+      )
+    | _ when z = 0 -> (
+      let x := pair b 2 n (node b 0 1 0);
+      let k := signed_half (3 * y - a);
+      let v := match a with
+        | 4294967295 -> pair b 2 (node b 0 k 0) n
+        | _          -> pair b 1 (pair b 3 n (node b 0 a 0)) (node b 0 k 0);
+      let p := pair b 3 v (node b 0 2863311531 0);
+      pair b 3 (pair b 3 n x) p
+    )
+    | _ -> (
+      let q := a * 2863311531;
+      let r := signed_half (y - a);
+      let x := pair b 1 (pair b 3 n (node b 0 q 0)) (node b 0 r 0);
+      let v := pair b 1 (pair b 3 n x) (node b 0 (z - q - r) 0);
+      pair b 3 n v
+    )
+
+// Choose the representative in [-2^30, 2^30) for an even word.
+let signed_half : u32 -> u32 :=
+  | n -> (n + 2147483648) / 2 - 1073741824
+
+// Sum 0..n-1 in the word ring. Halve the even factor first unless
+// the entire product is known to fit. For n = 0 the zero factor wins.
+let {pub} triangle : bytes -> u32 -> bool -> u32 :=
+  | b n small -> (
+    let one  := node b 0 1 0;
+    let last := pair b 2 n one;
+    match small with
+      | true  -> pair b 12 (pair b 3 n last) one
+      | false -> pair b 3 (pair b 12 n one) (pair b 9 last one)
+  )
+
+// Scale the falling product by removing every two in k! before
+// reducing modulo 2^32. For k = 2m, each consecutive pair contributes
+// its odd member and half its even member. The halves form the falling
+// product of length m at floor(n/2), so recurse on those. For n < k
+// a zero factor survives, even if later factors wrap.
+let {pub} falling : bytes -> u32 -> u32 -> u32 :=
+  | b n k -> match k with
+    | 1 -> n
+    | 2 -> triangle b n false
+    | _ when k % 2 = 1 -> (
+      let x := pair b 2 n (node b 0 (k - 1) 0);
+      falling b n (k - 1) |> pair b 3 x
+    )
+    | _ -> (
+      let half := pair b 12 n (node b 0 1 0);
+      falling b half (k / 2) |> odds b n k
+    )
+
+let odds : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n k total -> match k with
+    | 0 -> total
+    | _ -> (
+      let x := pair b 2 n (node b 0 (k - 1) 0);
+      let y := pair b 9 x (node b 0 1 0);
+      pair b 3 total y |> odds b n (k - 2)
     )
 
 // Power sums two and four through ten. Here t is the triangular
