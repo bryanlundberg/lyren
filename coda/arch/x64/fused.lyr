@@ -30,12 +30,15 @@ let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b at stop v i to -> match code.operation b at |> words.action_of with
     | words.load32 -> reader b at stop v i four  to
     | words.load64 -> reader b at stop v i eight to
-    | _ -> match products.can_fuse_mul b at stop v with
-      | false -> (at, 0, to)
-      | true  -> (
-        let _ := products.set_live b (i + 2);
-        (code.after b (code.after b at), 2, products.both_products b at v to)
-      )
+    | _            -> product_group b at stop v i to
+
+let product_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match products.can_fuse_mul b at stop v with
+    | false -> (at, 0, to)
+    | true  -> (
+      let _ := products.set_live b (i + 2);
+      (code.after b (code.after b at), 2, products.both_products b at v to)
+    )
 
 let reader : bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
   | b at stop v i many to -> (
@@ -105,7 +108,7 @@ let combine_load :
           | _ when values.register b base = values.target b result -> (at, 0, to)
           | _ -> (
             let d     := values.target b result;
-            let step  := lasts.of b v - count + 2;
+            let step  := lasts.of b v - count + 1;
             let ready := before_use b (code.after b at) use (v + 1) step to
               |> values.bring b other d;
             let (from, start) := actions.reach_at b at many ready;
@@ -138,14 +141,19 @@ let either : bytes -> u32 -> u32 -> u32 :=
       | _            -> v
   )
 
-// Variable shifts and high products borrow fixed registers. Update their
-// live mask and record each new occupant just as the block walk does.
+// Only literals and word operations can intervene. A product pair can
+// share one instruction here, but there is no nested load to look for.
 let before_use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v step to -> match at with
+  | b at stop v i to -> match at with
     | _ when at = stop -> to
     | _ -> (
-      let _    := products.set_live b step;
-      let next := compute.instruction b at v to;
-      let _    := products.note_range b v (v + 1);
-      before_use b (code.after b at) stop (v + 1) (step + 1) next
+      let (after, length, done) := product_group b at stop v i to;
+      let (last, count, next) := match length with
+        | 0 -> (
+          let _ := products.set_live b (i + 1);
+          (code.after b at, 1, compute.instruction b at v to)
+        )
+        | _ -> (after, length, done);
+      let _ := products.note_range b v (v + count);
+      before_use b last stop (v + count) (i + count) next
     )
