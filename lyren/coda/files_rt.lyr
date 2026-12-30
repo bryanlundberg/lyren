@@ -245,17 +245,70 @@ let files_emit_pour : bytes -> bytes -> bytes -> bytes -> u32 :=
     let last  := ir_new_i32_block e f 1;
     let lost  := ir_new_block e f 0 0 0;
     let good  := ir_new_block e f 0 0 0;
-    let _     := file_pour_loop e f file vec len_p last;
-    let _     := ir_enter_block     f last;
-    let why   := ir_blk_args_vstart f last;
-    let _     := file_close_now e f file;
-    let _     := host_when e f why lost good;
-    let _     := ir_enter_block f lost;
-    let _     := emit_store32 e f len_p old 0;
-    let _     := host_return e f why;
-    let _     := ir_enter_block f good;
-    let _ := host_return e f (emit_binary e f op_sub (emit_load32 e f len_p 0) old 0);
+    let _     := match is_native f with
+      | true  -> native_pour_reserve o e f file vec old
+      | false -> 0;
+    let _   := file_pour_loop e f file vec len_p last;
+    let _   := ir_enter_block     f last;
+    let why := ir_blk_args_vstart f last;
+    let _   := file_close_now e f file;
+    let _   := host_when e f why lost good;
+    let _   := ir_enter_block f lost;
+    let _   := emit_store32 e f len_p old 0;
+    let _   := host_return e f why;
+    let _   := ir_enter_block f good;
+    let _   := host_return e f (emit_binary e f op_sub (emit_load32 e f len_p 0) old 0);
     file_print b e o f rt_pour
+  )
+
+// Reserve room for a regular file's `fstat` size before `file_pour_loop` reads it.
+// Errors, non-regular files, empty or out-of-range sizes, and allocation refusals
+// fall through to `done` so `file_pour_loop` handles the read unchanged.
+let native_pour_reserve :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o e f file vec old -> (
+    let buf := emit_const32 e f native_facts_at 0;
+    let vl  := ir_vlist_push e f file 0;
+    let _   := ir_vlist_push e f buf  0;
+    let _   := ir_vlist_push e f (emit_const32 e f 144 0) 0;
+    let raw := emit_rt_call_n e f native_fstat vl 3 1 0;
+    let ans := match host_on_mac o with
+      | true  -> raw
+      | false -> emit_unary e f op_wrap raw 0;
+    let done := ir_new_block e f 0 0 0;
+    let stat := ir_new_block e f 0 0 0;
+    let _    := host_when e f (file_below_zero e f ans) done stat;
+    let _    := ir_enter_block f stat;
+    let (mode, size_at) := match host_on_mac o with
+      | true  -> (emit_load16 e f (file_plus e f buf 4)  0, 96)
+      | false -> (emit_load32 e f (file_plus e f buf 24) 0, 48);
+    let kind   := emit_binary e f op_and mode (emit_const32 e f 61440 0) 0;
+    let is_reg := emit_binary e f op_eq  kind (emit_const32 e f 32768 0) 0;
+    let sz_lo  := emit_load32 e f (file_plus e f buf size_at) 0;
+    let sz_hi  := emit_load32 e f (file_plus e f buf (size_at + 4)) 0;
+    let zero   := emit_const32 e f 0 0;
+    let most1  := emit_const32 e f (req_max_bytes + 1) 0;
+    let ok_hi  := emit_binary e f op_eq   sz_hi  zero   0;
+    let ok_nz  := emit_binary e f op_ne   sz_lo  zero   0;
+    let ok_sz  := emit_binary e f op_lt_u sz_lo  most1  0;
+    let ok_old := emit_binary e f op_lt_u old    most1  0;
+    let ok_a   := emit_binary e f op_and  is_reg ok_hi  0;
+    let ok_b   := emit_binary e f op_and  ok_nz  ok_sz  0;
+    let ok_ab  := emit_binary e f op_and  ok_a   ok_b   0;
+    let ok_all := emit_binary e f op_and  ok_ab  ok_old 0;
+    let check  := ir_new_block e f 0 0 0;
+    let _      := host_when e f ok_all check done;
+    let _      := ir_enter_block f check;
+    let cap    := emit_load32 e f (file_plus e f vec 8) 0;
+    let need   := emit_binary e f op_add  old  sz_lo 0;
+    let fits   := emit_binary e f op_lt_u need most1 0;
+    let more   := emit_binary e f op_lt_u cap  need  0;
+    let grow   := ir_new_block e f 0 0 0;
+    let _      := host_when e f (emit_binary e f op_and fits more 0) grow done;
+    let _      := ir_enter_block f grow;
+    let _      := native_vec_grow e f done vec old cap need 0;
+    let _      := ir_end_jump f done 0 0;
+    ir_enter_block f done
   )
 
 // Go to `last` with 0 at the end of the file, or with 0 minus the number of an error.

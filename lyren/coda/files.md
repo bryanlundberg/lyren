@@ -41,6 +41,7 @@ imports these functions of the system, each only if something calls it:
 | File metadata | `linux 4` | `c "stat"` |
 | Link metadata | `linux 6` | `c "lstat"` |
 | Folder entries | `linux 217` | `c "__getdirentries64"` |
+| Open file metadata | `linux 5` | `c "fstat"` |
 | Write | `linux 1` | `c "write"` |
 | Make or remove a folder | `linux 83`, `84` | `c "mkdir"`, `"rmdir"` |
 | Remove a file | `linux 87` | `c "unlink"` |
@@ -68,8 +69,11 @@ request for more bytes than a vec can hold gives the error 12 and opens nothing.
 no call of the system reads single bytes:
 
 - `read_into` and `read_from` read behind the bytes of the vec, up to all the room that it has.
-  With less than 4,096 bytes of room the next ones come to a buffer first. A vec doubles, and
-  one with more than half of the largest [block](requests.lyr), 128 MiB, gets exactly that.
+  Before reading a file, `read_into` queries `fstat` and reserves room for `old + st_size`
+  (using the same doubling policy, so appending several files stays amortized) when it fits
+  within the 128 MiB block limit and exceeds the current capacity. With less than 4,096 bytes
+  of room the next ones come to a buffer first. A vec doubles, and one with more than half of
+  the largest [block](requests.lyr), 128 MiB, gets exactly that.
 - `gather_input` and `read_input_into` ask for 65,536 bytes at most, as
   [`env.std.host`](../std/next/host.md) says.
 - `read_to_string` reads to the unused part of the heap.
@@ -95,9 +99,10 @@ what the host says about a file, the name of a folder, and a path with a single 
 - `read_to_string` reads to the heap where that has never been used, so it needs no guess of how
   long a file is and copies it once. A file with 30,000,000 bytes fits. A longer one ends the
   program with `Not completed: the text space is full`, as every text does.
-- `read_into` and `read_from` let the host write behind the bytes of the vec. Once that has no
-  room left, the next bytes come to the buffer first, so a vec grows only for bytes that are
-  there.
+- `read_into` and `read_from` let the host write behind the bytes of the vec. Under WASI, for
+  `read_from`, or when `fstat` cannot pre-reserve (non-regular files, growing files, or a
+  refused reserve), once the vec has no room left the next bytes come to the buffer first, so
+  the vec grows only for bytes that are there.
 - `copy` takes the last 64 KiB of the heap for a while and fails in the same way if they are in
   use.
 - The names in a folder come to the unused part of the heap too. Each record of the host is
