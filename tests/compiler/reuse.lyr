@@ -1,6 +1,6 @@
 // Take the pass of a suite from an earlier run that gave it the same bytes.
 //
-// The suites of inputs.lyr run in DIR/tree, DIR/cases or DIR/tree-N.
+// The suites of inputs.lyr run in DIR/tree, DIR/cases, DIR/components or DIR/tree-N.
 // The key of a suite is the SHA-256 of what it can see: this tree, the tools of
 // suite 0, the parts of its source and the system. If it takes in a module of the full
 // dialect, it sees the S0 of those modules but not the tools that wrote it.
@@ -38,6 +38,7 @@ let preparation := (
 let view := (
   | all_modules
   | named_only
+  | with_component
   | individual
 )
 
@@ -69,15 +70,12 @@ let settle_tree : board -> bool -> u32 :=
     let _      := copy 0 (append_bytes (inputs.sources 0) "bind link lower");
     let _      := prune (inputs.prune 0);
     let _      := copy 0 inputs.documents;
+    let move   := path_args "tree/coda/component component-source" 0;
+    let _      := step (program_bytes "mv") move "reuse.out";
     let _      := graph_trees b;
-    let shared := shared_views b 0 (false, false);
-    let (_, cases) := shared;
-    let _ := match cases with
-      | false -> 0
-      | true  -> (
-        let _ := link_inputs "tree" "cases";
-        keep_cases "cases"
-      );
+    let shared := shared_views b 0 (false, false, false);
+    let (_, cases, components) := shared;
+    let _ := case_trees cases components;
     let _ := match lower with
       | true  -> lower_modules b
       | false -> 0;
@@ -113,19 +111,43 @@ let graph_trees : board -> u32 :=
   )
 
 // Hash each shared directory once, only if a selected suite uses it.
-let shared_views : board -> u32 -> (bool, bool) -> (bool, bool) :=
+let shared_views : board -> u32 -> (bool, bool, bool) -> (bool, bool, bool) :=
   | b i seen -> match i = suites_of b with
     | true  -> seen
     | false -> (
-      let (full, cases) := seen;
+      let (full, cases, components) := seen;
       let next := match is_asked b i with
         | false -> seen
         | true  -> match view_of i with
-          | all_modules -> (true, cases)
-          | named_only  -> (full, true)
-          | individual  -> seen;
+          | all_modules    -> (true, cases, components)
+          | named_only     -> (full, true,  components)
+          | with_component -> (full, cases, true)
+          | individual     -> seen;
       shared_views b (i + 1) next
     )
+
+// Select the fixtures once. Both views use the same tests, but only the
+// second can build the component compiler.
+let case_trees : bool -> bool -> u32 :=
+  | cases components -> (
+    let _ := match cases with
+      | false -> 0
+      | true  -> copy_cases "cases";
+    match components with
+      | false -> 0
+      | true  -> (
+        let _ := match cases with
+          | false -> copy_cases "components"
+          | true  -> link_inputs "cases" "components";
+        link_inputs "component-source" "components/coda/component"
+      )
+  )
+
+let copy_cases : bytes -> u32 :=
+  | root -> (
+    let _ := link_inputs "tree" root;
+    keep_cases root
+  )
 
 // Take names from the remaining tables of this view alone. An unrelated
 // suite being selected must not change the set or the key.
@@ -200,13 +222,15 @@ let view_of : u32 -> view :=
     | _ when i = inputs.pass_suite         -> individual
     | _ when 0 < size (inputs.processor i) -> individual
     | _ when inputs.named_cases i          -> named_only
+    | _ when inputs.builds_component i     -> with_component
     | _                                    -> all_modules
 
 let root_name : u32 -> bytes :=
   | i -> match view_of i with
-    | all_modules -> "tree"
-    | named_only  -> "cases"
-    | individual  -> append_bytes "tree-" (digits i)
+    | all_modules    -> "tree"
+    | named_only     -> "cases"
+    | with_component -> "components"
+    | individual     -> append_bytes "tree-" (digits i)
 
 let processor_trees : board -> u32 -> bool -> u32 :=
   | b i ready -> match true with
@@ -293,20 +317,14 @@ let link_modules : bytes -> bytes -> u32 -> argv -> u32 -> u32 :=
         )
     )
 
-let look_up : board -> bytes -> bool -> (bool, bool) -> u32 :=
+let look_up : board -> bytes -> bool -> (bool, bool, bool) -> u32 :=
   | b results lower shared -> (
     // The scheduler is idle during lookup. Each read copies out its prefix
     // so all the sums can share the board's 64 KiB log buffer.
     let board (text := buf, ..) := b;
-    let sums := program_bytes "sha256sum";
-    let (all, named) := shared;
-    let full := match all with
-      | true  -> tool_sums buf "tree"
-      | false -> "";
-    let cases := match named with
-      | true  -> tool_sums buf "cases"
-      | false -> "";
-    let kept := match lower with
+    let sums  := program_bytes "sha256sum";
+    let trees := shared_sums buf shared;
+    let kept  := match lower with
       | false -> ""
       | true  -> module_sums buf 0;
     // A system without one of these files has no line for it.
@@ -317,9 +335,23 @@ let look_up : board -> bytes -> bool -> (bool, bool) -> u32 :=
     let pid   := start grep "processor";
     let _     := wait_process pid;
     let host  := append_bytes (text buf "system.sums") (text buf "processor");
-    let names := key_files b (full, cases, host) kept 0;
+    let names := key_files b trees host kept 0;
     let _     := step sums (path_args names 0) "keys";
     take b (text buf "keys") (lines_of results) 0 0
+  )
+
+let shared_sums : bytes -> (bool, bool, bool) -> (bytes, bytes, bytes) :=
+  | buf (full, cases, components) -> (
+    let all := match full with
+      | true  -> tool_sums buf "tree"
+      | false -> "";
+    let named := match cases with
+      | true  -> tool_sums buf "cases"
+      | false -> "";
+    let adapters := match components with
+      | true  -> tool_sums buf "components"
+      | false -> "";
+    (all, named, adapters)
   )
 
 let tool_sums : bytes -> bytes -> bytes :=
@@ -348,21 +380,17 @@ let text : bytes -> bytes -> bytes :=
   | buf name -> slice buf 0 (checked (read_file (below name) buf) name)
 
 // Write what the key of each suite stands for to a file of its own. Return their names.
-let key_files : board -> (bytes, bytes, bytes) -> bytes -> u32 -> bytes :=
-  | b shared lowered i -> match i = suites_of b with
+let key_files : board -> (bytes, bytes, bytes) -> bytes -> bytes -> u32 -> bytes :=
+  | b shared host lowered i -> match i = suites_of b with
     | true  -> ""
     | false -> match is_asked b i with
-      | false -> key_files b shared lowered (i + 1)
+      | false -> key_files b shared host lowered (i + 1)
       | true  -> (
         let _    := require (only_tools (needs i)) "a suite with inputs has needs";
         let name := append_bytes "key." (digits i);
         let (_, parts) := members i;
         let board (text := buf, ..) := b;
-        let (full, cases, host) := shared;
-        let tools := match view_of i with
-          | all_modules -> full
-          | named_only  -> cases
-          | individual  -> tool_sums buf (root_name i);
+        let tools := suite_sums buf shared i;
         let seen  := append_bytes scheme (append_bytes tools host);
         let known := match true with
           | _ when i = inputs.pass_suite  -> append_bytes seen (module_sums buf i)
@@ -370,8 +398,15 @@ let key_files : board -> (bytes, bytes, bytes) -> bytes -> u32 -> bytes :=
           | _                             -> seen;
         // Include the implicit host calls, in the order used by compose_in.
         let _ := save (below name) (append_bytes known (suite_files parts));
-        append_bytes (append_bytes name " ") (key_files b shared lowered (i + 1))
+        append_bytes (append_bytes name " ") (key_files b shared host lowered (i + 1))
       )
+
+let suite_sums : bytes -> (bytes, bytes, bytes) -> u32 -> bytes :=
+  | buf (full, cases, components) i -> match view_of i with
+    | all_modules    -> full
+    | named_only     -> cases
+    | with_component -> components
+    | individual     -> tool_sums buf (root_name i)
 
 let module_sums : bytes -> u32 -> bytes :=
   | buf i -> (

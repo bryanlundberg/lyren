@@ -166,8 +166,13 @@ The machine tests (55 and 64) and the suites that enumerate graph modules
 including new files that no table mentions. The following suites build and
 run in smaller copies. Each key covers the copy that the suite uses.
 
-- Suites 2, 62, 80, 82, 83 and 85 share `DIR/cases`. They keep the wire,
-  ownership and component tests. Suites 82 and 85 build the x64 target.
+- Suites 2, 62, 80 and 82 share `DIR/cases`. They keep the wire, ownership
+  and component tests.
+- The component tests (83) and the Wire reader (85) build the component
+  compiler. Their directory `DIR/components` adds `coda/component` to the
+  same inputs as `DIR/cases`. When both directories are needed, the runner
+  selects the graph fixtures once and links them into the second copy.
+  Suite 84 builds the compiler in the checkout and always runs when selected.
 - The [verifier](../coda/graph/verify.lyr) builds the SPIR-V compiler and
   shader examples. Only `DIR/tree-3` has `coda/spirv`, the selected sources
   from `lyren/std/shader`, `verify.lyr`, `team.lyr`, `kernels.txt`, `spirv.txt`
@@ -177,7 +182,7 @@ run in smaller copies. Each key covers the copy that the suite uses.
   `scales`, and `passes.txt`. Suite 51 reads the same table in the checkout
   and always runs when selected.
 
-These three copies keep only x64 under `coda/arch` and only the wrapper and
+These copies keep only x64 under `coda/arch` and only the wrapper and
 stack size tables from the machine tests. Each collects graph module names
 from its own remaining tests. A module named only by a machine table can
 therefore change without invalidating any of these passes.
@@ -213,6 +218,8 @@ with a selection of other suites. Changing the writer keeps all passes until
 its S0 changes. Changing `passes.txt`, `forward.lyr` or the S0 of `masks` alone
 invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
 invalidates only suite 3. Changing shared S0 also invalidates processor passes.
+Editing the component compiler invalidates suites 83 and 85. The Wire writer
+(86) keeps its pass because it never builds that compiler.
 
 The probe also changes an AArch64 source and adds a fixture named only by the
 machine tests. Suites 55, 64, 74, 86, 88 and 89 lose their passes. The suites
