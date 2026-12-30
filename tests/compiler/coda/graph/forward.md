@@ -432,8 +432,10 @@ budget even though the individual degrees fit.
 In [chain_sums](modules/chain_sums.coda), `pairs` adds i² + j for
 0 ≤ j < i < n. This has the shape i times the inner bound plus j, but
 the variable row lengths leave gaps. The `box_limit` edit of `patch`
-also has a strict inner bound. Keep the running sum out of every bound
-and every term. An inner bound can skip a level in the
+also has a strict inner bound. Summing (i + 2)(j − 1) + i over this
+triangle gives −2C(n,2) + 4C(n,3) + 3C(n,4) before subtraction
+from the seed. Keep the running sum out of every bound and every term.
+An inner bound can skip a level in the
 [binomial calculation](../../../../coda/graph/reduction.md#strictly-nested-bounds).
 
 For 0 ≤ k < j < i < n, `power` subtracts i j² k². Its five factors and
@@ -491,6 +493,27 @@ The `additive_direct` edit changes the order of additions. Compare
 the [closed forms](modules/additive_sums_closed.coda) with the
 [edits](forwarding.txt), [calls](field_actions.txt) and
 [instruction counts](remaining_steps.txt).
+
+## Shared sums
+
+In [shared_sums](modules/shared_sums.coda), let i run below n and let
+m be the initial sum. Compare the [closed forms](modules/shared_sums_closed.coda)
+with the following identities in unbounded arithmetic, then keep the
+low word.
+
+- `skew` adds (j − k)³ for j, k < i. Exchanging j and k cancels
+  each pair and the diagonal is zero. Only m remains. Changing the
+  upper bound of k to j breaks this symmetry.
+- `sloped` subtracts (i − j)(i + j) − m·j for j < i. The runtime
+  factor m multiplies C(n,3). The result is
+  m + (m − n)·C(n,3) − (n − 1)n(2n − 1)/6.
+- `weighted` updates s to 2j − (k − s) for j ≤ i and k < i.
+  Each i adds i(i + 1)²/2. The result is
+  m + 2C(n,2) + 5C(n,3) + 3C(n,4).
+
+Keep loops with a check, a product using the carried value or a
+negative coefficient of the accumulator. See the
+[reduction rules](../../../../coda/graph/reduction.md#strictly-nested-bounds).
 
 ## Calls through parameters
 

@@ -22,7 +22,7 @@ let env.package.graph.number.(misses)
 
 let env.package.graph.stand
 
-let env.package.graph.sum_plan.(axis, input, limit, node, pair, plan)
+let env.package.graph.sum_plan.(axis, input, limit, node, pair, plan, root_factor)
 
 // Only total i32 operations can disappear. Even an unused check,
 // charge, call or other action in any visited block prevents folding.
@@ -358,8 +358,10 @@ let moment : bytes -> u32 -> u32 -> u32 :=
 // Each multiplication saves a remaining factor and the previous link.
 // The decreasing visit budget gives every link a fresh row, so both
 // sides of an addition can consume the same tail independently.
-let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v link degrees coefficient -> match load b (plan + 2) with
+// Carry the sign separately for terms deferred to the root row.
+// The immediate result still uses the original operation.
+let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v link degrees coefficient sign -> match load b (plan + 2) with
     | 0    -> 65535
     | left -> (
       let _     := store b (plan + 2) (left - 1);
@@ -380,11 +382,14 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 3     -> (
           let p := plan + 152 + 4 * left;
           let _ := store4 b p (load b (d + 4) + 65536 * link);
-          expand b (load b (d + 2)) left degrees coefficient
+          expand b (load b (d + 2)) left degrees coefficient sign
         )
         | op when op - 1 < 2 -> (
-          let x := expand b (load b (d + 2)) link degrees coefficient;
-          let y := expand b (load b (d + 4)) link degrees coefficient;
+          let other := match op with
+            | 1 -> sign
+            | _ -> 0 - sign;
+          let x := expand b (load b (d + 2)) link degrees coefficient sign;
+          let y := expand b (load b (d + 4)) link degrees coefficient other;
           match true with
             | _ when x = 65535 -> 65535
             | _ when y = 65535 -> 65535
@@ -402,9 +407,9 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | _ when misses fits -> 65535
             | _ when 0 < link    -> (
               let p := plan + 152 + 4 * link;
-              expand b (load b p) (load b (p + 2)) powers scale
+              expand b (load b p) (load b (p + 2)) powers scale sign
             )
-            | _ when dependent b -> forest b powers scale
+            | _ when dependent b -> forest b powers scale sign
             | _ when powers < 16777216     ->
               repeat b (load b (axis 8)) 0 powers scale
             | _ when 0 < powers % 16777216 -> 65535
@@ -459,29 +464,29 @@ let basis : bytes -> u32 -> u32 -> u32 :=
       | v -> v
   )
 
-let evaluate : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b root k sum -> match k with
+let evaluate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b root at k sum -> match k with
     | 0 -> sum
-    | _ -> match load4 b (binomial.row root + 4 * k) with
-      | 0 -> evaluate b root (k - 1) sum
+    | _ -> match load4 b (at + 4 * k) with
+      | 0 -> evaluate b root at (k - 1) sum
       | c -> (
         let x    := node b 0 (c * binomial.inverse k) 0;
         let part := pair b 3 (basis b root k) x;
-        pair b 1 part sum |> evaluate b root (k - 1)
+        pair b 1 part sum |> evaluate b root at (k - 1)
       )
 
 // At a fixed bound the tree is independent of all remaining axes.
 // Use the existing power sums for isolated axes. Inclusive children
 // can contribute at index zero, giving the root a C(n,1) term.
-let forest : bytes -> u32 -> u32 -> u32 :=
-  | b powers scale -> (
+let forest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b powers scale sign -> (
     let count := load b (plan + 6);
     let _     := binomial.reset b count;
-    collect b powers count scale
+    collect b powers sign count scale
   )
 
-let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b powers left total -> match left with
+let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b powers sign left total -> match left with
     | 0 -> total
     | _ -> (
       let k        := left - 1;
@@ -490,21 +495,26 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
       let degree   := match parent + binomial.degree b k with
         | 0 -> 0
         | _ -> binomial.summed b k exponent (16 < parent);
+      let (defer, scale) := root_factor b k total;
       match degree with
         | 9 -> 65535
         | 0 -> (
           let v := match exponent with
             | 0 -> input b (load b (axis k + 2))
             | _ -> moment b k exponent;
-          pair b 3 total v |> collect b powers k
+          pair b 3 total v |> collect b powers sign k
+        )
+        | _ when defer -> (
+          let _ := binomial.combine b (sign * scale) degree;
+          node b 0 0 0
         )
         | _ when parent = 0 -> (
-          let v := evaluate b k degree (node b 0 0 0);
-          pair b 3 total v |> collect b powers k
+          let v := evaluate b k (binomial.row k) degree (node b 0 0 0);
+          pair b 3 total v |> collect b powers sign k
         )
         | _ -> match binomial.attach b k (parent % 16 - 1) with
           | false -> 65535
-          | true  -> collect b powers k total
+          | true  -> collect b powers sign k total
     )
 
 let rectangle : bytes -> u32 -> u32 :=
@@ -526,7 +536,7 @@ let rectangle : bytes -> u32 -> u32 :=
         let one    := node b 0 1 0;
         let volume := repeat b all 0 0 one;
         let _      := store b (axis 8 + 2) volume;
-        expand b v 0 0 one
+        expand b v 0 0 one 1
       );
     match part with
       | 65535 -> 65535
@@ -536,15 +546,15 @@ let rectangle : bytes -> u32 -> u32 :=
 let summand : bytes -> u32 -> u32 :=
   | b v -> match dependent b with
     | false -> rectangle b v
-    | true  -> expand b v 0 0 (node b 0 1 0)
+    | true  -> expand b v 0 0 (node b 0 1 0) 1
 
 // A previous pass can reassociate s + (x + c) as (s + x) + c.
 // At a fixed point in the nest express the update as a*s + f.
 // Return a and the sum of f over the whole domain. Only follow
 // additions and subtractions here. The ordinary expansion rejects
 // every carried value inside a product, including the current sum.
-let additive : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b s v -> match load b (plan + 2) with
+let additive : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b s v sign -> match load b (plan + 2) with
     | 0    -> (0, 65535)
     | left -> (
       let d  := stand.definition b v;
@@ -558,16 +568,19 @@ let additive : bytes -> u32 -> u32 -> (u32, u32) :=
           (1, node b 0 0 0)
         )
         | _ when op - 1 < 2 -> (
-          let _ := store b (plan + 2) (left - 1);
-          let (a, x) := additive b s (load b (d + 2));
-          let (c, y) := additive b s (load b (d + 4));
+          let _     := store b (plan + 2) (left - 1);
+          let other := match op with
+            | 1 -> sign
+            | _ -> 0 - sign;
+          let (a, x) := additive b s (load b (d + 2)) sign;
+          let (c, y) := additive b s (load b (d + 4)) other;
           match true with
             | _ when x = 65535 -> (0, 65535)
             | _ when y = 65535 -> (0, 65535)
             | _ when op = 1    -> (a + c, pair b 1 x y)
             | _                -> (a - c, pair b 2 x y)
         )
-        | _                 -> (0, expand b v 0 0 (node b 0 1 0))
+        | _                 -> (0, expand b v 0 0 (node b 0 1 0) sign)
     )
 
 // Each independent summand spans every axis. Preserve the same
@@ -582,7 +595,7 @@ let combined : bytes -> u32 -> u32 -> u32 :=
         let size := repeat b all 0 0 (node b 0 1 0);
         store b (axis 8 + 2) size
       );
-    let (a, total) := additive b s v;
+    let (a, total) := additive b s v 1;
     match a with
       | 1 -> total
       | _ -> 65535
@@ -594,7 +607,7 @@ let build : bytes -> u32 -> u32 -> bool :=
     let _ := store b (plan + 2) 64;
     let _ := match dependent b with
       | false -> 0
-      | true  -> clear b (plan + 736) (plan + 880);
+      | true  -> clear b (plan + 736) (binomial.totals + 36);
     let d := stand.definition b v;
     let (op, total) := match d with
       | 0 -> (0, 65535)
@@ -605,8 +618,11 @@ let build : bytes -> u32 -> u32 -> bool :=
         | x when x - 1 < 2          -> (1, combined b s v)
         | _                         -> (0, 65535);
     match total with
-      | 65535 -> false
-      | sum   -> (
+      | 65535   -> false
+      | partial -> (
+        let sum := match dependent b with
+          | true  -> evaluate b 0 binomial.totals 8 partial
+          | false -> partial;
         let seed := input b (load b (flow.ending b 0 + 8));
         let _    := store b (plan + 4) (pair b op seed sum);
         load b plan < limit

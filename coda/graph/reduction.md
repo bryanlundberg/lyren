@@ -163,6 +163,20 @@ bound. An isolated axis can use the rectangular power sums. Keep the
 seed outside the product. Reserve 40 bytes per coefficient row and
 18 per root for cached basis terms in the existing scratch space.
 
+For a dependent tree rooted at the outermost index, combine its
+monomials before evaluating the basis. At this root each term has
+the form a times a sum of cₖ C(n,k). When a is a known word, add
+the signed products a·cₖ to a separate 36-byte row and return zero
+for this term in the remaining expression. Flip the sign on every
+right edge of a subtraction, including inside a distributed product.
+Keep runtime factors in the expression with their original operations.
+
+Evaluate the combined row once, skipping zero coefficients. Add it
+to the remaining expression before applying the original update to
+the seed. The row starts empty for each plan and survives the reset
+between monomials. Reject the whole plan on any failed term, even
+after a cancellation. See the [shared sums](../../tests/compiler/coda/graph/forward.md#shared-sums).
+
 For C(n,r) let F(n,r) be the falling product of r consecutive integers
 starting at n, divided by the largest power of two in r!. The remaining
 divisor is odd, so multiply by its inverse modulo 2³². To get F without
