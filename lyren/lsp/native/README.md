@@ -431,17 +431,21 @@ scalars. Invalid UTF-8 takes precedence over the router's size error. A failed
 phase-one edit discards the whole batch.
 
 The [record store](../../build/native/records.lyr) holds packets in an anonymous
-file. The dense index retains four offsets per open document: its URI, its
+file. The dense index retains five offsets per open document: its URI, its
 snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialect
-that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Folding, selection and quick fix
+that parsed, its tree image and the local verdict on that image.
+Folding, selection and quick fix
 requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
 symbols and other name requests to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
 and only a snapshot without one, as after a parse limit, parses per request.
 A full-dialect edit that leaves every source byte unchanged keeps the image
 and replaces the versioned snapshot. This includes a batch whose later edits
 undo its earlier ones. The host compares the entire text after the version
-word. It runs diagnostics again, since an imported file may have changed.
-An edit that changes the text drops the image, even at the same length.
+word. A complete tree can reuse the verdict of `lsp_check` and `lsp_settle`.
+If that verdict asks for imports, the driver still reads the files from disk
+on each version. The host keeps neither the driver's answer nor a failed
+filter run. An edit that changes the text drops both image and verdict, even
+at the same length.
 
 Each slot also has a one-byte mark in a separate 32 KiB table. Lookup
 combines the URI length and up to its last 64 bytes into a mark. It scans
@@ -451,7 +455,7 @@ every match. Closing moves the last entry and its mark together.
 At a request boundary the host copies only live records, images included, when
 discarded data reaches the live size plus 1 MiB. The index holds 32,768
 documents and the host stops above 512 MiB of live URIs and snapshots.
-Images are a cache with a budget of 256 MiB of their own, so an image past
+Images and verdicts share a cache budget of 256 MiB, so an image past
 it is not kept and its queries parse again. Compaction temporarily needs
 both files.
 

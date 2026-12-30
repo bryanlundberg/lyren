@@ -1,7 +1,7 @@
 // Scratch offsets 4 and 8 hold the end of the dense document index and the
 // size of its live records. After the transfer window come the total size of
 // the trees, the current dialect, a byte per URI, the token
-// comparison windows and four handles per document.
+// comparison windows and five handles per document.
 // The URI marks must stay outside the index. During compaction copy_live
 // treats every non-zero word in it as a record handle.
 let env.core.bool.(bool, false, true)
@@ -60,7 +60,7 @@ let close_edit   := edit_data + 32
 // The document index follows the last fragment.
 let index_start := close_edit + 32
 
-let entry_size  := 16
+let entry_size  := 20
 
 let initialize_documents : u32 -> u32 :=
   | _ -> (
@@ -201,12 +201,12 @@ let same_source : u32 -> u32 -> bool :=
 
 let install_snapshot : u32 -> u32 -> u32 -> u32 -> u32 :=
   | slot uri previous snapshot -> (
-    let b    := scratch 0;
-    let tree := match previous with
+    let b      := scratch 0;
+    let cached := match previous with
       | 0 -> 0
-      | _ -> load_word b (slot + 8);
-    let live       := load_word b 8 - record_size tree;
-    let trees      := load_word b trees_word - record_size tree;
+      | _ -> cached_size b slot;
+    let live       := load_word b 8 - cached;
+    let trees      := load_word b trees_word - cached;
     let size_after := live + record_size snapshot - record_size previous;
     let total      := match previous with
       | 0 -> size_after + record_size uri
@@ -224,8 +224,9 @@ let install_snapshot : u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word b 8 total;
         let _ := store_word b trees_word trees;
         let _ := store_word b slot uri;
-        let _ := store_word b (slot + 8) 0;
-        let _ := store_word b (slot + 4) snapshot;
+        let _ := store_word b (slot + 8)  0;
+        let _ := store_word b (slot + 16) 0;
+        let _ := store_word b (slot + 4)  snapshot;
         match previous with
           | 0 -> (
             let _ := store_word b (slot + 12) 0;
@@ -244,24 +245,27 @@ let record_size : u32 -> u32 :=
   | 0 -> 0
   | h -> 4 + length h
 
-// Tree images are a cache, so they share a budget of their own and never
+let cached_size : bytes -> u32 -> u32 :=
+  | b slot ->
+    record_size (load_word b (slot + 8)) + record_size (load_word b (slot + 16))
+
+// Images and their local verdicts share a cache budget and never
 // count toward the limit of the document store.
 let tree_budget := 268435456
 
-// Keep the tree image of the snapshot just stored in slot, so that later
-// queries of that version read it instead of parsing it again. A tree past
-// the budget is simply not kept.
-let keep_tree : u32 -> u32 -> u32 :=
-  | slot tree -> (
+// Fill an empty tree or verdict slot. A record past the budget stays
+// available for this request alone.
+let keep_cached : u32 -> u32 -> u32 :=
+  | position handle -> (
     let b     := scratch 0;
-    let trees := load_word b trees_word + record_size tree;
-    match tree with
+    let trees := load_word b trees_word + record_size handle;
+    match handle with
       | 0 -> 0
       | _ when tree_budget < trees -> 0
       | _ -> (
         let _ := store_word b trees_word trees;
-        let _ := store_word b 8 (load_word b 8 + record_size tree);
-        store_word b (slot + 8) tree
+        let _ := store_word b 8 (load_word b 8 + record_size handle);
+        store_word b position handle
       )
   )
 
@@ -272,11 +276,11 @@ let forget : u32 -> u32 -> u32 :=
       let b       := scratch 0;
       let last    := load_word b 4 - entry_size;
       let uri     := load_word b slot;
-      let tree    := record_size (load_word b (slot + 8));
+      let cached  := cached_size b slot;
       let _       := set_dialect slot 0;
-      let removed := record_size uri + record_size previous + tree;
+      let removed := record_size uri + record_size previous + cached;
       let _       := store_word b 8 (load_word b 8 - removed);
-      let _       := store_word b trees_word (load_word b trees_word - tree);
+      let _       := store_word b trees_word (load_word b trees_word - cached);
       let _       := match load_word b token_slot with
         | owner when owner = slot -> store_word b token_slot 0
         | owner when owner = last -> store_word b token_slot slot
@@ -286,6 +290,7 @@ let forget : u32 -> u32 -> u32 :=
       let _ := store_word b (slot + 4)  (load_word b (last + 4));
       let _ := store_word b (slot + 8)  (load_word b (last + 8));
       let _ := store_word b (slot + 12) (load_word b (last + 12));
+      let _ := store_word b (slot + 16) (load_word b (last + 16));
       store_word b 4 last
     )
 

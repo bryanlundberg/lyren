@@ -140,7 +140,7 @@ let next_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _   := match parsed with
       | accepted image -> (
         let verdict := match repair_count image with
-          | 0 -> next_verdict server label image
+          | 0 -> local_verdict server label slot image
           | _ -> 0;
         let _ := match imports_files verdict with
           | true  -> send_rows server label src uri snapshot
@@ -157,13 +157,26 @@ let next_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     required (invoke_next server label next_items_tool src)
   )
 
-// Charge a tree to the slot only once. Diagnostics still run on every
-// accepted version, since an imported file may have changed.
+// Only the verdict on the tree alone is stable. An import verdict still
+// sends the current snapshot to the driver on every accepted version.
+// Keep no result of a failed filter or a tree that did not fit.
+let local_verdict : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | server label slot image -> match load_word (scratch 0) (slot + 16) with
+    | 0    -> (
+      let verdict := next_verdict server label image;
+      let _       := match tree_of slot with
+        | 0 -> 0
+        | _ -> keep_cached (slot + 16) verdict;
+      verdict
+    )
+    | kept -> kept
+
+// Charge a tree to the slot only once.
 let parse_snapshot : bytes -> bytes -> u32 -> u32 -> outcome :=
   | server label slot snapshot -> (
     let parsed := next_on_text server label next_parse_tool 73 snapshot;
     let _      := match parsed with
-      | accepted image -> keep_tree slot image
+      | accepted image -> keep_cached (slot + 8) image
       | rejected _     -> 0;
     parsed
   )
