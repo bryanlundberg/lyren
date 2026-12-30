@@ -350,7 +350,7 @@ without linking anything:
 
 ```text
 a truth value in a hole is accepted
-a str with holes is unsupported
+a hole at str is a type error
 an escape after a hole is a literal error
 ```
 

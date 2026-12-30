@@ -310,10 +310,10 @@ have the rules for [guards and patterns](guards.md) and for
   A literal such as `"a${"b${1}"}"` gives a `string`, even across lines.
   How any other type renders, such as a nominal handle, is not specified for
   this fragment, so its hole is unsupported once every part of the literal
-  checks, and an error in a later part wins over it. A literal with holes makes new text
-  each time it runs, so against `str`, which borrows text that exists, it
-  is unsupported too. Byte literals are unsupported,
-  so naming `bytes` is never an unknown name.
+  checks, and an error in a later part wins over it. Literals with holes
+  build a `string`. A `str` input needs [a view](../.x/spec/14-data.md#rendering-a-value)
+  here, so the literal gets a type error at its opening quote. Holes in
+  byte literals remain unsupported.
 - **Integer widths.** `u24` or `i7` names a type and its constructor, as
   `u8` does, unless the unit declares that name. A width of zero or above
   65535 is a type error at the name, and one that starts with a zero, as

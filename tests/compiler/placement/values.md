@@ -513,8 +513,8 @@ log_escape, log_hole, the four decoded texts and the four programs with
 holes, whose runs give the same values and logs, byte for byte, and
 text_full, text_count and text_bytes, whose runs give their texts, so limit 12 is the
 generator's own. It accepts text_mixed and text_log_str: the literal of the first
-arm takes the `str` of the second one. text_applied and text_hole_str are unsupported there too,
-at the same offsets. The word, text, match and provider runs agree. Both reject
+arm takes the `str` of the second one. Both leave text_applied unsupported.
+Only the checker rejects text_hole_str at the opening quote. Both reject
 typed_mismatch and typed_string at the same offsets. It accepts the first four int
 programs, int_option, int_hex and int_field, whose runs give the same values
 and logs, does not read the recursion of int_tail, and rejects int_wide,
