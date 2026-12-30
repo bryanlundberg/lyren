@@ -1,0 +1,320 @@
+// The numbers that each use of a function without a signature takes. The body of
+//
+//   let dbl := | n m -> n * 2
+//
+// proves only that n is a number, see hold_numbers. As chapter 10 generalizes such a
+// name, each use copies the open number, and its arguments or its result tell that copy
+// alone. So dbl (u32 3) true and dbl (u16 4) true stand in one unit.
+//
+// Once the unit was read, the copies decide the number of the function. If they agree,
+// it is that type, as if the source had written it. If they differ, or if a function
+// around the use leaves its own number to several uses, it becomes a type parameter with
+// the name of its input. A copy that nothing told takes the only type of the other uses
+// of its function. Two of them would leave a choice, so such a copy is unsupported.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The newest use, a record of kind zero with its place above that byte: the number of
+// the function, the copy and the use before it. Then the name of the declaration whose
+// type a use copies now, or zero, and the first record of that use.
+let number_uses  := 86132
+
+let number_giver := 86136
+
+let number_base  := 86140
+
+// The type ty of a function is about to be copied for a use, see instantiate. The open
+// numbers in it are copied until number_giver is zero again. The uses of a value that is
+// no clause value share its numbers.
+let start_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index ty -> match true with
+    | _ when load_word e held_checks = 0              -> 0
+    | _ when opposite (declaration_state e index = 2) -> 0
+    | _ when node_is_not b (unwrapped b (declaration_value e index)) tree_clauses -> 0
+    | _ when opposite (leaves_part e ty type_numeral) -> 0
+    | _ -> (
+      let _ := store_word e number_base (load_word e 12);
+      store_word e number_giver (declaration_name e index)
+    )
+
+// The copy of an open number, one for the whole use. It asks what the number asks, and
+// byte 2 marks it as one without digits, as for suggest_number.
+let own_number : bytes -> u32 -> u32 -> u32 :=
+  | e number at -> (
+    let last := load_word e number_uses;
+    match copied_number e number last with
+      | 0   -> (
+        let name := load_word e number_giver;
+        let own  := new_type e (load_word e number) 0 (type_second e number % 65536)
+          name at;
+        let use := new_type e (at * 256) number own last at;
+        match use with
+          | 0 -> 0
+          | _ -> (
+            let _ := put (e, own + 2, 1);
+            let _ := store_word e last_numeral own;
+            let _ := store_word e number_uses  use;
+            own
+          )
+      )
+      | own -> own
+  )
+
+let copied_number : bytes -> u32 -> u32 -> u32 :=
+  | e number use -> match true with
+    | _ when use < load_word e number_base -> 0
+    | _ when type_first e use = number     -> type_second e use
+    | _ -> copied_number e number (type_effects e use)
+
+let called_at : bytes -> u32 -> u32 :=
+  | e use -> load_word e use / 256
+
+// Whether the check may go on once the uses were read. Beside a feature that the checker
+// lacks, any use that tells a number shows that its input needs no written type.
+let decides_numbers : bytes -> bytes -> bool :=
+  | b e -> match elaborate_failed e with
+    | true  -> guess_numbers e (load_word e number_uses) = 0
+    | false -> (
+      let last := load_word e number_uses;
+      let _    := settle_numbers b e last false;
+      let _    := fill_numbers b e last;
+      opposite (elaborate_failed e)
+    )
+
+let guess_numbers : bytes -> u32 -> u32 :=
+  | e use -> match use with
+    | 0 -> 0
+    | _ -> (
+      let number := resolve e (type_first  e use);
+      let own    := resolve e (type_second e use);
+      let _      := match true with
+        | _ when number = own     -> 0
+        | _ when is_open e number -> store_word e (number + 4) own
+        | _ when is_open e own    -> store_word e (own    + 4) number
+        | _                       -> 0;
+      guess_numbers e (type_effects e use)
+    )
+
+// The copies that nothing told take the types of the others, until none is left that
+// another use of its function tells.
+let fill_numbers : bytes -> bytes -> u32 -> u32 :=
+  | b e last -> match settle_numbers b e last true with
+    | false -> 0
+    | true  -> fill_numbers b e last
+
+// Compare each use with the number of its function, from the newest one on, and tell
+// whether one took a type. The uses in a function were read before those of it, so they
+// come last here, when its own number is known.
+let settle_numbers : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e use fills -> settled_from b e use fills false
+
+let settled_from : bytes -> bytes -> u32 -> bool -> bool -> bool :=
+  | b e use fills changed -> match true with
+    | _ when use = 0 -> changed
+    | _ when opposite (elaborate_step e (called_at e use)) -> false
+    | _ -> (
+      let number := type_first e use;
+      let own    := resolve e (type_second e use);
+      let known  := resolve e number;
+      let told   := opposite (is_open e own);
+      let knows  := opposite (is_open e known);
+      let took   := match true with
+        | _ when told -> match knows with
+          | true  -> meet_width b e number use known own
+          | false -> decide_number b e number use own
+        | _ when opposite fills       -> false
+        | _ when opposite knows       -> false
+        | _ when is_parameter e known -> refuse_use e use
+        | _ -> (
+          let _ := put (e, own + in_local, from_others);
+          0 < store_word e (own + 4) known
+        );
+      let next := match took with
+        | true  -> true
+        | false -> changed;
+      settled_from b e (type_effects e use) fills next
+    )
+
+// The first use that tells a number decides it, unless a later one differs.
+let decide_number : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e number use own -> (
+    let _ := put (e, number + in_local, from_uses);
+    match is_parameter e own with
+      | true  -> give_number b e number use
+      | false -> 0 < store_word e (number + 4) own
+  )
+
+// A number that something else than its uses told stays that type for all of them.
+let meet_width : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e number use known own -> match true with
+    | _ when is_parameter e known  -> match has_instance e use with
+      | true  -> false
+      | false -> refuse_use e use
+    | _ when same_type e known own -> false
+    | _ when opposite (get (e, number + in_local) = from_uses) -> refuse_use e use
+    | _ when opposite (fixed_number e known) -> refuse_use e use
+    | _ when opposite (has_instance e use)   -> refuse_use e use
+    | _                                      -> give_number b e number use
+
+let refuse_use : bytes -> u32 -> bool :=
+  | e use -> (
+    let _ := unsupported e missing_generic (called_at e use);
+    false
+  )
+
+// Whether the later stages can make an instance for the type of a use.
+let has_instance : bytes -> u32 -> bool :=
+  | e use -> (
+    let own := type_second e use;
+    let ty  := resolve e own;
+    match true with
+      | _ when took_width e own  -> false
+      | _ when is_parameter e ty -> true
+      | _                        -> fixed_number e ty
+  )
+
+let fixed_number : bytes -> u32 -> bool :=
+  | e ty -> match true with
+    | _ when exact_type e ty   -> false
+    | _ when integer_type e ty -> true
+    | _                        -> float_type e ty
+
+let is_parameter : bytes -> u32 -> bool :=
+  | e ty -> type_kind e ty = type_parameter
+
+// The byte that says where a numeral stands has the first one for the number of a
+// function whose uses told it, and the second one for a copy that took the type of
+// another use.
+let from_uses   := 4
+
+let from_others := 3
+
+let took_width : bytes -> u32 -> bool :=
+  | e own -> get (e, root_numeral e own 0 + in_local) = from_others
+
+// Uses at several types. The number becomes a parameter of its declaration, named after
+// the input that it is the type of. The later stages find the type of a numeral there,
+// so a number that only the result has is unsupported. So is a body with a check that
+// needs the one width, and a width that the later stages would have to compute exactly.
+let give_number : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e number use -> (
+    let name := type_effects e (type_second e use);
+    let _    := store_word e (number + 4) 0;
+    match find_declaration b e name with
+      | 0     -> refuse_use e use
+      | found -> (
+        let index   := found - 1;
+        let ty      := declaration_type e index;
+        let clauses := unwrapped b (declaration_value e index);
+        let clause  := first_child b clauses;
+        let first   := first_child b (first_child b clause);
+        let input   := match true with
+          | _ when opposite (declaration_name e index = name) -> 0
+          | _ when 0 < next_sibling b clause -> 0
+          | _ when needs_width b (node_start b clauses) (node_end b clauses)
+            (load_word e elaborate_checks) -> 0
+          | _ -> number_input b e first ty number;
+        match input with
+          | 0 -> refuse_use e use
+          | _ -> (
+            let last := parameters_of e index;
+            let made := new_type e type_parameter input last 0 (called_at e use);
+            let _    := store_word e (elaborate_scheme_base + index * 4) made;
+            let _    := set_declaration e index 2 kind_generic ty;
+            0 < store_word e (number + 4) made
+          )
+      )
+  )
+
+// The input whose type is the number, if it is a name alone, or zero.
+let number_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern ty number -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when pattern = 0 -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ when opposite (resolve e (type_first e arrow) = number) ->
+        number_input b e (next_sibling b pattern) (type_second e arrow) number
+      | _ when node_is_not b pattern tree_name -> 0
+      | _ when wildcard b pattern              -> 0
+      | _                                      -> pattern
+  )
+
+// Whether a check in this span waits for the settling filter and asks for the layout, the
+// range or a proof of a value, whose width it has to know.
+let needs_width : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b start end count -> match count with
+    | 0 -> false
+    | _ -> (
+      let row  := unsettled_row (count - 1);
+      let asks := match row_code b row with
+        | 6  -> true
+        | 7  -> true
+        | 8  -> true
+        | 9  -> true
+        | 10 -> true
+        | 12 -> true
+        | 15 -> true
+        | 16 -> true
+        | 17 -> true
+        | 19 -> true
+        | 26 -> true
+        | 29 -> true
+        | _  -> false;
+      let place := match asks with
+        | true  -> node_start b (load_word b (row + 4))
+        | false -> end;
+      match true with
+        | _ when place < start -> needs_width b start end (count - 1)
+        | _ when place < end   -> true
+        | _                    -> needs_width b start end (count - 1)
+    )
+
+// Each numeral of a function has to fit the type of each use. The use chose the type, so
+// one that lacks the numeral is a type error at the use.
+let fit_numbers : bytes -> bytes -> u32 -> u32 :=
+  | b e t -> (
+    let last := load_word e 12;
+    let next := next_numeral e t last;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when next = last        -> 0
+      | _ -> (
+        let numeral := type_effects e next;
+        let number  := match type_kind e next = type_numeral with
+          | true  -> root_numeral e next 0
+          | false -> 0;
+        let fits := match true with
+          | _ when number = 0 -> true
+          | _ when opposite (get (e, number + in_local) = from_uses) -> true
+          | _ when opposite (numeral_node b numeral)                 -> true
+          | _ when is_parameter e (type_first e number)              -> false
+          | _ -> numeral_holds b e numeral (resolve e number);
+        let _ := match fits with
+          | true  -> 0
+          | false -> fit_uses b e numeral number (load_word e number_uses);
+        fit_numbers b e (next + 16)
+      )
+  )
+
+// number is that of a function or the parameter that it became.
+let fit_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e numeral number use -> match true with
+    | _ when use = 0 -> 0
+    | _ when opposite (elaborate_step e (called_at e use)) -> 0
+    | _ -> (
+      let own   := type_second e use;
+      let ty    := resolve e own;
+      let named := match type_first e use = number with
+        | true  -> true
+        | false -> type_first e (type_first e use) = number;
+      let _ := match true with
+        | _ when opposite named    -> 0
+        | _ when is_parameter e ty ->
+          fit_uses b e numeral ty (load_word e number_uses)
+        | _ when numeral_holds b e numeral ty -> 0
+        | _ when took_width e own -> unsupported e missing_generic (called_at e use)
+        | _                       -> reject_numeral e ty (called_at e use);
+      fit_uses b e numeral number (type_effects e use)
+    )

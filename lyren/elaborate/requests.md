@@ -36,7 +36,9 @@ clauses, with the first clause of the group that the use chose. A zero ends them
 comes the argument of each conversion of an integer and the type that it has there, and
 a zero. All of them are little-endian words. The type is its width, with 65,536 more for
 a sign and 262,144 more for a floating one, and 262,166 for a `rational`. A numeral of a
-`fin` or of a fast type has no row.
+`fin` or of a fast type has no row. From 16,777,216 on, the type is that of an input of
+the function around the numeral, which [each call chooses](awaited.md#a-number-that-the-calls-fix).
+The rest is the number of the node that names the input, counted from the first node.
 
 The next list marks `xs[i]` with a nonliteral index, shifts with a nonliteral count and
 divisions that needed proof. Each index or count is in bounds and each divisor is

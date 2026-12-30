@@ -178,8 +178,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six step
     [awaited.lyr](awaited.lyr) one [whose type nothing tells](awaited.md), which
     may become a type parameter. [told_inputs.lyr](told_inputs.lyr) gives it the type
     that [its clause proves](awaited.md#what-the-clause-proves).
-    [letters.lyr](letters.lyr) gives a signature-free function the parameters for what
-    its body leaves open.
+    [number_uses.lyr](number_uses.lyr) gives each use of a function its number, and
+    [letters.lyr](letters.lyr) the function a parameter for what its body leaves open.
 35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on,
     and [callees.lyr](callees.lyr) once more in
     [another order](limits.md#a-second-reading) if they nest too deep, and then

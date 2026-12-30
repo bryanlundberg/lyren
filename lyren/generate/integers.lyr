@@ -40,7 +40,41 @@ let type_span : u32 -> u32 :=
 // byte of the node's height, which the parser alone reads and which is 1
 // for a leaf, and adds 128, so no height passes for a type.
 let expected_type : bytes -> bytes -> u32 -> u32 :=
-  | g b numeral -> noted_mark g b (unsigned_number b numeral)
+  | g b numeral -> (
+    let ty := noted_mark g b (unsigned_number b numeral);
+    match names_input_type ty with
+      | false -> ty
+      | true  -> type_of_input g b (environment g) (ty - input_type_base) 32
+        (node_start b numeral)
+  )
+
+// Between constructs_base and loan_passed, the mark of a numeral that has the type of an
+// input, whose node it adds. Each instance of the function gives the input its own.
+let input_type_base := 3221225472
+
+let names_input_type : u32 -> bool :=
+  | ty -> ty - input_type_base < 16777216
+
+// The type that the arguments gave the input at name, in this row or in that of a
+// function around the clause that the row starts with.
+let type_of_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row name left at -> (
+    let known := row - 1 < environment_open - 1;
+    let ty    := match known with
+      | true  -> function_input g (row_record row) (name + 2) 0
+      | false -> 0;
+    let clause := match known with
+      | true  -> clause_key g b (row_record row)
+      | false -> 0;
+    match true with
+      | _ when 0 < ty     -> ty
+      | _ when clause = 0 -> lacking g lacking_instance at
+      | _ when left = 0   -> lacking g lacking_instance at
+      | _ -> (
+        let shape := shape_of (load_word g (row_record row + 4));
+        type_of_input g b (load_word g (shape + 4)) name (left - 1) at
+      )
+  )
 
 // The type that the bits of a numeral have when the program is written. A numeral that
 // makes a value of a type of its own, as yen, has the bits of what yen holds. Its mark
@@ -192,7 +226,10 @@ let expect_within : bytes -> bytes -> u32 -> u32 -> u32 :=
         | true  -> put (b, node + 2, type_mark g ty (node_start b node))
         | false -> 0
       | _ when numeral_node b node ->
-        put (b, unsigned_number b node + 2, type_mark g ty (node_start b node))
+        match names_input_type (noted_mark g b (unsigned_number b node)) with
+          | true  -> 0
+          | false ->
+            put (b, unsigned_number b node + 2, type_mark g ty (node_start b node))
       | _ when ty = type_word -> 0
       | _ when open_operand b node ->
         lacking g lacking_expression (node_start b node)

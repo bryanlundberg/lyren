@@ -358,31 +358,51 @@ before taking it apart. The binding stays monomorphic. See
 ## A number that the calls fix
 
 The number of `n` in `let dbl := | n m -> n * 2` stays open past the end of `dbl`, see
-hold_numbers in [told_inputs.lyr](told_inputs.lyr). A call may stand before or behind the
-declaration, and its argument or its result fixes the number. So does a number that only
-the result has, as in `let one := | x -> 1`. No declaration gives such a number its
-default, and a numeral that meets it, as `3` in `dbl 3 true`, stays open with it. Once
-the unit was read, close_held checks the digits of every numeral against the type found.
-See [INF.NAME.209–228](../.x/tests/inference/names/numbers.lyr).
+hold_numbers in [told_inputs.lyr](told_inputs.lyr). Each use copies it, so the
+arguments, or what stands around the call, choose a width for that call alone. A call
+may stand before or behind the declaration. Behind the last declaration,
+[number_uses.lyr](number_uses.lyr) reads all uses of the unit. If they agree, the
+number is that type, as if the source had written it. If they differ, it becomes a type
+parameter with the name of its input, and the later stages make an instance for each
+type. A function that hands its number on, as `let quad := | n m -> dbl (dbl n m) true`,
+hands on the width of its own call. See
+[INF.NAME.209–228](../.x/tests/inference/names/numbers.lyr) and
+[INF.NAME.619–633](../.x/tests/inference/names/widths.lyr).
 
 | Uses of `dbl` | Verdict |
 | --- | --- |
-| `dbl (u32 3) true` and `dbl 4 "b"` | Accepted, with a letter for `m` at each call |
+| `dbl (u8 200) true` and `dbl (u16 200) "b"`, also [from two declarations](../../tests/next/untyped/widths.lyr) | Accepted, with 144 and 400 |
+| `dbl (u32 3) true` and `dbl 4 "b"` | Accepted. The second call takes the only width of the others |
+| `dbl 200 true`, `dbl (u8 3) true` and `dbl (u16 3) true` | `unsupported generic` at the first one, since [either width](../../tests/soundness/types/number_width_unchosen.lyr) would do |
 | `dbl true true` | A type error at the first `true` |
 | None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width, also [behind a free input](../../tests/next/untyped/behind.lyr) or [behind a let](../../tests/soundness/types/number_behind_let.lyr) |
-| `dbl (u32 3) true` and `dbl (u16 4) true` | `unsupported generic`, also from two declarations |
 | `dbl (u32 3) true` and `u8 300`, in any order | A type error at `300`, which has nothing to do with `dbl` |
 
-Full Lyren generalizes the number, so the third and the fourth row are limits of this
-checker and no type errors. All uses share one number here. The type found for it has a
-record of its own, see stand_for in [numerals.lyr](numerals.lyr), and whatever takes its
-type from there has that record. So where [such a type](../../tests/soundness/types/number_held_tied.lyr)
-meets another width, a second use is never taken for a mistake, while numbers
+Each numeral of the body has to fit the type of each use. In `let far := | n -> n + 300`
+the call `far (u8 1)` is a type error at `far`, also where
+[another function](../../tests/soundness/types/number_width_hidden.lyr) hands the `u8`
+on. A numeral of one use that took its width from another use is `unsupported generic`
+instead, since full Lyren would not join the two, see
+[number_held_past_range](../../tests/soundness/types/number_held_past_range.lyr).
+
+Several types are still `unsupported generic` in these cases:
+
+- Only the result has the number, as in
+  [`let start := | m -> 200`](../../tests/soundness/types/number_width_result.lyr). A
+  stage finds the type of a numeral at the input, see [answers.lyr](answers.lyr).
+- The input is no plain name, or a check in the body needs one width for a layout, a
+  range or a proof, see needs_width.
+- One of the types is `nat`, `int` or another one without a fixed width.
+- A local names the function once, as `f` in `let f := dbl;`. A local that is no clause
+  value has one type for all its uses.
+
+Copies of one use have a record of their own, see stand_for in
+[numerals.lyr](numerals.lyr), and whatever takes its type from there has that record. So
+where [such a type](../../tests/soundness/types/number_held_tied.lyr) meets another
+width, the choice of another use is never taken for a mistake, while numbers
 [apart from it](../../tests/soundness/types/number_held_apart.lyr) are compared as ever.
 The number of a local function has such a record as well, so in `let next := | n -> n + 1`
 its uses [excuse no other numeral](../../tests/soundness/types/number_local_apart.lyr).
-A numeral out of the range of the number found is `unsupported generic` for the same
-reason, see [number_held_past_range](../../tests/soundness/types/number_held_past_range.lyr).
 A computation with an open number asks for a fixed width, so no call makes it a `nat`,
 whose product would allocate after the effects were read, see
 [number_held_requests](../../tests/soundness/types/number_held_requests.lyr). A function
@@ -391,9 +411,9 @@ that calls itself, or whose uses only suggest the number, still needs the writte
 A numeral in a pattern also leaves its width to the calls of a declaration. In
 `let wrap := | 0xff -> 0 | n -> n + 1`, calling `wrap (u8 254)` makes the input a byte.
 [The cases](../.x/tests/types/clauses/numbers.lyr) also exercise a negative pattern,
-a value above the range of `u32` and a guard before the first numeral. The width
-is shared by all calls, as for a number in the body. A constructor alone still lets
-each call choose the type of its payload.
+a value above the range of `u32` and a guard before the first numeral. Each call
+chooses the width, as for a number in the body, and a constructor alone lets it
+choose the type of its payload.
 
 A character pattern tells the input of a declaration its type, even in
 a guard before that pattern. In a [match](guards.md), a character
