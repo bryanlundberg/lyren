@@ -176,6 +176,72 @@ let build_wide : bytes -> bytes -> bytes -> u32 :=
     0
   )
 
+// The two filters that lower a program to a module of Coda, as the script DIR/NAME.
+let build_coda : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let _ := build_wide dir "lyren/coda/coda.files"   (append_bytes name "-coda");
+    let _ := build_wide dir "lyren/coda/finish.files" (append_bytes name "-finish");
+    pipe_coda dir name
+  )
+
+// A pipe ends as its last filter does. coda_finish passes on what next_coda refuses.
+let pipe_coda : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let tool := append_bytes dir name;
+    let head := append_bytes (append_bytes "#!/bin/sh\n" tool) "-coda | ";
+    let text := append_bytes (append_bytes head tool) "-finish\n";
+    let fd   := checked (open_file tool 577 448) tool;
+    let _    := write_part fd text 0 (size text);
+    checked (host_close fd) tool
+  )
+
+// Build DIR/NAME from those filters as DIR/FROM has them, with another text in one place
+// of each that has the old one.
+let change_coda : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir from old new name -> (
+    let front := change_half dir from old new name "-coda";
+    let back  := change_half dir from old new name "-finish";
+    let _ := require (0 < front + back) (append_bytes "nothing to change for " name);
+    pipe_coda dir name
+  )
+
+// Say whether the half has the old text.
+let change_half : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir from old new name half -> (
+    let leaf  := append_bytes (append_bytes from half) ".lyr";
+    let own   := append_bytes name half;
+    let found := has_text dir leaf old;
+    let unit  := match found with
+      | 0 -> write_edited dir leaf ""  ""  own
+      | _ -> write_edited dir leaf old new own;
+    let _ := compile_wide dir unit own;
+    found
+  )
+
+// Search in a process of its own, for the memory.
+let has_text : bytes -> bytes -> bytes -> u32 :=
+  | dir leaf wanted -> (
+    let pid := checked (host_fork 0) "search fork";
+    match pid with
+      | 0 -> (
+        let text := append_bytes dir leaf |> load_within wide_unit_room;
+        let code := match has_part text wanted 0 with
+          | true  -> 1
+          | false -> 0;
+        process_exit code
+      )
+      | _ -> match wait_process pid with
+        | failed _   -> fail "no search for a text\n"
+        | signaled _ -> fail "the search for a text stopped\n"
+        | exited n   -> n
+  )
+
+let has_part : bytes -> bytes -> u32 -> bool :=
+  | text wanted i -> match i with
+    | _ when size text < i + size wanted -> false
+    | _ when stands_at text wanted i 0   -> true
+    | _                                  -> has_part text wanted (i + 1)
+
 let join_tool : bytes -> bytes -> bytes -> bytes :=
   | dir path name -> append_bytes dir (append_bytes name ".lyr") |> join_unit path
 

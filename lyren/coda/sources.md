@@ -6,10 +6,11 @@ The printer shares [runtime_marks.lyr](../generate/runtime_marks.lyr) with the
 observer. Both consume validated text. Joining the UTF-8 scanner and pattern
 search here exhausted the wide C0 instruction table after
 [#8228](https://github.com/ubugeeei-prod/lyren/pull/8228), since C0 counts unused
-functions too. The line `--used` in [coda.files](coda.files) leaves them out of the unit
-now, see [Room for next_coda](README.md#room-for-next_coda).
+functions too. The line `--used` in [coda.files](coda.files) and
+[finish.files](finish.files) leaves them out of each unit now, see [Room for next_coda](README.md#room-for-next_coda).
 
-[coda.files](coda.files) lists the sources in binding order:
+[parts.files](parts.files) lists the sources of both filters in binding order. Behind them
+stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `coda_finish`:
 
 1. [memory.lyr](memory.lyr) sets the 10 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
@@ -364,3 +365,6 @@ now, see [Room for next_coda](README.md#room-for-next_coda).
     [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
     operation of [builder.lyr](builder.lyr) needs a line in `wire2_code.lyr`, or in
     `wire2_lanes.lyr` if it is about vectors.
+44. [state.lyr](state.lyr) hands the tables of `next_coda` to `coda_finish`. A table that
+    [output.lyr](output.lyr) or [builder.lyr](builder.lyr) gives a new place goes along
+    without a change there.

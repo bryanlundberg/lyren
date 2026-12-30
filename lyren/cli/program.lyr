@@ -197,8 +197,8 @@ let program_input : bytes -> u32 -> native_room -> [u32] :=
       | 77 -> call_tools 47 0 0 0
       | _  -> 0;
     let base := match host with
-      | 69 -> ["next_coda", "lift", optimize_tool, linux_tool]
-      | 77 -> ["next_coda", "lift", optimize_tool, macos_tool]
+      | 69 -> ["next_coda", "coda_finish", "lift", optimize_tool, linux_tool]
+      | 77 -> ["next_coda", "coda_finish", "lift", optimize_tool, macos_tool]
       | _  -> [];
     let direct := match should_separate files source with
       | true  -> ["coda_link", "next_split", ..base]
@@ -415,28 +415,41 @@ let native_aim : u32 -> unit_aim :=
     | 77 -> for_program
     | _  -> for_value
 
-// A native program has a second compiler. The direct one can spend its
-// budget before writing anything or during the final Wire write. Only its
-// own complete fuel line and exit 1 identify that limit. The 10 MiB in
-// ../coda/memory.lyr give it 50 billion steps on both native hosts.
+// A native program has a second compiler, which is next_coda and coda_finish behind it.
 let direct_program : bytes -> [u32] -> direct_result :=
-  | request texts -> (
+  | request texts -> match direct_step "next_coda" request texts with
+    | direct_object state -> direct_step "coda_finish" "" [state]
+    | direct_skipped why  -> match why with
+      | direct_refused (_, verdict) -> match asks_for_depth request verdict with
+        | true  -> direct_program (deep_request request) texts
+        | false -> direct_skipped why
+      | _                           -> direct_skipped why
+
+// Each can spend its budget before writing anything or during the final Wire write. Only
+// its own complete fuel line and exit 1 identify that limit. The 10 MiB in
+// ../coda/memory.lyr give it 50 billion steps on both native hosts.
+let direct_step : bytes -> bytes -> [u32] -> direct_result :=
+  | unit request texts -> (
     let err := scratch_file 0;
-    let tool_run (pid, dst) := start_tool_onto "next_coda" request texts err;
+    let tool_run (pid, dst) := start_tool_onto unit request texts err;
     let status := io_result (host_wait pid);
     let reply  := read_fd dst;
     let reason := read_fd err;
     match status with
-      | 256 when spent_program reply reason -> direct_skipped direct_out_of_fuel
+      | 256 when spent_program unit reply reason -> direct_skipped direct_out_of_fuel
       | _ -> (
         let _ := log reason;
         match status with
           | 0 -> direct_object reply
-          | _ -> match asks_for_depth request reply with
-            | true  -> direct_program (deep_request request) texts
-            | false -> coda_refusal "next_coda" reply
+          | _ -> coda_refusal unit reply
       )
   )
+
+// The same for a caller that has no other way.
+let coda_module : bytes -> [u32] -> filter_end :=
+  | request texts -> match ask "next_coda" request texts with
+    | finished state  -> ask "coda_finish" "" [state]
+    | stopped verdict -> stopped verdict
 
 // Only a program with frames and a recursion that nothing bounds has to count its calls, and
 // next_coda knows that at the end. So it answers with a word of its own, and gets the
@@ -454,10 +467,11 @@ let deep_request : bytes -> bytes :=
     | 77 -> "PMR"
     | _  -> "PER"
 
-let direct_fuel := "next_coda: Out of fuel after 50 billion steps\n"
+let direct_fuel : bytes -> u32 :=
+  | unit -> append (literal unit) (literal ": Out of fuel after 50 billion steps\n")
 
-let spent_program : u32 -> u32 -> bool :=
-  | reply reason -> match matches reason direct_fuel with
+let spent_program : bytes -> u32 -> u32 -> bool :=
+  | unit reply reason -> match same reason (direct_fuel unit) with
     | false -> false
     | true  -> (
       let magic := literal "CODA\r\n\x1a\n";

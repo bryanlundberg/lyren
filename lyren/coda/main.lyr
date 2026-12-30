@@ -51,25 +51,8 @@ let main : u32 -> u32 :=
       | _ when mode = mode_jspi -> jspi_run b e o f first own_mod
       | _ when world_asked o    -> coda_run_world b e o f first own_mod
       | _                       -> coda_run_library b e o f first;
-    let _ := match load_word o out_used_off = out_text_limit with
-      | true  -> exhausted e limit_steps 0
-      | false -> 0;
-    let _ := match verdict e with
-      | 0 -> w2_prepare b e o f
-      | _ -> 0;
-    let js  := load_word o out_abi_off = 2;
-    let map := match verdict e with
-      | 0 when 0 < load_word o out_abi_off -> core_abi b e o f
-      | _                                  -> [];
-    let types := match verdict e with
-      | 0 when js -> js_declarations b e o f
-      | _         -> [];
     match verdict e with
-      | 0 when world_asked  o   -> world_flush o f
-      | 0 when core_library o   -> core_flush o f map types
-      | 0 when mode = mode_jspi -> jspi_flush o f
-      | 0 when mode = mode_gpu  -> gpu_flush b e o f
-      | 0 -> w2_write_module o f
+      | 0 -> state_write b e o f (mode, first, own_mod)
       | _ -> (
         let _ := coda_print_verdict e;
         write 256
@@ -83,13 +66,7 @@ let coda_run_library : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ when gpu_asked f    -> unsupported e missing_gpu        0
       | _ when core_library o -> unsupported e missing_export     0
       | _                     -> unsupported e missing_expression 0
-    | _ -> (
-      let _ := coda_emit_module b e o f first;
-      match true with
-        | _ when elaborate_failed e -> 0
-        | _ when core_library o     -> core_finish b e o f
-        | _                         -> 0
-    )
+    | _                                     -> coda_emit_module b e o f first
 
 let coda_run_program : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o f first own_mod -> match true with
@@ -299,28 +276,6 @@ let coda_register_fn :
       )
   )
 
-let coda_alloc_mangled : bytes -> bytes -> bytes -> u32 :=
-  | b e o -> (
-    let start := load_word o out_mangle_off;
-    let _     := match start with
-      | 0 -> coda_reserve_mangled b e o 0
-      | _ -> 0;
-    let k := coda_free_mangled o start;
-    let _ := store_word o out_mangle_off (k + 1);
-    2 + k
-  )
-
-let coda_is_public : bytes -> u32 -> bool :=
-  | b decl -> (
-    let group := coda_scope_group b decl;
-    match group with
-      | 0 -> false
-      | _ -> (
-        let scope := first_child b group;
-        opposite (coda_spells_self b (node_start b scope) (node_end b scope))
-      )
-  )
-
 let coda_emit_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f first -> (
     let _ := coda_emit_exports   b e o first;
@@ -331,12 +286,9 @@ let coda_emit_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> dr_emit_all_drop_fns b e o f;
-    let _ := match elaborate_failed e with
-      | true  -> 0
-      | false -> fr_compute_room e o f false;
     match elaborate_failed e with
       | true  -> 0
-      | false -> coda_emit_all_helpers b e o f
+      | false -> fr_compute_room e o f false
   )
 
 let coda_emit_exports : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -399,19 +351,6 @@ let coda_lower_instance : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := coda_lower_function b e o f (inst_fn_base + inst_idx) ty clause at;
     let _ := coda_subst_clear e;
     inst_set_cur f 0
-  )
-
-let coda_bound_name : bytes -> u32 -> u32 :=
-  | b decl -> match coda_scope_group b decl with
-    | 0 -> first_child b decl
-    | _ -> next_sibling b (coda_scope_group b decl)
-
-let coda_scope_group : bytes -> u32 -> u32 :=
-  | b decl -> (
-    let head := first_child b decl;
-    match braced b head with
-      | true  -> head
-      | false -> 0
   )
 
 let coda_lower_decl : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=

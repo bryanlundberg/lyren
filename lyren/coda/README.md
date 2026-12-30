@@ -6,10 +6,12 @@
 printf I | cat - module.lyr > request && lsp_parse < request > tree
 printf M | cat - tree > request && lsp_check < request > marked
 printf C | cat - marked tree > request && lsp_settle < request # accepted
-cat marked tree | next_coda > module.cw
-printf P | cat - marked tree | next_coda > program.cw
+cat marked tree | next_coda | coda_finish > module.cw
+printf P | cat - marked tree | next_coda | coda_finish > program.cw
 coda_dis < module.cw
 ```
+
+The lowering is a pipe of two filters. `next_coda` ([main.lyr](main.lyr)) lowers what the source has and passes its tables on ([state.lyr](state.lyr), no format to keep). `coda_finish` ([finish.lyr](finish.lyr)) reads nothing but these, adds the runtime helpers that the functions call and writes the module. It passes on a refusal of `next_coda` and ends with 1 too, so the pages here say `next_coda` for both. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
 
 `//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
@@ -47,7 +49,7 @@ On Linux x86-64 use `x86_64-linux-none` and `sysv64` ([integers.lyr](../../tests
 
 ## GPU library mode
 
-For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
+For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda | coda_finish > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
 
 ## Wire v2
 
@@ -59,7 +61,7 @@ Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-wa
 
 ## World mode
 
-`printf W | cat - marked tree api.wit | next_coda` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
+`printf W | cat - marked tree api.wit | next_coda | coda_finish` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
 
 ## Room for next_coda
 
@@ -67,10 +69,12 @@ C0 compiles `next_coda` as one unit, for which it emits at most [555,000 instruc
 
 ```bash
 ./x room
-# next_coda: 534771 of 555000 instructions, 20229 free
+# next_coda: 430022 of 555000 instructions, 124978 free
 ```
 
-It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
+It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
+
+A new source needs a line in [parts.files](parts.files), which both units take. Code that only `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`, which has more room left. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
 
 ## Refusals
 
@@ -171,6 +175,6 @@ For 32/64-bit `simd.lane` of `simd.splat` (optionally through an unshared `simd.
 
 ## Files
 
-[sources.md](sources.md) follows [coda.files](coda.files) in binding order. [properties.lyr](properties.lyr) precedes the builder and centralizes per-form semantic allowlists (copyability, zero-size elements, static constants) so unknown forms refuse cleanly. `lower_expr` consults `coda_hands_on`: only loans use `lower_lent` (passing `ref`/`mut` addresses directly without a second owner), while moves (including [parts](parts.lyr)) allocate destination storage via `lower_own_room`. For [cells](../.x/spec/21-resources.md), [lower_cell_write](heap.lyr) saves an array returned by `cell.replace` into a fresh frame slot before storing, whereas `cell.get` points into the cell and copies when taken ([cell_snapshot](../../tests/compiler/coda/next/union_programs.txt): seven 37,449-word arrays fill all 1,048,572 slot bytes; [+1 word/array](../../tests/compiler/coda/next/refusals.txt) fails at the last read; [cell_snapshot_order](../../tests/compiler/coda/next/entry_array_programs.txt) tests pipe write ordering).
+[sources.md](sources.md) follows [parts.files](parts.files) in binding order. [properties.lyr](properties.lyr) precedes the builder and centralizes per-form semantic allowlists (copyability, zero-size elements, static constants) so unknown forms refuse cleanly. `lower_expr` consults `coda_hands_on`: only loans use `lower_lent` (passing `ref`/`mut` addresses directly without a second owner), while moves (including [parts](parts.lyr)) allocate destination storage via `lower_own_room`. For [cells](../.x/spec/21-resources.md), [lower_cell_write](heap.lyr) saves an array returned by `cell.replace` into a fresh frame slot before storing, whereas `cell.get` points into the cell and copies when taken ([cell_snapshot](../../tests/compiler/coda/next/union_programs.txt): seven 37,449-word arrays fill all 1,048,572 slot bytes; [+1 word/array](../../tests/compiler/coda/next/refusals.txt) fails at the last read; [cell_snapshot_order](../../tests/compiler/coda/next/entry_array_programs.txt) tests pipe write ordering).
 
 [Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules (`//coda/graph:verify`), evaluates (`//coda/graph:evaluate`), cross-checks the reference evaluator, compiles to Wasm and Linux x86-64, optimizes, and checks the `semantics_shift` negative control.

@@ -1,0 +1,112 @@
+// What next_coda hands to coda_finish: its tables, once the last function of the source is
+// lowered. README.md tells which of the two does what.
+//
+//   1                      a byte that starts no refusal and no module
+//   mode, first, own_mod   words, see coda_load_input and coda_modules
+//   asks                   a word, not zero if the arenas of the source follow
+//   b, e                   if so, the tree and the types
+//   o, f                   the tables of the module, those of the functions
+//
+// An arena is a list of runs: how many zero words stand in front, how many words follow,
+// and these. A run without words ends it. A fresh arena is all zero, so the reader puts
+// every table back to its place. Nobody has to list the tables here. What builder.lyr
+// needs for a single function stays out, since each helper starts with ir_reset.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, size)
+
+let state_write : bytes -> bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 :=
+  | b e o f (mode, first, own_mod) -> (
+    let asks := state_asks o mode;
+    let _    := write 1;
+    let _    := write_word mode;
+    let _    := write_word first;
+    let _    := write_word own_mod;
+    let _    := write_word asks;
+    let _    := match asks with
+      | 0 -> 0
+      | _ -> (
+        let _ := state_runs b 0 (size b);
+        state_runs e 0 (size e)
+      );
+    let _ := state_runs o 0 (size o);
+    state_runs f ir_arena_size (size f)
+  )
+
+// The names and types of the source are still asked for in what a host reads, and in the
+// imports of C. An ordinary program and a library go without them.
+let state_asks : bytes -> u32 -> u32 :=
+  | o mode -> match mode with
+    | _ when mode = mode_program -> load_word o c_count
+    | _ when mode = mode_library -> load_word o c_count
+    | _                          -> 1
+
+// Write the runs from i on. The size of an arena is a multiple of four.
+let state_runs : bytes -> u32 -> u32 -> u32 :=
+  | arena i stop -> (
+    let start := state_nonzero arena i     stop;
+    let end   := state_zeros   arena start stop;
+    let _     := write_word ((start - i)     / 4);
+    let _     := write_word ((end   - start) / 4);
+    let _     := write_arena_bytes arena start end;
+    match start = stop with
+      | true  -> 0
+      | false -> state_runs arena end stop
+  )
+
+let state_nonzero : bytes -> u32 -> u32 -> u32 :=
+  | arena i stop -> match true with
+    | _ when stop < i + 4          -> stop
+    | _ when load_word arena i = 0 -> state_nonzero arena (i + 4) stop
+    | _                            -> i
+
+// A run ends in front of two zero words, which cost as much as a new one.
+let state_zeros : bytes -> u32 -> u32 -> u32 :=
+  | arena i stop -> match true with
+    | _ when stop < i + 8 -> stop
+    | _ when load_word arena i + load_word arena (i + 4) = 0 ->
+      match load_word arena i with
+        | 0 -> i
+        | _ -> state_zeros arena (i + 4) stop
+    | _ -> state_zeros arena (i + 4) stop
+
+// Whether the input is a state. Anything else is what next_coda says instead of one, so it
+// goes on as it is, and a pipe of the two answers as one filter.
+let state_read : bytes -> bytes -> bytes -> bytes -> (u32, u32, u32) :=
+  | b e o f -> match read 0 with
+    | 1    -> (
+      let mode    := read_image_word 0;
+      let first   := read_image_word 0;
+      let own_mod := read_image_word 0;
+      let _       := match read_image_word 0 with
+        | 0 -> elaborate_reset e
+        | _ -> (
+          let _ := state_fill b 0;
+          state_fill e 0
+        );
+      let _ := state_fill o 0;
+      let _ := state_fill f ir_arena_size;
+      (mode, first, own_mod)
+    )
+    | byte -> (state_pass byte, 0, 0)
+
+let state_pass : u32 -> u32 :=
+  | byte -> match byte < 256 with
+    | false -> write 256
+    | true  -> (
+      let _ := write byte;
+      state_pass (read 0)
+    )
+
+let state_fill : bytes -> u32 -> u32 :=
+  | arena i -> (
+    let start := i + read_image_word 0 * 4;
+    let end   := start + read_image_word 0 * 4;
+    match start = end with
+      | true  -> 0
+      | false -> (
+        let _ := read_image_bytes arena start end;
+        state_fill arena end
+      )
+  )
