@@ -1,0 +1,109 @@
+// A goal about the bits of two numbers. Tono knows sums and products, and what it hears
+// of x | y and x ^ y is a sum, which is too much for x ^ 1 < 4 where x < 4. But the bits
+// from m on are those of x if y is below 2^m. So where the goal ends at a multiple of
+// 2^m, the result is below it if x is. If both are below a power of two, so is the result.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, slack)
+let env.package.facts
+let env.package.facts.(exact, in_doubt, not_asked, rounded)
+let env.package.search
+let env.package.search.(
+  below_number, below_power, below_value, goal, prover, subject, value_at,
+)
+let env.package.steps
+let env.package.steps.(
+  below, computed, crossed, difference, free, halved, joined, masked, number, pair,
+  product, quotient, remainder, residue, shifted, sum, truncated, unread,
+)
+
+// Whether the subject is below what the goal names, also by the bits of its operands.
+let {package} proves_below : prover -> subject -> goal -> bool :=
+  | tools about g -> match search.proves tools about g with
+    | true  -> true
+    | false -> (
+      let p := search.steps_of tools;
+      match about with
+        | value_at step -> match end_of p g with
+          | 0   -> false
+          | end -> bits_end tools step end
+        | _             -> false
+    )
+
+// The number at which a goal ends, if it is one below 2^31, or zero. From there on the
+// word of a numeral may stand for a number below zero.
+let end_of : bytes -> goal -> u32 :=
+  | p g -> match g with
+    | below_number n   -> n
+    | below_power  n   -> match n < 31 with
+      | true  -> two_to n 1
+      | false -> 0
+    | below_value step -> match steps.is_number p step with
+      | false -> 0
+      | true  -> match steps.first p step < 2147483648 with
+        | true  -> steps.first p step
+        | false -> 0
+    | _                -> 0
+
+let two_to : u32 -> u32 -> u32 :=
+  | n value -> match n with
+    | 0 -> value
+    | _ -> two_to (n - 1) (value * 2)
+
+let ends : prover -> u32 -> u32 -> bool :=
+  | tools step end -> match search.proves tools (value_at step) (below_number end) with
+    | true  -> true
+    | false -> bits_end tools step end
+
+// Only the bits of two numbers that are not below zero are exact, see naturals in
+// goals.lyr. A numeral is the second operand, see compute in steps.lyr.
+let bits_end : prover -> u32 -> u32 -> bool :=
+  | tools step end -> (
+    let p     := search.steps_of tools;
+    let left  := steps.first  p step;
+    let right := steps.second p step;
+    let room  := match slack () < 32 with
+      | true  -> false
+      | false -> merges p step;
+    match room with
+      | false -> false
+      | true  -> match steps.is_number p right with
+        | true  -> below_multiple tools left (steps.first p right) end
+        | false -> (
+          let most := power_within end 1;
+          match ends tools left most with
+            | false -> false
+            | true  -> ends tools right most
+        )
+  )
+
+// Whether x is below a multiple of a power of two that is above the numeral n, and that
+// multiple is at most the end.
+let below_multiple : prover -> u32 -> u32 -> u32 -> bool :=
+  | tools x n end -> match n < end with
+    | false -> false
+    | true  -> match end - end % power_above n 1 with
+      | 0    -> false
+      | most -> ends tools x most
+
+let merges : bytes -> u32 -> bool :=
+  | p step -> match steps.value_kind p step with
+    | computed -> match facts.standing_of p step with
+      | exact -> match steps.operation_of p step with
+        | joined  -> true
+        | crossed -> true
+        | _       -> false
+      | _     -> false
+    | _        -> false
+
+// The least power of two above a number below 2^31, from the given one on.
+let power_above : u32 -> u32 -> u32 :=
+  | n power -> match n < power with
+    | true  -> power
+    | false -> power_above n (power * 2)
+
+// The greatest power of two that is at most the number, from the given one on.
+let power_within : u32 -> u32 -> u32 :=
+  | n power -> match n / 2 < power with
+    | true  -> power
+    | false -> power_within n (power * 2)

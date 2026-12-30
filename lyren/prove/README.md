@@ -35,6 +35,7 @@ filter](../elaborate/README.md) links it, writes the steps of a declaration in
 | [session.lyr](session.lyr) | The facts and the statement of a question in these words |
 | [search.lyr](search.lyr) | The search for one goal |
 | [claims.lyr](claims.lyr) | Whether a statement holds that a call owes |
+| [bitwise.lyr](bitwise.lyr) | Whether `x \| y` or `x ^ y` is below a number by the bits of `x` and `y` |
 | [goals.lyr](goals.lyr) | The answers: proved, refuted or open |
 
 ## Steps
@@ -109,6 +110,13 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   below zero then. If only the mask `k` is proved not to be below zero, `x & k` still
   lies between 0 and `k`. A numeral is a mask on either side, and another number only as
   the right operand.
+- Such a sum is too much for `x ^ 1 < 4` where `x < 4`. If Tono finds no proof that
+  `x | y` or `x ^ y` is below a numeral `n`, [bitwise.lyr](bitwise.lyr) asks about the
+  operands. A numeral `y` below `2^m` changes no bit from `m` on, so it is enough that
+  `x` is below the last multiple of `2^m` up to `n`. For another `y`, both have to be
+  below the last power of two up to `n`. This serves an index, a conversion and `<` in
+  a condition, for a value that is `x | y` or `x ^ y` itself. In `(x ^ 1) + 4` only
+  the bounds above are known.
 
 That two values are not equal gives no order, so the search has no use for such a fact. It
 shows the same statement about the same two values, and nothing else.
