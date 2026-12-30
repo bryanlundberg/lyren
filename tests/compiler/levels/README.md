@@ -10,7 +10,7 @@ scan, the checker core, the specializer and the CLI entry, compiled by the
 [binders.lyr](../evidence/binders.lyr) supplies the helpers that run it.
 
 Before the corpus replay, request D checks the level diagnostics for
-nested inputs and first components at the 32-node preview limit. These
+nested inputs, first components and flat tuples at the 32-node limit. These
 controls have no case IDs and do not enter the level listing.
 
 [reader.lyr](reader.lyr) reads each shard as data and runs nothing. It
