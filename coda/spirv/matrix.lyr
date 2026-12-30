@@ -1,9 +1,9 @@
-// An 8 by 8 workgroup tile in row-major storage. Lane (i,j) loads
-// A[i,k+j] and B[k+i,j], then computes eight terms for C[i,j].
+// Row-major matrix products with either a shared square tile or
+// a register accumulator per lane on the longer output axis.
 let env.core.bool.(true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
-let env.package.spirv.kernel.(index, uint)
+let env.package.spirv.kernel.(index, uint, zero)
 
 let env.package.spirv.integers.(
   lit, add, left, right, common, less, both, binary, cast,
@@ -16,7 +16,54 @@ let env.package.spirv.workgroup.(
 
 let env.package.spirv.plan
 
+let env.package.spirv.schedule
+
 let {pub} tile : bytes -> u32 :=
+  | b -> match schedule.layout b with
+    | 0 -> square b
+    | k -> strip b k
+
+// A lane owns one output. Along a row the left operand is uniform,
+// along a column the right operand is. No intermediate tile escapes.
+let strip : bytes -> u32 -> u32 :=
+  | b layout -> (
+    let m := lit b (plan.a     b);
+    let k := lit b (plan.b_dim b);
+    let n := lit b (plan.c     b);
+    let (i, j, valid) := match layout with
+      | 1 -> (row b, index, less b index n)
+      | _ -> (index, row b, less b index m);
+    let start := multiply b i k;
+    let value := match plan.b_dim b with
+      | depth when depth < 5 -> unroll b start j n valid 0 depth zero
+      | _ -> (
+        let h    := begin b k;
+        let term := product b start j n valid (h + 1);
+        let _    := finish b h (lit b 1) (add b (h + 2) term);
+        h + 2
+      );
+    write_if b 2 (add b (multiply b i n) j) valid value
+  )
+
+let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start j n valid r -> (
+    let a := padded b 0 (add b start r) valid;
+    let d := padded b 1 (add b (multiply b r n) j) valid;
+    multiply b a d
+  )
+
+let unroll : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start j n valid r end sum -> match r with
+    | _ when r = end -> sum
+    | _ -> (
+      let term := product b start j n valid (lit b r);
+      let next := match r with
+        | 0 -> term
+        | _ -> add b sum term;
+      unroll b start j n valid (r + 1) end next
+    )
+
+let square : bytes -> u32 :=
   | b -> (
     let m      := lit b (plan.a     b);
     let k      := lit b (plan.b_dim b);

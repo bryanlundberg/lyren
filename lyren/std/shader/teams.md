@@ -49,7 +49,10 @@ the export and proves the required loop properties.
 - `exchange_lanes (n, rows, mask)` requires an identity. Each group of 64
   reads its XOR peers. Missing peers supply zero.
 - `matrix_product (m, k, n)` requires multiplication. The example requests
-  a 9 × 11 by 11 × 17 native float product.
+  a 9 × 11 by 11 × 17 native float product. For integer products,
+  `analyze_primitive` describes the [dispatch layout](../../../coda/spirv/teams.md#matrix-schedules).
+  Read its dimensions from the record. Standalone matrix shaders keep
+  the original 8 × 8 tile.
 - `vectorize n` maps a straight-line expression four elements at a time.
 - `offload n` requires a [GPU library](#offload-an-ordinary-loop) and
   selects a vector map or reduction for a recognized word loop.

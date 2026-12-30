@@ -33,7 +33,7 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | `exchange n r mask name` | identity | r × n | r × n | n × r |
 | `sum n r 1 name` | addition | r × n | r | 64 × r |
 | `scan n r 1 name` | addition | r × n | r × n | 64 × r |
-| `matmul m k n name` | multiplication | m × k, k × n | m × n | 64⌈n/8⌉ × ⌈m/8⌉ |
+| `matmul m k n name` | multiplication | m × k, k × n | m × n | [by schedule](#matrix-schedules) |
 | `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
 | `auto n 1 1 name` | word loop | see below | n or 1 | ⌈n/4⌉ or 64 × 1 |
 
@@ -68,7 +68,7 @@ operation needs synchronization across workgroups.
   distances down to 1. Only lane zero writes the result. A scan combines successively
   longer prefixes at doubling distances and adds the carry from the
   previous chunk. Lane 63 supplies the next carry.
-- [Matrix multiplication](matrix.lyr) loads an 8 × 8 tile of each input
+- For square tiles, [matrix multiplication](matrix.lyr) loads an 8 × 8 tile of each input
   per step of the inner dimension. Lane (i,j) computes one result using two
   four-element vector products or native `OpDot` instructions per step.
 - [Vector maps](vectors.lyr) group four consecutive scalars per invocation.
@@ -105,6 +105,34 @@ of 12 submissions after three warmups, waiting for queue idle each time.
 Use a separate recording for each shader, with no transfers in the timed
 region. At 64 words and 8,192 rows the sum was about 157 µs in both and
 the scan went from 168 to 171 µs. These timings depend on the device.
+
+### Matrix schedules
+
+`AP` reports the schedule for `DP`. Use the launch dimensions in the
+returned record. A standalone shader (`KP` or `KF`) always uses the
+original 8 × 8 mapping, as does a native float dispatch.
+
+| Schedule | Width × height | Output per workgroup |
+| --- | --- | --- |
+| `matrix-8x8` | 64⌈n/8⌉ × ⌈m/8⌉ | 8 rows × 8 columns |
+| `matrix-1x64` | n × m | 64 adjacent columns |
+| `matrix-64x1` | m × n | 64 adjacent rows |
+
+For an integer result with at most four rows or columns, compare the
+workgroup counts after rounding up each dimension. Switch to a strip
+along the longer axis only if it halves the number of groups or better.
+Keep the square tile for k above 256, and for strided reads across
+several output columns when k exceeds 8. Strips accumulate one output
+per lane with no shared storage or barriers. Expand up to four terms
+inline. Otherwise use a loop over k.
+
+For calibration, compare both layouts on the same matrices using the
+[timing procedure above](#row-schedules) with 10 rounds of 8 submissions.
+On Apple M4 Max, `DP matmul 1 1 262144 times` took 512 → 162 µs and
+`DP matmul 65536 8 4 times` took 221 → 172 µs. Forcing a strip on
+`65536 16 4` instead took 199 → 226 µs and on `256 256 256` took
+410 → 692 µs. Both keep the square schedule. The choice is a static
+heuristic. Check other devices before changing it.
 
 ## Recognizing a loop
 
