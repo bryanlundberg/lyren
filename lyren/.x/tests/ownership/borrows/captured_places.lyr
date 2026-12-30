@@ -1,9 +1,11 @@
 // MEM.BORROW - chapter 26, Borrow checking, and chapter 28, Functions: a clause value
 // that a local holds keeps a loan of each place that it reads or writes for as long as
 // the local may still run. A write beside those places is free. A write into one, or a
-// second clause value that may write the same place, conflicts with the loan. These
-// are the computation_split and computation_overlap scenarios of
-// lyren/.x/tests/computation/README.md, which S0 cannot run.
+// second clause value that may write the same place, conflicts with the loan. So does
+// a read of a place that the clause value writes before its last call. These are the
+// computation_split and computation_overlap scenarios of
+// lyren/.x/tests/computation/README.md, which S0 cannot run, and nll_capture of
+// lyren/.x/tests/destruction/README.md.
 
 // The clause value reads p.left, and main writes p.right beside it.
 let read_beside_write := (
@@ -117,4 +119,93 @@ let writes_apart := (
     verdict := accept,
   ),
   execute := (status := pass, value := "(2, 12)", native := pass),
+)
+
+// bump still has to write p.left, so main may not read it before that call.
+let read_before_write := (
+  id := "MEM.BORROW.678",
+  source := raw """
+    let pair := (
+      left  : u32,
+      right : u32
+    )
+
+    let main :=
+      | () -> (
+        let p : pair := mut (pair (left := 1, right := 2));
+        let bump :=
+          | () -> (
+            p.left := p.left + 10;
+          );
+        let seen := p.left;
+        bump ();
+        seen + p.left
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 13, text := "p.left;"),
+    message := "bump still writes p.left, and its last call comes after this read.",
+  ),
+)
+
+// After the last call of bump, p.left is free to read again.
+let read_after_write := (
+  id := "MEM.BORROW.679",
+  source := raw """
+    let pair := (
+      left  : u32,
+      right : u32
+    )
+
+    let main :=
+      | () -> (
+        let p : pair := mut (pair (left := 1, right := 2));
+        let bump :=
+          | () -> (
+            p.left := p.left + 10;
+          );
+        bump ();
+        let seen := p.left;
+        seen + p.right
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "13", native := pass),
+)
+
+// p.right lies beside what bump writes, so main may read it before the call.
+let read_beside_writer := (
+  id := "MEM.BORROW.680",
+  source := raw """
+    let pair := (
+      left  : u32,
+      right : u32
+    )
+
+    let main :=
+      | () -> (
+        let p : pair := mut (pair (left := 1, right := 2));
+        let bump :=
+          | () -> (
+            p.left := p.left + 10;
+          );
+        let other := p.right;
+        bump ();
+        other + p.left
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "13", native := pass),
 )
