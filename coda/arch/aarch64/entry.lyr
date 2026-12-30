@@ -38,7 +38,7 @@ let env.package.arch.frame
 let place := 12
 
 // The place of the inputs moves to this register, where none of them comes.
-let inputs := bank.other
+let source := bank.other
 
 // Where the functions go after a trap and without room. Each place has one jump that
 // waits for `exits`, since only the last function tells what a way out has to restore.
@@ -104,7 +104,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
           |> encoder.store b 1 29 place
           |> encoder.sub_pages b 16 encoder.stack 64
           |> encoder.store b 16 29 frame.limit
-          |> encoder.move b inputs 0
+          |> encoder.move b source 0
           |> take b list 0 count
           |> jumps.to_function b branches.call f
           |> encoder.load b 16 29 place
@@ -149,10 +149,8 @@ let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ -> (
       let k    := left - 1;
-      let next := match cells.load b (list + 2 * left) with
-        | 0 -> encoder.load_half b k 0 (2 * k) to
-        | _ -> encoder.load b k 0 k to;
-      arguments b list k next
+      let type := cells.load b (list + 2 * left);
+      fetch b k 0 k type to |> arguments b list k
     )
 
 // Stop at the return and reject every branch, memory access and
@@ -178,16 +176,17 @@ let take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let type := cells.load b (list + 2 + 2 * k);
       let next := match passing.of_input b list k with
         | passing.in_spot spot -> match spot < bank.first_wide with
-          | true  -> fetch b (bank.register_of spot) k type to
+          | true  -> fetch b (bank.register_of spot) source k type to
           | false ->
-            encoder.load_double b (bank.wide_of (spot - bank.first_wide)) inputs k to
+            encoder.load_double b (bank.wide_of (spot - bank.first_wide)) source k to
         | passing.in_memory n  ->
-          fetch b 16 k type to |> steps.hand_over b (bank.passing + n) 16;
+          fetch b 16 source k type to |> steps.hand_over b (bank.passing + n) 16;
       take b list (k + 1) count next
     )
 
-let fetch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b d k type to -> match type % 2 with
+// Both entry paths must discard the upper half of an i32 before a zext.
+let fetch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d inputs k type to -> match type % 2 with
     | 0 -> encoder.load_half b d inputs (2 * k) to
     | _ -> encoder.load b d inputs k to
 
