@@ -341,6 +341,7 @@ let coda_next_check : u32 -> u32 -> u32 :=
         let _ := way_is through_coda way;
         let _ := foreign_calls dir driver (is_x64_elf (buffer bin));
         let _ := staged_number dir driver;
+        let _ := direct_list dir driver;
         let _ := match is (slice bin 0 4) "\x7fELF" with
           | false -> 0
           | true  -> vec_unit dir driver;
@@ -558,8 +559,15 @@ let boxed_value : u32 -> u32 -> u32 :=
     ensure (is shown "value 42\n") "Wrong value after box.\n"
   )
 
-// A sum that holds itself still refuses in next_coda, so the generator takes the unit. On
-// Linux the passes of Coda still lift its B0 program.
+let direct_list : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let args := "lifted.lyr\t--out\tlist";
+    let _ := program_report dir driver args "   Built  " "list" |> way_is through_coda;
+    let sum := command dir (join dir (literal "list"));
+    ensure (is sum "value 42\n") "Wrong list sum through Coda.\n"
+  )
+
+// Select the generator for both the lifted list and its controls in passed_over.
 let lifted_list : u32 -> u32 -> u32 :=
   | dir driver -> (
     let nums := literal "let nums := (\n  | nil\n  | cons (u32, nums)\n)\n\n";
@@ -568,9 +576,8 @@ let lifted_list : u32 -> u32 -> u32 :=
     let body := literal "let main :=\n  | () -> sum (cons (40, cons (2, nil)))\n";
     let core := "num.(u32)";
     let _    := save_with_core dir "lifted.lyr" core (append nums (cat head more body));
-    let args := "lifted.lyr\t--out\tlifted";
-    let _    := program_report dir driver args "   Built  " "lifted"
-      |> way_is through_b0;
+    let args := "--memory\t256\tlifted.lyr\t--out\tlifted";
+    let _ := program_report dir driver args "   Built  " "lifted" |> way_is through_b0;
     let bin := file (join dir (literal "lifted"));
     let _   := match is_x64_elf (buffer bin) with
       | true  -> ensure (length bin < 16384) "The passes of Coda did not run.\n"
@@ -620,13 +627,11 @@ let is_x64_elf : bytes -> bool :=
     | false -> false
     | true  -> get (b, 18) = 62
 
-// If the lifter, a pass or the lowerer has an error, link makes the program, and the
-// build says so in a line. The report of each other build is compared as a whole, so
-// that line is a failure there. Compare the two builds of the list program here.
-// Copying calls with absorb takes more bytes, but still less than half of link's.
+// A failed lift, pass or lowering must report the fallback to link. Even with
+// copies from absorb, the lifted list takes less than half the space.
 let passed_over : u32 -> u32 -> bytes -> bytes -> u32 :=
   | dir driver filter want -> (
-    let _     := broken_filter dir driver filter "lifted.lyr" 0 want;
+    let _     := broken_filter dir driver filter "--memory\t256\tlifted.lyr" 0 want;
     let path  := join dir (literal ".work/next/lifted");
     let twice := 2 * length (file (join dir (literal "lifted")));
     let _     := ensure (twice < length (file path)) "Expected compact ELF.\n";
@@ -634,8 +639,7 @@ let passed_over : u32 -> u32 -> bytes -> bytes -> u32 :=
     ensure (is shown "value 42\n") "Wrong value without Coda.\n"
   )
 
-// A filter of Coda that ends without a refusal has an error. The generator and the
-// linker must not hide it.
+// A filter error without a refusal must stay visible.
 let broken_filter : u32 -> u32 -> bytes -> bytes -> u32 -> bytes -> u32 :=
   | dir driver filter leaf status want -> (
     let _     := command dir (other_filter filter (literal "exit 1\\n") driver);
