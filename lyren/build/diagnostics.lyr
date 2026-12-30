@@ -7,30 +7,6 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-let source_base := 132000
-
-// Include both the wide C0 limit (2,359,296) and the full-dialect unit limit
-// (3,000,000), as in cli/runtime.lyr. The message never overwrites a line break.
-let source_limit  := 3000000
-
-let message_base  := source_base + source_limit
-
-let message_limit := 73728
-
-// After the packets keep the start and end of the last displayed line,
-// then its column index. A block records the last complete character
-// boundary and the one-based column there. Even the longest line needs
-// just 733 pairs, including the first one.
-let shown_line   := message_base + message_limit + 32
-
-let block_size   := 4096
-
-let indexed_line := shown_line + 8
-
-let columns      := indexed_line + 8
-
-let arena_end    := columns + 8 * (source_limit / block_size + 1)
-
 // The message packet holds up to 72 KiB, enough for 200 rule findings.
 let main : u32 -> u32 :=
   | _ -> (
@@ -48,8 +24,6 @@ let main : u32 -> u32 :=
 // A record points to the code and its @ delimiter in the packet.
 // A position keeps the absolute point and the row containing it together.
 let record   := new (bytes, u32, u32)
-
-let row      := new (u32, u32)
 
 let position := new (u32, row)
 
@@ -114,8 +88,8 @@ let trimmed : bytes -> u32 -> u32 :=
       | _  -> n
 
 // Sorted warnings can resume from the previous row, including on CRLF.
-// A rule may report an earlier line, so start over from the top. Check
-// each record before writing it.
+// Index the source if a rule reports an earlier line. Check each record
+// before writing it.
 let lint_rows : bytes -> u32 -> row -> u32 -> u32 :=
   | b i previous count -> (
     let end  := word b 9;
@@ -127,11 +101,11 @@ let lint_rows : bytes -> u32 -> row -> u32 -> u32 :=
       | _ -> (
         let (r, line, col) := lint_record b i end;
         let row (_, last) := previous;
-        let from := match line with
-          | _ when line < last -> row (source_base, 1)
-          | _                  -> previous;
-        let current := line_at (b, from, source_end b, line);
-        let start   := by_line r col current;
+        let current := match true with
+          | _ when line < last           -> indexed_row b (source_end b) line
+          | _ when word b line_index = 0 -> line_at (b, previous, source_end b, line)
+          | _                            -> indexed_row b (source_end b) line;
+        let start := by_line r col current;
         lint_rows b next (row (start, line)) (count + 1)
       )
   )
@@ -259,31 +233,6 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when get (b, i) = x -> i
       | _                     -> find b (i + 1) end x
     | _              -> end
-
-// Stop at a requested line or at the supplied byte boundary (target zero).
-let line_at : (bytes, row, u32, u32) -> row :=
-  | (b, row (start, line), end, target) -> match line with
-      | _ when line = target -> row (start, line)
-      | _ -> (
-        let stop := line_end b start end;
-        match stop with
-          | _ when stop = end -> row (start, line)
-          | _ -> (
-            let next := stop + line_break b stop end;
-            line_at (b, row (next, line + 1), end, target)
-          )
-      )
-
-let line_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i with
-    | _ when i < end -> match get (b, i) with
-      | 10 -> i
-      | 13 -> i
-      | _  -> line_end b (i + 1) end
-    | _              -> end
-
-let source_end : bytes -> u32 :=
-  | b -> source_base + word b 5
 
 let by_line : record -> u32 -> row -> u32 :=
   | r col current -> (
@@ -614,21 +563,12 @@ let next_rows : bytes -> u32 -> row -> u32 -> u32 :=
       | _ -> (
         let at    := find b i end 64;
         let point := min (source_base + number b (at + 1) 0) (source_end b);
-        let row (start, line) := previous;
-        let current := match point with
-          | _ when point < start       -> line_at (b, row (source_base, 1), point, 0)
-          | _ when point < scanned + 1 -> previous
-          // A point between CR and LF has already counted the CR.
-          // Finish that break before advancing to any later point.
-          | _ when line_break b (scanned - 1) (scanned + 1) = 2 ->
-            line_at (b, row (scanned + 1, line), point, 0)
-          | _ -> (
-            let next := line_at (b, row (scanned, line), point, 0);
-            let row (_, n) := next;
-            match n = line with
-              | true  -> previous
-              | false -> next
-          );
+        let row (start, _) := previous;
+        let current := match true with
+          | _ when point < start         -> indexed_row b point 0
+          | _ when point < scanned + 1   -> previous
+          | _ when word b line_index = 0 -> advance_row b previous scanned point 0
+          | _                            -> indexed_row b point 0;
         let _ := show (record (b, i, at)) (position (point, current));
         next_rows b (find b at end 10 + 1) current point
       )

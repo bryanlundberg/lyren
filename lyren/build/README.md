@@ -635,8 +635,8 @@ Build the renderer in this order.
    codes to titles and hints.
 4. [utf8.lyr](../std/text/utf8.lyr) and [excerpt.lyr](excerpt.lyr) show the
    line and place the caret below a character, which can take two cells or none.
-5. [diagnostics.lyr](diagnostics.lyr) locates the source span and renders
-   the message and any type details as text or JSON.
+5. [diagnostic_lines.lyr](diagnostic_lines.lyr) locates source lines, then
+   [diagnostics.lyr](diagnostics.lyr) renders the findings as text or JSON.
 
 The renderer reads H or J followed by path, source and diagnostic packets. Each
 packet begins with its byte count as a little-endian u32. The source packet
