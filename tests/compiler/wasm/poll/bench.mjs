@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { pathToFileURL } from 'node:url'
+import { promiseHooks } from 'node:v8'
 
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const root = 'tests/compiler/wasm/poll/'
@@ -85,6 +86,19 @@ async function sample({ guest, count, workers, limit, task }) {
   }
 }
 
+// Hook a separate checked run after timing so the hook cannot affect the samples.
+async function countPromises(guest, count) {
+  const limit = guest.mode === 'workers' ? 1 : undefined
+  let total = 0
+  const stop = promiseHooks.onInit(() => { total++ })
+  try {
+    await sample({ guest, task: 'callbacks', count, workers: 0, limit })
+    return total
+  } finally {
+    stop()
+  }
+}
+
 async function compare(cases) {
   const samples = cases.map(() => [])
   // Rotate the first case to spread out JIT and scheduling effects.
@@ -145,6 +159,15 @@ try {
   }
   await compare([0, 3].map(limit =>
     ({ guest: mutex, task: 'mutex', count: 1, limit, workers: limit })))
+  if (hosts) {
+    const count = 10000
+    console.log('mode\tcallbacks\tprevious_promises\tcurrent_promises')
+    for (const [baseline, current] of pairs) {
+      const before = await countPromises(baseline, count)
+      const after = await countPromises(current, count)
+      console.log([current.mode, count, before, after].join('\t'))
+    }
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

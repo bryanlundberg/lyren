@@ -37,7 +37,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   const jobs = new Map()
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  let call, winner, notify, timer
+  let call, winner, receive, notify, timer
   // The guest sends each name or argument one byte at a time. Reuse the
   // storage across calls, but never pass a view of it to a callback.
   let bytes = new Uint8Array(32), used = 0
@@ -126,6 +126,12 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
         } else {
           job.error = value
         }
+        if (receive) {
+          winner = job.id
+          receive()
+          receive = undefined
+          return
+        }
         ready.push(job)
         notify?.()
       }
@@ -181,7 +187,16 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     return elapsed >= timer.remaining
   }
 
-  async function suspend(seconds, nanos) {
+  function suspend(seconds, nanos) {
+    // An untimed wait for any reply can take the first arrival directly.
+    // Later arrivals still queue in order until the guest polls again.
+    if (!timer && !ready.length && seconds === 0 && nanos >= 1_000_000_000) {
+      return new Promise(resolve => { receive = resolve })
+    }
+    return waitForReply(seconds, nanos)
+  }
+
+  async function waitForReply(seconds, nanos) {
     const timed = nanos < 1_000_000_000
     const direct = !timed && seconds === 0xffffffff
     const duration = timed && BigInt(seconds) * nanosPerSecond + BigInt(nanos)

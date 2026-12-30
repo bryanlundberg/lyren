@@ -165,6 +165,32 @@ The poll control ran without a signal. No child started.
 The JS for each host grew by 135 bytes. Wasm, declarations and the child
 script matched byte for byte.
 
+### Waiting for the next reply
+
+When a poll waits for any reply with no timer and an empty queue, the
+first callback can resolve that wait directly. Further replies queue in
+settlement order. A direct file read still waits for its own result.
+
+Use the [build recipe](#promise-imports-through-coda) with `a8f835dfaf`
+as the trusted prior checkout. Replace the last command with the
+[`--hosts` comparison](#repeated-callback-names). After all timings,
+the benchmark repeats 10,000 ready calls once per host with V8's
+`promiseHooks.onInit` enabled. Counts include the sample harness and
+the callbacks. They can vary with the engine.
+
+On the [same platform](#callbacks), three paired runs gave the following
+medians. The Promise counts agreed across all three runs.
+
+| Host | Previous medians (ms) | Updated medians (ms) | Promises before → after |
+| --- | ---: | ---: | ---: |
+| Poll | 20.808, 19.526, 21.698 | 19.122, 18.236, 20.408 | 73,138 → 53,138 |
+| Worker parent | 24.119, 23.333, 24.515 | 22.378, 22.533, 23.434 | 113,154 → 93,154 |
+
+The Worker parent took slightly longer on 20 one-millisecond timers in
+all three runs (0.008–0.507 ms more per run). No child started. The JS
+grew by 511 bytes per parent. Wasm, declarations and the child script
+matched byte for byte.
+
 ### Where the ready loop spends CPU time
 
 To profile the poll build alone, use the [setup above](#reproduce-the-measurements)

@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-Observed on 30 December 2026 at `2626e01a6`: Wasm async fixes #7693, #7719, #7729, #7735, #7770, #7772 and #7777 are merged; the clean poll/Worker/Promise/stream/declaration suite passed 153 tests. Keep the callback-lifetime and Worker-startup questions in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388) pending, and reproduce a separate gap on current `main` before implementing more.
+The [Wasm comparison](../.x/bench/wasm_async.md#waiting-for-the-next-reply) against `a8f835dfaf` counted 20,000 fewer Promises for 10,000 ready replies per host. After `./x boot`, run `node --test tests/compiler/wasm/poll/poll.test.mjs`. Next, measure overlapping requests. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

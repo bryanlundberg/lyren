@@ -65,6 +65,37 @@ let main :=
       assert.deepEqual(calls, ['read_b', 'second', 'third', 'fourth'])
     })
 
+    test(mode + ' resumes simultaneous replies in settlement order', async () => {
+      const name = mode + 'Replies'
+      writeFileSync(file(name + '.lyr'), `let env.core.(
+  effect.(log), num.(u32), task.(async, future, join),
+)
+
+let main :=
+  | () -> (join (
+    future (let x := sample 1; log "one"; x),
+    future (let y := sample 2; log "two"; y),
+    future (let z := sample 3; log "three"; z)
+  )).await
+
+let sample : u32 -> u32 / async, io
+`)
+      build(file(name + '.lyr'), name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const replies = new Map()
+      const imports = { sample(n) {
+        const { promise, resolve } = Promise.withResolvers()
+        replies.set(n, resolve)
+        // Settle all three before the guest resumes for the first reply.
+        if (replies.size === 3) queueMicrotask(() => {
+          for (const i of [3, 1, 2]) replies.get(i)(i * 10)
+        })
+        return promise
+      } }
+      assert.equal(await run({ wasm: bytes(name), imports }),
+        'log three\nlog one\nlog two\nvalue (10, 20, 30)\n')
+    })
+
     test(mode + ' keeps both words of concurrent f64 replies per request', async () => {
       const name = mode + 'Samples'
       writeFileSync(file(name + '.lyr'), `let env.core.(
@@ -193,7 +224,7 @@ let sample : f32 -> f64 -> f64 / async, io
     assert.equal(lifetime.aborted, true)
   }
 
-  test('race cancels a named import and ignores its late reply during the next call', async () => {
+  test('race drops both late and queued replies before the next call', async () => {
     writeFileSync(file('contest.lyr'), `let env.core.(
   mem.(ref), num.(u32), result.(result),
   task.(async, future, race), text.(string),
@@ -225,6 +256,17 @@ let read_file : ref string -> result string u32 / async, fs.read
     const output = await run({ wasm: bytes('contest'), imports })
     assert.equal(output, 'value (ok "first", ok "last")\n')
     assert.equal(signal.aborted, true)
+
+    // The losing rejection can already be queued when the winner resumes.
+    let loser
+    imports.read_file = path => path === 'a' ? 'won' : 'next'
+    imports.fetch_text = async (_, options) => {
+      loser = options.signal
+      throw new Error('lost')
+    }
+    assert.equal(await run({ wasm: bytes('contest'), imports }),
+      'value (ok "won", ok "next")\n')
+    assert.equal(loser.aborted, true)
   })
 
   test('a custom host can return a full u32, independently of the status', async () => {
