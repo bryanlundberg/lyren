@@ -2,8 +2,8 @@
 // tables hold the owning member, DFS state and ordered results. A failed check prints
 // one line and stops, see plan/reports.lyr.
 //
-// The tables for a graph of graph_room bytes take 9.5 MiB. Each word that a row is
-// compared with takes its length again, which is less than 5 MiB for the shortest rows.
+// The tables for a graph of graph_room bytes take 9.5 MiB. A row only compares words
+// that start with its first byte, so it needs at most two literal buffers.
 let env.memory := 15
 
 let env.core.bool.(bool, false, true)
@@ -63,21 +63,20 @@ let last_profile : u32 := visits.table_end
 
 let rich_mark := 9961476
 
+// Check the bound even at EOF. Leave the last byte clear after the final LF.
 let ingest : bytes -> u32 -> u32 :=
-  | b i -> (
-    let x := read 0;
-    let _ := check (i < graph_room) too_long;
-    match x with
-      | 4294967295 -> check (get (b, i - 1) = 10) malformed
-      | _ -> (
-        let _ := match x with
-          | 9  -> 0
-          | 10 -> 0
-          | _  -> check (x - 32 < 95) odd_byte;
-        let _ := put (b, i, x);
-        ingest b (i + 1)
-      )
-  )
+  | b i -> match read 0 with
+    | _ when i = graph_room -> check false too_long
+    | 4294967295            -> check (get (b, i - 1) = 10) malformed
+    | x -> (
+      let _ := match x with
+        | _ when x - 32 < 95 -> 0
+        | 9  -> 0
+        | 10 -> 0
+        | _  -> check false odd_byte;
+      let _ := put (b, i, x);
+      ingest b (i + 1)
+    )
 
 let graph_start : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
@@ -85,9 +84,9 @@ let graph_start : bytes -> u32 -> u32 :=
     | _  -> i
 
 let line : (bytes, u32) -> u32 :=
-  | (b, i) -> match get (b, i) with
-    | 10 -> i + 1
-    | _  -> line (b, i + 1)
+  | (b, i) -> match visits.after_line b i with
+    | 0    -> check false malformed
+    | next -> next
 
 // The tables keep the tag and the member of each row at the offset of the row. A
 // member row has its outermost package there. The members nested in a
@@ -96,28 +95,17 @@ let line : (bytes, u32) -> u32 :=
 let index_rows : bytes -> u32 -> u32 -> u32 :=
   | b i scope -> match get (b, i) with
     | 0 -> i
-    | _ when root_row b i -> (
+    | 119 when root_row b i -> (
       let root := check (scope = 0) malformed;
       let _    := store b (owner_table + i * 4 + 4) (i + 10);
       index_rows b (i + 10) 0
     )
     | _ -> (
-      let t    := tag (b, i);
-      let name := field b i;
-      let last := match t with
-        | 4  -> name
-        | 8  -> name
-        | 10 -> name
-        | _  -> field b name;
-
-      // The options of a profile and the arguments of a program run up to the LF
-      // and may be empty. A generate row has a tool and its version before them.
-      let after     := stop b last;
-      let delimiter := match t with
-        | 3 -> line (b, after) - 1
-        | 9 -> line (b, stop b (tool_version b last)) - 1
-        | _ -> after;
-      let count  := check (get (b, delimiter) = 10) malformed;
+      let t := tag (b, i);
+      let (name, last, next) := match visits.read_row b i t with
+        | visits.positions offsets -> offsets
+        | visits.spaced_field      -> (check false has_space, 0, 0)
+        | visits.missing_field     -> (check false malformed, 0, 0);
       let active := match t with
         | 4 -> variants.inherit b name
         | 2 -> 0
@@ -141,8 +129,8 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
         | _ -> active;
       let _ := store b (owner_table + i * 4) whole;
       let _ := store b (owner_table + i * 4 + 8) last;
-      let _ := store b (owner_table + i * 4 + 4) (delimiter + 1);
-      index_rows b (delimiter + 1) active
+      let _ := store b (owner_table + i * 4 + 4) next;
+      index_rows b next active
     )
 
 // The rows of a workspace root start with the word workspace alone.
@@ -158,39 +146,19 @@ let matches : bytes -> u32 -> bytes -> u32 -> bool :=
     | _                              -> false
 
 let tag : (bytes, u32) -> u32 :=
-  | (b, p) -> match p with
-    | _ when matches b p "member" 0   -> 2
-    | _ when matches b p "profile" 0  -> 3
-    | _ when matches b p "package" 0  -> 4
-    | _ when matches b p "library" 0  -> 5
-    | _ when matches b p "binary" 0   -> 6
-    | _ when matches b p "suite" 0    -> 6
-    | _ when matches b p "depends" 0  -> 7
-    | _ when matches b p "variants" 0 -> 8
-    | _ when matches b p "generate" 0 -> 9
-    | _ when matches b p "dialect" 0  -> 10
-    | _ when matches b p "axiom" 0    -> 10
-    | _                               -> check false malformed
-
-let {super} field : bytes -> u32 -> u32 :=
-  | b p -> (
-    let end      := stop b p;
-    let tab      := check (get (b, end) = 9) malformed;
-    let nonempty := check (32 < get (b, end + 1)) malformed;
-    end + 1
-  )
-
-// The end of a kind, a name or a path, which holds no space. Only the
-// arguments of a program do, and those are copied whole.
-let stop : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 32 -> check false has_space
-    | _ when get (b, i) < 32 -> i
-    | _                      -> stop b (i + 1)
-
-// A generator names its tool and version after the path.
-let tool_version : bytes -> u32 -> u32 :=
-  | b p -> field b (field b p)
+  | (b, p) -> match get (b, p) with
+    | 109 when matches b p "member" 0   -> 2
+    | 112 when matches b p "profile" 0  -> 3
+    | 112 when matches b p "package" 0  -> 4
+    | 108 when matches b p "library" 0  -> 5
+    | 98 when matches b p "binary" 0    -> 6
+    | 115 when matches b p "suite" 0    -> 6
+    | 100 when matches b p "depends" 0  -> 7
+    | 118 when matches b p "variants" 0 -> 8
+    | 103 when matches b p "generate" 0 -> 9
+    | 100 when matches b p "dialect" 0  -> 10
+    | 97 when matches b p "axiom" 0     -> 10
+    | _                                 -> check false malformed
 
 // Byte 1 starts a request, never a member. Root a separate profile trie
 // there until DFS reuses the child table. Keep the first row for lookup,
@@ -318,6 +286,22 @@ let read_profiles : bytes -> u32 -> u32 -> u32 :=
       let _ := store b (place_slot i) mode;
       read_profiles b start (line (b, i))
     )
+
+let {super} field : bytes -> u32 -> u32 :=
+  | b p -> (
+    let end      := stop b p;
+    let tab      := check (get (b, end) = 9) malformed;
+    let nonempty := check (32 < get (b, end + 1)) malformed;
+    end + 1
+  )
+
+// The end of a kind, a name or a path, which holds no space. Only the
+// arguments of a program do, and those are copied whole.
+let stop : bytes -> u32 -> u32 :=
+  | b i -> match visits.field_end b i with
+    | end when end = graph_room  -> check false malformed
+    | end when get (b, end) = 32 -> check false has_space
+    | end -> end
 
 // Only a requested profile needs to be unique. Report a bad first
 // backend before a duplicate, as in a scan in declaration order.

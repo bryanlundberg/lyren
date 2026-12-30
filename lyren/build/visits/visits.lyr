@@ -120,3 +120,82 @@ let source_name : ref (array u8 buffer_size) -> u32 -> u32 -> path_status :=
       | _ -> valid_path
   )
   | _ _ _ -> valid_path
+
+// The S0 caller supplies a byte offset, which need not be in the graph.
+// Search only the remaining graph bytes, never the following owner table.
+let {pub} field_end : ref (array u8 buffer_size) -> u32 -> u32 :=
+  | b i when i < graph_room -> delimiter b (graph_room - i) true
+  | _ _ -> graph_room
+
+// Arguments after a backend or generator version can contain spaces.
+let {pub} after_line : ref (array u8 buffer_size) -> u32 -> u32 :=
+  | b i when i < graph_room -> (
+    match delimiter b (graph_room - i) false with
+      | end when end < graph_room -> end + 1
+      | _                         -> 0
+  )
+  | _ _ -> 0
+
+let delimiter : ref (array u8 buffer_size) -> u32 -> bool -> u32 :=
+  | b left field when 0 < left ∧ left ≤ graph_room -> (
+    let i := graph_room - left;
+    match b[i] with
+      | 10 -> i
+      | x when (x < 33) ∧ field -> i
+      | _                       -> delimiter b (left - 1) field
+  )
+  | _ _ _ -> graph_room
+
+let {pub} row := (
+  | positions (u32, u32, u32)
+  | missing_field
+  | spaced_field
+)
+
+// Index just the name, the value (or the name again) and the next row.
+// A generator needs a tool and a version after its path. A profile and
+// a generator may have more fields, all other rows end at the value.
+let {pub} read_row : ref (array u8 buffer_size) -> u32 -> u32 -> row :=
+  | b start tag -> (
+    let count := match tag with
+      | 4  -> 2
+      | 8  -> 2
+      | 10 -> 2
+      | 9  -> 5
+      | _  -> 3;
+    read_fields count b tag (0, 0) start
+  )
+
+let read_fields :
+  u32 -> ref (array u8 buffer_size) -> u32 -> (u32, u32) -> u32 -> row :=
+  | left b tag (name, value) start when 0 < left -> (
+    let end := field_end b start;
+    match true with
+      | _ when graph_room ≤ end     -> missing_field
+      | _ when b[end] = 32          -> spaced_field
+      | _ when left = 1             -> finish_row b tag name value end
+      | _ when graph_room ≤ end + 1 -> missing_field
+      | _ when (b[end] = 9) ∧ (32 < b[end + 1]) -> (
+        let next := end + 1;
+        let (n, v) := match true with
+          | _ when name = 0     -> (next, next)
+          | _ when value = name -> (name, next)
+          | _                   -> (name, value);
+        read_fields (left - 1) b tag (n, v) next
+      )
+      | _                                       -> missing_field
+  )
+  | _ _ _ _ _ -> missing_field
+
+let finish_row : ref (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 -> row :=
+  | b tag name value end when end < graph_room -> (
+    match b[end] with
+      | 10 -> positions (name, value, end + 1)
+      | 9 when (tag = 3) ∨ (tag = 9) -> (
+        match after_line b (end + 1) with
+          | 0    -> missing_field
+          | next -> positions (name, value, next)
+      )
+      | _                            -> missing_field
+  )
+  | _ _ _ _ _ -> missing_field

@@ -37,6 +37,14 @@ segments are invalid. Only a member path may be exactly `.`, which a
 standalone package uses. A source is `NAME.lyr` or a
 [variant](packages.md#modules) `NAME.VARIANT.lyr`, so `a.b.c.lyr` is invalid.
 
+The [full-dialect row scanner](visits/visits.lyr) takes the tag selected
+by the planner and returns three offsets in the graph. They name the first
+field after the tag, the value (the same field for a row like `package`)
+and the next row. Only profile options and generator arguments can contain
+spaces. The scanner checks the tool and version before skipping arguments.
+[Suite 9](../../tests/compiler/workspace/refusals.lyr) distinguishes a space
+inside the version from a missing field.
+
 The [full-dialect path scanner](visits/visits.lyr) reads the member, source
 and variant directory fields directly in the graph buffer. It stops at the
 first invalid segment or the field delimiter. A delimiter must lie inside the
