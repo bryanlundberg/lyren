@@ -14,7 +14,9 @@ export async function run({
       wait(s, ns) { pending = () => requests.suspend(s >>> 0, ns) },
       control(op, a, b) {
         if (op !== 1) return requests.control(op, a, b)
-        pending = () => requests.suspend(a >>> 0, b)
+        // Capturing a and b in a closure can allocate a context on every
+        // control call, including each byte. Bind them only on suspension.
+        pending = requests.suspend.bind(requests, a >>> 0, b)
         return renew
       },
       write(byte) { output.push(byte) },

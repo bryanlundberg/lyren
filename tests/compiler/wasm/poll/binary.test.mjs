@@ -78,7 +78,7 @@ let main :=
     let xs : vec u8 := mut (vec.empty_in desk ());
     vec.push 254 xs;
     let part : bytes := vec.view xs;
-    let n := inspect (bytes "") "abc" part;
+    let n := inspect (bytes "") "a longer label with multibyte text あ𠮷" part;
     (n, vec.pop xs)
   )
 
@@ -88,8 +88,10 @@ let inspect : bytes -> string -> bytes -> u32 / async, io
   const text = await run({ wasm, imports: {
     inspect(empty, label, part) {
       assert.deepEqual(empty, new Uint8Array())
-      assert.equal(label, 'abc')
+      assert.equal(empty.buffer.byteLength, 0)
+      assert.equal(label, 'a longer label with multibyte text あ𠮷')
       assert.deepEqual(part, Uint8Array.of(254))
+      assert.equal(part.buffer.byteLength, 1)
       part[0] = 8
       return part[0]
     },

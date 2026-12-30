@@ -30,7 +30,7 @@ async function build(name, source = program, flags = []) {
 const host = await build('write')
 
 test('a reusable guest vector copies eight MiB within the poll budget', async () => {
-  for (const size of [0, 3, 4, 5, 15, 16, 17, 70001, 8 * 1024 * 1024]) {
+  for (const size of [0, 3, 4, 5, 15, 16, 17, 31, 32, 33, 70001, 8 * 1024 * 1024]) {
     const data = Buffer.alloc(size)
     // Cover every byte value and distinguish adjacent 4096-byte chunks.
     for (let i = 0; i < size; i++) data[i] = (i + Math.floor(i / 4096)) % 256
@@ -38,7 +38,10 @@ test('a reusable guest vector copies eight MiB within the poll budget', async ()
     const parts = []
     let closed = false
     const sink = host.byteSink(() => new WritableStream({
-      write(chunk) { parts.push(chunk) },
+      write(chunk) {
+        assert.equal(chunk.buffer.byteLength, chunk.length)
+        parts.push(chunk)
+      },
       close() { closed = true },
     }))
     assert.equal(await host.send(sink, { read_chunk }), 'value ok ' + size + '\n')

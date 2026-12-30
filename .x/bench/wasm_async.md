@@ -104,8 +104,9 @@ results and cancellation signals still belong to individual requests.
 On the loop above, 10,000 calls to `next_frame` needed one name decode
 instead of 10,000. The parent JS grew by 486 bytes in both builds.
 
-To compare JS hosts, follow the previous recipe with `prior` at
-`cb06f71396`. Replace the last benchmark command with the following.
+To repeat this pair, use `02ff8e7579` as the current checkout and follow
+the previous recipe with `prior` at `cb06f71396`. Replace the last benchmark
+command with the following.
 Only use a trusted checkout since Node imports the previous JS.
 
 ```bash
@@ -174,6 +175,66 @@ the old profile apply only to that build. Neither profile measures time
 asleep.
 
 [B0 emitter]: ../../lyren/compiler/backends/wasm/README.md#translation-and-checks
+
+## Binary transfers
+
+The [copy example](../../tests/compiler/wasm/poll/write.lyr) takes a byte
+buffer from JS and sends it back. Each byte crosses a synchronous import
+in both directions. A closure over the import parameters could make V8
+allocate a context on every call. The driver now binds the operands only
+when a call suspends. A growable byte buffer replaces the temporary array
+of numbers. A callback still gets its own exact-sized copy.
+
+For each trusted checkout, run the [setup](#reproduce-the-measurements)
+through `./x boot`, then build both hosts in Bash from its root.
+
+```bash
+out=$(mktemp -d "$PWD/.work/copy.XXXXXXXX")
+echo '{"type":"module"}' > "$out/package.json"
+src=tests/compiler/wasm/poll/write.lyr
+lyr=$(cat .work/boot-path)
+"$lyr" build --dialect full --wasm-poll --js "$src" --out "$out/poll.wasm"
+"$lyr" build --dialect full --wasm-poll --workers --js "$src" --out "$out/workers.wasm"
+echo "$out"
+```
+
+Set `old` and `new` to the printed directories for `bdafb9c918` and the
+updated driver. Run the [benchmark](../../tests/compiler/wasm/poll/bench_bytes.mjs)
+from the updated checkout. If the guest bytes differ, check the compiler
+revisions before comparing drivers. No child starts in either mode.
+
+```bash
+bench=tests/compiler/wasm/poll/bench_bytes.mjs
+for mode in poll workers; do
+  node "$bench" "$old/$mode" "$new/$mode"
+  for host in "$old/$mode" "$new/$mode"; do
+    node --expose-gc --trace-gc-nvp "$bench" "$host" > "$host.trace"
+    awk '/^begin copies/ {active=1} /^end copies/ {active=0; done=1}
+      active {for (i=1; i<=NF; i++) if ($i ~ /^allocated=/) {
+        split($i, a, "="); bytes+=a[2]
+      }}
+      END {if (!done || !bytes) exit 1; printf "%.0f bytes\n", bytes}' "$host.trace"
+  done
+done
+```
+
+Each timing sample copies 1 MiB in 4096-byte chunks. The host retains all
+chunks and verifies their contents and buffer sizes after timing. The
+output gives the quartiles in milliseconds as [above](#reproduce-the-measurements).
+On the [same platform](#callbacks), the medians varied across four paired
+runs. Both updated drivers were faster in each pair.
+
+| Mode | Previous medians (ms) | Updated medians (ms) |
+| --- | ---: | ---: |
+| Poll | 98.273, 50.801, 25.108, 24.647 | 88.480, 31.159, 21.312, 20.662 |
+| Worker parent | 29.435, 32.788, 30.406, 31.021 | 28.057, 28.855, 27.839, 27.361 |
+
+With `--expose-gc` the host instead copies 8 MiB three times in one
+process per build. The sum of V8's `allocated` fields between the two
+forced collections includes the checks. It fell from 3,211,542,200 to
+48,925,032 bytes for poll and from 3,215,211,064 to 79,506,152 for the
+Worker parent. This measures cumulative V8 heap allocation. It excludes
+external buffer storage and says nothing about peak memory.
 
 ## Workers
 

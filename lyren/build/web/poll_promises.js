@@ -25,13 +25,21 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let call, winner, notify, timer
-  const bytes = []
+  // The guest sends each name or argument one byte at a time. Reuse the
+  // storage across calls, but never pass a view of it to a callback.
+  let bytes = new Uint8Array(32), used = 0
   // Convert synchronously. Each pending reply owns its words across suspensions.
   const bits = new DataView(new ArrayBuffer(8))
 
+  function growBytes() {
+    const next = new Uint8Array(2 * used)
+    next.set(bytes)
+    bytes = next
+  }
+
   function takeBytes() {
-    const data = Uint8Array.from(bytes)
-    bytes.length = 0
+    const data = bytes.slice(0, used)
+    used = 0
     return data
   }
 
@@ -39,11 +47,11 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   // in this run, separate from the buffer used for arguments.
   let nameBytes, lastName
   function takeName() {
-    if (nameBytes?.length === bytes.length) {
+    if (nameBytes?.length === used) {
       let i = 0
-      while (i < bytes.length && bytes[i] === nameBytes[i]) i++
-      if (i === bytes.length) {
-        bytes.length = 0
+      while (i < used && bytes[i] === nameBytes[i]) i++
+      if (i === used) {
+        used = 0
         return lastName
       }
     }
@@ -190,9 +198,15 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   function control(op, a, b) {
     switch (op) {
       case 14: call = { id: a, kind: b, args: [] }; break
-      case 15: bytes.push(a); break
+      case 15:
+        if (used === bytes.length) growBytes()
+        bytes[used++] = a
+        break
       case 21: call.name = takeName(); break
-      case 22: call.args.push(decoder.decode(takeBytes())); break
+      case 22:
+        call.args.push(decoder.decode(bytes.subarray(0, used)))
+        used = 0
+        break
       case 25: call.args.push(takeBytes()); break
       case 23:
         if (b === 7) {

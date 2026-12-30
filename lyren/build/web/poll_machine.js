@@ -28,17 +28,19 @@ function park(words, index, request) {
 // records are shared. A child starts with a fresh zero reply to operation 3.
 async function drive(module, host, snapshot) {
   let pending, result
+  // Bind operands only for suspensions. Capturing the parameters of control
+  // in a closure can allocate a context even for an ordinary byte transfer.
   function control(op, a, b) {
     switch (op) {
-      case 1: pending = () => host.wait(a >>> 0, b); return host.renew
+      case 1: pending = host.wait.bind(host, a >>> 0, b); return host.renew
       case 3: return host.spawn(machine)
-      case 4: pending = () => host.join(a); return host.renew
+      case 4: pending = host.join.bind(host, a); return host.renew
       case 5: return host.word(a, b)
       case 6: result = [0, a, b]; break
       case 7: return Atomics.load(host.words, a)
       case 8: return Atomics.exchange(host.words, a, b)
       case 9: return reserve(host.words, a, b)
-      case 10: pending = () => park(host.words, a, b); return host.renew
+      case 10: pending = park.bind(null, host.words, a, b); return host.renew
       case 11: {
         const { words } = host
         if (b === 6) Atomics.sub(words, a, 4)
