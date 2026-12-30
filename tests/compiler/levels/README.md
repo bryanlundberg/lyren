@@ -63,22 +63,23 @@ or an answer by id.
 ## Controls
 
 In TYP.LEVEL.019, `large` applies `step` 256 times. Both sides apply
-`large` eight times, so deciding equality reaches 2,048 nested inputs.
+`large` twelve times, so deciding equality reaches 3,072 nested inputs.
 The [comparison](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
 and [kernel](../../../lyren/compiler/dependent/kernel.lyr) now both handle
 the original depth of 512. [Suite 35](../evidence/rows.lyr) checks equality
-at 512, 1,024, 1,408, 1,536 and 1,664 inputs built in blocks of 64.
-At 1,024 and 1,536 it also uses blocks of 256 as above. On `37156c2164`
-these larger blocks passed conversion but ran out of stack in kernel
+through 2,176 inputs built in blocks of 64. At 1,024, 1,536 and 2,048
+it also uses blocks of 256 as above. On `37156c2164` the 1,024 and 1,536
+cases with larger blocks passed conversion but ran out of stack in kernel
 formation at the end of the source. Now only one frame waits for each
 domain check. Changing the innermost input requires E38 at x in either
-construction. The longer case still stops at `same` on line 17.
+construction. The old 2,048-input limit now fits both paths. The longer
+case still stops at `same` on line 25.
 
 Each of these changes made the replay fail as shown.
 
 | Change | Failure |
 | --- | --- |
-| Removing the 40-call reserve while comparing the 2,048 nested function types of levels_fuel | TYP.LEVEL.019 ends the checker without an answer |
+| Removing the 40-call reserve while comparing the 3,072 nested function types of levels_fuel | TYP.LEVEL.019 ends the checker without an answer |
 | Comparing universes in one direction only, which makes them cumulative | TYP.LEVEL.004 accepted |
 | Shifting a maximum as if it were a single level | TYP.LEVEL.012 rejected |
 | Reading E39 as a rejection in the replay | TYP.LEVEL.019 rejected instead of blocked |

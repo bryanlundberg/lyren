@@ -251,11 +251,11 @@ by index i. For i from 2 through n the test defines
 type must check. Returning its input at the preceding type must fail
 with E38 at x.
 
-On a closed cache miss, `derive_closed` and `derive_step` pass control to
-`derive_binder` by tail calls. Only the binder keeps a frame while it
-derives the two sorts. It always checks the binder, even on a repeated
-domain. The inner scope needs a [slot](../../.x/spec/s0/nested-calls.md) only for the body.
-Only the result of a closed derivation can enter the cache.
+On a closed miss for a binder, `derive_closed` and `derive_step` use tail calls.
+Only `derive_binder` waits for the domain's type. It passes the rank to
+`derive_body` by [tail call](../../.x/spec/s0/nested-calls.md#loops), so
+the inner scope needs space only while checking the body. The binder is
+checked even on a repeated domain. Only closed results enter the cache.
 
 At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
 derivation. With n = 1,024 and lag 80 it ran out during formation.
@@ -499,18 +499,17 @@ The names p and q in `forall (p : usage) (v @ p : nat) -> nat` and
 Replacing both by an outer r would make either type agree with one
 that uses r regardless of its first input.
 
-[`same_binder`](substitution.lyr) checks the domains, usages and braces
+[`same_input`](substitution.lyr) checks the domains, usages and braces
 first. If both bodies are their own input, opening them would give
 the same variable. If both are among `nat` and `usage`, their tags
 decide equality. Neither case needs a key or bindings.
 
-Both `convertible` and `compare_open` make a
-[tail call](../../.x/spec/s0/nested-calls.md#loops) to `same_binder`.
-Only `convertible` takes this route for two level schemas. Under
-renamings the checker opens those schemas before comparing them.
-Each matching binder checks the remaining stack and keeps one frame
-until its comparison returns. The arguments waiting during `open_fields`
-leave the stack before recursion. Only matching inputs need `compare_bodies`.
+For matching binders, `convertible` tail-calls [`direct_binder`](kernel_calls.lyr).
+It reads both domains directly. Opening them in empty environments
+would give the same terms. Under renamings, `compare_open` opens level
+schemas first. For other matching binders it tail-calls `same_binder`
+with both environments. Each path checks the stack and keeps one frame
+while comparing the inputs. Both call `compare_bodies` only on agreement.
 
 In the [closed arrows](#rechecking-closed-terms) with n = 1,024 and
 lag 2, comparing the last two types reaches `nat -> bool` and `bool`
