@@ -1,4 +1,4 @@
-# Read a unit of S0 and write it with every declaration empty that main does not reach.
+# Empty S0 declarations unreachable from main and the process imports.
 # .x/join.sh starts this for a list with the line --used.
 #
 # Every word of a declaration that stays counts, so one more than needed can stay. The
@@ -20,7 +20,11 @@ index($0, "\"\"\"") {
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
     sub(/[^a-z0-9_].*/, "", name)
+    # bind_common in process_entry.lyr requests five public functions by name
+    # even in filters where main calls none of them.
     if (name == "env" || name == "" || name == "main") stay(count)
+    else if ($0 ~ /^let [{]pub[}] / &&
+             name ~ /^(argc|arg_is|open_arg|select_output|process_exit)$/) stay(count)
     else named[name] = named[name] " " count
 }
 
