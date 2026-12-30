@@ -110,13 +110,16 @@ try {
   const parent = await build('heartbeat', 'workers')
   const pairs = []
   const hosts = process.argv[2] === '--hosts'
-  const [loop, worker] = process.argv.slice(hosts ? 3 : 2)
+  const [loop, worker, priorStack] = process.argv.slice(hosts ? 3 : 2)
   if (hosts && !loop) throw new Error('Expected a previous poll build after --hosts')
   for (const [prefix, guest] of [[loop, poll], [worker, parent]]) {
     if (prefix) pairs.push([await previous(prefix, guest, hosts), guest])
   }
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
+  if (hosts && priorStack && stack) {
+    pairs.push([await previous(priorStack, stack, hosts), stack])
+  }
   const scopes = await build('scopes', 'workers')
   const mutex = await build('workers', 'workers')
   console.log('task\tcount\tmode\tlimit\tthreads\tp25_ms\tmedian_ms\tp75_ms')

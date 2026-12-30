@@ -128,6 +128,42 @@ byte for byte. Both drivers get the same Wasm bytes. On the machine
 Alternating names miss on every call. A run with many different callbacks
 can pay the comparison cost without saving a decode.
 
+### Interruptible waits
+
+The Worker parent watches for child failures even without a caller signal.
+JSPI watches the lifetime of its stack. Both now send completion and
+cancellation to the same Promise. Queuing the abort lets a callback that
+already rejected report its own error. Plain poll skips this path unless
+the caller supplies a signal.
+
+To compare the three hosts, follow the [build recipe](#promise-imports-through-coda)
+with a trusted checkout at `a0fb286112` as `prior`. After building the two
+poll hosts, replace the benchmark command with these steps.
+
+```bash
+(
+  cd "$prior"
+  "$(cat .work/boot-path)" build --dialect full --wasm-jspi --js \
+    tests/compiler/wasm/poll/heartbeat.lyr --out "$old/stack.wasm"
+)
+echo '{"type":"module"}' > "$old/package.json"
+node tests/compiler/wasm/poll/bench.mjs --hosts "$old/loop" "$old/parent" "$old/stack"
+```
+
+On the [same platform](#callbacks), three paired runs gave these medians
+for 10,000 ready callbacks. Each column lists the runs in order. The
+Worker parent improved in all three pairs. JSPI was slower in the third.
+The poll control ran without a signal. No child started.
+
+| Host | Previous medians (ms) | Updated medians (ms) |
+| --- | ---: | ---: |
+| Poll | 22.258, 20.871, 24.200 | 22.108, 20.990, 22.127 |
+| Worker parent | 26.808, 26.163, 26.584 | 24.704, 24.081, 25.226 |
+| JSPI | 12.777, 12.730, 13.369 | 11.373, 11.686, 14.135 |
+
+The JS for each host grew by 135 bytes. Wasm, declarations and the child
+script matched byte for byte.
+
 ### Where the ready loop spends CPU time
 
 To profile the poll build alone, use the [setup above](#reproduce-the-measurements)

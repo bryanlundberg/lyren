@@ -110,6 +110,28 @@ test('rejection ends one stack and leaves another instance runnable', async () =
   assert.equal(await other, 3)
 })
 
+test('a rejection and an abort in the same turn keep the first reason', async () => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  for (const first of ['reply', 'abort']) {
+    const started = Promise.withResolvers()
+    const reply = Promise.withResolvers()
+    const stop = new AbortController()
+    const problem = new Error('lost frame')
+    const imports = { next_frame() {
+      started.resolve()
+      return reply.promise
+    } }
+    const task = run({ wasm, imports, signal: stop.signal })
+    await started.promise
+    if (first === 'reply') reply.reject(problem)
+    stop.abort()
+    if (first === 'abort') reply.reject(problem)
+    const expected = first === 'reply' ? problem : stop.signal.reason
+    await assert.rejects(task, reason => reason === expected)
+  }
+})
+
 test('abort interrupts an uncooperative callback and discards a late reply',
   { timeout: 5000 }, async () => {
     const wasm = build('heartbeat', '--js')

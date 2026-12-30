@@ -17,14 +17,19 @@ function requiredImport(imports, name, host) {
 
 // A callback may ignore cancellation. Stop waiting for it and detach the
 // listener after every suspension so a long stream retains no old waits.
-function interruptible(task, signal) {
-  if (!signal) return task
-  const stop = Promise.withResolvers()
-  const abort = () => stop.reject(signal.reason)
-  if (signal.aborted) abort()
-  else signal.addEventListener('abort', abort, { once: true })
-  return Promise.race([stop.promise, task])
-    .finally(() => signal.removeEventListener('abort', abort))
+async function interruptible(task, signal) {
+  let abort
+  try {
+    return await new Promise((resolve, reject) => {
+      // Queue the abort so it cannot overtake an earlier rejection.
+      abort = () => queueMicrotask(() => reject(signal.reason))
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+      Promise.resolve(task).then(resolve, reject)
+    })
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 function nextTurn(signal) {
@@ -37,7 +42,7 @@ function nextTurn(signal) {
 function suspender(signal) {
   let resumes = 0
   return task => {
-    const ready = interruptible(task, signal)
+    const ready = signal ? interruptible(task, signal) : task
     if (++resumes < 16) return ready
     resumes = 0
     return Promise.resolve(ready).then(async value => {
