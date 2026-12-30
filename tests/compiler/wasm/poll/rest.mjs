@@ -7,6 +7,14 @@ import { pathToFileURL } from 'node:url'
 
 const heartbeat = 'tests/compiler/wasm/poll/heartbeat.lyr'
 
+// The native lock fixtures get these imports implicitly.
+const lockImports = `let env.core.(
+  bool.(bool, decide_bool, false, true), effect.(attempt, fail, state),
+  mem.(cell, mut, ref), num.(u8, u32), result.(err, ok),
+  task.(async, future, scope, spawn),
+)
+`
+
 function countWorkers(t) {
   let count = 0
   function started() { count++ }
@@ -90,6 +98,34 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     assert.equal(await run({ wasm, imports, maxWorkers: 1 }), 'value 3\n')
     assert.equal(threads(), 1)
   })
+
+  // Each outstanding job needs a Worker. Sequential repairs reuse one.
+  // A cell stays local, as does a lock reached through a record.
+  for (const [name, children] of [
+    ['mutex_tasks', 3],
+    ['mutex_busy', 2],
+    ['mutex_held', 1],
+    ['mutex_cell', 0],
+    ['mutex_poison', 1],
+    ['mutex_repair', 1],
+    ['rw_tasks', 2],
+    ['rw_repair', 1],
+  ]) {
+    test(name + ' matches the native result at both Worker limits', async t => {
+      const path = 'tests/compiler/program/' + name
+      const expected = readFileSync(path + '.out', 'utf8').replace(/\[0\]\n$/, '')
+      const source = readFileSync(path + '.lyr', 'utf8')
+      writeFileSync(file(name + '.lyr'), lockImports + source)
+      build(file(name + '.lyr'), name, '--js', null, true)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const wasm = bytes(name)
+      const threads = countWorkers(t)
+      assert.equal(await run({ wasm, maxWorkers: 0 }), expected)
+      assert.equal(threads(), 0)
+      assert.equal(await run({ wasm }), expected)
+      assert.equal(threads(), children)
+    })
+  }
 
   test('a Worker parent can resume timers without any Promise imports', async t => {
     const values = 'tests/compiler/placement/values/'

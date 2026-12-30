@@ -643,21 +643,3 @@ let pass_time : u32 -> u32 -> () / async
   assert.equal(await run({ wasm: bytes('withTimer'), wait }), 'value 42\n')
   assert.deepEqual(waits, [[0, 500]])
 })
-
-test('worker locks preserve native poisoning and reader/writer semantics', async () => {
-  // The native fixtures run with implicit imports. Supply them for the CLI.
-  for (const [name, result] of [
-    ['mutex_poison', '(true, true, true)'],
-    ['rw_tasks', '(1, 1, 31)'],
-  ]) {
-    const imports = name === 'mutex_poison'
-      ? 'bool.(bool, false, true), effect.(attempt, fail, state), mem.(cell, mut, ref), num.(u8, u32)'
-      : 'effect.(state), mem.(mut, ref), num.(u32)'
-    const source = readFileSync('tests/compiler/program/' + name + '.lyr', 'utf8')
-    const common = 'result.(err, ok), task.(async, future, scope, spawn)'
-    writeFileSync(file(name + '.lyr'), 'let env.core.(' + imports + ', ' + common + ')\n' + source)
-    build(file(name + '.lyr'), name, '--js', null, true)
-    const { run } = await import(pathToFileURL(file(name + '.js')))
-    assert.equal(await run({ wasm: bytes(name) }), 'value (' + result + ', ' + result + ')\n')
-  }
-})
