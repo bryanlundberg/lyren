@@ -1,0 +1,169 @@
+// Build a DAG of 8,192 six-word nodes in a flat vec u32 and run repeated
+// bottom-up evaluation, structural hashing, and read-only verification sweeps
+// through small bounds-guarded accessor helpers.
+let env.core.(
+  arith.(rem),
+  array.(vec),
+  bool.(true),
+  effect.(diverge, log, state),
+  mem.(alloc, arena, mut),
+  num.(u32),
+)
+let env.std.vec
+
+let r := arena 4000000000
+
+let node_count : u32 := 8192
+
+let stride : u32 := 6
+
+let store := (nodes : vec u32,)
+
+let main :=
+  | () -> (
+    let s := mut (store (nodes := vec.empty_in r (),));
+    build_dag s 0 1;
+    let h1 := eval_rounds s 2000 7;
+    let h2 := hash_rounds s 1600 h1;
+    let h3 := check_rounds s 1600 h2;
+    log "${vec.len s.nodes} ${h1} ${h2} ${h3}"
+  )
+
+let next_seed : u32 -> u32 :=
+  | x -> x * 1664525 + 1013904223
+
+let row_get_w : mut store -> u32 -> u32 :=
+  | s i -> match true with
+    | _ when i < vec.len s.nodes -> s.nodes[i]
+    | _                          -> 0
+
+let row_set_w : mut store -> u32 -> u32 -> () / state :=
+  | s i v -> match true with
+    | _ when i < vec.len s.nodes -> (
+      s.nodes[i] := v;
+    )
+    | _                          -> ()
+
+let row_get_wab : mut store -> u32 -> (u32, u32, u32) :=
+  | s id -> (
+    let base := id * stride;
+    (row_get_w s base, row_get_w s (base + 1), row_get_w s (base + 2))
+  )
+
+let row_get_cdm : mut store -> u32 -> (u32, u32, u32) :=
+  | s id -> (
+    let base := id * stride;
+    (row_get_w s (base + 3), row_get_w s (base + 4), row_get_w s (base + 5))
+  )
+
+let row_get_tag : mut store -> u32 -> u32 :=
+  | s id -> row_get_w s (id * stride)
+
+let row_get_meta : mut store -> u32 -> u32 :=
+  | s id -> row_get_w s (id * stride + 5)
+
+let row_set_meta : mut store -> u32 -> u32 -> () / state :=
+  | s id v -> row_set_w s (id * stride + 5) v
+
+let push_node :
+  mut store -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> () / alloc, state :=
+  | s tag a b c d meta -> (
+    vec.push tag  s.nodes;
+    vec.push a    s.nodes;
+    vec.push b    s.nodes;
+    vec.push c    s.nodes;
+    vec.push d    s.nodes;
+    vec.push meta s.nodes;
+  )
+
+// Every child id is strictly less than the current node id, so 0..node_count-1
+// is already in topological order.
+let build_dag : mut store -> u32 -> u32 -> () / alloc, state, diverge :=
+  | s id seed when id < node_count -> (
+    let s1 := next_seed seed;
+    let s2 := next_seed s1;
+    let s3 := next_seed s2;
+    let s4 := next_seed s3;
+    match id with
+      | _ when id < 16 -> (
+        push_node s 0 (s1 >> 8) (s2 >> 8) 0 (s3 >> 16) (id + 1);
+        build_dag s (id + 1) s4
+      )
+      | _ -> (
+        let tag  := rem (s1 >> 24) 5;
+        let span := match id < 64 with
+          | true -> id
+          | _    -> 64;
+        let a := id - 1 - rem (s1 >> 8) span;
+        let b := id - 1 - rem (s2 >> 8) span;
+        let c := id - 1 - rem (s3 >> 8) span;
+        let d := s4 >> 16;
+        push_node s tag a b c d 0;
+        build_dag s (id + 1) s4
+      )
+  )
+  | _ _ _ -> ()
+
+let eval_rounds : mut store -> u32 -> u32 -> u32 / state, diverge :=
+  | _ 0 acc -> acc
+  | s n acc -> (
+    let next := eval_nodes s 0 acc;
+    eval_rounds s (n - 1) next
+  )
+
+let eval_nodes : mut store -> u32 -> u32 -> u32 / state, diverge :=
+  | s id acc when id < node_count -> (
+    let (tag, a, b) := row_get_wab s id;
+    let (c, d, m) := row_get_cdm s id;
+    let v := match tag with
+      | 0 -> (a ^ b) + d + m
+      | 1 -> (row_get_meta s a * 31) ^ d
+      | 2 -> row_get_meta s a + row_get_meta s b + d
+      | 3 -> (row_get_meta s a * 17 + row_get_meta s b) ^ d
+      | _ -> ((row_get_meta s a ^ row_get_meta s b) * 31 + row_get_meta s c) + d;
+    row_set_meta s id v;
+    eval_nodes s (id + 1) (acc * 31 + v)
+  )
+  | _ _ acc -> acc
+
+let hash_rounds : mut store -> u32 -> u32 -> u32 / state, diverge :=
+  | _ 0 acc -> acc
+  | s n acc -> (
+    let next := hash_nodes s 0 acc;
+    hash_rounds s (n - 1) next
+  )
+
+let hash_nodes : mut store -> u32 -> u32 -> u32 / state, diverge :=
+  | s id acc when id < node_count -> (
+    let (tag, a, b) := row_get_wab s id;
+    let (c, d, m) := row_get_cdm s id;
+    let ta := row_get_tag  s a;
+    let tb := row_get_tag  s b;
+    let tc := row_get_tag  s c;
+    let ma := row_get_meta s a;
+    let mb := row_get_meta s b;
+    let mc := row_get_meta s c;
+    let v  := (tag * 7 + ta * 13 + tb * 19 + tc * 23) ^ (ma + mb + mc + d + m);
+    row_set_meta s id (m ^ v);
+    hash_nodes s (id + 1) (acc * 33 + v)
+  )
+  | _ _ acc -> acc
+
+let check_rounds : mut store -> u32 -> u32 -> u32 / diverge :=
+  | _ 0 acc -> acc
+  | s n acc -> (
+    let next := check_nodes s 0 acc;
+    check_rounds s (n - 1) next
+  )
+
+let check_nodes : mut store -> u32 -> u32 -> u32 / diverge :=
+  | s id acc when id < node_count -> (
+    let (tag, a, b) := row_get_wab s id;
+    let (c, d, m) := row_get_cdm s id;
+    let va := row_get_w s (a * stride + 1);
+    let vb := row_get_w s (b * stride + 2);
+    let vc := row_get_w s (c * stride + 3);
+    let v  := ((tag + d) * 17 + m) ^ (va + vb + vc);
+    check_nodes s (id + 1) (acc * 31 + v)
+  )
+  | _ _ acc -> acc

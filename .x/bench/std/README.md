@@ -43,6 +43,7 @@ its line only says that all of them passed.
 | `spans` | 2,000,000 counts of 500,000 numbers in a map in order, every third key out, 1,000,000 looks for the next key, 200,000 sums between two keys, then the first 100,000 keys out | `update`, `remove`, `first_from`, `look_between`, `pop_first`, `look` | | `BTreeMap` | `sorted_map` |
 | `shelf` | 2,000 records in order, 1,000,000 times one more in its place and one out from anywhere, and every 1,000 times half of them to another row and back | `bound`, `insert`, `remove`, `split_off`, `extend` | `slices.BinarySearchFunc`, `Insert`, `Delete`, `append` | `partition_point`, `insert`, `remove`, `drain`, `extend` | `binary_search_by`, `insert`, `remove`, `drain`, `append` |
 | `finds` | A log of 100,000 lines and 7,000,000 bytes: the parts of its dates, the words that end with ed, the addresses, something that is not there, and every date in another order | `parse_in`, `first`, `after`, `groups_of`, `fold`, `occurs`, `replace` | `regexp` | | `Regex` |
+| `nodes` | A DAG of 8,192 six-word nodes in one `vec u32`: 2,000 evaluation sweeps, 1,600 structural hash sweeps, and 1,600 read-only verification sweeps through small bounds-guarded accessors | `vec`, `push`, bounds-guarded indexing | slice indexing | `Vec` indexing | `Array` indexing |
 
 All take the order or the test as a function, as programs with records do, and the
 maps of the other three hash as they do by default. Run the report
