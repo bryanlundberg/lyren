@@ -406,7 +406,9 @@ right before that call. Without the check there, `late_frame_unchecked` lets the
 where it is, and `guard 20000` traps instead of finding no room. `late_frame_after_a_call`
 does the same with the call in `twice`, which then returns to itself and never ends.
 `late_frame_half` puts the frame up at the start of `guard` but not down at its end, so the
-result of `twice` is wrong.
+result of `twice` is wrong. In `pair`, the first call returns and the second recurses
+before a trap. At depth 10000 one 16-byte frame per level fits into 256 KiB.
+`late_frame_per_call` takes two per level and runs out of room.
 
 The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
 or sets `fpcr` one that the model does not know. A module that

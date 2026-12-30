@@ -203,8 +203,8 @@ convention is private to Coda. A tail call takes down the frame and jumps.
 
 A [frame](frame.lyr) has the return address and the registers that the function
 restores, then the slots above them. A function that calls nothing and has all values in
-x0 to x14 has no frame. The stack pointer stays a multiple of 16. One with no slot whose
-calls all go to a `trap` takes its frame and looks for room right before them.
+x0 to x14 has no frame. The stack stays aligned to 16 bytes. A frame for x30 alone
+can wait until each call if it is the only call in its block and the block traps.
 
 An exported function has an [entry](entry.lyr) with the type
 `uint32_t name(const uint64_t *inputs, uint64_t *results)`.
