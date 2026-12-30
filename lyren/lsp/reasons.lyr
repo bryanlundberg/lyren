@@ -110,20 +110,10 @@ let reason_text : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool ->
         name_text out b text offset word_alone first second
       | _ when part_starts text word "apart" ->
         apart_text out b text root offset word first second
-      | _ -> (
-        let (lead, trail) := value_words text word;
-        match size lead with
-          | 0 when needs_proof text word ->
-            proof_text out b text root offset word first second proves
-          | 0 when open_range text word proves -> range_text out b text root offset word
-          | 0 -> put_text out (state_text text word) 0
-          | _ when has_part first -> (
-            let _ := put_text out lead 0;
-            let _ := put_part out text first;
-            put_text out trail 0
-          )
-          | _                     -> 0
-      )
+      | _ when needs_proof text word ->
+        proof_text out b text root offset word first second proves
+      | _ when open_range text word proves -> range_text out b text root offset word
+      | _                                  -> put_reason_row out text word first 0
     ;
     opposite (load_word out 0 = start)
   )
@@ -498,73 +488,36 @@ let needs_proof : bytes -> (u32, u32) -> bool :=
     | _ when part_is text word "count"   -> true
     | _                                  -> part_is text word "fits"
 
-// The reasons that tell of the place alone.
-let state_text : bytes -> (u32, u32) -> bytes :=
-  | text word -> match true with
-    | _ when part_is text word "factors" ->
-      "Cannot infer this index from the product alone. Specify a factor"
-    | _ when part_is text word "root"    ->
-      "Cannot infer a square root here. Write the length as a square"
-    | _ when part_is text word "projection" ->
-      "Specify the input type of the projection"
-    | _ when part_is text word "dimension"  ->
-      "Cannot infer this natural number. Specify the index at the call"
-    | _ when part_is text word "guard"   ->
-      "A guard has no effects. Give the value a name before it"
-    | _ when part_is text word "top"     ->
-      "A value of the top level has no effects. A function may have them"
-    | _ when part_is text word "lent"    ->
-      "A loan of this place is still in use. Use it before the loan or after its end"
-    | _ when part_is text word "fixed"   ->
-      "This place never changes. Write let x := mut e; for one that does"
-    | _ when part_is text word "empty"   ->
-      "The place may still be empty. Write x := e; on every way to this use"
-    | _ when part_is text word "storage" ->
-      "mem.uninit is no value. It stands only in let x : t := mut mem.uninit;"
-    | _ when part_is text word "twice"   ->
-      "Two of these places overlap. Write each place once"
-    | _ when part_is text word "nowhere" ->
-      "A mut input needs a place. Write let x := mut e; and give it x"
-    | _ when part_is text word "read_only" ->
-      "This loan only reads. A write needs a mut in place of the ref"
-    | _ when part_is text word "unused"    ->
-      "A linear value is left unused here. Something has to take it"
-    | _ when part_is text word "once" ->
-      "This function may run only once, and more calls could follow here"
-    | _ when part_is text word "unreached" ->
-      "No value reaches this. What stands before it takes all of them"
-    | _ when part_is text word "guarded"   ->
-      "A value can fail this guard and all before it. Add a last case without one"
-    | _ when part_is text word "task"     ->
-      "A task would outlive this scope. Await it inside"
-    | _ when part_is text word "handler"  ->
-      "A handler would outlive its arena. Use it before the arena ends"
-    | _ when part_is text word "provider" ->
-      "A provider would outlive its arena. Use it before the arena ends"
-    | _ when part_is text word "late_input"   ->
-      "Use this borrowed input before resuming. Its owner may be gone afterward"
-    | _ when part_is text word "answer_input" ->
-      "This result would hide the lifetime of the borrowed input"
-    | _ when part_is text word "local_field"  ->
-      "This field is local. Borrow from the input with the declared region"
-    | _ when part_is text word "arena" -> "This would outlive the arena that holds it"
-    | _ when part_is text word "backwards" -> "This range starts after its end"
-    | _ when part_is text word "past"      -> "This range ends past the last element"
-    | _ when part_is text word "unnamed" ->
-      "A record needs the name of each field, as in width := 3"
-    | _ when part_is text word "packed_place" ->
-      "A field of a packed record may not be aligned, so it cannot be lent"
-    | _ when part_is text word "unmet"    ->
-      "This value does not meet the condition of its type"
-    | _ when part_is text word "stepped"  -> "The old value does not allow this step"
-    | _ when part_is text word "scalars"  ->
-      "A char holds one Unicode scalar. Write a text between double quotes"
-    | _ when part_is text word "brief"    ->
-      "This value is dropped while still borrowed. Bind it to a name that lives long enough"
-    | _ when part_is text word "outlived" ->
-      "This loan would outlive its owner, which the block drops. Return an owned value or lend from the caller"
-    | _ when part_is text word "forged" -> "Only quote makes code, and a function is none"
-    | _ -> capture_words text word
+// Print a fixed message, or one surrounding a type or field name.
+// A reason that needs an absent field leaves the default message in place.
+let put_reason_row : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | out text (from, stop) first i -> (
+    let row := message_row i;
+    let at  := stop - from + 1;
+    match size row with
+      | 0 -> 0
+      | _ when state_key text row from stop 0 -> (
+        let end := part_end row at (size row);
+        match true with
+          | _ when end = size row -> put_text out row at
+          | _ when has_part first -> (
+            let _ := put_range out row at end;
+            let _ := put_part out text first;
+            put_text out row (end + 1)
+          )
+          | _                     -> 0
+      )
+      | _ -> put_reason_row out text (from, stop) first (i + 1)
+  )
+
+let state_key : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | text row from stop i -> match true with
+    | _ when size row = i     -> false
+    | _ when from = stop      -> get (row, i) = 9
+    | _ when get (row, i) = 9 -> false
+    | _ when get (text, from) = get (row, i) ->
+      state_key text row (from + 1) stop (i + 1)
+    | _                                      -> false
 
 // Whether the guard of a clause or an arm holds an offset.
 let in_guard : bytes -> u32 -> u32 -> u32 -> bool :=
