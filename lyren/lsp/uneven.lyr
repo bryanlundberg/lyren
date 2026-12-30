@@ -142,7 +142,7 @@ let fits_inputs : bytes -> u32 -> u32 -> bool :=
       | _ when opposite (inputs = 2) -> false
       | _ -> (
         let input := first_child b (first_child b clause);
-        match declares_new b input syntax_node_base with
+        match declares_head b input syntax_node_base true with
           | true  -> false
           | false -> bare_head b input = input
       )
@@ -188,8 +188,8 @@ let bare_head : bytes -> u32 -> u32 :=
       | _ when kind = 26 -> input
       | _ when opposite (kind = tree_name) -> bare_head b next
       | _ when opens_known b input         -> input
-      | _ when declares_head b input syntax_node_base -> input
-      | _                                             -> bare_head b next
+      | _ when declares_head b input syntax_node_base false -> input
+      | _                                                   -> bare_head b next
   )
 
 let opens_known : bytes -> u32 -> bool :=
@@ -199,43 +199,25 @@ let opens_known : bytes -> u32 -> bool :=
     | _ when spelled_as b name "err"  -> true
     | _                               -> spelled_as b name "box"
 
-let declares_head : bytes -> u32 -> u32 -> bool :=
-  | b name node -> match true with
-    | _ when opposite (tree_record b node) -> false
-    | _ when names_head b name node        -> true
-    | _                                    -> declares_head b name (node + 20)
+// An input can name a sum constructor or a type. Only a new type can
+// also introduce its own conversion clauses.
+let declares_head : bytes -> u32 -> u32 -> bool -> bool :=
+  | b name node only_new -> match true with
+    | _ when opposite (tree_record b node)   -> false
+    | _ when names_head b name node only_new -> true
+    | _ -> declares_head b name (node + 20) only_new
 
-let declares_new : bytes -> u32 -> u32 -> bool :=
-  | b name node -> match true with
-    | _ when opposite (tree_record b node) -> false
-    | _ when names_new b name node         -> true
-    | _                                    -> declares_new b name (node + 20)
-
-// Whether a node declares the type of its own that name is the constructor of.
-let names_new : bytes -> u32 -> u32 -> bool :=
-  | b name node -> match node_kind b node with
+let names_head : bytes -> u32 -> u32 -> bool -> bool :=
+  | b name node only_new -> match node_kind b node with
+    | 24 when opposite only_new -> payload_among b name (first_child b node)
     | 18 -> (
       let named := declared_head  b (first_child  b node);
       let value := declared_value b (next_sibling b named);
-      match same_text b name named with
-        | false -> false
-        | true  -> match node_kind b value with
-          | 7 -> spelled_as b (first_child b value) "new"
-          | _ -> false
-    )
-    | _  -> false
-
-// Whether a node is a sum with such a constructor or the declaration of such a type. A
-// function has clauses, and its name may be that of an input.
-let names_head : bytes -> u32 -> u32 -> bool :=
-  | b name node -> match node_kind b node with
-    | 24 -> payload_among b name (first_child b node)
-    | 18 -> (
-      let named := declared_head  b (first_child  b node);
-      let value := declared_value b (next_sibling b named);
-      match same_text b name named with
-        | false -> false
-        | true  -> opposite (node_kind b value = 12)
+      match true with
+        | _ when opposite (same_text b name named) -> false
+        | _ when opposite only_new                 -> opposite (node_kind b value = 12)
+        | _ when node_kind b value = 7 -> spelled_as b (first_child b value) "new"
+        | _                            -> false
     )
     | _  -> false
 

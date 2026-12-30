@@ -34,9 +34,12 @@ let shallow_words : bytes :=
 // A multiline string with a line further left than its closing quotes says so over the
 // first such line, and any other string over the whole token.
 let report_unended : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | out b start end quote -> match shallow_line b quote end with
-    | 0    -> item out b 15 start end (string_message b quote end)
-    | line -> item out b 15 line (text_stop b line end) (string_message b quote end)
+  | out b start end quote -> (
+    let (line, message) := string_message b quote end;
+    match line with
+      | 0 -> item out b 15 start end message
+      | _ -> item out b 15 line (text_stop b line end) message
+  )
 
 // The lexer keeps a string it cannot finish as one error token, from its
 // raw prefix or its first quote. One quote opens a string that a line
@@ -44,15 +47,15 @@ let report_unended : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // break open a multiline string up to a closing line: without one the
 // token runs to the end of input, and with a line indented less than the
 // closing quotes it ends there. Any other run of three is a token alone.
-let string_message : bytes -> u32 -> u32 -> bytes :=
+let string_message : bytes -> u32 -> u32 -> (u32, bytes) :=
   | b quote end -> (
     let run   := quotes_end b quote end;
     let width := run - quote;
     match width with
-      | _ when width < 3                -> "Unterminated string"
-      | _ when run = end                -> run_words b end width
-      | _ when closing_line b end width -> shallow_words
-      | _                               -> "Unterminated multiline string"
+      | _ when width < 3                -> (0, "Unterminated string")
+      | _ when run = end                -> (0, run_words b end width)
+      | _ when closing_line b end width -> (shallow_line b run end, shallow_words)
+      | _                               -> (0, "Unterminated multiline string")
   )
 
 // A run alone opens nothing where no line break follows it. Before a line break it
@@ -100,17 +103,11 @@ let line_start : bytes -> u32 -> u32 :=
 // in lyren/syntax/multiline.lyr: a line of spaces may be shorter, and any other one
 // starts with the indentation of the closing line, byte for byte.
 let shallow_line : bytes -> u32 -> u32 -> u32 :=
-  | b quote end -> (
-    let run   := quotes_end b quote end;
-    let width := run - quote;
+  | b run end -> (
     let close := line_start b end;
-    match width with
-      | _ when width < 3 -> 0
-      | _ when run = end -> 0
-      | _ when opposite (closing_line b end width) -> 0
-      | _ -> match owner_first b (after_break b run) close with
-        | 0    -> 0
-        | from -> shallow_from b from close (indent_end b close end - close)
+    match owner_first b (after_break b run) close with
+      | 0    -> 0
+      | from -> shallow_from b from close (indent_end b close end - close)
   )
 
 // The first line of the multiline string that the closing line at close ends. It is
@@ -481,7 +478,7 @@ let stray_start : bytes -> u32 -> u32 -> u32 :=
       | 1 when source_byte b lead < 128 -> end
       // Even a full set of continuation bytes can spell an invalid sequence.
       | _ when lex_sequence_end b lead = end ->
-        match lex_reorders (scalar_of b lead end) with
+        match lex_reorders (lex_scalar b lead end) with
           | true  -> lead
           | false -> end
       | _                                    -> end - 1
@@ -510,7 +507,7 @@ let scalar_width : u32 -> u32 :=
 // control shows what the eye cannot.
 let put_unsupported : bytes -> bytes -> u32 -> u32 -> u32 :=
   | out b start end -> (
-    let x := scalar_of b start end;
+    let x := lex_scalar b start end;
     match end - start with
       | 1 -> put_byte_message out (source_byte b start)
       | _ when 2 < end - start - 2 -> put_text out "Unsupported character" 0
@@ -575,23 +572,6 @@ let put_code_point : bytes -> u32 -> u32 :=
       | _                      -> 6;
     put_hex out value digits
   )
-
-// The value of a character in two to four bytes that the lexer has checked.
-let scalar_of : bytes -> u32 -> u32 -> u32 :=
-  | b start end -> (
-    let lead := source_byte b start;
-    let bits := match end - start with
-      | 2 -> lead - 192
-      | 3 -> lead - 224
-      | _ -> lead - 240;
-    scalar_at b (start + 1) end bits
-  )
-
-// The bits of the lead and then six from each continuation byte.
-let scalar_at : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end value -> match i with
-    | _ when i = end -> value
-    | _              -> scalar_at b (i + 1) end (value * 64 + (source_byte b i - 128))
 
 // Whether a token is printable ASCII that needs no JSON escape.
 let plain_token : bytes -> u32 -> u32 -> bool :=
