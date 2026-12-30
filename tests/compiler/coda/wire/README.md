@@ -101,7 +101,9 @@ two extra literals on the next read, bringing the count to 60. Moving
 the tail call in `start` would add five cells. With room for 64 the
 optimizer must leave the call in place and read the 60 cells back.
 With room for 59, `inline` alone has to keep both calls in `other`.
-The next read then takes the original 56 cells. [Suite 85](places.lyr)
+Resuming at `other` must give the same bytes as starting at `start`,
+whose only call is a tail call. The next read takes the original 56 cells.
+[Suite 85](places.lyr)
 also checks that writing the very last cell preserves the frame limit
 immediately behind it.
 
