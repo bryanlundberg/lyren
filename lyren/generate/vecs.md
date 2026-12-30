@@ -127,7 +127,7 @@ value (2, 2, 7, 11)
   owners.
 - **A refusal.** A push gives `ok ()`, or `err (e, oom)` with the element again.
   A match, `?` and a report read it, and discarded it drops an element that owns
-  something. The provider is the only one that refuses here.
+  something. Either the provider or [backing storage](#runtime) can run out.
 - **Reading.** `xs[i]` copies an element that copies and lends any other one where it
   stands. An index may be of any integer type. One that the checker
   [proved](../elaborate/vecs.md#proofs-about-a-length) reads at once. For any other
@@ -344,6 +344,11 @@ In the [poll example](../../tests/compiler/wasm/poll/backing.lyr), a vec
 of 4,096 words has spent 8,191 slots. The next 8,192-word block cannot
 fit. After two refusals the remaining 8,192 slots still pay for two
 successive 4,096-word buffers that reuse the same space.
+
+The [owned example](../../tests/compiler/wasm/poll/owned_push.lyr)
+keeps the result of a push across a host Promise and a child task.
+With 2,048 two-word elements the next buffer cannot fit. Popping the
+old tail frees a slot for the returned pair, including its box.
 
 A [native program](program.md) has 158 MB for blocks and built texts.
 A vec of words grows to 33,554,432 elements, or half of that if its

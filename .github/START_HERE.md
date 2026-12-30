@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-Both [poll allocators](../lyren/generate/vecs.md#runtime) now preserve the vec and arena quota after a failed growth request. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,blocks}.test.mjs` for [checked retries](../tests/compiler/wasm/poll/backing.lyr), [a large reserve](../tests/compiler/wasm/poll/reserve.lyr) and [fixed buffer traps](../tests/compiler/wasm/poll/trap.lyr). Next, check refusal of a push that transfers an owned element. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+A [refused push](../tests/compiler/wasm/poll/owned_push.lyr) now has [poll coverage](../lyren/generate/vecs.md#runtime) through a Promise and a child task. After `./x boot`, run `node --test tests/compiler/wasm/poll/{compat,blocks}.test.mjs` to check the returned owner, arena quota and fixed buffer traps. Next, check that an input stream of `Uint8Array` subclasses respects the requested chunk size. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

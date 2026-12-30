@@ -51,6 +51,27 @@ for (const mode of ['poll', 'workers']) {
       'value (err (91, oom), 4096, 4096, some 1, err oom, ok (), 4096, ok (), 4096)\n')
   })
 
+  test(mode + ' returns a refused owner across a Promise and a child task', async t => {
+    const name = mode + 'OwnedPush'
+    const wasm = build(name, mode, source('owned_push'))
+    const { run } = await driver(name)
+    let workers = 0
+    const spawn = () => { workers++ }
+    process.on('worker', spawn)
+    t.after(() => process.off('worker', spawn))
+    const imports = n => ({
+      count: () => n,
+      resume: () => new Promise(resolve => setImmediate(resolve, 72)),
+    })
+    assert.equal(await run({ wasm, imports: imports(3), maxWorkers: 0 }),
+      'value (4, 73, (90, 91), (1, 2))\n')
+    // At 2048 two-word elements the next buffer fits the quota but lacks
+    // backing. Pop the old tail, then push the returned owner into its slot.
+    assert.equal(await run({ wasm, imports: imports(2048), maxWorkers: 1 }),
+      'value (2048, 73, (1, 2), (90, 91))\n')
+    assert.equal(workers, mode === 'workers' ? 1 : 0)
+  })
+
   test(mode + ' keeps the runtime fault when a resumed guest traps', async () => {
     const name = mode + 'Trap'
     const wasm = build(name, mode, source('trap'))
