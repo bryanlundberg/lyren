@@ -84,7 +84,10 @@ operation needs synchronization across workgroups.
   block can use inputs, literals and [point operations](point.lyr). Integer
   operations are addition, subtraction, multiplication, bitwise AND, OR and
   XOR. Native float operations are addition, subtraction, multiplication
-  and division. Memory still uses scalar loads and stores with guarded tails.
+  and division. Memory still uses scalar loads and stores. For vector
+  and offloaded maps, 64 lanes cover 256 elements. Only a multiple of
+  256 allows every access to skip the guard. For example, 260 elements
+  form 65 whole vectors but leave 63 lanes idle in the second group.
 
 ### Row schedules
 

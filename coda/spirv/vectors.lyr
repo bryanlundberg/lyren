@@ -1,6 +1,6 @@
 // Group four scalar elements in each invocation. Scalar loads support
 // the existing stride-four ABI and mask the tail before pointer creation.
-let env.core.bool.(true, false)
+let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -17,7 +17,9 @@ let env.package.spirv.kernel.(index, uint)
 
 let env.package.spirv.integers.(binary, cast, lit, left, add, less)
 
-let env.package.spirv.workgroup.(words, pack, padded, write_if)
+let env.package.spirv.workgroup.(
+  words, pack, padded, write_if, width, read_at, store_at,
+)
 
 let env.package.spirv.offload
 
@@ -108,7 +110,14 @@ let read_four : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let one : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k i limit -> padded b k i (less b i limit)
+  | b k i limit -> match complete b with
+    | true  -> read_at b k i
+    | false -> padded b k i (less b i limit)
+
+// Both vector and offloaded maps launch 64 lanes per group. Even a
+// whole four-word vector can have inactive neighbors in the last group.
+let complete : bytes -> bool :=
+  | b -> plan.a b % (4 * width) = 0
 
 let stores : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b k value start limit j -> match j with
@@ -116,6 +125,8 @@ let stores : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let i := offset b start j;
       let x := binary b 81 uint value j;
-      let _ := write_if b k i (less b i limit) x;
+      let _ := match complete b with
+        | true  -> store_at b k i x
+        | false -> write_if b k i (less b i limit) x;
       stores b k value start limit (j + 1)
     )
