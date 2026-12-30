@@ -12,7 +12,7 @@ let env.s0.io.(read)
 let env.s0.mem.(bytes, put)
 
 // What request E of the settling filter writes may follow the declarations: the bytes
-// "LTR9", at most 256 default calls, which this filter passes over, and names of
+// "LTR9", at most 256 resolutions of default calls and names of
 // dictionaries, which it puts in their places, the types of numerals, the products that
 // make a value of a declared type, the conversions, the
 // elements whose index has a proof with the text literals that are a str, the indexes of
@@ -117,13 +117,40 @@ let pass_calls : bytes -> bytes -> u32 -> bool :=
         | false -> false
         | true  -> match true with
           | _ when is_kind b node tree_dictionary -> fill_dictionary b node name
-          | _ when opposite (name % 4 = 1)        -> true
           | _ when is_kind b node tree_name       -> true
-          | _ -> lacking g lacking_expression (node_start b node) = 0;
+          | _ when name % 4 = 1 -> lacking g lacking_expression (node_start b node) = 0
+          | _ when is_kind b node tree_apply -> bind_default g b node name
+          | _                                -> true;
       match filled with
         | true  -> pass_calls g b (count - 1)
         | false -> false
     )
+
+// A resolution names the declaration that supplies the unit clause.
+// Bind only this use of default, just as if it named that type directly.
+// The usual call of a sealed type runs the clause, including its effects.
+// Other arguments and records keep their ordinary unsupported verdict.
+let bind_default : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node name -> (
+    let head     := first_child b node;
+    let argument := next_sibling b head;
+    let generic  := spelled b head 7 (packed 100 101 102 97) (packed 117 108 116 0);
+    match true with
+      | _ when opposite (image_place b name)    -> false
+      | _ when not_kind b name tree_name        -> false
+      | _ when opposite generic                 -> false
+      | _ when opposite (unit_group b argument) -> true
+      | _ when 0 < next_sibling b argument      -> true
+      | _ -> match find_declared g b name with
+        | 0 -> true
+        | d when opposite (declared_name g (d - 1) = name)         -> true
+        | d when opposite (declared_kind g (d - 1) = kind_nominal) -> true
+        | d when sealing_clauses b (declared_value g (d - 1)) = 0  -> true
+        | d -> (
+          let _ := store_word g (known_place head) (d + 1);
+          true
+        )
+  )
 
 let fixed_form : u32 -> bool :=
   | form -> match form < 131072 with

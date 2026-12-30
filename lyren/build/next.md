@@ -530,11 +530,10 @@ full: with 2 and `total: Out of stack`, after far more waiting calls. Beside a `
 array 130,000 small calls can wait, and one more is [3 as above](../coda/recursion.md).
 
 The generator reports N38 for an [unsupported form](../generate/README.md#not-yet)
-and N39 when it reaches a [limit](../generate/limits.md). For example, from the
-repository root, `lyr run tests/next/hello.lyr` stops at `default ()` with N38
-and status 2. The evaluator supports this call. Compare the
-[source](../../tests/next/hello.lyr) with the last line of the
-[evaluator output](#units).
+and N39 when it reaches a [limit](../generate/limits.md). From the repository
+root, `lyr run tests/next/hello.lyr` runs the unit clause of `retries` for the
+[final call](../../tests/next/hello.lyr) of `default ()`. The native program gives
+the same output as [the evaluator](#units), ending in `value retries 3`.
 
 [cli/program.lyr](../cli/program.lyr) joins the filters, and
 [its programs](../generate/program.md) have a page with the memory that they

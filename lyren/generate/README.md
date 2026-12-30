@@ -110,7 +110,7 @@ These files follow.
 | | [bits.lyr](bits.lyr) lowers `&`, `\|`, `^`, `~`, `<<` and `>>` of integers and writes the helpers they call. |
 | | [integers.lyr](integers.lyr) gives a numeral the type it is checked against and lowers what integers beside `u32` need. |
 | | [exact.lyr](exact.lyr) finds the bits that a sum of `nat` or `int` can have and lowers those that fit inline. |
-| | [conversions.lyr](conversions.lyr) lowers an integer type applied to a number, as the checker proved it. |
+| | [conversions.lyr](conversions.lyr) lowers an integer type applied to a number, as the checker proved it. For `default ()` it binds that call alone to the `new t with` declaration named by the checker, so [sealed.lyr](sealed.lyr) runs its unit clause. Without a resolution it never guesses the target. |
 | | [told.lyr](told.lyr) keeps the types that the checker found for the parameters of operations, for the elements of array literals and for values at build time, and makes the instances of the operations. |
 | | [captures.lyr](captures.lyr) makes the error of an attempt around failures of several types, in the order that the checker found. |
 | | [wide.lyr](wide.lyr) reads integer operands and patterns. At an integer type, a point or exponent is allowed when the exact magnitude fits two words. The reader checks every discarded bit before applying the sign. It shares the `option u4` [digit reader](../std/num/words/hex.lyr) with [names.lyr](names.lyr). |
