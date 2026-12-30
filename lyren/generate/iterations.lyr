@@ -45,8 +45,9 @@ let lower_transition : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let (ty, operand) := match_subject g b input;
         match true with
           | _ when generation_failed g -> (0, 0)
-          | _ when loop_input ty       -> lower_loop g b node input ty operand
-          | _                          -> not_lowered g at
+          | _ when loop_input ty ->
+            lower_watched g b node (turn_body (input, ty, operand))
+          | _                    -> not_lowered g at
       )
   )
 
@@ -63,11 +64,21 @@ let loop_input : u32 -> bool :=
     | _ when has_inline_parts ty -> opposite (holds_owner ty)
     | _                          -> false
 
-// As with attempt, an exit can move an outer owner on some paths only.
+// A returning sequence, like a loop, can move an outer owner on some paths only.
+let watched_body := (
+  | turn_body (u32, u32, u32)
+  | rest_body bool
+)
+
+let watched_part : bytes -> bytes -> u32 -> watched_body -> (u32, u32) :=
+  | g b node body -> match body with
+    | turn_body (input, state, initial) -> iteration_part g b node input state initial
+    | rest_body trailing -> lower_part g b node (unwind_count g) watched_rest trailing
+
 // Discover those moves, then emit the part again with one cell per owner.
 // Even failure must read the cells before unwinding the caller.
-let lower_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node input state initial -> (
+let lower_watched : bytes -> bytes -> u32 -> watched_body -> (u32, u32) :=
+  | g b node body -> (
     let at      := node_start b node;
     let first   := unwind_count g;
     let counted := steps_counted g;
@@ -77,7 +88,7 @@ let lower_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let pushed  := push_enclose_mark g;
     let saved   := enter_attempt g first;
     let outer   := saved % 65536;
-    let once    := iteration_part g b node input state initial;
+    let once    := watched_part g b node body;
     let (ty, status) := match true with
       | _ when generation_failed g -> once
       | _ when has_needed_watch g from outer 0 -> (
@@ -92,7 +103,7 @@ let lower_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _ := restore_enclose_rows g from;
         let _ := alloc_watched_rows g from outer first at;
         let _ := enter_attempt g first;
-        let (ty, status) := iteration_part g b node input state initial;
+        let (ty, status) := watched_part g b node body;
         let _ := pause_before_watches g status at;
         let _ := bind_watched_rows g b from outer first at;
         let _ := clear_watched_range g from outer first;

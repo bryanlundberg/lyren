@@ -117,16 +117,25 @@ let fills_function : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
       | _                          -> 7 < own
   )
 
+// Returning lets the caller drop older owners instead of passing them
+// through every remaining part. Count only what this part holds.
+let leave_drops : bytes -> bool :=
+  | g -> match returning_parts g with
+    | false -> false
+    | true  -> few_undone < live_entries g (unwind_count g) 0
+
 // In x |> f |> h a, the result of f must survive the evaluation of a.
-// On the last attempt to make room, let a part compute x |> f. Only
-// the last argument stands alone, since lower_apart takes its siblings too.
+// Try x |> f alone first. A returning part can also evaluate a call in
+// a binding. lower_apart takes its siblings too, so require the last node.
 let split_input : bytes -> bytes -> u32 -> bool :=
   | g b argument -> match true with
-    | _ when opposite (node_with b argument tree_apply call_piped) -> false
     | _ when 0 < next_sibling b argument -> false
-    | _ when opposite (takes_name g 0 3) -> false
+    | _ when opposite (node_kind b argument = tree_apply) -> false
     | _ when opposite (parts_inside g)   -> false
-    | _                                  -> fills_function g b argument 0 0 true
+    | _ when returning_parts g           -> fills_function g b argument 0 0 true
+    | _ when opposite (takes_name g 0 3) -> false
+    | _ when node_detail b argument = call_piped -> fills_function g b argument 0 0 true
+    | _                                          -> false
 
 let holds_task : bytes -> u32 -> bool :=
   | g i -> match local_floor g < i with
@@ -156,26 +165,33 @@ let turn_page : bytes -> bytes -> u32 -> u32 -> u32 :=
     levels_taken g - asked
   )
 
-// The rest of any other sequence, from element on, as a function of its own. The part
-// takes over the values whose entries lie above first. An arm that moves another value
-// is lowered again with that value among its own, see given.lyr. In a sequence that is
-// no arm such a move ends with a limit, since nobody would drop the value if the part
-// failed before it.
+// A part takes the entries above first. A watched part borrows older
+// owners and tells its caller which ones it moved, even on failure.
+let part_exit := (
+  | tail_rest
+  | local_rest
+  | watched_rest
+  | arithmetic_input
+)
+
 let lower_apart : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
   | g b element place entry trailing ->
     match generation_descend g (node_start b element) with
       | false -> (0, 0)
       | true  -> (
-        let first := match place with
-          | 0 -> entry
-          | _ -> unwind_floor g;
-        let (ty, operand) := lower_part g b element first (0 < place) trailing;
+        let (ty, operand) := match place with
+          | 0 when returning_parts g -> lower_watched g b element (rest_body trailing)
+          | 0 -> lower_part g b element entry local_rest trailing
+          | _ -> lower_part g b element (unwind_floor g) tail_rest trailing;
         let _ := generation_ascend g 0;
         (ty, operand)
       )
 
-let lower_part : bytes -> bytes -> u32 -> u32 -> bool -> bool -> (u32, u32) :=
-  | g b element first direct trailing -> (
+let lower_part : bytes -> bytes -> u32 -> u32 -> part_exit -> bool -> (u32, u32) :=
+  | g b element first exit trailing -> (
+    let direct := match exit with
+      | tail_rest -> true
+      | _         -> false;
     let at      := node_start b element;
     let held    := count_entries g 0 first 0;
     let counted := steps_counted g;
@@ -200,7 +216,9 @@ let lower_part : bytes -> bytes -> u32 -> u32 -> bool -> bool -> (u32, u32) :=
     let _      := open_text g b number count at;
     let before := given_word g 24;
     let _      := set_given g 24 0;
-    let (ty, operand) := lower_steps g b element 1 first 0 trailing;
+    let (ty, operand) := match exit with
+      | arithmetic_input -> read_value g b element
+      | _                -> lower_steps g b element 1 first 0 trailing;
     let past    := left_since g first before;
     let _       := drop_down g (unwind_count g) first at;
     let _       := finish_group g b ty operand 0;
@@ -214,18 +232,36 @@ let lower_part : bytes -> bytes -> u32 -> u32 -> bool -> bool -> (u32, u32) :=
     let _       := forget_above g first;
     let _       := store_word g 32  floor;
     let _       := store_word g 100 marked;
-    let _       := match true with
+    let watched := match exit with
+      | watched_rest -> true
+      | _            -> false;
+    let _ := match true with
       | _ when generation_failed g -> 0
       | _ when is_result ty        -> exceeded g exceeded_groups at
       | _ when direct              -> 0
       | _ when past                -> exceeded g exceeded_groups at
+      | _ when watched -> (
+        let from := given_word g 4;
+        let _    := mark_outer_watched g from;
+        match true with
+          | _ when 0 < unwatched_rows g from -> exceeded g exceeded_groups at
+          | _ when count_entries g 0 first 0 + given_word g 0 - from = held -> 0
+          | _ -> exceeded g exceeded_groups at
+      )
       | _ when count_entries g 0 first 0 = held -> 0
       | _                                       -> exceeded g exceeded_groups at;
-    let _ := close_group g direct counted status at;
     let _ := set_region g value regions;
-    let (given, landed) := landed_value g ty status value direct at;
-    let _ := reach_places g landed direct;
-    (given, landed)
+    match exit with
+      | watched_rest -> (
+        let _ := emit_byte g 59;
+        (ty, status)
+      )
+      | _ -> (
+        let _ := close_group g direct counted status at;
+        let (given, landed) := landed_value g ty status value direct at;
+        let _ := reach_places g landed direct;
+        (given, landed)
+      )
   )
 
 // The part has dropped or undone these.

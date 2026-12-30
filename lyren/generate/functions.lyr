@@ -232,18 +232,34 @@ let written_result : bytes -> bytes -> u32 -> u32 :=
       written_type g b plain lacking_input
     )
 
+// All arguments run, including wildcards. Leave a name for the stack
+// check on a retry. Only ignored numbers can lose parameter words.
+let parameter_words : bytes -> u32 -> u32 :=
+  | g count -> match true with
+    | _ when count + 1 < generate_variable_limit -> count
+    | _ when returning_parts g -> generate_variable_limit - 2
+    | _                        -> count
+
 // Inputs become the parameters v1, v2 and so on of the generated
 // function, bound as locals. A unit input binds nothing and takes no
 // parameter, an option takes two, its tag and its payload, and a function one
 // for each word that it holds. Return the count of parameters.
 let bind_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern count body -> match pattern with
-    | 0 -> count
+    | 0 -> parameter_words g count
     | _ -> (
       let (name, ty) := typed_input g b pattern;
-      let words := bind_input g b pattern name ty count;
-      let _     := reserve_input_entry g b pattern name ty body;
-      bind_inputs g b (next_sibling b pattern) (count + words) body
+      let end := count + words_of ty;
+      let _   := match true with
+        | _ when end = parameter_words g end    -> bind_input g b pattern name ty count
+        | _ when grouped g (load_word g 92 - 1) ->
+          exceeded g exceeded_variables (node_start b pattern)
+        | _ when opposite (number_type ty) ->
+          exceeded g exceeded_variables (node_start b pattern)
+        | _ when wildcard_name b name -> 0
+        | _ -> exceeded g exceeded_variables (node_start b pattern);
+      let _ := reserve_input_entry g b pattern name ty body;
+      bind_inputs g b (next_sibling b pattern) end body
     )
 
 // Bind an input after count parameters and return how many it takes. One
