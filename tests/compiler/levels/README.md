@@ -9,6 +9,10 @@ scan, the checker core, the specializer and the CLI entry, compiled by the
 [wide compiler](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens).
 [binders.lyr](../evidence/binders.lyr) supplies the helpers that run it.
 
+Before the corpus replay, request D checks the level diagnostics for
+nested inputs and first components at the 32-node preview limit. These
+controls have no case IDs and do not enter the level listing.
+
 [reader.lyr](reader.lyr) reads each shard as data and runs nothing. It
 takes line comments and products of the family's shape, token by token.
 It decodes a plain string without escapes, holes or line breaks and a raw

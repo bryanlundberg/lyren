@@ -102,6 +102,14 @@ previews if the difference is visible or it cannot establish that the
 preceding fields agree. The [tests](../../../tests/compiler/evidence/rows.lyr)
 cover both an argument (E37) and a declared result (E38).
 
+In `((nat, a), b)` the printer reaches `nat` by following the first
+component twice. Each step uses one preview node. When the component
+scan cannot locate the difference, the printer can follow those first
+components through older pairs with matching labels. It reports the
+depth separately from a position in a list. For example, the
+[repeated pair test](../../../tests/compiler/evidence/shared.lyr) gives
+`At depth 3072 in the first components, expected bool, found u32.`
+
 ## Structures
 
 A pair type with labels is a structure: its data come first, and the laws about them are
