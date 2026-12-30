@@ -11,10 +11,11 @@ Continue in the Bash session from [the vector example](compute.md#a-vector-and-a
 with `coda_asm`, `compile_spirv`, `spirv-val` and the host available.
 Build [product.lyr](product.lyr), which writes a request,
 [pipeline.lyr](pipeline.lyr), which makes two synchronous GPU calls, and
-[repeat.lyr](repeat.lyr), which reuses one plan.
+[repeat.lyr](repeat.lyr), which reuses one plan, and [tune.lyr](tune.lyr),
+which selects a subgroup sum or a device search.
 
 ```bash
-for tool in product pipeline repeat; do
+for tool in product pipeline repeat tune; do
   case $(uname -sm) in
     'Linux x86_64')
       "$lyr" build "//std/shader:$tool" --profile release
@@ -46,6 +47,9 @@ the export and proves the required loop properties.
   and reassociation are acceptable. Buffers always carry raw words.
 - `sum_rows (n, rows)` and `scan_rows (n, rows)` require an addition.
   The scan includes the current element and restarts for every row.
+- `subgroup_rows (n, rows)` and `tuned_rows (n, rows)` require
+  `exact_words` and addition. Use `tuned_rows` only with the analysis and
+  dispatch writers. A standalone shader request for it traps before output.
 - `exchange_lanes (n, rows, mask)` requires an identity. Each group of 64
   reads its XOR peers. Missing peers supply zero.
 - `matrix_product (m, k, n)` requires multiplication. The example requests
@@ -84,9 +88,52 @@ replies with byte zero followed by the output. `valid_call` checks slot,
 word alignment and a 16 MiB maximum per region. A missing slot or shape
 mismatch ends the session with status 2. A failed or short reply traps in
 Lyren. Call `finish_gpu 0` once to send byte 255 and enable ordinary stdout.
-Use the native unbuffered S0 byte streams. The host handles both LGP1 and
-LGP2, including the [grid limits](grid.md). No driver is needed for
+Use the native unbuffered S0 byte streams. The host handles LGP1, LGP2
+and LGA1, including the [grid limits](grid.md). No driver is needed for
 compilation or the [CPU checks](../../../coda/spirv/README.md#tests).
+
+### Tuning row sums
+
+Only `tuned_rows` requests a device search. The ordinary path keeps the
+first Vulkan device even after a tuned call. Explicit `subgroup_rows`
+fails on that device if the compute stage lacks basic or arithmetic
+subgroup support. Both schedules need a single workgroup per row.
+See the [LGA1 layout and limits](../../../coda/spirv/teams.md#subgroup-sums-and-device-search).
+
+Use the example above to build both variants for four words. Check the
+standalone modules and compare them to the bundle before running it.
+
+```bash
+for mode in S T; do
+  { printf '%s' "$mode" | "$D/tune"; cat "$D/ops.cw"; } |
+    "$D/compile_spirv" > "$D/$mode.gpu"
+done
+for op in sum S; do
+  tail -c +65 "$D/$op.gpu" > "$D/$op.spv"
+  spirv-val --target-env vulkan1.1 "$D/$op.spv"
+done
+cat "$D/sum.spv" "$D/S.spv" | cmp - <(tail -c +65 "$D/T.gpu")
+"$D/vulkan" --run "$D/repeat" "$D/T.gpu" > "$D/out" 2> "$D/timing"
+printf 'ok\n' | cmp - "$D/out"
+test "$(grep -c '^selected device' "$D/timing")" = 1
+cat "$D/timing"
+```
+
+The first call times the tree and each supported subgroup variant on
+enumerated Vulkan devices, including software implementations. Only
+one logical device and one recording are live at a time. For each
+candidate the host warms up three times and takes the median of five
+submissions, including host copies and the wait for queue completion.
+It checks each result against a CPU sum modulo 2³² and verifies that the
+input is unchanged. Only passing candidates compete. The winner runs
+again for the reply. A session remembers one winner for the exact pair
+of shaders and binding sizes. Each new call still uploads fresh inputs.
+A different tuned shape replaces that choice.
+
+Search includes device setup and compilation. Use it when enough calls
+can share that cost. Timings can vary with load, and the selected plan
+may lose on later calls. Compare warmed timings with `sum_rows` for the
+intended shape, separately from first-call latency.
 
 ### Repeated calls
 

@@ -10,9 +10,147 @@
 #endif
 #include "vulkan.h"
 #include <ctype.h>
+#include <time.h>
 
 enum { max_count = 1048576, max_shader_words = 1048576 };
 static uint32_t shader[max_shader_words];
+
+// LGA1 contains two validated single-function shaders. Walk complete
+// instructions so a literal operand can never impersonate OpFunctionEnd.
+enum { tune_words = 8192, warmups = 3, samples = 5 };
+struct variant {
+  const uint32_t *code;
+  size_t length;
+  const char *name;
+};
+
+static size_t module_words(const uint32_t *code, size_t words) {
+  if (words < 5 || code[0] != 0x07230203 || code[1] != 0x10300) return 0;
+  for (size_t at = 5; at < words;) {
+    size_t n = code[at] >> 16;
+    if (!n || n > words - at) return 0;
+    if (code[at] == 0x10038) return at + 1;
+    at += n;
+  }
+  return 0;
+}
+
+static int variants(struct variant *plans, size_t words) {
+  if (words > tune_words) return 0;
+  size_t split = module_words(shader, words);
+  if (!split || split == words || needs_subgroup(shader, split) ||
+      module_words(shader + split, words - split) != words - split ||
+      !needs_subgroup(shader + split, words - split)) return 0;
+  plans[0] = (struct variant){shader, 4 * split, "tree"};
+  plans[1] = (struct variant){shader + split, 4 * (words - split), "subgroup"};
+  return 1;
+}
+
+static uint64_t nanos(void) {
+  struct timespec t;
+#ifdef CLOCK_MONOTONIC
+  if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
+#else
+  if (timespec_get(&t, TIME_UTC) != TIME_UTC) return 0;
+#endif
+  return t.tv_sec * UINT64_C(1000000000) + t.tv_nsec;
+}
+
+static int run_rows(struct gpu_session *s, const struct variant *plan,
+                    struct binding *b) {
+  return launch(s, plan->code, plan->length, 64, 1, b[1].words, 1, 2, b);
+}
+
+// Let each recording warm up. Time transfers, submission and completion.
+// Reject candidates with any missing write, wrong result or changed input.
+static uint64_t measure(struct gpu_session *s, const struct variant *plan,
+                        struct binding *b, const uint32_t *source,
+                        const uint32_t *expected) {
+  uint64_t times[samples];
+  size_t bytes = 4 * (size_t)b[0].words;
+  for (int i = -warmups; i < samples; ++i) {
+    for (uint32_t j = 0; j < b[1].words; ++j) b[1].data[j] = ~expected[j];
+    uint64_t start = nanos();
+    if (run_rows(s, plan, b)) return 0;
+    uint64_t end = nanos();
+    if (!start || end <= start || memcmp(source, b[0].data, bytes) ||
+        memcmp(expected, b[1].data, 4 * b[1].words)) return 0;
+    if (i < 0) continue;
+    uint64_t elapsed = end - start;
+    int k = i;
+    while (k && times[k - 1] > elapsed) {
+      times[k] = times[k - 1];
+      --k;
+    }
+    times[k] = elapsed;
+  }
+  return times[samples / 2];
+}
+
+// One process owns one instance. Keep one exact choice across slot
+// changes. The selected device may differ from the last one sampled.
+static int tune(struct gpu_session *s, const struct variant *plans, size_t length,
+                struct binding *b) {
+  static struct {
+    uint32_t code[tune_words], rows, words, plan;
+    size_t length;
+    VkPhysicalDevice gpu;
+  } choice;
+  uint32_t rows = b[1].words, words = b[0].words, width = words / rows;
+  if (choice.length == length && choice.rows == rows && choice.words == words &&
+      !memcmp(choice.code, shader, length)) {
+    if (select_device(s, choice.gpu)) return 1;
+    return run_rows(s, &plans[choice.plan], b);
+  }
+
+  if (open_instance(s)) return 1;
+  uint32_t count = 0;
+  CHECK(vkEnumeratePhysicalDevices(s->instance, &count, NULL));
+  if (!count) return 1;
+  VkPhysicalDevice *devices = calloc(count, sizeof(*devices));
+  uint32_t *source = calloc(words, sizeof(*source));
+  uint32_t *expected = calloc(rows, sizeof(*expected));
+  int status = 1;
+  if (!devices || !source || !expected ||
+      vkEnumeratePhysicalDevices(s->instance, &count, devices) != VK_SUCCESS)
+    goto done;
+  memcpy(source, b[0].data, 4 * words);
+  for (uint32_t i = 0; i < words; ++i) expected[i / width] += source[i];
+
+  uint64_t best = 0;
+  uint32_t device = 0, plan = 0;
+  for (uint32_t d = 0; d < count; ++d) {
+    if (select_device(s, devices[d])) continue;
+    for (uint32_t i = 0; i < 2; ++i) {
+      if (i && !s->subgroup) continue;
+      uint64_t t = measure(s, &plans[i], b, source, expected);
+      if (!t) {
+        fprintf(stderr, "rejected device %u %s\n", d, plans[i].name);
+        memcpy(b[0].data, source, 4 * words);
+        continue;
+      }
+      fprintf(stderr, "device %u %s median %" PRIu64 " ns\n", d, plans[i].name, t);
+      if (!best || t < best) { best = t; device = d; plan = i; }
+    }
+  }
+  if (!best || select_device(s, devices[device])) goto done;
+  fprintf(stderr, "selected device %u %s\n", device, plans[plan].name);
+  for (uint32_t j = 0; j < rows; ++j) b[1].data[j] = ~expected[j];
+  if (run_rows(s, &plans[plan], b) || memcmp(source, b[0].data, 4 * words) ||
+      memcmp(expected, b[1].data, 4 * rows)) goto done;
+  choice.gpu = devices[device];
+  choice.plan = plan;
+  choice.length = length;
+  choice.words = words;
+  choice.rows = rows;
+  memcpy(choice.code, shader, length);
+  status = 0;
+done:
+  free(source);
+  free(expected);
+  free(devices);
+  return status;
+}
 
 static int word(uint32_t *out) {
   int c;
@@ -66,7 +204,8 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
   uint32_t n = header[1], tile = 1, height = 1, depth = 1, count;
   uint32_t *words = header + 8, *access = header + 12;
   if (n > max_count) return 2;
-  if (!memcmp(header, "LGP2", 4)) {
+  int tuned = !memcmp(header, "LGA1", 4);
+  if (tuned || !memcmp(header, "LGP2", 4)) {
     if (fread(words, sizeof(*words), 8, f) != 8) return 2;
     height = header[2];
     depth = header[3];
@@ -99,6 +238,12 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
   if (length < 20 || length % 4 || shader[0] != 0x07230203 ||
       fgetc(f) != EOF || ferror(f)) return 2;
   fclose(f);
+
+  struct variant plans[2];
+  if (tuned && (typed || n != 64 || depth != 1 || count != 2 ||
+                header[5] != 1 || words[0] % height || words[1] != height ||
+                access[0] != 1 || access[1] != 2 || !variants(plans, length / 4)))
+    return 2;
 
   if (typed) {
     if (memcmp(header, "LGP2", 4) || count != 2 || n != 64 ||
@@ -141,8 +286,14 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
     if (c != EOF || ferror(stdin)) goto done;
   }
   status = 1;
-  if (n && launch(gpu, shader, length, n, tile, height, depth, count, buffers))
-    goto done;
+  if (tuned) {
+    if (tune(gpu, plans, length, buffers)) goto done;
+  } else if (n) {
+    // A prior tuned call must not redirect a regular dispatch.
+    if (open_instance(gpu) || select_device(gpu, gpu->primary) ||
+        launch(gpu, shader, length, n, tile, height, depth, count, buffers))
+      goto done;
+  }
   if (reply && !typed && fputc(0, reply) == EOF) goto done;
   for (uint32_t i = 0; i < count && n; ++i) {
     if (!(access[i] & 2)) continue;

@@ -317,16 +317,20 @@ generator word set to zero. An unused private function must leave it unchanged.
 
 [kernels.txt](../../tests/compiler/coda/graph/kernels.txt) gives a name,
 module, request line (or `-`) and answer. The answer is an analysis report,
-a refusal, an instruction trace after `ops` or `run`, or a `team` case.
+a refusal, an instruction trace after `ops` or `run`, a `team` case or a `bundle`.
 The trace reads instruction word counts and keeps NonWritable
 and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
 (`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
 branches (`J`) and switches (`W`). The cooperative cases also trace
 barriers (`H`), composite construction (`V`), native arithmetic
-(`+`, `-`, `*`, `/`) and dot products (`D`).
+(`+`, `-`, `*`, `/`) and dot products (`D`). For subgroups, `g` and `a` mark
+the basic and arithmetic capabilities. `G` marks the reduction, `E` elects a lane
+and `A` adds its contribution atomically. The `bundle` case checks the exact
+[dispatch record and both modules](teams.md#subgroup-sums-and-device-search)
+against separately compiled kernels.
 [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
 need a separate continue block when the body ends at another construct's merge. The
-dispatch cases also check both record formats and the requests from the
+dispatch cases also check the record formats and the requests from the
 [map](../../lyren/std/shader/dispatch.lyr) and [grid](../../lyren/std/shader/transpose.lyr)
 examples.
 

@@ -87,6 +87,10 @@ let check_session : bytes -> u32 :=
     let _       := build_tool dir "lyren/std/shader/product.lyr" "product";
     let program := append_bytes dir "product";
     let _       := observe dir program "" 0 "DF matmul 9 11 17 real_times\n";
+    let _       := build_tool dir "lyren/std/shader/tune.lyr" "tune";
+    let tune    := append_bytes dir "tune";
+    let _       := observe dir tune "S" 0 "DP subgroup 4 1 1 sum\n";
+    let _       := observe dir tune "T" 0 "DP tune 4 1 1 sum\n";
     let _       := build_tool dir "lyren/std/shader/pipeline.lyr" "pipeline";
     let a       := octets "00 10 00 00 00 10 00 00 00";
     let b       := octets "01 10 00 00 00 04 00 00 00";
@@ -279,6 +283,7 @@ let kernel_line : bytes -> bytes -> u32 :=
     let tool   := append_bytes dir "spirv";
     let answer := part line 3;
     match true with
+      | _ when same answer "bundle" -> check_bundle dir input wire
       | _ when starts_with answer "team " -> (
         let binary := shader_bytes dir input;
         let case   := append_bytes (slice answer 5 6) binary;
@@ -298,6 +303,21 @@ let shader_bytes : bytes -> bytes -> bytes :=
     let _    := save path input;
     let _    := run dir (append_bytes dir "spirv") path out 0;
     load out
+  )
+
+// Fix the complete dispatch layout and compare both independent walks
+// byte for byte with standalone shaders, including their ID bounds.
+let check_bundle : bytes -> bytes -> bytes -> u32 :=
+  | dir input wire -> (
+    let shape := octets "4c 47 41 31 40 00 00 00 02 00 00 00 01 00 00 00";
+    let jobs  := octets "02 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00";
+    let words := octets "02 01 00 00 02 00 00 00 00 00 00 00 00 00 00 00";
+    let modes := octets "01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00";
+    let head  := append_bytes (append_bytes shape jobs) (append_bytes words modes);
+    let tree  := shader_bytes dir (append_bytes "KP sum 129 2 1 sum\n" wire);
+    let group := shader_bytes dir (append_bytes "KP subgroup 129 2 1 sum\n" wire);
+    let full  := append_bytes head (append_bytes tree group);
+    require (same (shader_bytes dir input) full) "tuned reduction bundle"
   )
 
 let check_trace : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -398,6 +418,10 @@ let shader_ops : bytes -> u32 -> bytes -> bytes :=
       let count := word / 65536;
       let _     := require (0 < count) "empty instruction";
       let mark  := match word % 65536 with
+        | 17  -> match get4 (bytes, at + 4) with
+          | 61 -> "g"
+          | 63 -> "a"
+          | _  -> ""
         | 71  -> match get4 (bytes, at + 8) with
           | 24 -> "r"
           | 25 -> "w"
@@ -413,6 +437,9 @@ let shader_ops : bytes -> u32 -> bytes -> bytes :=
         | 136 -> "/"
         | 148 -> "D"
         | 224 -> "H"
+        | 234 -> "A"
+        | 333 -> "E"
+        | 349 -> "G"
         | 245 -> "P"
         | 246 -> "L"
         | 247 -> "?"

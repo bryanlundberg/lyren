@@ -42,14 +42,41 @@ let {pub} compile : bytes -> u32 :=
     let op := match plan.job b with
       | 6 -> offload.detect b f
       | 5 -> (let _ := vectors.validate b f; 5)
+      | k when k = plan.subgroup -> check_sum b f k
+      | k when k = plan.tuned    -> match request.mode b with
+        | 75 -> text.stop "unsupported tuned shader"
+        | _ when 16384 < plan.b_dim b              -> text.stop "unsupported bounds"
+        | _ when 1048576 / plan.b_dim b < plan.a b -> text.stop "unsupported bounds"
+        | _                                        -> check_sum b f k
       | k -> (let _ := validate b f k; k);
+    let first := match op = plan.tuned with
+      | true  -> plan.reduction
+      | false -> op;
+    let n := measure b first;
+    match request.mode b with
+      | 65 -> report b op
+      | _ when op = plan.tuned -> (
+        let _ := grid_shader.record_as b 826361676; // LGA1
+        let _ := shader b first n;
+        shader b plan.subgroup (measure b plan.subgroup)
+      )
+      | _                      -> module b op n
+  )
+
+let check_sum : bytes -> u32 -> u32 -> u32 :=
+  | b f op -> match plan.fast b with
+    | true  -> bad 0
+    | false -> (let _ := validate b f plan.reduction; op)
+
+// Each variant owns its ID space and constant pool.
+let measure : bytes -> u32 -> u32 :=
+  | b op -> (
     let _ := integers.start b 512;
     let _ := integers.lit   b 64;
     let _ := body b op;
     match integers.bound b with
-      | n when 200000 < n          -> text.stop "unsupported size"
-      | _ when request.mode b = 65 -> report b op
-      | n -> module b op n
+      | n when 200000 < n -> text.stop "unsupported size"
+      | n                 -> n
   )
 
 let validate : bytes -> u32 -> u32 -> u32 :=
@@ -122,6 +149,8 @@ let report : bytes -> u32 -> u32 :=
       | 5 -> text.show "parallel vector4"
       | 7 -> text.show "parallel auto-map4"
       | 8 -> text.show "parallel auto-fold"
+      | _ when op = plan.subgroup   -> text.show "parallel subgroup-reduction"
+      | _ when op = plan.tuned      -> text.show "parallel tuned-reduction"
       | _ when offload.is_closed op -> text.show "parallel auto-closed"
       | _                           -> text.show "parallel auto-countdown";
     match plan.fast b with
@@ -142,7 +171,12 @@ let module : bytes -> u32 -> u32 -> u32 :=
         )
       | 68 -> grid_shader.record b
       | _  -> 0;
-    let _     := kernel.preamble n;
+    shader b op n
+  )
+
+let shader : bytes -> u32 -> u32 -> u32 :=
+  | b op n -> (
+    let _     := kernel.preamble_for n (op = plan.subgroup);
     let _     := bindings b 0 0;
     let _     := kernel.types 0;
     let _     := integers.declare b;
@@ -153,6 +187,7 @@ let module : bytes -> u32 -> u32 -> u32 :=
       | 4 -> 1
       | 5 -> 0
       | 7 -> 0
+      | _ when op = plan.subgroup   -> 1
       | _ when offload.is_closed op -> 0
       | _                           -> (let (_, count, _) := schedule.rows b op; count);
     let _ := workgroup.declare b tiles;

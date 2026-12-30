@@ -5,7 +5,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.spirv.emit
 
-let env.package.spirv.kernel.(uint, zero, index, position)
+let env.package.spirv.kernel.(uint, boolean, zero, index, position)
 
 let env.package.spirv.integers.(
   live, reserve, lit, binary, common, select, cast, add, less, equal,
@@ -127,6 +127,42 @@ let {pub} closed : bytes -> bool -> u32 -> u32 :=
       )
       | false -> store b (pointer b 0 zero) term;
     merge b label
+  )
+
+// Every lane participates, including zero-padded and partial subgroups.
+// Elect one writer per reduction. Two uniform barriers separate the
+// non-atomic initialization and read from the relaxed workgroup atomics.
+let {pub} subgroup_sum : bytes -> u32 -> u32 -> u32 :=
+  | b i value -> (
+    let ptr   := binary b 65 38 left_tile zero;
+    let first := guard b (equal b i zero);
+    let _     := store b ptr zero;
+    let _     := merge b first;
+    let _     := synchronize b;
+    let scope := lit b 3;
+    let group := lit b 2;
+    let id    := reserve b 3;
+    let _     := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.five 349 uint id scope 0 value; // GroupNonUniformIAdd Reduce
+        emit.three 333 boolean (id + 1) scope         // GroupNonUniformElect
+      );
+    let writer := guard b (id + 1);
+    let _      := match live b with
+      | false -> 0
+      | true  -> (
+        let _ := emit.start 234 6; // AtomicIAdd
+        let _ := emit.word uint;
+        let _ := emit.word (id + 2);
+        let _ := emit.word ptr;
+        let _ := emit.word group;
+        let _ := emit.word zero;
+        emit.word id
+      );
+    let _ := merge b writer;
+    let _ := synchronize b;
+    load b ptr
   )
 
 let guard : bytes -> u32 -> u32 :=

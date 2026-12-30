@@ -12,7 +12,7 @@
   VkResult r = (call);                                       \
   if (r != VK_SUCCESS) {                                     \
     fprintf(stderr, "%s returned %d\n", #call, r);            \
-    exit(1);                                                 \
+    return 1;                                                 \
   }                                                          \
 } while (0)
 
@@ -21,21 +21,22 @@ struct binding {
   uint32_t words;
 };
 
-static int has_portability_subset(VkPhysicalDevice gpu) {
+static int portability_subset(VkPhysicalDevice gpu, uint32_t *found) {
   uint32_t count;
   CHECK(vkEnumerateDeviceExtensionProperties(gpu, NULL, &count, NULL));
   VkExtensionProperties *list = calloc(count, sizeof(*list));
-  if (count && !list) exit(1);
-  CHECK(vkEnumerateDeviceExtensionProperties(gpu, NULL, &count, list));
-  int found = 0;
+  if (count && !list) return 1;
+  VkResult r = vkEnumerateDeviceExtensionProperties(gpu, NULL, &count, list);
+  if (r != VK_SUCCESS) { free(list); return 1; }
+  *found = 0;
   for (uint32_t i = 0; i < count; ++i)
-    found |= !strcmp(list[i].extensionName, "VK_KHR_portability_subset");
+    *found |= !strcmp(list[i].extensionName, "VK_KHR_portability_subset");
   free(list);
-  return found;
+  return 0;
 }
 
-static uint32_t *buffer(VkPhysicalDevice gpu, VkDevice device,
-                        VkBuffer *buf, VkDeviceMemory *memory, size_t bytes) {
+static int buffer(VkPhysicalDevice gpu, VkDevice device, VkBuffer *buf,
+                  VkDeviceMemory *memory, size_t bytes, uint32_t **mapped) {
   VkBufferCreateInfo info = {
     .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
     .size = bytes, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -58,10 +59,11 @@ static uint32_t *buffer(VkPhysicalDevice gpu, VkDevice device,
     CHECK(vkBindBufferMemory(device, *buf, *memory, 0));
     void *ptr;
     CHECK(vkMapMemory(device, *memory, 0, bytes, 0, &ptr));
-    return ptr;
+    *mapped = ptr;
+    return 0;
   }
   fprintf(stderr, "This host needs host coherent storage buffers.\n");
-  exit(1);
+  return 1;
 }
 
 // A session owns one device and at most one recorded dispatch. All work
@@ -83,7 +85,8 @@ struct recording {
 
 struct gpu_session {
   VkInstance instance;
-  VkPhysicalDevice gpu;
+  VkPhysicalDevice gpu, primary;
+  int subgroup;
   VkPhysicalDeviceLimits limits;
   uint32_t family;
   VkDevice device;
@@ -91,7 +94,8 @@ struct gpu_session {
   struct recording last;
 };
 
-static int open_device(struct gpu_session *s) {
+static int open_instance(struct gpu_session *s) {
+  if (s->instance) return !s->primary;
   VkApplicationInfo app = {
     .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1,
   };
@@ -106,13 +110,26 @@ static int open_device(struct gpu_session *s) {
   };
   CHECK(vkCreateInstance(&instance_info, NULL, &s->instance));
   uint32_t n = 1;
-  VkPhysicalDevice gpu;
-  VkResult got = vkEnumeratePhysicalDevices(s->instance, &n, &gpu);
-  if ((got != VK_SUCCESS && got != VK_INCOMPLETE) || !n) return 1;
-  VkPhysicalDeviceProperties props;
-  vkGetPhysicalDeviceProperties(gpu, &props);
-  fprintf(stderr, "%s (device type %d)\n", props.deviceName, props.deviceType);
+  VkResult got = vkEnumeratePhysicalDevices(s->instance, &n, &s->primary);
+  return (got != VK_SUCCESS && got != VK_INCOMPLETE) || !n;
+}
+
+static int open_device(struct gpu_session *s, VkPhysicalDevice gpu) {
+  VkPhysicalDeviceSubgroupProperties group = {
+    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES,
+  };
+  VkPhysicalDeviceProperties2 info = {
+    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &group,
+  };
+  vkGetPhysicalDeviceProperties2(gpu, &info);
+  VkPhysicalDeviceProperties props = info.properties;
   if (props.apiVersion < VK_API_VERSION_1_1) return 1;
+  const VkSubgroupFeatureFlags need = VK_SUBGROUP_FEATURE_BASIC_BIT |
+                                      VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
+  s->subgroup = (group.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+                (group.supportedOperations & need) == need;
+  fprintf(stderr, "%s (device type %d)\n", props.deviceName, props.deviceType);
+  uint32_t n;
   vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, NULL);
   VkQueueFamilyProperties *families = calloc(n, sizeof(*families));
   if (!families) return 1;
@@ -129,10 +146,12 @@ static int open_device(struct gpu_session *s) {
   VkDeviceCreateInfo di = {
     .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
     .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
-    .enabledExtensionCount = has_portability_subset(gpu),
     .ppEnabledExtensionNames = (const char *[]){"VK_KHR_portability_subset"},
   };
-  CHECK(vkCreateDevice(gpu, &di, NULL, &s->device));
+  if (portability_subset(gpu, &di.enabledExtensionCount)) return 1;
+  VkDevice device;
+  CHECK(vkCreateDevice(gpu, &di, NULL, &device));
+  s->device = device;
   vkGetDeviceQueue(s->device, family, 0, &s->queue);
   s->gpu = gpu;
   s->limits = props.limits;
@@ -145,7 +164,7 @@ static void discard(VkDevice device, struct recording *p) {
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
   for (uint32_t i = 0; i < p->count; ++i) {
-    vkUnmapMemory(device, p->memory[i]);
+    if (p->mapped[i]) vkUnmapMemory(device, p->memory[i]);
     vkDestroyBuffer(device, p->buffers[i], NULL);
     vkFreeMemory(device, p->memory[i], NULL);
   }
@@ -156,9 +175,21 @@ static void discard(VkDevice device, struct recording *p) {
   *p = (struct recording){0};
 }
 
-static void close_device(struct gpu_session *s) {
+static void release_device(struct gpu_session *s) {
   discard(s->device, &s->last);
   if (s->device) vkDestroyDevice(s->device, NULL);
+  s->gpu = VK_NULL_HANDLE;
+  s->device = VK_NULL_HANDLE;
+}
+
+static int select_device(struct gpu_session *s, VkPhysicalDevice gpu) {
+  if (s->device && s->gpu == gpu) return 0;
+  release_device(s);
+  return open_device(s, gpu);
+}
+
+static void close_device(struct gpu_session *s) {
+  release_device(s);
   if (s->instance) vkDestroyInstance(s->instance, NULL);
 }
 
@@ -177,7 +208,7 @@ static int matches(const struct recording *p, const uint32_t *shader,
   return !memcmp(p->shader, shader, length);
 }
 
-static void record(struct gpu_session *s) {
+static int record(struct gpu_session *s) {
   struct recording *p = &s->last;
   VkDevice device = s->device;
   uint32_t count = p->count;
@@ -209,8 +240,10 @@ static void record(struct gpu_session *s) {
               .stage = compute, .module = module, .pName = "main"},
     .layout = p->pipeline_layout,
   };
-  CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, NULL, &p->pipeline));
+  VkResult status = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci,
+                                              NULL, &p->pipeline);
   vkDestroyShaderModule(device, module, NULL);
+  CHECK(status);
   VkDescriptorPoolCreateInfo pool_info = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
     .maxSets = 1, .poolSizeCount = 1,
@@ -225,7 +258,8 @@ static void record(struct gpu_session *s) {
   CHECK(vkAllocateDescriptorSets(device, &ai, &set));
   for (uint32_t i = 0; i < count; ++i) {
     size_t bytes = 4 * (size_t)p->words[i];
-    p->mapped[i] = buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes);
+    if (buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes,
+               &p->mapped[i])) return 1;
     VkWriteDescriptorSet write = {
       .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = i,
       .descriptorCount = 1, .descriptorType = storage,
@@ -262,6 +296,14 @@ static void record(struct gpu_session *s) {
   vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
   CHECK(vkEndCommandBuffer(cmd));
+  return 0;
+}
+
+// Capabilities precede the memory model in these validated SPIR-V modules.
+static int needs_subgroup(const uint32_t *code, size_t words) {
+  for (size_t at = 5; at + 1 < words && code[at] == 0x20011; at += 2)
+    if (code[at + 1] == 63) return 1; // GroupNonUniformArithmetic
+  return 0;
 }
 
 // Preserve the caller's initial contents even for write-only and inactive
@@ -270,7 +312,11 @@ static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
                   uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
                   uint32_t count, struct binding *bindings) {
   uint32_t groups = size ? (size - 1) / (64 * tile) + 1 : 1;
-  if (!s->device && open_device(s)) return 1;
+  if (!s->device && (open_instance(s) || select_device(s, s->primary))) return 1;
+  if (!s->subgroup && needs_subgroup(shader, length / 4)) {
+    fprintf(stderr, "Missing compute subgroup arithmetic.\n");
+    return 1;
+  }
   struct recording *p = &s->last;
   if (groups > s->limits.maxComputeWorkGroupCount[0] ||
       height > s->limits.maxComputeWorkGroupCount[1] ||
@@ -291,7 +337,7 @@ static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
     p->depth = depth;
     p->count = count;
     for (uint32_t i = 0; i < count; ++i) p->words[i] = bindings[i].words;
-    record(s);
+    if (record(s)) { discard(s->device, p); return 1; }
   }
 
   for (uint32_t i = 0; i < count; ++i)

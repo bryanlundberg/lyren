@@ -15,6 +15,8 @@ letters are adjacent.
 
 - `A` reports the schedule and arithmetic. `K` returns a shader. `D` returns
   a 64-byte [LGP2 record](README.md#grid-dispatch-record) and the shader.
+  [Device search](#subgroup-sums-and-device-search) uses a separate record
+  with two shaders and has no standalone `K` form.
 - `P` selects i32 words with arithmetic modulo 2³². `F` explicitly accepts
   native binary32 arithmetic, including device-dependent rounding, division,
   contraction, subnormal handling, NaNs and reassociation. Parallel sums
@@ -32,6 +34,8 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | --- | --- | --- | --- | --- |
 | `exchange n r mask name` | identity | r × n | r × n | n × r |
 | `sum n r 1 name` | addition | r × n | r | 64 × r |
+| `subgroup n r 1 name` | i32 addition | r × n | r | 64 × r |
+| `tune n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `scan n r 1 name` | addition | r × n | r × n | 64 × r |
 | `matmul m k n name` | multiplication | m × k, k × n | m × n | [by schedule](#matrix-schedules) |
 | `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
@@ -105,6 +109,35 @@ of 12 submissions after three warmups, waiting for queue idle each time.
 Use a separate recording for each shader, with no transfers in the timed
 region. At 64 words and 8,192 rows the sum was about 157 µs in both and
 the scan went from 168 to 171 µs. These timings depend on the device.
+
+### Subgroup sums and device search
+
+`KP subgroup 129 2 1 sum` uses the same per-lane serial fold as `sum`.
+All 64 lanes, including zero-padded lanes, reach both barriers. Lane zero
+clears a shared accumulator before the first one. Each subgroup uses
+`OpGroupNonUniformIAdd` with Reduce, then `OpGroupNonUniformElect` selects
+one writer of that sum. Writers use relaxed `OpAtomicIAdd` at workgroup
+scope. The second barrier makes the completed sum visible before lane
+zero writes it. Both barriers have AcquireRelease and WorkgroupMemory.
+The number of subgroups and the size of a partial subgroup do not enter
+the calculation. Addition modulo 2³² permits any grouping.
+
+The shader declares GroupNonUniform and GroupNonUniformArithmetic.
+For `DP subgroup` the host checks [compute support and feature flags](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceSubgroupProperties.html)
+before creating a pipeline. Use `DP tune` to include the portable tree
+on devices without subgroup arithmetic. `AP` explains either plan.
+
+`DP tune` emits four ASCII bytes `LGA1` in place of the LGP2 magic.
+The other 15 little-endian u32 fields describe a single row reduction
+with width 64, height r, depth 1 and one job. Binding 0 has n × r readable
+words and binding 1 has r writable words. Limit r to 16,384 and n × r to
+1,048,576 to fit the [host](../../lyren/std/shader/teams.md#tuning-row-sums).
+Two complete SPIR-V 1.3 modules follow in order, the standalone tree
+and subgroup shaders. Each has its own header, ID space and one function.
+Walk instruction lengths past each five-word header through its
+`OpFunctionEnd`. There is no padding or trailer. The host accepts at most
+8,192 words across the pair. It checks the framing.
+Validate both modules before using a trusted bundle.
 
 ### Matrix schedules
 
