@@ -65,8 +65,8 @@ let named_rank : bytes -> u32 -> u32 -> u32 :=
 // A positional argument fills the first explicit input. The type wanted of
 // a constructor's call fixes its implicit inputs, so its payload checks
 // against a known domain.
-let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg expected -> (
+let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env fn arg expected more -> (
     let wanted := match tag_of b (head_of b (first b fn)) with
       | 50 -> expected
       // A constructor of a group with nested types is a function with a mark.
@@ -76,15 +76,15 @@ let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> implicit_inputs b env fn arg 0 wanted;
     match filled with
-      | 0 -> inferred_call b env fn arg wanted
+      | 0 -> inferred_call b env fn arg wanted more
       | _ -> applied b env filled (argument b env filled arg)
   )
 
 // Infer the argument once at the multiplier of its input, since inference
 // records each occurrence. Fill and check in one pass, so an input
 // that waits for a later argument does not restart earlier solutions.
-let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg wanted -> (
+let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env fn arg wanted more -> (
     let explicit := terms.explicit_after b (second b fn);
     match explicit with
       | 0 -> reject_at b 36 arg
@@ -94,7 +94,7 @@ let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 2 -> numeric_domain b (second b explicit)
           | _ -> 0;
         let entry := contextual_at b env arg m expected;
-        filled_call b env env fn arg entry wanted
+        filled_call b env env fn arg entry wanted more
       )
   )
 
@@ -457,18 +457,21 @@ let spent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     result
   )
 
-let given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg entry ->
-    applied b env fn (fits b arg entry (second b (second b fn)) 37)
+// The first explicit argument need not be the last. Pass on the same
+// information about the rest of the call as for a written argument.
+let given : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env fn arg entry more ->
+    calls.supplied b env fn (fits b arg entry (second b (second b fn)) 37) more
 
 // The call with an inferred argument, checked against the filled domain (E37). An input
 // that a later argument tells waits for it, so either nat is the function
 // | {v : level} -> either {u := 1} {v := v} nat. Any other one rejects the call (E36).
-let filled_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env scope fn arg entry wanted -> (
+let filled_call :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env scope fn arg entry wanted more -> (
     let ty := second b fn;
     match terms.implicit_input b ty with
-      | false -> given b env fn arg entry
+      | false -> given b env fn arg entry more
       | true  -> (
         let value   := implicit_value b env scope ty arg (second b entry) wanted;
         let missing := match tag_of b value with
@@ -482,13 +485,14 @@ let filled_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | false -> unfilled b env fn arg (second b entry) wanted value
           | _ -> (
             let next := calls.supplied b env fn value true;
-            filled_call b env scope next arg entry wanted |> spent b env ty value
+            filled_call b env scope next arg entry wanted more |> spent b env ty value
           )
       )
   )
 
 // The call as a function of its first implicit input. The argument was checked before
-// this input came into scope, so none of its names can mean it.
+// this input came into scope, so none of its names can mean it. Finish
+// the call inside the new lambda before returning to the outer arguments.
 let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env scope fn arg entry wanted -> (
     let ty     := second b fn;
@@ -500,7 +504,8 @@ let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let local  := typed b value domain;
     let inner  := node b 18 0 (third b old) local env;
     let _      := enter_binding b env (third b old) local inner;
-    let body   := filled_call b inner scope (applied b inner fn value) arg entry wanted;
+    let next   := applied b inner fn value;
+    let body   := filled_call b inner scope next arg entry wanted false;
     let _      := switch_scope b inner env;
     let term   := node b 12 0 key domain (first b body);
     typed b term (node b (tag_of b ty) 0 key domain (second b body))

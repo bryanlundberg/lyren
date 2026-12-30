@@ -228,8 +228,8 @@ only when the kernel has verified that children precede parents.
 The wide arena has 1,024 slots for derivations and 512 for formation.
 Each table checks the full term address. A formation result, a permanent
 type or a constant universe encoded by its level lasts for one recheck.
-A type in scratch space lasts only for the current round. The next
-declaration or argument can reuse those bytes.
+A scratch type lasts one round. [Call replay](kernel_calls.lyr) starts a
+fresh round before reusing space from a large input or result check.
 
 On a formation miss, the kernel can use a derivation of `t : type k`
 for the same closed t. Only the code `sort_code + k` establishes that
@@ -277,8 +277,8 @@ In `f a b c`, [check.lyr](check.lyr) checks each argument before the
 next one. For nested lambdas, [calls.lyr](calls.lyr) can keep the head,
 argument and next lambda in a prefix (92). [Implicit inference](implicits.lyr)
 already has the explicit argument that follows the inferred levels and
-values. It can extend the prefix until that argument, instantiating each
-domain in turn. At the last input the checker opens the body once with
+values. The prefix can continue through the next written arguments,
+but stops inside a new implicit lambda. The checker opens the body once with
 all bindings, by key. The occurrence still names `f` and the type of this use.
 
 Escaping partial applications get normal values. A function argument can
