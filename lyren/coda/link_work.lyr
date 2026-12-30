@@ -107,7 +107,9 @@ let lower_later : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
+        let _   := link_let_own f true;
         let tag := cl_register_lambda_ex b e f set true at;
+        let _   := link_let_own f false;
         match elaborate_failed e with
           | true  -> (0, 0)
           | false -> (
@@ -126,7 +128,7 @@ let link_push_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f index tag at -> (
     let n := load_word f link_work_off;
     match true with
-      | _ when link_has_work f tag 0 n        -> 0
+      | _ when link_is_work f tag             -> 0
       | _ when opposite (n < link_part_limit) -> exhausted e limit_steps at
       | _ -> (
         let row := link_work_rows + n * 12;
@@ -135,6 +137,10 @@ let link_push_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         store_word f link_work_off (n + 1)
       )
   )
+
+// Whether a function is one that a clause has set aside.
+let link_is_work : bytes -> u32 -> bool :=
+  | f tag -> link_has_work f tag 0 (load_word f link_work_off)
 
 let link_has_work : bytes -> u32 -> u32 -> u32 -> bool :=
   | f tag i n -> match i < n with
@@ -149,7 +155,6 @@ let link_set_aside : bytes -> bytes -> u32 -> u32 -> u32 :=
     let row := cl_entry_row tag;
     let cs  := load_half f (row + 16);
     let cc  := load_half f (row + 18);
-    let _   := link_keeps_plain e f cs cc at;
     let (room, align) := cl_caps_room e f cs 0 cc 4 4 at;
     let class := req_size_class (align + room) 0 8;
     match elaborate_failed e with
@@ -159,6 +164,7 @@ let link_set_aside : bytes -> bytes -> u32 -> u32 -> u32 :=
         let made := emit_call e f link_block_id args 1 1 at;
         let env  := link_environment e f made align at;
         let _    := cl_store_caps e f cs 0 cc env 4 at;
+        let _    := link_give_captures e f cs cc at;
         let word := emit_const32 e f (tag * 32 + class) at;
         let _    := emit_store32 e f (heap_addr_at e f made 4 at) word at;
         let link := emit_load32 e f (link_word e f at) at;
@@ -168,17 +174,33 @@ let link_set_aside : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The clause ends before the work runs, and nobody drops what a record holds.
-let link_keeps_plain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+// What the work owns is the record's now, so the clause does not drop it. Its function
+// drops what is left, and rt_work_drop does so for a record that nobody takes.
+let link_give_captures : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f cs left at -> match left with
     | 0 -> 0
     | _ -> (
-      let ty := load_word f (cl_cap_row cs + 4);
-      let _  := match dr_type_owns e f ty at with
-        | true  -> unsupported e missing_memory at
+      let row := cl_cap_row cs;
+      let _   := match dr_type_owns e f (load_word f (row + 4)) at with
+        | true  -> dr_mark_moved e f (known_binder f (load_word f row)) at
         | false -> 0;
-      link_keeps_plain e f (cs + 1) (left - 1) at
+      link_give_captures e f (cs + 1) (left - 1) at
     )
+
+// Whether a capture goes out of its place, so nobody else can change what it holds.
+let link_moves_in : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match link_owns_captures f with
+    | false -> false
+    | true  -> dr_type_owns e f ty at
+
+// Whether a capture may own, as no closure of the source lets it.
+let link_owns_captures : bytes -> bool :=
+  | f -> load_word f link_owning_off = 1
+
+let link_let_own : bytes -> bool -> u32 :=
+  | f owns -> match owns with
+    | true  -> store_word f link_owning_off 1
+    | false -> store_word f link_owning_off 0
 
 // A block begins at a multiple of 8.
 let link_environment : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -358,12 +380,104 @@ let link_emit_drop : bytes -> bytes -> bytes -> bytes -> u32 :=
     let later  := emit_load32 e f first 0;
     let word   := emit_load32 e f (heap_addr_at e f first 4 0) 0;
     let class  := emit_binary e f op_and word (emit_const32 e f 31 0) 0;
+    let _      := link_drop_held e f first word;
     let _      := link_free_record e f first class 0;
     let _      := ir_end_jump f turn_b (ir_vlist_push e f later 0) 1;
     let _      := ir_enter_block f done_b;
     let _      := ir_end_return f 0 0;
     ir_add_func b e o f link_drop_id
   )
+
+// Drop what a record holds, which only the number of its function tells.
+let link_drop_held : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f first word -> (
+    let last := load_word f link_work_off;
+    match link_open_owners e f 0 last 0 with
+      | 0 -> 0
+      | _ -> (
+        let tag    := emit_binary e f op_shr_u word (emit_const32 e f 5 0) 0;
+        let rest_b := ir_new_block e f 0 0 0;
+        let cstart := ir_case_start f;
+        let cases  := link_push_owners e f 0 last 0;
+        let _      := ir_end_switch f tag cstart cases rest_b 0 0;
+        let _      := link_drop_owners e f first rest_b 0 last;
+        ir_enter_block f rest_b
+      )
+  )
+
+// Give each function that owns a block, and the others none. Return how many own.
+let link_open_owners : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f i last count -> match i < last with
+    | false -> count
+    | true  -> (
+      let row := link_work_rows + i * 12;
+      let own := cl_entry_row (load_word f (row + 4));
+      let cs  := load_half f (own + 16);
+      match link_captures_own e f cs (load_half f (own + 18)) with
+        | false -> (
+          let _ := store_word f (row + 8) 0;
+          link_open_owners e f (i + 1) last count
+        )
+        | true  -> (
+          let _ := store_word f (row + 8) (ir_new_block e f 0 0 0 + 1);
+          link_open_owners e f (i + 1) last (count + 1)
+        )
+    )
+
+let link_captures_own : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f cs left -> match left with
+    | 0 -> false
+    | _ -> match dr_type_owns e f (load_word f (cl_cap_row cs + 4)) 0 with
+      | true  -> true
+      | false -> link_captures_own e f (cs + 1) (left - 1)
+
+let link_push_owners : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f i last count -> match i < last with
+    | false -> count
+    | true  -> (
+      let row := link_work_rows + i * 12;
+      match load_word f (row + 8) with
+        | 0   -> link_push_owners e f (i + 1) last count
+        | blk -> (
+          let _ := ir_push_case e f (load_word f (row + 4)) (blk - 1) 0 0 0;
+          link_push_owners e f (i + 1) last (count + 1)
+        )
+    )
+
+let link_drop_owners : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f first rest_b i last -> match i < last with
+    | false -> 0
+    | true  -> (
+      let row := link_work_rows + i * 12;
+      let _   := match load_word f (row + 8) with
+        | 0   -> 0
+        | blk -> (
+          let own := cl_entry_row (load_word f (row + 4));
+          let cs  := load_half f (own + 16);
+          let cc  := load_half f (own + 18);
+          let _   := ir_enter_block f (blk - 1);
+          let (_, align) := cl_caps_room e f cs 0 cc 4 4 0;
+          let env := link_environment e f first align 0;
+          let _   := link_drop_captures e f cs cc env 4;
+          ir_end_jump f rest_b 0 0
+        );
+      link_drop_owners e f first rest_b (i + 1) last
+    )
+
+let link_drop_captures : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs left env off -> match left with
+    | 0 -> 0
+    | _ -> (
+      let ty := load_word f (cl_cap_row cs + 4);
+      let (start, next) := cl_place e (cl_cap_layout e ty 0) off 0;
+      let _ := match dr_type_owns e f ty 0 with
+        | false -> 0
+        | true  -> (
+          let (vs, vc) := heap_load_value e f ty env start 0;
+          dr_drop_value e f ty vs vc 0
+        );
+      link_drop_captures e f (cs + 1) (left - 1) env next
+    )
 
 // rt_work_block(class) -> block: room for a record. No row names a failure for it, so the
 // program ends where there is none, as at the end of the call stack.

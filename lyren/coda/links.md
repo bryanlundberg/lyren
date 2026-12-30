@@ -88,11 +88,15 @@ the list, the newest record first.
   number of the function and the class of the block, and the captures of the function as
   in the environment of a closure. The clause has returned when the work runs, so a frame
   could not hold them.
+- An owner that the work names, as a box or a vec, moves into the record. The function
+  owns it then and drops it on a way that does not take it. No other closure can hold an
+  owner yet.
 - `cl_settle_<n>` takes a value of one type through a list. It is a loop, so the length of
   the list costs no stack. It chooses the function by its number, calls it and gives the
   block back. The link is closed by then, so the work asks the handlers outside.
 - An entry among the owners gives all blocks back if `e` leaves by a failure or a request
-  that never comes back, and no work runs. One that ends at the handler itself does not
+  that never comes back, and no work runs. `rt_work_drop` first drops what a record owns,
+  which the number of its function tells. One that ends at the handler itself does not
   leave `e`, so the work runs with what its clause gives.
 
 The checker lets such work neither fail nor stop, and lets it hold no loan. The block is
@@ -113,7 +117,7 @@ the functions of requests ask for room in the stack like a function value.
 | Program | Verdict |
 | --- | --- |
 | A handler in a library or a world, which has no such header | `unsupported effects` |
-| Work behind `k` that holds an owner, as a box. No closure can hold one yet, and a list that is discarded would have to drop it | `unsupported type` |
+| An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
 | A clause for an operation of the [host](coverage.md#operations-of-the-host) | `unsupported effects` |
 | A vec, an array or a cell as an input of a handler or a request, since its elements lie in the frame of the clause | `unsupported memory` |
 | An operation whose row has a type, as `get s`, in a function that is an instance | `unsupported generic` |
@@ -123,4 +127,4 @@ The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75 
 the evaluator, and `deep_links` of [deep_programs.txt](../../tests/compiler/coda/next/deep_programs.txt)
 puts a handler around itself. `links_turns` uses up, returns and loses a box in the link
 20,000 times in one page, and `later_turns` does so with 60,000 records, most of which
-no work takes.
+no work takes. `later_owners` has boxes and vecs in them.
