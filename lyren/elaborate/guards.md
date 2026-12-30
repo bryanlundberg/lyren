@@ -72,8 +72,10 @@ What follows from that:
   of unguarded arms within the match. Verify equality byte for byte after
   a lookup. An earlier equal literal marks the later test with the guard
   detail `guard_repeats_text`. The settling filter rejects it at its bar.
-- For nested literals the same index assigns a key to each distinct
-  byte sequence. A generated binder keeps this key in the bits reserved
+- For nested literals the same index assigns a key to every occurrence
+  of a repeated byte sequence. A unique text stays a fallible test. It
+  cannot hide a later literal or exhaust the remaining text domain.
+  A generated binder keeps this key in the bits reserved
   for NFC name numbers. The key never participates in name resolution.
   The checker splits on it at the binder's position, preserving the other
   fields and the constructor. Only a guard made entirely of these tests

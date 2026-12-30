@@ -95,7 +95,7 @@ let index_text : bytes -> u32 -> u32 -> u32 -> text_keys -> text_keys :=
       // Each indexed literal needs its node and three generated nodes.
       // This leaves a free slot and each slot number fits in 14 bits.
       let slots := syntax_node_limit / 4 + 1;
-      let table := alloc (12 * slots);
+      let table := alloc (16 * slots);
       let _     := clear_text_keys table 0;
       let made  := indexed_texts (alloc room, alloc room, table);
       index_text b first target text made
@@ -107,7 +107,7 @@ let index_text : bytes -> u32 -> u32 -> u32 -> text_keys -> text_keys :=
           | _ -> 0
         | true  -> (
           let sum := slice_sum left 8 (load_word left 0) 0;
-          let at  := sum % (size table / 12) * 12;
+          let at  := sum % (size table / 16) * 16;
           probe_text b keys first target text sum at
         );
       keys
@@ -116,7 +116,7 @@ let index_text : bytes -> u32 -> u32 -> u32 -> text_keys -> text_keys :=
 let clear_text_keys : bytes -> u32 -> u32 :=
   | table at -> match at = size table with
     | true  -> 0
-    | false -> (let _ := store_word table at 0; clear_text_keys table (at + 12))
+    | false -> (let _ := store_word table at 0; clear_text_keys table (at + 16))
 
 let decoded_key : bytes -> bytes -> u32 -> bool :=
   | b out text -> match syntax_contents b out (node_start b text) (node_end b text) with
@@ -132,8 +132,9 @@ let probe_text : bytes -> text_keys -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> (
           let _ := store_word table at first;
-          let _ := store_word table (at + 4) sum;
-          let _ := store_word table (at + 8) text;
+          let _ := store_word table (at + 4)  sum;
+          let _ := store_word table (at + 8)  text;
+          let _ := store_word table (at + 12) target;
           mark_text b target at false
         )
       | _ -> (
@@ -143,15 +144,25 @@ let probe_text : bytes -> text_keys -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             equal_key left right (load_word left 0) (load_word right 0)
           | _                                                     -> false;
         match same with
-          | true  -> mark_text b target at true
-          | false -> probe_text b keys first target text sum (at + 12)
+          | true  -> (
+            let _ := number_binder b (load_word table (at + 12)) at;
+            mark_text b target at true
+          )
+          | false -> probe_text b keys first target text sum (at + 16)
       )
+
+let number_binder : bytes -> u32 -> u32 -> u32 :=
+  | b node at -> match node_kind b node with
+    | 1 -> number_name b node (at / 16 + 1)
+    | _ -> 0
 
 let mark_text : bytes -> u32 -> u32 -> bool -> u32 :=
   | b node at repeated -> match node_kind b node with
     | 1 -> (
       let _ := put (b, node + 1, text_binder);
-      number_name b node (at / 12 + 1)
+      match repeated with
+        | true  -> number_binder b node at
+        | false -> 0
     )
     | _ when repeated -> put (b, node + 1, guard_repeats_text)
     | _               -> 0
