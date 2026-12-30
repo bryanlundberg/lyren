@@ -1,0 +1,316 @@
+// Fuse two equal counted loops. The first edge on zero can enter
+// the second header directly, or through a jump that seeds its counter.
+// One pair per function per request. See fusion.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells.(load, load4, store, store4)
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.graft.(number_of, set_number)
+
+let env.package.graph.pen.(cell)
+
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> match true with
+    | _ when reached < 6                 -> 0
+    | _ when get (b, places.threads) = 1 -> 0
+    | _ when rings.find b reached count < 2 -> 0
+    | _                                     -> seek b reached 1
+
+let seek : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let h := flow.nth b reached k;
+      match header b h with
+        | 0    -> seek b reached (k + 1)
+        | step -> match pair b h step with
+          | 0 -> seek b reached (k + 1)
+          | _ -> 1
+    )
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b x n -> match stand.is_i32_literal b x with
+    | false -> false
+    | true  -> stand.word_of b x = n
+
+let same : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match x with
+    | _ when x = y -> true
+    | _ when stand.is_i32_literal b x -> literal b y (stand.word_of b x)
+    | _                               -> false
+
+let only : bytes -> u32 -> bool :=
+  | b n -> rings.next_way b (rings.first_way b n) = 0
+
+let begin : bytes -> u32 -> u32 :=
+  | b n -> flow.start b n |> code.after_list b
+
+let out : bytes -> u32 -> u32 :=
+  | b h -> flow.ending b h + 10
+
+let turn : bytes -> u32 -> u32 :=
+  | b h -> out b h |> code.after_edge b
+
+let body : bytes -> u32 -> u32 :=
+  | b h -> turn b h |> load b
+
+let back : bytes -> u32 -> u32 :=
+  | b h -> body b h |> flow.ending b
+
+// Return the step opcode, add for i <u limit or subtract for i != 0.
+// The unique outside edge and the single latch supply the first input.
+let header : bytes -> u32 -> u32 :=
+  | b h -> match rings.is_header b h with
+    | false -> 0
+    | true  -> (
+      let at := flow.ending b h;
+      let n  := flow.start  b h;
+      let e  := rings.first_way b h |> rings.next_way b;
+      match true with
+        | _ when e = 0 -> 0
+        | _ when 0 < rings.next_way b e       -> 0
+        | _ when load b n = 0                 -> 0
+        | _ when 0 < load b (n + 2)           -> 0
+        | _ when misses (load b at = 24)      -> 0
+        | _ when misses (load b (at + 4) = 1) -> 0
+        | _ when 0 < load4 b (at + 6)         -> 0
+        | _ when 0 < load b (turn b h + 2)    -> 0
+        | _ when misses (only b (body b h))   -> 0
+        | _ when misses (load4 b (back b h) = 23 + 65536 * h) -> 0
+        | _ -> test b h (flow.first_value b h) (begin b h) at
+    )
+
+// Apart from its test the header may define only that test's limit.
+let test : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h i start at -> (
+    let key := load b (at + 2);
+    let d   := stand.definition b key;
+    let op  := match true with
+      | _ when at = start -> match key = i with
+        | true  -> 2
+        | false -> 0
+      | _ when misses (stand.is_operation b d 16) -> 0
+      | _ when misses (load b (d + 2) = i)        -> 0
+      | _ when misses (at = d + 6)                -> 0
+      | _ when d = start     -> 1
+      | _ when d = start + 6 -> match load b start with
+        | 0 when stand.definition b (load b (d + 4)) = start -> 1
+        | _                                                  -> 0
+      | _                    -> 0;
+    let step := stand.definition b (load b (back b h + 6));
+    match true with
+      | _ when op = 0 -> 0
+      | _ when misses (stand.is_operation b step op) -> 0
+      | _ when misses (load b (step + 2) = i)        -> 0
+      | _ when literal b (load b (step + 4)) 1       -> op
+      | _                                            -> 0
+  )
+
+let pair : bytes -> u32 -> u32 -> u32 :=
+  | b h op -> (
+    let next := load b (out b h);
+    let end  := flow.ending b next;
+    match rings.way_in b h with
+      | 0 -> 0
+      | p -> (
+        let entry := flow.ending b (p - 1);
+        match true with
+          | _ when misses (load b entry = 23) -> 0
+          | _ when rings.is_header b next     ->
+            check b h op (entry + 2) next (out b h)
+          | _ when 0 < load b (flow.start b next) -> 0
+          | _ when misses (only b next)           -> 0
+          | _ when misses (load b end = 23)       -> 0
+          | _ -> check b h op (entry + 2) next (end + 2)
+      )
+  )
+
+let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h op first via second -> (
+    let g := load b second;
+    match true with
+      | _ when h = g -> 0
+      | _ when misses (header b g = op) -> 0
+      | _ when 16 < load b (first + 2) + load b (second + 2) -> 0
+      | _ when misses (flow.dominates b h g)                 -> 0
+      | _ -> (
+        let x := load b (first  + 4);
+        let y := load b (second + 4);
+        match true with
+          | _ when misses (same b x y)       -> 0
+          | _ when misses (simple b via g y) -> 0
+          | _ when misses (free b h (second + 6) (code.after_edge b second)) -> 0
+          | _ when misses (limits b h g op) -> 0
+          | _ -> (
+            let memory := bounded b h op;
+            match true with
+              | _ when misses (safe b h h memory) -> 0
+              | _ when misses (safe b h g memory) -> 0
+              | _                                 -> combine b h g via second x y op
+          )
+      )
+  )
+
+// An intervening block can only repeat the initial literal.
+let simple : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b via g y -> match true with
+    | _ when via = g -> true
+    | _ when begin b via = flow.ending b via    -> true
+    | _ when stand.definition b y = begin b via -> match stand.is_i32_literal b y with
+      | true  -> flow.ending b via = begin b via + 6
+      | false -> false
+    | _                                         -> false
+
+let limit : bytes -> u32 -> u32 :=
+  | b h -> load b (flow.ending b h - 2)
+
+let limits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h g op -> match op with
+    | 2 -> true
+    | _ -> (
+      let x := limit b h;
+      let y := limit b g;
+      match true with
+        | _ when misses (same b x y) -> false
+        | _ when homes.block b x = h -> stand.is_i32_literal b x
+        | _                          -> true
+    )
+
+// All memory effects must touch word i. The exclusive upper bound is
+// in words, including at 65536 pages. No wrap, trap or overlap with
+// a different turn is possible, even for a nonzero initial index.
+let bounded : bytes -> u32 -> u32 -> bool :=
+  | b h op -> match op with
+    | 1 when stand.is_i32_literal b (limit b h) ->
+      misses (load4 b places.memory * 16384 < stand.word_of b (limit b h))
+    | _                                         -> false
+
+// Nothing moved earlier may read the completed state of the first loop.
+// Only its header could dominate a use in the second loop.
+let free : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h at stop -> match at with
+    | _ when at = stop -> true
+    | _ when homes.block b (load b at) = h -> false
+    | _                                    -> free b h (at + 2) stop
+
+let safe : bytes -> u32 -> u32 -> bool -> bool :=
+  | b h g memory -> (
+    let n   := body b g;
+    let end := flow.ending b n;
+    match true with
+      | _ when misses (h = g) ->
+        match free b h (end + 6) (code.after_edge b (end + 2)) with
+          | false -> false
+          | true  -> walk b h g memory (begin b n) end
+      | _                     -> walk b h g memory (begin b n) end
+  )
+
+let walk : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> bool :=
+  | b h g memory at end -> match at with
+    | _ when at = end -> true
+    | _ -> (
+      let op := code.operation b at;
+      let ok := match op with
+        | 28                -> word b g memory at
+        | 34                -> word b g memory at
+        | _ when op - 4 < 4 -> false
+        | _                 -> op < 21;
+      let (_, start, stop) := code.operands b at;
+      match true with
+        | _ when misses ok           -> false
+        | _ when h = g               -> walk b h g memory (code.after b at) end
+        | _ when free b h start stop -> walk b h g memory (code.after b at) end
+        | _                          -> false
+    )
+
+let word : bytes -> u32 -> bool -> u32 -> bool :=
+  | b g memory at -> match memory with
+    | false -> false
+    | true  -> (
+      let d := stand.definition b (load b (at + 2));
+      match true with
+        | _ when misses (stand.is_operation b d 3)     -> false
+        | _ when load b (d + 2) = flow.first_value b g -> literal b (load b (d + 4)) 4
+        | _                                            -> false
+    )
+
+// Keep one header and join the two bodies. The normal writer carries
+// both sets of inputs. joined.lyr asks for the extra types and edges.
+// These four cells use the space of the load table in this pass.
+let record := stand.grafted
+
+let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h g via second x y op -> (
+    let _ := store b record h;
+    let _ := store b (record + 2) g;
+    let _ := store4 b (record + 4) second;
+    let _ := stand.mark_loops b 8;
+    let _ := stand.decide b via (out b g);
+    let _ := stand.set_fate b via stand.passes;
+    let _ := stand.decide b (body b h) (turn b g);
+    let _ := stand.set_fate b (body b g) stand.follows;
+    let _ := stand.decide b (body b g) (back b h + 2);
+    let _ := stand.set b (flow.first_value b g) (flow.first_value b h);
+    let _ := stand.set b (load b (back b g + 6)) (load b (back b h + 6));
+    let _ := match homes.block b y = via with
+      | true  -> stand.set b y x
+      | false -> 0;
+    let _ := match op with
+      | 2 -> 0
+      | _ -> (
+        let _ := stand.set b (load b (flow.ending b g + 2))
+          (load b (flow.ending b h + 2));
+        match homes.block b (limit b g) = g with
+          | true  -> stand.set b (limit b g) (limit b h)
+          | false -> 0
+      );
+    1
+  )
+
+let {pub} active : bytes -> bool :=
+  | b -> stand.marked_loops b = 8
+
+let {pub} extra : bytes -> u32 -> u32 :=
+  | b n -> match n = load b record with
+    | true  -> load b (flow.start b (load b (record + 2))) - 1
+    | false -> 0
+
+let {pub} inputs : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n to v k -> match extra b n with
+    | count when k = count -> (to, v)
+    | _ -> (
+      let x := flow.first_value b (load b (record + 2)) + 1 + k;
+      let _ := set_number b x v;
+      inputs b n (cell b (homes.type b x) to) (v + 1) (k + 1)
+    )
+
+let {pub} gift : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from to -> match extra b n with
+    | 0 -> to
+    | _ -> (
+      let g    := load b (record + 2);
+      let edge := match from = body b g with
+        | true  -> back b g + 2
+        | false -> load4 b (record + 4);
+      values b (edge + 6) (code.after_edge b edge) to
+    )
+
+let values : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end to -> match at with
+    | _ when at = end -> to
+    | _               -> values b (at + 2) end (cell b (number_of b (load b at)) to)

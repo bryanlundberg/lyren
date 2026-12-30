@@ -462,8 +462,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 ```
 
 Neither pass changes [this loop](#wire-v2). The bytes match and the
-report reads `cells 45 45`. For a call that disappears, see
-[`area`](../README.md#try-it).
+report reads `cells 45 45`. For a call that disappears, see [`area`](../README.md#try-it).
 
 | Pass | What it does | Rows of the [plan](../optimizations/values.md) |
 | --- | --- | --- |
@@ -482,6 +481,7 @@ report reads `cells 45 45`. For a call that disappears, see
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses. Takes a [load that nobody reads](checks.md#a-load-that-nobody-reads) if a check or an access in front of it shows that it cannot trap. A wider load can keep the trap of the next word | K1 |
 | `gather` | Reads [a word that a program takes byte by byte](checks.md#bytes-that-make-a-word) with one load, and [writes one](checks.md#words-that-a-program-writes-byte-by-byte) with one store | |
 | `bare` | Answers each [`cpu`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
+| `fuse` | Combines [two adjacent loops](fusion.md) with equal counters and independent iterations, before sharing their addresses and forwarding stores | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block, and [the base of a scaled sum](reduction.md#a-base-that-a-loop-scales) with them, moves [a literal](assured.md#what-a-loop-demands) there that a block behind the loop reads too, and lets [a value that few ways read](reduction.md#a-value-that-few-ways-read) go down to them. Shifts [a counter that only stops the loop](reduction.md#a-counter-that-only-stops-the-loop) and also recognises [two integer reductions](reduction.md) | [L2, L3, L5, L13](../optimizations/loops.md) |
 | `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
 | `abreast`, `across` | Pack [four straight-line stores](vectors.md#straight-line-packs) or compute a loop [in lanes](vectors.md#loops-in-lanes), or one [around others](vectors.md#loops-around-others), so two or four rounds at once. Only `all lanes` and `bare lanes` have them, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
@@ -539,7 +539,7 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ```text
 ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
-line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread
+line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line
 checks gather checks dead inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
