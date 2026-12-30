@@ -1,6 +1,6 @@
 // Track live values in rax, rcx and rdx across each block so fixed-register
 // operations only save a register when its value outlives the instruction, and
-// fuse adjacent 64-bit mul + mul_high_u pairs into one mul instruction.
+// fuse matching 64-bit mul + mul_high_u pairs into one mul instruction.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -158,36 +158,46 @@ let {pub} upper_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     load_live b encoder.rax d 16 done |> load_live b encoder.rdx d 16
   )
 
-// Whether at and its successor form a 64-bit mul and mul_high_u on the same operands.
-let {pub} can_fuse_mul : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v -> (
-    let next := code.after b at;
-    match next < stop with
-      | false -> false
-      | true  -> match is_wide_pair b at with
-        | false -> false
-        | true  -> is_matching_pair b at next v
-  )
+// Wire gives a repeated literal its own value immediately before its reader.
+// Only skip an i64 literal that needs no instruction of its own.
+let {pub} product_count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match is_wide_pair b at with
+    | false -> 0
+    | true  -> (
+      let next := code.after b at;
+      match next with
+        | _ when next = stop -> 0
+        | _ when free_literal b next (v + 1) ->
+          matching_count b at (code.after b next) stop v 3
+        | _                                  -> matching_count b at next stop v 2
+    )
 
-let is_matching_pair : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at next v -> match is_wide_pair b next with
-    | false -> false
-    | true  -> match is_mul_pair b at next with
-      | false -> false
+let free_literal : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.form b at with
+    | words.literal -> match code.type b at with
+      | 1 -> values.is_unread b v
+      | _ -> false
+    | _             -> false
+
+let matching_count : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next stop v count -> match next with
+    | _ when next = stop -> 0
+    | _ when is_wide_pair b next -> match is_mul_pair b at next with
+      | false -> 0
       | true  -> match same_pair b at next with
-        | false -> false
-        | true  -> distinct_spots b v
+        | true  -> distinct_count b v count
+        | false -> 0
+    | _                          -> 0
 
-let distinct_spots : bytes -> u32 -> bool :=
-  | b v -> (
+let distinct_count : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> (
     let s0 := tables.spot b v;
-    let s1 := tables.spot b (v + 1);
+    let s1 := tables.spot b (v + count - 1);
     match s0 with
-      | 0 -> false
-      | _ -> match s1 with
-        | 0              -> false
-        | _ when s0 = s1 -> false
-        | _              -> true
+      | 0              -> 0
+      | _ when s1 = 0  -> 0
+      | _ when s0 = s1 -> 0
+      | _              -> count
   )
 
 let is_wide_pair : bytes -> u32 -> bool :=
@@ -218,15 +228,30 @@ let same_pair : bytes -> u32 -> u32 -> bool :=
     let y1 := cells.load b (at   + 4);
     let x2 := cells.load b (next + 2);
     let y2 := cells.load b (next + 4);
-    match same_order x1 y1 x2 y2 with
+    match same_order b x1 y1 x2 y2 with
       | true  -> true
-      | false -> same_order x1 y1 y2 x2
+      | false -> same_order b x1 y1 y2 x2
   )
 
-let same_order : u32 -> u32 -> u32 -> u32 -> bool :=
-  | x1 y1 x2 y2 -> match x1 = x2 with
-    | true  -> y1 = y2
+let same_order : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x1 y1 x2 y2 -> match same_operand b x1 x2 with
+    | true  -> same_operand b y1 y2
     | false -> false
+
+let same_operand : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match x with
+    | _ when x = y -> true
+    | _ when constants.is_known b x -> match constants.is_known b y with
+      | false -> false
+      | true  -> same_literal b x y
+    | _                             -> false
+
+let same_literal : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match constants.type b x = constants.type b y with
+    | false -> false
+    | true  -> match constants.low b x = constants.low b y with
+      | false -> false
+      | true  -> constants.high b x = constants.high b y
 
 // A wrapped i32 sum cannot become a 64-bit memory operand. If both
 // inputs outlive it, one lea restores it without a store and a reload.
@@ -269,23 +294,70 @@ let restore : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       encoder.sum b 0 r x y to
     )
 
-// Lower a 64-bit mul + mul_high_u pair with a single mul instruction.
-let {pub} both_products : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at v to -> (
+let {pub} consume :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i count to -> (
+    let use := code.after b (constants.definition b (v + count - 1));
+    match reduces b use stop v count (i + count + 1) with
+      | true  -> (
+        let _ := set_live b (i + count + 1);
+        (code.after b use, count + 1, both_products b at v count true to)
+      )
+      | false -> (
+        let _ := set_live b (i + count);
+        (use, count, both_products b at v count false to)
+      )
+  )
+
+let reduces : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b use stop v count step -> match use with
+    | _ when use = stop -> false
+    | _ when is_wide_pair b use ->
+      match code.operation b use |> words.arithmetic_of with
+        | words.xor -> reads_both b use v count step
+        | _         -> false
+    | _                         -> false
+
+let reads_both : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b use v count step -> (
+    let x := cells.load b (use + 2);
+    let y := cells.load b (use + 4);
+    match x with
+      | _ when values.is_unread b (v + count)    -> false
+      | _ when step < lasts.of b v               -> false
+      | _ when step < lasts.of b (v + count - 1) -> false
+      | _ when x = v             -> y = v + count - 1
+      | _ when x = v + count - 1 -> y = v
+      | _                        -> false
+  )
+
+let both_products : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at v count reduce to -> (
     let (v_lo, v_hi) := match code.operation b at |> words.arithmetic_of with
-      | words.mul -> (v, v + 1)
-      | _         -> (v + 1, v);
+      | words.mul -> (v, v + count - 1)
+      | _         -> (v + count - 1, v);
     let (a, c)       := ordered_mul b (cells.load b (at + 2)) (cells.load b (at + 4));
-    let r_lo := values.register b v_lo;
-    let r_hi := values.register b v_hi;
+    let (r_lo, r_hi) := match reduce with
+      | true  -> (values.register b (v + count), 16)
+      | false -> (values.register b v_lo, values.register b v_hi);
     let (from, next) := outside b c to;
     let (ax, saved) := preserve b at encoder.rax r_lo r_hi next;
     let (dx, ready) := preserve b at encoder.rdx r_lo r_hi saved;
     let mult := ready
       |> values.bring b a encoder.rax
       |> encoder.multiply_whole b from;
-    let placed := place_both b v_lo v_hi r_lo r_hi mult;
+    let placed := match reduce with
+      | true  -> reduce_product b (v + count) r_lo mult
+      | false -> place_both b v_lo v_hi r_lo r_hi mult;
     restore b encoder.rax r_lo r_hi ax placed |> restore b encoder.rdx r_lo r_hi dx
+  )
+
+let reduce_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b result d to -> (
+    let (x, y) := match d = encoder.rdx with
+      | true  -> (encoder.rdx, encoder.rax)
+      | false -> (encoder.rax, encoder.rdx);
+    encoder.operation b words.xor 1 x y to |> values.hand_over b result x
   )
 
 let place_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
