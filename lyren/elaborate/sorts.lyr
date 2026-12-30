@@ -45,7 +45,10 @@ let checked_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e index written -> (
     let value := declaration_value e index;
     match parameters_of e index with
-      | 0 -> (kind_value, check_value b e value written)
+      | 0 -> (
+        let ty := check_value b e value written;
+        infer_reusable b e index written ty
+      )
       | _ -> (
         let at := node_start b value;
         let (_, state) := initial_value b e (unwrapped b value);
@@ -58,6 +61,38 @@ let checked_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         (kind_generic, ty)
       )
   )
+
+// A bare none creates no payload. A bare name of a generic declaration
+// has already been instantiated by check_value. Only generalize fresh
+// unknowns of that use. A call, even through that name, is a different
+// expression and keeps a single result.
+let infer_reusable : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e index written ty -> match true with
+    | _ when 0 < written        -> (kind_value, ty)
+    | _ when elaborate_failed e -> (kind_value, ty)
+    | _ -> (
+      let value := unwrapped b (declaration_value e index);
+      let name  := declaration_name e index;
+      let at    := node_start b value;
+      match true with
+        | _ when opposite (node_kind b value = tree_name) -> (kind_value, ty)
+        | _ when opposite (holds_kind e ty type_meta)     -> (kind_value, ty)
+        | _ when opposite (reusable_name b e value)       -> (kind_value, ty)
+        | _ when opposite (letters_in b e name ty) ->
+          (kind_value, unsupported e missing_generic at)
+        // The arrow describes a future call, not the contents of this binding.
+        | _ when type_kind e (resolve e ty) = type_arrow -> (function_kind e index, ty)
+        | _ when opposite (asks_free e ty)    ->
+          (kind_value, unsupported e missing_generic at)
+        | _ when opposite (asks_unbound e ty) ->
+          (kind_value, unsupported e missing_generic at)
+        | _                                   -> (function_kind e index, ty)
+    )
+
+let reusable_name : bytes -> bytes -> u32 -> bool :=
+  | b e value -> match find_declaration b e value with
+    | 0 -> prelude_head b e value 2
+    | n -> declaration_kind e (n - 1) = kind_generic
 
 // Whether a declared name is an alias of the word that its value names.
 let declares_primitive : bytes -> u32 -> bool :=

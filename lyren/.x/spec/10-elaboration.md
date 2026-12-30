@@ -255,6 +255,8 @@ An omitted parameter creates a scoped unknown. It does not imply erasure.
    duties. Creating a closure does not run its body. Keep latent effects on invocation.
    Never duplicate a capture to instantiate a polymorphic binding. A pure fractional
    binding can abstract over its numeric operation before a concrete type is required.
+   Thus `let empty := none` and `let copy := id` for a generic identity
+   keep their parameters. To fix one instance, write its concrete type.
 5. Default remaining independent numeric literals only where concrete representation is
    required. Preserve the exact value until conversion. Do not default to select an
    overload. For `coord ()` resolve the constructor first, then evaluate each missing

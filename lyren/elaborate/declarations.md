@@ -144,9 +144,9 @@ overload sets. The [other rules](rules.md) hold inside them.
   use, also `empty {a := box u32}`, chooses its own type and must be able to copy the
   value if it takes it. Initialisation runs once. A mutable place, shared cell, live
   loan or linear duty cannot acquire fresh types at each use.
-  See the [cases](../.x/tests/inference/names/schemes.lyr).
-  A use of `let v := none` or `let f := | (x : u32) -> none` still gives unsupported
-  `generic`. Full Lyren generalises the unknown. A result annotation settles it here.
+  The [cases](../.x/tests/inference/names/schemes.lyr) include inferred
+  `let v := none` and `let copy := id`. A use of `let f := | (x : u32) -> none`
+  still gives unsupported `generic`. A result annotation settles it here.
 - **Type parameters.** An unbound letter from `a` to `z` or from `α` to `ω` introduces a
   type parameter where it first occurs in the written signature of a function, as in
   `let same : a -> a := ...`, or, without a signature, in the typed inputs and the

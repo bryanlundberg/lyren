@@ -254,40 +254,60 @@ let reject_numeral : bytes -> u32 -> u32 -> u32 :=
 // with its own width checks the original digits and gets its own row.
 let check_number_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e node expected target how -> (
-    let local := match true with
-      | _ when opposite (how = use_consume) -> 0
-      | _ when exact_type e target          -> 0
-      | _ when target = default_word ()     -> 0
-      | _ when shares_numeral e expected    -> 0
-      | _                                   -> numeral_binding b e node;
-    match local with
-      | 0 -> (
-        let given := synth b e node how;
-        match meets_expected e expected given with
-          | true  -> true
-          | false -> blame_quotient b e node expected given
-      )
+    let inner := unwrapped b node;
+    let plain := match true with
+      | _ when opposite (how = use_consume) -> false
+      | _ when exact_type e target          -> false
+      | _ when target = default_word ()     -> false
+      | _ when shares_numeral e expected    -> false
+      | _                                   -> node_kind b inner = tree_name;
+    let local := match plain with
+      | true  -> numeral_binding b e node
+      | false -> 0;
+    let given := match local with
+      | 0 -> synth b e node how
+      | _ -> synth_name b e inner how local;
+    let form    := integer_form e (resolve e given);
+    let literal := match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite plain     -> 0
+      | _ when form = 0           -> 0
+      | _ when form = integer_form e target    -> 0
+      | _ when opposite (form < integer_exact) -> 0
+      | _ when local = 0 -> declared_digits b e inner
+      | _                -> type_effects e (binding_type e (local - 1));
+    match true with
+      | _ when elaborate_failed e -> false
+      | _ when literal = 0 -> match meets_expected e expected given with
+        | true  -> true
+        | false -> blame_quotient b e node expected given
+      | _ when opposite (numeral_holds b e literal target) ->
+        0 < reject_numeral e target (node_start b literal)
       | _ -> (
-        let inner   := unwrapped b node;
-        let given   := synth_name b e inner how local;
-        let form    := integer_form e (resolve e given);
-        let ty      := binding_type e (local - 1);
-        let literal := type_effects e ty;
-        match true with
-          | _ when elaborate_failed e -> false
-          | _ when form = 0           -> meets_expected e expected given
-          | _ when form = integer_form e target    -> meets_expected e expected given
-          | _ when opposite (form < integer_exact) -> meets_expected e expected given
-          | _ when opposite (numeral_holds b e literal target) ->
-            0 < reject_numeral e target (node_start b literal)
-          | _ -> (
-            let _ := put (e, elaborate_numeral + local - 1, several_widths);
-            let _ := mark_type e inner target;
-            let _ := mark_type e node  target;
-            0 < defer b e (types_numeral inner) target
-          )
+        let _ := match local with
+          | 0 -> 0
+          | _ -> put (e, elaborate_numeral + local - 1, several_widths);
+        let _ := mark_type e inner target;
+        let _ := mark_type e node  target;
+        0 < defer b e (types_numeral inner) target
       )
   )
+
+// A unit binding supplies digits only if it binds that numeral directly.
+// A signature, an alias and an expression all keep the type they acquired.
+let declared_digits : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match find_local b e name with
+    | 0 -> match find_declaration b e name with
+      | 0     -> 0
+      | found -> (
+        let index := found - 1;
+        let value := unwrapped b (declaration_value e index);
+        match true with
+          | _ when 0 < declaration_signature b (declaration_name e index) -> 0
+          | _ when numeral_node b value -> value
+          | _                           -> 0
+      )
+    | _ -> 0
 
 // Where a declaration ends, no use in it is left that could fix a type made from
 // the record t on. Each numeral has to fit its type. The uses of the declaration

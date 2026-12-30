@@ -162,13 +162,27 @@ let named_constant : bytes -> bytes -> u32 -> u32 :=
 // a in let truth : option bool := empty for let empty : option a := none, and
 // expect_instance marks the use with the type of the place.
 let told_by_place : bytes -> bytes -> u32 -> bool :=
-  | g b node -> (
-    let written := match named_constant g b node with
-      | 0     -> 0
-      | found -> value_written g b (found - 1);
-    match written with
-      | 0 -> false
-      | _ -> names_parameter g b written
+  | g b node -> match named_constant g b node with
+    | 0     -> false
+    | found -> match value_written g b (found - 1) with
+      | 0       -> inferred_none g b (found - 1)
+      | written -> names_parameter g b written
+
+// A bare none has no payload to evaluate. Its use must carry the option
+// layout, since a second use can need a different number of words.
+let inferred_none : bytes -> bytes -> u32 -> bool :=
+  | g b index -> (
+    let value := unwrapped b (declared_value g index);
+    match true with
+      | _ when not_kind b value tree_name -> false
+      | _ -> match find_declared g b value with
+        | 0 -> none_word b value
+        | found when generation_step g (node_start b value) ->
+          match value_written g b (found - 1) with
+            | 0 -> inferred_none g b (found - 1)
+            | ty when names_parameter g b ty -> inferred_none g b (found - 1)
+            | _                              -> false
+        | _                                                 -> false
   )
 
 // A use of the value with index that a place told, in a row of its own, as braces would
@@ -182,9 +196,8 @@ let told_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let told := match written with
       | 0 -> false
       | _ -> names_parameter g b written;
-    match told with
-      | false -> unit_value g b index environment_open
-      | true  -> (
+    match true with
+      | _ when told -> (
         let row   := take_row g (node_start b node);
         let given := match row with
           | 0 -> environment_open
@@ -195,6 +208,10 @@ let told_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let _ := drop_row g row;
         (ty, operand)
       )
+      | _ when marked = 0              -> unit_value g b index environment_open
+      | _ when 0 < written             -> unit_value g b index environment_open
+      | _ when inferred_none g b index -> lower_none g b node
+      | _ -> number_use g b node (unit_value g b index environment_open)
   )
 
 // The type that the signature of the declaration with index writes, or zero.

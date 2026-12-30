@@ -181,7 +181,7 @@ a rejection.
 | [opaque_result](cases/opaque_result.lyr) | inference_result | Dependent: an input of opaque type matches neither candidate, E43, although the bool result fits one: a result type does not choose. |
 | [unknown_result](cases/unknown_result.lyr) | inference_result | A signature that differs only in effects is an effect error, although the comparison stopped before it solved the unknown result. |
 | [mismatched_result](cases/mismatched_result.lyr) | inference_result | A result of another type stays a type error. |
-| [generic_value](cases/generic_value.lyr) | inference_result | `let v := none` used at option u32 and option bool: full Lyren generalizes v, which this checker cannot, so the first use is unsupported `generic`, never a rejection at the first use's type. |
+| [generic_value](cases/generic_value.lyr) | inference_result | `let v := none` used at option u32 and option bool: each use instantiates the payload independently. |
 | [typed_value](cases/typed_value.lyr) | inference_result | With `: option u32` written, v holds no unknown and both uses copy it. |
 | [unused_generic](cases/unused_generic.lyr) | inference_result | The same binding alone checks: only a use needs an instantiation. |
 | [generic_result](cases/generic_result.lyr) | inference_result | `let f := \| (x : u32) -> none` used at option u32 and option bool: f's result keeps an unknown, so the first use is unsupported `generic`, never a type error at the second. |
@@ -320,9 +320,8 @@ Each of these changes made the replay fail.
   type_parameter is rejected for `scope`, and reading any name of one
   byte as a parameter: case upper_letter is unsupported. Both `verdict:
   differs from the status`.
-- The checker before it left a use of a generalizable binding
-  unsupported: case generic_value is rejected for `ownership`, `verdict:
-  differs from the status`.
+- Without generalization of a bare `none`, generic_value is unsupported
+  at its first use, `verdict: differs from the status`.
 - Not looking into a function's result for an unknown: case
   generic_result is rejected for `type`, `verdict: differs from the
   status`.

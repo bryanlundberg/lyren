@@ -31,6 +31,9 @@ representation, so `retry_count containing 3` reads `retry_count 3`.
 | depend | [depend.lyr](depend.lyr): `size (width := 512,)` with `height : u32 := width` | accepted, value `size (width 512, height 512)` |
 | derive | [derive.lyr](derive.lyr): `make` derives the default of a record whose initializer acquires a `handle`, and `main` never calls it | accepted, `drops -`: nothing acquired |
 | owned | [owned.lyr](owned.lyr): `keep (default ()) (default ())` | accepted, `drops keep,keep` |
+| shared | [shared.lyr](shared.lyr) reads one default twice | accepted, guard entered once, value `6` |
+| effects | [effects.lyr](effects.lyr) calls a direct and a derived allocating entry | accepted, two parcels and two boxes dropped |
+| sealed | [sealed.lyr](sealed.lyr) invokes the sole unit entry through `default` | accepted, value `only 3`, paired with bypass below |
 | failure | [failure.lyr](failure.lyr): `quad ()`, whose defaults acquire `first` and `second`, then `fail (reason 7)` for c before d's `fourth` | accepted, `drops quad,quad,end`, `failed reason 7`: b then a released once, d never made |
 | apply_scalar | [apply_scalar.lyr](apply_scalar.lyr): `saved ()` | rejected type |
 | range | [range.lyr](range.lyr): `retry_count 256` | rejected type |
@@ -42,6 +45,8 @@ representation, so `retry_count containing 3` reads `retry_count 3`.
 | bypass | [bypass.lyr](bypass.lyr): `only 5` with only a unit entry | rejected type |
 | self | [self.lyr](self.lyr): the unit entry uses `again`, which returns `default ()` at an alias of the type | rejected type |
 | guard | [guard.lyr](guard.lyr): a guard calls `fair (default ())` for a type whose unit entry is random | rejected effect |
+| foreign | [foreign.lyr](foreign.lyr) adds a unit clause under an imported scalar name | rejected scope |
+| generic_missing | [generic_missing.lyr](generic_missing.lyr) asks for an abstract result without evidence | rejected type |
 
 Each value of a `new` type that `main` returns is dropped once after `main` ends,
 which the run reports as `drops end`. A record of numbers copies, so no run drops one. The checker resolves each `default ()` to
@@ -61,15 +66,18 @@ names their order, `destroys second,first,reason`, which the
 [destruction replay](../../../../tests/compiler/destruction/README.md)
 pins for explicit fields in case failing_third.
 
+The sealed and bypass pair checks the constructor set at its origin. It
+does not model export of a private entry to a client. That requires the
+[interface boundary](../../spec/17-library.md#encapsulation).
+
 These rows are pending until the checker or a runner has the feature in
 the second column.
 
 | Rows | Missing |
 | --- | --- |
-| abstract, generic_missing | Abstract result types with default evidence supplied through the generic interface |
-| effects | A program only. A default has the effects of the entry that it calls, and the evaluator [runs a box](../../../interpret/storage.md) |
-| shared, consume | Copyable nominal values and clause values that capture a handle as a unit entry |
-| sealed, private, foreign | Visibility of constructors and representations across modules |
+| abstract | Abstract result types with default evidence supplied through the generic interface |
+| consume | A clause that captures a handle as a unit entry |
+| private | Visibility of a private unit entry across modules |
 
 ## Ordered products
 
