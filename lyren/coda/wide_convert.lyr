@@ -1,0 +1,109 @@
+// Conversions from and to integers of 129 to 1024 bits, see wide_ints.lyr. The source is
+// read into as many words as the longer of the two types has. The number is one of the
+// target if the words of the target, extended again, are those. If only one of the types
+// has a sign, the top bit has to be clear as well, so that both read the same number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_wide_convert :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f from to argument at -> (
+    let ns := coda_word_count e from;
+    let nt := coda_word_count e to;
+    let n  := larger ns nt;
+    let x  := wide_source b e f from argument n at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let out := wide_target e f x to at;
+        let _   := wide_check e f x out from to n at;
+        wide_given e f out to at
+      )
+  )
+
+// The words of the source, n of them, extended by its sign.
+let wide_source : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f from argument n at -> (
+    let (vs, vc) := match coda_is_multiword e from with
+      | true  -> (lower_wide b e f argument (coda_word_count e from) at,
+        coda_word_count e from)
+      | false -> match coda_is_int e from with
+        | false -> (unsupported e missing_expression at, 0)
+        | true  -> (
+          let v := lower_scalar b e f argument at;
+          match ir_goes_on e f with
+            | false -> (0, 0)
+            | true  -> (
+              let (low, _) := long_widened e f v from at;
+              ir_vlist_one e f low at
+            )
+        );
+    match ir_goes_on e f with
+      | false -> 0
+      | true  -> (
+        let fill  := wide_fill e f (vs + vc - 1) true (coda_int_signed e from) at;
+        let start := ir_vlist_start f;
+        let _     := ir_vlist_push_range e f vs vc at;
+        let _     := wide_padding e f fill (n - vc) at;
+        start
+      )
+  )
+
+let wide_padding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f fill count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_vlist_push e f fill at;
+      wide_padding e f fill (count - 1) at
+    )
+
+// The words of the target in its own form. A target of one word takes it as an i64.
+let wide_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x to at -> (
+    let nt    := coda_word_count e to;
+    let start := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f x nt at;
+    let _     := match coda_int_width e to < 64 with
+      | false -> wide_normalize e f start to at
+      | true  -> (
+        let by   := emit_const64 e f (64 - coda_int_width e to) 0 at;
+        let up   := emit_binary e f op_shl (ir_vlist_at f start) by at;
+        let down := long_shift_right (coda_int_signed e to);
+        ir_vlist_set f start (emit_binary e f down up by at)
+      );
+    start
+  )
+
+let wide_check :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x out from to n at -> match true with
+    | _ when coda_int_fits_static e from to -> 0
+    | _ when opposite (eff_has_handler e f (fixed_failure failure_out_of_range)) -> 0
+    | _ -> (
+      let nt    := coda_word_count e to;
+      let fill  := wide_fill e f (out + nt - 1) true (coda_int_signed e to) at;
+      let start := ir_vlist_start f;
+      let _     := ir_vlist_push_range e f out nt at;
+      let _     := wide_padding e f fill (n - nt) at;
+      let same  := wide_same e f x start n at;
+      let ok    := match coda_signs_agree e from to with
+        | true  -> same
+        | false -> (
+          let zero  := emit_const64 e f 0 0 at;
+          let top   := ir_vlist_at f (x + n - 1);
+          let below := emit_binary e f op_lt_s top zero at;
+          emit_binary e f op_and same (emit_bool_not e f below at) at
+        );
+      eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+    )
+
+// A target of up to 64 bits is one value of its own width, and a longer one its words.
+let wide_given : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f out to at -> match true with
+    | _ when coda_is_multiword e to -> (out, coda_word_count e to)
+    | _ when coda_is_wide e to      -> ir_vlist_one e f (ir_vlist_at f out) at
+    | _ -> (
+      let word := emit_unary e f op_wrap (ir_vlist_at f out) at;
+      ir_vlist_one e f (emit_normalize e f word to at) at
+    )

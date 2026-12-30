@@ -1,0 +1,327 @@
+// Integers of 129 to 1024 bits, as `u256` and `i200`. A value is as many i64 words as its
+// width needs, up to 16, the lowest first. As for a narrower number, the bits of the top
+// word above the width are zeros, or copies of the sign, and an operation that can reach
+// them brings the word back to this form. A range of the value list holds the words.
+//
+// Shifts are in wide_shifts.lyr and conversions in wide_convert.lyr. Products,
+// quotients and texts of such numbers are not lowered.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a type is an integer of more than one word.
+let coda_is_multiword : bytes -> u32 -> bool :=
+  | e t -> match coda_is_long e t with
+    | true  -> true
+    | false -> coda_is_huge e t
+
+let coda_is_huge : bytes -> u32 -> bool :=
+  | e t -> match true with
+    | _ when coda_int_width e t < 129 -> false
+    | _                               -> coda_int_width e t < 1025
+
+// Lower a sum, a difference or a bit operation.
+let lower_wide_arith :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty op at -> (
+    let n := coda_word_count e ty;
+    let x := lower_wide b e f left  n at;
+    let y := lower_wide b e f right n at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let start := ir_vlist_start f;
+        let zero  := emit_const64 e f 0 0 at;
+        let _     := match op with
+          | 3 -> wide_sum  e f x y 0 n zero at
+          | 4 -> wide_rest e f x y 0 n zero at
+          | 5 -> unsupported e missing_expression at
+          | _ -> wide_each e f op x y 0 n at;
+        let _ := wide_normalize e f start ty at;
+        (start, n)
+      )
+  )
+
+let coda_word_count : bytes -> u32 -> u32 :=
+  | e t -> (coda_int_width e t + 63) / 64
+
+// Lower an operand of n words and give where they start.
+let lower_wide : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node n at -> (
+    let (vs, vc) := lower_lent b e f node false;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> 0
+      | _ when vc = n -> vs
+      | _             -> unsupported e missing_expression at
+  )
+
+// The words of a list are pushed one after the other, and emitting a word pushes nothing.
+let wide_each :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op x y i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let v := emit_binary e f op (ir_vlist_at f (x + i)) (ir_vlist_at f (y + i)) at;
+      let _ := ir_vlist_push e f v at;
+      wide_each e f op x y (i + 1) n at
+    )
+
+// A word carries if adding the other word or the carry from below wraps it.
+let wide_sum :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y i n carry at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let a     := ir_vlist_at f (x + i);
+      let part  := emit_binary e f op_add a (ir_vlist_at f (y + i)) at;
+      let whole := emit_binary e f op_add  part  carry at;
+      let first := emit_binary e f op_lt_u part  a     at;
+      let then_ := emit_binary e f op_lt_u whole part  at;
+      let next  := emit_binary e f op_or   first then_ at;
+      let _     := ir_vlist_push e f whole at;
+      wide_sum e f x y (i + 1) n (emit_unary e f op_extend_u next at) at
+    )
+
+let wide_rest :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y i n borrow at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let a     := ir_vlist_at f (x + i);
+      let c     := ir_vlist_at f (y + i);
+      let part  := emit_binary e f op_sub  a     c      at;
+      let whole := emit_binary e f op_sub  part  borrow at;
+      let first := emit_binary e f op_lt_u a     c      at;
+      let then_ := emit_binary e f op_lt_u part  borrow at;
+      let next  := emit_binary e f op_or   first then_  at;
+      let _     := ir_vlist_push e f whole at;
+      wide_rest e f x y (i + 1) n (emit_unary e f op_extend_u next at) at
+    )
+
+// Fill the bits of the top word above the width of t, in a list that was just pushed.
+let wide_normalize : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f start t at -> (
+    let n     := coda_word_count e t;
+    let spare := 64 * n - coda_int_width e t;
+    match spare with
+      | 0 -> 0
+      | _ -> (
+        let last := start + n - 1;
+        let by   := emit_const64 e f spare 0 at;
+        let up   := emit_binary e f op_shl (ir_vlist_at f last) by at;
+        let down := long_shift_right (coda_int_signed e t);
+        ir_vlist_set f last (emit_binary e f down up by at)
+      )
+  )
+
+let lower_wide_complement :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty at -> (
+    let n := coda_word_count e ty;
+    let x := lower_wide b e f node n at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let ones  := emit_const64 e f 4294967295 4294967295 at;
+        let start := ir_vlist_start f;
+        let _     := wide_flip e f x ones 0 n at;
+        let _     := wide_normalize e f start ty at;
+        (start, n)
+      )
+  )
+
+let wide_flip : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x ones i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let v := emit_binary e f op_xor (ir_vlist_at f (x + i)) ones at;
+      let _ := ir_vlist_push e f v at;
+      wide_flip e f x ones (i + 1) n at
+    )
+
+// The ways of lower_int_order: 0 (<), 1 (>), 2 (<=), 3 (>=).
+let lower_wide_order :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty mode at -> (
+    let n      := coda_word_count e ty;
+    let x      := lower_wide b e f left  n at;
+    let y      := lower_wide b e f right n at;
+    let signed := coda_int_signed e ty;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let less := match mode with
+          | 0 -> wide_less e f x y signed n at
+          | 3 -> wide_less e f x y signed n at
+          | _ -> wide_less e f y x signed n at;
+        let answer := match mode < 2 with
+          | true  -> less
+          | false -> emit_bool_not e f less at;
+        ir_vlist_one e f answer at
+      )
+  )
+
+// From the lowest word up, a word decides unless both are equal. Only the top word of
+// numbers with a sign is read with one.
+let wide_less :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e f x y signed n at -> (
+    let low := emit_binary e f op_lt_u (ir_vlist_at f x) (ir_vlist_at f y) at;
+    wide_less_from e f x y signed 1 n low at
+  )
+
+let wide_less_from :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y signed i n below at -> match i < n with
+    | false -> below
+    | true  -> (
+      let a  := ir_vlist_at f (x + i);
+      let c  := ir_vlist_at f (y + i);
+      let op := match signed with
+        | false -> op_lt_u
+        | true  -> match i + 1 = n with
+          | true  -> op_lt_s
+          | false -> op_lt_u;
+      let above := emit_binary e f op     a     c     at;
+      let same  := emit_binary e f op_eq  a     c     at;
+      let kept  := emit_binary e f op_and same  below at;
+      let next  := emit_binary e f op_or  above kept  at;
+      wide_less_from e f x y signed (i + 1) n next at
+    )
+
+let lower_wide_equal :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty at -> (
+    let n := coda_word_count e ty;
+    let x := lower_wide b e f left  n at;
+    let y := lower_wide b e f right n at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (wide_same e f x y n at) at
+  )
+
+// Whether two lists of n words are equal.
+let wide_same : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y n at -> (
+    let first := emit_binary e f op_eq (ir_vlist_at f x) (ir_vlist_at f y) at;
+    wide_same_from e f x y 1 n first at
+  )
+
+let wide_same_from :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y i n all at -> match i < n with
+    | false -> all
+    | true  -> (
+      let one := emit_binary e f op_eq (ir_vlist_at f (x + i)) (ir_vlist_at f (y + i))
+        at;
+      let next := emit_binary e f op_and all one at;
+      wide_same_from e f x y (i + 1) n next at
+    )
+
+let multiword_test_numeral :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head t vstart at -> match coda_is_long e t with
+    | true  -> long_test_numeral b e f head t vstart at
+    | false -> wide_test_numeral b e f head t vstart at
+
+// Whether the words that start at vstart are the numeral of a pattern.
+let wide_test_numeral :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty vstart at -> (
+    let (vs, vc) := lower_wide_numeral b e f node ty at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (wide_same e f vstart vs vc at, coda_word_count e ty)
+  )
+
+// The words of a numeral. Its digits are read into halves of words, which stand in the
+// value list: the digits times the base, then two's complement for a negative one. The
+// checker has held the numeral against the width.
+let lower_wide_numeral :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty at -> (
+    let n      := coda_word_count e ty;
+    let number := unsigned_number b node;
+    let halves := ir_vlist_start f;
+    let _      := wide_zeros e f (2 * n) at;
+    let start  := node_start b number;
+    let stop   := node_end   b number;
+    let ok     := match 2048 < number_size b number with
+      | true  -> false
+      | false -> match numeral_base b start stop with
+        | 10   -> wide_digits b f start stop 10 halves (2 * n)
+        | base -> wide_digits b f (start + 2) stop base halves (2 * n);
+    match ok with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
+        let _ := match node_kind b node = tree_prefix with
+          | true  -> wide_negate f halves 0 (2 * n) 1
+          | false -> 0;
+        let words := ir_vlist_start f;
+        let _     := wide_consts e f halves 0 n at;
+        (words, n)
+      )
+  )
+
+let wide_zeros : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_vlist_push e f 0 at;
+      wide_zeros e f (count - 1) at
+    )
+
+let wide_digits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f i stop base halves count -> match i < stop with
+    | false -> true
+    | true  -> match source_byte b i with
+      | 95 -> wide_digits b f (i + 1) stop base halves count
+      | c  -> match coda_digit_in_base c base with
+        | 255   -> false
+        | digit -> (
+          let _ := wide_step f halves 0 count base digit;
+          wide_digits b f (i + 1) stop base halves count
+        )
+
+let wide_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f halves i count base carry -> match i < count with
+    | false -> 0
+    | true  -> (
+      let (next, above) := long_step (ir_vlist_at f (halves + i)) base carry;
+      let _ := ir_vlist_set f (halves + i) next;
+      wide_step f halves (i + 1) count base above
+    )
+
+let wide_negate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f halves i count carry -> match i < count with
+    | false -> 0
+    | true  -> (
+      let flipped := 4294967295 - ir_vlist_at f (halves + i);
+      let next    := match carry with
+        | 0 -> flipped
+        | _ -> match flipped with
+          | 4294967295 -> 0
+          | _          -> flipped + 1;
+      let above := match carry with
+        | 0 -> 0
+        | _ -> match next with
+          | 0 -> 1
+          | _ -> 0;
+      let _ := ir_vlist_set f (halves + i) next;
+      wide_negate f halves (i + 1) count above
+    )
+
+let wide_consts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f halves i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let low  := ir_vlist_at f (halves + 2 * i);
+      let high := ir_vlist_at f (halves + 2 * i + 1);
+      let _    := ir_vlist_push e f (emit_const64 e f low high at) at;
+      wide_consts e f halves (i + 1) n at
+    )
+
+let coda_push_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f n at -> match n with
+    | 0 -> 0
+    | _ -> ir_push_atype e f coda_i64 at + coda_push_words e f (n - 1) at
