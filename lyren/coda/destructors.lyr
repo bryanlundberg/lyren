@@ -4,7 +4,7 @@
 // in an option, a result, a tuple, a box or a vec has no name, so its destructor runs
 // where the drop of the value comes to it: `rt_drop_<k>` of the type calls it. It takes
 // the value over and gives back what is in it, so inside of it the type of the
-// destructor is the type under it. The destructor of a record has planned calls only.
+// destructor is the type under it. For a record that is the layout of its fields.
 //
 // Those calls can be seen, so their order counts. Other than the drops of blocks they
 // cannot run ahead of a tail call, whose caller therefore waits for it.
@@ -65,9 +65,7 @@ let des_owner : bytes -> u32 -> u32 :=
         let input := resolve e (type_first e arrow);
         match type_kind e input = type_nominal with
           | false -> 0
-          | true  -> match fields_of e input with
-            | 0 -> type_first e input + 1
-            | _ -> 0
+          | true  -> type_first e input + 1
       )
   )
 
@@ -103,11 +101,17 @@ let des_find_row_of : bytes -> u32 -> u32 -> bool :=
       | true  -> true
       | false -> des_find_row_of f index (n - 1)
 
-// The type that an entry of the drop stack stands for.
+// A record has no single inner value. Wrap it in its ordinary layout so the
+// drop stack owns its fields without entering the same destructor again.
 let des_open : bytes -> bytes -> u32 -> u32 :=
   | e f ty -> match des_is_now e f ty with
     | false -> resolve e ty
-    | true  -> resolve e (type_second e (resolve e ty))
+    | true  -> (
+      let t := resolve e ty;
+      match fields_of e t with
+        | 0 -> resolve e (type_second e t)
+        | _ -> new_type e type_layout_of t (type_second e t) 0 nowhere
+    )
 
 // Whether this is the type of the destructor that is being lowered.
 let des_is_now : bytes -> bytes -> u32 -> bool :=
@@ -284,12 +288,11 @@ let des_reaches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let t    := resolve e ty;
     let next := depth + 1;
     match type_kind e t with
-      | _ when t = 0      -> false
-      | _ when 16 < depth -> true
+      | _ when t = 0              -> false
+      | _ when 16 < depth         -> true
+      | 6 when 0 < des_find e f t -> true
       | 6  -> match fields_of e t with
-        | 0 -> match des_find e f t with
-          | 0 -> des_reaches e f (type_second e t) next at
-          | _ -> true
+        | 0      -> des_reaches e f (type_second e t) next at
         | fields -> des_fields_reach e f fields next at
       | 7  -> des_reaches e f (type_first e t) next at
       | 15 -> des_reaches e f (type_first e t) next at

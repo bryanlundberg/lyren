@@ -156,13 +156,13 @@ Per-type drop functions run any destructor (taking live parts owned—never a ho
 
 ### Destructors
 
-[destructors.lyr](destructors.lyr) finds the `drop` of each type that `new` makes. The parse filter plans the calls for a local or an input of such a type. An owner in an option, a result, a tuple, a box, a vec or a node has no name, so `rt_drop_<k>` of its type calls the destructor.
+[destructors.lyr](destructors.lyr) finds the `drop` of each nominal record or type that `new` makes. The parse filter plans the calls for a local or an input of such a type. An owner in an option, a result, a tuple, a box, a vec or a node has no name, so `rt_drop_<k>` of its type calls the destructor.
 
 - It takes the whole value. Inside of it, the type stands for what is under it, so its end gives those blocks back and never calls it again.
 - A pattern `file n` copies `n`. The whole ends with the scope of the arm. The checker lets no owner move out of there.
 - What a pattern does not name stays in the value until the names are gone.
 - A destructor can log, so its place is visible. A function with such an owner that is still live makes no tail call. The arguments that wait below the frame of a tail call would also lie where a destructor has its own. A loop that keeps such an owner over its last call is a recursion then.
-- A record or a sum with a destructor has planned calls only, since the checker takes no other ones.
+- The last strong handle runs the destructor of a record payload. Inside the destructor, a layout over the record keeps its fields available for cleanup without calling the destructor again. A sum still has planned calls only.
 
 Refused with `unsupported memory` are an owner in the result or a failure of `main`, which is shown behind the last drop, one that a library gets from its host without making any, a type under `new` with an array or a cell in line, and one that is part of its own [cycle](#drops-without-recursion).
 
