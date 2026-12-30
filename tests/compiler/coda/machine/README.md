@@ -497,7 +497,11 @@ The other cases keep a separate use of the bit or the extension, or
 compare with a third operand or in the opposite order.
 
 [Byte runs](../graph/modules/byte_runs.coda) exercise displacements from
-a shared base in x15. The first access can fault too. A later load without
+a shared base in x15. With `0x87654321`, the shifts and XOR between
+stores in `shift_bytes` give the bytes `21 62 f8` in hex. Folding the
+last displacement to zero overwrites the first one.
+
+The first access can fault too. A later load without
 a reader at the end of memory must still fault. A counted program needs
 a proof for each access before using this form. A remainder using x15 for
 its quotient ends a run, even for a divisor of one. See the selection in
