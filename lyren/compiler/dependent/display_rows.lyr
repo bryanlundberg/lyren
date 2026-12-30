@@ -162,6 +162,7 @@ let {super} mismatch_place := (
   | input_depth      u32
   | first_depth      u32
   | mixed_depth      u32
+  | result_depth     u32
   | at_component     u32
   | result_component u32
   | at_input         u32
@@ -174,6 +175,8 @@ let {super} show_location : mismatch_place -> u32 :=
   | first_depth i  -> show_depth i " in the first components, expected "
   | mixed_depth i  ->
     show_depth i " through input types and first components, expected "
+  | result_depth i ->
+    show_depth i " through results and second components, expected "
   | at_component i -> show_index " At component " i ", expected "
   | result_component i -> show_index " At result component " i ", expected "
   | at_input i         -> show_index " At input " i ", expected "
@@ -247,12 +250,37 @@ let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
           | true  -> budget - used
           | false -> 0;
         match i with
-          | 0                -> (whole_preview, 0, 0)
+          | 0                -> mixed_result b x y n used budget left right
           | _ when 0 < p + q -> (whole_preview, 0, 0)
           | _ when hidden_field b x i a c false room -> (result_component i, a, c)
           | _                                        -> (whole_preview, 0, 0)
       )
     | _ -> focus_later b x y (after_inputs n) used budget left right
+
+// A pair's tail can itself be a function. The component number alone
+// no longer identifies the end. Count every step from the outer type,
+// preserving its parameter keys and charging the actual preview cost.
+let mixed_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (mismatch_place, u32, u32) :=
+  | b x y depth used budget left right -> match tag_of b x with
+    | _ when x = y -> (whole_preview, 0, 0)
+    | 1 when same_reference x y left right -> (whole_preview, 0, 0)
+    | kind -> match result_cost b kind x y left right with
+      | 0    -> focus_later b x y (result_depth depth) used budget left right
+      | cost -> mixed_result b (third b x) (third b y)
+        (depth + 1) (used + cost) budget left right
+
+// Stop at another named binder. If the prefix ends because two arrows
+// or pairs have different inputs, their outer forms alone prove nothing.
+let result_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b kind x y left right -> match true with
+    | _ when 0 < kind - tag_of b y -> 0
+    | _ when same_step b kind (first b x) (first b y) -> match true with
+      | _ when 0 < third b (first b x) + third b (first b y) -> 0
+      | _ when x < third b x + 1 -> 0
+      | _ when y < third b y + 1 -> 0
+      | _                        -> input_cost b (second b x) (second b y) left right
+    | _                                               -> 0
 
 let input_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y left right -> match tag_of b x with

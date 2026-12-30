@@ -113,6 +113,13 @@ parameter before a final mismatch, it can say
 With fourteen copies the last type is still visible. A different label
 or a second type binder leaves both previews in place.
 
+If the second component is itself a function, the printer can follow
+unnamed inputs and fields through the end of the type. Depth counts one
+step for each function result or second component, including the result
+of the leading type parameter. For example, after eight functions
+returning pairs the [diagnostic](../../../tests/compiler/evidence/library.lyr)
+can say `At depth 17 through results and second components, expected u32, found bool.`
+
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
 `At component 17, expected m : nat, found n : nat.` If both labels are `n`,
