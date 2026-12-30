@@ -375,10 +375,14 @@ one-limb quotient needs no temporary limbs, even for a large divisor.
 - **Facts.** A proof of `m = n` among the inputs does not make m and n one number. Use it
   with `elim`, or with a law such as `cong`.
 - **Inference.** [Implicit inputs](implicits.md) admit a positive numeral
-  multiplier and a constant offset, as in `2 * n + 1`. The actual sum must
-  contain that much constant and the remaining coefficients must all divide
-  exactly, even across limbs. A variable factor, a square or a sum with
-  another unknown still supplies no input here.
+  multiplier and a constant offset on `n` or `n * n`. For a closed square
+  [solutions.lyr](solutions.lyr) takes two limbs at a time, most significant
+  first. Each pair contributes one base-`10^9` digit to the candidate root
+  `r`. Multiplication checks `r*r = q` before supplying it, including zero.
+  Only `r*r < q < (r+1)*(r+1)` rules out a natural root of the quotient
+  `q` (E37). For a known factor `a`, `4*a*a` gives `2*a`. Distinct factors,
+  a nonsquare coefficient on an open product and a sum with another
+  unknown still supply no input (E36).
 - **Limits.** A numeral is a list of limbs below 10^9 and has no largest value. If the
   arena has no room for one, that is the error E39 and never a smaller number. A
   comparison that needs more room than there is has no answer either.

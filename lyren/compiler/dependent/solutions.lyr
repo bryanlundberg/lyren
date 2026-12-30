@@ -11,7 +11,7 @@ let env.package.dependent.kernel_sums.(head_of, last_codomain)
 let env.package.dependent.monomials.(copy_sum, reversed, sum_end)
 let env.package.dependent.substitution.(convertible, instance, opened)
 let env.package.dependent.syntax.(
-  compare_nat, finish_nat, limb, pending_limb, split_nat
+  add_nat, compare_nat, finish_nat, limb, pending_limb, split_nat
 )
 let env.package.dependent.terms
 let env.package.dependent.terms.(
@@ -105,8 +105,9 @@ let {super} matched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 36 when tag_of b actual = 36 -> matched_path b bound key domain actual
       | 94 when tag_of b actual = 94 -> matched_row  b bound key domain actual
       | 68 -> matched_offset b key domain actual
-      | 70 when tag_of b actual = 70 -> matched_order b bound key domain actual
-      | _                            -> 0;
+      | 69 when repeated b domain = key -> matched_square b actual
+      | 70 when tag_of b actual = 70    -> matched_order b bound key domain actual
+      | _                               -> 0;
     arena.leave b result
   )
 
@@ -146,18 +147,41 @@ let {super} level_base : bytes -> u32 -> u32 :=
     | 15 -> first b rank
     | _  -> 0
 
-// Match scale * key + k with a positive numeral scale and a numeral k.
-// Subtract k from the constant part, then divide every coefficient.
+// Match scale * p + k for p = key or key * key. Subtract the numeral
+// k from the constant part, then divide by the positive numeral scale.
 let matched_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b key domain actual -> match tag_of b (third b domain) with
-    | 2 when first b domain = key -> (
+    | 2 -> (
+      let p     := first b domain;
       let scale := first b (second b domain);
       let k     := first b (third  b domain);
       match scale with
-        | 0 -> 0
-        | _ -> without_offset b actual k scale
+        | 0              -> 0
+        | _ when p = key -> without_offset b actual k scale
+        | _ when repeated b p = key ->
+          without_offset b actual k scale |> matched_square b
+        | _                         -> 0
     )
-    | _                           -> 0
+    | _ -> 0
+
+// A square has one root in the naturals. For an open product keep
+// the known factor, possibly with its own square coefficient.
+let matched_square : bytes -> u32 -> u32 :=
+  | b actual -> match tag_of b actual with
+    | 2 when tag_of b (second b actual) = 34 -> exact_root b (first b actual)
+    | 69 -> repeated b actual
+    | 68 when tag_of b (third b actual) = 2 -> match repeated b (first b actual) with
+      | 0 -> 0
+      | _ when 0 < first b (third b actual) -> 0
+      | x -> match exact_root b (first b (second b actual)) with
+        | 0 -> 0
+        | n -> counted b x (first b n) (third b actual)
+    | _                                     -> 0
+
+let repeated : bytes -> u32 -> u32 :=
+  | b p -> match tag_of b p with
+    | 69 when first b p = second b p -> first b p
+    | _                              -> 0
 
 let without_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b actual k scale -> (
@@ -199,23 +223,99 @@ let divided_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> 0
     )
 
-// A numeral below the constant cannot fit a sum. With one product,
-// the rest must also be a multiple of its coefficient.
+// A closed target must cover the offset, divide exactly and, for a
+// repeated factor, have a square quotient. A mixed product stays open.
 let {super} impossible_index : bytes -> u32 -> u32 -> bool :=
   | b open n -> (
     let k := constant b open;
     match compare_nat b n k 0 with
       | 1 -> true
       | _ when tag_of b open = 68 -> match tag_of b (third b open) with
-        | 2 -> match first b (second b open) with
-          | d when 1 < d -> (
-            let (_, r) := divide b (difference b n k 0 0) d;
-            0 < r
-          )
-          | _            -> false
+        | 2 -> impossible_product b (first b open) (first b (second b open)) n k
         | _ -> false
-      | _                         -> false
+      | _                         -> between_squares b open n
   )
+
+let impossible_product : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p scale n k -> match scale with
+    | 0 -> false
+    | 1 when repeated b p = 0 -> false
+    | 1 -> between_squares b p (difference b n k 0 0)
+    | _ -> (
+      let (q, r) := divide b (difference b n k 0 0) scale;
+      match r with
+        | 0 -> between_squares b p q
+        | _ -> true
+    )
+
+// Check the proposed root by multiplication. Only strict bounds on
+// both sides justify excluding every possible natural input.
+let between_squares : bytes -> u32 -> u32 -> bool :=
+  | b p n -> match repeated b p with
+    | 0 -> false
+    | _ -> (
+      let r := root_pairs b n 0;
+      match compare_nat b (times_nat b r r) n 0 with
+        | 1 -> (
+          let next := add_nat b r 1 0 0;
+          compare_nat b (times_nat b next next) n 0 = 2
+        )
+        | _ -> false
+    )
+
+let exact_root : bytes -> u32 -> u32 :=
+  | b n -> (
+    let r := root_pairs b n 0;
+    match compare_nat b (times_nat b r r) n 0 with
+      | 0 -> numeral b r
+      | _ -> 0
+  )
+
+// Each pair of base B = 10^9 limbs yields one digit of the root.
+// Stack the pairs with the most significant pair first.
+let root_pairs : bytes -> u32 -> u32 -> u32 :=
+  | b n pairs -> match n with
+    | _ when arena.failed b -> 0
+    | 0 -> root_from b pairs 0 0
+    | _ -> (
+      let (low, rest) := split_nat b n;
+      let (high, more) := split_nat b rest;
+      root_pairs b more (pending_limb b high (pending_limb b low pairs))
+    )
+
+// The prefix equals r*r + rem with rem < 2*r+1. After bringing down
+// two limbs, d*(2*r*B+d) is the cost of extending r to r*B+d.
+let root_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pairs r rem -> match pairs with
+    | _ when arena.failed b -> 0
+    | 0 -> r
+    | _ -> (
+      let high  := limb b (first b pairs) rem;
+      let twice := add_nat b r r 0 0;
+      let low   := first b (second b pairs);
+      let d     := root_digit b twice high low 0 1000000000;
+      let next  := limb b d r;
+      match second b (second b pairs) with
+        | 0    -> next
+        | more -> (
+          let cost := times_nat b (limb b d twice) d;
+          root_from b more next (difference b (limb b low high) cost 0 0)
+        )
+    )
+
+// The lower digit fits and the upper one does not. Compare a trial
+// digit without allocating any limbs for its product.
+let root_digit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b twice high low left right -> match right - left with
+    | 1 -> left
+    | _ -> (
+      let d := (left + right) / 2;
+      let (unit, carry) := column d d 0;
+      match compare_multiple b twice d high carry (compare_nat b unit low 0) with
+        | 0 -> d
+        | 1 -> root_digit b twice high low d    right
+        | _ -> root_digit b twice high low left d
+    )
 
 // Natural quotient and remainder for a positive divisor. For a single
 // quotient limb compare against the source directly, without building
@@ -431,14 +531,15 @@ let matched_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> end
   )
 
-// A shifted natural endpoint also determines its input. The other
+// A shifted natural endpoint or a square can determine its input. The other
 // endpoint still has to match after substitution.
 let matched_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b bound key end actual -> match tag_of b end with
     | _ when end = key -> actual
     | 68               -> matched_offset b key end actual
-    | 10 when head_of b end = key -> family b bound end actual
-    | _                           -> 0
+    | 69 when repeated b end = key -> matched_square b actual
+    | 10 when head_of b end = key  -> family b bound end actual
+    | _                            -> 0
 
 let matched_order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b bound key domain actual -> (

@@ -90,7 +90,7 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 ## Theorems
 
-Suite 92 runs [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theorems](../../dependent/theorems/README.md) + [false claims](theorems.md)) together via [proofs.lyr](proofs.lyr) (`./replay LOWER0 DIR --only "35 92" 1` after [native build](../native/README.md#build); split due to C0 instruction limit, [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933)). [library.lyr](library.lyr) also tests [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) (hidden constants/coefficients in `E38`, swaps/rotations, neutral-application guard).
+Suite 92 runs [indices.lyr](indices.lyr), [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theorems](../../dependent/theorems/README.md) + [false claims](theorems.md)) together via [proofs.lyr](proofs.lyr) (`./replay LOWER0 DIR --only "35 92" 1` after [native build](../native/README.md#build); split due to C0 instruction limit, [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933)). [library.lyr](library.lyr) also tests [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) (hidden constants/coefficients in `E38`, swaps/rotations, neutral-application guard).
 
 For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form
 `p (d * n + k)`, check the recovered value, including a divisor
@@ -98,7 +98,11 @@ and quotient above a limb and a sum of 10,626 products with wide
 coefficients. Also check the expansion of `1000000001 * (2*a + 3*b + 2*c + 5)`
 against independent coefficients. Increasing just the coefficient
 of `c` by one must give E38. A closed remainder reports E37. An indivisible term
-in an open sum, a square or a missing input reports E36.
+in an open sum or a missing input reports E36.
+For `p (d * n * n + k)`, check zero, a root across limbs, both neighbors
+of a square (E37), a wrong witness (E38) and a known factor with a
+square coefficient. Mixed factors and a cube leave the input open (E36).
+Count the uses of the inferred root and check both endpoints of a path.
 Check that an erased input can be recovered and that halving `2*m`
 uses a linear `m` once while halving `4*m` uses it twice.
 
