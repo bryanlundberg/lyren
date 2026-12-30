@@ -85,7 +85,9 @@ The path of a module follows from its package and its file.
 another. A target chooses one by depending on its library, so the files that
 import `say` stay the same. The host never chooses. All variants must offer the
 same names with the same types. A build with two files for one module stops with
-`error[E59]` at the second one and names the first.
+`error[E59]` at the second one and names the first. This also applies when
+an import finds both `text.lyr` and `text/text.lyr` in the same directory.
+The second file in that case is `text/text.lyr`.
 
 If the variants differ in more than one module, give each a directory. The
 package names the directory around them in its configuration:

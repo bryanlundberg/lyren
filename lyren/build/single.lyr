@@ -424,9 +424,11 @@ let gather : surroundings -> u32 -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // The path of a file from the workspace on, the one below its package and
-// its source.
+// its source. For a duplicate keep both paths and the second source until
+// the caller has made the paths relative to the same root.
 let found_module := (
   | module_file (u32, u32, u32)
+  | two_files   (u32, u32, u32)
   | no_module
 )
 
@@ -441,6 +443,10 @@ let add_files : surroundings -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
       let module := column lines (stop lines i + 1);
       match find_module around owner module with
         | no_module -> add_files around files lines next rows count
+        | two_files (first, second, source) -> (
+          let _ := refuse_twice first second source;
+          (rows, count)
+        )
         | module_file (shown, leaf, source) -> (
           let surroundings (dir, _, _, _) := around;
           let text := imported_s0_source dir shown source;
@@ -449,6 +455,9 @@ let add_files : surroundings -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
           add_files around files lines next (append rows row) (count + 1)
         )
     )
+
+let refuse_twice : u32 -> u32 -> u32 -> u32 :=
+  | first second source -> fatal second source (cat (literal "E59@0 ") first (lf 0))
 
 // The variant of the unit if it is one of this package.
 let variant_in : surroundings -> u32 -> variant :=
@@ -479,9 +488,10 @@ let find_module : surroundings -> u32 -> u32 -> found_module :=
       | _ when length front = 0 -> in_folder 0
       | _ when equal_chunk (buffer module) 0 "x/" 0 2 -> in_scope front
       | _                                             -> in_folder 0;
-    match find_variant dir folder (variant_in around owner) module with
-      | module_file found -> module_file found
-      | no_module         -> read_text dir folder module
+    let chosen := find_variant dir folder (variant_in around owner) module;
+    match chosen with
+      | no_module -> read_text dir folder module
+      | _         -> chosen
   )
 
 let find_variant : u32 -> package_folder -> variant -> u32 -> found_module :=
@@ -499,15 +509,32 @@ let find_variant : u32 -> package_folder -> variant -> u32 -> found_module :=
     )
 
 let read_text : u32 -> package_folder -> u32 -> found_module :=
-  | dir folder module -> (
-    let suffix := literal ".lyr";
-    match read_module dir folder (append module suffix) with
-      | module_file found -> module_file found
-      | no_module -> (
-        let nested := cat module (literal "/") (append (basename module) suffix);
-        read_module dir folder nested
+  | dir folder module -> match folder with
+    | no_folder -> no_module
+    | _ -> (
+      let suffix := literal ".lyr";
+      let nested := cat module (literal "/") (append (basename module) suffix);
+      let flat   := read_module dir folder (append module suffix);
+      let inner  := read_module dir folder nested;
+      match flat with
+        | module_file (first, _, _) -> match inner with
+          | module_file (second, _, source) -> two_files (first, second, source)
+          | _                               -> flat
+        | _                         -> inner
+    )
+
+// Paths in a diagnostic for a loose file start at the directory of its root.
+let beside_root : u32 -> found_module -> found_module :=
+  | dir found -> match is dir "." with
+    | true  -> found
+    | false -> match found with
+      | no_module -> no_module
+      | module_file (shown, leaf, source) ->
+        module_file (cat dir (literal "/") shown, leaf, source)
+      | two_files (first, second, source) -> (
+        let front := append dir (literal "/");
+        two_files (append front first, append front second, source)
       )
-  )
 
 // The key is what a row starts with that names the owner.
 let folder_of : bytes -> bytes -> u32 -> package_folder :=
