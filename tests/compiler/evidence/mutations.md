@@ -250,7 +250,7 @@ Without the comparison of the parameters case 143 fails only at the
 declaration of `nil`. Several checks refuse case 146.
 
 [Record mutations](../../../lyren/compiler/dependent/tests/cases.records.lyr) must exit 1
-with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50 and 51 give K.
+with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50, 51 and 56 give K.
 
 | Byte | Evidence |
 | --- | --- |
@@ -284,8 +284,7 @@ with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50 and 51 give K.
 | 36 | Let an opaque definition hold the input x of `main` |
 | 37 | Let one be its own value and bear the mark of a verified one |
 | 38 | Keep both prefixes of a three-input call, which gives 0 and K |
-| 39 | Give the type input a truth value |
-| 40 | Give the input of that type a number instead of a truth value |
+| 39–40 | Give the type input a truth value or give the input of that type a number |
 | 41 | Give the unused last input a truth value instead of a number |
 | 42 | Make the second prefix its own head |
 | 43 | Record the preceding lambda as the next one |
@@ -295,6 +294,7 @@ with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50 and 51 give K.
 | 48–50 | In `t -> t`, put the shared type in the key's usage or first field, or leave both intact |
 | 51 | Keep the inferred level and type of the identity applied to true |
 | 52–54 | Supply true for its level, u32 for its type or false for its result |
+| 55–56 | In the signature `t -> t`, change the key's first field as in 49 or leave it intact |
 
 Case 0 gives the k in `p k` a newer key. Substitution skips terms older
 than the key, so applying the rule `p k -> q k` at 0 would still ask for
