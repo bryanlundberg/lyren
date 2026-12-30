@@ -48,8 +48,21 @@ The first number is the one of the function among the declarations.
   put `x |> f` in a part of its own in `x |> f |> h a`. The caller names
   the returned words before evaluating `a`. This preserves the evaluation
   order and lets the caller drop the value if `a` fails. The part needs
-  a frame and cannot move an outer owner. If these attempts fail, the
-  generator reports the limit of the second run.
+  a frame and cannot move an outer owner on this run.
+- **Returning parts.** If names still run out, or the third run ran out of
+  groups, the final attempt lets the caller keep older owners. A part
+  can return to that caller even at the end of a body. This lets the
+  caller drop its owners after the newer ones, without passing every
+  live owner through every part. As in a [loop](iterations.lyr), a move
+  of an outer owner needs a tracking cell. The caller reads it before
+  testing for failure, so a failed allocation before the move leaves
+  the owner with the caller. See [runs_moved](../../tests/compiler/placement/values/runs_moved.lyr).
+- **Calls and sums.** On that attempt a binding can put a whole call in
+  a part. In `f b (g b)` the part can then name the words read from `b`
+  before `g` writes them. A long arithmetic expression can also put a
+  left operand in a part at intervals of eight levels. The other
+  operand stays in the caller. If these attempts fail, the generator
+  reports the limit of the second run.
 - **Words without names.** In such a second run a copy that only the next call reads
   takes no names if they would not fit: the call has `(cell_read m v1)` as an argument.
   So has one that takes a result, with `(kept m 1)`, and the cells made of a result. A
@@ -132,14 +145,12 @@ where it is used end no group and give a pair.
 
 ## What still ends with a limit
 
-A single expression has to fit a function: each step in it that can fail opens a group for
-the rest, so eight reads as `xs[i + 1]` in one sum fit. Bind some of them first.
+Each step that can fail opens a group for the rest of its expression.
+Where no part can separate the steps, bind some of them first.
 
 True nesting keeps its limits: groups, calls and matches inside one another end with
-[limit](limits.md) 5 or 7, and more live words than
-a function holds with limit 6. Two forms of long blocks end with limit 7 too: one that
-is the value of a binding and moves an owner from outside, since nobody would drop the
-owner if the part failed before, and one whose value is what a handler returned. An arm
-that may leave an owner for the code after the match counts as the first form.
+[limit](limits.md) 5 or 7. A long block whose value is what a handler
+returned can still reach limit 7. More words than a single part can
+hold or receive still reach limit 6.
 
 The [programs](../../tests/compiler/placement/runs.md) show these.

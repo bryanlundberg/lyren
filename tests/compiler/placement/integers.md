@@ -14,8 +14,9 @@ the checker and the evaluator say of them.
 | quad_failed | A result carries a `u128` or an `i128`, which a failure takes out of a call. | `value (5, -170141183460469231731687303715884105727, ok 340282366920938463463374607431768211455)` |
 | quad_refused | An attempt around a call that gives a `u128`, once refused. | `none_left!3`, `heap+3 heap-3` twice, then `value 340282366920938463426481119284349108225` |
 | quad_most | Three inputs and eleven sums of four words in one function. | `value 24` |
-| quad_past | One sum more. | limit 6 at the first `a` |
-| wide_past | Sixteen inputs in one function, which take 64 words. | limit 6 at the last input |
+| quad_past | One sum more, with the left operand in a part. | `value 25` |
+| wide_past | Sixteen four-word arguments. The last two fill wildcards and still log in order. | `log left`, `log right`, then `value 1` |
+| wide_needed | The last of sixteen four-word arguments supplies the result. | limit 6 at `z` |
 | quad_over | `u128 340282366920938463463374607431768211456`. | rejected type at the numeral |
 | quad_under | `i128 (-170141183460469231731687303715884105729)`. | rejected type at the numeral |
 | quad_negative | `u128 (-1)`. | rejected type at the numeral |
@@ -33,8 +34,8 @@ programs hold the pairs as numerals, so nothing computes them on the way.
 
 The checker accepts every program here that passes but quad_failed, which it
 leaves unsupported for an expression, and quad_refused, for its effects. It
-accepts quad_past, whose limit is the generator's own, and rejects quad_over,
+accepts wide_needed, whose limit is the generator's own, and rejects quad_over,
 quad_hex_over, quad_under, quad_negative, quad_joined and quad_count as the
 generator does, or at the parenthesis before the sign.
 The evaluator gives the same values and logs for
-all that pass and 25 for quad_past.
+all that pass and 16 for wide_needed.

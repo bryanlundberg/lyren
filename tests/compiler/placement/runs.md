@@ -9,8 +9,8 @@ The [value programs](values.md) of what the generator's guide says about
 | runs_refused | The arena refuses the eleventh leaf, in a late part. | `r!N`, the ten drops, the newest first, then `value 7` |
 | runs_arms | The arms of a match in a loop hold long runs, and each takes a leaf from outside. | each turn drops its leaves, then `value 181` |
 | runs_inner | A block that is the value of a binding holds a run, and so does the rest behind a local arena. | the leaf in the arena goes before the arena closes, then `value 128` |
-| runs_many | 60 leaves that live to the end. | limit 6 at `leaf` |
-| runs_moved | A long block that is the value of a binding takes a leaf from outside. | limit 7 at the `let` that starts the part |
+| runs_many | 60 leaves live to the end across returning parts. | `r+1` to `r+60`, then `r-60` to `r-1` and `value 1` |
+| runs_moved | A long binding takes an outer leaf after a second allocation that can fail. | `r-5 r-7` on success, `s!7 s-6` on failure, then `value (61, err oom)` |
 | runs_names | [Local names](../../../lyren/generate/limits.md#local-names) with the same source sum across a block. | `value (12, 7, 7, 17)` |
 | runs_products | Two boxes in a pair that no name takes, and a record with three, live over the end of a part. | the names go first, then the pair, then `value 51` |
 | runs_nested | The scope of one arena lies in that of another one, with writes through elements that own boxes. | the inner vec goes before the inner arena ends, then the outer one, then `value (3, 2, 3, 40, 6)`, in parts |
@@ -39,8 +39,7 @@ The [value programs](values.md) of what the generator's guide says about
 | literal_fails | Arrays whose elements can fail. | `value (3, 3)` |
 
 The checker accepts them all but runs_arms, which it leaves unsupported `recursion`,
-long or short. The runs of all but runs_many, runs_moved and
-words_past give the same values.
+long or short. The runs of all but words_past give the same values.
 
 In runs_names, the inner `aa` is 12 and the input is 7. Starting the
 search above the current top gave `(12, 12, 7, 17)`. Comparing only

@@ -140,11 +140,11 @@ cells with `drop_cell_word` and vecs with `drop_vec_word`, empty in a program wi
   an array that a call gives, keeps the block until the call ends, even on failure. If
   it lacks inputs, its [function value](closures.lyr) owns the block with the loan, and
   its call or its end drops both, see [`hold_words`](whole_arrays.lyr) and
-  [RUN.UNIT.359, 364, 619 and 620](../.x/tests/evaluation/units/lent_parts.lyr). An
-  index can select at once from a literal of [vecs](vecs.md), as in
-  `[row 1, row 2][1][0]` or `vec.len [row 1, row 2][0]`. The vecs end after the read,
-  see [vec_array_items](../../tests/compiler/placement/values/vec_array_items.lyr). For
-  an element that copies, an array from a call, as in `(make ())[0]`, drops just after
+  [RUN.UNIT.359, 364, 619 and 620](../.x/tests/evaluation/units/lent_parts.lyr).
+  In `[row 1, row 2][1][0]` the [vecs](vecs.md) end after the read. A local
+  owns them through repeated reads and drops them at scope exit. See
+  [vec_array_items and vec_array_named](../../tests/compiler/placement/vecs.md).
+  For an element that copies, an array from a call, as in `(make ())[0]`, drops just after
   the read. A local array of records with boxes keeps each box while `xs[i].n` copies
   the word beside it, see [owners.lyr](../.x/tests/types/arrays/owners.lyr). An array in
   a record, as in `p.xs[i]`, stays there during the read. The array keeps the texts of
@@ -647,7 +647,6 @@ limit 14.
   array is as deep as it has turns.
 - An index in hex.
 - An array in an option, a result or a sum that `main` gives.
-- A literal of vecs that no index selects from at once, as `let xs := [row 1, row 2];`.
 - A loan of an element of a temporary array behind an owned argument of the same call, or
   one that a waiting function in a tuple holds.
 - An array of boxes in a record that is an element, returning one from `main`, a field of

@@ -9,7 +9,7 @@
 | 3 | 512 unwind entries |
 | 4 | 800,000 steps |
 | 5 | depth 64: nested expressions, scopes and parts, also of functions typed within one another |
-| 6 | 57 words of names per generated function, its inputs and wildcards included, so what lives at one time has to fit one |
+| 6 | 57 words of names per generated function, including the inputs it receives |
 | 7 | 43 levels per generated function: its bindings and open groups, with the places that a decision tests |
 | 8 | 524,288 bytes of output |
 | 9 | 15 providers |
@@ -65,8 +65,13 @@ than with `|`. On Linux x86-64 the time is another one: the lowerer puts one
 instruction in the place of the call. 2,000,000 rounds with one `^` took 10.0 ms, and
 8.5 ms without it. The records themselves, which run on macOS, took 78 ms on the same
 machine. `word_and` takes 1 KB of the generated text and 360 B0 instructions.
-Each value of a `u128` takes four words of its function, so one of three such
-inputs has room for eleven results.
+Each value of a `u128` takes four words of its function, so one with three such
+inputs has room for eleven results before a [split](parts.md). On the last
+retry a function outside a recursive group can receive just the first 56
+parameter words if all remaining words belong to numeric wildcards. This
+leaves one name for the stack check. The caller still evaluates every
+argument in order, including the omitted ones. A named last input still
+counts, as in [wide_needed](../../tests/compiler/placement/values/wide_needed.lyr).
 Fifteen declared providers fit, and a sixteenth reaches limit 9 at its
 capacity. A function is typed on its first call, within its caller, unless a
 chain of calls is longer than four. Then the functions are typed from the last

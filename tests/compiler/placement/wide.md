@@ -17,7 +17,7 @@ evaluator say of them. tuple_long, record_long and option_wider there have one w
 | row_boxed | Two records of 31 words are alive at once, each in a box. | `heap+105 heap+N heap+160 heap+N heap-105 heap-160`, then `value (51, 216, 6)`. A box that a pattern opens tells no drop |
 | row_held | A function value with 41 words. | unsupported input at `ends` |
 | rows_copied | A record of 20 words is copied and changed, and the next calls read it from its cells. | `value (103124, 110012, 2085, 2190)` |
-| rows_changed | The second argument writes what the first one read, and the names do not fit. | limit 6 at `b` |
+| rows_changed | A part saves the first argument before the second writes the same cells. | `value (103229, 2085, 2190)` |
 | rows_order | The same with 16 words, where they fit: a call, a call in a call, an arm and an index behind the copy. | `value ((103225, 1619), (206340, 1619), (103116, 1619), ok 103121, err bounds)` |
 | rows_escape | The last word of a 31-word result is a box. Naming it in the next part preserves its local arena. | rejected region at `a` |
 | rows_intervening | A pipeline part returns 31 words before another argument overwrites the kept words or fails. | `pass` before `later` and one box dropped on each path, then `value (123, err 42)` |
@@ -41,7 +41,7 @@ including owners_apart and owners_held, whose
 callee never reads the input that the box of `a` fills, see
 [inputs that a callee never reads](../../../lyren/elaborate/regions.md#inputs-that-a-callee-never-reads).
 The evaluator gives the same values for the ones that the checker accepts, 19 for
-owners_past, 1004 for row_held and (103229, 2085, 2190) for rows_changed.
+owners_past and 1004 for row_held.
 
 After [building the toolchain](../../../README.md#get-started), run this from
 the repository root to exercise the [pipeline split](../../../lyren/generate/parts.md)

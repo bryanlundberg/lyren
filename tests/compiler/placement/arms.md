@@ -22,7 +22,7 @@ goes, so the lines of a run show the order.
 | given_array | An array that one arm moves and another writes first, and a record with a box. | `value ((4, 4), (12, 12), (3, 3))` |
 | given_turns | Three tasks that pause in an arm and after it, while a box may be gone. | `heap-3 heap-2`, `heap-23 heap-22 heap-21`, `heap-13 heap-11`, then `value (1, 12, 5)` |
 | given_long | A function goes on in parts while a box may be gone. | `heap-3 heap-2` and `heap-3 heap-2 heap-1`, then `value (1, 41)` |
-| given_part | The match stands in such a part, and the box is older than the part. | limit 7 at `let` |
+| given_part | A match in a returning part takes an older box in just one arm. | `heap-1 heap-2` on the move, `heap-2 heap-1` otherwise, then `value (3, 43)` |
 | given_before | One arm of a match in the left operand of `∧` moves a box. | `heap-5` once in each call, then `value (1, 2)` |
 | given_behind | The match is the right operand, which does not always run. | unsupported expression at `odd` |
 
@@ -37,5 +37,4 @@ The rows given_early, given_late and given_none of the
 [adjacent cases](README.md#adjacent-cases) let a request fail before the move, after it
 and in an arm without one.
 
-The checker accepts them all, and the evaluator gives the same values, with (3, 43) for
-given_part.
+The checker accepts them all, and the evaluator gives the same values.

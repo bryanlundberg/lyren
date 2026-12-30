@@ -210,6 +210,10 @@ value (2, 2, 7, 11)
   `mem.swap` and `mem.replace` copy the elements, as for a [whole
   array](arrays.md#whole-arrays). See TYP.ARRAY.418 and 421 to 423 of
   [whole.lyr](../.x/tests/types/arrays/whole.lyr).
+  A vec can also hold a row of boxes. Growth transfers the block with
+  the row. A refused push returns the row, so dropping the result drops
+  just those boxes. See
+  [vec_array_owned](../../tests/compiler/placement/values/vec_array_owned.lyr).
 - **Arrays of an element.** `v[i].ys` for an array `ys` names a word in the block of the
   element, which has the block of that array. So `f v[i].ys` lends that block, and
   `v[i].ys := e;`, `mem.swap` and `mem.replace` change the word, all as for the field of
@@ -358,8 +362,8 @@ local provider is a fault while a vec that it serves lives, see
   u32)`, and `(box t, box t)`) work as `slice` and `mut (slice a)`. `vec.append`
   remains copyable-only.
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
-- An element that is a loan, a function, or an array whose elements own something, as
-  `array (box u32) 2`, `array string 2` or an array of records with arrays.
+- An element that is a loan, a function, or an array of owners other than
+  boxes, as `array string 2` or an array of records with arrays.
 - A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range
   of an inner vec, as `xs[i][1..2]`. The checker reads neither.
 - What a pattern names behind `xs[i]` cannot move, since the vec keeps the element.
