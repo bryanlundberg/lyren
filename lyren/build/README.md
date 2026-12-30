@@ -299,10 +299,10 @@ The task runner keeps the validated plans for one invocation. It reads
 sources and outputs when each action runs, including after a `run` step.
 
 `.work/.config/plans.key` keeps complete request and plan pairs, newest first,
-up to 512 KiB including the header. The driver compares the digests of lyr and
-the planner and the entire graph, since two graphs can have the same hash.
-Reuse requires cached rows for every module. Any edit to a `.config.lyr`
-forces replanning even if the rows agree and the actions can still be reused.
+up to 512 KiB including the header. Reuse requires cached rows for every
+module, matching lyr and planner digests and the same graph, since graphs
+can share a hash. Any `.config.lyr` edit forces replanning even if the rows
+agree and the actions can still be reused. A single label needs no index.
 [One run](plan.md#plan-a-build) makes the missing plans. Only a successful
 command publishes them with the rows and drops plans for other graphs.
 `lyr pkg` and `--frozen` lock checks always run the planner.

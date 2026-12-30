@@ -62,8 +62,10 @@ let target_plan : planning -> plan_use -> u32 -> u32 -> u32 :=
 
 let plan_alone : planning -> u32 -> u32 :=
   | planned request -> (
-    let key  := plan_key planned;
-    let kept := stored_plan planned key request;
+    let planning (plans := plans, ..) := planned;
+    let kept := match size plans with
+      | 1 -> 0
+      | _ -> find_plan plans (plan_key planned) request (buffer request) 0;
     match kept with
       | 0 -> (
         let planning (graph := graph, ..) := planned;
@@ -80,10 +82,6 @@ let hash_fields : [u32] -> (u32, u32) -> (u32, u32) :=
   | parts state -> match parts with
     | []            -> state
     | [one, ..rest] -> hash_field one state |> hash_fields rest
-
-let stored_plan : planning -> (u32, u32) -> u32 -> u32 :=
-  | (planning (plans := plans, ..)) key request ->
-    find_plan plans key request (buffer request) 0
 
 // The buffers end with a zero byte behind the text.
 let find_plan : bytes -> (u32, u32) -> u32 -> bytes -> u32 -> u32 :=
@@ -165,6 +163,8 @@ let plans_path : u32 -> u32 :=
 
 // A slot larger than most_plans would miss on the next read. Give new
 // plans the space behind the graph, then keep as many complete pairs as fit.
+// Size the header first and write it directly into the final slot so a
+// graph near the limit never needs an intermediate copy.
 let stage_plans : planning -> u32 :=
   | planned -> (
     let planning (graph := graph, pending := pending, ..) := planned;
@@ -174,15 +174,14 @@ let stage_plans : planning -> u32 :=
       | 0 -> 0
       | _ -> (
         let origin := plans_origin graph;
-        let start  := with_fields 0 origin;
-        let (stop, used) := fresh_fit fresh n (length_only start);
+        let (stop, used) := fresh_fit fresh n (fields_size origin 0);
         match stop = n with
           | true  -> 0
           | false -> (
             let end  := plan_prefix plans 0 (most_plans - used);
             let key  := hash_fields origin (1, 1);
             let slot := reserve (used + end);
-            let at   := move_store (start + 4) (slot + 4) (length_only start);
+            let at   := copy_fields origin (slot + 4);
             let next := copy_fresh key fresh n stop at (alloc 4);
             let _    := write_store next plans 0 end;
             stage pending (plans_path 0) slot
@@ -283,13 +282,20 @@ let untested : u32 -> bytes -> u32 :=
 // reported as if there were no others.
 let plans_ahead : planning -> bytes -> bytes :=
   | planned requests -> (
+    let planning (plans := kept, ..) := planned;
     let plans := alloc (size requests);
-    match size requests - next_missing requests plans 0 with
-      | 0 -> plans
+    let first := next_missing requests plans 0;
+    // A single label falls through to plan_alone, even among non-label
+    // steps. On a cold batch only publication needs the graph stamp.
+    match size requests with
+      | n when n = first -> plans
+      | n when n = next_missing requests plans (first + 4) -> plans
+      | _ when size kept = 1 -> plan_together planned requests plans first
       | _ -> (
-        let key := plan_key planned;
-        let _   := stored_plans planned key requests plans;
-        plan_together planned requests plans (next_missing requests plans 0)
+        let cells := alloc ((size kept / 8 + 1) * 4);
+        let _     := index_plans kept cells 0;
+        let _     := read_plans (kept, cells) (plan_key planned) requests plans 0;
+        plan_together planned requests plans (next_missing requests plans first)
       )
   )
 
@@ -305,19 +311,6 @@ let next_missing : bytes -> bytes -> u32 -> u32 :=
 // pairs once. Each pair has at least two length words, so even at the
 // shortest possible stride the table has an empty cell. A cell holds the
 // first offset plus one, or zero. Keep the first even if its stamp is stale.
-let stored_plans : planning -> (u32, u32) -> bytes -> bytes -> u32 :=
-  | planned key requests plans -> (
-    let planning (plans := kept, ..) := planned;
-    match size requests with
-      | _ when size kept = 1 -> 0
-      | 4 -> store_word plans 0 (stored_plan planned key (load_word requests 0))
-      | _ -> (
-        let cells := alloc ((size kept / 8 + 1) * 4);
-        let _     := index_plans kept cells 0;
-        read_plans (kept, cells) key requests plans 0
-      )
-  )
-
 let index_plans : bytes -> bytes -> u32 -> u32 :=
   | kept cells i -> match field_end kept i with
     | 0    -> 0
