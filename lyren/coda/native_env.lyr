@@ -1,7 +1,8 @@
 // Lower `env.std.host.variable` (`op_take_variable`) on Linux x86-64 by reading
 // `/proc/self/environ` through the existing `native_open`, `rt_next`, and
 // `file_close` helpers. Returns `ok value` as a positive string address, or
-// `0 - 200` (`err 200` -> `ok none`) when unset or invalid.
+// a negative error. Only a missing variable returns -200. Reject NUL and =
+// with -22 as in generate/program_variable.lyr before opening the file.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -43,10 +44,13 @@ let native_emit_variable : bytes -> bytes -> bytes -> bytes -> u32 :=
     let fd64   := emit_rt_call_n e f native_open ovl 4 1 0;
     let fd     := emit_unary e f op_wrap fd64 0;
     let read_h := ir_new_block e f 0 0 0;
-    let _      := host_when e f (emit_binary e f op_lt_s fd zero 0) miss_b read_h;
+    let lost   := ir_new_block e f 0 0 0;
+    let _      := host_when e f (file_below_zero e f fd) lost read_h;
+    let _      := ir_enter_block f lost;
+    let _      := host_return e f fd;
     let _      := native_env_read e o f fd nptr nlen read_h miss_b;
     let _      := ir_enter_block f miss_b;
-    let _      := host_return e f (emit_const32 e f 4294967096 0);
+    let _      := native_return_error e f 200;
     let _      := host_needs_part f rt_text_made;
     file_print b e o f rt_variable
   )
@@ -67,7 +71,10 @@ let native_env_check_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let bad1   := emit_binary e f op_eq ch (emit_const32 e f 61 0) 0;
     let bad    := emit_binary e f op_or bad0 bad1 0;
     let ci1    := ir_vlist_push e f (file_plus e f ci 1) 0;
-    let _      := ir_end_test e f bad miss_b 0 0 chk_b ci1 1;
+    let reject := ir_new_block e f 0 0 0;
+    let _      := ir_end_test e f bad reject 0 0 chk_b ci1 1;
+    let _      := ir_enter_block f reject;
+    let _      := native_return_error e f 22;
     open_b
   )
 
@@ -98,6 +105,12 @@ let native_env_read :
     let _    := ir_end_test e f (emit_binary e f op_lt_s zero came 0) rlp nxt 1 rdn 0 0;
     let _    := ir_enter_block f rdn;
     let _    := file_close_now e f fd;
+    let lost := ir_new_block e f 0 0 0;
+    let done := ir_new_block e f 0 0 0;
+    let _    := host_when e f came lost done;
+    let _    := ir_enter_block f lost;
+    let _    := host_return e f came;
+    let _    := ir_enter_block f done;
     native_env_scan e f nptr nlen from at miss_b
   )
 
