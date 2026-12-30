@@ -55,17 +55,17 @@ evaluator say of them.
 | result_storage | A kept attempt around a request of an arena. | `r+3 r-3`, then `value 1` |
 | result_served | The same through the provider of a caller, with no arm for `err`. | rejected coverage at `match` |
 | result_mixed | A kept attempt around failures of two types. | unsupported handler at `with` |
-| result_operand | `1 + fail "x"`. | unsupported expression at `fail` |
+| result_operand | `1 + fail "x"`: the numeral runs nothing, so the failure ends the sum. | heap 0, `fail "x"` |
 | result_cover | No arm takes `err`. | rejected coverage at `match` |
 | result_foreign | An arm `ok n` for an option. | rejected type at `ok` |
 | result_plain | `x?` of an option. | rejected type at `some` |
 | result_payload | `ok true` for a `result u32 u8`. | rejected type at `true` |
 
-The checker accepts the programs of results that pass but result_release and block,
-and their runs give the same values and logs, and `failed` with the same value for
-result_fail and dropped. The run of result_loop reaches limit 7, so its value comes
-from the rules, as do the values and events of those two and the events of the
-others. It rejects result_cover, foreign, plain, payload, moved and served with the same
-rules, and result_left for region at its attempt, and accepts result_untyped, items,
-field, tree, captured, twofold and shown, which run there. It leaves result_mixed and
-operand unsupported.
+The checker accepts the programs of results that pass but result_release, block and
+operand, and their runs give the same values and logs, and `failed` with the same
+value for result_fail and dropped. The run of result_loop reaches limit 7, so its
+value comes from the rules, as do the values and events of those two and the events
+of the others. It rejects result_cover, foreign, plain, payload, moved and served
+with the same rules, and result_left for region at its attempt, and accepts
+result_untyped, items, field, tree, captured, twofold and shown, which run there. It
+leaves result_mixed and operand unsupported.

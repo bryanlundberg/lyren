@@ -101,8 +101,11 @@ without a type stays unsupported.
 - A function may fail with any number of types. [raised.lyr](raised.lyr) keeps them
   as an ordered list in the table of the products, so equal sets are equal words.
 - An expression that never gives a value, as `fail e`, may be an arm, the end of a
-  sequence and the body of a function or of an attempt. It is unsupported as an
-  operand, an argument, a field or a payload.
+  sequence and the body of a function or of an attempt. As the operand of an operator
+  that runs first it ends the operator, as in `fail "x" + 1` and in `1 + fail "x"`,
+  whose numeral runs nothing, and as an argument it ends the call, as in
+  `grow (fail "x")`. It is unsupported as an operand after another one, a field or a
+  payload.
 - A `main` that fails prints `main failed with` and the value, or `fail` and the
   value in a test.
 
