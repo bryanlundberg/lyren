@@ -617,7 +617,7 @@ nothing about acceptance.
 On `P` (check), `L` (audit) and `E` (export), E39 can name the limit
 that stopped the check. Expression nesting counts the parser's open
 expressions. Call depth counts stack frames while walking a term. The
-diagnostic says when the kernel ran out of stack rechecking types. This
+diagnostic says when the kernel ran out of stack or proof records. This
 can happen at the end of the file or while checking a theorem. The
 checker leaves the result undecided. Proof records share space in the
 arena, so even a shallow expression can fill it. An export retains the
