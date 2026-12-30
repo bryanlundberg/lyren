@@ -576,7 +576,7 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it leaves both.
 
-The suite plants nineteen mistakes. The sweep catches `x - 0` giving 0. A wrong count of
+The suite plants twenty-one mistakes. The sweep catches `x - 0` giving 0. A wrong count of
 new values must leave the old code intact. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
 wrong way at a switch, which a run notices. The other lets an edge pass a value that is
@@ -585,8 +585,11 @@ an `enter` in front of a question takes and one what the callers have taken, and
 notice both. One changes no function above 60 bytes, and then no other one may change. The
 passes behind it have to do then what they do without it. One is in `once`, which moves a
 question although its first block has a value that is needed behind the loop, and the
-verifier refuses that. Runs notice the last ten. In `loads` a loop starts with the memory
-in front of it, or a call leaves what was known about the memory as it was. In `checks`
+verifier refuses that. In `ranges` a [window](runs.md#remaining-length) admits
+one extra byte, so `short 0 15` returns 18 after writing A instead of trapping.
+A wrapped [lower bound](runs.md#shortened-length) makes `short 0 16` return 1.
+In `loads` a loop starts with the memory in front of it, or a call leaves
+what was known about the memory as it was. In `checks`
 one check stands for two and asks only for its own. In `ahead` a limit forgets what is
 added to its number, in `abreast` a store may be too near behind a load, and in `across`
 the last lane has no test, and in `hoist` two products wrongly share a base across factors. In `wholes` the lower half comes twice (run), a tail call disagrees (verifier), or a full caller keeps old code while its callee returns one word (run).
