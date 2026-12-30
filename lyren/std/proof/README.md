@@ -83,6 +83,8 @@ opaque. No program computes with one, and a statement that uses it stays small.
 
 For a map `f : a -> b`, [equivalence.lyr](equivalence.lyr) defines
 `fiber f y` as a preimage `x` together with a path `y = f x`.
+If `f` is injective and its target is a set, `fiber_prop` proves that
+any two points in this fiber are equal. The fiber can still be empty.
 The proof `h : is_equiv f` contracts each fiber to one such pair.
 The center gives `inverse f h y` and its `right` law. Projecting the
 contraction at `(x, refl)` gives the `left` law at `x`. The path
@@ -354,6 +356,22 @@ need only exist under truncation. The
 to its key by computation. Records with
 [different keys](../../../tests/dependent/library/wrong_class.lyr)
 cannot be identified by their counts.
+
+### Recovering the range of any map into a set
+
+[range.lyr](range.lyr) defines `range f` by the mere existence of a preimage.
+The map `restrict f` lands in `member (range f)`, and `surjective f` proves
+that it covers this smaller target. It [can miss values](../../../tests/dependent/library/missing_value.lyr)
+in the original target.
+
+For a set with proof `h`, `compare h f` takes a class to its value in the
+range. The law `factor h f x` identifies the result on `project f x` with
+`restrict f x`. Each class merely has a representative (`represented f`).
+Conversely, each value in the range determines a unique class. This gives
+`equivalent h f` and the path `identify h f : coimage f = member (range f)`.
+In the [doubling example](../../../tests/dependent/library/range.lyr), transporting
+the class of `(3, 1)` computes a member with value 6. The checker
+[rejects 7](../../../tests/dependent/library/wrong_range.lyr).
 
 ## Pushouts
 
