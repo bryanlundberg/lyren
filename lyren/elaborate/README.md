@@ -564,15 +564,11 @@ selection and leaves an uncertain origin unsupported.
 
 ## Recursive groups
 
-The group filter checks what
-[recursive groups and productivity](../.x/spec/08-recursion.md) asks
-of a unit after name resolution and before any type: it finds the
-recursive groups, checks that each group of types is strictly positive
-and decides whether each group of functions terminates or, when it
-returns a stream, is productive. It checks the
-[binding scopes](#binding-scopes) first, and a unit goes on to the
-checker only once the filter accepts it. [recursion.md](recursion.md)
-describes its files, rules, verdicts and limits.
+After name resolution the [group filter](recursion.md) checks
+[binding scopes](#binding-scopes) before it finds the
+[recursive groups](../.x/spec/08-recursion.md). Types must be strictly positive.
+Functions must terminate or, for streams, be productive. Only units that pass
+these checks proceed to type checking.
 
 ### Binding scopes
 
