@@ -179,8 +179,10 @@ run in smaller copies. Each key covers the copy that the suite uses.
   and `spirv.hex`.
 - Only `DIR/tree-52` has the [pass tests](../coda/graph/README.md#passes)
   `passes.lyr`, `forward.lyr` and `scaled.lyr`, the packages `masks` and
-  `scales`, and `passes.txt`. Suite 51 reads the same table in the checkout
-  and always runs when selected.
+  `scales`, the four tables read by
+  [`pass_requests`](../coda/graph/modules.lyr) and the counts and comparisons
+  in `steps.txt`, `remaining_steps.txt` and `scaled.txt`. Suite 51 audits the
+  four request tables in the checkout and always runs when selected.
 
 These copies keep only x64 under `coda/arch` and only the wrapper and
 stack size tables from the machine tests. Each collects graph module names
