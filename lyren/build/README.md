@@ -640,7 +640,7 @@ Build the renderer in this order.
 
 The renderer reads H or J followed by path, source and diagnostic packets. Each
 packet begins with its byte count as a little-endian u32. The source packet
-holds 2,359,296 bytes, including the first excess byte for a wide C0 unit.
+holds up to 3,000,000 bytes, including the first excess byte for a wide C0 unit.
 
 ## Workspace suites
 
