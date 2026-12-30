@@ -254,7 +254,7 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
   fclose(f);
 
   struct variant plans[2];
-  if (tuned && (typed || n != 64 || depth != 1 || count != 2 ||
+  if (tuned && (gpu->timeout_ms || typed || n != 64 || depth != 1 || count != 2 ||
                 header[5] != 1 || words[0] % height || words[1] != height ||
                 access[0] != 1 || access[1] != 2 || !variants(plans, length / 4)))
     return 2;
@@ -304,9 +304,9 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
     if (tune(gpu, plans, length, buffers)) goto done;
   } else if (n) {
     // A prior tuned call must not redirect a regular dispatch.
-    if (open_instance(gpu) || select_device(gpu, gpu->primary) ||
-        launch(gpu, shader, length, n, tile, height, depth, count, buffers))
-      goto done;
+    if (open_instance(gpu) || select_device(gpu, gpu->primary)) goto done;
+    int result = launch(gpu, shader, length, n, tile, height, depth, count, buffers);
+    if (result) { status = result; goto done; }
   }
   if (reply && !typed && fputc(0, reply) == EOF) goto done;
   for (uint32_t i = 0; i < count && n; ++i) {
@@ -435,10 +435,30 @@ static int session(struct gpu_session *gpu, char **args, int count, int typed) {
 }
 #endif
 
+// Zero polls once. Exclude signs, whitespace, empty strings and overflow.
+static int milliseconds(const char *arg, uint32_t *value) {
+  if (!*arg) return 0;
+  uint64_t n = 0;
+  for (; *arg; ++arg) {
+    if (*arg < '0' || *arg > '9') return 0;
+    n = n * 10 + (*arg - '0');
+    if (n > UINT32_MAX) return 0;
+  }
+  *value = (uint32_t)n;
+  return 1;
+}
+
 int main(int argc, char **argv) {
   struct gpu_session gpu = {0};
   int status = 2;
   if (argc == 2) status = dispatch(&gpu, argv[1], NULL, NULL, NULL);
+  uint32_t timeout;
+  if (argc == 4 && !strcmp(argv[1], "--timeout-ms")) {
+    if (!milliseconds(argv[2], &timeout)) return 2;
+    gpu.timeout_ms = &timeout;
+    status = dispatch(&gpu, argv[3], NULL, NULL, NULL);
+    if (gpu.pending) _Exit(status);
+  }
 #ifdef LYREN_GPU_SESSION
   if (argc >= 4 && !strcmp(argv[1], "--run"))
     status = session(&gpu, argv + 2, argc - 3, 0);

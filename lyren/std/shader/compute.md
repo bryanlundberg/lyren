@@ -84,6 +84,70 @@ The first five words supply x. The last word is y for every element. The
 two stages evaluate `(2*x + 10)²` with no intermediate buffer. The zero
 case returns y directly. The host reports the device on standard error.
 
+## A finite wait for one submission
+
+For [#8196](https://github.com/ubugeeei-prod/lyren/issues/8196), the
+optional host accepts `--timeout-ms N FILE` for one LGP1 or LGP2 dispatch.
+N is an unsigned decimal from 0 to 4294967295. Zero polls once. The
+ordinary command and both session modes keep their original queue wait.
+Tuning has multiple submissions and rejects this option.
+
+The limit covers only `vkWaitForFences`. Setup, submission, scheduling and
+process exit can take longer. A zero-sized dispatch submits nothing. For
+a submitted dispatch, success permits readback and normal teardown.
+A timeout exits **124** without printing results. Bad arguments exit 2
+and a Vulkan failure exits 1.
+
+A timeout does not cancel device work. Until completion is known the
+fence, command buffer, mappings and their device must stay alive. This
+one-shot process exits without reusing or destroying them on a timeout
+or failed wait. Only the caller's original inputs and dispatch file remain
+available for a fresh process. A device may still be busy or lost.
+Continue to use only trusted terminating kernels.
+
+### Replay on a software Vulkan driver
+
+Select a Vulkan 1.1 software implementation such as SwiftShader with the
+loader, check the device printed on stderr and continue from the host
+build above. This finite loop adds odd numbers and subtracts even ones.
+Pairing 16383 with 16382 down to 3 with 2, then adding 1, gives 8192.
+
+```bash
+"$D/coda_asm" < tests/compiler/coda/graph/modules/gpu_loops.coda > "$D/loops.cw"
+{ echo 'D1 1 e + step'; cat "$D/loops.cw"; } | "$D/compile_spirv" > "$D/step.gpu"
+{ echo '1000000 step 16383'; cat "$D/loops.cw"; } |
+  "$D/evaluate" | grep -x 'return 8192'
+
+run_step() {
+  echo 16383 | "$D/vulkan" "$@" "$D/step.gpu" > "$D/step.out"
+}
+run_step
+printf '8192\n' | cmp - "$D/step.out"
+status=0
+run_step --timeout-ms 0 || status=$?
+case $status in
+  124) test ! -s "$D/step.out" ;;
+  0) printf '8192\n' | cmp - "$D/step.out"
+     echo "Already complete, timeout unobserved" ;;
+  *) exit "$status" ;;
+esac
+run_step --timeout-ms 5000
+printf '8192\n' | cmp - "$D/step.out"
+for bad in '' -1 +1 ' 0' 0s 4294967296; do
+  status=0
+  run_step --timeout-ms "$bad" || status=$?
+  test "$status" = 2
+  test ! -s "$D/step.out"
+done
+```
+
+On Darwin arm64 with SwiftShader (LLVM 10.0.0) and separately on an
+Apple M2 Max via MoltenVK, three polls each returned 124 with empty
+stdout. Ordinary and 5000 ms runs returned 8192 on both. A 1 ms wait
+completed on SwiftShader and timed out on the GPU. Timing can vary.
+These runs used the installed loaders and local C declarations derived
+from ash 0.38.0 bindings. The build above uses standard Vulkan headers.
+
 ## Floating-point inputs
 
 Reuse the dispatch request and host from above. The first five words are

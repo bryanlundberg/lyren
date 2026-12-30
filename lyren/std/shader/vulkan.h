@@ -92,6 +92,10 @@ struct gpu_session {
   VkDevice device;
   VkQueue queue;
   struct recording last;
+  // Only the single-dispatch experiment supplies a timeout. An outstanding
+  // fence keeps the whole session alive until the host process exits.
+  const uint32_t *timeout_ms;
+  VkFence pending;
 };
 
 static int open_instance(struct gpu_session *s) {
@@ -306,6 +310,30 @@ static int needs_subgroup(const uint32_t *code, size_t words) {
   return 0;
 }
 
+enum { dispatch_timeout = 124 };
+
+// A finite wait never gives us permission to reclaim pending work.
+// Leave the fence attached on timeout or error so the caller can exit
+// without reading the mappings or destroying anything still in use.
+static int submit_timed(struct gpu_session *s, const VkSubmitInfo *submit) {
+  VkFenceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VkFence fence;
+  CHECK(vkCreateFence(s->device, &info, NULL, &fence));
+  VkResult sent = vkQueueSubmit(s->queue, 1, submit, fence);
+  if (sent != VK_SUCCESS) {
+    vkDestroyFence(s->device, fence, NULL);
+    CHECK(sent);
+  }
+  s->pending = fence;
+  uint64_t ns = UINT64_C(1000000) * *s->timeout_ms;
+  VkResult waited = vkWaitForFences(s->device, 1, &fence, VK_TRUE, ns);
+  if (waited == VK_TIMEOUT) return dispatch_timeout;
+  CHECK(waited);
+  vkDestroyFence(s->device, fence, NULL);
+  s->pending = VK_NULL_HANDLE;
+  return 0;
+}
+
 // Preserve the caller's initial contents even for write-only and inactive
 // lanes. The coherent mappings are idle before every host read or write.
 static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
@@ -347,6 +375,7 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
     .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
     .commandBufferCount = 1, .pCommandBuffers = &p->cmd,
   };
+  if (s->timeout_ms) return submit_timed(s, &submit);
   CHECK(vkQueueSubmit(s->queue, 1, &submit, VK_NULL_HANDLE));
   CHECK(vkQueueWaitIdle(s->queue));
   return 0;
@@ -356,8 +385,9 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
 static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
                   uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
                   uint32_t count, struct binding *bindings) {
-  if (submit_bindings(s, shader, length, size, tile, height, depth, count, bindings))
-    return 1;
+  int status = submit_bindings(s, shader, length, size, tile, height, depth,
+                               count, bindings);
+  if (status) return status;
   struct recording *p = &s->last;
   for (uint32_t i = 0; i < count; ++i)
     memcpy(bindings[i].data, p->mapped[i], 4 * (size_t)p->words[i]);
