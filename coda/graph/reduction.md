@@ -53,7 +53,28 @@ the other factor. The identity holds modulo 2³², including at zero.
 Extending a term to another axis multiplies its sum by that axis's
 length. Extend both sides of an addition or subtraction to their union.
 For multiplication the product of sums is exact when the masks are
-disjoint. Reject any use of a carried sum inside a term.
+disjoint. Reject any use of a carried sum inside a product.
+
+### Reassociated updates
+
+Keep the direct paths for s + f, f + s and s − f, where s is the
+innermost accumulator. A previous pass can also turn s + (f + c) into
+(s + f) + c. For a nested addition or subtraction, compute the signed
+coefficient of s and the sum of the remaining terms over the domain.
+At each point the update has the form a·s + f. The leaf s contributes
+(1, 0). Other leaves use the existing polynomial expansion, which
+rejects any embedded accumulator. Add or subtract the two components
+together. Require a = 1 before adding the seed once. For example,
+(s + s) − (s − j) adds j. The same expression with a final addition
+has a = 3 and must keep the loop.
+
+For a rectangular nest include every axis in each expanded leaf,
+even if that leaf is constant. For dependent bounds sum each leaf
+over the same forest. Both parts of the walk share the 64 visits and
+the [temporary storage and emitter](sum_plan.lyr). See the
+[execution cases](../../tests/compiler/coda/graph/forward.md#reassociated-updates).
+
+### Dense indices and shared factors
 
 A row-major index built from the actual inner bounds enumerates the
 integers from zero up to the volume N, exclusive. The sum is T(N).

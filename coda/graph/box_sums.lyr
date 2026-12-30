@@ -6,8 +6,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
-let env.package.graph.analyses
-
 let env.package.graph.binomial
 
 let env.package.graph.cells.(clear, load, load4, store, store4)
@@ -22,33 +20,9 @@ let env.package.graph.number
 
 let env.package.graph.number.(misses)
 
-let env.package.graph.pen
-
-let env.package.graph.places
-
 let env.package.graph.stand
 
-// The first four cells hold the next temporary, remaining visits,
-// final result and axis count. Each axis holds its index, bound
-// and its first five power sums. The last cell in each 16-byte
-// row holds the parent axis plus one, or zero for a fixed bound.
-// Add 16 for a bound one past an enclosing index.
-// The last cell of axis 8 marks a dependence. Rows end at +152,
-// pending factors at +412, eight binomial rows at +736 and eight
-// caches of nine basis terms at +880, before the first temporary.
-// Values 0..127 name the original function. Each temporary occupies
-// eight bytes, including a slot for the value number at emission.
-// Rows 128..375 fit in the 3064 scratch bytes. The next row
-// would overlap the module's function positions at places.starts.
-let plan  := analyses.scratch
-
-let limit := (places.starts - plan - 56) / 8
-
-let axis : u32 -> u32 :=
-  | k -> 16 * k + plan + 8
-
-let row : u32 -> u32 :=
-  | v -> 8 * v + plan + 56
+let env.package.graph.sum_plan.(axis, input, limit, node, pair, plan)
 
 // Only total i32 operations can disappear. Even an unused check,
 // charge, call or other action in any visited block prevents folding.
@@ -219,62 +193,8 @@ let update : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when 0 < load b (flow.start b n) -> false
       | _ when misses (plain b (flow.start b n + 2) at) -> false
       | _ when misses (latch b at h) -> false
-      | _ -> (
-        let d := stand.definition b (load b (at + 8));
-        match d with
-          | 0 -> false
-          | _ -> match load b d with
-            | 1 when load b (d + 2) = s -> build b 1 (load b (d + 4))
-            | 1 when load b (d + 4) = s -> build b 1 (load b (d + 2))
-            | 2 when load b (d + 2) = s -> build b 2 (load b (d + 4))
-            | _                         -> false
-      )
+      | _                            -> build b s (load b (at + 8))
   )
-
-// Build the expression before committing the rewrite. Never emit a
-// partially analyzed sum. Saturating the temporary count rejects it.
-let node : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b op x y -> match load b plan with
-    | v when v = limit -> 0
-    | v -> (
-      let p := row v;
-      let _ := store b p op;
-      let _ := store4 b (p + 2) (x + 65536 * y);
-      let _ := store b (p + 6) 0;
-      let _ := store b plan (v + 1);
-      v
-    )
-
-let known : bytes -> u32 -> bool :=
-  | b v -> match v < 128 with
-    | true  -> false
-    | false -> load b (row v) = 0
-
-let input : bytes -> u32 -> u32 :=
-  | b v -> match stand.is_i32_literal b v with
-    | true  -> node b 0 (stand.word_of b v) 0
-    | false -> v
-
-let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b op x y -> match known b y with
-    | false -> match op with
-      | 1 when known b x -> pair b op y x
-      | 3 when known b x -> pair b op y x
-      | _                -> node b op x y
-    | true  -> (
-      let n := load4 b (row y + 2);
-      match true with
-        | _ when known b x -> (
-          let (_, r, _) := number.pair op 0 (load4 b (row x + 2)) 0 n 0;
-          node b 0 r 0
-        )
-        | _ when op = 3    -> match n with
-          | 0 -> y
-          | 1 -> x
-          | _ -> node b op x y
-        | _ when n = 0     -> x
-        | _                -> node b op x y
-    )
 
 // Sum 0..n-1 in the word ring. Halve the even factor first unless
 // the entire product is known to fit. For n = 0 the zero factor wins.
@@ -613,16 +533,77 @@ let rectangle : bytes -> u32 -> u32 :=
       | _     -> repeat b (all - used) 0 0 part
   )
 
-let build : bytes -> u32 -> u32 -> bool :=
-  | b op v -> (
-    let _     := store b plan 128;
-    let _     := store b (plan + 2) 64;
-    let total := match dependent b with
-      | false -> rectangle b v
-      | true  -> (
-        let _ := clear b (plan + 736) (plan + 880);
-        expand b v 0 0 (node b 0 1 0)
+let summand : bytes -> u32 -> u32 :=
+  | b v -> match dependent b with
+    | false -> rectangle b v
+    | true  -> expand b v 0 0 (node b 0 1 0)
+
+// A previous pass can reassociate s + (x + c) as (s + x) + c.
+// At a fixed point in the nest express the update as a*s + f.
+// Return a and the sum of f over the whole domain. Only follow
+// additions and subtractions here. The ordinary expansion rejects
+// every carried value inside a product, including the current sum.
+let additive : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b s v -> match load b (plan + 2) with
+    | 0    -> (0, 65535)
+    | left -> (
+      let d  := stand.definition b v;
+      let op := match true with
+        | _ when v < flow.first_value b 1 -> 0
+        | _ when d = 0 -> 0
+        | _            -> load b d;
+      match true with
+        | _ when v = s -> (
+          let _ := store b (plan + 2) (left - 1);
+          (1, node b 0 0 0)
+        )
+        | _ when op - 1 < 2 -> (
+          let _ := store b (plan + 2) (left - 1);
+          let (a, x) := additive b s (load b (d + 2));
+          let (c, y) := additive b s (load b (d + 4));
+          match true with
+            | _ when x = 65535 -> (0, 65535)
+            | _ when y = 65535 -> (0, 65535)
+            | _ when op = 1    -> (a + c, pair b 1 x y)
+            | _                -> (a - c, pair b 2 x y)
+        )
+        | _                 -> (0, expand b v 0 0 (node b 0 1 0))
+    )
+
+// Each independent summand spans every axis. Preserve the same
+// volume for any dense row-major products found during expansion.
+let combined : bytes -> u32 -> u32 -> u32 :=
+  | b s v -> (
+    let _ := match dependent b with
+      | true  -> 0
+      | false -> (
+        let all  := number.power (load b (plan + 6)) - 1;
+        let _    := store b (axis 8) all;
+        let size := repeat b all 0 0 (node b 0 1 0);
+        store b (axis 8 + 2) size
       );
+    let (a, total) := additive b s v;
+    match a with
+      | 1 -> total
+      | _ -> 65535
+  )
+
+let build : bytes -> u32 -> u32 -> bool :=
+  | b s v -> (
+    let _ := store b plan 128;
+    let _ := store b (plan + 2) 64;
+    let _ := match dependent b with
+      | false -> 0
+      | true  -> clear b (plan + 736) (plan + 880);
+    let d := stand.definition b v;
+    let (op, total) := match d with
+      | 0 -> (0, 65535)
+      | _ -> match load b d with
+        | 1 when load b (d + 2) = s -> (1, summand b (load b (d + 4)))
+        | 1 when load b (d + 4) = s -> (1, summand b (load b (d + 2)))
+        | 2 when load b (d + 2) = s -> (2, summand b (load b (d + 4)))
+        | x when x - 1 < 2          -> (1, combined b s v)
+        | _                         -> (0, 65535);
     match total with
       | 65535 -> false
       | sum   -> (
@@ -631,32 +612,3 @@ let build : bytes -> u32 -> u32 -> bool :=
         load b plan < limit
       )
   )
-
-// Only live nodes reach the output. Each definition is numbered
-// after its operands and emitted once. Preserve the entry prefix.
-let {pub} emit : bytes -> u32 -> u32 :=
-  | b to -> (
-    let start := pen.cell b 1 to |> pen.copy b (flow.start b 0) (flow.ending b 0);
-    let base  := start - 6 * flow.first_value b 1;
-    let (end, result) := emit_term b (load b (plan + 4)) base start;
-    pen.three b 22 1 result end
-  )
-
-let emit_term : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v base to -> match true with
-    | _ when v < 128                -> (to, v)
-    | _ when 0 < load b (row v + 6) -> (to, load b (row v + 6) - 1)
-    | _ -> (
-      let p  := row v;
-      let op := load b p;
-      let (where, x, y) := match op with
-        | 0 -> (to, load b (p + 2), load b (p + 4))
-        | _ -> (
-          let (next, u) := emit_term b (load b (p + 2)) base to;
-          let (end, w) := emit_term b (load b (p + 4)) base next;
-          (end, u, w)
-        );
-      let id := (where - base) / 6;
-      let _  := store b (p + 6) (id + 1);
-      (pen.three b op x y where, id)
-    )

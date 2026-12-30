@@ -476,6 +476,22 @@ Compare the [closed forms](modules/inclusive_sums_closed.coda),
 [edits](forwarding.txt), [calls](field_actions.txt) and
 [instruction counts](remaining_steps.txt).
 
+## Reassociated updates
+
+In [additive_sums](modules/additive_sums.coda), `reflect` updates s to
+i − (j − s) over a rectangle with sides n and m. It returns
+m + m C(n,2) − n C(m,2). In `balance`, (s + s) − (s − j) adds j at
+each pair 0 ≤ j < i < n, so the result is m + C(n,3). The edits that
+change the coefficient of s to zero, a negative value or more than
+one must keep the loops. Also keep products that contain s.
+
+For `cubes`, both j and k run through i. The sum of j + k + 1 over
+that square is (i+1)³. Add C(n+1,2)² to m and reduce to a word.
+The `additive_direct` edit changes the order of additions. Compare
+the [closed forms](modules/additive_sums_closed.coda) with the
+[edits](forwarding.txt), [calls](field_actions.txt) and
+[instruction counts](remaining_steps.txt).
+
 ## Calls through parameters
 
 In [propagated_stores](modules/propagated_stores.coda), `relay` calls

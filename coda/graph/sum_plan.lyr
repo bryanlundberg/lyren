@@ -1,0 +1,114 @@
+// Plan a sum over a loop nest in the fixed analysis workspace.
+// Temporary numbers stay local to the plan until emission.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.analyses
+
+let env.package.graph.cells.(load, load4, store, store4)
+
+let env.package.graph.flow
+
+let env.package.graph.number
+
+let env.package.graph.pen
+
+let env.package.graph.places
+
+let env.package.graph.stand
+
+// The first four cells hold the next temporary, remaining visits,
+// final result and axis count. Each axis holds its index, bound
+// and its first five power sums. The last cell in each 16-byte
+// row holds the parent axis plus one, or zero for a fixed bound.
+// Add 16 for a bound one past an enclosing index.
+// The last cell of axis 8 marks a dependence. Rows end at +152,
+// pending factors at +412, eight binomial rows at +736 and eight
+// caches of nine basis terms at +880, before the first temporary.
+// Values 0..127 name the original function. Each temporary occupies
+// eight bytes, including a slot for the value number at emission.
+// Rows 128..375 fit in the 3064 scratch bytes. The next row
+// would overlap the module's function positions at places.starts.
+let {pub} plan  := analyses.scratch
+
+let {pub} limit := (places.starts - plan - 56) / 8
+
+let {pub} axis : u32 -> u32 :=
+  | k -> 16 * k + plan + 8
+
+let row : u32 -> u32 :=
+  | v -> 8 * v + plan + 56
+
+// Build the expression before committing the rewrite. Never emit a
+// partially analyzed sum. Saturating the temporary count rejects it.
+let {pub} node : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> match load b plan with
+    | v when v = limit -> 0
+    | v -> (
+      let p := row v;
+      let _ := store b p op;
+      let _ := store4 b (p + 2) (x + 65536 * y);
+      let _ := store b (p + 6) 0;
+      let _ := store b plan (v + 1);
+      v
+    )
+
+let known : bytes -> u32 -> bool :=
+  | b v -> match v < 128 with
+    | true  -> false
+    | false -> load b (row v) = 0
+
+let {pub} input : bytes -> u32 -> u32 :=
+  | b v -> match stand.is_i32_literal b v with
+    | true  -> node b 0 (stand.word_of b v) 0
+    | false -> v
+
+let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> match known b y with
+    | false -> match op with
+      | 1 when known b x -> pair b op y x
+      | 3 when known b x -> pair b op y x
+      | _                -> node b op x y
+    | true  -> (
+      let n := load4 b (row y + 2);
+      match true with
+        | _ when known b x -> (
+          let (_, r, _) := number.pair op 0 (load4 b (row x + 2)) 0 n 0;
+          node b 0 r 0
+        )
+        | _ when op = 3    -> match n with
+          | 0 -> y
+          | 1 -> x
+          | _ -> node b op x y
+        | _ when n = 0     -> x
+        | _                -> node b op x y
+    )
+
+// Only live nodes reach the output. Each definition is numbered
+// after its operands and emitted once. Preserve the entry prefix.
+let {pub} emit : bytes -> u32 -> u32 :=
+  | b to -> (
+    let start := pen.cell b 1 to |> pen.copy b (flow.start b 0) (flow.ending b 0);
+    let base  := start - 6 * flow.first_value b 1;
+    let (end, result) := emit_term b (load b (plan + 4)) base start;
+    pen.three b 22 1 result end
+  )
+
+let emit_term : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v base to -> match true with
+    | _ when v < 128                -> (to, v)
+    | _ when 0 < load b (row v + 6) -> (to, load b (row v + 6) - 1)
+    | _ -> (
+      let p  := row v;
+      let op := load b p;
+      let (where, x, y) := match op with
+        | 0 -> (to, load b (p + 2), load b (p + 4))
+        | _ -> (
+          let (next, u) := emit_term b (load b (p + 2)) base to;
+          let (end, w) := emit_term b (load b (p + 4)) base next;
+          (end, u, w)
+        );
+      let id := (where - base) / 6;
+      let _  := store b (p + 6) (id + 1);
+      (pen.three b op x y where, id)
+    )
