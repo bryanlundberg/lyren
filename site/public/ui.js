@@ -15,6 +15,8 @@ export function attachTabs(app, box) {
     app.prop(panel, 'hidden', () => current.get() !== i)
     app.on(button, 'click', () => current.set(i))
     app.on(button, 'keydown', event => {
+      // Alt+Left goes back in the history, and Ctrl+Home to the top of the page.
+      if (event.altKey || event.ctrlKey || event.metaKey) return
       const n = buttons.length
       const move = { ArrowLeft: (i+n-1)%n, ArrowRight: (i+1)%n, Home: 0, End: n-1 }
       if (!Object.hasOwn(move, event.key)) return
