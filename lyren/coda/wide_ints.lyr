@@ -3,8 +3,8 @@
 // word above the width are zeros, or copies of the sign, and an operation that can reach
 // them brings the word back to this form. A range of the value list holds the words.
 //
-// Shifts are in wide_shifts.lyr and conversions in wide_convert.lyr. Products,
-// quotients and texts of such numbers are not lowered.
+// Shifts are in wide_shifts.lyr and conversions in wide_convert.lyr. Quotients and texts
+// of such numbers are not lowered.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -20,7 +20,7 @@ let coda_is_huge : bytes -> u32 -> bool :=
     | _ when coda_int_width e t < 129 -> false
     | _                               -> coda_int_width e t < 1025
 
-// Lower a sum, a difference or a bit operation.
+// Lower a sum, a difference, a product or a bit operation.
 let lower_wide_arith :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f left right ty op at -> (
@@ -35,7 +35,10 @@ let lower_wide_arith :
         let _     := match op with
           | 3 -> wide_sum  e f x y 0 n zero at
           | 4 -> wide_rest e f x y 0 n zero at
-          | 5 -> unsupported e missing_expression at
+          | 5 -> (
+            let _ := product_zeros e f n zero at;
+            wide_product e f x y start 0 n zero at
+          )
           | _ -> wide_each e f op x y 0 n at;
         let _ := wide_normalize e f start ty at;
         (start, n)
@@ -96,6 +99,47 @@ let wide_rest :
       let next  := emit_binary e f op_or   first then_  at;
       let _     := ir_vlist_push e f whole at;
       wide_rest e f x y (i + 1) n (emit_unary e f op_extend_u next at) at
+    )
+
+// The low n words of a product go to the n words from start on, which are zeros. Each
+// round adds one word of x times the words of y that reach below n.
+let wide_product :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y start i n zero at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := wide_round e f x y start i 0 n zero at;
+      wide_product e f x y start (i + 1) n zero at
+    )
+
+// A word takes the low half of a product and the carry from below. The high half and the
+// carries out of the two sums go up, and they fit in a word.
+let wide_round :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y start i j n carry at -> match i + j < n with
+    | false -> 0
+    | true  -> (
+      let a     := ir_vlist_at f (x + i);
+      let c     := ir_vlist_at f (y + j);
+      let to    := start + i + j;
+      let low   := emit_binary e f op_mul      a   c     at;
+      let high  := emit_binary e f op_mul_high a   c     at;
+      let part  := emit_binary e f op_add      low carry at;
+      let whole := emit_binary e f op_add part (ir_vlist_at f to) at;
+      let first := emit_binary e f op_lt_u part  low   at;
+      let then_ := emit_binary e f op_lt_u whole part  at;
+      let some  := emit_binary e f op_or   first then_ at;
+      let _     := ir_vlist_set f to whole;
+      let up    := emit_binary e f op_add high (emit_unary e f op_extend_u some at) at;
+      wide_round e f x y start i (j + 1) n up at
+    )
+
+let product_zeros : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f n zero at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_vlist_push e f zero at;
+      product_zeros e f (n - 1) zero at
     )
 
 // Fill the bits of the top word above the width of t, in a list that was just pushed.
