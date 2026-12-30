@@ -249,9 +249,8 @@ parameter and 165 if a mark from before the check counts.
 Without the comparison of the parameters case 143 fails only at the
 declaration of `nil`. Several checks refuse case 146.
 
-A filter of its own holds [evidence that no source leads to](../../../lyren/compiler/dependent/tests/cases.records.lyr), so
-that a fault of the elaborator could not pass either. Each run must exit 1 with
-E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from cases 31 and 38.
+[Record mutations](../../../lyren/compiler/dependent/tests/cases.records.lyr) must exit 1
+with E38 at the [listed position](damaged.lyr) and LF. Controls 31, 38 and 50 give K.
 
 | Byte | Evidence |
 | --- | --- |
@@ -293,6 +292,7 @@ E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from cas
 | 44 | Change the result to the other value of the right type |
 | 45–46 | Change `p.1` to `p.2` on a neutral pair, or replace it with `(0, true).2` |
 | 47 | Use `(true, false)` as the domain of a function and its signature after deriving the pair's type |
+| 48–50 | In `t -> t`, put the shared type in the key's usage or first field, or leave both intact |
 
 Case 0 starts from a rule `p k -> q k` for each k and a proof of `p k` for one k.
 It makes a new key for k and stores it in the older application `p k`.
