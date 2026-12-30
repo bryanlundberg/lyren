@@ -7,8 +7,9 @@
 1. [memory.lyr](memory.lyr) sets the 10 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
    the room for frames, and validates and buffers names.
-3. [subst.lyr](subst.lyr) scans lambda failure rows and substitutes types, indices,
-   effects and known callees per instance, even for [marks](../elaborate/marked.lyr).
+3. [subst.lyr](subst.lyr) substitutes types, indices, effects and known callees per
+   instance, even for [marks](../elaborate/marked.lyr). [lambda_fails.lyr](lambda_fails.lyr)
+   reads what a lambda fails with from its body.
 4. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr), and
    [layout_store.lyr](layout_store.lyr) implement Chapter 24 layout queries
@@ -122,7 +123,8 @@
     and general `len`. [vec_turns.lyr](vec_turns.lyr) has `vec.turn` and `vec.pour`, and
     [providers.lyr](providers.lyr) selects the provider of a `box`.
     [links.lyr](links.lyr) lowers [handlers](links.md), and
-    [link_requests.lyr](link_requests.lyr) their requests.
+    [link_requests.lyr](link_requests.lyr) their requests. [link_exits.lyr](link_exits.lyr)
+    has the requests that never come back.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

@@ -46,14 +46,31 @@ let link_state_rows  := link_clause_rows + link_part_limit * 16
 
 let link_asked_rows  := link_state_rows  + link_part_limit * 8
 
-let link_arena_total := link_asked_rows  + link_part_limit * 12
+let link_exit_rows   := link_asked_rows  + link_part_limit * 12
+
+let link_lost_off    := link_exit_rows   + link_part_limit * 12
+
+let link_lost_rows   := link_lost_off + 8
+
+let link_arena_total := link_lost_rows + link_part_limit * 8
 
 let link_reset : bytes -> u32 :=
   | f -> (
     let _ := store_word f link_count_off   0;
     let _ := store_word f link_clauses_off 0;
     let _ := store_word f link_states_off  0;
-    store_word f link_asked_off 0
+    let _ := store_word f link_asked_off   0;
+    let _ := store_word f link_lost_off    0;
+    store_word f (link_lost_off + 4) 0
+  )
+
+// What the rest of the lowering finds in the tree and in the types.
+let link_prepare : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> (
+    let _ := link_apply_handlers b e syntax_node_base (load_word b 20);
+    match links_asked f with
+      | false -> 0
+      | true  -> link_name_lost b e f
   )
 
 // with h (body) applies h to the body where h is a function, and the parse filter has
@@ -126,16 +143,18 @@ let lower_link_word :
       | _ when link_names_other b name  -> (unsupported e missing_expression at, 0)
       | _ when code = word_answers      -> lower_answers b e f node tail at
       | _ when code = word_request      -> lower_request b e f node name tail at
+      | _ when code = word_lost         -> lower_lost b e f node tail at
       | _                               -> (unsupported e missing_expression at, 0)
   )
 
-// Whether one of the names is an operation of the host or one that never comes back.
+// Whether one of the names is an operation of the host.
 let link_names_other : bytes -> u32 -> bool :=
   | b name -> match name with
     | 0 -> false
-    | _ -> match 0 < node_fact b name with
-      | true  -> true
-      | false -> link_names_other b (next_sibling b name)
+    | _ -> match node_fact b name with
+      | 0   -> link_names_other b (next_sibling b name)
+      | 241 -> link_names_other b (next_sibling b name)
+      | _   -> true
 
 // Run the inputs, make the functions, and run the computation under them. The result
 // has the inputs that are left in front of its value.
@@ -165,7 +184,7 @@ let lower_answers : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) 
             let link := fr_alloc_slot e f size align at;
             let _    := link_store_envs b e f link first 0 (last - first) set at;
             let _    := link_store_states e f link held count vs at;
-            lower_under_link b e f run link row tail at
+            lower_under_link b e f node link row tail at
           )
       )
   )
@@ -174,7 +193,9 @@ let lower_answers : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) 
 // failure an entry among the owners writes it back, and then the inputs are dropped.
 let lower_under_link :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | b e f run link row tail at -> (
+  | b e f node link row tail at -> (
+    let name   := first_child b (first_child b node);
+    let run    := next_sibling b (first_child b node);
     let held   := load_word f (row + 8);
     let count  := load_word f (row + 12);
     let around := emit_load32 e f (link_word e f at) at;
@@ -187,21 +208,35 @@ let lower_under_link :
         let chosen := emit_load32 e f (emit_scope_word e f at) at;
         emit_store32 e f (heap_addr_at e f link 8 at) chosen at
       );
-    let mark := dr_mark f;
-    let _    := link_push_states e f link held count at;
-    let _    := dr_push_raw e f dr_kind_link 0 0 around 0 at;
-    let _    := emit_store32 e f (link_word e f at) link at;
+    let mark  := dr_mark f;
+    let _     := link_push_states e f link held count at;
+    let _     := dr_push_raw e f dr_kind_link 0 0 around 0 at;
+    let _     := emit_store32 e f (link_word e f at) link at;
+    let exits := link_open_exits b e f name run at;
     let (rs, rc) := lower_expr b e f run false;
-    let goes := ir_goes_on e f;
-    let _    := dr_set_count f mark;
-    match goes with
+    let caught := link_close_exits f exits;
+    let _      := dr_set_count f mark;
+    let ended  := match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let _ := emit_store32 e f (link_word e f at) around at;
-        let (ss, sc) := link_load_states e f link held count 0 0 at;
+        let (ss, sc) := link_leave e f link row around at;
         let whole := ir_collect_part e f ss sc rs rc at;
-        finish_tail e f (ir_finish_parts e f whole (sc + rc)) tail
-      )
+        ir_finish_parts e f whole (sc + rc)
+      );
+    let (_, leaving) := exits;
+    let (vs, vc)     := match leaving with
+      | 0 -> ended
+      | _ -> link_join_exits b e f node exits caught ended (link, row, around) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> finish_tail e f (vs, vc) tail
+  )
+
+// Behind the computation the word goes back, and the inputs come out of the link.
+let link_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f link row around at -> (
+    let _ := emit_store32 e f (link_word e f at) around at;
+    link_load_states e f link (load_word f (row + 8)) (load_word f (row + 12)) 0 0 at
   )
 
 let link_word : bytes -> bytes -> u32 -> u32 :=
@@ -257,7 +292,9 @@ let link_make_clauses : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f name set at -> match name with
     | 0 -> 0
     | _ when elaborate_failed e -> 0
-    | _ when set = 0            -> unsupported e missing_clause_set at
+    | _ when node_fact b name = word_lost ->
+      link_make_clauses b e f (next_sibling b name) set at
+    | _ when set = 0 -> unsupported e missing_clause_set at
     | _ -> (
       let k   := load_word f link_clauses_off;
       let tag := cl_register_lambda_ex b e f set true at;

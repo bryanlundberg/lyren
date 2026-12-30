@@ -19,6 +19,8 @@
 //   - flags bit 0 (1): discarded `attempt` result (0-arg join block).
 //   - flags bit 1 (2): at least one `fail` edge jumped to `target_blk`.
 //   - flags bit 2 (4): unselective `with attempt` (matches any leaf / discard all).
+//   - flags bit 3 (8): a handler, whose operations that never come back stand in rows of
+//     link_exits.lyr. err_ty is the first one, and flags / 16 says how many there are.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -422,8 +424,10 @@ let eff_slot_catches : bytes -> bytes -> u32 -> u32 -> bool :=
     let flags  := load_word f (row + 12);
     match target with
       | 0 -> 0 < eff_find_fn_tag e f err_ty 0 (load_word f eff_fn_meta_base)
+      | _ when flags / 8 % 2 = 1 ->
+        0 < link_exit_row e f err_ty (load_word f (row + 4)) (flags / 16)
       | _ when flags / 4 % 2 = 1 -> match flags % 2 = 1 with
-        | true  -> true
+        | true  -> opposite (link_is_exit e f err_ty)
         | false -> eff_matches_caught e (load_word f (row + 4)) err_ty
       | _                        -> coda_same_type e (load_word f (row + 4)) err_ty
   )
@@ -465,8 +469,10 @@ let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       | _ -> evs;
     let _ := dr_emit_drops_keep e f (dr_get_eff_mark f idx) at;
     match true with
-      | _ when target = 0    -> eff_return_fail e f err_ty held at
-      | _ when flags % 2 = 1 -> (
+      | _ when target = 0 -> eff_return_fail e f err_ty held at
+      | _ when flags / 8 % 2 = 1 ->
+        link_take_exit e f err_ty err_to (flags / 16) evs evc
+      | _ when flags % 2 = 1     -> (
         let _ := dr_drop_value e f err_ty evs evc at;
         ir_end_jump f target 0 0
       )

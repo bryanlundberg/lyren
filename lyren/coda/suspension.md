@@ -5,8 +5,8 @@
 
 This proposal uses the [storage design](programs.md) for places, drops,
 instances and failures. Program mode already handles [provider scopes](providers.md),
-`attempt` and [handlers whose clauses end with `k`](links.md). The other clauses, suspended
-states and worker policy below are proposed for `next_coda`. The available [thread operations](#6-workers)
+`attempt` and [handlers](links.md) without work behind `k`. That work, suspended states
+and the worker policy below are proposed for `next_coda`. The available [thread operations](#6-workers)
 depend on the target.
 
 ## 1. Two mechanisms
@@ -49,7 +49,7 @@ keeps, the link and the provider around it, and what its clauses capture.
 | Clause | Lowering |
 | --- | --- |
 | Ends with `k` | It gives the answer and writes the new inputs into the link. What it owns and does not pass on is dropped before it returns, so before the rest goes on |
-| Never comes back, `LOST` | A tag in the result like that of a failure, and an edge up to the link, which its address names. The drops on the way run first, under the handlers around them, then the clause |
+| Never comes back, `LOST` | A tag in the result as for a failure, and an [edge up to the handler](links.md#a-request-that-never-comes-back). The drops on the way run first, under the handlers around them, then the clause |
 | Works on behind `k`, `LATER` | It gives the answer first and puts a record in front of the list of the link: the number of the work and the values that it names. At the end `SETTLED` takes the final value through the list, the newest first |
 
 - If the rest leaves the handler, the inputs in the link are dropped, then the list, and no
@@ -319,7 +319,7 @@ these on x86-64 Linux, so its suites say what to expect.
 
 | Step | Adds | Done when |
 | --- | --- | --- |
-| 7 | [Links](links.md) and `with (alloc r)`, both done, and `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
+| 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8 | `LATER` | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9 | States, `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10 | `join`, `race`, scopes on one worker, cancellation | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |

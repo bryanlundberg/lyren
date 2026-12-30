@@ -1,0 +1,215 @@
+// What a lambda fails with, from its body. Its type does not say it where a parameter with
+// a letter for its effects takes the lambda.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Collect concrete failure effects raised inside a lambda's body (`check_against`
+// marks a lambda checked against an effect-polymorphic parameter with the call's
+// open effect variable rather than its inferred failure row).
+//
+// An index, a division, a shift, a conversion and an allocation fail with a failure of the
+// language. Each of those that somebody handles here goes into the row, whatever the body
+// does: one that the row lacks would end the program and not reach its handler. A failure of
+// the program that this walk does not see is refused where the body raises it.
+let inst_scan_lambda_fails : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f lam -> (
+    let clause := only_clause b lam;
+    match clause with
+      | 0 -> 0
+      | _ ->
+        inst_scan_expr_fails b e f (clause_body b clause) 0
+        |> inst_handled_fails e f 1
+    )
+
+let inst_handled_fails : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f which acc -> match 5 < which with
+    | true  -> acc
+    | false -> (
+      let own := match eff_has_handler e f (fixed_failure which) with
+        | true  -> failure_of (fixed_failure which)
+        | false -> 0;
+      inst_handled_fails e f (which + 1) (coda_merge_eff_words e acc own)
+    )
+
+let inst_scan_expr_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> match true with
+    | _ when node = 0   -> 0
+    | _ when 64 < depth -> 0
+    | _ -> match node_kind b node with
+      | 12 -> 0
+      | 17 -> inst_scan_match_fails b e f node (depth + 1)
+      | 28 -> inst_scan_scope_fails b e f node (depth + 1)
+      | 7  -> inst_scan_apply_fails b e f node (depth + 1)
+      | 31 -> inst_scan_try_fails   b e f node (depth + 1)
+      | _  -> inst_scan_list_fails b e f (first_child b node) 0 (depth + 1)
+
+let inst_scan_match_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> (
+    let subj := first_child b node;
+    let arms := next_sibling b subj;
+    let s1   := inst_scan_expr_fails b e f subj depth;
+    inst_scan_arms_fails b e f (first_child b arms) s1 depth
+  )
+
+let inst_scan_arms_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f arm acc depth -> match arm with
+    | 0 -> acc
+    | _ -> (
+      let s1 := inst_scan_expr_fails b e f (clause_body b arm) depth;
+      inst_scan_arms_fails b e f (next_sibling b arm)
+        (coda_merge_eff_words e acc s1) depth
+    )
+
+let inst_scan_list_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f child acc depth -> match child with
+    | 0 -> acc
+    | _ -> (
+      let sub := inst_scan_expr_fails b e f child depth;
+      inst_scan_list_fails b e f (next_sibling b child)
+        (coda_merge_eff_words e acc sub) depth
+    )
+
+let inst_scan_try_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> (
+    let op  := first_child b node;
+    let sub := inst_scan_expr_fails b e f op depth;
+    let oty := resolve e (coda_node_type b e op);
+    let own := match type_kind e oty = type_result with
+      | true  -> failure_of (resolve e (type_second e oty))
+      | false -> 0;
+    coda_merge_eff_words e sub own
+  )
+
+let inst_scan_apply_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    let sub  := inst_scan_list_fails b e f arg 0 depth;
+    let own  := match node_kind b head = tree_name with
+      | false -> inst_scan_expr_fails b e f head depth
+      | true  -> inst_scan_head_fails b e f head arg depth;
+    coda_merge_eff_words e sub own
+  )
+
+let inst_scan_head_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f head arg depth -> match marked_meaning e head with
+    | means_prelude -> inst_scan_prelude_fails b e f head arg
+    | means_local binder -> (
+      let krow := coda_subst_lookup_known e binder;
+      match krow with
+        | 0 -> 0
+        | _ -> inst_only_fails e (load_word e (krow + 20))
+    )
+    | means_declared idx ->
+      inst_scan_declared_fails b e f idx (coda_explicit_from b arg) depth
+    | means_nothing -> 0
+
+// The failures of a declared function. Where its row has a letter, what the functions
+// that it gets fail with goes through it too, but for what the rows of its inputs name:
+// that is what it handles.
+let inst_scan_declared_fails :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f idx arg depth -> (
+    let ty   := resolve e (declaration_type e idx);
+    let word := match declaration_kind e idx with
+      | 2 -> coda_call_effects b e arg ty 0
+      | 5 -> coda_call_effects b e arg ty 0
+      | _ -> 0;
+    let own := match declaration_kind e idx with
+      | 2 -> inst_only_fails e word
+      | _ -> inst_closed_fails e (names_of word) 0;
+    match inst_first_row_name e (names_of word) with
+      | 0 -> own
+      | _ -> inst_scan_passed_fails b e f ty arg own depth
+  )
+
+let inst_closed_fails : bytes -> u32 -> u32 -> u32 :=
+  | e names acc -> match names with
+    | 0 -> acc
+    | _ -> (
+      let name := first_name e names;
+      let kept := match is_payload name with
+        | false -> false
+        | true  -> opposite (coda_type_has_open e (named_payload name));
+      let next := match kept with
+        | true  -> coda_merge_eff_words e acc (name_effects name)
+        | false -> acc;
+      inst_closed_fails e (later_names e names) next
+    )
+
+let inst_scan_passed_fails :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty arg acc depth -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when arg = 0 -> acc
+      | _ when opposite (type_kind e arrow = type_arrow) -> acc
+      | _ -> (
+        let given := inst_scan_function_fails b e f (unwrapped b arg) depth;
+        let left  := match given with
+          | 0 -> 0
+          | _ -> inst_eff_diff e given (inst_last_effects e (type_first e arrow));
+        inst_scan_passed_fails b e f (type_second e arrow) (coda_next_explicit b arg)
+          (coda_merge_eff_words e acc left) depth
+      )
+  )
+
+// The failures of a function that is an argument: a lambda or the name of a known one.
+let inst_scan_function_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> match node_kind b node with
+    | 12 -> inst_scan_expr_fails b e f (clause_body b (only_clause b node)) depth
+    | 1  -> inst_scan_head_fails b e f node 0 depth
+    | _  -> 0
+
+let inst_last_effects : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let arrow := resolve e ty;
+    match type_kind e arrow = type_arrow with
+      | false -> 0
+      | true  -> match type_kind e (resolve e (type_second e arrow)) = type_arrow with
+        | true  -> inst_last_effects e (type_second e arrow)
+        | false -> type_effects e arrow
+  )
+
+// A provider takes no failure of the body, and attempt takes those that it names, or all
+// but the requests that never come back.
+let inst_scan_scope_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> (
+    let handler := first_child b node;
+    let own     := inst_scan_expr_fails b e f (scope_body_of b node) depth;
+    let caught  := attempted_type b (unwrapped b handler);
+    match true with
+      | _ when own = 0 -> 0
+      | _ when opposite (coda_is_attempt_handler b e handler) -> own
+      | _ when 0 < caught ->
+        failure_of (type_second e (resolve e (coda_node_type b e node)))
+          |> inst_eff_diff e own
+      | _                 -> link_only_exits e f (names_of own) 0
+  )
+
+let inst_scan_prelude_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f head arg -> match true with
+    | _ when word_code b head = 15 -> match arg with
+      | 0 -> 0
+      | _ -> (
+        let ety := coda_node_type b e arg;
+        match ety with
+          | 0 -> 0
+          | _ -> failure_of ety
+      )
+    | _                            -> 0
+
+let inst_only_fails : bytes -> u32 -> u32 :=
+  | e word -> inst_only_fail_names e (names_of word) 0
+
+let inst_only_fail_names : bytes -> u32 -> u32 -> u32 :=
+  | e names acc -> match names with
+    | 0 -> acc
+    | _ -> (
+      let name := first_name e names;
+      let next := match is_payload name with
+        | true  -> coda_merge_eff_words e acc (name_effects name)
+        | false -> acc;
+      inst_only_fail_names e (later_names e names) next
+    )

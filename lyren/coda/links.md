@@ -2,7 +2,8 @@
 
 [`lsp_parse`](../elaborate/handlers.md#how-it-works) leaves `ANSWERS` for a handler and
 `REQUEST` for a request. [links.lyr](links.lyr) and [link_requests.lyr](link_requests.lyr)
-lower them for Program mode, where each clause ends with `k`. [Futures, handlers and workers](suspension.md#2-handlers) has the
+lower them for Program mode, where each clause ends with `k`. One that never calls it is
+a [way out](#a-request-that-never-comes-back). [Futures, handlers and workers](suspension.md#2-handlers) has the
 design for the rest.
 
 ## The word of the innermost link
@@ -49,6 +50,29 @@ end of the list is a trap.
 A request costs a step for each link between, and neither a block nor a slot. A second
 operation with the same name in another module is another operation.
 
+## A request that never comes back
+
+A request of an operation without `k` is a failure for the lowering.
+[link_exits.lyr](link_exits.lyr) puts `fail t` in place of `LOST` operations in every row
+of the unit, before anything reads them. The type `t` is a product with the inputs of the
+operation as its one component, and the declaration of the operation as the label, so no
+failure of the source is the same one.
+
+- Each function between has a tag for it in its [results](effects.lyr), and drops what it
+  holds on the way. A handler inside puts the word of the link back first, so a drop runs
+  under the handlers around what it drops.
+- `ANSWERS` takes those that it names, as `attempt` takes a failure. It reads the inputs
+  that are left from the link and puts those of the request behind them. The clause then
+  stands in the source, behind the handler.
+- `attempt` lets such a request pass, also without a type.
+- A function value has one list of results. So a function that can request such an
+  operation has to be [known where it is called](known_callees.lyr), as one that can fail.
+  What a lambda gives to a function with a letter for its effects comes from
+  [its body](lambda_fails.lyr).
+
+The nearest handler in place is also the nearest edge, so no address has to say which
+link is meant.
+
 ## Recursions
 
 A handler calls its body, a body can ask, and a clause can install a handler. The calls
@@ -62,10 +86,11 @@ the functions of requests ask for room in the stack like a function value.
 | Program | Verdict |
 | --- | --- |
 | A handler in a library or a world, which has no such header | `unsupported effects` |
-| An operation that never comes back, `LOST`, and work behind `k`, `LATER` | `unsupported effects`, `unsupported expression` |
+| Work behind `k`, `LATER` | `unsupported expression` |
 | A clause for an operation of the [host](coverage.md#operations-of-the-host) | `unsupported effects` |
 | A vec, an array or a cell as an input of a handler or a request, since its elements lie in the frame of the clause | `unsupported memory` |
 | An operation whose row has a type, as `get s`, in a function that is an instance | `unsupported generic` |
+| The same for one that never comes back | `unsupported effects` |
 
 The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75 agree with
 the evaluator, and `deep_links` of [deep_programs.txt](../../tests/compiler/coda/next/deep_programs.txt)

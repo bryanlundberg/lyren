@@ -453,10 +453,11 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    frame, 131,073 calls end in a trap. `deep_owner` and
    `deep_link_boxes` run in no command, since two pages leave them no heap.
 9. [handler_programs.txt](handler_programs.txt) has [handlers](../../../../lyren/coda/links.md)
-   whose clauses end with `k`, and `deep_links` and `deep_link_boxes` of the table above put
+   whose clauses end with `k` or never call it, and `deep_links` and `deep_link_boxes` of the table above put
    a handler around themselves. `links_after_failure` needs the word of the outer link back
    behind a failure, and `links_provider` the provider around the handler in each clause.
-   The stress test runs `links_turns` in one page. [program_refusals.txt](program_refusals.txt)
+   In `lost_nearest` a request passes an `attempt` and the handlers of other names. The
+   stress test runs `links_turns` and `lost_turns` in one page. [program_refusals.txt](program_refusals.txt)
    has the clauses that stay refused, and [closure_refusals.txt](closure_refusals.txt) a
    handler in a library.
 

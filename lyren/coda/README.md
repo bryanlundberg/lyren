@@ -338,7 +338,8 @@ Program mode, see [providers.md](providers.md).
 
 ### Handlers
 
-A handler whose clauses end with `k` is for Program mode too, see [links.md](links.md).
+A handler whose clauses end with `k` or never call it is for Program mode too, see
+[links.md](links.md).
 
 ### Vectors of lanes
 
