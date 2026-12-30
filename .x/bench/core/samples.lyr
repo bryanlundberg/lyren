@@ -159,12 +159,12 @@ let seek_launch :
   | _ _ _ _ _ _ -> none
 
 // Native rounds have different seeds. Stop before the next round so the
-// driver can check all three reference programs on the next input first.
+// driver can check both reference programs on the next input first.
 let {pub} native_launch :
   ref (slice u8) -> u32 -> u32 -> option (u32, u32, u32, u32, u32) / diverge :=
-  | table round slot when 144 ≤ slice.len table -> (
+  | table round slot when 180 ≤ slice.len table -> (
     match mix_seed round with
-      | some _ -> seek_launch table 36 4 (round + 1) round slot
+      | some _ -> seek_launch table 36 5 (round + 1) round slot
       | none   -> none
   )
   | _ _ _ -> none
@@ -204,7 +204,7 @@ let {pub} mix_answer : u32 -> mut (slice u8) -> bool / state :=
   | 255 out -> store out 0 0xd73472ab
   | _ _     -> false
 
-// The host verifies the three reference outputs before using each seed.
+// The host verifies the two reference outputs before using each seed.
 // Keep a completed round distinct from the end of the eight inputs.
 let {pub} native_step := (
   | verify_seed        (u32, u32)
@@ -223,7 +223,7 @@ let {pub} native_input : u32 -> native_step :=
   )
 
 let {pub} next_probe : ref (slice u8) -> u32 -> u32 -> native_step / diverge :=
-  | table round cursor when 144 ≤ slice.len table ∧ round < 8 ∧ cursor ≤ 4 -> (
+  | table round cursor when 180 ≤ slice.len table ∧ round < 8 ∧ cursor ≤ 5 -> (
     match native_launch table round cursor with
       | some (0, next, _, _,    exe) -> warm_executable (next, exe)
       | some (i, next, _, slot, exe) -> measure_executable (i, next, slot, exe)
@@ -238,7 +238,7 @@ let {pub} remember_probe :
   mut (slice u8) -> u32 -> u32 -> ((u32, u32, u32, u32, u32), (u32, u32, u32)) ->
     bool / state :=
   | table next exe ((output, args, base, last, query), (path, rss, input))
-    when 0 < next ∧ next ≤ 4 ∧ 0 < exe ∧ 36 * next ≤ slice.len table -> (
+    when 0 < next ∧ next ≤ 5 ∧ 0 < exe ∧ 36 * next ≤ slice.len table -> (
       let at := 36 * (next - 1);
       store table at exe
         ∧ store table (at + 4) output
@@ -257,7 +257,7 @@ let {pub} remember_probe :
 let {pub} probe_at :
   ref (slice u8) -> u32 -> u32 -> option ((u32, u32, u32, u32, u32), (u32, u32, u32)) :=
   | table at exe
-    when at ≤ 108
+    when at ≤ 144
       ∧ (rem at 36 = 0)
       ∧ at + 36 ≤ slice.len table
       ∧ 0 < exe
@@ -330,7 +330,7 @@ let reset_handles : mut (slice u8) -> u32 -> u32 -> () / state, diverge :=
 let {pub} next_native_row :
   ref (slice u8) -> u32 -> option (u32, u32, u32, u32, u32, u32) / diverge :=
   | table slot -> match csv_step table slot with
-    | csv_complete -> some (144, 0, 0, 0, 0, 0)
+    | csv_complete -> some (180, 0, 0, 0, 0, 0)
     | clipped_slot -> none
     | emit_row (next, handle, (median, first, last, peak)) ->
       some (next, handle, median, first, last, peak)
@@ -344,8 +344,8 @@ let {pub} csv_action := (
 // Check each complete slot before skipping it, including the last.
 // Absent tools have no timings to decode.
 let {pub} csv_step : ref (slice u8) -> u32 -> csv_action / diverge :=
-  | table 144 when 144 ≤ slice.len table -> csv_complete
-  | table slot when slot < 144 ∧ (rem slot 36 = 0) ∧ slot + 36 ≤ slice.len table -> (
+  | table 180 when 180 ≤ slice.len table -> csv_complete
+  | table slot when slot < 180 ∧ (rem slot 36 = 0) ∧ slot + 36 ≤ slice.len table -> (
     match word table slot with
       | 0      -> csv_step table (slot + 36)
       | handle -> emit_row (slot + 36, handle, probe_times table slot 7)
@@ -389,30 +389,32 @@ let {pub} keep_peak : mut (slice u8) -> u32 -> u32 -> bool / state :=
   )
   | _ _ _ -> false
 
-// The native CSV always lists Lyren, Rust, Go and Zig. Each row has
-// a path, a peak and seven times, including space for absent tools.
-let {pub} native_slots : mut (slice u8) -> (u32, u32, u32, u32) -> bool / state :=
-  | table paths -> four_slots table 36 paths
+// Keep the S0, Rust, Go and Zig slots in CSV order. The fifth holds
+// the full-dialect build. Each slot has a path, a peak and seven times.
+let {pub} native_slots :
+  mut (slice u8) -> (u32, u32, u32, u32) -> u32 -> bool / state :=
+  | table paths full when slice.len table = 180 ->
+    four_slots table 36 paths ∧ store table 144 full
+  | _ _ _ -> false
 
 // Library rows are always Lyren, Go, Rust and MoonBit.
 let {pub} library_slots :
   mut (slice u8) -> u32 -> (u32, u32, u32, u32) -> bool / state :=
-  | table stride paths -> four_slots table stride paths
-
-// Validate the complete table before changing any handles. Keep the
-// column order of the caller and leave the rest of each row intact.
-let four_slots : mut (slice u8) -> u32 -> (u32, u32, u32, u32) -> bool / state :=
-  | table stride (first, second, third, fourth)
+  | table stride paths
     when 0 < stride
       ∧ whole_rows (slice.len table) stride
-      ∧ decide_bool (div (slice.len table) stride = 4) -> (
-        let a := set_program table stride 0 first;
-        let b := set_program table stride 1 second;
-        let c := set_program table stride 2 third;
-        let d := set_program table stride 3 fourth;
-        a ∧ b ∧ c ∧ d
-      )
+      ∧ decide_bool (div (slice.len table) stride = 4) -> four_slots table stride paths
   | _ _ _ -> false
+
+// Both callers validate the complete layout before changing a handle.
+let four_slots : mut (slice u8) -> u32 -> (u32, u32, u32, u32) -> bool / state :=
+  | table stride (first, second, third, fourth) -> (
+    let a := set_program table stride 0 first;
+    let b := set_program table stride 1 second;
+    let c := set_program table stride 2 third;
+    let d := set_program table stride 3 fourth;
+    a ∧ b ∧ c ∧ d
+  )
 
 // Match the layout accepted by next_launch. Check the column before
 // multiplying and leave the measured times untouched, even for a skip.
@@ -477,11 +479,11 @@ let {pub} finish_probe :
   mut (slice u8) -> (u32, u32, u32, u32) -> (u32, u32) ->
     option native_step / state, diverge :=
   | table (round, next, row, exe) sample
-    when 144 ≤ slice.len table
+    when 180 ≤ slice.len table
       ∧ 0 < round
       ∧ round ≤ 7
       ∧ 0 < exe
-      ∧ (launched table 36 4 (round, next, row) = exe) -> (
+      ∧ (launched table 36 5 (round, next, row) = exe) -> (
         match keep_native_sample table row round sample with
           | true  -> some (next_probe table round next)
           | false -> none

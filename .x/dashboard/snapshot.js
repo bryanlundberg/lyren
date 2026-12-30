@@ -38,8 +38,10 @@ function checkPerformance(p, revision) {
     && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision)
     && typeof p.run === 'string' && /^[1-9]\d*$/.test(p.run)
     && typeof p.host === 'string' && p.host.trim())
-  if (has(p, 'inputs')) {
-    for (const key of ['mix', 'dag']) {
+  if (has(p, 'inputs') || has(p, 'full')) {
+    const inputs = ['mix', 'dag']
+    if (has(p, 'full') || p.inputs?.mixFull !== undefined) inputs.push('mixFull')
+    for (const key of inputs) {
       const id = p.inputs?.[key]
       valid(typeof id === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id))
     }
@@ -61,14 +63,19 @@ function checkPerformance(p, revision) {
   }
   if (p.native === 'success') {
     program(p.program)
+    if (p.inputs?.mixFull) {
+      program(p.full)
+      valid(p.full.samples === 7 && p.program.samples === 7)
+    }
     if (has(p, 'peers')) {
       valid(p.peers && typeof p.peers === 'object' && !Array.isArray(p.peers))
       for (const [key, value] of Object.entries(p.peers)) {
         valid(['rust', 'go', 'zig'].includes(key))
         program(value)
+        if (p.full) valid(value.samples === p.full.samples)
       }
     }
-  } else valid(p.program == null && p.peers == null)
+  } else valid(p.program == null && p.full == null && p.peers == null)
   if (p.resources === 'success') {
     valid(positive(p.buildKiB?.miss) && positive(p.buildKiB.hit))
   } else valid(p.buildKiB == null)

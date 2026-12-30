@@ -195,7 +195,8 @@ The [native report](native.lyr) uses the [baseline recipes](core/compare.lyr)
 in the same child process as the specialization benchmarks. That process first
 [builds and checks a standalone Linux lyr](../standalone.lyr).
 That compiler builds [mix.lyr](mix.lyr) and its independent
-[reference](reference.lyr). The only external-language sources in this
+[reference](reference.lyr) in S0. The packed driver also builds
+[mix_full.lyr](mix_full.lyr) in the full dialect. The only external-language sources in this
 probe are three short [comparison inputs](../../tests/bench/).
 An unavailable tool is listed as skipped. A present tool that fails
 to compile or produces the wrong bytes fails the probe.
@@ -238,7 +239,8 @@ checks the round, rotation and handle again before storing a time
 and peak together. It returns the next launch or seed request.
 Only the path of `reports/seed` stays
 fixed. The driver replaces the file contents and checks
-the next seed against all three reference programs before another launch.
+the next seed against both split-word references and the fixed answer
+before another launch.
 Run `"$lyr" exec --dialect full .x/bench/core/check_probes.lyr` to check
 skipped columns, clipped command rows and stale handles.
 Each timed run uses Hyperfine
@@ -275,11 +277,11 @@ before the host, outside all measurements. The [sample reader](core/samples.lyr)
 reads a 36-byte slot for each tool. The handle and peak RSS precede seven
 sorted times. The CSV row reports the fourth, first and seventh times,
 in that order. A zero handle skips the slot.
-The [path writer](core/samples.lyr) checks the entire four-slot layout
-before storing the Lyren, Rust, Go and Zig handles in that order.
+The [path writer](core/samples.lyr) checks the entire five-slot layout
+before storing the S0, Rust, Go, Zig and full-dialect handles in that order.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_paths.lyr`
 to check the handle bytes, skipped tools and untouched measurements.
-The CSV reader walks all four slots in tool order. A clipped slot fails
+The CSV reader walks all five slots in tool order. A clipped slot fails
 the report even when its handle is zero.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_native.lyr`
 to check sparse slots, zero RSS and a truncated final slot. The same
@@ -321,8 +323,15 @@ The [probe](native.lyr) uses the packed `$work/lyr` to build the
 [direct recurrence](mix_full.lyr) and [split-word oracle](reference_full.lyr)
 once in `$work/native-probes`. The [compiler policy](core/programs.lyr)
 requires both builds to succeed, even if a destination already exists.
-Before each round the probe runs both executables outside the timer.
-Each must give the same four fixed bytes for that seed.
+Before each round both split-word oracles must give the four fixed bytes
+for that seed. The direct full build now runs in the same rotation as S0.
+It gets one warmup, seven timed launches and seven separate RSS launches.
+Every output must match the verified bytes. There is no extra untimed
+launch of the full build before each measurement.
+
+The CSV keeps `lyr` for S0 and appends `mix_full` for the full dialect.
+The [dashboard](../progress/README.md#performance) compares the full build
+with its peers and tracks the two implementations separately.
 The [standalone Linux driver](../../lyren/build/native.lyr)
 still builds only S0. The [layout tests](../../tests/compiler/native/layout.lyr)
 also need the S0 image of [mix.lyr](mix.lyr).

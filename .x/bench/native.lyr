@@ -11,10 +11,10 @@ let native : u32 -> u32 -> u32 :=
     let rows := alloc room;
     let _    := read_store (report + 4) rows 0 used;
     let (ok, (end, notes_at, last)) := split_log rows used;
-    let filter := "grep\t-E\t^(language|lyr|rust|go|zig),\treports/compare.log\n";
-    let _      := required_rows (required_csv ok end) filter;
-    let _      := record ("native.csv", record_bytes rows 0 end);
-    let _      := match is (command "uname\t-s") "Linux\n" with
+    let filter := "grep\t-E\t^(language|lyr|rust|go|zig|mix_full),\treports/compare.log\n";
+    let _ := required_rows (required_csv ok end) filter;
+    let _ := record ("native.csv", record_bytes rows 0 end);
+    let _ := match is (command "uname\t-s") "Linux\n" with
       | true  -> (
         let (_, scan) := inspect_file (probe_path "native.csv") line_start;
         let check := "grep\t-E\t^lyr,\treports/native.csv\n";
@@ -48,17 +48,18 @@ let compare_native : u32 -> u32 -> u32 :=
     let build  := append lyr (literal "\tbuild\t.x/bench/reference.lyr");
     let oracle := probe_exe dir "reference" build;
     let _      := record ("compare.log", command "hyperfine\t--version");
-    let t      := alloc 144;
-    let stored := native_slots t (probes dir lyr);
-    let _      := ensure stored "Missing native program slot.\n";
-    // Build each full check once, outside the eight seed rounds.
+    let paths  := probes dir lyr;
+    // The full build takes its own turn in the same rotation as S0.
     let packed := join tmp (literal "lyr");
     let full   := append packed (literal "\tbuild\t--dialect\tfull\t.x/bench/");
     let direct := full_probe dir full "mix_full";
     let parts  := full_probe dir full "reference_full";
-    let checks := (oracle, direct, parts, alloc 4);
+    let t      := alloc 180;
+    let stored := native_slots t paths direct;
+    let _      := ensure stored "Missing native program slot.\n";
+    let checks := (oracle, parts, alloc 4);
     let files  := (probe_path "seed", 0);
-    let _      := measure_samples t checks (alloc 144) files (native_input 0);
+    let _      := measure_samples t checks (alloc 180) files (native_input 0);
     let _      := extend "compare.log" (heading_record native_columns);
     let _      := csv_results t 0 (alloc 58);
     let report := file (probe_path "compare.log");
@@ -85,7 +86,7 @@ let full_probe : u32 -> u32 -> bytes -> u32 :=
       )
   )
 
-// Return the four paths in CSV order. An unavailable tool keeps its
+// Return the first four paths in CSV order. An unavailable tool keeps its
 // position even when it has no executable.
 let probes : u32 -> u32 -> (u32, u32, u32, u32) :=
   | dir driver -> (
@@ -123,7 +124,7 @@ let baseline : u32 -> baseline_kind -> u32 :=
 // Only the path survives a seed change. The references and both timed
 // launches read the new contents before moving to the next input.
 let measure_samples :
-  bytes -> (u32, u32, u32, bytes) -> bytes -> (u32, u32) -> native_step -> u32 :=
+  bytes -> (u32, u32, bytes) -> bytes -> (u32, u32) -> native_step -> u32 :=
   | t checks plans files step -> match step with
     | native_complete  -> 0
     | broken_schedule  -> fail "Incomplete native seed schedule.\n"
@@ -153,8 +154,8 @@ let measure_samples :
       measure_samples t checks plans files following
     )
 
-let verified_input : (u32, u32, u32, bytes) -> u32 -> u32 -> u32 :=
-  | (oracle, direct, halves, expected) input value -> (
+let verified_input : (u32, u32, bytes) -> u32 -> u32 -> u32 :=
+  | (oracle, halves, expected) input value -> (
     let seed := match stage_seed value expected with
       | true  -> record_bytes expected 0 1
       | false -> fail "Unknown benchmark input.\n";
@@ -162,7 +163,6 @@ let verified_input : (u32, u32, u32, bytes) -> u32 -> u32 -> u32 :=
     let want := run oracle input;
     let _    := ensure (mix_answer value expected) "Unknown benchmark input.\n";
     let _    := ensure (is want expected) "Native reference differs.\n";
-    let _    := ensure (is (run direct input) expected) "Full mix differs.\n";
     let _    := ensure (is (run halves input) expected) "Full reference differs.\n";
     want
   )

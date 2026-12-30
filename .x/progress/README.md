@@ -347,17 +347,23 @@ cancelled or skipped step contributes no measurements.
 
 | Input | Fields and units |
 | --- | --- |
-| [Native CSV](../bench/native.lyr), Lyren row | `program` holds executable `bytes`, `samples`, `medianNs`, `minNs`, `maxNs` and peak RSS in `peakKiB` (null when unavailable). The [mix](../bench/mix.lyr) time includes startup and file I/O. |
-| Other rows in the same CSV | `peers` holds the same fields for each available compiler among `rust`, `go` and `zig`. Divide the Lyren median by each peer median. Values above 1 mean Lyren took longer. |
+| [Native CSV](../bench/native.lyr), `lyr` and `mix_full` | `program` holds the [S0](../bench/mix.lyr) result and `full` the [full-dialect](../bench/mix_full.lyr) result. Each records executable `bytes`, `samples`, `medianNs`, `minNs`, `maxNs` and peak RSS in `peakKiB` (null when unavailable). Wall time includes startup and file I/O. |
+| Other rows in the same CSV | `peers` holds the same fields for each available compiler among `rust`, `go` and `zig`. |
 | [Compiler build](../resources.lyr) | `buildKiB.miss` and `buildKiB.hit` are process peaks from separate, verified builds. |
 | Hyperfine exports | `seconds.miss`, `seconds.hit` and `seconds.dag` hold the raw samples for the compiler builds and the [100,000-node graph](../bench/scale.md). These run on the schedule and manual dispatches. |
 | [Boot sizes](../tool_sizes.lyr) | `tools` contains each tool's `name`, `bytes` and byte `limit`. The fullest budgets come first. The change compares bytes even if the limit changed. |
 
+The comparison table divides the full-dialect median by the median of each
+implementation in that run. Values above 1 mean the full build took longer.
+Earlier snapshots with only `program` label the numerator as S0. They never
+supply a baseline for a full build. All new successful native reports require
+both Lyren rows with the same [seven seeds](../bench/README.md#native-process-probe).
+
 **Trends** covers the 7 or 30 days ending at the current snapshot's UTC time.
 Each point links to a run. The viewer counts a run ID once. It skips missing
 values and different hosts. For native and graph results it also compares
-the Git blob IDs of the two benchmark sources in `inputs.mix` and `inputs.dag`
-respectively. Compiler builds always target `//bootstrap:compiler`.
+the Git blob IDs of the benchmark sources in `inputs.mix` (S0), `inputs.mixFull`
+(full) and `inputs.dag` (graph). Compiler builds always target `//bootstrap:compiler`.
 
 The resources job restores recent measurements from the Actions cache.
 Only scheduled runs save the next history, keeping at most 30 distinct runs.

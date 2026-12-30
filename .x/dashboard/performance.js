@@ -40,8 +40,17 @@ function performancePanel(p) {
       median(msSamples(base.seconds[id]))
     return row(name, median(xs), old, 'ms', spread(xs.length, xs[0], xs.at(-1), old))
   }
-  const a = p.program, b = base && sameInput(base,p,'mix') && base.program, rss = p.buildKiB
-  const oldTime = b && b.medianNs / 1e6
+  const native = (name, field, input) => {
+    const a = p[field]
+    if (!a) return ''
+    const b = base && sameInput(base,p,input) && base[field]
+    const oldTime = b && b.medianNs / 1e6
+    return row(name + ' · process', a.medianNs / 1e6, oldTime, 'ms',
+      spread(a.samples, a.minNs / 1e6, a.maxNs / 1e6, oldTime)) +
+      row(name + ' · executable', a.bytes, b?.bytes, 'B') +
+      row(name + ' · peak RSS', a.peakKiB, b?.peakKiB, 'KiB')
+  }
+  const rss = p.buildKiB
   const sizes = new Map(base?.tools.map(t => [t.name, t.bytes]))
   const tools = [...p.tools].sort((a,b) => b.bytes / b.limit - a.bytes / a.limit)
   const tool = t => {
@@ -54,7 +63,8 @@ function performancePanel(p) {
   }
   const note = !previous ? '' : mismatch ? 'Different hosts. Card changes hidden.' :
     !base ? 'No measurements in the earlier snapshot.' :
-    !sameInput(base,p,'mix') || !sameInput(base,p,'dag') ?
+    !sameInput(base,p,'mix') || !sameInput(base,p,'dag') ||
+    (p.full && base.full && !sameInput(base,p,'mixFull')) ?
       'Different benchmark inputs. Affected changes hidden.' :
     'Changes use comparable measurements in the earlier snapshot. Separate runs can vary.'
   return `<section class="performance panel" aria-label="Performance">
@@ -62,10 +72,8 @@ function performancePanel(p) {
       <a class="external" ${away} href="${actionUrl(p.run)}">Run ${p.run}</a></div>
     <p class="hint">${esc(p.host)} · Median wall time with min–max range. ${note}</p>
     <div class="measures">
-      ${a ? row('Native process', a.medianNs / 1e6, oldTime, 'ms',
-        spread(a.samples, a.minNs / 1e6, a.maxNs / 1e6, oldTime)) +
-        row('Native executable', a.bytes, b?.bytes, 'B') +
-        row('Native peak RSS', a.peakKiB, b?.peakKiB, 'KiB') :
+      ${native('Lyren full','full','mixFull')}
+      ${p.program ? native('Lyren S0','program','mix') :
         `<p>Native probe ${p.native}</p>`}
       ${p.seconds ? timed('miss','Compiler build · miss') + timed('hit','Compiler build · hit')
         + timed('dag','Synthetic graph · 100k nodes') : `<p>Build and graph timing ${p.timing}</p>`}
@@ -88,16 +96,20 @@ function performancePanel(p) {
 // no sample, even when another job on the same day produced one.
 const timeFor = key => p => p.seconds && median(msSamples(p.seconds[key]))
 const metrics = {
-  native:['Native process', 'ms', p => p.program && p.program.medianNs / 1e6, 'mix'],
+  full:['Full process', 'ms', p => p.full && p.full.medianNs / 1e6, 'mixFull'],
+  native:['S0 process', 'ms', p => p.program && p.program.medianNs / 1e6, 'mix'],
   miss:['Compiler build · miss', 'ms', timeFor('miss')],
   hit:['Compiler build · hit', 'ms', timeFor('hit')],
   dag:['Synthetic graph · 100k nodes', 'ms', timeFor('dag'), 'dag'],
-  bytes:['Native executable', 'B', p => p.program?.bytes, 'mix'],
-  peak:['Native peak RSS', 'KiB', p => p.program?.peakKiB, 'mix'],
+  fullBytes:['Full executable', 'B', p => p.full?.bytes, 'mixFull'],
+  fullPeak:['Full peak RSS', 'KiB', p => p.full?.peakKiB, 'mixFull'],
+  bytes:['S0 executable', 'B', p => p.program?.bytes, 'mix'],
+  peak:['S0 peak RSS', 'KiB', p => p.program?.peakKiB, 'mix'],
   missRSS:['Build peak RSS · miss', 'KiB', p => p.buildKiB?.miss],
   hitRSS:['Build peak RSS · hit', 'KiB', p => p.buildKiB?.hit]
 }
-let trendKey = 'native', trendDays = 7
+let trendKey, trendDays = 7
+const selectedMetric = p => trendKey || (p.full ? 'full' : 'native')
 
 function historyWindow() {
   const end = Date.parse(data.generatedAt)
@@ -120,9 +132,9 @@ function series(rows, p, key) {
   let host = 0, unavailable = 0, changed = 0
   for (const {at,r} of rows) {
     if (r.host !== p.host) { host++; continue }
-    if (input && !sameInput(p,r,input)) { changed++; continue }
     const value = read(r)
     if (value == null) { unavailable++; continue }
+    if (input && !sameInput(p,r,input)) { changed++; continue }
     points.push({at, run:r.run, value})
   }
   const excluded = [host && (host === 1 ? '1 different host' : host + ' runs on other hosts'),
@@ -187,13 +199,13 @@ function increases(rows,p) {
 
 function trendContent(p) {
   const rows = historyWindow()
-  return `<div class="trend-body"><div>${plot(series(rows,p,trendKey))}</div>
+  return `<div class="trend-body"><div>${plot(series(rows,p,selectedMetric(p)))}</div>
     ${increases(rows,p)}</div>`
 }
 
 function trendPanel(p) {
   const items = Object.entries(metrics).map(([id,[label]]) =>
-    `<option value="${id}" ${trendKey === id ? 'selected' : ''}>${label}</option>`)
+    `<option value="${id}" ${selectedMetric(p) === id ? 'selected' : ''}>${label}</option>`)
   return `<section class="trend"><div class="panel-head"><h3>Trends</h3>
     <div class="trend-controls"><select aria-label="Trend metric">${items.join('')}</select>
       ${[7,30].map(d => `<button data-days="${d}" aria-pressed="${d === trendDays}">${d} days</button>`).join('')}
@@ -231,18 +243,24 @@ function comparisonTable(labels, rows) {
 }
 
 function peerPanel(p) {
-  if (!p.program || !p.peers) return ''
+  if (!p.program) return ''
   const names = {rust:'Rust', go:'Go', zig:'Zig'}
+  const baseline = p.full || p.program
+  const label = p.full ? 'Lyren full' : 'Lyren S0'
   const row = (name,x) => [name, perfNumber(x.medianNs / 1e6) + ' ms',
-    multiple(p.program.medianNs / x.medianNs), fmt(x.bytes) + ' B',
+    multiple(baseline.medianNs / x.medianNs), fmt(x.bytes) + ' B',
     x.peakKiB ? fmt(x.peakKiB) + ' KiB' : 'Unavailable', x.samples]
-  const peers = Object.keys(names).filter(k => p.peers[k]).map(k => row(names[k],p.peers[k]))
-  if (!peers.length) return ''
-  return `<section class="peers"><h3>Native process by language</h3>
+  const rows = [row(label,baseline)]
+  if (p.full) rows.push(row('Lyren S0',p.program))
+  for (const [id,name] of Object.entries(names)) {
+    if (p.peers?.[id]) rows.push(row(name,p.peers[id]))
+  }
+  if (rows.length === 1) return ''
+  return `<section class="peers"><h3>Native process by implementation</h3>
     <p class="hint">Same run and verified workload, including startup and file I/O.
-    Above 1× means Lyren took longer.</p>
-    ${comparisonTable(['Language','Median','Lyren / peer','Executable','Peak RSS','Runs'],
-      [row('Lyren',p.program), ...peers])}</section>`
+    Above 1× means ${label} took longer.</p>
+    ${comparisonTable(['Program','Median',label + ' / peer','Executable','Peak RSS','Runs'],
+      rows)}</section>`
 }
 
 // The archive has its own timing boundary and cannot enter the CI time series.

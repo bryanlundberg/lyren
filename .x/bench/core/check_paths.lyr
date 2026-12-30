@@ -21,16 +21,16 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
     let data : vec u8 := mut (vec.empty_in storage ());
     fill data;
     match vec.len data with
-      | 145 -> (
+      | 181 -> (
         let handles := (16909060, 0, 78, 4294967295);
-        let short   := native_slots (mut data[0..143]) handles;
-        let long    := native_slots (mut data[0..145]) handles;
-        let intact  := unchanged data[0..145] 0 false;
-        let stored  := native_slots (mut data[0..144]) handles;
-        let safe    := unchanged data[0..145] 0 true;
+        let short   := native_slots (mut data[0..179]) handles 99;
+        let long    := native_slots (mut data[0..181]) handles 99;
+        let intact  := unchanged data[0..181] 0 false;
+        let stored  := native_slots (mut data[0..180]) handles 99;
+        let safe    := unchanged data[0..181] 0 true;
         match (short, long, intact, stored, safe) with
           | (false, false, true, true, true) -> (
-            match paths data[0..144] with
+            match paths data[0..180] with
               | success -> all_skipped data
               | _       -> failure 1
           )
@@ -40,7 +40,7 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
   )
 
 let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
-  | data when vec.len data < 145 -> (
+  | data when vec.len data < 181 -> (
     vec.push 88 data;
     fill data
   )
@@ -51,7 +51,7 @@ let unchanged : ref (slice u8) -> u32 -> bool -> bool / diverge :=
   | data i written when i < slice.len data -> (
     match data[i] with
       | 88 -> unchanged data (i + 1) written
-      | _ when written ∧ i < 144 ∧ rem i 36 < 4 -> unchanged data (i + 1) written
+      | _ when written ∧ i < 180 ∧ rem i 36 < 4 -> unchanged data (i + 1) written
       | _                                       -> false
   )
   | _ _ _ -> true
@@ -62,26 +62,29 @@ let paths : slice u8 -> exit / diverge :=
     let rust  := u32_at little 36  data;
     let go    := u32_at little 72  data;
     let zig   := u32_at little 108 data;
-    match (lyren, rust, go, zig) with
-      | (some 16909060, some 0, some 78, some 4294967295) -> csv_actions data
-      | _                                                 -> failure 1
+    let full  := u32_at little 144 data;
+    match (lyren, rust, go, zig, full) with
+      | (some 16909060, some 0, some 78, some 4294967295, some 99) -> csv_actions data
+      | _                                                          -> failure 1
   )
 
 // The skipped slot still needs all 36 bytes. Its sample words contain
 // the same guard as the live rows and must never become an extra row.
 let csv_actions : ref (slice u8) -> exit / diverge :=
-  | data when 144 ≤ slice.len data -> (
+  | data when 180 ≤ slice.len data -> (
     let first := csv_step data 0;
     let next  := csv_step data 36;
     let last  := csv_step data 108;
-    let rows  := match (first, next, last) with
+    let full  := csv_step data 144;
+    let rows  := match (first, next, last, full) with
       | (
         emit_row (36, 16909060, _),
         emit_row (108, 78, (0x58585858, 0x58585858, 0x58585858, 0x58585858)),
-        emit_row (144, 4294967295, _)
+        emit_row (144, 4294967295, _),
+        emit_row (180, 99, _)
       ) -> true
       | _ -> false;
-    let end   := csv_step data 144;
+    let end   := csv_step data 180;
     let short := csv_step data[0..71] 36;
     let odd   := csv_step data 1;
     let past  := csv_step data 4294967295;
@@ -94,10 +97,10 @@ let csv_actions : ref (slice u8) -> exit / diverge :=
 // Walking from the first slot must reach the end, even with no rows
 // to publish. A clipped final slot may not look like completion.
 let all_skipped : mut (vec u8) -> exit / state, diverge :=
-  | data when 144 ≤ vec.len data -> (
-    let cleared := native_slots (mut data[0..144]) (0, 0, 0, 0);
-    let empty   := csv_step data[0..144] 0;
-    let cut     := csv_step data[0..143] 0;
+  | data when 180 ≤ vec.len data -> (
+    let cleared := native_slots (mut data[0..180]) (0, 0, 0, 0) 0;
+    let empty   := csv_step data[0..180] 0;
+    let cut     := csv_step data[0..179] 0;
     match (cleared, empty, cut) with
       | (true, csv_complete, clipped_slot) -> commands data
       | _                                  -> failure 1

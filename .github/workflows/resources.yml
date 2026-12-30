@@ -90,11 +90,13 @@ jobs:
           seconds=null
           if [[ $NATIVE == success ]]; then
             programs=$(jq -Rse 'split("\n") | map(split(",") |
-              select(.[0] == "lyr" or .[0] == "rust" or .[0] == "go" or .[0] == "zig") |
+              select(.[0] == "lyr" or .[0] == "mix_full" or
+                     .[0] == "rust" or .[0] == "go" or .[0] == "zig") |
               {key: .[0], value: {
                 bytes: .[1]|tonumber, medianNs: .[2]|tonumber, minNs: .[3]|tonumber,
                 maxNs: .[4]|tonumber, peakKiB: (.[5]|if . == "NA" then null else tonumber end),
-                samples: .[6]|tonumber}}) | from_entries | select(.lyr)' reports/native.csv)
+                samples: .[6]|tonumber}}) | from_entries |
+              select(.lyr and .mix_full and all(.[]; .samples == 7))' reports/native.csv)
           fi
           if [[ $RESOURCES == success ]]; then
             rss=$(jq -s '{miss: .[0], hit: .[1]}' reports/{miss,hit}.rss)
@@ -105,17 +107,19 @@ jobs:
           fi
           jq --arg host "$host" --rawfile sizes "$WORK/workspace-tools.sizes.tsv" \
             --arg mix "$(git hash-object .x/bench/mix.lyr)" \
+            --arg mixFull "$(git hash-object .x/bench/mix_full.lyr)" \
             --arg dag "$(git hash-object .x/bench/scale.lyr)" \
             --argjson programs "$programs" --argjson buildKiB "$rss" --argjson seconds "$seconds" '
             .performance = {
               revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID, host: $host,
-              inputs: {mix: $mix, dag: $dag},
+              inputs: {mix: $mix, mixFull: $mixFull, dag: $dag},
               native: env.NATIVE, resources: env.RESOURCES, timing: env.TIMING,
               program: $programs.lyr, buildKiB: $buildKiB, seconds: $seconds,
               tools: ($sizes | split("\n") | map(select(length > 0) | split("\t") |
                 {name: .[2], bytes: .[0]|tonumber, limit: .[1]|tonumber}))
             } | if .performance.native == "success" then
-              .performance.peers = ($programs | del(.lyr))
+              .performance.full = $programs.mix_full |
+              .performance.peers = ($programs | del(.lyr, .mix_full))
             else . end' -c .work/progress.json > .work/measured.json
           mv .work/measured.json .work/progress.json
           # A missing or incompatible cache must not hide today's measurements.

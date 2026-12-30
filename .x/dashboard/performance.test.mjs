@@ -93,10 +93,37 @@ test('The language ratios use the Lyren median and skip missing compilers', asyn
   assert.match(await native.innerText(), /Rust.*6×/s)
 })
 
+test('Full and S0 times have separate baselines, source IDs and ratios', async t => {
+  const page = await open(t)
+  const full = (day, ms, id = 'd') => measurement(day, 40, {
+    inputs:{...current.performance.inputs, mixFull:id.repeat(40)},
+    full:sample(ms), peers:{rust:sample(2)}
+  })
+  await choose(page,'open',{...snapshot, ...full(30,3),
+    performanceHistory:[full(26,6),full(27,99,'e'),measurement(28,12)]})
+  const table = page.locator('.peers')
+  await table.getByText('Lyren full', {exact:true}).waitFor()
+  assert.match(await table.innerText(), /Lyren S0.*40 ms/s)
+  assert.match(await table.innerText(), /Rust.*1\.5×/s)
+  const chart = page.locator('.trend')
+  await page.getByLabel('Trend metric').selectOption('full')
+  assert.equal(await chart.locator('circle').count(), 2)
+  assert.match(await chart.innerText(), /6 ms → 3 ms.*−50%/s)
+  await page.getByLabel('Trend metric').selectOption('native')
+  assert.equal(await chart.locator('circle').count(), 4)
+  await choose(page,'compare',current)
+  await page.locator('[data-action=clear]').waitFor()
+  assert.doesNotMatch(await page.locator('.measures').innerText(), /−75%/)
+  await choose(page,'open',current)
+  await table.getByText('Lyren full', {exact:true}).waitFor({state:'detached'})
+  assert.match(await table.innerText(), /Lyren S0.*Rust.*6×/s)
+})
+
 test('Malformed peers and unbounded histories never replace the last good data', async t => {
   const page = await open(t)
   for (const patch of [
-    {peers:{rust:sample(-3)}}, {peers:{extra:sample(1)}}, {inputs:{mix:'bad'}}
+    {peers:{rust:sample(-3)}}, {peers:{extra:sample(1)}}, {inputs:{mix:'bad'}},
+    {full:sample(3)}, {full:sample(-3),inputs:{...current.performance.inputs,mixFull:'a'.repeat(40)}}
   ]) {
     await choose(page,'open',{...current,performance:{...current.performance,...patch}})
     await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
