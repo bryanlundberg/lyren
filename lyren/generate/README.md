@@ -322,7 +322,7 @@ constructor applies, `none`, `some 3` or `some (some 3)`, a result as `ok 7` or 
 "zero"`, a tuple as its parts between parentheses, `(74, (true, ()))` or `(3,)`, a
 record with its name and labels, `point (x 3, y 4)`, an array as its literal, and a sum
 in slots as its constructors apply, `cons (1, cons (2, nil))`, also in a part, as in
-`some (cons (4, nil))`, if each field is a sum or owns at most texts, as a
+`some (cons (4, nil))`, if each field is a sum, a box or owns at most texts, as a
 number, a record or a string does, but only after a success. `V` leaves the result of
 another type unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests
 `G`, `H` and `A` print no value, and their programs are the same as before `V` existed.
