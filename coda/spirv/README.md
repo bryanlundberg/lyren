@@ -138,7 +138,8 @@ values used across cases. Load the inputs before the stores so a swap works.
 This handles conditional latches, multiple back edges and early exits. See
 [examples](../../tests/compiler/coda/graph/modules/gpu_control.coda).
 There can be up to 16,384 reachable edges per function. Only launch kernels
-known to terminate on the supplied inputs. No trip bound is proved.
+known to terminate on the supplied inputs. The compiler proves no trip bound.
+A separate [experiment](trips.md) checks bounds against the Coda evaluator.
 
 [Layout](layout.lyr) assigns IDs in source order before [emission](body.lyr)
 in dominance order. In a native loop the back edge goes through a fresh continue block,
