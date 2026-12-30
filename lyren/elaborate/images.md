@@ -16,6 +16,9 @@ as `node_fact` in [arena.lyr](../syntax/arena.lyr) describes. The facts on
 the clauses of a [destructor](declarations.md#destructors) or a function
 that owns its input, the constructor applications and the calls that take
 each owner let the checker verify cleanup against resolved declarations.
+The `cleanup_factory` fact on a function's clauses marks an owning
+result, including a [returned input](owned_paths.md#return-and-branch).
+The input's duty passes to the result only on a successful return.
 A match on the preceding calls has a marked failure arm for the caller's
 `drop`. The checker and generator skip this arm when the error type is
 `never`. Two facts on `tree_try` distinguish the unconditional re-raise

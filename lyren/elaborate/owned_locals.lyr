@@ -30,8 +30,10 @@ let plan_cleanups : bytes -> u32 -> u32 -> u32 -> u32 :=
           let nominal := node_kind b (next_sibling b owner) = 7;
           let first   := first_child b unit;
           let _       := plan_inputs b unit first name owner nominal;
-          let _       := plan_results b unit first last name owner nominal;
-          plan_bindings b unit syntax_node_base last name owner nominal
+          // Mark a transferred argument before a discarded result wraps
+          // the call in a drop. A call can own both ends of the transfer.
+          let _ := plan_bindings b unit syntax_node_base last name owner nominal;
+          plan_results b unit first last name owner nominal
         );
       plan_cleanups b unit (next_sibling b node) last
     )
@@ -145,7 +147,7 @@ let final_construction : bytes -> u32 -> u32 -> u32 :=
     construction b tail owner
   )
 
-// A single clause that returns a fresh construction transfers its
+// A single clause that returns a fresh construction or its input transfers its
 // cleanup to the caller. Treat calls of that function as constructions.
 // A higher-order use has no such site and fails check_owner_sites.
 let plan_results : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
@@ -168,6 +170,8 @@ let returns_owner : bytes -> u32 -> u32 -> bool -> bool :=
       | _ when spells_short b bound 4 (packed 109 97 105 110) -> false
       | _ when 0 < node_kind b signature - tree_signature     -> false
       | _ when 0 < node_kind b clauses - tree_clauses         -> false
+      | _ when node_fact b clauses = cleanup_factory ->
+        same_owner b (cleanup_receiver b signature) owner
       | _ when 0 < node_fact b clauses -> false
       | _ -> (
         let arrow  := written_arrow b (first_child b signature);
@@ -404,30 +408,17 @@ let future_site : bytes -> u32 -> u32 -> u32 :=
     )
     | _                                     -> 0
 
+let captured_by : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b call arg owner -> match returns_name b 0 arg owner with
+    | true  -> call
+    | false -> 0
+
 let grouped_site : bytes -> u32 -> u32 -> u32 :=
   | b arg owner -> match arg with
     | 0 -> 0
     | _ -> match future_site b arg owner with
       | 0    -> grouped_site b (next_sibling b arg) owner
       | site -> site
-
-let captured_by : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b call arg owner -> match true with
-    | _ when same_owner b arg owner -> call
-    | _ when opposite (node_kind b arg = tree_sequence) -> 0
-    | _ when 0 < node_detail b arg -> 0
-    | _ when capture_result b (first_child b arg) owner -> call
-    | _                                                 -> 0
-
-// Calls before the return can suspend or fail. They cannot shadow the
-// captured name. Until the return the future itself holds the duty.
-let capture_result : bytes -> u32 -> u32 -> bool :=
-  | b step owner -> match true with
-    | _ when step = 0                -> false
-    | _ when next_sibling b step = 0 -> same_owner b (input_place b step) owner
-    | _ when node_kind b step = tree_apply ->
-      capture_result b (next_sibling b step) owner
-    | _                                    -> false
 
 // link is the address of the first step after acquisition, either the
 // sibling of a local binding or the first step of a function's body.

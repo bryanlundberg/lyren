@@ -1,0 +1,620 @@
+// RUN.UNIT - chapters 26, 28 and 29. A call takes its input on entry
+// and hands it back to its caller only on success.
+
+// A resumed call leaves its argument with the caller.
+let returned_parameter := (
+  id := "RUN.UNIT.873",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The callee finishes its defer before handing the owner back.
+let deferred_return := (
+  id := "RUN.UNIT.874",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An unnamed argument survives suspension in the callee.
+let direct_argument := (
+  id := "RUN.UNIT.875",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := keep (file 3)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An ignored result is destroyed before the next statement.
+let discarded_result := (
+  id := "RUN.UNIT.876",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let _ := keep (file 3)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Discarding the result does not restore the original binding.
+let discarded_transfer := (
+  id := "RUN.UNIT.877",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let _ := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The caller still has the duty during a pause before the call.
+let earlier_turn := (
+  id := "RUN.UNIT.878",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        give_turn ()
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cancellation drops the argument before the winner is observed.
+let cancelled_callee := (
+  id := "RUN.UNIT.879",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failed call unwinds its input before the attempt returns.
+let failed_return := (
+  id := "RUN.UNIT.880",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        give_turn ()
+        fail true
+        f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let y := keep (file 3)
+          u32 1
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The same owner crosses two calls and two suspensions.
+let second_transfer := (
+  id := "RUN.UNIT.881",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        let z := keep y
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The callee runs deferred work before dropping its argument.
+let cancelled_defer := (
+  id := "RUN.UNIT.882",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The caller gets both inputs back from a task and a local future.
+let joined_transfers := (
+  id := "RUN.UNIT.883",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := with scope
+          let t := spawn (future (keep (file 3)))
+          (join (t, future (keep (file 4)))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 4", "closed 3"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A cancellation before the call leaves cleanup to the caller.
+let cancelled_caller := (
+  id := "RUN.UNIT.884",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let a := future (
+          let x := file 3;
+          give_turn ();
+          let z := keep x;
+          u32 2
+        )
+        let y := (race (a, future (u32 3))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure before the call leaves cleanup to the caller.
+let failed_caller := (
+  id := "RUN.UNIT.885",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let x := file 3
+          give_turn ()
+          fail true
+          let y := keep x
+          u32 1
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A direct transfer without a pause needs no cleanup effect.
+let immediate_return := (
+  id := "RUN.UNIT.886",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file :=
+      | f -> f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A possible cancellation charges the destructor even on a transfer.
+let missing_cancel_effect := (
+  id := "RUN.UNIT.887",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := keep (file 3)
+        log "returned"
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 8, text := ":"),
+    message := "Cancellation of keep can log while dropping f.",
+  ),
+)
+
+// The caller must use the new binding.
+let moved_argument := (
+  id := "RUN.UNIT.888",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        drop x
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 17, text := "x"),
+    message := "The call took x.",
+  ),
+)
+
+// The returned owner can only be dropped once.
+let moved_result := (
+  id := "RUN.UNIT.889",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := keep (file 3)
+        drop y
+        drop y
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 17, text := "y"),
+    message := "The first drop already consumed y.",
+  ),
+)
+
+// An explicit drop in the callee rules out the transfer.
+let moved_parameter := (
+  id := "RUN.UNIT.890",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        drop f
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 12, text := "f"),
+    message := "The callee already dropped f.",
+  ),
+)

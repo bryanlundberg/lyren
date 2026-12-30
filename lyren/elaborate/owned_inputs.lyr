@@ -46,6 +46,45 @@ let input_clauses : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+// The parameter itself can be the returned owner. Only cross calls and
+// written defers, which cannot rebind the name. A trailing semicolon
+// would return unit. The checker verifies the declared input and result.
+let returns_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b unit span binder body -> (
+    let signature := next_sibling b (bound_pattern b span);
+    match true with
+      | _ when lone_hole b binder -> false
+      | _ when opposite (node_kind b signature = tree_signature) -> false
+      | _ -> (
+        let input  := cleanup_receiver b signature;
+        let result := given_type b (next_sibling b input) 0;
+        match same_owner b result input with
+          | false -> false
+          | true  -> returns_name b unit (input_place b body) binder
+      )
+  )
+
+// The same search recognizes the result of a future. With no unit
+// supplied, stop at every binding, including a written defer.
+let returns_name : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b unit part binder -> match true with
+    | _ when same_owner b part binder -> true
+    | _ when opposite (node_kind b part = tree_sequence) -> false
+    | _ when 0 < node_detail b part -> false
+    | _ -> returns_binding b unit (first_child b part) binder
+
+let returns_binding : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b unit step binder -> match true with
+    | _ when step = 0                -> false
+    | _ when next_sibling b step = 0 -> same_owner b (input_place b step) binder
+    | _ when node_kind b step = tree_apply ->
+      returns_binding b unit (next_sibling b step) binder
+    | _ when unit = 0 -> false
+    | _ when opens_rest b step unit -> match kept_by b (local_source b step) unit with
+      | 0 -> false
+      | _ -> returns_binding b unit (next_sibling b step) binder
+    | _                             -> false
+
 // An ignored input needs a name until the call of drop. Include the
 // clause's bar and the pattern in its spelling, which no user name has.
 let plan_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
@@ -57,14 +96,21 @@ let plan_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
     let prior    := match node_kind b slot with
       | 15 -> slot
       | _  -> patterns;
-    let _ := put (b, clauses + 3, cleanup_input);
-    let _ := match lone_hole b binder with
-      | false -> 0
-      | true  -> (
-        let _ := store_word b (binder + 4) (node_start b clause);
-        store_word b (binder + 8) (node_end b patterns)
-      );
-    follow_body b unit name binder span prior nominal
+    let returns := match nominal with
+      | false -> false
+      | true  -> returns_input b unit span binder (next_sibling b prior);
+    match returns with
+      | true  -> put (b, clauses + 3, cleanup_factory)
+      | false -> (
+        let _ := put (b, clauses + 3, cleanup_input);
+        let _ := match lone_hole b binder with
+          | false -> 0
+          | true  -> (
+            let _ := store_word b (binder + 4) (node_start b clause);
+            store_word b (binder + 8) (node_end b patterns)
+          );
+        follow_body b unit name binder span prior nominal
+      )
   )
 
 // When the final expression branches on a name, the decision itself
@@ -144,7 +190,7 @@ let cleanup_target : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
         let target := input_target b (first_child b unit) head owner;
         match target with
           | 0 -> holder_code b head nominal
-          | _ -> target
+          | _ -> cleanup_transfer
       )
   )
 
@@ -170,9 +216,7 @@ let input_target : bytes -> u32 -> u32 -> u32 -> u32 :=
       let bound := bound_pattern b node;
       match same_owner b bound head with
         | false -> input_target b (next_sibling b node) head owner
-        | true  -> match input_clauses b bound owner with
-          | 0 -> 0
-          | _ -> cleanup_transfer
+        | true  -> input_clauses b bound owner
     )
 
 // An intervening call may read the owner. Only cross statements that
@@ -209,15 +253,23 @@ let transfer_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let action := match found % 2 with
       | 0 -> cleanup_transfer
       | _ -> cleanup_holder;
-    let first := load_word b link;
-    let next  := next_sibling b prior;
-    let call  := explicit_cleanup b unit next;
+    let first   := load_word b link;
+    let next    := next_sibling b prior;
+    let call    := explicit_cleanup b unit next;
+    let ty      := cleanup_receiver b (next_sibling b name);
+    let target  := input_target b (first_child b unit) (first_child b call) ty;
+    let returns := match target with
+      | 0 -> false
+      | _ -> node_fact b target = cleanup_factory;
     let start := node_start b first;
     let at    := node_start b call;
     let end   := node_end   b call;
     match true with
       | _ when opens_rest b next unit ->
         before_deferred_call b link first prior next call
+      // A call that hands its input back must remain visible to
+      // plan_results. The caller owns the input until the call begins.
+      | _ when returns          -> put (b, call + 3, action)
       | _ when tight b 21 start -> 0
       | _ -> (
         let group := cleanup_steps b first prior;

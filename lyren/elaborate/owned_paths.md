@@ -29,6 +29,17 @@ effects and the order of cleanup in a task and a local future.
 Passing the function as a value, returning a local through an arbitrary
 expression and returning an owner from `main` have no such plan.
 
+An unguarded unary function can also return its own nominal input.
+[owned_inputs.lyr](owned_inputs.lyr) follows the name across calls and
+written defers that cannot shadow it. Before entry the caller owns the
+argument. A failure or cancellation in the call unwinds the callee's
+input after its deferred work. A successful return moves the input into
+the result, including when the caller drops that result immediately.
+The possibility of cancellation charges the input's destructor effects
+at a pause even when the normal path transfers the input.
+[RUN.UNIT.873–890](../.x/tests/evaluation/units/returned_inputs.lyr)
+check both sides of the call and a join of a task and a local future.
+
 A local `future` can end with the same construction of a nominal owner.
 The prelude check distinguishes this from a call of a local named `future`.
 An unpolled future owns its captures but has no result to drop. A task can
