@@ -97,7 +97,10 @@ gives only `src/lib/c.lyr`. To find all three files use `fs.glob "**/*.lyr" "src
   for any text, even the empty text. Every other character stands for itself.
 - Each `/` starts another name. Only a matching directory can supply it. The search
   takes names from `read_dir`, which leaves out `.` and `..`. An empty part, as in
-  `/lib`, `lib//a` or `lib/`, matches no name. Names that start with a dot count.
+  `/lib`, `lib//a` or `lib/`, matches no name. Even after `**`, an empty part
+  [limits the search](../../../tests/next/fs/empty_parts.run) to the starting
+  directory. Errors reading that directory still count. Names that start with a dot
+  count too.
 - A whole part `**` takes any number of directories, even zero. At the end it takes
   at least one name, so `lib/**` gives everything below `lib` and leaves out `lib`
   itself. The two stars of `a**` stay within one name. These are the rules for
