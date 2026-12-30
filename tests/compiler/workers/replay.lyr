@@ -15,6 +15,7 @@ let env.deps.driver.native.host.(exited, failed, signaled, spawn, wait_process)
 let env.package.compiler.native.checks.(checked, require, show, unexpected, digits)
 let env.package.compiler.native.checks.(expect, path_arg, save)
 let env.package.compiler.native.elf.(inspect, word)
+let env.package.compiler.native.programs.(from_system)
 let env.package.compiler.native.run.(make_program, run)
 let env.package.compiler.native.texts.(slice)
 let env.package.compiler.native.units.(append_files, join_unit, path_args)
@@ -211,7 +212,7 @@ let closed_at : u32 -> (bytes, u32, bytes, bytes, bytes) :=
 
 // The first of the arguments is $0 of the script.
 let shell : bytes -> argv -> argv :=
-  | script args -> arg ("/bin/sh", arg ("-c", arg (script, args)))
+  | script args -> from_system "/bin/sh" (arg ("-c", arg (script, args)))
 
 let system_of : bytes -> system :=
   | exe -> (
@@ -265,13 +266,17 @@ let check_shell : bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
 // The address space has room for three blocks, so a hundred spawns must not
 // keep any. Root has no limit on threads.
 let check_denied : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir exe mode output -> match exit_of dir "test \"$(id -u)\" = 0" with
+  | dir exe mode output -> (
+    let user := "uid=$(id -u) || exit 2; test \"$uid\" = 0";
+    match exit_of dir user with
       | 0 -> show "skipped the spawns that fail in clone, which root can do\n"
-      | _ -> (
-        let limits := "exec /usr/bin/prlimit --nproc=1 --as=5222400 ";
+      | 1 -> (
+        let limits := "exec prlimit --nproc=1 --as=5222400 ";
         let script := append_bytes limits (append_bytes "\"$0\" " mode);
         check_shell dir exe script 0 output
       )
+      | n -> unexpected user " exit " n
+  )
 
 let exit_of : bytes -> bytes -> u32 :=
   | dir script -> (

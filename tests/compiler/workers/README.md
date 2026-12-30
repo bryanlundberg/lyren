@@ -47,6 +47,13 @@ nothing of the blocks may remain. A Mac has no such limits. Root is free of the
 one on threads, which the suite says, and `qemu-x86_64` ignores the one on
 memory. So all rows need a user on a Linux kernel for x86-64.
 
+The shell of suite 60 gets the [runner’s search path](../native/programs.lyr).
+On Linux include `id` and the `prlimit` command from util-linux on that path.
+To check lookup on a non-root run, put a wrapper for `prlimit` first on the
+path. Have it log its arguments to a separate file and execute the real tool.
+Expect `--nproc=1 --as=5222400` for both `denied` and `mixed 4 2`. A missing
+`id` must fail the check. Only a successful `id -u` reporting 0 skips it.
+
 [lifted.lyr](lifted.lyr) runs the modes once more with the [packaged
 tools](../../../lyren/generate/program.md#packaged-tools), from the process linker and from
 [Coda](../../../coda/arch/x64/README.md#workers), and teams.lyr, primes.lyr and copy.lyr as
