@@ -16,12 +16,17 @@ too, so `(o : comptime option u32)` needs none.
 ```lyren
 let env.core.num.(u32)
 
-let scale :=
-  | (n : comptime u32) (x : u32) : u32 -> x * n
+let scale : comptime u32 -> u32 -> u32 :=
+  | n x -> x * n
 
 let main : () -> u32 :=
   | () -> scale (comptime (u32 2 + 3)) 6
 ```
+
+This returns 30, just as `let scale := | (n : comptime u32) (x : u32) -> x * n`
+does. The signature gives the input its mark. [Both filters](domains.lyr)
+follow the same arrows past the implicit inputs. See
+[EFF.STAGE.671–674](../.x/tests/effects/staging/known.lyr).
 
 **The checker holds no evaluator.** The [reference evaluator](../interpret/)
 that runs the unit also gives these values, between the checks and what
@@ -60,9 +65,12 @@ it.
   last of them may wait, as in `let quadruple := scale 4`. Any other use of
   such a function, as its bare name, is `unsupported expression`, since its
   type does not say what it asks of a call.
-- A comptime input anywhere but in the one clause of a declared function
-  without a signature is `unsupported binder`. So is a part of a product,
-  which has no argument of its own.
+- A declaration needs one clause after [joining patterns](arms.lyr). Write
+  `comptime t` directly before the arrow of a value input, or annotate a
+  binder in a declaration without a signature. A clause annotation cannot
+  add or hide the stage of its signature. A marked domain past the last
+  input, or a part of a product without its own argument, is
+  `unsupported binder`. A higher-order input cannot carry this demand.
 - [Braces](declarations.md#higher-kinds) of a call hold types and fill no
   input, so `scale {a := u8} 4 x` gives `n` the 4. A type parameter is no value
   of the program, and `comptime e` may name it. A `comptime` inside braces is

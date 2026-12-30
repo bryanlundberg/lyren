@@ -176,22 +176,44 @@ let staged_inputs : bytes -> bytes -> u32 -> u32 :=
       | _                              -> first
   )
 
-// A comptime input belongs to the one clause of a declared function without
-// a signature, so that a name of the function tells its calls what they
-// need. The other places wait for function types that say so.
+// The name of a declared function must tell a call which of its inputs
+// are known at build time. A signature can supply the mark, but the
+// clause that the call sees has to keep it.
 let place_stage : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e g list clause -> (
-    let staged   := staged_from b (first_child b (first_child b clause));
-    let index    := load_word g 16;
-    let declared := match true with
-      | _ when 0 < list - declaration_value e index -> false
-      | _ when 0 < declaration_signature b (declaration_name e index) -> false
-      | _ -> 0 < only_clause b list;
-    match staged with
-      | 0               -> 0
-      | _ when declared -> 0
-      | _               -> unsupported e missing_binder_type (node_start b staged)
+    let inputs  := first_child b (first_child b clause);
+    let index   := load_word g 16;
+    let problem := match true with
+      | _ when load_word e 28 = 0 -> 0
+      | _ when 0 < list - declaration_value e index -> staged_from b inputs
+      | _ when only_clause b list = 0               -> staged_from b inputs
+      | _ -> match declaration_signature b (declaration_name e index) with
+        | 0   -> 0
+        | sig -> unmatched_stage b inputs (first_child b sig);
+    match problem with
+      | 0 -> 0
+      | _ -> unsupported e missing_binder_type (node_start b problem)
   )
+
+// A typed pattern can hide the signature's mark or add one of its own.
+// A domain beyond the clause inputs has no argument to check either.
+let unmatched_stage : bytes -> u32 -> u32 -> u32 :=
+  | b pattern ty -> match explicit_arrow b ty with
+    | 0     -> staged_from b pattern
+    | arrow -> (
+      let domain := first_child b arrow;
+      let after  := next_sibling b domain;
+      let next   := next_sibling b pattern;
+      let stage  := stage_mark b domain;
+      match true with
+        | _ when pattern = 0 -> match stage with
+          | 0 -> unmatched_stage b 0 after
+          | _ -> domain
+        | _ when braced b pattern -> unmatched_stage b next ty
+        | _ when stage = stage_mark b (input_type b pattern) ->
+          unmatched_stage b next after
+        | _                                                  -> pattern
+    )
 
 // A call gives every comptime input its argument. The inputs after the last
 // of them may wait, as x does in let double := scale 2.
