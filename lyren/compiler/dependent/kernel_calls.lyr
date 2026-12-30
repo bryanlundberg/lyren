@@ -205,37 +205,26 @@ let compare_direct : bytes -> u32 -> u32 -> bool :=
 let {super} same_parameter_arrows : bytes -> u32 -> u32 -> bool :=
   | b x y -> match tag_of b (second b x) with
     | 3 when tag_of b (second b y) = 3 ->
-      parameter_arrows b (first b x) (third b x) (first b y) (third b y)
+      match parameter_inputs b (first b x) (third b x) 0 with
+        | 0 -> false
+        | n -> n = parameter_inputs b (first b y) (third b y) 0
     | _                                -> false
 
-let parameter_arrows : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b p x q y -> match tag_of b x with
-    | 1 when x = p -> match tag_of b y with
-      | 1 -> y = q
-      | _ -> false
-    | 11 when tag_of b y = 11 -> match same_parameter_inputs b p x q y with
-      | true  -> parameter_arrows b p (third b x) q (third b y)
-      | false -> false
-    | _                       -> false
-
-let same_parameter_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b p x q y -> match parameter_input b p x with
-    | false -> false
-    | true  -> match parameter_input b q y with
-      | false -> false
-      | true  -> arena.braces b (first b x) = arena.braces b (first b y)
-
-// A later key must not capture p. Require descending bodies even in
-// damaged evidence, and leave every written usage to same_input.
-let parameter_input : bytes -> u32 -> u32 -> bool :=
-  | b p x -> match second b x with
-    | domain when domain = p -> match first b x with
-      | key when key = p -> false
-      | key when second b key = 0 -> match tag_of b key with
-        | 1 -> third b x < x
-        | _ -> false
-      | _                         -> false
-    | _                      -> false
+// Count only explicit, unrestricted arrows. A later key must not
+// capture p. Descend strictly even when checking damaged evidence.
+// Zero leaves conversion to the ordinary path.
+let parameter_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p x n -> match tag_of b x with
+    | 1 when x = p -> n
+    | 11 when second b x = p -> match first b x with
+      | key when key = p                -> 0
+      | key when 0 < second b key       -> 0
+      | key when 0 < arena.braces b key -> 0
+      | key when tag_of b key = 1 -> match third b x with
+        | body when body < x -> parameter_inputs b p body (n + 1)
+        | _                  -> 0
+      | _                         -> 0
+    | _                      -> 0
 
 // Eta for functions (spec 12). Exactly one side is a clause. Both
 // terms have the same type, so the clause gives the input domain.
@@ -497,8 +486,7 @@ let {super} extend_binder : bytes -> u32 -> u32 -> u32 :=
 
 let verify_binder_usage : bytes -> u32 -> u32 -> u32 :=
   | b scope term -> match tag_of b term with
-    | 11 -> check_usage b scope (second b (first b term))
-    | 12 -> check_usage b scope (second b (first b term))
+    | k when k - 11 < 2 -> check_usage b scope (second b (first b term))
     | 17 -> match second b (first b term) with
       | 0 -> 0
       | _ -> kernel.invalid_evidence b
