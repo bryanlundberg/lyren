@@ -226,33 +226,35 @@ let compare_chain : bytes -> u32 -> u32 -> u32 -> u32 -> chain_verdict :=
   | b left x right y -> (
     let p := first b x;
     let q := first b y;
-    let (u, v) := outer_keys b left x right y 0 0;
+    let (u, v, first_use) := outer_keys b left x right y 0 0;
     match check_chain b p (third b x) q (third b y) (u, v, 0, 0) with
       | chain_decided same -> chain_decided same
       | open_chain -> match u with
         | 0 -> open_chain
         | _ -> (
-          let (r, s) := outer_keys b left x right y u v;
+          let (r, s, next_use) := outer_keys b left x right y u v;
           match r with
             | 0 -> open_chain
+            | _ when first_use = next_use -> open_chain
             | _ -> check_chain b p (third b x) q (third b y) (u, v, r, s)
         )
   )
 
-// Only a common variable can justify using these keys throughout the
-// chain. same_keys checks that no intervening binder captures them.
-let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+// Keep the shared variable as well as its two keys. Different keys
+// can refer to the same variable in the opening environments.
+let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32) :=
   | b left x right y skip other -> match left with
-    | 0 -> (0, 0)
+    | 0 -> (0, 0, 0)
     | _ -> (
       let (u, a) := chain_usage b left (first b x) (third b x) skip;
       let (v, c) := chain_usage b right (first b y) (third b y) other;
       match a with
-        | 0 -> (0, 0)
+        | 0 -> (0, 0, 0)
         | _ when a = c -> match tag_of b a with
-          | 1 -> (u, v)
-          | _ -> (0, 0)
-        | _            -> (0, 0)
+          | 1 -> (u, v, a)
+          | _ -> (0, 0, 0)
+        | _            -> (0, 0, 0)
     )
 
 // Resolve one usage per side, respecting shadowing by the type parameter.
@@ -279,11 +281,11 @@ let check_chain : bytes -> u32 -> u32 -> u32 -> u32 ->
   (u32, u32, u32, u32) -> chain_verdict :=
   | b p x q y keys -> match tag_of b x with
     | kind when chain_step kind -> (
-      let domain := match true with
-        | _ when 0 < kind - tag_of b y -> open_chain
-        | _ when same_keys b kind p x q y keys ->
-          compare_leaf b p (second b x) q (second b y)
-        | _                                    -> open_chain;
+      let domain := match compare_keys b kind p x q y keys with
+        | open_chain -> open_chain
+        | chain_decided same -> match same with
+          | false -> chain_decided false
+          | true  -> compare_leaf b p (second b x) q (second b y);
       match domain with
         | open_chain -> open_chain
         | chain_decided same -> match same with
@@ -311,47 +313,59 @@ let chain_step : u32 -> bool :=
   | 46 -> true
   | _  -> false
 
-// As in same_input, braces must agree and only pair labels are significant.
-// Require strictly older tails even on damaged evidence.
 let {super} same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
   (u32, u32, u32, u32) -> bool :=
+  | b form p x q y keys -> match compare_keys b form p x q y keys with
+    | chain_decided same -> same
+    | open_chain         -> false
+
+// As in same_input, braces must agree and only pair labels are significant.
+// Require strictly older tails even on damaged evidence.
+let compare_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32) -> chain_verdict :=
   | b form p x q y keys -> (
     let (u, v, r, s) := keys;
     let left  := first b x;
     let right := first b y;
     match true with
-      | _ when left = p               -> false
-      | _ when right = q              -> false
-      | _ when left = u               -> false
-      | _ when right = v              -> false
-      | _ when left = r               -> false
-      | _ when right = s              -> false
-      | _ when x < third b x + 1      -> false
-      | _ when y < third b y + 1      -> false
-      | _ when 0 < tag_of b left - 1  -> false
-      | _ when 0 < tag_of b right - 1 -> false
+      | _ when 0 < form - tag_of b y  -> open_chain
+      | _ when left = p               -> open_chain
+      | _ when right = q              -> open_chain
+      | _ when left = u               -> open_chain
+      | _ when right = v              -> open_chain
+      | _ when left = r               -> open_chain
+      | _ when right = s              -> open_chain
+      | _ when x < third b x + 1      -> open_chain
+      | _ when y < third b y + 1      -> open_chain
+      | _ when 0 < tag_of b left - 1  -> open_chain
+      | _ when 0 < tag_of b right - 1 -> open_chain
       | _ when arena.braces b left = arena.braces b right ->
-        same_marks b form left right keys
-      | _                                                 -> false
+        compare_marks b form left right keys
+      | _                                                 -> open_chain
   )
 
-let same_marks : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> bool :=
+let compare_marks : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) ->
+  chain_verdict :=
   | b form p q (u, v, r, s) -> match form with
-    | 11 when second b p = u -> second b q = v
-    | 11 when second b p = r -> second b q = s
-    | 11 -> same_usage b (second b p) (second b q)
-    | _  -> substitution.same_labels b p q
+    | 11 -> match mark_id b (second b p) u r with
+      | 0 -> open_chain
+      | x -> match mark_id b (second b q) v s with
+        | 0 -> open_chain
+        | y -> chain_decided (x = y)
+    | _ when substitution.same_labels b p q -> chain_decided true
+    | _                                     -> open_chain
 
-// A missing usage has no node. Only literal zero and one are closed.
-// Even a shared variable may open differently in the two environments.
-let same_usage : bytes -> u32 -> u32 -> bool :=
-  | b x y -> match x with
-    | 0 -> y = 0
-    | _ when tag_of b x = 2 -> match tag_of b y with
-      | 2 when 1 < first b x         -> false
-      | 2 when first b x = first b y -> third b x + third b y = 0
-      | _                            -> false
-    | _                     -> false
+// Zero means unknown. Absence, each distinct opened variable and the
+// literals 0 and 1 have separate identities. A free key needs conversion.
+let mark_id : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x u r -> match x with
+    | 0            -> 1
+    | _ when x = u -> 2
+    | _ when x = r -> 3
+    | _ when tag_of b x = 2 -> match third b x with
+      | 0 when first b x < 2 -> 4 + first b x
+      | _                    -> 0
+    | _                     -> 0
 
 // Eta for functions (spec 12). Exactly one side is a clause. Both
 // terms have the same type, so the clause gives the input domain.

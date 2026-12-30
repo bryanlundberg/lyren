@@ -283,6 +283,12 @@ as the last input on both sides, compares equal. Opening a type
 parameter gives a fresh variable distinct from every primitive. A free
 key may still need substitution.
 
+Cases `211–214` change the last usage to the second variable, zero,
+one or unrestricted. Each differs from the first variable even with
+only six records available. Case `215` repeats the change of variable
+from `211` with both pairs of keys bound to the same fresh variable.
+It allows ordinary conversion and requires equality.
+
 For the larger check use
 `let step := | (q t : usage) (a : type 0) (b : type 0) : type 0 -> ((x @ q : a) -> (y @ t : a) -> b)`.
 With the eight applications of `twice` around `(step q t a)` and
@@ -298,6 +304,10 @@ Replace the final `bool` in the left and right types with
 The first mismatch is now at input 1,028. Both check and export give
 `At input 1028, expected nat, found type parameter a.`
 Using `b` in place of `nat` restores agreement.
+Keep `b` and change just the last `@ r` to `@ s`, `@ 0`, `@ 1` or
+omit it. Both check and export give E38 on the first declaration
+even with 256 declarations. The two variables must open to distinct
+keys before a change from one to the other proves inequality.
 
 ### Nested function types
 
