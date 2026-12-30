@@ -280,6 +280,14 @@ question again, including any operand whose exact value is still in doubt. After
 boot, check [both limits, the retry and the branch facts](tests/budget.lyr) with
 `"$(cat .work/boot-path)" exec lyren/prove/tests/budget.lyr < /dev/null`.
 
+A later declaration can ask the same question with different step numbers.
+The prover keeps up to 37 short replay frames in 18,944 bytes for this unit.
+It compares the goal and every session command, including the facts. A match
+saves only the search. Tono replays the certificate, the independent replay
+checks it again and a recording still includes this frame. The usual 16
+steps for the session count. A collision, a frame too large for its row or
+less than a full search allowance takes the ordinary search path.
+
 ## Checks
 
 The cases for [indices](../.x/tests/types/arrays/proofs.lyr),

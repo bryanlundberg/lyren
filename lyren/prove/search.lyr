@@ -15,13 +15,25 @@ let env.package.session
 let env.package.session.(choice, every, linked)
 let env.package.terms
 
+// A bounded table of short replay frames belongs to this prover alone.
+// Each 512-byte row holds the command count before replay, the commands,
+// then command 12 with the goal, length and certificate. Zero marks a
+// vacant row. The marks of goals.lyr end just before this table.
+let frames_start := terms.region_end + steps.step_limit
+
+let frame_rows   := 37
+
+let frame_words  := 128
+
+let frame_size   := frame_words * 4
+
 // What the prover works in: its own tables, then the words of a session, the arena
 // and the output of Tono and the tables of the second replay.
 let {pub} prover := new (bytes, bytes, bytes, bytes, judge)
 
 let {pub} new_prover : u32 -> prover :=
   | _ -> (
-    let own      := alloc (terms.region_end + steps.step_limit);
+    let own      := alloc (frames_start + frame_rows * frame_size);
     let commands := alloc (terms.command_limit * 4 + 32);
     let arena    := alloc 163840;
     let output   := alloc 8272;
@@ -205,8 +217,68 @@ let {package} search : prover -> choice -> subject -> goal -> (finding, bool) :=
     (said, more)
   )
 
+// Leave a partial allowance to the usual search, including its cutoff
+// and retry rules. Allow four words for the count and replay header
+// in addition to the commands and certificate.
 let solve_session : prover -> u32 -> u32 -> u32 -> finding :=
   | tools term at left -> (
+    let prover (p, c, _, _, _) := tools;
+    let row := match true with
+      | _ when frame_words < at + 5   -> 0
+      | _ when left < step_limit_of p -> 0
+      | _ -> frames_start + frame_size * (frame_key c 0 at term % frame_rows);
+    let _ := put4 (p, 60, spent p + session_cost);
+    match row with
+      | 0 -> solve_new tools term at left row
+      | _ when same_goal p row c at term -> replay_again tools term at row
+      | _                                -> solve_new tools term at left row
+  )
+
+let frame_key : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | c i at key -> match i < at with
+    | false -> key
+    | true  -> frame_key c (i + 1) at (key * 31 + get4 (c, i * 4))
+
+// A collision is a miss. Compare every command, including the facts
+// and their identities. A cached answer never settles a question.
+let same_goal : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | p row c at term -> match get4 (p, row) = at with
+    | false -> false
+    | true  -> match get4 (p, row + at * 4 + 8) = term with
+      | true  -> same_commands p (row + 4) c (at * 4)
+      | false -> false
+
+let same_commands : bytes -> u32 -> bytes -> u32 -> bool :=
+  | p from c n -> match n with
+    | 0 -> true
+    | _ when get4 (p, from + n - 4) = get4 (c, n - 4) ->
+      same_commands p from c (n - 4)
+    | _                                               -> false
+
+// Ask Tono to replay instead of searching. A hit still costs a session,
+// must pass the independent replay, and writes its own frame.
+let replay_again : prover -> u32 -> u32 -> u32 -> finding :=
+  | tools term at row -> (
+    let prover (p, c, arena, output, _) := tools;
+    let len := get4 (p, row + at * 4 + 12);
+    let _   := copy_words p (row + 4 + at * 4) c (at * 4) (len + 3);
+    let _   := run_words arena c output (at + 3 + len);
+    match get4 (output, 4) with
+      | 12 when get4 (output, 8) = 0 ->
+        confirmed_by_both tools term at c (at + 3) len
+      | _                            -> dispute p
+  )
+
+let copy_words : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | src i dst j n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := put4 (dst, j, get4 (src, i));
+      copy_words src (i + 4) dst (j + 4) (n - 1)
+    )
+
+let solve_new : prover -> u32 -> u32 -> u32 -> u32 -> finding :=
+  | tools term at left row -> (
     let prover (p, c, arena, output, _) := tools;
     let _ := put4 (c, at * 4, 11);
     let _ := put4 (c, at * 4 + 4,  term);
@@ -214,12 +286,11 @@ let solve_session : prover -> u32 -> u32 -> u32 -> finding :=
     let _ := put4 (c, at * 4 + 12, left);
     let _ := put4 (c, at * 4 + 16, 0);
     let _ := run_words arena c output (at + 5);
-    let _ := put4 (p, 60, spent p + session_cost);
     match get4 (output, 4) with
       | 11 -> (
         let _ := put4 (p, 60, spent p + get4 (output, 16));
         match get4 (output, 8) with
-          | 1 -> confirmed_by_both tools term at
+          | 1 -> found_proof tools term at row (get4 (output, 12))
           | 2 -> has_model
           | 3 when left < step_limit_of p -> match get4 (output, 12) with
             | 1 -> cutoff p
@@ -229,19 +300,40 @@ let solve_session : prover -> u32 -> u32 -> u32 -> finding :=
       | _  -> nothing_found
   )
 
+// Retain only certificates that already passed both replays.
+let found_proof : prover -> u32 -> u32 -> u32 -> u32 -> finding :=
+  | tools term at row len -> (
+    let prover (p, c, _, output, _) := tools;
+    let said := confirmed_by_both tools term at output 5 len;
+    let _    := match said with
+      | follows -> match row with
+        | 0 -> 0
+        | _ when at + len + 4 < frame_words + 1 -> (
+          let end := row + 4 + at * 4;
+          let _   := copy_words c 0 p (row + 4) at;
+          let _   := put4 (p, end, 12);
+          let _   := put4 (p, end + 4, term);
+          let _   := put4 (p, end + 8, len);
+          let _   := copy_words output 20 p (end + 12) len;
+          put4 (p, row, at)
+        )
+        | _                                     -> 0
+      | _       -> 0;
+    said
+  )
+
 // This is the only place that takes a proof of Tono for one. The second replay reads
-// the same commands and the certificate behind the four words of the answer. If it does
-// not confirm the proof, one of the two is wrong, and nobody knows which. Then the goal
+// the same commands and certificate in both paths. If it does not confirm
+// the proof, one of the two is wrong, and nobody knows which. Then the goal
 // does not follow, and the unit gets no verdict but that, see disputed.
-let confirmed_by_both : prover -> u32 -> u32 -> finding :=
-  | tools term at -> (
-    let prover (p, c, _, output, second) := tools;
-    let stop := 5 + get4 (output, 12);
-    match replay.judged second c at term output 5 stop with
+let confirmed_by_both : prover -> u32 -> u32 -> bytes -> u32 -> u32 -> finding :=
+  | tools term at proof start len -> (
+    let prover (p, c, _, _, second) := tools;
+    match replay.judged second c at term proof start (start + len) with
       | confirmed -> (
         let _ := match get4 (p, 68) with
           | 0 -> 0
-          | _ -> write_frame c at term output (get4 (output, 12));
+          | _ -> write_frame c at term proof start len;
         follows
       )
       | refused   -> dispute p
@@ -250,14 +342,14 @@ let confirmed_by_both : prover -> u32 -> u32 -> finding :=
 
 // One frame of the session wire format: word count, session commands up to the
 // facts, then command 12 with the goal, certificate length and certificate words.
-let write_frame : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
-  | c at term output len -> (
+let write_frame : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | c at term proof start len -> (
     let _ := write_word (at + 3 + len);
     let _ := write_slice c 0 (at * 4);
     let _ := write_word 12;
     let _ := write_word term;
     let _ := write_word len;
-    write_slice output 20 (20 + len * 4)
+    write_slice proof (start * 4) ((start + len) * 4)
   )
 
 let write_word : u32 -> u32 :=
