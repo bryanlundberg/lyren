@@ -239,10 +239,25 @@ while i > 1 and decrement by two. The remaining factor for zero or
 one is one. Both cases leave the seed unchanged.
 This argument depends on wrapping arithmetic and absence of other effects.
 
+### Idle counted loops
+
 After invariant inputs go away, a loop may carry only its counter.
 Remove the canonical decrement-to-zero loop when its exit just returns
 a literal or a preheader value. A different step may fail to terminate.
 Keep a loop containing any check, charge or other additional operation.
+
+For ascending loops, reuse the [nested sum walk](box_sums.lyr) for
+one to eight index-only headers. Each starts at zero, tests i < n
+as unsigned and increments by exactly one. The bound is fixed during
+that loop. Even for the largest word, the final increment reaches n
+without wrapping. An inner loop can therefore use an enclosing index
+or its successor as a bound. Check the increment on a threaded edge
+just as on a separate latch.
+
+The outer exit must return a preheader value or an i32 literal.
+Remember that value until the walk proves termination and checks
+every block for effects. Only then copy the entry prefix and return
+the value directly. See the [idle nests](../../tests/compiler/coda/graph/forward.md#idle-nests).
 
 ### Replaying the comparison
 

@@ -2,7 +2,9 @@
 // or enclosing index bounds. Follow edges, independently of block order.
 // A header takes (index, sum). Its true edge enters the next loop
 // with (0, sum), or evaluates the innermost update. Its false edge
-// forwards the sum to the enclosing latch or returns it.
+// forwards the sum to the enclosing latch or returns it. If the inputs
+// pass removes the sum, require just the index at every level and
+// an exit value available independently of the nest.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -37,7 +39,7 @@ let plain : bytes -> u32 -> u32 -> bool :=
 
 let {pub} find : bytes -> u32 -> u32 -> u32 -> bool :=
   | b f count values -> match true with
-    | _ when 13 < count - 5 -> false
+    | _ when 14 < count - 4 -> false
     | _ when 128 < values   -> false
     | _ when misses (load4 b (code.results b f) = 1) -> false
     | _ -> (
@@ -78,8 +80,8 @@ let incremented : bytes -> u32 -> u32 :=
 // exits at n, even when n is the largest word.
 let latch : bytes -> u32 -> u32 -> bool :=
   | b end h -> match true with
-    | _ when misses (load b end = 23)                -> false
-    | _ when misses (load4 b (end + 2) = h + 131072) -> false
+    | _ when misses (load b end = 23) -> false
+    | _ when misses (load4 b (end + 2) = h + 65536 * load b (flow.start b h)) -> false
     | _ -> incremented b (load b (end + 6)) = flow.first_value b h
 
 // An inner limit can name any earlier axis. Every dependence
@@ -109,20 +111,21 @@ let bound : bytes -> u32 -> u32 -> bool :=
 let header : bytes -> u32 -> u32 -> u32 -> bool :=
   | b edge parent k -> (
     let h     := load b edge;
+    let arity := load b (edge + 2);
     let start := flow.start       b h;
     let at    := flow.ending      b h;
     let i     := flow.first_value b h;
     match true with
-      | _ when k = 8 -> false
-      | _ when h = 0 -> false
-      | _ when misses (load b (edge + 2) = 2)           -> false
-      | _ when misses (literal b (load b (edge + 4)) 0) -> false
-      | _ when misses (load4 b start = 2)               -> false
-      | _ when 0 < load b (start + 4)          -> false
-      | _ when misses (plain b (start + 6) at) -> false
-      | _ when misses (load b at = 24)         -> false
-      | _ when misses (load b (at + 4) = 1)    -> false
-      | _ when 1 < load4 b (at + 6)            -> false
+      | _ when k = 8         -> false
+      | _ when h = 0         -> false
+      | _ when 1 < arity - 1 -> false
+      | _ when misses (literal b (load b (edge + 4)) 0)    -> false
+      | _ when misses (load4 b start = arity)              -> false
+      | _ when 0 < load b (start + 2 * arity)              -> false
+      | _ when misses (plain b (start + 2 + 2 * arity) at) -> false
+      | _ when misses (load b at = 24)      -> false
+      | _ when misses (load b (at + 4) = 1) -> false
+      | _ when 1 < load4 b (at + 6)         -> false
       | _ -> (
         match stand.definition b (load b (at + 2)) with
           | d when misses (stand.is_operation b d 16) -> false
@@ -142,24 +145,35 @@ let header : bytes -> u32 -> u32 -> u32 -> bool :=
   )
 
 // Threading can turn a jump through a latch into an edge straight
-// back to the parent. Check both arguments on either path.
-let returning : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b exit parent s -> (
+// back to the parent. Require the same unit step on either path.
+// For an index-only nest, save the invariant return value in the
+// unused visit budget until all inner loops have been checked.
+let returning : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b exit parent arity s -> (
     let n   := load b exit;
     let end := flow.ending b n;
     match true with
       | _ when 0 < load b (exit + 2) -> match true with
         | _ when parent = 0 -> false
-        | _ when misses (load4 b exit = parent + 131072) -> false
-        | _ when misses (load b (exit + 6) = s)          -> false
-        | _ -> incremented b (load b (exit + 4)) = flow.first_value b parent
+        | _ when misses (load4 b exit = parent + 65536 * arity) -> false
+        | _ -> match arity with
+          | 2 when misses (load b (exit + 6) = s) -> false
+          | _ -> incremented b (load b (exit + 4)) = flow.first_value b parent
       | _ when 0 < load b (flow.start b n)               -> false
       | _ when misses (plain b (flow.start b n + 2) end) -> false
       | _ when parent = 0 -> match load4 b end with
+        | 65558 when arity = 1 -> (
+          let v := load b (end + 4);
+          let _ := store b (plan + 2) v;
+          match v < flow.first_value b 1 with
+            | true  -> true
+            | false -> stand.is_i32_literal b v
+        )
         | 65558 -> load b (end + 4) = s
         | _     -> false
-      | _ when latch b end parent -> load b (end + 8) = s
-      | _                         -> false
+      | _ when misses (latch b end parent) -> false
+      | _ when arity = 1 -> true
+      | _                -> load b (end + 8) = s
   )
 
 let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -167,6 +181,7 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let (body, exit) := match key with
       | 0 -> (other, first)
       | _ -> (first, other);
+    let arity  := load b (flow.start b h);
     let s      := flow.first_value b h + 1;
     let blocks := match load b (exit + 2) with
       | 0 -> 2
@@ -174,13 +189,14 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let left := load b (plan + 4);
     match true with
       | _ when left < blocks -> false
-      | _ when misses (returning b exit parent s) -> false
+      | _ when misses (returning b exit parent arity s) -> false
       | _ when left = blocks -> update b body h s
-      | _ when misses (load b (body + 2) = 2) -> false
-      | _ when misses (load b (body + 6) = s) -> false
+      | _ when misses (load b (body + 2) = arity) -> false
       | _ -> (
         let _ := store b (plan + 4) (left - blocks);
-        header b body h (k + 1)
+        match arity with
+          | 2 when misses (load b (body + 6) = s) -> false
+          | _                                     -> header b body h (k + 1)
       )
   )
 
@@ -193,7 +209,12 @@ let update : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when 0 < load b (flow.start b n) -> false
       | _ when misses (plain b (flow.start b n + 2) at) -> false
       | _ when misses (latch b at h) -> false
-      | _                            -> build b s (load b (at + 8))
+      | _ when load b (flow.start b h) = 1 -> (
+        let _ := store b plan 128;
+        let _ := store b (plan + 4) (input b (load b (plan + 2)));
+        true
+      )
+      | _                                  -> build b s (load b (at + 8))
   )
 
 // Sum 0..n-1 in the word ring. Halve the even factor first unless

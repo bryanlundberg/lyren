@@ -515,6 +515,23 @@ Keep loops with a check, a product using the carried value or a
 negative coefficient of the accumulator. See the
 [reduction rules](../../../../coda/graph/reduction.md#strictly-nested-bounds).
 
+## Idle nests
+
+In [idle_nests](modules/idle_nests.coda), `single` returns its second
+argument. In `stair` the inner loop exits straight to the outer header
+with the same i + 1 used as its bound. Keep the preheader product 3n.
+In `siblings` both inner loops run below i and exit through separate
+latches. The result is the literal −7. In `vanish` the product
+(j − j)(i + j) is zero. Folding it and removing invariant block
+inputs leaves only the indices. Check the [same output](modules/idle_nests_closed.coda)
+after isolated hoist and the full Wasm and AArch64 pipelines.
+
+The edits in [forwarding](forwarding.txt) keep a live exit index,
+non-unit steps, a stuck parent, checks and charges. In particular,
+stepping by two can skip the largest unsigned bound forever. Use
+the [termination proof](../../../../coda/graph/reduction.md#idle-counted-loops)
+before testing large inputs on the reduced code.
+
 ## Calls through parameters
 
 In [propagated_stores](modules/propagated_stores.coda), `relay` calls
