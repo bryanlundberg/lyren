@@ -589,8 +589,16 @@ B0 steps. On reaching that limit, `lyr check` reports E39 at the last declaratio
 the checker reached, or at the start of the unit if it reported none. Earlier
 declarations also spent part of the budget. The driver's private `P` request
 prints a decimal byte offset and LF before each declaration or group, then
-the usual `D` reply. Only a complete offset counts. A progress line says
+the checker's reply. Only a complete offset counts. A progress line says
 nothing about acceptance.
+
+On `P` (check), `L` (audit) and `E` (export), E39 can name the limit
+that stopped the check. Expression nesting counts the parser's open
+expressions. Call depth counts stack frames while walking a term. Proof
+records share space in the arena, so even a shallow expression can fill
+it. An export retains the imported proofs too. These details leave the
+code and byte offset unchanged. Raw `D` and `T` replies and the
+[batch protocol](requests.md) still give the plain code and offset.
 
 Display uses ellipses for large terms, long names and long numerals.
 When both function types exhaust their 32 preview nodes on nested inputs,

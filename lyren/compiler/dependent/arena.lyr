@@ -45,8 +45,7 @@ let {super} print_num : u32 -> u32 :=
     write (48 + n % 10)
   )
 
-// Inspect the editor's bounded prefix before imposing the parser limit.
-// A symbol can end past either limit.
+// Inspect the editor's bounded prefix first. A symbol can end past either limit.
 let {super} validate_source : bytes -> u32 -> u32 -> u32 :=
   | b i n -> match i with
     | _ when longest b < i        -> reject b 39 (longest b)
@@ -63,8 +62,7 @@ let longest : bytes -> u32 :=
     | 0 -> 65535
     | _ -> 1048575
 
-// Preserve the first error and clear lookahead. Failed projections
-// unwind through the null record, whose fields must stay zero.
+// Keep the first error. Clear lookahead and leave the null record intact.
 let {super} reject : bytes -> u32 -> u32 -> u32 :=
   | b reason pos -> match failed b with
     | true  -> 0
@@ -75,18 +73,15 @@ let {super} reject : bytes -> u32 -> u32 -> u32 :=
       0
     )
 
-// Tokens, depth and diagnostic codes fit in one byte. Keep their word
-// offsets so the editor and standalone filters can read the same header.
+// The editor and filters share this one-byte diagnostic code.
 let {super} failed : bytes -> bool :=
   | b -> 0 < get (b, 28)
 
 let {super} store32 : bytes -> u32 -> u32 -> u32 :=
   | b p n -> put4 (b, p, n)
 
-// One invocation arena. Word zero is the null tag. Registers hold the
-// lookahead kind, start, end, decimal value, allocation cursor and depth.
-// Source starts at 64, with a zero sentinel. Records start at 65620, or behind a
-// longer source at a whole number of records from there. All positions are byte offsets.
+// Source starts at byte 64 with a zero sentinel. Records start at 65620 or
+// a whole number of records later for longer sources. Positions count bytes.
 let {super} source : bytes -> u32 -> u32 :=
   | b i -> get (b, 64 + i)
 
@@ -114,15 +109,24 @@ let {super} symbol_width : bytes -> u32 -> u32 :=
 let {super} token : bytes -> u32 :=
   | b -> get (b, 4)
 
-// An expression nests 200 times at most, since the table of open blocks has room for
-// that many. The calls of the parser need less than the frames that a program has.
+// The table of open blocks has room for 200 nested expressions.
 let {super} nest : bytes -> u32 :=
   | b -> (
     let depth := get (b, 24);
     match depth < most_nested with
       | true  -> put (b, 24, depth + 1)
-      | false -> reject b 39 (here b)
+      | false -> exhausted b 1
   )
+
+// E39 has no type at 36. Record 63 preserves its detail at 40 for cli_error.
+let exhausted : bytes -> u32 -> u32 :=
+  | b detail -> match failed b with
+    | true  -> 0
+    | false -> (
+      let _ := store32 b 36 0;
+      let _ := store32 b 40 detail;
+      reject b 39 (here b)
+    )
 
 let {super} unnest : bytes -> u32 -> u32 :=
   | b result -> match get (b, 28) with
@@ -134,23 +138,20 @@ let {super} unnest : bytes -> u32 -> u32 :=
 
 let {super} walk_reserve := 40
 
-// Every walk over the parts of a term asks here before it goes deeper. No walk
-// nests more than 17 calls before it asks again, apart from those that follow the
-// inputs of one function, so 40 free ones are enough. At most 4,096 calls nest.
-// Give a number that is never zero and only grows on the way down.
+// Except across inputs of one function, walks ask again within 17 calls.
+// Keep 40 of 4096 frames free. Depth is positive and grows on descent.
 let {super} enter : bytes -> u32 :=
   | b -> (
     let free := slack ();
     match free < walk_reserve with
-      | true  -> reject b 39 (here b)
+      | true  -> exhausted b 3
       | false -> 4096 - free
   )
 
 let {super} here : bytes -> u32 :=
   | b -> load32 b 8
 
-// Every walk leaves as often as it enters, so this reads the code of the
-// error without a call.
+// Every walk leaves as often as it enters. Read the error without a call.
 let {super} leave : bytes -> u32 -> u32 :=
   | b result -> match get (b, 28) with
     | 0 -> result
@@ -211,7 +212,7 @@ let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let p := load32 b 20;
     match true with
       | _ when failed b          -> 0
-      | _ when blocks b < p + 20 -> reject b 39 (here b)
+      | _ when blocks b < p + 20 -> exhausted b 2
       | _ -> (
         let _ := store32 b 20 (p + 20);
         let _ := put (b, p, kind);
@@ -225,10 +226,8 @@ let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// The blocks that are open where the lexer reads, as steps.lyr keeps them, stand
-// before the buckets. The value of a declaration can stand in one block more than its
-// expressions. A record can end exactly here, so this stands a multiple of 20 bytes
-// behind the first one.
+// Open blocks precede the buckets. Allow one extra for a declaration.
+// A record can end here, a multiple of 20 bytes after the first record.
 let {super} blocks : bytes -> u32 :=
   | b -> match size b with
     | 3953292 -> 3896720
@@ -315,7 +314,7 @@ let {super} narrow : u32   := 964136
 
 let {super} most_blocks := 201
 
-let most_nested         := 200
+let {super} most_nested := 200
 
 // Keep the kernel obligation separate from the term tag. Byte two marks
 // braces on a binder. Reset both on every allocation because the editor

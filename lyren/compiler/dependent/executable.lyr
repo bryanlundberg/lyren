@@ -5,7 +5,7 @@
 // and the interpreter of Coda runs this tool with 13 at most.
 let env.memory := 13
 
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes)
@@ -16,7 +16,7 @@ let env.package.dependent.dialect.(dependent_source)
 let env.package.dependent.display.(display_type, mismatch, type_symbols, write_facts)
 let env.package.dependent.export.(write_export)
 let env.package.dependent.arena.(at_pos, first, second, third)
-let env.package.dependent.facts.(print_slice)
+let env.package.dependent.facts.(print_slice, print_text)
 let env.package.dependent.facts.(ingest, ingest_up_to)
 let env.package.dependent.specialize.(specialize)
 
@@ -79,7 +79,7 @@ let dependent_request : bytes -> u32 -> u32 -> u32 :=
       | 10 -> specialize b n false
       | _  -> declarations.check_all b n;
     match mode with
-      | _ when failed b -> cli_error b
+      | _ when failed b -> cli_error b (mode = 80)
       | 10              -> 0
       | 84 -> (
         let _ := write 68;
@@ -93,13 +93,28 @@ let dependent_request : bytes -> u32 -> u32 -> u32 :=
   )
 
 // A rejection prints its code, offset and any mismatch, then traps.
-let cli_error : bytes -> u32 :=
-  | b -> (
-    let _ := error_position (load32 b 28) (load32 b 32);
-    let _ := mismatch b;
+let cli_error : bytes -> bool -> u32 :=
+  | b explain -> (
+    let code := load32 b 28;
+    let _    := error_position code (load32 b 32);
+    let _    := match code with
+      | 39 when explain -> capacity_detail (load32 b 40)
+      | _               -> mismatch b;
     let _ := write 10;
     write 256
   )
+
+// P, L and E serve the CLI. Keep raw checks and facts byte-for-byte stable.
+// Only arena.exhausted sets a detail, retained through declaration recovery.
+let capacity_detail : u32 -> u32 :=
+  | 1 -> (
+    let _ := print_text " (expression nesting exceeds ";
+    let _ := arena.print_num arena.most_nested;
+    print_text " levels)."
+  )
+  | 2 -> print_text " (no space left for proof records)."
+  | 3 -> print_text " (call depth limit while traversing a term)."
+  | _ -> 0
 
 // The expanded preview of the facts adds each inferred zero.
 let expanded_facts : bytes -> u32 :=
@@ -121,7 +136,7 @@ let audit : bytes -> u32 -> u32 -> u32 :=
   | b unit n -> (
     let _ := check_policy_request b unit n;
     match failed b with
-      | true  -> cli_error b
+      | true  -> cli_error b true
       | false -> (
         let _ := rows b (type_symbols 0) (load32 b (arena.base b)) (load32 b 20);
         store32 b 60 0
@@ -134,7 +149,7 @@ let export_unit : bytes -> u32 -> u32 -> u32 :=
   | b unit n -> (
     let _ := check_policy_request b unit n;
     match failed b with
-      | true  -> cli_error b
+      | true  -> cli_error b true
       | false -> write_export b
   )
 
