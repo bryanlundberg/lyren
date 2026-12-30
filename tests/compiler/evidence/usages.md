@@ -275,6 +275,14 @@ Case `203` changes the last mark. Case `204` ends in `bool` on the left
 and `nat` on the right. Those primitives differ even with no space left
 after opening the two usage binders.
 
+Cases `205–210` also have just six records. The last input takes the
+parameter on the left and `nat` on the right in `205`, `bool` and the
+parameter in `206`, and `bool` and `nat` in `207`. Cases `208–209`
+move the first two differences to the result. Only `210`, with `bool`
+as the last input on both sides, compares equal. Opening a type
+parameter gives a fresh variable distinct from every primitive. A free
+key may still need substitution.
+
 For the larger check use
 `let step := | (q t : usage) (a : type 0) (b : type 0) : type 0 -> ((x @ q : a) -> (y @ t : a) -> b)`.
 With the eight applications of `twice` around `(step q t a)` and
@@ -284,6 +292,12 @@ from `bool` to `u32` gives E38, as does replacing `r s` with `r r`.
 The checker tries one pair of usage keys first. If a second pair resolves
 to another shared variable, it checks the chain again from the start
 for capture. Other unresolved cases use ordinary conversion.
+
+Replace the final `bool` in the left and right types with
+`((z @ q : a) -> bool)` and `((w @ r : nat) -> bool)` respectively.
+The first mismatch is now at input 1,028. Both check and export give
+`At input 1028, expected nat, found type parameter a.`
+Using `b` in place of `nat` restores agreement.
 
 ### Nested function types
 

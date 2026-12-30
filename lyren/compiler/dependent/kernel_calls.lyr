@@ -8,9 +8,7 @@ let env.package.dependent.faces
 let env.package.dependent.kernel
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance, project)
-let env.package.dependent.terms.(
-  both_primitive, fresh, primitive_type, same_constant_universe
-)
+let env.package.dependent.terms.(fresh, primitive_type, same_constant_universe)
 
 // Only consecutive calls in the same scope can reuse the head check and
 // its derived type. Each argument and result gets its own scratch space.
@@ -277,27 +275,36 @@ let {super} new_usage : bytes -> u32 -> u32 -> bool :=
     | true  -> false
     | false -> tag_of b key = 1
 
-// As in compare_bodies, distinct primitive results stay distinct under
-// every substitution. Other misses still need ordinary conversion.
 let check_chain : bytes -> u32 -> u32 -> u32 -> u32 ->
   (u32, u32, u32, u32) -> chain_verdict :=
   | b p x q y keys -> match tag_of b x with
-    | kind when 0 < kind - tag_of b y -> match both_primitive kind (tag_of b y) with
-      | true  -> chain_decided false
-      | false -> open_chain
-    | kind when chain_step kind  -> match same_keys b kind p x q y keys with
-      | false -> open_chain
-      | true  -> match same_leaf b p (second b x) q (second b y) with
-        | true  -> check_chain b p (third b x) q (third b y) keys
-        | false -> open_chain
-    | _ when same_leaf b p x q y -> chain_decided true
-    | _                          -> open_chain
+    | kind when chain_step kind -> (
+      let domain := match true with
+        | _ when 0 < kind - tag_of b y -> open_chain
+        | _ when same_keys b kind p x q y keys ->
+          compare_leaf b p (second b x) q (second b y)
+        | _                                    -> open_chain;
+      match domain with
+        | open_chain -> open_chain
+        | chain_decided same -> match same with
+          | false -> chain_decided false
+          | true  -> check_chain b p (third b x) q (third b y) keys
+    )
+    | _                         -> compare_leaf b p x q y
 
-let same_leaf : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+// Opening the two type parameters gives one fresh variable, distinct
+// from every primitive. Other variables may still need substitution.
+let compare_leaf : bytes -> u32 -> u32 -> u32 -> u32 -> chain_verdict :=
   | b p x q y -> match tag_of b x with
-    | _ when x = p -> y = q
-    | kind when primitive_type kind -> tag_of b y = kind
-    | _                             -> false
+    | _ when x = p -> match true with
+      | _ when y = q -> chain_decided true
+      | _ when primitive_type (tag_of b y) -> chain_decided false
+      | _                                  -> open_chain
+    | kind when primitive_type kind -> match tag_of b y with
+      | _ when y = q -> chain_decided false
+      | other when primitive_type other -> chain_decided (kind = other)
+      | _                               -> open_chain
+    | _                             -> open_chain
 
 let chain_step : u32 -> bool :=
   | 11 -> true
