@@ -407,9 +407,10 @@ let formatting : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 
     let explain := match full with
       | true  -> alloc 0
       | false -> prefix;
-    let result := match full with
-      | true  -> full_layout slot server label snapshot
-      | false -> analyze_source fmt label snapshot;
+    let position := match full with
+      | true  -> slot + 24
+      | false -> slot + 28;
+    let result := cached_layout position full fmt server label snapshot;
     match result with
       | rejected why  -> format_packet label 11 id snapshot (diagnostic explain why)
       | accepted laid -> match op with
@@ -424,18 +425,19 @@ let formatting : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 
         )
   )
 
-// fmt_next takes only the source text. Reuse its successful output,
-// never the edit or the result of checking a proposed range.
-let full_layout : u32 -> bytes -> bytes -> u32 -> outcome :=
-  | slot server label snapshot -> match load_word (scratch 0) (slot + 24) with
-    | 0    -> (
-      let result := next_on_text server label next_layout_tool 0 snapshot;
-      let _      := match result with
-        | accepted laid -> keep_cached (slot + 24) laid
-        | rejected _    -> 0;
-      result
-    )
-    | laid -> accepted laid
+// Each formatter reads only the source. Keep its output in a separate
+// slot since a configuration change can select the other dialect.
+let cached_layout : u32 -> bool -> bytes -> bytes -> bytes -> u32 -> outcome :=
+  | position full fmt server label snapshot ->
+    match load_word (scratch 0) position with
+      | 0    -> (
+        let result := layout_text full fmt server label snapshot;
+        let _      := match result with
+          | accepted laid -> keep_cached position laid
+          | rejected _    -> 0;
+        result
+      )
+      | laid -> accepted laid
 
 // An empty reply means the router could not isolate this selection.
 // The proposed snapshot, like the original, starts with a version stamp.

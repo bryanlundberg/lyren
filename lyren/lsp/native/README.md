@@ -438,10 +438,10 @@ scalars. Invalid UTF-8 takes precedence over the router's size error. A failed
 phase-one edit discards the whole batch.
 
 The [record store](../../build/native/records.lyr) holds packets in an anonymous
-file. The dense index retains seven offsets per open document: its URI, its
-snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialect
-that parsed, its tree image, local verdict and type marks. A seventh offset
-holds the full-dialect layout when available.
+file. The dense index reserves eight offsets per open document (32 bytes).
+It records the URI, snapshot and answer of `lyr lsp dialect`. Three offsets
+hold the tree image, local verdict and type marks of a full-dialect snapshot
+that parsed. The last two hold the full and S0 layouts when available.
 Folding, selection and quick fix
 requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
 symbols and other name requests to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
@@ -468,11 +468,12 @@ from disk, as [the import client](../../../tests/compiler/lsp/imports.lyr)
 checks by changing the module while the document has a typo. Closing the
 document discards its saved snapshot. Moving a slot updates its owner.
 
-Whole-document and range formatting can share a successful `fmt_next`
-result because its only input is the source text. Each reply uses the
-current request and version. Range formatting still projects the edit
-and checks the proposed text with the formatter. S0 formatting always
-uses its own filter.
+Whole-document and range formatting share a successful result for the same
+snapshot and dialect. Each formatter reads only the source. Two separate
+handles keep the S0 and full layouts apart even if a configuration change
+selects the other dialect. Each reply uses the current request and version.
+Range formatting still projects the edit and checks the proposed text with
+the formatter. Rejected results are never cached.
 
 Each slot also has a one-byte mark in a separate 32 KiB table. Lookup
 combines the URI length and up to its last 64 bytes into a mark. It scans
