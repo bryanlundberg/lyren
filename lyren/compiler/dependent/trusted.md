@@ -253,8 +253,9 @@ with E38 at x.
 
 On a closed cache miss, `derive_closed` and `derive_step` pass control to
 `derive_binder` by tail calls. Only the binder keeps a frame while it
-derives the two sorts. It saves the result after checking both and taking
-their maximum. Open terms never enter this cache.
+derives the two sorts. Naming the body, maximum and universe reduces
+the [waiting words](../../.x/spec/s0/nested-calls.md) in that frame.
+Only the result of a closed derivation can enter the cache.
 
 At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
 derivation. With n = 1,024 and lag 80 it ran out during formation.
