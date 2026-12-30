@@ -71,6 +71,8 @@ export async function createClient(source = '/client.wasm') {
     try {
       const cleanup = mount()
       if (typeof cleanup === 'function' && !group.has(cleanup)) own(cleanup)
+      // Disposal during the callback came too early for whatever it owned afterwards.
+      if (!previous.has(stop)) clear(group)
       return stop
     } catch (error) {
       stop()
@@ -155,6 +157,8 @@ export async function createClient(source = '/client.wasm') {
           row.reads.clear()
           reading = row.reads
           unmount = scope(fn)
+          // This run may have disposed the effect, so nothing else would clean up after it.
+          if (!effects.has(row)) unmount()
         } finally {
           reading = outer
           owner = previous
