@@ -288,11 +288,18 @@ index, overlong copy or out-of-bounds destination. `exit` passes the lowest eigh
 
 ## What a pass may assume
 
-A call of an import counts as one that writes memory, uses the streams, traps and may never
-come back, whatever its reach is. So it keeps its place and all of its inputs, no pass drops
-or shares it, and a load behind it does not get a value from in front of it. An import with
-the reach `!all` can also call an export while the module runs. A pass that uses the narrower
-reach `!args` has to keep the ranges out of what it knows.
+Keep every import call in order, including all inputs and range checks.
+It may affect streams, trap or never return. Never drop or share it.
+
+For [load forwarding](../../tests/compiler/coda/graph/forward.md#call-grants),
+use the [host contract](../.x/spec/host.md#33-what-a-pass-may-assume) only
+in a module without threads where every import has `!args` reach. This
+rules out delayed writes and callbacks. A call with no writable ranges
+preserves flat memory. For one fixed writable range of up to 65,535
+bytes, prove the requested load disjoint before reusing it. Stop the
+search on other writes. Inspect at most 32 imports and 32 arguments.
+A call may read even when it cannot write. Keep preceding stores.
+
 
 `given` follows a number through the memory if the only export stores it and then calls the
 one function that loads it. No call of an import may stand between the two. If an import calls

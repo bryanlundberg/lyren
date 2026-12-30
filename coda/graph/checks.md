@@ -22,7 +22,7 @@ y = load32 q
 
 ## What a load knows
 
-A store, a `copy`, a `fill`, a call or an atomic form gives memory a new numbered
+A store, a `copy`, a `fill`, an opaque call or an atomic form gives memory a new numbered
 state. A load can take the value of an earlier load or store if
 
 - both have [equal addresses](../../tests/compiler/coda/graph/forward.md#equal-fields)
@@ -40,7 +40,7 @@ The [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) mus
 
 A plain store keeps up to four recent facts about [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields).
 For older facts, [memory_versions.lyr](memory_versions.lyr) follows up to eight
-store links and checks [both widths](../../tests/compiler/coda/graph/forward.md#store-widths)
+store or [grant](imports.md#what-a-pass-may-assume) links and checks [both widths](../../tests/compiler/coda/graph/forward.md#store-widths)
 at each step. A missing link or possible overlap stops that query.
 
 A block can turn a `load32` into an input when all incoming edges know

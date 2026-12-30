@@ -87,8 +87,8 @@ the [result](modules/memory_versions_less.coda) with the
   Suite 80 also narrows the original module and refuses fences.
 
 The table holds 32 recent definitions. An overwritten slot cannot answer
-for the old state because the query compares its full number. Only plain
-stores link states. Unknown writes, synchronization, mixed states and
+for the old state because the query compares its full number. Plain stores and
+[single writable ranges](#call-grants) can link states. Unknown writes, synchronization, mixed states and
 loop entries have no link. Stop after eight links. In `versions_eight`
 four early stores carry the fact eagerly and the remaining eight require
 the walk. One more store in `versions_nine` leaves the load in place.
@@ -101,12 +101,38 @@ take 16. The trapping path takes 12 throughout. In the existing
 1791 bytes. The eight extra substitutions of long literals save loads
 at a small code size cost.
 
+## Call grants
+
+[This module](modules/call_grants.coda) supplies direct imports with
+[`!args` reach](../../../../coda/graph/imports.md#what-a-pass-may-assume).
+Compare the [result](modules/call_grants_less.coda) of `write loads` and
+[the edits](forwarding.txt). Every call remains, including the read of
+the word in `readonly`. A scalar address is not a grant. In `away`,
+`touch` receives the address of the stored word as a number, but only
+the following four bytes as a writable range. Reuse the value in the
+first word even when the second address wraps. A range trap on either
+side still stops the call.
+
+One byte of overlap in either direction prevents forwarding. Keep
+loads across an unresolved alias, multiple writable ranges, a dynamic
+size, a defined function or a synchronization point. A module with a
+thread or any broader import may have an outstanding writer. Check
+the entire import list, including imports other than the one called.
+
+To replay with a host, compile the original module and the result to
+Wasm. Bind `observe` to a four-byte read, `touch` to a four-byte write
+at its second argument, `both` to two writes, `many` to one write per
+word and `count` to a constant. Compare the trace of calls, the return
+word and all 65,536 bytes of the exported memory. After a trap start
+a new instance. For the old and new `loads` the compiled library went
+from 751 to 736 bytes. With `all` it went from 772 to 754.
+
 ## Store widths
 
 For a plain store of s bytes at y, compare the first cached bound
 with w and the second with s-1. If either falls short, the earlier
 fact cannot pass this store. A store that writes an unknown number
-of bytes still ends the old state. So do calls, copies, fills and
+of bytes still ends the old state. So do opaque calls, copies, fills and
 atomic operations.
 
 In [store_widths](modules/store_widths.coda), `change` first writes

@@ -404,7 +404,7 @@ block unless its body can define both the comparison and a later value.
 the final block with exactly one sum after the comparison.
 
 [Coda](../coda/graph/README.md#optimize-a-module) reuses dominating quotients and
-[traces stores](../tests/compiler/coda/graph/forward.md#memory-versions). `inputs`
+[uses call grants](../tests/compiler/coda/graph/forward.md#call-grants). `inputs`
 revisits changed uses, keeps one argument per agreeing prefix and shortens chains
 in reverse. Separate shortcuts from edges. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
 drops 3,200 inputs in one chain and 3,001 in each of eight with a common exit.

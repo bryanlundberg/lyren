@@ -1,9 +1,17 @@
 // A bounded chain of flat-memory definitions for loads. Plain stores
-// name their incoming state. Calls, fences, unknown writes and joins
+// name their incoming state. Fences, unknown writes and joins
 // that disagree get fresh states with no predecessor here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.imports
+
 let env.package.graph.analyses
 
 let env.package.graph.cells
@@ -38,6 +46,50 @@ let {pub} define : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _  := cells.store  b (at + 8) addr;
     cells.store b (at + 10) width
   )
+
+// Calls order any writes that escaped earlier. Require a module
+// without threads where no import can retain a flat address or
+// reenter the instance. Never drop the call or its range checks.
+let {pub} call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at state fresh -> (
+    let f := names.code b (cells.load b (at + 2));
+    match true with
+      | _ when imports.stop b < f + 1      -> fresh
+      | _ when get (b, places.threads) = 1 -> fresh
+      | _ when 32 < imports.count b        -> fresh
+      | _ when 32 < imports.inputs b f     -> fresh
+      | _ when local b imports.first ->
+        grants b (imports.row b f 0) (imports.origin b f) (at + 6) state fresh 0 0
+      | _                            -> fresh
+  )
+
+let local : bytes -> u32 -> bool :=
+  | b p -> match p with
+    | _ when p = imports.stop b             -> true
+    | _ when imports.reach b p = words.args -> local b (imports.after b p)
+    | _                                     -> false
+
+// Read-only arguments preserve every fact. A single fixed writable
+// range is one possible clobber. Follow it only for disjoint loads.
+let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p end arg state fresh addr width -> match p with
+    | _ when p = end -> match width with
+      | 0 -> state
+      | _ -> (let _ := define b fresh state addr width; fresh)
+    | _ -> (
+      let next := p + imports.row_size;
+      let mode := match cells.load b p = words.flat with
+        | true  -> cells.load b (p + 2)
+        | false -> 0;
+      match mode = words.rw with
+        | false -> grants b next end (arg + 2) state fresh addr width
+        | true  -> match true with
+          | _ when 0 < width                -> fresh
+          | _ when 0 < cells.load b (p + 4) -> fresh
+          | _ when 65535 < cells.load4 b (p + 6) -> fresh
+          | _ -> grants b next end (arg + 2) state fresh
+              (cells.load b arg) (cells.load4 b (p + 6))
+    )
 
 // Walk only for a known value of the requested word on the dominator
 // path. A hit requires proving every intervening definition disjoint.
