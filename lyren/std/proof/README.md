@@ -192,6 +192,12 @@ A function constant on each fiber descends to the target. See
 `same` gives a path. `refl` does not prove the equation, since the proofs of a proposition
 do not convert. [The programs](../../../tests/dependent/library/transcript.txt) have both.
 
+Given a set, project a path of members to their elements and lift it back with
+`same`. Any two projected paths agree, so their lifts agree too. This proves
+`member_set` by [`by_constant`](prop.lyr). For a map that covers a subset,
+[recover its members](../../../tests/dependent/library/covered_subset.lyr)
+from the classes of the map.
+
 ## Resizing, unions and fixed points
 
 [resize.lyr](resize.lyr) defines `resizing u v`. Given a proposition `p` of level
