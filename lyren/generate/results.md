@@ -98,7 +98,7 @@ without a type stays unsupported.
 - A failure can also take a box whose payload fits its slot and prints
   directly. The slot moves to the error, including through a mark after
   another turn. A discarded attempt drops it only for that failure type.
-  [RUN.UNIT.816–827](../.x/tests/evaluation/units/boxed_failures.lyr) check
+  [RUN.UNIT.816–828](../.x/tests/evaluation/units/boxed_failures.lyr) check
   both directions of the move, including a task and a local future in a
   join or race. If the failure reaches [main](../../tests/compiler/placement/values/result_box.lyr),
   the test runtime claims the slot for the report as it does for a result.

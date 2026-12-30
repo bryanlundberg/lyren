@@ -29,7 +29,7 @@ evaluator say of them.
 | owned_lent_taken | A list would move out of the box in a borrowed option. | rejected type at `taken` |
 | owned_guard | An arm for such an option has a guard, which looks at the pair and moves nothing. | `heap-5` once, then `value 3` |
 | owned_shown | main gives such an option. | `heap+5`, then `value some (box 5)` |
-| owned_raised | `x?` where `err` carries a box. | unsupported expression |
+| owned_raised | `x?` where `err` carries a box. | unsupported handler at `with` |
 | owned_captured | A function value takes such an option, and drops it when it ends. | `heap+4 heap-4`, then `value 3` |
 | owned_state | A handler has an option and a result as inputs when its computation fails. | `heap-3 heap-2 heap-1`, then `value err 7` |
 
@@ -37,6 +37,9 @@ The checker accepts all but two. It leaves owned_region unsupported `region`, an
 owned_lent_taken too. Where a program passes the evaluator gives the same value, except
 that it runs neither owned_captured nor owned_state. It runs owned_raised too. The box is
 one of two failures beside `oom`, so its value is `err (inl (box 7))`.
+The placement replay gives the generator no evidence of the order of those
+alternatives. With it, [RUN.UNIT.828](../../../lyren/.x/tests/evaluation/units/boxed_failures.lyr)
+gets the same value in both runtimes even after a turn.
 
 ## Declared sums
 
