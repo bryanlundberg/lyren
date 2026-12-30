@@ -1,0 +1,651 @@
+// RUN.UNIT - chapters 26, 28 and 29. A future captures an existing
+// owner before the first poll and transfers it only on success.
+
+// Discard the unpolled future before the next statement.
+let discarded := (
+  id := "RUN.UNIT.854",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let _ := future a
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A named future retains the capture until scope exit.
+let named := (
+  id := "RUN.UNIT.855",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let y := future a
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Both words of a captured integer literal reach the destructor.
+let wide := (
+  id := "RUN.UNIT.856",
+  source := raw """
+    let file := new u64
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 4294967301
+        let _ := future a
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 4294967301", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An immediate await moves the result back after a pause.
+let immediate := (
+  id := "RUN.UNIT.857",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let y := (
+          future (
+            give_turn ();
+            a
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The caller can pause before starting the future.
+let paused := (
+  id := "RUN.UNIT.858",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let t := future a
+        give_turn ()
+        let y := t.await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The caller can also pause before making the future.
+let before_capture := (
+  id := "RUN.UNIT.859",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        give_turn ()
+        let t := future a
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cancellation before capture still closes the local.
+let cancel_first := (
+  id := "RUN.UNIT.860",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let _ := (
+          race (
+            future (
+              let a := file 3;
+              give_turn ();
+              let t := future a;
+              let _ := t.await;
+              u32 2
+            ),
+            future (u32 4)
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Failure before capture unwinds the original owner.
+let fail_first := (
+  id := "RUN.UNIT.861",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let a := file 3
+          give_turn ()
+          fail true
+          let t := future a
+          let _ := t.await
+          u32 2
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A resumed future that fails still owns the file.
+let failed := (
+  id := "RUN.UNIT.862",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let t := future (
+          give_turn ();
+          fail true;
+          a
+        )
+        let _ := with attempt
+          let _ := t.await
+          u32 2
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failing sibling cancels the suspended future.
+let interrupted := (
+  id := "RUN.UNIT.863",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let t := future (
+          give_turn ();
+          a
+        )
+        let _ := with attempt
+          let _ := (
+            join (
+              t,
+              future (
+                fail true;
+                u32 4
+              )
+            )
+          ).await
+          u32 2
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failing sibling also closes a result that already arrived.
+let pending := (
+  id := "RUN.UNIT.864",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let t := future a
+        let _ := with attempt
+          let _ := (
+            join (
+              t,
+              future (
+                give_turn ();
+                fail true;
+                u32 4
+              )
+            )
+          ).await
+          u32 2
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The scope closes an unclaimed result of a spawned future.
+let unclaimed := (
+  id := "RUN.UNIT.865",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let _ := with scope
+          let a := file 3
+          let x := spawn (
+            future (
+              give_turn ();
+              a
+            )
+          )
+          give_turn ()
+          u32 1
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The losing local future closes its capture before the winner.
+let local_loses := (
+  id := "RUN.UNIT.866",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let y := with scope
+          let a := file 3
+          let x := spawn (future (file 4))
+          (
+            race (
+              future (
+                give_turn ();
+                a
+              ),
+              x
+            )
+          ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The captured file can travel with the losing task instead.
+let task_loses := (
+  id := "RUN.UNIT.867",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let t := future (
+          give_turn ();
+          a
+        )
+        let y := with scope
+          let x := spawn t
+          (race (x, future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Two captures are returned in join order and closed in reverse.
+let paired := (
+  id := "RUN.UNIT.868",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let b := file 4
+        let y := (
+          join (
+            future b,
+            future (
+              give_turn ();
+              a
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Only the inner binding moves into the future.
+let shadow := (
+  id := "RUN.UNIT.869",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let a := file 4
+        let y := (
+          future (
+            give_turn ();
+            a
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 4", "closed 3"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An unpolled capture requires the effect of closing the file.
+let missing_effect := (
+  id := "RUN.UNIT.870",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let silent : () -> u32 / async :=
+      | () ->
+        let a := file 3
+        let _ := future (
+          give_turn ();
+          a
+        )
+        u32 1
+
+    let main :=
+      | () -> silent ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 8, text := ":"),
+    message := "Closing the captured file requires log.",
+  ),
+)
+
+// Creating the future takes the owner immediately.
+let already_moved := (
+  id := "RUN.UNIT.871",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let main :=
+      | () ->
+        let a := file 3
+        let t := future a
+        drop a
+        log "returned"
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 10, text := "a"),
+    message := "The future already took a.",
+  ),
+)
+
+// A function input transfers the same duty as a local.
+let parameter := (
+  id := "RUN.UNIT.872",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let take : file -> u32 / async, log :=
+      | a ->
+        let y := (
+          future (
+            give_turn ();
+            a
+          )
+        ).await
+        log "returned"
+        u32 1
+
+    let main :=
+      | () -> take (file 3)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)

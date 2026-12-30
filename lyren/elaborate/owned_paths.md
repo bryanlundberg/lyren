@@ -37,6 +37,18 @@ account for the result's destructor even if the scope collects it later.
 [RUN.UNIT.839–853](../.x/tests/evaluation/units/future_owners.lyr) check
 this difference, a losing task with a completed result and a failed join.
 
+A future returning an existing local or input takes ownership at capture.
+The original binding stays live across earlier calls and their cancellation.
+Once captured, the value belongs to the future even if it is never polled.
+The body can return the name directly or after calls that may pause or fail.
+The search stops at a possible shadowing binding. It follows immediate
+awaits, spawned futures and operands of a join or race.
+[RUN.UNIT.854–872](../.x/tests/evaluation/units/future_captures.lyr)
+check the transfer, including a second use and an omitted log effect.
+[Native lowering](../generate/taken.lyr) uses the planned result even when
+the body is unreachable. A nominal literal keeps its words as aliases so
+the drop helper needs no syntax tree to recover its value.
+
 An owner wrapped directly in a prelude `some`, `ok`, `err`, `inl` or `inr`
 gets `cleanup_holder` in [owned_inputs.lyr](owned_inputs.lyr), and a unary
 function returning a match over nominal owners plans its arms in
