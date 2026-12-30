@@ -162,9 +162,14 @@ find_previous() {
     {
         # The texts of this directory have all of C0 but its entry.
         "${sum[@]}" "$seed" "$c"/{compiler.b0,b0_entry.lyr} .x/{boot,first_stage,join}.sh
-        (cd "$w" && "${sum[@]}" *.lyr) | grep -v "$others"
+        (cd "$w" && "${sum[@]}" *.lyr | awk '
+            / (pack|c0_wide|old_installs|task_display|tool_sizes)[.]lyr$/ {
+                print > "others"; other = 1; next
+            }
+            { print; first = 1 }
+            END { if (!other || !first) exit 1 }
+        ')
     } > "$w/toolchain"
-    (cd "$w" && "${sum[@]}" *.lyr) | grep "$others" > "$w/others"
     wait "$sources_job"
     [[ ${LYREN_BOOT_REBUILD:-0} != 1 ]] || return 0
     current=$(current_install)
@@ -409,7 +414,6 @@ linux_tools() {
 way=coda
 if [[ ${LYREN_BOOT_DIRECT:-0} == 1 ]]; then way=direct; fi
 own=(pack old_installs task_display)
-others=' \(pack\|c0_wide\|old_installs\|task_display\|tool_sizes\).lyr$'
 if [[ $host == Darwin-arm64 ]]; then
     step 'Locating macOS SDK'
     sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
