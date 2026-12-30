@@ -458,8 +458,15 @@ The first request for inferred types can keep the marks of a local tree
 after the checker and settling filter accept it. Hints, hovers and rewrites
 can share those marks. The host still checks each proposed edit. It never
 keeps marks from a joined unit, since an imported file can change even
-between two requests for the same version. A text change drops the image,
-verdict, marks and layout together, even at the same length.
+between two requests for the same version.
+
+For undo and redo the host can retain one previous full-dialect snapshot
+with its image, local verdict, marks and layout. A new edit can restore them
+only for that open document and after comparing the complete source byte
+for byte. The version comes from the edit. Diagnostics still read imports
+from disk, as [the import client](../../../tests/compiler/lsp/imports.lyr)
+checks by changing the module while the document has a typo. Closing the
+document discards its saved snapshot. Moving a slot updates its owner.
 
 Whole-document and range formatting can share a successful `fmt_next`
 result because its only input is the source text. Each reply uses the
@@ -476,8 +483,9 @@ At a request boundary the host copies only live records, images included, when
 discarded data reaches the live size plus 1 MiB. The index holds 32,768
 documents and the host stops above 512 MiB of live URIs and snapshots.
 Images, verdicts, marks and layouts share a budget of 256 MiB. An image
-past it is not kept and its queries parse again. Compaction temporarily needs
-both files.
+past it is not kept and its queries parse again. The previous snapshot and
+its local results share that budget and give way to current results first.
+Compaction temporarily needs both files.
 
 On a source of 500 one-line declarations (18.5 KB, a 158 KB image), 50
 hovers and 50 quick fix requests took 5.9 s on Darwin arm64 when each
