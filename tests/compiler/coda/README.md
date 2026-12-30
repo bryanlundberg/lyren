@@ -111,7 +111,9 @@ v2 does.
 
 [turns.lyr](turns.lyr) compares the program made in one run with the one made
 in several. Within that comparison it writes the module once, then overwrites
-the request after it with each new rest. A shorter rest needs a fresh file.
+the request after it with each new rest. The comparison reads the tag with
+the first chunk of the answer and copies the rest from that same open file.
+The answer only serves the comparison. A shorter rest needs a fresh input file.
 Cases that change the module build the entire input again.
 
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)

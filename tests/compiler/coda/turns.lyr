@@ -6,6 +6,7 @@
 // each run. Those that are large on purpose do so with many of them.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
+let env.deps.compiler.backends.native.host_process.(host_close, host_read)
 let env.deps.compiler.backends.native.report_process.(host_seek)
 let env.s0.mem.(alloc, bytes, get, size)
 
@@ -42,26 +43,38 @@ let module_length : bytes -> u32 :=
 let run_turns :
   bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | dir module rest buf tool input base old -> (
-    let _ := make_program dir tool input rest;
-    match first_byte rest with
-      | 91 -> (
-        let end := replace_rest dir module rest buf input base old;
-        run_turns dir module rest buf tool input base end
-      )
-      | _  -> 0
+    // The last answer is compared with code, never executed. Keep the same
+    // file for the answers instead of unlinking an executable each turn.
+    let _ := run dir tool input rest 0;
+    match replace_rest dir module rest buf input base old with
+      | 0   -> 0
+      | end -> run_turns dir module rest buf tool input base end
   )
 
-// A shorter rest must leave no bytes of its predecessor behind.
+// Read the tag and the start of the rest together. A complete program leaves
+// the input alone. Otherwise return the new end, past the module and the rest.
 let replace_rest : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | dir module rest buf input base old -> (
-    let fd  := checked (open_file input 1 0) input;
-    let _   := checked (host_seek (fd, base, 0)) input;
-    let _   := source_part fd buf rest;
-    let end := checked (host_seek (fd, 0, 1)) input;
-    let _   := checked (host_close fd) input;
-    let _   := match end < old with
-      | true  -> with_rest dir module rest buf
-      | false -> input;
+    let from := checked (open_file rest 0 0) rest;
+    let n    := checked (host_read (from, 0, size buf, buf)) rest;
+    let _    := require (0 < n) rest;
+    let end  := match get (buf, 0) with
+      | 91 -> (
+        let fd := checked (open_file input 1 0) input;
+        let _  := checked (host_seek (fd, base, 0)) input;
+        let _  := write_part fd buf 0 n;
+        let _  := stream_source fd from buf;
+        let at := checked (host_seek (fd, 0, 1)) input;
+        let _  := checked (host_close fd) input;
+        at
+      )
+      | _  -> 0;
+    let _ := checked (host_close from) rest;
+    // A shorter rest must leave no bytes of its predecessor behind.
+    let _ := match true with
+      | _ when end = 0   -> input
+      | _ when end < old -> with_rest dir module rest buf
+      | _                -> input;
     end
   )
 
@@ -166,7 +179,11 @@ let changing_rests : bytes -> u32 :=
     let _       := save rest "[4]";
     let shorter := replace_rest dir module rest buf input 3 equal;
     let _       := require (shorter = 6) "end of shorter rest";
-    expect "shorter rest" input "abc[4]"
+    let _       := expect "shorter rest" input "abc[4]";
+    let _       := save rest "done";
+    let end     := replace_rest dir module rest buf input 3 shorter;
+    let _       := require (end = 0) "program after rest";
+    expect "last input" input "abc[4]"
   )
 
 let with_bytes : bytes -> bytes -> bytes :=
