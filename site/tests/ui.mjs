@@ -43,6 +43,37 @@ test('keyboard selection keeps tabs, visible panels and focus synchronized', asy
   app.dispose()
 })
 
+test('the gallery copies each published component and refuses an HTML page', async () => {
+  const names = [...file('ui/index.html').matchAll(/data-copy="([^"]+)"/g)].map(m => m[1])
+  assert.ok(names.length)
+  const copied = []
+  let reply
+  const context = {
+    document: { querySelector: () => null }, setTimeout() {}, clearTimeout() {},
+    navigator: { clipboard: { writeText: async text => { copied.push(text) } } },
+    fetch: async () => ({ ok: true, text: async () => reply })
+  }
+  const script = file('ui.js').replace(/^import .*$/m, '').replaceAll('export ', '')
+    .replace('const gallery', 'var gallery')
+  runInNewContext(script, context)
+  context.gallery = { dataset: { copied: 'Copied', download: 'Download' } }
+  async function press(source) {
+    reply = source
+    const parentElement = { querySelector: () => ({ href: '' }) }
+    const button = { textContent: 'Copy source', parentElement }
+    context.copyButton(button)
+    await button.onclick()
+    return button.textContent
+  }
+  for (const name of names) {
+    const source = file(`ui/${name}.lyr`)
+    assert.equal(await press(source), 'Copied', name)
+    assert.equal(copied.pop(), source, name)
+  }
+  assert.equal(await press('<!doctype html>'), 'Download')
+  assert.deepEqual(copied, [])
+})
+
 for (const [root, label] of [['', 'Core Team'], ['ja/', 'コアチーム']]) {
   test(`primary navigation and home footer link to ${label}`, () => {
     const href = `/${root}contributors/`
