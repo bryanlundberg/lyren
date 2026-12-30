@@ -425,7 +425,7 @@ let line_or_end : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | b i text place n -> match get (b, i) with
     | 0 -> i
     | _ -> (
-      let end := line_end b i;
+      let end := module_list_end b i 10;
       match end - i = n with
         | false -> line_or_end b (end + 1) text place n
         | true  -> match same_path_bytes b i text place n with
@@ -556,6 +556,26 @@ let add_lines : bytes -> u32 -> u32 -> bytes :=
   )
 
 let text_end_from : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0 -> i
-    | _ -> text_end_from b (i + 1)
+  | b i -> module_list_end b i 0
+
+// A list ends in NUL. For a single path also stop at LF. Both
+// have a zero high nibble, so a nonzero product skips four bytes.
+let module_list_end : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i + 3 < size b with
+    | false -> module_list_byte b i stop 4
+    | true  -> (
+      let x  := load_word b i;
+      let lo := x / 16 % 16 * (x / 4096 % 16);
+      let hi := x / 1048576 % 16 * (x / 268435456);
+      match lo * hi with
+        | 0 -> module_list_byte b i stop 4
+        | _ -> module_list_end b (i + 4) stop
+    )
+
+let module_list_byte : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop left -> match left with
+    | 0 -> module_list_end b i stop
+    | _ -> match get (b, i) with
+      | 0               -> i
+      | c when c = stop -> i
+      | _               -> module_list_byte b (i + 1) stop (left - 1)
