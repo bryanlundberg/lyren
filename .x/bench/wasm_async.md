@@ -41,53 +41,60 @@ one millisecond on every call. Each driver uses its default scheduling.
 The Worker build allows one child here. No case in this table starts one.
 
 The measurements used macOS arm64, Apple M5, Node 24.24.0 and V8
-13.6.233.17-node.66. We ran the paired comparison below first, then
+13.6.233.17-node.66. We ran the paired comparisons below first, then
 the regular cases in the same process. Each cell gives the median in
 milliseconds followed by the middle half of the samples in parentheses.
 
 | Calls | Poll | Poll with Workers | JSPI |
 | --- | ---: | ---: | ---: |
-| 1 ready | 0.109 (0.102–0.158) | 2.274 (1.993–2.505) | 0.048 (0.043–0.059) |
-| 10,000 ready | 24.996 (23.858–27.692) | 1060.815 (996.962–1087.796) | 14.268 (13.660–14.489) |
-| 20 timers | 24.151 (23.678–24.792) | 34.154 (32.303–34.819) | 23.347 (23.110–24.065) |
+| 1 ready | 0.109 (0.100–0.112) | 0.122 (0.114–0.143) | 0.033 (0.028–0.052) |
+| 10,000 ready | 22.923 (22.346–24.266) | 26.293 (26.072–27.235) | 13.119 (12.912–13.382) |
+| 20 timers | 23.813 (23.310–24.113) | 23.472 (22.846–24.378) | 23.452 (23.404–23.631) |
 
 [JSPI](../../lyren/build/web/jspi.md#coda) lowered this loop to a 151-byte
-module. Poll includes the scheduler and fuel checks. With `--workers` the
-module still includes the B0 dispatcher and takes 165,997 bytes. These
-times cannot isolate the cost of a single suspension or predict the cost
-of a network request.
+module. Poll includes the scheduler and fuel checks. With `--workers`,
+the [extra exports](../../coda/graph/poll.md#callbacks-on-a-worker-parent)
+and three globals add 39 bytes to this loop. These times cannot isolate
+the cost of a single suspension or predict the cost of a network request.
 
 ### Promise imports through Coda
 
-We compared the stacked emitter at `01ba792a3c` with the
-[Coda adapter](../../coda/graph/poll.md#promise-callbacks) at `ebdce71ed8`.
-Both used the same generated JS, the default fuel policy and no
-Workers. The biggest change was in the loop that never waits for a timer.
+We compared the stacked emitter at `ef4dbb4a94` with the
+[Coda adapter](../../coda/graph/poll.md#promise-callbacks) at `c6b6c7c21a`.
+Each pair used the same generated JS and default fuel policy.
+The poll module shrank from 166,905 to 29,335 bytes. With `--workers` it
+shrank from 166,929 to 29,374 bytes. The compiler can see that this loop
+has no tasks to send away. A program that can start a child keeps the
+stacked emitter even if the host sets `maxWorkers: 0`.
 
-| Calls | Previous, 165,684 bytes | Current, 29,814 bytes |
-| --- | ---: | ---: |
-| 10,000 ready | 935.036 (908.170–1012.184) | 24.755 (23.530–26.594) |
-| 20 timers | 27.994 (27.496–28.631) | 23.063 (22.880–23.535) |
+| Build | Calls | Previous | Current |
+| --- | --- | ---: | ---: |
+| Poll | 10,000 ready | 974.997 (954.011–1067.336) | 25.118 (23.801–25.700) |
+| Poll | 20 timers | 29.991 (28.851–30.616) | 23.588 (23.330–23.876) |
+| Poll with Workers | 10,000 ready | 1098.800 (1056.902–1156.429) | 28.806 (26.735–30.866) |
+| Poll with Workers | 20 timers | 31.900 (30.241–33.701) | 23.567 (23.365–24.404) |
 
 To repeat the comparison, run the [setup](#reproduce-the-measurements)
 through `./x boot` in both checkouts. In Bash at the current root, set
-`prior` to the absolute path of the checkout at `01ba792a3c`. The
+`prior` to the absolute path of the checkout at `ef4dbb4a94`. The
 following commands build its copy of the loop and run the comparison.
 
 ```bash
 old=$(mktemp -d "$prior/.work/wasm-baseline.XXXXXXXX")
 (
   cd "$prior"
-  "$(cat .work/boot-path)" build --dialect full --wasm-poll --js \
-    tests/compiler/wasm/poll/heartbeat.lyr --out "$old/loop.wasm"
+  lyr=$(cat .work/boot-path)
+  src=tests/compiler/wasm/poll/heartbeat.lyr
+  "$lyr" build --dialect full --wasm-poll --js "$src" --out "$old/loop.wasm"
+  "$lyr" build --dialect full --wasm-poll --workers --js "$src" --out "$old/parent.wasm"
 )
-node tests/compiler/wasm/poll/bench.mjs "$old/loop"
+node tests/compiler/wasm/poll/bench.mjs "$old/loop" "$old/parent"
 ```
 
-Pass the path without the extension. The host checks that both `.js` and
-`.d.ts` match byte for byte before alternating `previous` and `current`.
-If either check fails, check the two revisions and rebuild both hosts
-before comparing the modules.
+Pass the paths without extensions. Omit the second for the poll pair
+alone. The host checks that `.js`, `.d.ts` and any `.worker.js` match
+byte for byte before alternating the previous and current modules.
+If a check fails, check the two revisions and rebuild both hosts.
 
 ### Where the ready loop spends CPU time
 
@@ -149,9 +156,9 @@ local scope and then a scope of four. Both must read 31 from the lock.
 
 | Work in one run | Local, limit 0 | With Workers | Threads started |
 | --- | ---: | ---: | ---: |
-| 1 scope | 2.477 (2.392–2.847) | 14.700 (14.189–15.111) | 1 |
-| 16 scopes | 4.601 (4.377–4.683) | 29.749 (29.367–30.046) | 1 |
-| Mutex example | 2.528 (2.493–2.577) | 14.161 (13.957–14.491) | 3 |
+| 1 scope | 2.855 (2.655–3.104) | 15.030 (14.582–16.581) | 1 |
+| 16 scopes | 4.564 (4.446–4.864) | 30.307 (29.585–31.642) | 1 |
+| Mutex example | 3.047 (2.882–3.125) | 16.178 (15.866–17.365) | 3 |
 
 Local execution won for these small tasks. To decide whether to offload
 larger tasks, compare them with the same `maxWorkers: 0` control. See

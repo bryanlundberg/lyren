@@ -24,20 +24,27 @@ async function build(source, mode) {
   ], { stdio: ['ignore', 'ignore', 'inherit'] })
   const wasm = readFileSync(path + '.wasm')
   const { run } = await import(pathToFileURL(path + '.js'))
-  const js = statSync(path + '.js').size
-  const child = mode === 'workers' ? statSync(path + '.worker.js').size : 0
-  console.log([name, wasm.length, js, child].join('\t'))
+  sizes(name, path, mode, wasm)
   return { run, wasm, mode }
 }
 
+function sizes(name, path, mode, wasm) {
+  const js = statSync(path + '.js').size
+  const child = mode === 'workers' ? statSync(path + '.worker.js').size : 0
+  console.log([name, wasm.length, js, child].join('\t'))
+}
+
 // Compare the previous poll build using the same host for both modules.
-function previous(prefix, poll) {
-  for (const ext of ['.js', '.d.ts']) {
-    assert.deepEqual(readFileSync(prefix + ext), readFileSync(dir + '/heartbeat-poll' + ext))
+function previous(prefix, guest) {
+  const files = ['.js', '.d.ts']
+  if (guest.mode === 'workers') files.push('.worker.js')
+  const path = dir + '/heartbeat-' + guest.mode
+  for (const ext of files) {
+    assert.deepEqual(readFileSync(prefix + ext), readFileSync(path + ext))
   }
   const wasm = readFileSync(prefix + '.wasm')
-  console.log(['heartbeat-previous', wasm.length, statSync(prefix + '.js').size, 0].join('\t'))
-  return { run: poll.run, wasm, mode: 'previous' }
+  sizes('heartbeat-' + guest.mode + '-previous', prefix, guest.mode, wasm)
+  return { ...guest, wasm }
 }
 
 async function sample({ guest, count, workers, limit, task }) {
@@ -87,10 +94,10 @@ async function compare(cases) {
       if (round >= 2) samples[index].push(ms)
     }
   }
-  for (const [i, { task, count, guest, workers, limit }] of cases.entries()) {
+  for (const [i, { task, count, guest, workers, limit, label }] of cases.entries()) {
     const times = samples[i].sort((a, b) => a - b)
     const stats = [times[3], times[6], times[9]].map(ms => ms.toFixed(3))
-    console.log([task, count, guest.mode, limit ?? '-', workers, ...stats].join('\t'))
+    console.log([task, count, label ?? guest.mode, limit ?? '-', workers, ...stats].join('\t'))
   }
 }
 
@@ -99,17 +106,24 @@ try {
   console.log(process.version, process.versions.v8, process.platform, process.arch, cpus()[0].model)
   console.log('build\twasm_bytes\tjs_bytes\tworker_js_bytes')
   const poll = await build('heartbeat', 'poll')
-  const baseline = process.argv[2] && previous(process.argv[2], poll)
   const parent = await build('heartbeat', 'workers')
+  const pairs = []
+  for (const [prefix, guest] of [[process.argv[2], poll], [process.argv[3], parent]]) {
+    if (prefix) pairs.push([previous(prefix, guest), guest])
+  }
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
   const scopes = await build('scopes', 'workers')
   const mutex = await build('workers', 'workers')
   console.log('task\tcount\tmode\tlimit\tthreads\tp25_ms\tmedian_ms\tp75_ms')
-  if (baseline) {
-    const current = { ...poll, mode: 'current' }
+  for (const [baseline, current] of pairs) {
+    const limit = current.mode === 'workers' ? 1 : undefined
     for (const [task, count] of [['callbacks', 10000], ['timers', 20]]) {
-      await compare([baseline, current].map(guest => ({ guest, task, count, workers: 0 })))
+      const controls = { task, count, workers: 0, limit }
+      await compare([
+        { ...controls, guest: baseline, label: current.mode + '-previous' },
+        { ...controls, guest: current, label: current.mode + '-current' },
+      ])
     }
   }
   for (const [task, count] of [['callbacks', 1], ['callbacks', 10000], ['timers', 20]]) {
