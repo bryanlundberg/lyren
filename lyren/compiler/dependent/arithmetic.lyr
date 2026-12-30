@@ -305,7 +305,10 @@ let {super} plus : bytes -> u32 -> u32 -> u32 :=
   | b x y -> match tag_of b y with
     | 0 -> x
     | 2 when first  b y = 0   -> x
-    | 2 when tag_of b x = 68  -> add_constant b x x y 0
+    | 2 when tag_of b x = 68  -> (
+      let (tail, n) := monomials.sum_end b x 0;
+      monomials.copy_sum b x (plus b tail y) n
+    )
     | 68 when tag_of b x = 2  -> plus b y x
     | 68 when tag_of b x = 1  -> insert b x 1 y 0 y
     | 68 when tag_of b x = 69 -> insert b x 1 y 0 y
@@ -356,14 +359,6 @@ let collect : bytes -> u32 -> u32 -> u32 :=
         );
       collect b (third b links) (counted b p count sum)
     )
-
-// Compute the new tail before borrowing the free end of the arena.
-// Adding a positive constant leaves all product coefficients unchanged.
-let add_constant : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start tail y n -> match tag_of b tail with
-    | 68 when arena.blocks b < 20 * (n + 1) -> arena.reject b 39 (arena.here b)
-    | 68 -> add_constant b start (third b tail) y (n + 1)
-    | _  -> monomials.copy_sum b start (plus b tail y) n
 
 // Insert one product. For x + sum, front holds the original sum and x
 // stays first. For sum + x, front is zero and a match keeps its place.
@@ -416,16 +411,14 @@ let {super} recur : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // What a number is without the numeral at its end, and that numeral.
-let {super} split : bytes -> u32 -> (u32, u32) :=
-  | b x -> match tag_of b x with
-    | 2  -> (numeral b 0, first b x)
-    | 68 -> (
-      let _ := arena.enter b;
-      let (rest, count) := split b (third b x);
-      let open := counted b (first b x) (second b x |> first b) rest;
-      (arena.leave b open, count)
-    )
-    | _  -> (x, 0)
+let split : bytes -> u32 -> (u32, u32) :=
+  | b x -> (
+    let (tail, n) := monomials.sum_end b x 0;
+    match tag_of b tail with
+      | 2 when first b tail = 0 -> (x, 0)
+      | 2 -> (monomials.copy_sum b x (numeral b 0) n, first b tail)
+      | _ -> (x, 0)
+  )
 
 let climb : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b step at count value -> match count with

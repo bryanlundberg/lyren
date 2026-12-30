@@ -205,6 +205,14 @@ let copies : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when v = first b p -> copies b v (second b p) (count + 1)
     | _                    -> copies b v (second b p) count
 
+// Count the cells to copy before computing the new tail. A long sum
+// need not fit on the call stack, even when removing its constant.
+let {super} sum_end : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x n -> match tag_of b x with
+    | 68 when arena.blocks b < 20 * (n + 1) -> (arena.reject b 39 (arena.here b), 0)
+    | 68 -> sum_end b (third b x) (n + 1)
+    | _  -> (x, n)
+
 // Replace the tail of a sum. Reserve one output record per cell but
 // stack only its address. Each pop frees the address before shared
 // can allocate the corresponding record. No scratch address escapes.
@@ -213,8 +221,18 @@ let {super} copy_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
     let end := arena.blocks b;
     match true with
       | _ when arena.failed b -> 0
+      | _ when n = 0          -> tail
       | _ when end < arena.load32 b 20 + 20 * n -> arena.reject b 39 (arena.here b)
-      | _ -> restore_sum b (stack_sum b x end) end tail
+      | _ -> (
+        let at := stack_sum b x end;
+        // Only the last product can stand alone, as in counted.
+        let alone := match tag_of b tail with
+          | 2 when first b tail = 0 -> first b (second b (arena.load32 b at)) = 1
+          | _                       -> false;
+        match alone with
+          | true  -> restore_sum b (at + 4) end (first b (arena.load32 b at))
+          | false -> restore_sum b at end tail
+      )
   )
 
 let stack_sum : bytes -> u32 -> u32 -> u32 :=

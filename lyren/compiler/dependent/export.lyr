@@ -200,13 +200,14 @@ let emit_key : bytes -> bytes -> u32 -> u32 :=
 let emit_term : bytes -> bytes -> u32 -> u32 :=
   | b m term -> walk_term b m 0 term
 
-// A binder never needs a variable ID. Use that word for the previous
-// pending binder. Addresses are multiples of 20. Bit zero says which
-// child is next to return: zero for the domain and one for the body.
+// Binders and sums use the variable ID slot for the previous pending
+// record. Addresses are multiples of 20. The low two bits distinguish
+// a binder domain (0), its body (1) and the rest of a sum (2).
 let walk_term : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b m pending term -> match tag_of b term with
     | 1 -> finish_term b m pending (emit_var b m term)
     | k -> match map_get m term with
+      | 0 when k = 68 -> emit_poly b m pending term
       | 0 when is_binder k -> (
         let _ := vmap_set m term pending;
         walk_term b m term (second b term)
@@ -227,6 +228,12 @@ let is_binder : u32 -> bool :=
 let finish_term : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b m pending id -> match pending with
     | 0 -> id
+    | _ when pending % 4 = 2 -> (
+      let term := pending - 2;
+      let node := emit_two m "add" (map_get m term) id;
+      let _    := map_set m term node;
+      finish_term b m (vmap_get m term) node
+    )
     | _ when pending % 2 = 0 -> (
       let _ := emit_key b m (first b pending);
       walk_term b m (pending + 1) (third b pending)
@@ -282,7 +289,6 @@ let emit_node : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let emit_more : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b m term kind -> match kind with
-    | 68 -> emit_poly b m term
     | 69 -> emit_pair_op b m "mul"      term
     | 70 -> emit_pair_op b m "le"       term
     | 71 -> emit_cases   b m "elim_nat" term
@@ -420,20 +426,22 @@ let emit_cases : bytes -> bytes -> bytes -> u32 -> u32 :=
     emit_four m op motive left right (emit_term b m (third b term))
   )
 
-// Expand internal sum-of-products (68: prod * coeff + rest) into standard
-// mul and add nodes without exposing 10^9 limbs or polynomial packing.
-let emit_poly : bytes -> bytes -> u32 -> u32 :=
-  | b m term -> (
+// Keep the scaled product ID until the rest returns. No descendant
+// can refer to this sum in the verified DAG. Then cache the add ID.
+let emit_poly : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b m pending term -> (
     let prod   := emit_term b m (first b term);
     let coeff  := second b term;
     let scaled := match tag_of b coeff with
       | 2 when first b coeff = 1 -> prod
       | _                        -> emit_two m "mul" prod (emit_term b m coeff);
+    let _    := map_set m term scaled;
+    let _    := vmap_set m term pending;
     let rest := third b term;
     match tag_of b rest with
-      | 0 -> scaled
-      | 2 when first b rest = 0 -> scaled
-      | _                       -> emit_two m "add" scaled (emit_term b m rest)
+      | 0 -> finish_term b m pending scaled
+      | 2 when first b rest = 0 -> finish_term b m pending scaled
+      | _                       -> walk_term b m (term + 2) rest
   )
 
 let emit_path : bytes -> bytes -> u32 -> u32 :=

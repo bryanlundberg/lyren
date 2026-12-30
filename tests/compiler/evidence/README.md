@@ -304,6 +304,12 @@ Its [numeral cases](library.lyr) change the leading digit of a
 145-digit constant and of a coefficient after a long common prefix.
 The message must identify digit 145 from the right. In a 118-digit
 number, digit 108 is visible and digit 109 needs the explanation.
+The same suite infers `n` from `p (n + k)`, including a borrow across
+six limbs, cancellation and a shortfall. A shifted path endpoint must
+agree with its other endpoint and keep the natural carrier. For a sum
+S of twelve variables, remove one from `S^4 + 1` by inference and by
+induction. Check the export trailer after all 1,365 products and reject
+an extra unit on the right.
 At 22 variables, add one eight times to the fourth power. Compare
 with adding eight once and reject adding nine. Both used to reach E39.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,

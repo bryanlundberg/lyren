@@ -531,12 +531,12 @@ checks every pair in a square of 36 variables. Equality indexes products
 of fresh variables once and matches 324 terms with their reversal using
 325 free words. The [shared cases](../tests/compiler/evidence/shared.lyr)
 check a product of 510 terms in both orders and its scalar multiples.
-Scaling takes one pass over the coefficients after linking the terms.
-Adding a normalized sum to itself now takes the linear scalar path.
-Comparing the resulting shared normal form with itself is constant-time.
-Adding a numeral on either side walks the terms in linear time and
-handles the carry across a 784-term product. A variable or product on
-the left searches the sum once. The
+Scaling and doubling visit each coefficient once. Shared results compare
+by identity. Adding a numeral handles a carry across 784 terms.
+[Suite 92](../tests/compiler/evidence/library.lyr) checks
+[implicit offsets](../lyren/compiler/dependent/implicits.md) across six limbs,
+induction and proof export over 1,365 products. A variable or product
+on the left searches the sum once. The
 [product index](../lyren/compiler/dependent/monomials.lyr) also pairs
 like terms when adding two sums, including 288 matches in an expansion
 of 864 products. Multiplying a sum by one product visits each term once

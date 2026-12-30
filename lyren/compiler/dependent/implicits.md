@@ -41,6 +41,15 @@ no level. The same rule applies to the sort of an inferred type or family.
 A domain `type (max u v)` alone still fixes neither unknown. See the
 [level constraints](../../.x/tests/types/levels/constraints.lyr).
 
+For an index `n + k` with one unknown natural `n` and a numeral `k`,
+subtract `k` from the constant term of the actual index. For example,
+`p (n + 1)` against `p (a + 1000000000)` gives `n = a + 999999999`.
+The same rule applies to a natural endpoint of a path. The filled
+term must still check against the entire path, including its other
+endpoint. An unannotated `1000000000 = 1000000000` compares words
+and cannot supply a natural offset. See the
+[inference and induction cases](../../../tests/compiler/evidence/library.lyr).
+
 When the explicit domain is already `nat` or `u32`, it determines the type
 of a numeral even if a later argument will supply the implicit inputs.
 For example, [lookup](../../../tests/dependent/library/literal_index.lyr)

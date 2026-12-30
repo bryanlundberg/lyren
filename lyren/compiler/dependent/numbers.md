@@ -223,6 +223,9 @@ Stack the addresses of the sum cells from the free end downwards.
 Budget one output record per address. Pop the cells to rebuild the
 sum with each original product and coefficient, allocating at most
 one record per step. A popped address is dead before allocation.
+Induction and [implicit inputs](implicits.md) use the same walk to
+remove or reduce the constant. If the last product has coefficient
+one and the new constant is zero, the product itself ends the sum.
 Comparing one shared normal-form record with itself needs no term walk.
 
 When a literal is added on either side of a product of two sums,
@@ -359,8 +362,10 @@ of 32 bits. Only the new, private lists of limbs may be reversed.
 - **Integers.** There is no subtraction, and a proof has no negative factor.
 - **Facts.** A proof of `m = n` among the inputs does not make m and n one number. Use it
   with `elim`, or with a law such as `cong`.
-- **Inference.** An implicit input can stand alone in a number or in front of a numeral,
-  as n does in `n + 2`. No input is read off another sum or a product.
+- **Inference.** An implicit natural can stand alone or have a constant
+  offset, as in `n + 2`. The actual sum must have at least that constant,
+  even for numerals spanning many limbs. No input is read off a product
+  or a sum with another unknown.
 - **Limits.** A numeral is a list of limbs below 10^9 and has no largest value. If the
   arena has no room for one, that is the error E39 and never a smaller number. A
   comparison that needs more room than there is has no answer either.

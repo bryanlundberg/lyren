@@ -5,9 +5,10 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
+let env.package.dependent.arithmetic.(numeral)
 let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
-let env.package.dependent.numbers
+let env.package.dependent.monomials.(copy_sum, sum_end)
 let env.package.dependent.substitution.(convertible, instance, opened)
 let env.package.dependent.syntax.(compare_nat, finish_nat, pending_limb, split_nat)
 let env.package.dependent.terms
@@ -101,7 +102,7 @@ let {super} matched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
       | 36 when tag_of b actual = 36 -> matched_path b bound key domain actual
       | 94 when tag_of b actual = 94 -> matched_row  b bound key domain actual
-      | 68 -> numbers.solved b key domain actual
+      | 68 -> matched_offset b key domain actual
       | 70 when tag_of b actual = 70 -> matched_order b bound key domain actual
       | _                            -> 0;
     arena.leave b result
@@ -143,6 +144,29 @@ let {super} level_base : bytes -> u32 -> u32 :=
     | 15 -> first b rank
     | _  -> 0
 
+// Match only the key with coefficient one and a numeral after it.
+// Subtract k from the constant of the actual sum, preserving every
+// product. The resulting numeral may be zero, unlike a missing value.
+let matched_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b key domain actual -> match tag_of b (third b domain) with
+    | 2 when first b domain = key -> match first b (second b domain) with
+      | 1 -> without_offset b actual (first b (third b domain))
+      | _ -> 0
+    | _                           -> 0
+
+let without_offset : bytes -> u32 -> u32 -> u32 :=
+  | b actual k -> (
+    let (tail, length) := sum_end b actual 0;
+    match tag_of b tail with
+      | 2 when tag_of b (second b tail) = 34 -> (
+        let n := first b tail;
+        match compare_nat b n k 0 with
+          | 1 -> 0
+          | _ -> copy_sum b actual (numeral b (difference b n k 0 0)) length
+      )
+      | _                                    -> 0
+  )
+
 // The inverse of terms.shift for one unknown u in u + n. Every summand
 // of the actual level must admit the same subtraction. This preserves
 // the order of the bases and all comparisons between their offsets.
@@ -167,9 +191,11 @@ let {super} unshift : bytes -> u32 -> u32 -> u32 :=
     | _  -> 0
 
 // x >= y + borrow. Subtract base 10^9 limbs from low to high.
+// Once x fits in one limb, so does the remaining subtrahend.
 let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y borrow pending -> match true with
     | _ when arena.failed b -> 0
+    | _ when x < 1000000000 -> trimmed b pending (x - y - borrow)
     | _ when y + borrow = 0 -> trimmed b pending x
     | _ -> (
       let (a, xs) := split_nat b x;
@@ -291,10 +317,12 @@ let matched_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> end
   )
 
-// Only an endpoint that is the input itself or a call of it tells the value.
+// A shifted natural endpoint also determines its input. The other
+// endpoint still has to match after substitution.
 let matched_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b bound key end actual -> match tag_of b end with
-    | _ when end = key            -> actual
+    | _ when end = key -> actual
+    | 68               -> matched_offset b key end actual
     | 10 when head_of b end = key -> family b bound end actual
     | _                           -> 0
 

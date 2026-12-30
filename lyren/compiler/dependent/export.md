@@ -34,9 +34,13 @@ Nothing is written if checking or import validation rejects the unit.
   and are informational only; all references use integer node IDs.
 
 For `pi`, `lam` and `sigma`, visit the domain, key and body in that order
-before emitting the binder. A binder has no separate variable ID, so its
-slot in the export table can hold the previous pending binder during the
-walk. Returning from either child takes a tail call. The
+before emitting the binder. A binder or polynomial sum has no separate
+variable ID, so that slot holds the previous pending record. For a sum,
+emit the scaled product first and keep its ID in the node slot while
+visiting the rest. No child can refer to its parent in the checked DAG.
+On return, replace the temporary ID with the ID of the `add` node.
+These tail calls preserve child order and use no space per term beyond
+the export table. The
 [CLI checks](../../build/tests/export.lyr) cover both directions of nesting.
 
 ## Node Opcodes

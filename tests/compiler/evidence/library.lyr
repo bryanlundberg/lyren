@@ -4,7 +4,7 @@
 // tests/dependent/algebra. The helpers come from binders.lyr.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, size)
 
 // Fork like the binder replay so the later rows keep their arena.
 let verify_library : bytes -> u32 :=
@@ -21,6 +21,7 @@ let verify_library : bytes -> u32 :=
         let _   := shifted_products dir cli;
         let _   := hidden_digits dir cli;
         let _   := mixed_results dir cli;
+        let _   := inferred_offsets dir cli;
         process_exit 0
       )
       | _ -> expect_exit pid 0 "library proofs"
@@ -151,6 +152,73 @@ let shifted_products : bytes -> bytes -> u32 :=
       "Expected ((x * x) \xe2\x89\xa4 (y * x)), found nat.\n";
     explained dir cli pre "E37@46 "
       "Expected nat, found ((x * x) \xe2\x89\xa4 (y * x)).\n"
+  )
+
+// Read n from p (n + k). Check the value itself, including a borrow
+// across six limbs, cancellation to zero and a remaining product.
+let inferred_offsets : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let high := append_bytes "1" (input_copies 54 "0");
+    let low  := input_copies 54 "9";
+    let base := "1000000000";
+    let down := offset_case "1"  "" high low;
+    let up   := offset_case low  "" high "1";
+    let zero := offset_case base "" base "0";
+    let rest := offset_case base "(a : nat) " "a + 1000000000" "a";
+    let _    := require_row down (cli_status dir cli "D" down = 0);
+    let _    := require_row up   (cli_status dir cli "D" up   = 0);
+    let _    := require_row zero (cli_status dir cli "D" zero = 0);
+    let _    := require_row rest (cli_status dir cli "D" rest = 0);
+    let less := offset_case "1000000001" "" base "0";
+    let more := offset_case "1000000001" "" "1000000002" "2";
+    let _    := rejected_as dir less (cli_status dir cli "D" less) "E37@141 ";
+    let _    := rejected_as dir more (cli_status dir cli "D" more) "E38@150 ";
+    let open := offset_case "1" "(a : nat) " "a" "0";
+    let _    := rejected_as dir open (cli_status dir cli "D" open) "E36@133 ";
+    let _    := long_offsets dir cli;
+    let path := "let lower := | {n : nat} : n + 1 = n + 1 -> refl\n";
+    let yes  := append_bytes path "let test : 10000000000 = 10000000000 := lower";
+    let no   := append_bytes path "let test : 10000000000 = 9999999999 := lower";
+    let word := append_bytes path "let test : 1000000000 = 1000000000 := lower";
+    let _    := require_row yes (cli_status dir cli "D" yes = 0);
+    let _    := rejected_as dir no (cli_status dir cli "D" no) "E38@88 ";
+    rejected_as dir word (cli_status dir cli "D" word) "E38@87 "
+  )
+
+// Strip a constant from 1365 products, by inference and by induction.
+let long_offsets : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let sum  := "(a+b+c+d+e+f+g+h+i+j+k+l)";
+    let pair := append_bytes sum  (append_bytes "*" sum);
+    let many := append_bytes pair (append_bytes "*" pair);
+    let args := "(a b c d e f g h i j k l : nat) ";
+    let wide := offset_case "1" args (append_bytes many " + 1") many;
+    let _    := require_row wide (cli_status dir cli "D" wide = 0);
+    let emit := append_bytes "E" (append_bytes (digits (size wide)) "\n");
+    let sent := cli_status dir cli emit (append_bytes wide " ");
+    let _    := require_row "long sum export" (sent = 0);
+    let file := append_bytes dir "stdout";
+    let out  := alloc 262144;
+    let end  := checked (read_file file out) file;
+    let _    := require_row wide (0 < key_end out 0 end " t\nend ");
+    let prev := "let previous : nat -> nat := elim (| (n : nat) -> nat) ";
+    let body := append_bytes prev "0 (| (n r : nat) -> n)\nlet t := | ";
+    let call := append_bytes (append_bytes body args) ": previous (";
+    let left := append_bytes (append_bytes call many) " + 1) = ";
+    let both := append_bytes left many;
+    let yes  := append_bytes both " -> refl";
+    let no   := append_bytes both " + 1 -> refl";
+    let _    := require_row yes (cli_status dir cli "D" yes = 0);
+    rejected_as dir no (cli_status dir cli "D" no) "E38@355 "
+  )
+
+let offset_case : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | k args number answer -> (
+    let fn   := "let size := | (p : nat -> type 0) {n : nat} (x : p (n + ";
+    let body := ")) : nat -> n\nlet t := | (p : nat -> type 0) ";
+    let head := append_bytes (append_bytes fn k) (append_bytes body args);
+    let call := append_bytes "(x : p (" (append_bytes number ")) : size p x = ");
+    append_bytes (append_bytes head call) (append_bytes answer " -> refl")
   )
 
 // The previews show the same trailing zeros. A differing digit can
