@@ -9,7 +9,8 @@ import { after, test } from 'node:test'
 const lyr = resolve(process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim())
 const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
-const names = ['given', 'moment', 'drawn', 'paired', 'timers', 'lanes', 'varied', 'refill', 'twice']
+const tasks = ['paired', 'timers', 'batches', 'deadlines']
+const names = ['given', 'moment', 'drawn', ...tasks, 'lanes', 'varied', 'refill', 'twice']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -26,7 +27,7 @@ ${names.map(name => `  binary (name := "${name}", source := "${name}.lyr"),\n`).
 `)
 
 const built = Object.fromEntries(names.map(name => {
-  const from = ['paired', 'timers'].includes(name)
+  const from = tasks.includes(name)
     ? 'tests/next/commands' : 'tests/compiler/wasm/command'
   copyFileSync(`${from}/${name}.lyr`, `${dir}/app/${name}.lyr`)
   const { status, stdout, stderr } = spawnSync(
@@ -178,8 +179,7 @@ test('the time comes from a clock that never goes back', () => {
 
 // A late wake puts both children in the same ready batch. The first
 // argument then wins even if its deadline was the later one.
-function timers(wake, name = 'paired', writeTime = 0n) {
-  let now = 2n ** 53n + 7n
+function timers(wake, name = 'paired', writeTime = 0n, now = 2n ** 53n + 7n) {
   const waits = []
   const answer = run(name, {
     clock_time_get(view, clock, precision, place) {
@@ -238,6 +238,38 @@ test('timers ready in one batch run in argument order', () => {
   const { out, waits } = timers(() => 700_000_000_000n)
   assert.equal(out, 'later\nfirst\nlost\n1 2 3\n')
   assert.deepEqual(waits, [1_000_000n, 1_000_000n])
+})
+
+test('a join runs each batch once and returns mixed results in argument order', () => {
+  const value = 'value ((), 3, 5000000000, 4)\n'
+  const onTime = timers(delay => delay, 'batches', 0n, 0n)
+  assert.deepEqual(onTime.waits, [1_000_000n, 299_000_000n])
+  assert.equal(onTime.out, 'now\nfirst\nsecond\nlate\n' + value)
+
+  // The second wait wakes early. Keep the three completed children
+  // through the retry, including the 64-bit result of the first tie.
+  const early = timers((delay, i) => i === 1 ? 99_000_000n : delay, 'batches')
+  assert.deepEqual(early.waits, [1_000_000n, 299_000_000n, 200_000_000n])
+  assert.equal(early.out, onTime.out)
+
+  const late = timers(() => 300_000_000n, 'batches')
+  assert.deepEqual(late.waits, [1_000_000n])
+  assert.equal(late.out, 'now\nlate\nfirst\nsecond\n' + value)
+})
+
+test('a four-way race retries early wakes and runs only the first ready child', () => {
+  const early = timers((delay, i) => i === 0 ? delay / 2n : delay, 'deadlines')
+  assert.deepEqual(early.waits, [1_000_000n, 500_000n])
+  assert.equal(early.out, 'last\nvalue 13\n')
+  for (const [seconds, expected] of [
+    [1n, 'right\nvalue 11\n'],
+    [2n, 'middle\nvalue 9\n'],
+    [3n, 'left\nvalue 7\n'],
+  ]) {
+    const { waits, out } = timers(() => seconds * 1_000_000_000n, 'deadlines')
+    assert.deepEqual(waits, [1_000_000n])
+    assert.equal(out, expected)
+  }
 })
 
 test('spread runs six equal delays three at a time', () => {

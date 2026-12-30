@@ -1,4 +1,4 @@
-// Two immediate tasks in a WASI command. A timer starts with a delay
+// Immediate tasks in a WASI command. A timer starts with a delay
 // and can then finish without suspending. For connections and their
 // timeouts see socket_tasks.lyr.
 let env.core.bool.(bool, false, true)
@@ -15,8 +15,8 @@ let command_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> match task_argument b e receiver word_join with
         | 0    -> match task_argument b e receiver word_race with
           | 0    -> lower_select b e f node at
-          | pair -> task_pair b e f (unwrapped b pair) false node at
-        | pair -> task_pair b e f (unwrapped b pair) true node at
+          | pair -> task_group b e f (unwrapped b pair) false node at
+        | pair -> task_group b e f (unwrapped b pair) true node at
   )
 
 // A direct sequence resumes at its next step. A named sequence also
@@ -26,25 +26,26 @@ let timer_rest := (
   | timer_saved (u32, u32, u32)
 )
 
+let task_group : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b e f group joins node at -> match node_kind b group = tree_tuple with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> (
+      let left := first_child b group;
+      match cl_count_siblings b left with
+        | 2            -> task_pair b e f left joins node at
+        | n when n < 3 -> (unsupported e missing_expression at, 0)
+        | n            -> timer_many b e f left n joins node at
+    )
+
 let task_pair : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
-  | b e f pair joins node at -> match true with
-    | _ when opposite (node_kind b pair = tree_tuple) -> (
-      unsupported e missing_expression at,
-      0
-    )
-    | _ when opposite (cl_count_siblings b (first_child b pair) = 2) -> (
-      unsupported e missing_expression at,
-      0
-    )
-    | _ -> (
-      let left := first_child b pair;
-      let part := match in_component f with
-        | true  -> socket_part b e left
-        | false -> 0;
-      match part with
-        | 0 -> timer_pair b e f left joins node at
-        | _ -> socket_pair b e f left part joins node at
-    )
+  | b e f left joins node at -> (
+    let part := match in_component f with
+      | true  -> socket_part b e left
+      | false -> 0;
+    match part with
+      | 0 -> timer_pair b e f left joins node at
+      | _ -> socket_pair b e f left part joins node at
+  )
 
 let timer_pair : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
   | b e f left joins node at -> (
@@ -82,6 +83,205 @@ let task_values : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f done) count at;
     (vs, count)
   )
+
+// The first pass computes deadlines in argument order. Keep each deadline
+// and its continuation in four words of the builder's list pool. No table
+// is needed in the command itself.
+let timer_many :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b e f child n joins node at -> (
+    let rows := ir_reserve_values e f (n * 4) at;
+    let stop := timer_deadlines b e f child rows 0 at;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when joins -> timer_join b e f rows n stop node at
+      | _ -> (
+        let done := task_block b e f node at;
+        let now  := timer_until e f stop at;
+        let _    := timer_choices b e f rows n now done at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> task_values e f done at
+      )
+  )
+
+let timer_deadlines : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f child row stop at -> match child with
+    | 0 -> stop
+    | _ when opposite (ir_goes_on e f) -> 0
+    | _ -> (
+      let (deadline, rest) := timer_start b e f child at;
+      match ir_goes_on e f with
+        | false -> 0
+        | true  -> (
+          let (step, pats, vs) := match rest with
+            | timer_steps step             -> (step, 0,    0)
+            | timer_saved (step, pats, vs) -> (step, pats, vs);
+          let _    := ir_vlist_set f row deadline;
+          let _    := ir_vlist_set f (row + 1) step;
+          let _    := ir_vlist_set f (row + 2) pats;
+          let _    := ir_vlist_set f (row + 3) vs;
+          let next := match stop with
+            | 0 -> deadline
+            | _ -> timer_earliest e f stop deadline at;
+          timer_deadlines b e f (next_sibling b child) (row + 4) next at
+        )
+    )
+
+// A join makes one pass per ready batch. The loop carries the earliest
+// outstanding deadline, the previous sample and the completed results.
+// A separate first flag lets a zero deadline run at time zero.
+// These three inputs leave 125 of the 128 block arguments for results.
+let timer_join :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f rows n stop node at -> (
+    let begin := load_word f ir_atype_count_off;
+    let _     := ir_push_atype e f coda_i64 at;
+    let _     := ir_push_atype e f coda_i64 at;
+    let _     := ir_push_atype e f coda_i32 at;
+    let count := coda_flatten_type e f (coda_node_type b e node) at;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when 125 < count        -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let poll   := ir_new_block e f begin (count + 3) at;
+        let done   := ir_new_block e f 0 0 at;
+        let zero   := emit_const64 e f 0 0 at;
+        let one    := emit_const32 e f 1 at;
+        let none   := emit_const32 e f 0 at;
+        let args   := ir_vlist_push e f stop at;
+        let _      := ir_vlist_push e f zero at;
+        let _      := ir_vlist_push e f one  at;
+        let _      := timer_initial e f (begin + 3) count none zero at;
+        let _      := ir_end_jump f poll args (count + 3);
+        let _      := ir_enter_block     f poll;
+        let base   := ir_blk_args_vstart f poll;
+        let now    := timer_until e f base at;
+        let values := ir_reserve_values e f (count + 3) at;
+        let next   := timer_batch b e f rows n (base, now, zero, begin)
+          (values, 0, count) zero at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> (
+            let _    := ir_vlist_set f values next;
+            let _    := ir_vlist_set f (values + 1) now;
+            let _    := ir_vlist_set f (values + 2) none;
+            let more := emit_binary e f op_ne next zero at;
+            let _    := ir_end_test e f more poll values (count + 3) done 0 0;
+            let _    := ir_enter_block f done;
+            (values + 3, count)
+          )
+      )
+  )
+
+let timer_initial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty count small wide at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let zero := match ir_atype_get f ty with
+        | 0 -> small
+        | 1 -> wide
+        | _ -> unsupported e missing_expression at;
+      let _ := ir_vlist_push e f zero at;
+      timer_initial e f (ty + 1) (count - 1) small wide at
+    )
+
+// Each suffix occurs once in the program. A child runs if its deadline
+// has just been reached, in argument order among children of that batch.
+// Keep its result in the same position through every later pass.
+let timer_batch :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) ->
+    (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b e f row n (base, now, zero, begin) (values, index, count) next at ->
+    match true with
+      | _ when opposite (ir_goes_on e f) -> 0
+      | _ when n = 0 -> match index = count with
+        | true  -> next
+        | false -> unsupported e missing_expression at
+      | _ -> (
+        let end     := ir_vlist_at f row;
+        let later   := emit_binary e f op_lt_u now end at;
+        let pending := emit_binary e f op_lt_u (base + 1) end     at;
+        let fresh   := emit_binary e f op_or   (base + 2) pending at;
+        let ready   := emit_binary e f op_and fresh (emit_bool_not e f later at) at;
+        let stop    := timer_next e f next end later zero begin at;
+        let run     := ir_new_block e f 0 0 at;
+        let skip    := ir_new_block e f 0 0 at;
+        let _       := host_when e f ready run skip;
+        let _       := ir_enter_block f run;
+        let (vs, size) := timer_finish b e f (timer_at f row);
+        match true with
+          | _ when opposite (ir_goes_on e f) -> 0
+          | _ when count < index + size      -> unsupported e missing_expression at
+          | _ -> (
+            let start := index + 3;
+            let keep  := ir_new_block e f (begin + start) size at;
+            let _     := ir_end_jump f keep vs size;
+            let _     := ir_enter_block f skip;
+            let old   := ir_vlist_start f;
+            let _     := ir_vlist_push_seq e f (base + start) size at;
+            let _     := ir_end_jump f keep old size;
+            let _     := ir_enter_block f keep;
+            let _     := match size with
+              | 0 -> 0
+              | 1 -> ir_vlist_set f (values + start) (ir_blk_args_vstart f keep)
+              | _ -> unsupported e missing_expression at;
+            timer_batch b e f (row + 4) (n - 1) (base, now, zero, begin)
+              (values, index + size, count) stop at
+          )
+      )
+
+let timer_at : bytes -> u32 -> timer_rest :=
+  | f row -> timer_resume (ir_vlist_at f (row + 1)) (ir_vlist_at f (row + 2))
+    (ir_vlist_at f (row + 3))
+
+// Any future deadline is strictly positive. Zero therefore stands for
+// an empty set even when the host can return the largest timestamp.
+let timer_next :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f next end later zero begin at -> (
+    let empty   := emit_binary e f op_eq   next  zero    at;
+    let earlier := emit_binary e f op_lt_u end   next    at;
+    let better  := emit_binary e f op_or   empty earlier at;
+    let test    := emit_binary e f op_and  later better  at;
+    let keep    := ir_new_block e f begin 1 at;
+    let _       := ir_end_test e f test keep (ir_vlist_push e f end at) 1 keep (
+      ir_vlist_push e f next at
+    ) 1;
+    let _ := ir_enter_block f keep;
+    ir_blk_args_vstart f keep
+  )
+
+// Use a single clock sample after the wait. The first ready child wins.
+// If all earlier tests failed, the last child is necessarily ready.
+let timer_choices :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f row n now done at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let later := match n with
+        | 1 -> 0
+        | _ -> (
+          let skip := ir_new_block e f 0 0 at;
+          let win  := ir_new_block e f 0 0 at;
+          let test := emit_binary e f op_lt_u now (ir_vlist_at f row) at;
+          let _    := host_when e f test skip win;
+          let _    := ir_enter_block f win;
+          skip
+        );
+      let rest := timer_at f row;
+      let (vs, count) := timer_finish b e f rest;
+      let _ := match ir_goes_on e f with
+        | true  -> task_result e f done vs count at
+        | false -> 0;
+      match later with
+        | 0 -> 0
+        | _ when elaborate_failed e -> 0
+        | _ -> (
+          let _ := ir_enter_block f later;
+          timer_choices b e f (row + 4) (n - 1) now done at
+        )
+    )
 
 // Wait for the earlier deadline, then sample the ready set. If the host
 // wakes late enough for both, the left child has priority in that batch.
