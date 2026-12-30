@@ -1,12 +1,13 @@
 // FILE commands share the cache budget. The program that replaces the
 // driver survives even when the next build can keep nothing. See #6774.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let main : u32 -> u32 :=
   | _ -> (
     let _      := initialize_driver 0;
+    let _      := check_names (under (arg 1) "evict");
     let driver := under (arg 1) "lyr";
     let dir    := under (arg 2) "file budget";
     let _      := system_call "mkdir\t" dir;
@@ -33,6 +34,33 @@ let main : u32 -> u32 :=
     let _   := prints driver dir run "value 7\n";
     let _   := ensure (same key (cache_keys dir)) "Exec kept another program.\n";
     failed_build driver dir key first output
+  )
+
+// With only root rows, release keyed FILE programs but leave similar
+// package products alone. A collision suffix can have several pluses.
+let check_names : u32 -> u32 :=
+  | filter -> (
+    let _ := check_name filter "0123456789abcdef"   true;
+    let _ := check_name filter "0123456789abcdef++" true;
+    let _ := check_name filter "0123456789abcde"    false;
+    let _ := check_name filter "0123456789abcdeF"   false;
+    let _ := check_name filter "0123456789abcde+"   false;
+    let _ := check_name filter "0123456789abcdef+1" false;
+    check_name filter "0123456789abcdef/x" false
+  )
+
+let check_name : u32 -> bytes -> bool -> u32 :=
+  | filter name valid -> (
+    let path     := append (literal "/w/next/.cache/") (literal name);
+    let first    := cat (literal "0\t/w/\n\n\n1 ") path (literal "\n1 ");
+    let request  := cat first path (literal ".key\n");
+    let expected := match valid with
+      | false -> literal "0\t0\n-\n\n"
+      | true  -> (
+        let header := cat (literal "1\t2\n0\n\n") path (literal "\x00");
+        cat header path (literal ".key\x00")
+      );
+    ensure (same (run_filter filter request) expected) "Wrong FILE cache key.\n"
   )
 
 let cache_keys : u32 -> u32 :=

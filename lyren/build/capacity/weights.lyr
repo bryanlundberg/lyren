@@ -380,24 +380,53 @@ let {pub} standing_of :
   ref (slice u8) -> ref (slice u8) -> u32 -> entries.view -> u32 -> ref (slice u8) ->
     ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
     ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> entries.standing :=
+  | input cells budget seen row stamp lint linked config suites log root plans plan
+    programs -> (
+      let at  := entries.entry_word cells row entries.name_start;
+      let end := at + entries.entry_word cells row entries.name_size;
+      match entries.place_bounds input at end with
+        | none when tag_is input at end stamp           -> entries.kept budget
+        | none when entries.prefix_in lint input at end -> entries.may_go
+        | none -> entries.foreign
+        | some (slash, none) when tag_is input at slash linked -> entries.may_go
+        | some (slash, none) when tag_is input at slash config ->
+          config_entry input (slash + 1) end cells budget seen row log root plans plan
+        | some (_, none) -> entries.foreign
+        | some (_, some (start, stop)) when tag_is input start stop suites ->
+          entries.may_go
+        | some (_, some _) -> match entries.entry_word cells row entries.has_key with
+          | 0 -> entries.foreign
+          | _ ->
+            keyed input at end programs seen (
+              entries.entry_word cells row entries.in_graph
+            )
+    )
+
+// Only a keyed FILE product can go without the package graph. kept.lyr
+// emits sixteen lowercase hex digits followed by zero or more plus signs.
+let keyed :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> entries.view -> u32 ->
     entries.standing :=
-  | input cells budget seen row stamp lint linked config suites log root plans plan -> (
-    let at  := entries.entry_word cells row entries.name_start;
-    let end := at + entries.entry_word cells row entries.name_size;
-    match entries.place_bounds input at end with
-      | none when tag_is input at end stamp           -> entries.kept budget
-      | none when entries.prefix_in lint input at end -> entries.may_go
-      | none -> entries.foreign
-      | some (slash, none) when tag_is input at slash linked -> entries.may_go
-      | some (slash, none) when tag_is input at slash config ->
-        config_entry input (slash + 1) end cells budget seen row log root plans plan
-      | some (_, none) -> entries.foreign
-      | some (_, some (start, stop)) when tag_is input start stop suites ->
-        entries.may_go
-      | some (_, some _) -> match entries.entry_word cells row entries.has_key with
-        | 0 -> entries.foreign
-        | _ -> entries.named seen (entries.entry_word cells row entries.in_graph)
+  | input at end prefix entries.root_rows 0
+    when entries.prefix_in prefix input at end -> (
+      match program_name input (at + slice.len prefix) end 0 with
+        | true  -> entries.may_go
+        | false -> entries.stays
+    )
+  | _ _ _ _ seen active -> entries.named seen active
+
+let program_name : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | input at end i when at < end ∧ at < slice.len input -> (
+    match input[at] with
+      | 43 when 16 ≤ i     -> program_name input (at + 1) end i
+      | _ when 16 ≤ i      -> false
+      | c when c - 48 < 10 -> program_name input (at + 1) end (i + 1)
+      | c when c - 97 < 6  -> program_name input (at + 1) end (i + 1)
+      | _                  -> false
   )
+  | _ at end 16 when at = end -> true
+  | _ _ _ _ -> false
 
 // The log itself always stays. At zero budget the driver can regenerate
 // the other configuration files, even if it only saw the root rows.
@@ -428,45 +457,11 @@ let {pub} file_owner :
       | none     -> none
   )
 
-// Only the exact copy frees the input buffer for note marks.
-let {pub} reset_marks : mut (slice u8) -> u32 -> bool / state :=
-  | _ 0 -> true
-  | marks left when left ≤ slice.len marks -> (
-    marks[left - 1] := 0;
-    reset_marks marks (left - 1)
-  )
-  | _ _ -> false
-
 // Keep the original logical bound even when the backing buffer is larger.
 let {pub} retained_use : ref (slice u8) -> u32 -> u32 -> option (u32, u32) :=
   | cells rows limit -> match entries.retained_note cells rows with
     | some (number, left) when number < limit -> some (number, left)
     | _                                       -> none
-
-let {pub} complete_lines : ref (slice u8) -> u32 -> bool :=
-  | input n when 0 < n ∧ n ≤ slice.len input -> decide_bool (input[n - 1] = 10)
-  | _ _ -> false
-
-// End scans at n without adding a row. A final CR in an unterminated
-// note must stay data, so leave that case to the exact-length copy.
-let {pub} bound_input : mut (slice u8) -> u32 -> bool / state :=
-  | input n when 0 < n ∧ n < slice.len input ∧ (input[n - 1] = 13) -> false
-  | input n when n < slice.len input -> (
-    input[n] := 10;
-    true
-  )
-  | input n -> decide_bool (n = slice.len input)
-
-// The graph needs its separator. The use log can run to the last byte.
-let {pub} request_bounds : ref (slice u8) -> u32 -> option (u32, u32, u32, u32, u32) :=
-  | input n -> (
-    let (root, width, rows) := entries.header_span input;
-    match entries.section_end input rows n with
-      | none     -> none
-      | some end -> match entries.section_end input (end + 1) n with
-        | some last -> some (root, width, rows, end, last)
-        | none      -> some (root, width, rows, end, n)
-  )
 
 // Probe PROFILE/PACKAGE/TARGET plus its extension without allocating
 // a path for every pair of a profile and a graph target.
