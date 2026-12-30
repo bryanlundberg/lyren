@@ -279,11 +279,11 @@ function exists(path, row) {
 }
 
 # Whether the first declaration of a file is an import, other than of words of S0.
-function starts_import(path, row) {
-    while ((getline row < path) > 0)
+function starts_import(path, row, state) {
+    while ((state = (getline row < path)) > 0)
         if (row ~ /^let / && row !~ /^let env[.](memory :=|core[.]|s0[.])/) break
     close(path)
-    return row ~ /^let ([{][^}]*[}] )?env[.]/
+    return state > 0 && row ~ /^let ([{][^}]*[}] )?env[.]/
 }
 
 # Return the file of the module that this row of a file imports, or nothing.
