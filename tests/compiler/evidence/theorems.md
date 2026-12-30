@@ -33,6 +33,7 @@ must fail in its last line:
 | `reject/fixed_points` | E38 at rounds that stop before round h, although a chain of h + 1 elements needs h of them |
 | `reject/abstraction` | E38 at the transfer of a least fixed point without a monotone concretization |
 | `reject/parity` | E38 at a counter that never reaches 4, although the analysis tells only that it reaches no odd number |
+| `reject/rewriting` | E38 at confluence from joined single steps alone, although a term may then have two normal forms |
 | `reject/primes` | E38 at a prime below each number |
 | `reject/pigeonhole` | E38 at two numbers with one image under a function between sets that may have the same size |
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |

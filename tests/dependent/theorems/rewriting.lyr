@@ -1,0 +1,466 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.(proof.numbers.(same_number, at_most, at_least), proof.path.(symm, trans))
+let env.cases.(void, absurd, or, left, right, by_cases)
+
+// Abstract rewriting, as in Relation of Mathlib. A term rewrites to the terms that its
+// steps reach. If two of them always reach a common term, the order in which a
+// compiler, an evaluator or a solver of equations applies its rules does not change
+// the result. Church and Rosser showed this for the lambda calculus, Newman for each
+// system whose steps cannot go on forever and whose single steps can be joined.
+let {pub} rel :=
+  | (a : type 0) -> a -> a -> type 0
+
+// Zero or more steps of r from x to z, the last one at the end (`ReflTransGen`).
+let {pub} steps :=
+  | (a : type 0) (r : rel a) : (a -> a -> type 0) -> (
+    | stay {x : a} : steps a r x x
+    | tail {x y z : a} (steps a r x y, r y z) : steps a r x z
+  )
+
+// Zero steps or one (`ReflGen`).
+let {pub} maybe :=
+  | (a : type 0) (r : rel a) : (a -> a -> type 0) -> (
+    | same {x : a} : maybe a r x x
+    | once {x y : a} (r x y) : maybe a r x y
+  )
+
+// Both terms reach w (`Join`).
+let {pub} joins : ∀ (a : type 0) -> rel a -> rel a :=
+  | a r y z -> (w : a, steps a r y w, steps a r z w)
+
+// The reducts of x can be joined.
+let {pub} meets : ∀ (a : type 0) -> rel a -> a -> type 0 :=
+  | a r x -> ∀ (y z : a) -> steps a r x y -> steps a r x z -> joins a r y z
+
+let {pub} confluent : ∀ (a : type 0) -> rel a -> type 0 :=
+  | a r -> ∀ (x : a) -> meets a r x
+
+// The terms one step from x can be joined.
+let {pub} local : ∀ (a : type 0) -> rel a -> type 0 :=
+  | a r -> ∀ (x y z : a) -> r x y -> r x z -> joins a r y z
+
+let same_at : ∀ (a : type 0) (r : rel a) (x : a) -> maybe a r x x :=
+  | a r x -> same
+
+let along : ∀ (a : type 0) (p : a -> type 0) (x y : a) -> x = y -> p x -> p y := opaque
+  | a p x y e h -> elim (| (z : a) (q : x = z) -> p z) h e
+
+let {pub} here : ∀ (a : type 0) (r : rel a) (x : a) -> steps a r x x :=
+  | a r x -> stay
+
+let {pub} single : ∀ (a : type 0) (r : rel a) (x y : a) -> r x y -> steps a r x y :=
+  | a r x y k -> tail (here a r x, k)
+
+// One run of steps after the other (`ReflTransGen.trans`).
+let {pub} after :
+  ∀ (a : type 0) (r : rel a) (x y z : a) ->
+    steps a r x y -> steps a r y z -> steps a r x z := opaque
+      | a r x y z s t ->
+        elim (
+          | (y z : a) (t : steps a r y z) -> steps a r x y -> steps a r x z
+        ) (| {y : a} (s : steps a r x y) -> s) (
+          | {y w z : a} (p : (steps a r y w, r w z))
+            (h : steps a r x y -> steps a r x w) (s : steps a r x y) -> tail (h s, p.1)
+        ) t s
+
+let {pub} widen :
+  ∀ (a : type 0) (r : rel a) (x y : a) -> maybe a r x y -> steps a r x y := opaque
+    | a r x y m ->
+      elim (
+        | (x y : a) (m : maybe a r x y) -> steps a r x y
+      ) (| {x : a} -> stay) (| {x y : a} (k : r x y) -> single a r x y k) m
+
+// Steps from x take none or start with one step of r (`ReflTransGen.cases_head`).
+let {pub} starts :
+  ∀ (a : type 0) (r : rel a) (x z : a) ->
+    steps a r x z -> or (x = z) (w : a, r x w, steps a r w z) := opaque
+      | a r x z s ->
+        elim (
+          | (x z : a) (s : steps a r x z) -> or (x = z) (w : a, r x w, steps a r w z)
+        ) (| {x : a} -> left refl) (
+          | {x y z : a} (p : (steps a r x y, r y z))
+            (h : or (x = y) (w : a, r x w, steps a r w y)) ->
+              right (
+                by_cases (w : a, r x w, steps a r w z) h (
+                  | (e : x = y) -> (
+                    z,
+                    along a (| v -> r v z) y x (symm e) p.1,
+                    here a r z
+                  )
+                ) (| q -> (q.0, q.1.0, tail (q.1.1, p.1)))
+              )
+        ) s
+
+// Each two steps from a term can be joined with at most one step after the first and
+// any number after the second.
+let {pub} semi : ∀ (a : type 0) -> rel a -> type 0 :=
+  | a r -> ∀ (x y z : a) -> r x y -> r x z -> (w : a, maybe a r y w, steps a r z w)
+
+// u reaches c, and b reaches c in at most one step.
+let further :
+  ∀ (a : type 0) (r : rel a) (e u b : a) ->
+    steps a r e u -> (w : a, maybe a r b w, steps a r u w) ->
+    (w : a, steps a r e w, maybe a r b w) :=
+  | a r e u b t c -> (c.0, after a r e u c.0 t c.1.1, c.1.0)
+
+// The run from e reaches u, which is f or one step after it. Then a step from f to b
+// meets the run again, with at most one step after b.
+let strip_next :
+  ∀ (a : type 0) (r : rel a) ->
+    semi a r ->
+    ∀ (e b f u : a) ->
+    maybe a r f u -> steps a r e u -> r f b -> (w : a, steps a r e w, maybe a r b w) :=
+  opaque
+    | a r h e b f u m ->
+      elim (
+        | (f u : a) (m : maybe a r f u) ->
+          steps a r e u -> r f b -> (w : a, steps a r e w, maybe a r b w)
+      ) (| {f : a} (t : steps a r e f) (l : r f b) -> (b, tail (t, l), same_at a r b)) (
+        | {f u : a} (m : r f u) (t : steps a r e u) (l : r f b) ->
+          further a r e u b t (h f b u l m)
+      ) m
+
+// One step and a run of steps from the same term can be joined.
+let strip :
+  ∀ (a : type 0) (r : rel a) ->
+    semi a r ->
+    ∀ (d b : a) ->
+    steps a r d b -> ∀ (e : a) -> r d e -> (w : a, steps a r e w, maybe a r b w) :=
+  opaque
+    | a r h d b s ->
+      elim (
+        | (d b : a) (s : steps a r d b) ->
+          ∀ (e : a) -> r d e -> (w : a, steps a r e w, maybe a r b w)
+      ) (| {d : a} (e : a) (k : r d e) -> (e, here a r e, once k)) (
+        | {d f b : a} (p : (steps a r d f, r f b))
+          (g : ∀ (e : a) -> r d e -> (w : a, steps a r e w, maybe a r f w)) (e : a)
+          (k : r d e) -> strip_next a r h e b f (g e k).0 (g e k).1.1 (g e k).1.0 p.1
+      ) s
+
+// d reaches b and e, b reaches c, and e and b meet.
+let rejoin :
+  ∀ (a : type 0) (r : rel a) (c b e : a) ->
+    steps a r c b -> (w : a, steps a r e w, maybe a r b w) -> joins a r e c :=
+  | a r c b e u k -> (k.0, k.1.0, after a r c b k.0 u (widen a r b k.0 k.1.1))
+
+// The theorem of Church and Rosser in the form of Mathlib (`Relation.church_rosser`).
+let {pub} church_rosser : ∀ (a : type 0) (r : rel a) -> semi a r -> confluent a r :=
+  opaque
+    | a r h x b c s t ->
+      elim (
+        | (x b : a) (s : steps a r x b) -> steps a r x c -> joins a r b c
+      ) (| {x : a} (t : steps a r x c) -> (c, t, here a r c)) (
+        | {x d e : a} (p : (steps a r x d, r d e)) (g : steps a r x c -> joins a r d c)
+          (t : steps a r x c) ->
+            rejoin a r c (g t).0 e (g t).1.1 (strip a r h d (g t).0 (g t).1.0 e p.1)
+      ) s t
+
+// Two steps from a term that end in a common term are a diamond. Such steps join each
+// two runs of steps from the same term.
+let {pub} diamond :
+  ∀ (a : type 0) (r : rel a) ->
+    (∀ (x y z : a) -> r x y -> r x z -> (w : a, r y w, r z w)) -> confluent a r :=
+  | a r h ->
+    church_rosser a r (
+      | x y z k l -> (
+        (h x y z k l).0,
+        once (h x y z k l).1.0,
+        single a r z (h x y z k l).0 (h x y z k l).1.1
+      )
+    )
+
+// No step leaves a normal form.
+let {pub} normal : ∀ (a : type 0) -> rel a -> a -> type 0 :=
+  | a r x -> ∀ (y : a) -> r x y -> void
+
+// A normal form reaches only itself.
+let {pub} rests :
+  ∀ (a : type 0) (r : rel a) (x y : a) -> normal a r x -> steps a r x y -> x = y :=
+  | a r x y n s ->
+    by_cases (x = y) (starts a r x y s) (| e -> e) (| q -> absurd (x = y) (n q.0 q.1.0))
+
+// With confluence each term has at most one normal form. So the order of the steps
+// does not change the normal form that they reach.
+let {pub} unique :
+  ∀ (a : type 0) (r : rel a) ->
+    confluent a r ->
+    ∀ (x y z : a) ->
+    normal a r y -> normal a r z -> steps a r x y -> steps a r x z -> y = z :=
+  | a r c x y z n m s t ->
+    trans (rests a r y (c x y z s t).0 n (c x y z s t).1.0) (
+      symm (rests a r z (c x y z s t).0 m (c x y z s t).1.1)
+    )
+
+// With confluence, a normal form reached from x is reached from each reduct of x.
+let {pub} still :
+  ∀ (a : type 0) (r : rel a) ->
+    confluent a r ->
+    ∀ (x y z : a) -> normal a r y -> steps a r x y -> steps a r x z -> steps a r z y :=
+  | a r c x y z n s t ->
+    along a (| v -> steps a r z v) (c x y z s t).0 y (
+      symm (rests a r y (c x y z s t).0 n (c x y z s t).1.0)
+    ) (c x y z s t).1.1
+
+// With confluence, meeting is transitive, so it is an equivalence
+// (`Relation.equivalence_join_reflTransGen`).
+let {pub} joined :
+  ∀ (a : type 0) (r : rel a) ->
+    confluent a r -> ∀ (x y z : a) -> joins a r x y -> joins a r y z -> joins a r x z :=
+  | a r c x y z j k -> (
+    (c y j.0 k.0 j.1.1 k.1.0).0,
+    after a r x j.0 (c y j.0 k.0 j.1.1 k.1.0).0 j.1.0 (c y j.0 k.0 j.1.1 k.1.0).1.0,
+    after a r z k.0 (c y j.0 k.0 j.1.1 k.1.0).0 k.1.1 (c y j.0 k.0 j.1.1 k.1.0).1.1
+  )
+
+// Steps of r in either direction (`EqvGen`): the equations that r stands for.
+let {pub} converts :=
+  | (a : type 0) (r : rel a) : (a -> a -> type 0) -> (
+    | forth {x y : a} (r x y) : converts a r x y
+    | self  {x : a} : converts a r x x
+    | back  {x y : a} (converts a r x y) : converts a r y x
+    | chain {x y z : a} (converts a r x y, converts a r y z) : converts a r x z
+  )
+
+// The property of Church and Rosser: with confluence, terms that the equations make
+// equal reach a common term. So if the steps also stop, equal terms have the same
+// normal form.
+let {pub} equal_joins :
+  ∀ (a : type 0) (r : rel a) ->
+    confluent a r -> ∀ (x y : a) -> converts a r x y -> joins a r x y := opaque
+      | a r c x y v ->
+        elim (| (x y : a) (v : converts a r x y) -> joins a r x y) (
+          | {x y : a} (k : r x y) -> (y, single a r x y k, here a r y)
+        ) (| {x : a} -> (x, here a r x, here a r x)) (
+          | {x y : a} (v : converts a r x y) (j : joins a r x y) -> (j.0, j.1.1, j.1.0)
+        ) (
+          | {x y z : a} (p : (converts a r x y, converts a r y z)) (j : joins a r x y)
+            (k : joins a r y z) -> joined a r c x y z j k
+        ) v
+
+// x is accessible if each term before it is (`Acc`). Recursion on accessible terms is
+// well founded.
+let {pub} acc :=
+  | (a : type 0) (r : rel a) : (a -> type 0) -> (
+    | below {x : a} (∀ (y : a) -> r y x -> acc a r y) : acc a r x
+  )
+
+// y comes after x if x rewrites to y.
+let {pub} later : ∀ (a : type 0) -> rel a -> rel a :=
+  | a r y x -> r x y
+
+// No run of steps goes on forever: each term is accessible along later.
+let {pub} terminating : ∀ (a : type 0) -> rel a -> type 0 :=
+  | a r -> ∀ (x : a) -> acc a (later a r) x
+
+// Each term with a measure up to n is accessible, by induction on n.
+let bounded :
+  ∀ (a : type 0) (r : rel a) (m : a -> nat) ->
+    (∀ (x y : a) -> r x y -> m y < m x) ->
+    ∀ (n : nat) (x : a) -> m x ≤ n -> acc a (later a r) x := opaque
+      | a r m d n ->
+        elim (| (n : nat) -> ∀ (x : a) -> m x ≤ n -> acc a (later a r) x) (
+          | (x : a) (b : m x ≤ 0) ->
+            below (| y k -> absurd (acc a (later a r) y) (d x y k + b))
+        ) (
+          | (i : nat) (g : ∀ (x : a) -> m x ≤ i -> acc a (later a r) x) (x : a)
+            (b : m x ≤ i + 1) -> below (| y k -> g y (d x y k + b))
+        ) n
+
+// A measure that each step lowers shows that no run of steps goes on forever.
+let {pub} measured :
+  ∀ (a : type 0) (r : rel a) (m : a -> nat) ->
+    (∀ (x y : a) -> r x y -> m y < m x) -> terminating a r :=
+  | a r m d x -> bounded a r m d (m x) x refl
+
+// y meets u at j.0, and j.0 meets z.
+let finish :
+  ∀ (a : type 0) (r : rel a) (y u z : a) (j : joins a r y u) ->
+    joins a r j.0 z -> joins a r y z :=
+  | a r y u z j k -> (k.0, after a r y j.0 k.0 j.1.0 k.1.0, k.1.1)
+
+// Both runs from x start with a step. Their first terms meet at u.0, the run to y
+// meets u.0, and then the run to z meets the result.
+let around :
+  ∀ (a : type 0) (r : rel a) (x y z : a) ->
+    (∀ (w : a) -> r x w -> meets a r w) ->
+    ∀ (q : (w : a, r x w, steps a r w y)) (o : (w : a, r x w, steps a r w z)) ->
+    ∀ (u : joins a r q.0 o.0) -> joins a r y z :=
+  | a r x y z g q o u ->
+    (
+      | (j : joins a r y u.0) ->
+        finish a r y u.0 z j (
+          g o.0 o.1.0 j.0 z (after a r o.0 u.0 j.0 u.1.1 j.1.1) o.1.1
+        )
+    ) (g q.0 q.1.0 y u.0 q.1.1 u.1.0)
+
+// The step of the proof at x: the terms one step after x meet.
+let newman_at :
+  ∀ (a : type 0) (r : rel a) ->
+    local a r -> ∀ (x : a) -> (∀ (w : a) -> r x w -> meets a r w) -> meets a r x :=
+  opaque
+    | a r l x g y z s t ->
+      by_cases (joins a r y z) (starts a r x y s) (
+        | (e : x = y) -> along a (| v -> joins a r v z) x y e (z, t, here a r z)
+      ) (
+        | (q : (w : a, r x w, steps a r w y)) ->
+          by_cases (joins a r y z) (starts a r x z t) (
+            | (e : x = z) -> (y, here a r y, along a (| v -> steps a r v y) x z e s)
+          ) (
+            | (o : (w : a, r x w, steps a r w z)) ->
+              around a r x y z g q o (l x q.0 o.0 q.1.0 o.1.0)
+          )
+      )
+
+// Newman's lemma: if no run of steps goes on forever, joined single steps make the
+// system confluent.
+let {pub} newman :
+  ∀ (a : type 0) (r : rel a) -> terminating a r -> local a r -> confluent a r := opaque
+    | a r h l x ->
+      elim (| (x : a) (k : acc a (later a r) x) -> meets a r x) (
+        | {x : a} (f : ∀ (y : a) -> later a r y x -> acc a (later a r) y)
+          (g : ∀ (y : a) -> later a r y x -> meets a r y) -> newman_at a r l x g
+      ) (h x)
+
+// Termination is needed: 1 and 2 rewrite to each other, 1 to 0 and 2 to 3. Single
+// steps can be joined, but 0 and 3 are normal forms of 1.
+let {pub} loop : nat -> nat -> type 0 := (
+  | one_zero : loop 1 0
+  | one_two : loop 1 2
+  | two_one : loop 2 1
+  | two_three : loop 2 3
+)
+
+let two_zero : steps nat loop 2 0 := tail (single nat loop 2 1 two_one, one_zero)
+
+let one_three : steps nat loop 1 3 := tail (single nat loop 1 2 one_two, two_three)
+
+let from_one :
+  ∀ (y : nat) ->
+    joins nat loop y 0 -> joins nat loop y 2 ->
+    ∀ (z : nat) -> loop 1 z -> joins nat loop y z := opaque
+      | y j k z l ->
+        elim (
+          | (x z : nat) (l : loop x z) -> x = 1 -> joins nat loop y z
+        ) (| e -> j) (| e -> k) (| e -> absurd (joins nat loop y 1) (at_most e)) (
+          | e -> absurd (joins nat loop y 3) (at_most e)
+        ) l refl
+
+let from_two :
+  ∀ (y : nat) ->
+    joins nat loop y 1 -> joins nat loop y 3 ->
+    ∀ (z : nat) -> loop 2 z -> joins nat loop y z := opaque
+      | y j k z l ->
+        elim (
+          | (x z : nat) (l : loop x z) -> x = 2 -> joins nat loop y z
+        ) (| e -> absurd (joins nat loop y 0) (at_least e)) (
+          | e -> absurd (joins nat loop y 2) (at_least e)
+        ) (| e -> j) (| e -> k) l refl
+
+let {pub} loop_local : local nat loop := opaque
+  | x y z k ->
+    elim (
+      | (x y : nat) (k : loop x y) -> ∀ (z : nat) -> loop x z -> joins nat loop y z
+    ) (
+      from_one 0 (0, here nat loop 0, here nat loop 0) (0, here nat loop 0, two_zero)
+    ) (
+      from_one 2 (0, two_zero, here nat loop 0) (2, here nat loop 2, here nat loop 2)
+    ) (
+      from_two 1 (1, here nat loop 1, here nat loop 1) (3, one_three, here nat loop 3)
+    ) (
+      from_two 3 (3, here nat loop 3, one_three) (3, here nat loop 3, here nat loop 3)
+    ) k z
+
+let one_more : 0 ≤ 1 := refl
+
+// No step leaves a term that is not 1 or 2.
+let ends : ∀ (t : nat) -> (1 ≤ t -> t ≤ 2 -> void) -> normal nat loop t := opaque
+  | t h y l ->
+    elim (
+      | (x y : nat) (l : loop x y) -> x = t -> void
+    ) (| e -> h (at_most e) (at_least e + one_more)) (
+      | e -> h (at_most e) (at_least e + one_more)
+    ) (| e -> h (one_more + at_most e) (at_least e)) (
+      | e -> h (one_more + at_most e) (at_least e)
+    ) l refl
+
+let {pub} loop_not : confluent nat loop -> void :=
+  | c ->
+    at_least (
+      unique nat loop c 1 0 3 (ends 0 (| h k -> h)) (ends 3 (| h k -> k)) (
+        single nat loop 1 0 one_zero
+      ) one_three
+    )
+
+// So no proof gives confluence from joined single steps alone.
+let {pub} needs_termination :
+  (∀ (a : type 0) (r : rel a) -> local a r -> confluent a r) -> void :=
+  | h -> loop_not (h nat loop loop_local)
+
+// A counter that drops by 1 or by 2. Its value measures the steps, so they stop, and
+// Newman's lemma makes the system confluent.
+let {pub} drop : nat -> nat -> type 0 := (
+  | by_one {n : nat} : drop (n + 1) n
+  | by_two {n : nat} : drop (n + 2) n
+)
+
+let drop_lower : ∀ (x y : nat) -> drop x y -> y < x := opaque
+  | x y k ->
+    elim (
+      | (x y : nat) (k : drop x y) -> y < x
+    ) (| {n : nat} -> refl) (| {n : nat} -> refl) k
+
+let moved : ∀ (x y : nat) -> x = y -> steps nat drop x y :=
+  | x y e -> along nat (| v -> steps nat drop x v) x y e (here nat drop x)
+
+let by_one_at : ∀ (x y : nat) -> y + 1 = x -> drop x y :=
+  | x y e -> along nat (| v -> drop v y) (y + 1) x e by_one
+
+let after_one : ∀ (n z : nat) -> drop (n + 1) z -> joins nat drop n z := opaque
+  | n z l ->
+    elim (| (x z : nat) (l : drop x z) -> x = n + 1 -> joins nat drop n z) (
+      | {m : nat} (e : m + 1 = n + 1) -> (
+        n,
+        here nat drop n,
+        moved m n (same_number m n (at_most e) (at_least e))
+      )
+    ) (
+      | {m : nat} (e : m + 2 = n + 1) -> (
+        m,
+        single nat drop n m (
+          by_one_at n m (same_number (m + 1) n (at_most e) (at_least e))
+        ),
+        here nat drop m,
+      )
+    ) l refl
+
+let after_two : ∀ (n z : nat) -> drop (n + 2) z -> joins nat drop n z := opaque
+  | n z l ->
+    elim (| (x z : nat) (l : drop x z) -> x = n + 2 -> joins nat drop n z) (
+      | {m : nat} (e : m + 1 = n + 2) -> (
+        n,
+        here nat drop n,
+        single nat drop m n (
+          by_one_at m n (same_number (n + 1) m (at_least e) (at_most e))
+        ),
+      )
+    ) (
+      | {m : nat} (e : m + 2 = n + 2) -> (
+        n,
+        here nat drop n,
+        moved m n (same_number m n (at_most e) (at_least e))
+      )
+    ) l refl
+
+let {pub} drop_local : local nat drop := opaque
+  | x y z k ->
+    elim (
+      | (x y : nat) (k : drop x y) -> ∀ (z : nat) -> drop x z -> joins nat drop y z
+    ) (| {n : nat} -> after_one n) (| {n : nat} -> after_two n) k z
+
+let {pub} drop_confluent : confluent nat drop := newman nat drop (
+  measured nat drop (| x -> x) drop_lower
+) drop_local

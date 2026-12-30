@@ -38,6 +38,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [fixed_points.lyr](fixed_points.lyr) | cases.lyr, path.lyr | A monotone map of a complete lattice has a least and a greatest fixed point (Knaster and Tarski), and a map after another one takes the least fixed point of their composite to the other one (rolling rule). The rounds of a monotone map from the least element stay below each element that it takes no higher, so a round that changes nothing is its least fixed point (Kleene), and the rounds stop within the height of the order. The next files share this |
 | [abstraction.lyr](abstraction.lyr) | fixed_points.lyr | The laws of Galois connections. If an abstract step describes the concrete one, then an abstract element that it takes no higher stands for one above the least fixed point and above each round of the concrete step, and the best abstract step is below each such one (abstract interpretation). So a static analysis that stops covers each state that a program reaches |
 | [parity.lyr](parity.lyr) | abstraction.lyr, sets.lyr | The parity analysis of a counter that starts at 0 and adds 2 stops within two rounds, so the counter reaches only even numbers |
+| [rewriting.lyr](rewriting.lyr) | cases.lyr, path.lyr | If two steps from a term can be joined with at most one step after the first, so can any two runs of steps (Church and Rosser), and then terms that are equal by the steps in either direction reach a common term. If no run goes on forever, joined single steps are enough (Newman), but not without that. With either, the normal form of a term does not depend on the order of the steps, as for an evaluator or the rules of an optimizer |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -216,6 +217,12 @@ The checker must reject the claim on its last line.
   rounds of a continuous map (`fixedPoints.ωSup_iterate_mem_fixedPoint`), and here a
   round that changes nothing stands in its place. No abstract interpretation was found
   in Mathlib. The transfer of fixed points follows Cousot and Cousot.
+- **Rewriting.** rewriting.lyr has a run of steps with its last step at the end, as
+  `ReflTransGen` in Mathlib, so the proof of `Relation.church_rosser` carries over. A
+  run that starts with a step comes from `starts`. A system terminates if each term is
+  accessible along its steps (`acc`), and a measure that each step lowers shows that.
+  Newman's lemma is proved by recursion on `acc`. It was not found in Mathlib.
+  `needs_termination` shows with four terms that the lemma needs termination.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which
