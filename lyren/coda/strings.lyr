@@ -118,6 +118,7 @@ let lower_one_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     match true with
       | _ when is_text e ty               -> lower_text_parts b e f expr hat
       | _ when type_kind e ty = type_bool -> lower_shown_hole b e f expr 16 hat
+      | _ when coda_is_long e ty          -> lower_long_hole  b e f expr ty hat
       | _ when coda_is_int e ty -> (
         let id := match coda_is_wide e ty with
           | false -> match coda_int_signed e ty with
@@ -166,8 +167,8 @@ let lower_shown_hole :
       )
   )
 
-// The text of a numeral without a width is the number as written. Print one from zero
-// as u64 and one below zero as i64, and refuse what 64 bits do not hold.
+// Prefer the single-word formatters for numerals without a width. A
+// negative magnitude can fit a u64 while its signed value needs two words.
 let lower_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f numeral at -> (
     let (ok, low, high) := coda_parse_numeral b numeral;
@@ -175,11 +176,12 @@ let lower_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | false -> 0
       | true  -> match node_kind b numeral = tree_prefix with
         | false -> 14
-        | true  -> match high / 2147483648 with
-          | 1 -> 15
-          | _ -> 0;
+        | true  -> match high with
+          | 0 when low = 0           -> 14
+          | _ when 2147483647 < high -> 15
+          | _                        -> 0;
     match id with
-      | 0 -> (unsupported e missing_expression at, 0)
+      | 0 -> long_numeral_hole b e f numeral at
       | _ -> (
         let vl    := ir_vlist_push e f (emit_const64 e f low high at) at;
         let shown := emit_rt_call_n e f id vl 1 1 at;

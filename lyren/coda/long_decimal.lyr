@@ -1,0 +1,127 @@
+// Decimal interpolation of a u128 or i128. Both use one runtime function.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rt_str_128 := 62
+
+let lower_long_hole :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f expr ty at -> (
+    let (low, high) := lower_long b e f expr at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let negative := match type_kind e ty = type_u128 with
+          | true  -> emit_const32 e f 0 at
+          | false -> emit_binary e f op_lt_s high (emit_const64 e f 0 0 at) at;
+        decimal_text e f low high negative at
+      )
+  )
+
+// long_numeral checks the magnitude against 128 bits. For a negative
+// literal the two's complement must still have its sign bit set.
+let long_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let (ok, (w0, w1, w2, w3)) := long_numeral b node;
+    let sign := match node_kind b node = tree_prefix with
+      | false -> 0
+      | true  -> 1;
+    match true with
+      | _ when opposite ok            -> (unsupported e missing_expression at, 0)
+      | _ when w3 / 2147483648 < sign -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let low  := emit_const64 e f w0 w1 at;
+        let high := emit_const64 e f w2 w3 at;
+        decimal_text e f low high (emit_const32 e f sign at) at
+      )
+  )
+
+let decimal_text : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f low high negative at -> (
+    let args := decimal_args e f low high negative;
+    // A later hole can fail before the outer text requests any space.
+    let _     := text_need f 512;
+    let _     := text_take_room f at;
+    let shown := emit_rt_call_n e f rt_str_128 args 3 1 at;
+    let _     := text_push_made e f shown at;
+    text_parts e f shown at
+  )
+
+// rt_str_128(low, high, negative) -> text. Count at least one digit, then
+// fill from the end of the exact allocation. The magnitude can be 2^127.
+let long_emit_decimal : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _     := ir_reset f;
+    let _     := long_push_types e f 2;
+    let _     := ir_push_i32_n e f 2;
+    let _     := store_word f ir_fres_start_off 3;
+    let _     := store_word f ir_fres_count_off 1;
+    let entry := ir_new_block e f 0 3 0;
+    let _     := ir_enter_block     f entry;
+    let x     := ir_blk_args_vstart f entry;
+    let zero  := emit_const64 e f 0 0 0;
+    let mask  := emit_binary e f op_sub zero (emit_unary e f op_extend_u (x + 2) 0) 0;
+    let (low, high) := long_signed_by e f (x, x + 1) mask 0;
+    let count := ir_new_block e f 0 3 0;
+    let alloc := ir_new_block e f 0 0 0;
+    let fill  := ir_new_block e f 0 3 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f count (decimal_args e f low high (x + 2)) 3;
+    let _     := ir_enter_block     f count;
+    let n     := ir_blk_args_vstart f count;
+    let len   := emit_binary e f op_add (n + 2) (emit_const32 e f 1 0) 0;
+    let (a, c, _) := decimal_step e f n (n + 1);
+    let _    := decimal_next e f a c len count alloc;
+    let _    := ir_enter_block f alloc;
+    let addr := emit_rt_call_n e f rt_str_alloc (ir_vlist_push e f len 0) 1 1 0;
+    let base := emit_binary e f op_add addr (emit_const32 e f 4 0) 0;
+    // With no sign the last digit written replaces this byte.
+    let _   := emit_store8 e f base (emit_const32 e f 45 0) 0;
+    let end := emit_binary e f op_add base len 0;
+    let _   := ir_end_jump f fill (decimal_args e f low high end) 3;
+    let _   := ir_enter_block     f fill;
+    let y   := ir_blk_args_vstart f fill;
+    let p   := emit_binary e f op_sub (y + 2) (emit_const32 e f 1 0) 0;
+    let (lo, hi, digit) := decimal_step e f y (y + 1);
+    let byte := emit_binary e f op_add digit (emit_const32 e f 48 0) 0;
+    let _    := emit_store8 e f p byte 0;
+    let _    := decimal_next e f lo hi p fill done;
+    let _    := ir_enter_block f done;
+    let _    := ir_end_return f (ir_vlist_push e f addr 0) 1;
+    host_print b e o f rt_str_128
+  )
+
+let decimal_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f low high next again done -> (
+    let any  := emit_binary e f op_or low high 0;
+    let more := emit_binary e f op_ne any (emit_const64 e f 0 0 0) 0;
+    ir_end_test e f more again (decimal_args e f low high next) 3 done 0 0
+  )
+
+let decimal_args : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f low high next -> (
+    let args := dec_push_two e f low high;
+    let _    := ir_vlist_push e f next 0;
+    args
+  )
+
+// Divide by ten from the high word down. The remainder before each
+// 32-bit limb is at most nine, so the partial dividend fits in 36 bits.
+let decimal_step : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | e f low high -> (
+    let ten    := emit_const64 e f 10 0 0;
+    let by     := emit_const64 e f 32 0 0;
+    let hi     := emit_binary e f op_div_u high ten 0;
+    let carry  := emit_binary e f op_rem_u high ten 0;
+    let top    := emit_binary e f op_shr_u low  by  0;
+    let bottom := emit_unary e f op_extend_u (emit_unary e f op_wrap low 0) 0;
+    let a      := emit_binary e f op_or (emit_binary e f op_shl carry by 0) top 0;
+    let q      := emit_binary e f op_div_u a ten 0;
+    let r      := emit_binary e f op_rem_u a ten 0;
+    let c      := emit_binary e f op_or (emit_binary e f op_shl r by 0) bottom 0;
+    let last   := emit_binary e f op_div_u c ten 0;
+    let digit  := emit_unary e f op_wrap (emit_binary e f op_rem_u c ten 0) 0;
+    let lo     := emit_binary e f op_or (emit_binary e f op_shl q by 0) last 0;
+    (lo, hi, digit)
+  )

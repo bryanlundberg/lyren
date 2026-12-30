@@ -300,6 +300,11 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    in the empty field. The next write makes D before releasing C if present.
    At scope exit the local gives back A and the record gives back B and D.
    Check `ABCDcabdABDabd` against `boxed_refill` and run both paths in one page.
+   In [`joined_decimal`](long_programs.txt) failure in an `i128` hole
+   gives back the preceding `u128` digits. Success makes both decimal
+   texts and their join, then releases the temporary texts in reverse order.
+   Check `AaABCbac` against `boxed_decimal` and compare both ends of the
+   128-bit ranges in [`str_long`](string_programs.txt).
    In `joined_capture` the reader borrows an argument A and a local B.
    Failure abandons the reader. Success calls it twice through a tail call.
    Both paths release B then A, giving `ABbaABba` as in `boxed_capture`.

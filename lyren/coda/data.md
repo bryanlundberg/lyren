@@ -71,5 +71,12 @@ joins no text keeps no such drops.
   more parts of that size keep the sum below 2^32. The final allocation checks
   the last group. [Suite 75](../../tests/compiler/coda/next/entry_refusals.lyr)
   checks both a 4 MiB result and a request that would wrap to zero.
+- [128-bit holes](long_decimal.lyr) share a decimal formatter. A numeral
+  without a width can be as small as -2^127 or as large as 2^128 - 1.
+  Each step divides the high word by ten, then carries the remainder
+  through the two 32-bit halves of the low word. Count the digits first
+  so that one block holds exactly the text, including any minus sign.
+  [The two paths](../../tests/compiler/coda/next/long_programs.txt) of
+  `joined_decimal` check that the digits go back even if a later hole fails.
 
 A library and World mode keep joined texts in the bump heap.

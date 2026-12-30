@@ -128,6 +128,7 @@
     and `str.from_utf8`.
 17. [str_rt.lyr](str_rt.lyr) emits on-demand `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
+    [long_decimal.lyr](long_decimal.lyr) handles 128-bit integer holes.
 18. [err_rt.lyr](err_rt.lyr) emits on-demand `rt_err_*` helpers for
     Program-mode stderr formatting via `send` (stream 2). [aside.lyr](aside.lyr) lowers
     `debug` and gives the printers for stdout a twin that writes there.
