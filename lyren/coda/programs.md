@@ -36,7 +36,7 @@ This design covers storage, failures, and generic instances in Program mode (see
 * **Frame storage**: scope-lived, no request/effect/failure; fixed size from type or [runtime-sized region](#places-of-a-size-that-is-an-input).
 * **Requested storage**: provider-backed, single owner, freed on drop.
 * Sums, failures, and function values share typed columns (`i32`, `i64`, `f32`, `f64` max across alternatives). Coda lists cap at 128 entries, so types > 16 words pass by address (purely by type; functions still exceeding limits refuse by name).
-* Recursive sums follow [chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs) (recursion only through `box`/`vec`/function stays inline; chapter 21 differs in [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588)). Arrays inside boxes/fields/elements lie inline ([copying](../.x/spec/21-resources.md#copying); only big `nat`/`int` needs [more](coverage.md#numbers)); moves write into the new place (no loans live). `mut e` creates a memory-laid-out frame place so every `mut t` is one address.
+* Recursive sums follow [chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs) (recursion only through `box`/`vec`/function stays inline, as [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588) decided). Arrays inside boxes/fields/elements lie inline ([copying](../.x/spec/21-resources.md#copying); only big `nat`/`int` needs [more](coverage.md#numbers)); moves write into the new place (no loans live). `mut e` creates a memory-laid-out frame place so every `mut t` is one address.
 
 ### Layout
 
@@ -134,7 +134,7 @@ Program-supplied providers implement [chapter 43](../.x/spec/43-operations.md) `
 
 ### Headers
 
-Unit/type-determined words preceding the user address (innermost to outermost, invisible to views): (1) destructor-consumed mask, if the type is in a [cycle](#drops-without-recursion); (2) arena prev/next links (if unit has reset + `no_drop`/`rc`); (3) provider word (if unit has user provider); (4) raw block start (`align > 8`). Types needing headers with user providers (or exact-slot `vec`s) are refused until [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) decides whether requests may include header bytes.
+Unit/type-determined words preceding the user address (innermost to outermost, invisible to views): (1) destructor-consumed mask, if the type is in a [cycle](#drops-without-recursion); (2) arena prev/next links (if unit has reset + `no_drop`/`rc`); (3) provider word (if unit has user provider); (4) raw block start (`align > 8`). Types needing headers with user providers (or exact-slot `vec`s) are refused. [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) decided that a private header may not [enlarge a request](../.x/spec/25-placement.md#what-the-provider-observes), so such a lowering has to keep that state elsewhere.
 
 ### Operations on raw blocks
 
@@ -217,7 +217,7 @@ Acceptance milestones (parts of 1, 2a, 3, 4 already run in [suite 75](../../test
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator |
 | 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) (done; other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
-| 6 | Strings (after `#3566` and [#3558](https://github.com/ubugeeei-prod/lyren/pull/3558)) | Same reuse/OOM criteria as step 4 |
+| 6 | Strings. Their blocks go back; `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) | Same reuse/OOM criteria as step 4 |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.
 
@@ -225,12 +225,11 @@ Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, 
 
 | Subject | State |
 | --- | --- |
-| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) gives construction effects, yet checker accepts `u32 -> string := \| n -> "${n}"` without `alloc`/`fail oom`; resolve before step 6 ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)). |
-| Heap full, arena not | Generator exits `3`; this raises `oom` per ch. 25/30 ([#3567](https://github.com/ubugeeei-prod/lyren/issues/3567)). |
+| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), decided), yet the checker accepts `u32 -> string := \| n -> "${n}"` without them, and a full text space exits `3`. |
+| Heap full, arena not | Decided: `oom` ([#3567](https://github.com/ubugeeei-prod/lyren/issues/3567)). A refused push answers `err`. |
 | Step 2 vs. 4 order | Old [README](README.md) assumed call-end freeing (valid for frames, wrong for `mut` vec buffers outliving calls). |
 | Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |
-| Copying `nat` | Pure functions can duplicate heap-backed digits ([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597), [numbers](coverage.md#numbers)). |
-| C calls with `room` | Linux modules with `room` cannot import C yet ([#3560](https://github.com/ubugeeei-prod/lyren/issues/3560)). |
+| Copying `nat` | A copy needs bounds ([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597), decided, see [numbers](coverage.md#numbers)). The checker does not ask for them yet, and `next_coda` lowers no `nat`. |
 | `room` vs. `N` | Measure so suite 75 recursion depth does not regress relative to machine stack (`Out of stack`, exit `2`). |
-| macOS | aarch64 lacks `send`/`stop`/room-bound; `send`/`stop` can be [imports](hosts.md#5-targets) and stack checked at stack end. |
+| macOS | The [system](../../coda/system/README.md#services-of-the-process) side has `send`, `stop` and the bound of the stack. A board has no bound yet. |
 | Large array arg | Staging copies bytes twice (count both in cost); loans copy nothing. |

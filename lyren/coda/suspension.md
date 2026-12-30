@@ -120,7 +120,7 @@ with `tail`, so a loop with an `await` in it runs in one frame.
 | How large is it? | The number, and the largest set over all points. Two places share bytes if no point has both alive, with the loans and drops that wait for them |
 | A child that is awaited | Lies in the state by value, in the bytes of its point. The same holds for a call of a function with `async` in its row |
 | A child in tail position | Replaces the state if nothing is left to drop, and if no loan, link, provider or registration leads into it |
-| A state that would hold itself | Has no finite size and is refused. The tools accept such a function today, see [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
+| A state that would hold itself | Has no finite size and is refused. [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) decided that the checker refuses it. It accepts such a function today |
 | A future from one of several places | The type does not say which. It is a tag and the columns or bytes of the largest, like a [function](programs.md#6-instances) |
 | Making a future | Evaluates and stores the captures, and the number 0. No code of the body runs |
 | Which handlers and provider answer | Those around the `await`, not those where the future was made. The first poll gets their links and stores them in the state. A task gets those around its scope |
@@ -199,8 +199,9 @@ scope. A failure of e or of a task ends the scope.
 
 A `fork` stands in the text of its scope and runs at most once for each entry of it. So
 each one has a fixed place in the state of the scope, and the scope needs no request. A
-`fork` elsewhere is refused, as by the checker today
-([#3582](https://github.com/ubugeeei-prod/lyren/issues/3582)). What `fork` gives is the
+`fork` elsewhere is refused. [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) decided that a helper may
+spawn into the scope of its caller once the checker accounts for the storage. This
+design does not cover that yet. What `fork` gives is the
 address of that place. `job.await` waits for its report and moves the value out. If the
 handle is dropped, the task still runs, and the scope waits for it. Its result is dropped
 at once, or as soon as it is reported, as the
@@ -254,8 +255,8 @@ by `fork` and `execve`, and its end is seen at a pipe, as in the generator.
 
 **Files.** io_uring could take a request for a file, and its rings can lie in flat memory, as
 the [older backend](../compiler/backends/native/ring_process.lyr) has them. But the kernel
-writes there after the call has returned, which the reach `"args"` rules out
-([#3599](https://github.com/ubugeeei-prod/lyren/issues/3599)). Until Coda has a form for that:
+writes there after the call has returned, which the reach `"args"` rules out.
+The reach `!memory` allows it since [#3599](https://github.com/ubugeeei-prod/lyren/issues/3599) was decided. Until the lowering uses it:
 
 - A path is opened so that the opening does not wait (`O_NONBLOCK`), and `fstat` says what
   it is.
@@ -354,7 +355,7 @@ these on x86-64 Linux, so its suites say what to expect.
 
 | Subject | State |
 | --- | --- |
-| Recursive `async` functions, `fork` outside of its scope | [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582). If the language allows them with `alloc` in the row, the state of the child is a block of the provider, and that of a task is a block in a list of the scope. If not, they stay refused |
+| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
 | Memory for `LATER` | Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
 | Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |
 | Segments as functions | To be measured against one function with a `switch`, where the target allows that |

@@ -46,10 +46,12 @@ by the lowerers. So the import grants more:
 | All that the call needs is known and small | One range with the structure and what its addresses lead to |
 | A function of C, or a system call with less than six inputs | One more input behind the others: a range over all of flat memory. The callee ignores an input that it does not have. *Tried* with `writev` and texts in other pages |
 | WebAssembly, a system call with six inputs, a function with a variable number of inputs | No free place. The first row, or refused |
-| Code that keeps an address after it returns | Refused |
+| Code that keeps an address after it returns | Refused by this lowering so far |
 
-A reach between the two would say it directly
-([#3599](https://github.com/ubugeeei-prod/lyren/issues/3599)).
+Coda has a reach that says it directly since
+[#3599](https://github.com/ubugeeei-prod/lyren/issues/3599) was decided:
+[`!memory`](../../coda/graph/imports.md#what-a-module-promises). This lowering does not
+use it yet.
 
 ## 2. Addresses in memory
 
@@ -123,8 +125,9 @@ address that is used again finds no old bounds.
 | An owned buffer from C | The address and the length as `i64`, and the import that releases it. The value has a destructor that calls it once |
 | Bytes of a record that leave the program | The padding is written with zeros |
 
-A Linux unit with a frame cannot import a function of C so far
-([#3560](https://github.com/ubugeeei-prod/lyren/issues/3560)).
+A Linux unit with a frame can import a function of C, since each import states
+the [stack that it needs](https://github.com/ubugeeei-prod/lyren/issues/3560), which
+`next_coda` sets to 32 KiB.
 
 ### Records by value
 

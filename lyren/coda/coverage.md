@@ -28,13 +28,13 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [12](../.x/spec/12-kernel.md) | Paths and transport | Design: code comes only from terms without paths. A map that computes is an ordinary call |
 | [20](../.x/spec/20-std-crosswalk.md), [46](../.x/spec/46-library-laws.md) | The library | Library code. It asks for no form of its own. Its laws are tests |
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
-| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Open: [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
+| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Design: a text with holes asks for `alloc, fail oom` ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), decided). The checker does not ask for them yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
-| | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers). Open for copies of a `nat`, [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
+| | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers), among them `nat` and `int` |
 | | `rational`, `decimal`, rounding | Design: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Design: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
-| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners and [counted owners](programs.md#counted-owners) in one thread. Design for `mutex`, `rw_lock` and general cleanup |
+| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and a `with defer` that only logs. Design for `mutex`, `rw_lock` and general cleanup |
 | | `lazy` | Design: a [function](programs.md#6-instances) without an input that runs at most once. If it is never forced, its captures are dropped |
 | | `mem.uninit`, bit fields, `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell) |
 | | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks) |
@@ -48,7 +48,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt`, provider scopes, [handlers](links.md) and [futures without a state](suspension.md#futures-without-a-state). Design for [states](suspension.md) |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Design: [scopes](suspension.md#4-scopes-and-cancellation), [reports and repetition](suspension.md#7-time-limits-repetition-and-reports) |
 | | Workers | Design for [Lyren scheduling](suspension.md#6-workers) on targets with thread support |
-| [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Open for [`stack_full`](recursion.md#what-is-left), and `net`, [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |
+| [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Design for [`stack_full`](recursion.md#what-is-left), which no checker infers yet, and for `net` in the row of `main`, which `next_coda` refuses |
 | [31](../.x/spec/31-cost.md) | Bounds that a source states | Design: [below](#bounds). The bound of the stack only on Linux |
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests). Design for a guard of `spare` that drops what was written |
@@ -60,7 +60,9 @@ first, and what these designs leave out themselves. And a design is no proof tha
 
 ## 2. What has to come from elsewhere
 
-Until then a unit that needs one is refused with its name.
+Until then a unit that needs one is refused with its name, or, where a row says
+so, a tool still accepts what the language refuses. A row whose issue is decided
+waits for code, not for an answer.
 
 | Subject | What is missing | Who decides |
 | --- | --- | --- |
@@ -68,21 +70,17 @@ Until then a unit that needs one is refused with its name.
 | Registers of devices | A mapping and volatile access | Coda, #3537 |
 | Processor features beyond AVX2 | [Additional feature names and tests](../../coda/graph/features.md#what-is-not-there) | Coda |
 | A callback from C | The address of an export, and lowerers that take `"all"` | Coda, [gap 1](../../coda/.x/spec/overview.md#10-what-is-missing-for-all-of-lyren) |
-| Code that keeps an address, requests to files that do not block | A reach for it | Coda, [#3599](https://github.com/ubugeeei-prod/lyren/issues/3599) |
 | Interrupts, `data`, addresses and the status of a failure on a board | A table with handlers, a copy of `data` at the start, the base, more numbers for the word that is left | Coda |
-| Calls of C on Linux from a unit with a frame | What the stack of C needs | Coda, [#3560](https://github.com/ubugeeei-prod/lyren/issues/3560) |
 | Floats to and from C | The registers for them in the bridges | Coda |
 | Some records as a result of C | A second result at the boundary | Coda |
 | Exports with a signature, native libraries with a memory | A tool that reads the first. The object files for C refuse a memory | Coda, [proposed](../../coda/.x/spec/host.md#32-exports-with-a-signature) |
-| Arguments, and `open` and `fcntl`, on macOS | The services of the start, and functions with a variable number of inputs | Coda |
-| Bound of the stack on macOS and a board | The lowerers do not ask for it | Coda |
+| Bound of the stack on a board | The lowerer does not ask for it | Coda |
 | Two libraries linked into one memory | Data that can move, and a convention | Coda, gap 3. Until then each has its own memory, and they meet at exports |
-| A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker |
-| Recursive `async` functions, `fork` outside of its scope | Where the state lies | Lyren, [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
-| Texts with holes, memory full behind an arena | The row | Lyren, [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), [#3567](https://github.com/ubugeeei-prod/lyren/issues/3567) |
-| Handles by chapter 21 or 25, `net` in `main` | One reading | Lyren, [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588), [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |
-| A second owner of a large `nat` | Whether that is a request | Lyren, [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
-| A header in front of a block, with a provider of the program | Whether a request may be larger | Lyren, [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) |
+| A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker. Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) |
+| Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
+| Texts with holes | `alloc, fail oom` in the row | Lyren, the checker. Decided in [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
+| A second owner of a `nat` | The check of its bounds. It accepts `\| x -> (x, x)` on any `nat` today | Lyren, the checker. Decided in [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
+| A header in front of a block, with a provider of the program | A place for that state outside of the request, which [may not grow](../.x/spec/25-placement.md#what-the-provider-observes) | The lowering. Decided in [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) |
 
 These are refused by the designs themselves:
 
@@ -92,7 +90,7 @@ These are refused by the designs themselves:
 | A place in a state whose size is [found while it runs](programs.md#places-of-a-size-that-is-an-input) | The state would grow after somebody has its address | A vec |
 | A cleanup whose need of room does not follow from its value | It could be refused in the middle | A bound in the type |
 | A pointer that is [computed without a known origin](hosts.md#3-pointers-of-the-program-and-of-c) | Its bounds are not known | A loan or a mapping as the origin |
-| An address that foreign code keeps, a system call with six inputs that reads through addresses in several places | No import can say so | Copies into one range |
+| An address that foreign code keeps, a system call with six inputs that reads through addresses in several places | The lowering states no [`!memory`](../../coda/graph/imports.md#what-a-module-promises) yet | Copies into one range |
 
 These proposed lowerings have a cost that later work could reduce:
 
@@ -119,15 +117,11 @@ alone.
 | Integers of 65 to 65,535 bits | [Now up to 128 bits](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
 | `nat`, `int` | One word for a small number, else the address of a block with length and digits. The digits never change |
 
-A use of a `nat` that reads borrows the digits, and the last use takes them. If two values
-need an owner each, as both parts of `(x, x)`, chapter 21 calls that a copy without a
-request, and [chapter 15](../.x/spec/15-numeric.md#exact-numbers-at-run-time) wants it
-accounted for. The language has to say which
-([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597)). Every type that can hold a
-`nat` has a function for its copy as it has one for its drop, also in arrays, captures and
-descriptions. So the answer changes one place: the function counts owners in the block, or
-asks for a new block and takes the failure edge. Until then the unit is refused if a second
-owner is needed.
+A use of a `nat` that reads borrows the digits, and the last use takes them. A second
+owner, as for both parts of `(x, x)`, needs checked bounds that give each copy a fixed
+inline form, see [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits), decided in
+[#3597](https://github.com/ubugeeei-prod/lyren/issues/3597). Without them the value
+moves. So the lowering counts no owners of digits and asks for no block to copy them.
 
 | Type or operation | Lowering |
 | --- | --- |
