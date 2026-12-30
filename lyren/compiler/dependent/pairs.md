@@ -150,6 +150,15 @@ It checks every mark, including those outside the preview. Changing even
 the last `@ s` to `@ r` keeps both previews. So does a missing mark, a
 free usage or a third distinct usage variable.
 
+For a difference in the input itself, the arrow and its written usage
+each spend one node before the printer reaches the type. With two usage
+parameters and one type parameter, seven marked inputs and one plain
+input spend 30 nodes in total. If the next input expects `nat` in place
+of `a`, the [diagnostic](../../../tests/compiler/evidence/library.lyr)
+says `At input 12, expected nat, found type parameter a.` Without the
+plain input, the two types still fit. The marks on the differing input
+must agree too.
+
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
 `At component 17, expected m : nat, found n : nat.` If both labels are `n`,
