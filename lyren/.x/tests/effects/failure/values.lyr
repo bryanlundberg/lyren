@@ -255,8 +255,7 @@ let failing_compared := (
   execute := (status := pass, value := "err \"x\"", native := pass),
 )
 
-// A failure as the right operand runs after the left one. A compiled program does not
-// end the operator there yet.
+// A failure as the right operand runs after the left one and ends the operator there.
 let failing_right_operand := (
   id := "EFF.FAIL.422",
   source := raw """
@@ -267,5 +266,305 @@ let failing_right_operand := (
       add 1
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "err \"x\"", native := pending),
+  execute := (status := pass, value := "err \"x\"", native := pass),
+)
+
+// The left operand still runs and logs before the right operand fails.
+let failing_right_logs := (
+  id := "EFF.FAIL.423",
+  source := raw """
+    let main :=
+      | () -> (
+        let r := with attempt
+          (
+            log "left";
+            u32 1
+          ) + fail "x";
+        log "after";
+        r
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("left", "after"), native := pass),
+)
+
+// A mutation in the left operand takes effect before the right operand fails.
+let failing_right_cell := (
+  id := "EFF.FAIL.424",
+  source := raw """
+    let main :=
+      | () -> (
+        let c := cell (u32 1);
+        let r := with attempt
+          (
+            cell.set c 2;
+            cell.get c
+          ) + fail "x";
+        (cell.get c, r)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(2, err \"x\")", native := pass, heap := "0"),
+)
+
+// When both operands fail, the left failure wins and the right operand never runs.
+let failing_both_operands := (
+  id := "EFF.FAIL.425",
+  source := raw """
+    let left_fail : () -> u32 / log, fail str :=
+      | () -> (
+        log "left";
+        fail "left"
+      )
+
+    let both : () -> u32 / log, fail str :=
+      | () -> left_fail () + (
+        log "right";
+        fail "right"
+      )
+
+    let main :=
+      | () -> (
+        let r := with attempt
+          both ();
+        log "after";
+        r
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("left", "after"), native := pass),
+)
+
+// Temporary text on the left and live owners in scope unwind cleanly when the right
+// operand fails.
+let failing_right_unwinds := (
+  id := "EFF.FAIL.426",
+  source := raw """
+    let compare : u32 -> bool / alloc, fail oom, fail string :=
+      | n -> (
+        let b := box n;
+        let s : string := "${n}!";
+        "${n}?" < fail "x"
+      )
+
+    let with_vec : () -> u32 / alloc, fail oom, fail string :=
+      | () -> (
+        let outer := box (u32 9);
+        let v : vec u32 := mut (vec.empty ());
+        let _ := vec.push 7 v;
+        vec.len v + fail "y"
+      )
+
+    let main :=
+      | () -> (with (attempt string) (compare 7), with (attempt string) (with_vec ()))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(err \"x\", err \"y\")",
+    drops := ("compare", "with_vec", "with_vec"),
+    destroys := ("box", "vec", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// Short-circuiting && and || do not run a failing right operand when the left decides.
+let failing_right_logical := (
+  id := "EFF.FAIL.427",
+  source := raw """
+    let check_and : u32 -> bool / log, alloc, fail oom, fail string :=
+      | n -> true ∧ (
+        log "and";
+        "${n}!" < fail "a"
+      )
+
+    let main :=
+      | () -> (
+        let a := with attempt
+          false ∧ (
+            log "skip_and";
+            fail "x"
+          );
+        let b := with attempt
+          true ∨ (
+            log "skip_or";
+            fail "y"
+          );
+        let c := with attempt string
+          check_and 7;
+        let d := with attempt
+          false ∨ (
+            log "or";
+            fail "z"
+          );
+        log "after";
+        (a, b, c, d)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("and", "or", "after"), native := pass),
+)
+
+// The operator never receives its second value, whatever the width of the first.
+let failing_right_operators := (
+  id := "EFF.FAIL.428",
+  source := raw """
+    let sub_op : u8 -> u8 / fail u8 :=
+      | n -> n - fail 1
+
+    let mul_op : i64 -> i64 / fail u8 :=
+      | n -> n * fail 2
+
+    let fdiv_op : f64 -> f64 / fail u8 :=
+      | x -> x / fail 3
+
+    let bit_op : u32 -> u32 / fail u8 :=
+      | n -> (n & fail 4)
+
+    let or_op : u32 -> u32 / fail u8 :=
+      | n -> (n | fail 5)
+
+    let xor_op : u64 -> u64 / fail u8 :=
+      | n -> (n ^ fail 6)
+
+    let cmp_op : f64 -> bool / fail u8 :=
+      | x -> x ≥ fail 7
+
+    let div_op : u32 -> u32 / fail u8, fail zero_divisor :=
+      | n -> div n (fail 8)
+
+    let target := (
+      with attempt (sub_op 3),
+      with attempt (mul_op 4),
+      with attempt (fdiv_op 1.5),
+      with attempt (bit_op 7),
+      with attempt (or_op  7),
+      with attempt (xor_op 7),
+      with attempt (cmp_op 1.0),
+      with attempt (with (attempt u8) (div_op 8)),
+    )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value :=
+      "(err 1, err 2, err 3, err 4, err 5, err 6, err 7, ok (err 8))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A match, a call and propagation can also fail before the addition.
+let failing_right_indirect := (
+  id := "EFF.FAIL.429",
+  source := raw """
+    let by_match : bool -> u32 -> u32 / fail str :=
+      | b n -> n + (
+        match b with
+          | true  -> fail "a"
+          | false -> fail "b"
+      )
+
+    let raise_u32 : () -> u32 / fail u32 :=
+      | () -> fail 42
+
+    let by_call : u32 -> u32 / fail u32 :=
+      | n -> n + raise_u32 ()
+
+    let by_try : u32 -> u32 / fail str :=
+      | n -> n + (err "p")?
+
+    let by_oom : u32 -> u32 / fail oom :=
+      | n -> n + fail (oom ())
+
+    let target := (
+      with attempt (by_match true  1),
+      with attempt (by_match false 1),
+      with attempt (by_call 1),
+      with attempt (by_try  1),
+      with attempt (by_oom  1),
+    )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(err \"a\", err \"b\", err 42, err \"p\", err oom)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Nested operators evaluate left-to-right and stop at the first failing operand.
+let failing_right_nested := (
+  id := "EFF.FAIL.430",
+  source := raw """
+    let main :=
+      | () -> (
+        let a := with attempt
+          (
+            log "a";
+            u32 1
+          ) + (
+            (
+              log "b";
+              u32 2
+            ) + fail "x"
+          );
+        let b := with attempt
+          (
+            (
+              log "c";
+              u32 3
+            ) + fail "y"
+          ) + (
+            log "skip";
+            u32 4
+          );
+        log "after";
+        (a, b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("a", "b", "c", "after"), native := pass),
+)
+
+// A call can fail in place of the count. Neither shift checks a missing count.
+let failing_shift_count := (
+  id := "EFF.FAIL.431",
+  source := raw """
+    let count : () -> u32 / fail invalid_shift :=
+      | () -> fail (invalid_shift ())
+
+    let up : u32 -> u32 / fail invalid_shift :=
+      | n -> n << count ()
+
+    let down : u32 -> u32 / fail invalid_shift :=
+      | n -> n >> count ()
+
+    let target := (with attempt (up 1), with attempt (down 1),)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(err invalid_shift, err invalid_shift)",
+    native := pass,
+  ),
+)
+
+// The left failure determines the value even when the right cannot return either.
+let first_operand_error := (
+  id := "EFF.FAIL.432",
+  source := raw """
+    let start : () -> u32 / fail str :=
+      | () -> fail "left"
+
+    let both : () -> u32 / fail str :=
+      | () -> start () + fail "right"
+
+    let target := with attempt
+      both ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "err \"left\"", native := pass),
 )
