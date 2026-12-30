@@ -61,18 +61,19 @@ unit gets wrong.
   checked, so a later local of the same name changes nothing, and a name that a pattern
   of the arm binds is no function. A local may also hold clauses, as `let caught := |
   (stop cause _) -> ... | x -> x;`, also with locals of their own, if nothing that they
-  capture has room for a loan and the local keeps none: a copy of a number may stay in
-  them, but no text, no place and no function, where a request could leave what it
-  lends or the computation. Then the type of the use stands for the declared one, see
+  capture could keep what a request lends or the computation: a copy of a number or a
+  view of a text may stay in them, but no place that takes a loan, as a cell, and no
+  function. The local may keep only shared loans of places that take none, as of the
+  text of a captured view. Then the type of the use stands for the declared one, see
   `lasting_clauses` and `clauses_run_within` in [handler_heads.lyr](handler_heads.lyr).
   An arm of the `match` may name such a local too, if the local that the name finds at
   the scope is still the one that it meant in the arm. The answer then holds the loan
   in any part, as [EFF.HANDLE.192–194, 198–200 and
   272–277](../.x/tests/effects/handlers/lent.lyr),
   [282–290](../.x/tests/effects/handlers/locals.lyr) and
-  [292](../.x/tests/effects/handlers/local_clauses.lyr) show. Any other loan there, as
-  under a handler that is an input, clauses that capture a view (288) or an arm whose
-  local a later one hides (291), or such an operation as a value, is unsupported.
+  [292–294](../.x/tests/effects/handlers/local_clauses.lyr) show. Any other loan there,
+  as under a handler that is an input or an arm whose local a later one hides (291), or
+  such an operation as a value, is unsupported.
 - In the body of a function of the unit, outside of a clause value and a future, such a
   request may also lend what came in with an input, as `missing key` does in
   `lookup : str -> u32 / missing`: the caller holds that place. A call of a function

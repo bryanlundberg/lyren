@@ -137,9 +137,9 @@ let leaves_inputs : bytes -> u32 -> u32 -> u32 -> bool :=
 
 // A local may hold clauses too, as caught in let caught := | (stop cause _) -> ... | x
 // -> x;. Like a function of the unit they may stand for the handler if nothing that
-// they capture has room for a loan: a copy of a number may stay in them, but no text,
-// no place and no function, which could keep what a request lends or the computation.
-// clauses_run_within looks at the loans of the local as well.
+// they capture could keep what a request lends or the computation: a copy of a number
+// or a view of a text may stay in them, but no place that takes a loan, as a cell,
+// and no function. clauses_run_within looks at the loans of the local as well.
 let lasting_clauses : bytes -> bytes -> u32 -> bool :=
   | b e value -> match node_is b value tree_clauses with
     | false -> false
@@ -161,9 +161,10 @@ let captures_free : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | below -> captures_free b e root (next_sibling b node) below
 
 // Whether a node is no name of a local from outside root, or one whose binder has a
-// type without room for a loan, see loan_free. The check marked each name that it
-// read with its binder, see marks.lyr. A binder has no mark, and neither have words
-// and the names that the parse filter makes of a handler, see handlers.lyr.
+// type that keeps no loan but of a text and no place that takes a loan, see free_of
+// in loan_types.lyr. The check marked each name that it read with its binder, see
+// marks.lyr. A binder has no mark, and neither have words and the names that the
+// parse filter makes of a handler, see handlers.lyr.
 let stays_free : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e root node -> (
     let mark := match node_is b node tree_name with
@@ -179,16 +180,18 @@ let stays_free : bytes -> bytes -> u32 -> u32 -> bool :=
         match true with
           | _ when inside -> true
           | _ when ty = 0 -> false
-          | _             -> loan_free e ty
+          | _ when opposite (free_of e ty a_store) -> false
+          | _                                      -> free_of e ty a_place
       )
   )
 
 // Whether the clauses that the local at head stands for take the computation within
 // the call. Each capture but a copy of a value without room for a loan leaves a loan
 // with the clauses, see capture_place in uses.lyr, which a local of them keeps. So the
-// local has to keep none, and what the type of this use gives shows no function and
-// no future, see only_answer_keeps. The name in an arm of a match was checked before
-// the scope, so the local that it finds now has to be the one that it meant there.
+// local may keep only loans that take nothing, see keeps_store, and what the type of
+// this use gives shows no function and no future, see only_answer_keeps. The name in
+// an arm of a match was checked before the scope, so the local that it finds now has
+// to be the one that it meant there.
 let clauses_run_within : bytes -> bytes -> u32 -> bool :=
   | b e head -> (
     let held := find_local b e head;
@@ -197,8 +200,36 @@ let clauses_run_within : bytes -> bytes -> u32 -> bool :=
       | _ when held = 0 -> false
       | _ when used = 0 -> false
       | _ when opposite (marked_as e head held) -> false
-      | _ when keeps_any e held 0               -> false
+      | _ when keeps_store e held 0             -> false
       | _                                       -> only_answer_keeps e used 0
+  )
+
+// Whether the holder, counted from one, keeps a loan from row i on through which the
+// clauses could keep what a request lends: an exclusive or owing one, or one of a
+// place without a name or whose type takes a loan, as a cell does. The clauses retain
+// a shared loan of the text of a view that they captured, which takes nothing.
+let keeps_store : bytes -> u32 -> u32 -> bool :=
+  | e holder i -> match i < loan_count e with
+    | false -> false
+    | true  -> match loan_holder e i = holder with
+      | false -> keeps_store e holder (i + 1)
+      | true  -> match reading_row e i with
+        | true  -> keeps_store e holder (i + 1)
+        | false -> true
+
+// Whether row i is a shared loan of a named place whose type takes no loan.
+let reading_row : bytes -> u32 -> bool :=
+  | e i -> (
+    let flags := loan_flags e i;
+    let place := loan_place e i;
+    let named := match place with
+      | 0 -> false
+      | _ -> place < place_read;
+    match true with
+      | _ when mask_has flags loan_exclusive -> false
+      | _ when mask_has flags loan_owing     -> false
+      | _ when opposite named                -> false
+      | _ -> free_of e (binding_type e (place - 1)) a_store
   )
 
 // Whether the check marked a name with the binder of the local, counted from one.
