@@ -53,7 +53,7 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
 let take_apart : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e p subject step -> (
     let node := unwrapped b subject;
-    let ty   := marked_type b e node;
+    let ty   := marked_type b e node |> shared_type e;
     let (head, _) := steps.components p (steps.known step);
     match head with
       | steps.known _ -> step
@@ -62,7 +62,8 @@ let take_apart : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
           | 0     -> step
           | state -> state
         | _ when type_kind e ty = type_product -> some_components e p ty (room_from p) 8
-        | _                                    -> step
+        | _ when is_record e ty -> some_fields e p (fields_of e ty) (room_from p) 8
+        | _                     -> step
   )
 
 // The state that a round of a loop begins with, for all of the arms. It may come from
@@ -82,7 +83,7 @@ let know_state : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ when ty = 0    -> 0
       | _ when opposite (node_kind b clauses = tree_clauses) -> 0
       | _ -> (
-        let state := some_state e p (resolve e ty) (room_from p) |> note e clauses;
+        let state := some_whole e p (resolve e ty) (room_from p) 8 |> note e clauses;
         let body  := next_sibling b (first_child b (first_child b clauses));
         match node_with b body tree_match match_of_clauses with
           | false -> 0
@@ -90,10 +91,14 @@ let know_state : bytes -> bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-let some_state : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e p ty room -> match type_kind e ty = type_product with
-    | true  -> some_components e p ty room 8
-    | false -> value_within e p ty room |> steps.as_result p
+// Nobody writes through a shared loan or to its place while the match runs, and the
+// names of a pattern are copies. So the parts behind it are those of a value.
+let shared_type : bytes -> u32 -> u32 :=
+  | e ty -> match ty with
+    | 0 -> 0
+    | _ -> match type_kind e ty = type_ref with
+      | true  -> carrier_of e (type_first e ty)
+      | false -> ty
 
 // The components may be results, which the program knows better than these steps do. One
 // of a refined type is a value of its carrier. The name that takes it says the condition.
@@ -103,22 +108,41 @@ let some_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let held  := carrier_of e (type_first e ty);
       let tail  := type_second e ty;
-      let first := match type_kind e held = type_product with
-        | true  -> some_components e p held room (depth - 1)
-        | false -> some_state e p held room;
-      let rest := match tail with
+      let first := some_whole e p held room (depth - 1);
+      let rest  := match tail with
         | 0 -> 0
         | _ -> some_components e p tail room (depth - 1);
       steps.add_pair p first rest
     )
+
+// The fields of a record in the order of its type, which is that of each pattern too.
+let some_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e p field room depth -> match depth with
+    | 0 -> steps.add_unread p
+    | _ -> (
+      let held  := carrier_of e (field_type e field);
+      let first := some_whole e p held room (depth - 1);
+      let rest  := match next_field e field with
+        | 0    -> 0
+        | next -> some_fields e p next room (depth - 1);
+      steps.add_pair p first rest
+    )
+
+// A component or a field, which may be a tuple or a record itself.
+let some_whole : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e p ty room depth -> match true with
+    | _ when type_kind e ty = type_product -> some_components e p ty room depth
+    | _ when opposite (is_record e ty) -> value_within e p ty room |> steps.as_result p
+    | _ when room < steps.count p      -> steps.add_unread p
+    | _                                -> some_fields e p (fields_of e ty) room depth
 
 // Some value of a type, with what the type alone says of it.
 let value_of_type : bytes -> bytes -> u32 -> u32 :=
   | e p ty -> value_within e p ty (room_from p)
 
 // A type may name another one many times, as in option (option t, option t), and there
-// are only so many steps for all of a function. So behind this step no payload is taken
-// apart any more. All the parts of one value share this room.
+// are only so many steps for all of a function. So behind this step no payload or
+// record is taken apart any more. All the parts of one value share this room.
 let room_from : bytes -> u32 :=
   | p -> steps.count p + 64
 
@@ -316,8 +340,8 @@ let some_outcome : bytes -> bytes -> u32 -> u32 -> u32 :=
     steps.add_pair p side payloads
   )
 
-// A payload may be a tuple or an option itself. A number always has room. Without room 0
-// says nothing at all, and each name takes some value of its own type.
+// A payload may be a tuple, a record or an option itself. A number always has room.
+// Without room 0 says nothing at all, and each name takes some value of its own type.
 let some_payload : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e p stated room -> (
     let ty := carrier_of e stated;
@@ -325,6 +349,7 @@ let some_payload : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when 0 < value_form e ty           -> value_within e p ty room
       | _ when room < steps.count p          -> 0
       | _ when type_kind e ty = type_product -> some_components e p ty room 8
+      | _ when is_record e ty                -> some_fields e p (fields_of e ty) room 8
       | _                                    -> value_within e p ty room
   )
 
@@ -425,10 +450,14 @@ let read_product_pattern : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :
 let read_components : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
   | b e p pattern value -> match pattern with
     | 0 -> steps.add_truth p 1
-    | _ when 0 < field_name b pattern -> steps.add_unread p
     | _ -> (
       let (first, rest) := steps.components p value;
-      let fits := read_pattern b e p pattern first;
+      let part := match field_name b pattern with
+        | 0 -> pattern
+        | _ -> field_initializer b pattern;
+      let fits := match part with
+        | 0 -> steps.add_unread p
+        | _ -> read_pattern b e p part first;
       both_told p fits (read_components b e p (next_sibling b pattern) rest)
     )
 
