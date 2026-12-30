@@ -253,8 +253,8 @@ effects too. The [laws](../../../tests/next/function_laws.lyr) of the
 
 ## Optional values
 
-An option holds one value or none. A callback runs at most once, and an
-input that the result does not hold is dropped.
+An option holds one value or none. A callback runs at most once, that of or_run and
+or_else only for none, and an input that the result does not hold is dropped.
 
 | Path | Inputs | Result |
 | --- | --- | --- |
@@ -264,11 +264,11 @@ input that the result does not hold is dropped.
 | option.flatten | option (option A) | option A |
 | option.filter | ref A to bool / F, option A | option A / F |
 | option.or_value | A, option A | A |
+| option.or_run | unit to A / F, option A | A / F |
 | option.or_else | unit to option A / F, option A | option A / F |
 
-Fold takes one answer for each constructor, in their order. Or_else runs its
-callback only for none. Filter lends the value to its callback and gives the
-same one. With the [functions](#functions) above:
+Fold takes one answer for each constructor, in their order. Filter lends the value to
+its callback and gives the same one. With the [functions](#functions) above:
 
 ```text
 map f      = fold none (compose some f)
@@ -282,6 +282,8 @@ map (compose g f) = compose (map g) (map f)
 compose (and_then f) some = f
 and_then some = same
 and_then (compose (and_then g) f) = compose (and_then g) (and_then f)
+compose (or_run f) nothing = f
+compose (or_run f) some = same
 compose (or_else f) nothing = f
 compose (or_else f) some = some
 or_else nothing = same
@@ -495,11 +497,10 @@ No unchecked operation, length assignment or user proof is needed.
 ### One interface, explicit storage
 
 Use ordinary imports. The following operations live under `env.std.vec`.
-The non-growing subset is available under `env.core.vec` and the
-provider extension under `env.alloc.vec` even without standard services.
-These paths share operation identities. C ranges over owners with checked
-vec evidence for element A. G additionally supports growth. A fixed
-owner cannot acquire growth from an ambient allocation handler.
+The non-growing subset is available under `env.core.vec` and the provider extension
+under `env.alloc.vec` even without standard services. These paths share operation
+identities. C ranges over owners with checked vec evidence for element A. G additionally
+supports growth. A fixed owner cannot acquire growth from an ambient allocation handler.
 
 | Operation | Inputs | Output |
 | --- | --- | --- |
@@ -645,14 +646,13 @@ combine (combine x y) z = combine x (combine y z)
 ## Time of day
 
 A [`clock.reading`](../../std/time/README.md#time-of-day) counts nanoseconds from
-midnight in [0, 86,400,000,000,000). The count determines the order.
-`at` accepts exactly the unsigned fields below 24, 60, 60 and 1,000,000,000
-respectively. Applying it to `parts t` gives `some t`. Reading the text of
-`show t` gives `ok t`. [`later d t` and `earlier d t`](../../../tests/next/clock/midnight.lyr)
-add and subtract the duration in mathematical integers, then take the nonnegative
-remainder modulo 86,400,000,000,000. For every local time `l`,
-`on (time.date_of l) (of_local l) = some l`. For any date and reading, `on`
-succeeds exactly when the combined count fits in an `i64`.
+midnight in [0, 86,400,000,000,000). The count determines the order. `at` accepts
+exactly the unsigned fields below 24, 60, 60 and 1,000,000,000 respectively. Applying it
+to `parts t` gives `some t`. Reading the text of `show t` gives `ok t`. [`later d t` and
+`earlier d t`](../../../tests/next/clock/midnight.lyr) add and subtract the duration in
+mathematical integers, then take the nonnegative remainder modulo 86,400,000,000,000.
+For every local time `l`, `on (time.date_of l) (of_local l) = some l`. For any date and
+reading, `on` succeeds exactly when the combined count fits in an `i64`.
 
 ## Publishing an operation
 

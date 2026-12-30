@@ -219,14 +219,17 @@ has the signatures and the laws.
 | `flatten` | The option inside an option |
 | `filter keep` | The same option if `keep` admits its value, which it only reads |
 | `or_value x` | The value, or `x` without one |
+| `or_run f` | The value, or `f ()` without one |
 | `or_else f` | The same option, or `f ()` without a value |
 
 A function that is passed runs at most once. A value that the answer does not
 hold is dropped, so an option may hold a file or another owner. An input runs
-before the call, so `or_value (spare ())` runs `spare` in any case. `or_else`
-takes the function itself and runs it only without a value. In
+before the call, so `or_value (spare ())` runs `spare` in any case. `or_run` and
+`or_else` take the function itself and run it only without a value. In
 [option_effects.lyr](../../../tests/next/option_effects.lyr) the log shows which
-functions ran.
+functions ran, and in
+[option_fallbacks.lyr](../../../tests/next/option_fallbacks.lyr) what `or_value` and
+`or_run` make for the same option.
 
 No function joins two options, since a match reads both:
 
@@ -242,7 +245,9 @@ let sum : option u32 -> option u32 -> option u32 :=
 `map` with a function that may find nothing gives an option in an option. The
 type check rejects it where one option is expected, and `and_then` is what the
 program wants. The [transcript](../../../tests/next/transcript.txt) shows that
-error after a run of the [laws](../../../tests/next/option_laws.lyr).
+error after a run of the [laws](../../../tests/next/option_laws.lyr). It also shows
+what `or_run` says about a function that finds an option itself, which is one for
+`or_else`.
 
 ## Results
 
@@ -308,9 +313,11 @@ says has no name either:
 - `fold same recover` gives the value, or the one that `recover` makes of the
   cause.
 - `swap` and then `to_option` give an option of the cause.
-- `from_option ()` and then `fold same make` give the value of an option or,
-  without one, what `make ()` gives. Only then does `make` run.
 - `fold (option.map ok) (compose some err)` is the way back from `transpose`.
+
+The value of an option or, without one, what `make ()` gives would be `from_option ()`
+and then `fold same make`. That goes through a result only to leave it again, so an
+option has [`or_run make`](#optional-values).
 
 ## Containers
 

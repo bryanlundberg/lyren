@@ -156,6 +156,7 @@ The option is the last input, so each function can follow `|>`.
 | Name | Type | What it does |
 | --- | --- | --- |
 | `option.or_value` | `a -> option a -> a` | The value, or this one |
+| `option.or_run` | `(() -> a / e) -> option a -> a / e` | The value, or what this function makes, which runs only if there is none |
 | `option.map` | `(a -> b / e) -> option a -> option b / e` | Changes the value |
 | `option.and_then` | `(a -> option b / e) -> option a -> option b / e` | Continues with a step that may itself find nothing |
 | `option.filter` | `(ref a -> bool / e) -> option a -> option a / e` | Keeps the value only if it passes a test |

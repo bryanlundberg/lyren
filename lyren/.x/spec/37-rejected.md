@@ -85,10 +85,11 @@ distinction. The existing spelling `response.await?.users` already means
 
 ## ALT008 · Lazy defaults
 
-The [book](../book/language-design.html) (§5.5) illustrates a lazy argument
-with `unwrap_or cached (read_default ())`. The default runs only on absence.
-In the [current library](../../std/next/option.lyr), `or_value` takes an
-ordinary value and `or_else` runs a callback on absence but returns an option.
+**Covered.** The [book](../book/language-design.html) (§5.5) illustrates a lazy
+argument with `unwrap_or cached (read_default ())`. The default runs only on absence.
+In the [library](../../std/next/option.lyr), `cached |> or_run read_default` does that
+without a lazy argument. `or_value` takes an ordinary value, which the caller has made
+in any case, and `or_else` runs a callback on absence but returns an option.
 Compare both the evaluation trace and the result type when proposing a shortcut.
 [Repeated question marks](21-resources.md#typed-failure-composition) already
 propagate nested results in `x??`.

@@ -120,6 +120,7 @@ Plain words win where they are as exact as the established name.
 | `fold` of an option or a result | `maybe`, `either` | One answer for each constructor, in their order, as in every derived `fold`. |
 | `and_then`, `or_else` | `>>=`, `flatMap`, `orElse` | What runs next, and what runs otherwise. Both words are the same for an option and a result. |
 | `or_value` | `fromMaybe`, `getOrElse`, `unwrap_or` | `or_else` with a value in place of a function. |
+| `or_run` | `getOrElse` in Scala, `unwrap_or_else` in Rust | `or_value` with a function, which runs only without a value. For a result `fold same f` says it. |
 | `map_err` | `first`, `leftMap` | It names the constructor whose payload changes. |
 | `from_option`, `to_option` | `note` and `hush`, `toRight` and `toOption` | They say which way a value goes. |
 | `transpose` | the same in Rust, `sequence` | Kept. A sequence is the form `a; b` here, and nothing runs. |

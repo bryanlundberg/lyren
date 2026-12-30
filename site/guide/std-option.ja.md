@@ -156,6 +156,7 @@ option が最後の引数なので，どの関数も `|>` の後ろに置けま�
 | 名前 | 型 | すること |
 | --- | --- | --- |
 | `option.or_value` | `a -> option a -> a` | 値を取り出す．なければ代わりの値を使う |
+| `option.or_run` | `(() -> a / e) -> option a -> a / e` | 値を取り出す．ないときだけ関数を実行して値を作る |
 | `option.map` | `(a -> b / e) -> option a -> option b / e` | 中の値を変える |
 | `option.and_then` | `(a -> option b / e) -> option a -> option b / e` | 見つからないかもしれない次の手順に進む |
 | `option.filter` | `(ref a -> bool / e) -> option a -> option a / e` | 条件に合う値だけを残す |
