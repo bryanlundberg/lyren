@@ -29,9 +29,9 @@ back to the header.
 | A number of a switch is left out | Its edge does not count. If one edge is left, the switch takes it |
 
 So a check goes away behind an equal or a stronger one. A division stays as
-long as its divisor can be 0. The pass knows nothing about 64 bits. It takes a
-limited number of steps for each block, so it can miss a decision in a function
-with very many tests.
+long as its divisor can be 0. For `wrap (x & mask)`, the low 32 bits of a
+constant mask bound the result. The pass limits its work per block, so
+it can miss a decision in a function with many tests.
 
 ## Bits of a word
 

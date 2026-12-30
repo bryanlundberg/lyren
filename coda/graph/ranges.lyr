@@ -222,12 +222,14 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let other : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v next -> match code.form b at with
-    | words.literal     -> 0
-    | words.pair        -> 0
-    | words.single      -> unknown b v next
-    | words.calling     -> unknown b v next
-    | words.acting      -> action b at v
-    | words.charging    -> 0
+    | words.literal  -> 0
+    | words.pair     -> 0
+    | words.single   -> match code.operation b at with
+      | 18 -> cells.load b (at + 2) |> stand.definition b |> wrapped b v
+      | _  -> unknown b v next
+    | words.calling  -> unknown b v next
+    | words.acting   -> action b at v
+    | words.charging -> 0
     | words.on_vectors  -> unknown b v next
     | words.on_floats   -> unknown b v next
     | words.referring   -> unknown b v next
@@ -404,46 +406,34 @@ let switched : bytes -> u32 -> u32 -> u32 -> window.search -> window.search :=
 
 // A sum is below one of its parts if it has wrapped, and never without that.
 let wrap_test : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v part at -> match sum_at b at with
-    | 0 -> 0
-    | _ -> (
+  | b v part at -> match stand.is_operation b at 1 with
+    | false -> 0
+    | true  -> (
       let p := cells.load b (at + 2) |> stand.resolve b;
       let q := cells.load b (at + 4) |> stand.resolve b;
       match part with
-        | _ when part = p -> no_wrap b v p q
-        | _ when part = q -> no_wrap b v p q
+        | _ when bounds.most - notes.greatest b p < notes.greatest b q -> 0
+        | _ when part = p -> stand.set_literal b v 0 0
+        | _ when part = q -> stand.set_literal b v 0 0
         | _               -> 0
     )
 
-// The place itself if the instruction there is a sum, or else 0.
-let sum_at : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | 0 -> 0
-    | _ -> match code.form b at with
-      | words.pair     -> match code.operation b at |> bounds.kind_of with
-        | bounds.addition -> at
-        | bounds.test _   -> 0
-        | bounds.below    -> 0
-        | bounds.other    -> 0
-      | words.literal  -> 0
-      | words.single   -> 0
-      | words.calling  -> 0
-      | words.acting   -> 0
-      | words.charging -> 0
-      | words.on_vectors  -> 0
-      | words.on_floats   -> 0
-      | words.referring   -> 0
-      | words.testing     -> 0
-      | words.calling_ref -> 0
-      | words.atomic      -> 0
-      | words.spawning    -> 0
-      | words.joining     -> 0
-      | words.formless    -> 0
-
-let no_wrap : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v p q -> match bounds.most - notes.greatest b p with
-    | _ when bounds.most - notes.greatest b p < notes.greatest b q -> 0
-    | _ -> stand.set_literal b v 0 0
+// Truncation commutes with AND, even when the mask has high bits set.
+let wrapped : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> match stand.is_operation b at 264 with
+    | false -> unknown b v (v + 1)
+    | true  -> (
+      let x    := cells.load b (at + 2);
+      let y    := cells.load b (at + 4);
+      let high := match stand.is_constant b y with
+        | true  -> stand.constant_low b y
+        | false -> match stand.is_constant b x with
+          | true  -> stand.constant_low b x
+          | false -> bounds.most;
+      let _ := notes.define b v 0 high;
+      let _ := value_facts.forget b v;
+      0
+    )
 
 // Only a comparison of 64 bits gives a value with bounds.
 let wide_pair : bytes -> u32 -> u32 -> u32 :=
