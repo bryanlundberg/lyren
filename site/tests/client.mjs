@@ -45,6 +45,29 @@ test('dynamic read sets, batched deduplication and disposal', async () => {
   assert.throws(() => left.set(9), /disposed/)
 })
 
+test('an effect that disposes itself or its scope cleans up after that run', async () => {
+  const app = await createClient(wasm)
+  const done = app.signal(false)
+  const log = []
+  const stop = app.effect(() => {
+    if (done.get()) stop()
+    const run = done.get() ? 'last' : 'first'
+    return () => { log.push(run) }
+  })
+  const release = app.scope(() => {
+    app.effect(() => {
+      if (done.get()) release()
+      const run = done.get() ? 'last of scope' : 'first of scope'
+      return () => { log.push(run) }
+    })
+  })
+  done.set(true)
+  const expected = ['first', 'last', 'first of scope', 'last of scope']
+  assert.deepEqual(log, expected)
+  app.dispose()
+  assert.deepEqual(log, expected)
+})
+
 test('routes match full segments, preserve UTF-8 and reject malformed paths', async () => {
   const app = await createClient(wasm)
   assert.deepEqual(app.match('/:lang/learn/:slug/', '/ja/learn/%E7%90%B4?q=1#hi'),
