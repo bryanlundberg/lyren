@@ -168,6 +168,10 @@ JS
 
 Expect `value ok 70001`. Cancellation/concurrency rules match [Read a stream](#read-a-stream); each reply owns a fresh `ArrayBuffer` (even from `SharedArrayBuffer`) and keeps unread chunk tails. `chunkSize` defaults to `4096` (valid `1..16384`; leave headroom for `vec` growth, else `err 12`). By default `byteChunks` returns short reads immediately; `{ coalesce: true }` waits for `chunkSize` or EOF (keep off for request/response protocols; losing a race retains partial buffers). By default the [instruction budget](poll.md#long-running-loops) spans the whole run; `fuel: 'per-poll'` renews it per suspension ([write.test.mjs](../../../tests/compiler/wasm/poll/write.test.mjs) combines 32,768 × 256-byte inputs into 2,048 × 4096-byte writes).
 
+A final short batch can still lose a race after EOF. The next read in the
+same run gets that batch once, then EOF. When the run ends, the adapter
+forgets the last reply even if your application keeps its `lifetime` signal.
+
 A [manual host](#supply-a-host) uses identical Wasm (`cmp "$out/byteStream.wasm" "$out/byteBare.wasm"`): treat each `read_chunk` as reply tag `2`, keep the reader open across polls, return length at op 18 (`0` only at EOF), bytes at op 19, release at op 20, and close on completion or cancellation.
 
 ## Write a stream

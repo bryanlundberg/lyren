@@ -21,7 +21,7 @@ function streamChunks(open, options) {
     signal.throwIfAborted()
     let stream = streams.get(lifetime)
     if (!stream) {
-      stream = chunkReader(open, lifetime, options)
+      stream = chunkReader(open, lifetime, options, streams)
       streams.set(lifetime, stream)
     }
     return stream(signal)
@@ -31,7 +31,7 @@ function streamChunks(open, options) {
 const byteBuffer = typedArrayGetter('buffer')
 const byteOffset = typedArrayGetter('byteOffset')
 
-function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
+function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, streams) {
   const decoder = decodeText
     ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) : null
   const empty = decoder ? '' : new Uint8Array()
@@ -39,7 +39,6 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
   let end = false
 
   function close() {
-    lifetime.removeEventListener('abort', close)
     end = true
     bytes = undefined
     if (reader) {
@@ -48,7 +47,12 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
       reader = undefined
     }
   }
-  lifetime.addEventListener('abort', close, { once: true })
+  // Even a final partial batch may lose a race and need replay after EOF.
+  // Retire it with the run, even if the application keeps the signal.
+  lifetime.addEventListener('abort', () => {
+    streams.delete(lifetime)
+    close()
+  }, { once: true })
 
   // subarray calls the subclass constructor, which may ignore its range.
   // Make a plain view only when we need part of the input.

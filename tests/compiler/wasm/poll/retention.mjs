@@ -33,13 +33,47 @@ async function cancel(prefix) {
   await assert.rejects(task, error => error === reason)
 }
 
-for (const prefix of process.argv.slice(2)) await cancel(prefix)
+// Applications may keep both a reusable adapter and a finished run's signal.
+// Neither should keep a replayable reply after the reader has been released.
+const retained = []
+async function readOnce(prefix, coalesce) {
+  const { run, byteChunks } = await import(pathToFileURL(prefix + '.js'))
+  const wasm = readFileSync(prefix + '.wasm')
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(128, 0))
+      if (coalesce) controller.close()
+    },
+  })
+  const next = byteChunks(() => stream, { coalesce })
+  const imports = { async exchange(_, n, options) {
+    const chunk = await next(options)
+    retained.push([next, options.lifetime])
+    refs.push([prefix + (coalesce ? ' at EOF' : ' before EOF'), new WeakRef(chunk)])
+    return chunk
+  } }
+  assert.equal(await run({ wasm, imports }), 'value (ok 2, some 0, some 128)\n')
+  assert.equal(stream.locked, false)
+}
+
+for (const prefix of process.argv.slice(2)) {
+  await cancel(prefix)
+  if (prefix.endsWith('binary')) {
+    await readOnce(prefix, false)
+    await readOnce(prefix, true)
+  }
+}
 // A newly created WeakRef keeps its target alive through the current turn.
 for (let i = 0; i < 4; i++) {
   await setImmediate()
   globalThis.gc()
 }
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
+assert.equal(retained.length, 4)
+for (const [next, lifetime] of retained) {
+  assert.equal(typeof next, 'function')
+  assert.equal(lifetime.aborted, true)
+}
 pending.reject(new Error('late rejection'))
 await setImmediate()
 assert.deepEqual(kept, [])

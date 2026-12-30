@@ -254,6 +254,25 @@ test('a coalesced read that loses a race keeps its partial reply', async () => {
   assert.equal(split.locked, false)
 })
 
+test('the last batch can lose at EOF and be consumed exactly once', async () => {
+  const deadline = Promise.withResolvers()
+  const source = bytes(Uint8Array.of(255, 0))
+  let opens = 0
+  const next = byteRace.byteChunks(() => {
+    opens++
+    return source
+  }, { coalesce: true })
+  const output = await byteRace.read(async options => {
+    const chunk = await next(options)
+    // Let the timer win after EOF has released the lock.
+    assert.equal(source.locked, false)
+    deadline.resolve()
+    return chunk
+  }, undefined, () => deadline.promise)
+  assert.equal(output, 'value (err 125, ok 2, ok 0, some 0, some 255)\n')
+  assert.equal(opens, 1)
+})
+
 test('aborting during a coalesced read unlocks the source', async () => {
   const waiting = Promise.withResolvers()
   const stop = new AbortController()
