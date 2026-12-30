@@ -67,10 +67,10 @@ A step has a number and names earlier steps alone.
   `xs[match n < 4 with | true -> n | false -> 3]` is a proof by [cases](#cases). What an
   inner match gives is known in its own arm only. An arm that fails gives no number, so
   nothing is known of the number of a match that has one.
-  A match may also give a truth value, an option, a result or a tuple with these in it.
-  Then the statement speaks of the side and of the payload, and `some e`, `ok e`, `err e`
-  and `none` say which they have. So behind `match n < 4 with | true -> none | false ->
-  some n` an arm for `none` may read `xs[n]`.
+  A match may also give a truth value, an option, a result, a [sum](#sums) or a tuple with
+  these in it. Then the statement speaks of the side or the constructor and of the
+  payload, and `some e`, `ok e`, `err e` and `none` say which they have. So behind
+  `match n < 4 with | true -> none | false -> some n` an arm for `none` may read `xs[n]`.
 - **The parts of a match.** A product of which nothing is known, such as an input, gets
   one value for each component before the first of several arms. So all arms speak of the
   same values, and behind `(_, 0) -> 0` the arm `(a, b) -> div a b` divides by a number
@@ -204,8 +204,8 @@ numbers with two values each have four cases.
 
 The statement about a match is tried only for a number that comes from that match, and
 takes none of the two. So a match elsewhere hides no other case. If the match gave a
-truth value, an option or a result, it is also tried where a fact says which of the two
-it was, as in the arm for `none`.
+truth value, an option, a result or a sum, it is also tried where a fact says which one it
+was, as in the arm for `none`.
 
 A claim that stays open may be false in one arm alone, such as `i < 4` where a match gives
 `k` for `true` and 3 for `false`. For a required claim without explicit evidence,
