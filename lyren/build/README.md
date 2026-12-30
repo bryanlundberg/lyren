@@ -1,25 +1,18 @@
 # Workspace configuration
 
-The root [.config.lyr](../../.config.lyr) is an ordinary module of
-[env.std.build](../std/build/#workspaces). Its workspace value lists the
-members, the named build profiles and the tasks. Each package has a
-.config.lyr beside its sources.
-A package imports only its declared dependencies. The [bootstrap
-package](../bootstrap/.config.lyr) defines `//bootstrap:core` and
-`//bootstrap:compiler`. The [compiler package](../compiler/#current-compiler)
-imports the core for its checker, library entry point and native compiler.
-The [driver package](.config.lyr) owns `//driver:pack`.
+The root [.config.lyr](../../.config.lyr) is a module of
+[env.std.build](../std/build/#workspaces) listing members, profiles, and tasks. Each
+package has a `.config.lyr` beside its sources and imports only declared dependencies:
+[bootstrap](../bootstrap/.config.lyr) defines `//bootstrap:core` and `//bootstrap:compiler`;
+[compiler](../compiler/#current-compiler) imports core for its checker, library entry, and
+native compiler; [driver](.config.lyr) owns `//driver:pack`.
 
 ## Package modules
 
-Use an ordinary Lyren module for a new package. The driver supplies
-[env.std.build](../std/build/) and publishes the one `{pub}` value that is
-a `package`. The workspace member supplies the package name.
-The module imports every name that it uses from the library, and its
-imports come first. A name that it does not import is E19.
-For example, the [formatter](../fmt/.config.lyr) has one executable, which
-reads two libraries. Its module also names libraries of the
-[std packages](../std/) with `external`. Without those it reads:
+Each package module imports everything it uses from [env.std.build](../std/build/) first
+(missing import is `E19`) and publishes one `{pub}` `package` value (member supplies the
+name). Example from [fmt/.config.lyr](../fmt/.config.lyr) (omitting `external`
+[std packages](../std/)):
 
 ```lyren
 let env.std.build.(binary, lib, package)
@@ -37,495 +30,242 @@ let {pub} project := package (
 )
 ```
 
-For a larger example, [this package](.config.lyr) builds its task reader
-and its help text from one [list of commands](command_names.lyr). Its
-interfaces binary depends on the [two forms of a unit](interfaces/modules.lyr),
-on what a command for [one file](interfaces/single.lyr) and [its
-places](interfaces/places.lyr) need, on [the imports of the words of
-S0](interfaces/words.lyr), on [what all of them read alike](interfaces/scan.lyr), on
-[its input reader](interfaces/input.lyr) and on the
-[steps of a block](../compiler/README.md#steps-of-a-block), which are no declarations. Each file imports the names that it uses. The
-reader marks with `{super}` what the parent module and its other children
-import. Its unmarked helpers stay private to the reader. A file can import from
-the libraries that its target depends on, and [binding
-scopes](packages.md#scopes) control which of their names.
+For a larger example, [this package](.config.lyr) builds its task reader and help text from
+[command_names.lyr](command_names.lyr); its `interfaces` binary depends on
+[modules.lyr](interfaces/modules.lyr), [single.lyr](interfaces/single.lyr),
+[places.lyr](interfaces/places.lyr), [words.lyr](interfaces/words.lyr),
+[scan.lyr](interfaces/scan.lyr), [input.lyr](interfaces/input.lyr), and
+[steps of a block](../compiler/README.md#steps-of-a-block) (using `{super}` for
+parent/sibling imports and [binding scopes](packages.md#scopes)). Run
+`./x build //driver:interfaces` to verify boundaries, or `"$(cat .work/boot-path)" pkg list`
+to list targets and direct dependencies.
 
-Run `./x build //driver:interfaces` from the repository root to check the
-boundary. Run `"$(cat .work/boot-path)" pkg list` to inspect the targets
-and direct dependencies of every package.
+## Configuration evaluation
 
-## How lyr reads a configuration
+The [configuration evaluator](../compiler/build/#in-the-workspace-driver) compiles each
+`.config.lyr`, locates the sole `{pub}` `package`/`workspace`, and runs it to print rows
+for the planner. Uncached member modules evaluate in parallel (1 per processor), preserving
+member order and reporting the first failing member's error. A standalone `.config.lyr`
+forms a single-member workspace `package` at `.` (labels `//package:TARGET`, no pins,
+native `dev` and `release` profiles). `lyr build` without a label builds all binaries in
+graph order with `dev`, reusing per-label plans/keys/products.
 
-The [configuration evaluator](../compiler/build/#in-the-workspace-driver)
-compiles each `.config.lyr`, finds the one `{pub}` value that is a package
-or a workspace and runs the module to print its rows. The planner reads
-those rows. A workspace root lists its members, profiles and tasks as values,
-so reading it shows every task that lyr can run and the order of its steps.
-The modules of members without cached rows are evaluated side by side, one for
-each processor. The rows keep the order of the members, and an error is the one
-of the first member that fails.
+Each target builds in its own process (hashing sources/products can exceed one process's
+fuel). `lyr build --jobs N [--profile NAME]` runs `1`–`64` targets concurrently (default:
+processor count, as in [several tests](../test/README.md#several-targets)). `lyr` plans
+all targets first and emits whole reports in graph order regardless of `N`. The first
+failing target in graph order exits `1`, stops new launches while waiting for in-flight
+ones, and appends `Stopped while building //PKG:ID` after traps (e.g.
+`lyr: Out of fuel after 75 billion steps`).
 
-A module with no workspace above it is a standalone package: the one member,
-named `package` at `.`, of a root in its own directory. Its labels are
-`//package:TARGET` wherever the directory is. That root has no pins and the
-native `dev` and `release` profiles. `lyr build` without a label builds
-every binary of the workspace or package in graph order with `dev`. Each one
-uses the plan, key and product of its own label, so a later labeled request
-reuses them.
+Syntax errors and `C12`–`C14` are standard compiler diagnostics; runtime checks locate
+`C5`/`C8` at the producing declaration (or exported root), `C1`/`C4`/`C6` at byte 0, and
+`C15`–`C17` at the value being built [when it stopped](../compiler/build/README.md#when-a-program-stops):
 
-Every target of such a build has a process of its own, because hashing the
-sources and products of all of them can take more fuel than one process has.
-`lyr build --jobs N` builds up to N of them at a time, from 1 to 64. The
-default is the number of processors, as for
-[several tests](../test/README.md#several-targets).
-`lyr build --jobs N --profile NAME` builds them with another profile. lyr plans all targets
-before it builds the first one. The report of each target is written whole and
-in graph order, so N never changes it.
-
-The first target in that order that fails ends the build with status 1. No
-other target starts after a failure, but lyr waits for those that are being
-built. After a trap, such as `lyr: Out of fuel after 75 billion steps`, lyr
-adds `Stopped while building //PKG:ID`.
-
-A mistake in the text of a module is an ordinary compiler diagnostic at its
-place, and so are C12 to C14. The host checks values when the module runs.
-C5 and C8 point at the declaration that produced the invalid field or the name
-of an unlisted value. If there is no closer declaration, they point at the
-exported root. C1, C4 and C6 point at the first byte of the module. C15 to C17
-point at the value the module was building
-[when it stopped](../compiler/build/README.md#when-a-program-stops).
-
-| Diagnostic | Meaning |
+| Code | Meaning |
 | --- | --- |
-| C1 | A request names an unknown architecture |
-| C4 | A profile names an unknown WebAssembly proposal |
-| C5 | Invalid name, path, label, version or program, or `optimize` with a backend that has none |
-| C6 | A list holds the same name twice |
-| C8 | A value uses a library, task or profile that is not listed |
-| C12 | The module exports no `package` or `workspace` |
-| C13 | The module exports more than one root |
-| C14 | The root of the module reaches stream I/O |
-| C15 | The module needs more than 4 MiB of memory |
-| C16 | The module runs out of fuel, mostly because a function never ends |
-| C17 | The module stops, as at a division by zero |
+| `C1` / `C4` | Unknown architecture (`C1`) or unknown WebAssembly proposal (`C4`) |
+| `C5` / `C6` | Invalid name/path/label/version/program or unsupported `optimize` (`C5`); duplicate name in list (`C6`) |
+| `C8` | References an unlisted library, task, or profile |
+| `C12` / `C13` / `C14` | Exports zero (`C12`) or multiple (`C13`) roots; root reaches stream I/O (`C14`) |
+| `C15` / `C16` / `C17` | Exceeds `4` MiB (`C15`), runs out of fuel (`C16`), or traps e.g. div-by-zero (`C17`) |
 
-## Plan targets
+## Plan and build a binary
 
-The [planner](plan.md) resolves labels, edges and paths without file
-access. `lyr plan` prints one row per target of the workspace or package,
-dependencies first, and builds nothing. What the planner refuses it
-[names in one line](plan.md#when-there-is-no-plan).
+The [planner](plan.md) resolves labels, edges, and paths without file I/O (`lyr plan`
+prints dependency-ordered rows; refusals are [one-line errors](plan.md#when-there-is-no-plan)).
+Appending `\tPROFILE\n` emits a backend line before the source plan: `B` (B0, `dev` here),
+`E` (Linux x86-64 ELF, `release` here), `M` (Darwin arm64), or `N` (new-project host
+selection resolved by CLI to `E`/`M`). Neither `dev` nor `release` implies optimization.
+`B` compiles LF-separated planned sources with [C0 core](../bootstrap/c0/core/); `E` lowers
+that image with the [compact lowerer](../compiler/backends/native/README.md#compact-linux-programs).
 
-## Build a binary
-
-Append a tab and a profile name to the requested label before LF.
-The planner then emits one line selecting a backend followed by its
-ordinary source plan. In this repository, dev selects B for B0 and release
-selects E for Linux x86-64 ELF. Neither implies optimization. New projects
-use N for host selection. The CLI resolves N to E or M (Darwin arm64)
-before a build or task runs.
-
-For B, compile the contents of each planned source file, separated by LF,
-with [the C0 core](../bootstrap/c0/core/). For E, lower that image with the
-[compact lowerer](../compiler/backends/native/README.md#compact-linux-programs).
-Use only files from the member directories. The workspace test supplies these
-from a fixed source set. Use the workspace CLI below for library linkage and
-file access.
-
-The [native workspace replay](../../tests/compiler/workspace/build.lyr)
-checks the plan from the root and member configurations. Plain C0 reads
-the [joined](../../.x/join.sh) core directly and must reproduce
-[`compiler.b0`](../bootstrap/c0/core/compiler.b0) byte for byte. The wide
-compiler reads the formatter. The replay compares the output of the dev
-and release formatters, made by the ordinary and the compact lowerer.
-
-Suite 9 builds [`trim`](native/trim_main.lyr) for a separate test. The
-[scanner](trim/trim.lyr) can carry a slash or a space into the next chunk.
-Offset zero is free for that byte.
-Reading pairs from offset one leaves a single byte at 65,535. Output
-uses little-endian words followed by up to three bytes. Suite 9 checks
-22 full chunks of repeated `abcde` with the final byte changed to a slash
-and `z/` appended. Every byte must survive within the ordinary step limit.
-A space at the end of a chunk must separate two words. If a NUL follows
-the second word in the next chunk, only the first word reaches stdout.
+The [native workspace replay](../../tests/compiler/workspace/build.lyr) verifies plans,
+reproduces [`compiler.b0`](../bootstrap/c0/core/compiler.b0) byte-for-byte from
+[joined](../../.x/join.sh) core via plain C0, and compares `dev` vs. `release` formatters.
+Suite 9 builds [`trim`](native/trim_main.lyr): [trim.lyr](trim/trim.lyr) carries `/` or
+space across 65,535-byte chunks (offset 0 reserved for carry; LE words + <= 3 bytes
+output), verifying 22 full chunks of `abcde` ending in `/` + `z/` within normal step limits
+and boundary space/NUL truncation.
 
 ### Limits of a target
 
-lyr compiles with the packaged `c0_wide`, C0 with
-[room for more source](../bootstrap/c0/core/README.md#units-with-more-tokens). A
-library goes through the `library` filter, which has the same limits. A target
-is one unit: its own source, those of its dependencies and, for a suite, the
-test runtime. The [suite reader](../test/README.md) takes up to 1,000,000 bytes.
+`lyr` compiles targets (source + deps + test runtime) via packaged `c0_wide`
+([room for more source](../bootstrap/c0/core/README.md#units-with-more-tokens)) and the
+matching `library` filter. The [suite reader](../test/README.md) accepts up to `1,000,000`
+bytes.
 
-| Limit of a target | Past it |
+| Limit of a target (`build`, `test`, `run`, `profile`) | Past it |
 | --- | --- |
-| 1,800,000 bytes including comments and input records | A message without a place, or `T1` for a file suite |
-| 425,982 tokens | `E5` |
-| 16,384 different names, with those of its locals and labels | `E3` |
-| 555,000 instructions before C0 removes unreachable code | `E6` |
-| 65,536 instructions of the image, for LLVM, WebAssembly and `lyr profile` | A message with their number |
+| `1,800,000` bytes (with comments and input records) | Locationless error, or `T1` for file suites |
+| `425,982` tokens | `E5` |
+| `16,384` distinct names (including locals and labels) | `E3` |
+| `555,000` instructions before unreachable-code removal | `E6` |
+| `65,536` image instructions (LLVM, Wasm, `lyr profile`) | Error showing instruction count |
 
-`lyr build`, `lyr test`, `lyr run` and `lyr profile` share these
-limits. `lyr check` and `lyr types` read the unit of
-[one file](packages.md#one-file) with those of C0, so up to 2,359,295 bytes. The [templates](templates/) and the
-[configuration](../compiler/build/) have the limits of the plain C0: 122,879
-bytes, 33,097 tokens, 4,096 names and 51,136 instructions. The
-[limit checks](tests/limits.lyr) build a target on both sides of each limit.
+`lyr check` and `lyr types` read [one-file units](packages.md#one-file) up to `2,359,295`
+bytes. [Templates](templates/) and [configurations](../compiler/build/) use plain C0
+limits: `122,879` bytes, `33,097` tokens, `4,096` names, `51,136` instructions. See
+[tests/limits.lyr](tests/limits.lyr).
 
 ## Tasks
 
-A workspace lists its [tasks](../std/build/#workspaces) as values. A task has
-a name, an action and the tasks that it waits for, in order. Its action is
-`group`, `lint`, `lint_rule`, `build`, `test` or `run`. Only `run` starts a
-program of the project. The first item of its list names the program, and
-each other one is a single argument, including embedded spaces. There is no
-interpolation or implicit shell. A `lint_rule` runs a [repository
-rule](../lint/README.md) from `.x` on the files that Git tracks or would add.
+Workspace [tasks](../std/build/#workspaces) declare a name, dependencies, and an action:
+`group`, `lint`, `lint_rule` (runs a `.x` [repository rule](../lint/README.md) on Git
+tracked/staged files), `build`, `test`, or `run` (first list item is program, rest are
+literal args without shell/interpolation). `lyr task NAME` runs a task; [tasks.lyr](tasks.lyr)
+(compiled after `command_names.lyr`) outputs dependency-ordered tab-separated rows
+(significant empty args).
 
-Use `lyr task NAME` for a listed task. The [task reader](tasks.lyr) plans tasks
-from the task rows of the evaluated root. To try it, compile
-command_names.lyr and tasks.lyr in that order. Supply the task name, or
-nothing for a list, then LF and what the root prints from its first empty
-line on. It prints each task once, dependencies first, as tab-separated
-name, action and arguments. Empty arguments are significant.
-
-Each member of a workspace can list tasks of its own. `lyr tasks` names
-them `MEMBER#TASK` after the root's tasks, and `lyr task app#test` runs one
-of them. `lyr task -r test` selects `test` in every member that lists it,
-in member order, as one plan in which a shared step runs once. The plan
-of every step is checked before the first runs, so an unknown task or
-an invalid target fails the command before any action. A task can wait
-for a task of another list, such as a root `ci` for `app#check`, when
-exactly one list holds that value. Every task runs in the workspace root.
-A name that no list holds is a mistake on the command line, so its reply
-gives no place in the configuration. A swap of neighbors counts as one edit.
-The first closest task wins a tie. For `lyr task plan` it suggests `lyr plan`.
+Member tasks appear in `lyr tasks` as `MEMBER#TASK` (run via `lyr task app#test`);
+`lyr task -r test` runs `test` across all defining members as one deduplicated plan.
+Every step is validated before execution, cross-list dependencies resolve when unique, and
+all tasks execute in the workspace root. Unknown CLI task names suggest the closest match
+(adjacent swap = 1 edit; first wins ties; `lyr task plan` suggests `lyr plan`).
 
 ## Run lyr
 
-For single-file `lyr check FILE` and `lyr build FILE > ELF`, follow the
-standalone [Linux x86-64](native.md) or [Apple silicon](native_darwin.md)
-replay. Both use native Lyren after the seed and emit Linux x86-64 ELF.
-The Mac replay includes a separate native path to arm64 Mach-O objects.
+Single-file `lyr check FILE` and `lyr build FILE > ELF` follow the standalone
+[Linux x86-64](native.md) or [Apple silicon](native_darwin.md) replay (both emit Linux
+x86-64 ELF; macOS also adds native arm64 Mach-O).
 
 ### Native workspace driver
 
-Build the package on [Linux x86-64](../../.x/checks.md) or
-[Apple silicon](native_darwin.md#workspace-integration). Add the directory
-containing the `lyr` symlink to PATH and keep its `workspace-tools` directory
-beside it. The driver links the platform process imports and CLI sources
-together. It cannot be built as an ordinary S0 binary target.
+Build on [Linux x86-64](../../.x/checks.md) or
+[Apple silicon](native_darwin.md#workspace-integration), put `lyr`'s directory on `PATH`,
+and keep `workspace-tools` beside it (not an ordinary S0 binary). At repo root, `./x`
+lists tasks and `./x check` runs the check group (`--explain` prints direct deps;
+`--dry-run` prints tab-separated rows). [x.sh](../../x.sh) forwards builds; plans/tasks
+use [tasks.lyr](../../.x/tasks.lyr) ([built on demand](../../.x/tasks.sh)); live builds
+use [display/main.lyr](../../.x/display/main.lyr) with private `--x-build` (writes binary
+count to `.work/x.log`, or counts `plan` rows under `LYREN` override).
 
-At the repository root, `./x` lists tasks and `./x check` runs the check
-group. The root `.config.lyr` lists the tasks in its workspace value.
-Evaluating the module does not run those tasks. `lyr task NAME` plans each
-task that NAME waits for from left to right, then the task's own action. Each
-is one step of the plan, also when several tasks wait for it. A group only
-waits for its dependencies.
+`lyr task NAME` plans dependencies left-to-right (deduplicated) and runs up to `--jobs N`
+(`1`–`64`, default CPU count) concurrently. Same-action steps serialize, plus implicit
+barriers: `lint` waits for prior `run`; `build` waits for prior `run` and `test`; `test`
+waits for prior `run` and `build`; `run` (`exec`) waits for all prior steps and runs alone
+on `lyr`'s streams with local process permissions. Output is ordered per plan (`Run  NAME`).
+On failure, exit `1`, launch only earlier plan steps, and wait for in-flight later steps
+without printing them ([`lyr ci`](../ci/README.md) prioritizes likely failures and cancels
+the rest). `lyr fmt` formats in the package [dialect](next.md#dialects) (`--blocks` uses
+[blocks](../fmt/blocks.md), `--write` edits in place, `--check` fails on diff).
 
-The steps run side by side, up to `--jobs N` at a time, from 1 to 64. The
-default is the number of processors, as for
-[several tests](../test/README.md#several-targets). A step starts when the tasks
-that its own task waits for have finished. Some steps wait for more, whether or
-not a task names the other step.
+The driver invokes native tools from its own directory (keep binaries and `.id` files
+together in a trusted path). Profiles write under `.work/PROFILE`. Each `.key` stores the
+plan, framed sources, tool SHA-256s (including `lyr` and `lyr-tools`), and product digest.
+`lyr` [streams key and sources](body_keys.lyr) side-by-side to stop at the first byte
+difference (mitigating [hash collisions](../../tests/next/twins/README.md)) and locks an
+empty key while replacing products. For S0 programs/suites after library edits,
+[body_key.lyr](../compiler/body_key.lyr) and [suite_closure.lyr](../compiler/suite_closure.lyr)
+allow reuse when only unreachable bodies or inferred scalar results changed (keeping whole
+declarations for inferred composites; rechecked under lock without updating keys, skipping
+shared lookup; libraries/dependent programs require exact match; see
+[timings](../../.x/bench/workspace.md#rebuilds-after-library-edits)).
 
-| Step | Also waits for |
-| --- | --- |
-| lint | the last program step before it |
-| build | the last program step and the tests before it |
-| test | the last program step and the builds before it |
-| `run` (listed as `exec`) | every step before it. It runs alone, on lyr's own streams |
+Shared/distributed features: [shared B0 cache](shared_cache.md) (`--shared-cache`,
+`--write-shared-cache`, `--batch-shared-cache`),
+[save/resume B0](distributed.md#save-and-resume-b0),
+[delegate compilation](distributed.md#delegate-a-b0-compilation),
+[trace local builds](distributed.md#trace-a-local-build), and
+[Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
 
-Two steps with the same action wait for each other as well. The report of each
-step is written whole and in the order of the plan, so N never changes it. A
-line `Run  NAME` names the step whose report comes next.
-
-Use `./x check --explain` to see each step and its direct dependencies
-without running any actions. For example, `smoke` waits for `stage`.
-Even though `check` also lists `stage`, it runs only once. For scripts,
-`./x check --dry-run` prints tab-separated rows. The [Linux replay guide](../../.x/checks.md)
-also compares the compiler image with the seed.
-
-[The launcher](../../x.sh) forwards ordinary builds to the driver. Only build
-plans (`--explain` or `--dry-run`) and tasks need [tasks.lyr](../../.x/tasks.lyr),
-[built on demand](../../.x/tasks.sh). For a bare live build the
-[display](../../.x/display/main.lyr) asks its driver for `--x-build`. This private
-request writes the graph's binary count to `.work/x.log` before the products.
-With a `LYREN` override it counts binary rows of `plan` before running `build`.
-
-The nearest enclosing workspace owns the working directory. Inspect task
-plans before running unfamiliar projects. A `run` action grants the
-program ordinary local process permissions. The first step of the plan that
-fails ends it with status 1. After a failure only steps before it in the plan
-still start, so N does not change which failure is reported. lyr waits for
-those after it that already run, but they are not in the report.
-[`lyr ci`](../ci/README.md) starts the likely failures first and stops the rest.
-The fmt command prints [formatted text](../fmt/README.md) to standard output, in
-the [dialect](next.md#dialects) of the package. `--blocks` writes the sequences of S0 in [blocks](../fmt/blocks.md). With `--write` it lays files
-out in place, and `--check` fails if one would change.
-
-The driver launches native tools from its own directory. Rebuild the
-package after editing the tools. Keep the executables and their `.id`
-files together in a trusted location. Each profile writes under
-`.work/PROFILE`. The `.key` beside a product records the plan, the sources
-with their framing and the SHA-256 of each tool, including `lyr` itself and
-`lyr-tools`. An exact match needs no filters. `lyr` [reads the key and the
-sources](body_keys.lyr) beside each other and stops at the first difference, so a target
-that did not change costs no copy of its sources. Comparing the input bytes matters
-because [two sources can have one digest](../../tests/next/twins/README.md).
-The key also has the digest of the product, which finds a damaged one.
-While a build replaces a product, the key is empty and locked. So an interrupted
-build leaves nothing that counts, and two builds of one target cannot mix a
-product with the key of the other.
-
-The [shared B0 cache](shared_cache.md) supports `--shared-cache`, `--write-shared-cache`
-and `--batch-shared-cache`. [Save and resume B0](distributed.md#save-and-resume-b0),
-[delegate compilation](distributed.md#delegate-a-b0-compilation) or [trace decisions](distributed.md#trace-a-local-build). See [Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
-
-After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
-its product if only unused bodies changed. Its source, plan, tools and
-full-dialect inputs must still match. After linking and suite expansion
-a [C0 pass](../compiler/body_key.lyr) follows calls from `main` without
-leaf inlining. A [second scan](../compiler/suite_closure.lyr) checks the root
-and outgoing edges. Compare all bytes outside unreachable bodies and inferred
-scalar results. Keep whole declarations for inferred composite results.
-The driver rechecks the key and product under lock without updating them.
-A hit skips the shared lookup. Libraries and dependent programs need an
-exact match. See [timings][library-edits] and the [reuse checks](shared_cache.md).
-
-[library-edits]: ../../.x/bench/workspace.md#rebuilds-after-library-edits
-
-The task runner keeps the validated plans for one invocation. It reads
-sources and outputs when each action runs, including after a `run` step.
-
-`.work/.config/plans.key` keeps complete request and plan pairs, newest first,
-up to 512 KiB including the header. Reuse requires cached rows for every
-module, matching lyr and planner digests and the same graph, since graphs
-can share a hash. Any `.config.lyr` edit forces replanning even if the rows
-agree and the actions can still be reused. A single label needs no index.
-[One run](plan.md#plan-a-build) makes the missing plans. Only a successful
-command publishes them with the rows and drops plans for other graphs.
-`lyr pkg` and `--frozen` lock checks always run the planner.
-
-A successful lint task records the path and the text of each input in
-`.work/lint.key`, behind the digests of lyr and of the lint tool. The next run
-reads every file, compares it with its entry and checks the changed ones again.
-Missing or unwritable cache files are harmless. Standalone `lyr lint` always
-runs the linter.
-
-A task with a rule keeps [its own stamp](../lint/README.md#cache), which has
-the rule program and the objects of the files in Git. Every lint task divides the
-files that it has to check into [groups](../lint/README.md#trust-and-limits), each
-in a process of its own. These processes and the steps beside them share the N of
-`--jobs`.
-
-Use wasm1 for a core module with env.read and env.write imports and a run
-export.
+Plan and lint caches:
+- `.work/.config/plans.key` caches request/plan pairs newest-first up to `512` KiB when
+  every module has cached rows, `lyr`/planner digests match, and the graph matches (any
+  `.config.lyr` edit forces replanning; [one run](plan.md#plan-a-build) computes missing
+  plans; `lyr pkg` and `--frozen` always run the planner).
+- `.work/lint.key` caches linted file contents behind `lyr`/lint digests (standalone
+  `lyr lint` skips cache). Rule tasks use [rule stamps](../lint/README.md#cache) (rule
+  program + Git blobs) and split files into parallel
+  [groups](../lint/README.md#trust-and-limits) sharing `--jobs`.
+- Use `wasm1` for core modules with `env.read`/`env.write` imports and a `run` export.
 
 ### Budget of the cache
 
-What lyr keeps below `.work` may take 512 MiB. The [`cache` of a
-workspace](../std/build/README.md#workspaces) states another budget, and
-`--cache SIZE` before the command one for a single `build`, `run`, `exec` or `test`:
+Default `.work` budget is `512` MiB (overridable via workspace
+[`cache`](../std/build/README.md#workspaces) or `--cache SIZE` before `build`/`run`/`exec`/`test`,
+e.g. `lyr --cache 64MiB build`). [SIZE](capacity/capacity.lyr) takes `1`–`9` digits +
+`KiB`/`MiB`/`GiB` (KiB count fits `u32`). Over-budget successful commands evict LRU then
+largest entries (` Evicted  3 entries  5 KiB` or `{"evicted":3,"kib":5}` under `--ai`):
+orphaned products/keys, unlisted package rows, lint-rule stamps, file-suite and `--linked`
+programs, and other [cached file programs](next.md). Present targets, present module rows,
+and external files stay (budget `0` also evicts rows and plans, keeping only products).
 
-```sh
-lyr --cache 64MiB build
-```
-
-[SIZE](capacity/capacity.lyr) takes one to nine digits and `KiB`, `MiB` or `GiB`.
-The KiB count must fit a `u32`. If files take more, a successful command evicts some and
-reports ` Evicted  3 entries  5 KiB`, or `{"evicted":3,"kib":5}` under `--ai`.
-What was not used for the longest time goes first, then what is larger. These
-can go:
-
-- a product with its key, once no target of the workspace has its name;
-- the rows of a package that the workspace no longer lists;
-- the stamp of a lint rule, and the programs of file suites and of `--linked`;
-- a [cached file program](next.md) with its key, except the one about to run.
-
-Products of present targets, rows of present modules and files that lyr did not
-make always stay, even over the budget. A budget of 0 lets the rows and the plans
-go too and leaves only the products. Evicted files are made again when a command needs them,
-with the same bytes.
-
-`.work/.config/use.log` lists what the commands used, the latest last. A command
-looks at the sizes only if it adds something to that list, has another budget or
-runs with `--linked`. So a warm build costs nothing more, and a product that has
-grown counts from the next look on.
-
-Nothing is deleted while another command runs in the workspace. Each command holds
-a shared lock on the directory that has `.work`, and only one that gets the
-exclusive lock deletes anything. What was left goes with the next one. If `.work`
-is a symbolic link, the lock is on the directory of its owner, so the owner deletes
-nothing meanwhile, and nothing goes through the link.
+`.work/.config/use.log` tracks usage; sizes are scanned only when new entries are logged,
+budget changes, or `--linked` runs. Eviction requires an exclusive lock on `.work`'s parent
+directory (commands hold a shared lock; symlinks lock the owner directory without traversing).
 
 ### Generate API documentation
 
-`lyr docs FILE` writes an HTML page from the `///` comments above
-top-level declarations without compiling the file. See
-[API documentation](docs.md) for the comment format and limits.
+`lyr docs FILE` emits HTML from `///` comments above top-level declarations without
+compiling. See [docs.md](docs.md).
 
-## Check type families and overloaded clauses
+## Dependent checking and packaged checker
 
-```
+```sh
 lyr check tests/dependent/identity.lyr
 lyr types tests/dependent/proof.lyr
 lyr check tests/dependent/overloads.lyr
-lyr --ai check tests/dependent/reject/argument.lyr
+lyr --ai check tests/dependent/reject/argument.lyr # E37 at false
 ```
 
-The last command reports E37 at the argument `false`. The CLI and LSP
-[select a grammar](../compiler/dependent/#selecting-a-grammar) before
-checking. Use `lyr check --dependent FILE` to force dependent checking of a
-fragment without a marker. Use plain `lyr check .config.lyr` for a configuration.
-Neither source checker executes the file.
+The CLI/LSP [selects a grammar](../compiler/dependent/#selecting-a-grammar) (force with
+`lyr check --dependent FILE`; plain `lyr check .config.lyr` checks configs without running
+them). For executables, the driver checks linked dependent declarations and
+[specializes `main`](../compiler/dependent/specialize.md) (`u32 -> u32`) to S0 before
+lowering (cache key covers scanner + specializer; e.g.
+`lyr run tests/dependent/specialize/partial.lyr` and
+[polymorphism.md](../compiler/dependent/polymorphism.md); missing entry gives `E45` or
+earlier `E26`; unsupported entry type gives `E46`; failed checks preserve prior builds).
 
-For an executable, the workspace driver selects the same grammar after
-linking the sources. On a cache miss it checks every dependent declaration,
-then [specializes main](../compiler/dependent/specialize.md) to S0 before
-invoking the selected backend. The executable cache key covers the scanner
-and specializer together. Libraries and test suites retain their own input
-formats.
-
-Try `lyr run tests/dependent/specialize/partial.lyr` for a silent identity
-program. The [examples](../compiler/dependent/polymorphism.md) run the same
-way. The entry point has type `u32 -> u32`. A checked fragment without
-an entry point gives E45 on execution. Workspace interface validation
-can reject a missing root earlier with E26. E46 reports an unsupported
-entry type. Build offsets refer to the linked unit, with one newline
-between files. A failed check leaves the last successful build intact.
-
-## Package lyr with a native checker
-
-Both builders install `lyr-check` beside the driver and pin its SHA-256
-digest in [lyr-tools](native/tools/). For an S0 source check, lyr verifies
-the directory and file metadata before asking the helper to verify and
-launch the checker. Keep the installation and its ancestors trusted and
-stable throughout use. Neither the project nor PATH can supply a missing
-checker. Configuration and dependent checks use separate filters.
-
-The checker receives the source on stdin in an empty environment. Success
-means exit 0 and empty output. A rejection is exit 1 with a single
-`E<code>@<offset>` line on stdout. A mismatch, unexpected stderr, trap
-or malformed reply fails the command. The [offline checks](tests/check.lyr)
-verify human and JSON diagnostics against fixed expectations and repeat
-the failure cases with a decoy on PATH.
+Both builders install `lyr-check` beside `lyr` and pin its SHA-256 in
+[lyr-tools](native/tools/). S0 checks verify directory/file metadata, hash `lyr-check`,
+and run it with an empty environment (exit `0` + empty output, or exit `1` + one
+`E<code>@<offset>` line; never resolved from project or `PATH`). See
+[tests/check.lyr](tests/check.lyr).
 
 ## Native binaries in new projects
 
-Run `lyr new` to choose a name and a template. The first two are in the
-[full dialect](next.md).
+`lyr new demo` (new directory) or `lyr init demo` (existing directory; neither overwrites)
+scaffolds root `.config.lyr` (`check`, `lint`, `build`, plus `test` if a suite exists) and
+`app/.config.lyr`: `app` (default, full-dialect program + `greeting` module +
+[suite](../std/next/testing.md)), `minimal` (single full-dialect file), or `s0`
+([S0](../.x/spec/s0/README.md) program + suite + multi-target profiles). Workflow:
+`lyr new demo && cd demo && lyr check && lyr build && lyr run && lyr test` (`lyr run`
+builds `.work/dev/app/main` and prints `Hello, demo!`; `--release` selects `release`; see
+[next.md](next.md#run-a-project-or-a-file)).
 
-| Template | Content |
-| --- | --- |
-| `app`, the default | A program, a module `greeting` of its own and a [suite](../std/next/testing.md) for that |
-| `minimal` | A program of one file |
-| `s0` | A program and a suite in [S0](../.x/spec/s0/README.md), with the profiles below for other machines, WebAssembly and bytecode |
+`s0` profiles under `.work/PROFILE/app/`: `dev`/`release` (host native `main`),
+`aarch64_macos` (Darwin arm64 Mach-O `main`), `x64_linux` (standalone Linux x86-64 ELF
+`main`, cross-buildable), `b0` (`main.b0`), `wasm1`/`wasip1`/`wasip2`/`wasip3` (`main.wasm`;
+see [wasm.md](wasm.md#webassembly-profiles)). `optimize := true` enables
+[optimized output](../std/build/README.md#backends) on Linux, macOS, WASI 1–3, or host.
+`native` supports Darwin arm64 and Linux x86-64 (other hosts fail planning); replacement
+uses a fresh file so running binaries stay intact. This repository uses `b0` for `dev` and
+libraries.
 
-Each template writes a [workspace](../std/build/#workspaces) in the root
-`.config.lyr` and a package in `app/.config.lyr`. The workspace lists the
-tasks `check`, `lint` and `build`, and `test` where there is a suite.
-
-In a new directory use `lyr new demo`. Inside an existing project directory
-use `lyr init demo` and skip `cd demo`. Both refuse to overwrite files.
-
-~~~sh
-lyr new demo
-cd demo
-lyr check
-lyr build
-lyr run
-lyr test
-~~~
-
-`lyr check` checks the sources without running tasks. `lyr build` builds
-`//app:main` at `.work/dev/app/main`. `lyr run` builds it if needed and prints
-`Hello, demo!`. `lyr test` runs the suite in `tests/greeting.lyr`. The
-`minimal` template has no suite. `lyr task check` runs the configured group,
-including lint, the build and any tests.
-
-In a new full-dialect app, `lyr run` and `lyr build` use the native `dev`
-profile by default. Use `--release` to select the native `release` profile.
-See [binary selection and arguments](next.md#run-a-project-or-a-file).
-The `s0` template also supports other backends.
-
-| Profile of `s0` | Binary output under `.work/PROFILE/app/` |
-| --- | --- |
-| `dev`, `release` | `main` for the build host, selected on each invocation |
-| `aarch64_macos` | `main` as arm64 Mach-O on Darwin arm64 |
-| `x64_linux` | Standalone Linux x86-64 ELF `main`, including cross-builds |
-| `b0` | `main.b0` for native lowering |
-| `wasm1`, `wasip1`, `wasip2`, `wasip3` | `main.wasm` with the selected profile |
-
-See [WebAssembly profiles](wasm.md#webassembly-profiles) for adapter selection.
-`optimize := true` in a profile for Linux, macOS, WASI Preview 1 to 3 or the host
-[makes faster programs](../std/build/README.md#backends).
-
-`native` supports Darwin arm64 and Linux x86-64. Other hosts
-fail during planning. To request bytecode explicitly, run
-`lyr build //app:main --profile b0`. With native dev, `lyr test //app:main`
-builds and executes `.work/dev/app/main` from the workspace root with
-empty stdin and no arguments. A failed build stops before execution.
-Each new program gets a file of its own, which then takes the place of the
-earlier one. So a program may still run while its target is built again. It
-keeps the file that it was started from.
-
-The Lyren repository keeps its explicit `b0` dev profile and
-lowers binaries and suites to native code before execution. Use a B0
-profile when building a library.
-
-On Darwin arm64, C0 emits B0 in memory. The standalone
-`lyren/compiler/backends/native/darwin_arm64.lyr` unit reads it and emits a
-relocatable arm64 Mach-O object defining `_main`. The CLI writes `main.o`,
-and the [tool helper](native/tools/) links it with `/usr/bin/ld`, or the
-linker that `LYREN_LD` names by absolute path, for arm64
-and macOS 13.0 against libSystem in the SDK that `xcrun` reports. This
-requires Apple's command line tools. The helper checks that `main.o`
-is an arm64 relocatable object and `main.link` an arm64 executable, then
-replaces `main`. A failed check leaves the previous `main` in place.
-The product's key includes the active SDK path and the linker's path. A
-build with the same inputs, SDK and linker reuses `main`, and selecting
-another SDK or linker relinks it. An in-place update of either keeps its
-path, so remove `main` to relink after one.
-An incompatible Darwin host, missing SDK, compiler error or link failure
-stops the build without substituting bytecode.
+On Darwin arm64, `lyren/compiler/backends/native/darwin_arm64.lyr` lowers in-memory B0 to
+`main.o` (`_main`), and [lyr-tools](native/tools/) links against `libSystem` (arm64, macOS
+`13.0`, SDK from `xcrun`, linker `/usr/bin/ld` or absolute `LYREN_LD`), verifying arm64
+Mach-O object and executable before replacing `main`. Keys include SDK and linker paths
+(remove `main` after in-place SDK/linker updates); failures stop without falling back to B0.
 
 ## Local toolchains
 
-A task that runs `lyr` runs the driver that runs the task. A workspace can
-pin exact versions of its other tools. [toolchains.md](toolchains.md)
-describes the `tool` values, the store in `LYREN_HOME` and the
-`lyr toolchain` commands.
+A task invoking `lyr` runs the active driver; workspaces pin other tools via `tool` values
+stored under `LYREN_HOME` (`lyr toolchain` commands; see [toolchains.md](toolchains.md)).
 
-### Replay the native workspace
-
-On Linux x86-64 the [workspace suite](tests/workspace.lyr) builds the driver,
-then starts the [LSP client](../../tests/compiler/lsp/main.lyr) and the
-[toolchain replay](../../tests/compiler/tools/). Both exercise the installed
-commands in fresh directories. The probe checks argument boundaries, selected
-versions, PATH order and the bytes a child receives on stdin.
-
-The [toolchain replay](../../tests/compiler/tools/) also runs on Apple silicon.
-
-### Measure the workspace check
-
-Use a disposable copy of the repository without `.work`. Keep the native
-CLI outside it and use the same executable for all three runs. Time
-`lyr task check` twice, recording elapsed time and maximum RSS. Compare
-stdout and the B0 files between runs. The second run should report `Reused`
-for every product and still execute the example and the suites.
-
-In `lyren/bootstrap/c0/core/lexer.lyr`, change `hi * 65536` to
-`65536 * hi` in `word`. Run the check again. This same-length edit should
-change the images of the compiler and of its suite while preserving stdout and
-every other image. Only `//bootstrap:compiler` and `//bootstrap:spec` should
-rebuild.
+- **Replay**: Linux [workspace.lyr](tests/workspace.lyr) runs
+  [LSP client](../../tests/compiler/lsp/main.lyr) and [toolchain replay](../../tests/compiler/tools/)
+  (also runs on Apple silicon).
+- **Measure**: In a clean copy without `.work` and external `lyr`, run `lyr task check`
+  twice (second reports `Reused` for all products while running example/suites), then swap
+  `hi * 65536` to `65536 * hi` in `word` (`lyren/bootstrap/c0/core/lexer.lyr`) — only
+  `//bootstrap:compiler` and `//bootstrap:spec` should rebuild with identical stdout.
 
 ## A linker of a profile
 
-A profile whose backend is `x64_linux ()` uses the built-in standalone ELF
-emitter. The `linker` field replaces the native lowering and the final
-link with a program of the project:
+`x64_linux (linker := [...])` replaces built-in ELF emission with a project program:
 
 ```lyren
 let env.std.build.(member, profile, workspace, x64_linux)
@@ -540,32 +280,15 @@ let {pub} demo := workspace (
 )
 ```
 
-For this example, let [.x/join.sh](../../.x/join.sh) join `linux_x64.lyr`,
-`linux_code.lyr`, `linux_records.lyr`, `linux_segments.lyr` and
-`program_entry.lyr` of the [native backend](../compiler/backends/native/) into
-`native driver.lyr` at the workspace root. Run
-`lyr build //app:main --profile custom` in a project of the template `s0`.
-
-The list is the program and its arguments. The CLI runs it like the `run`
-action of a task: in the workspace root with ordinary process permissions,
-with the root's tool pins, and with spaces and empty arguments preserved.
-There is no implicit shell, interpolation, added filename or automatic
-linker discovery.
-
-The program reads one compiled [B0 image](../bootstrap/b0/) on stdin and writes one
-little-endian x86-64 ELF64 `ET_EXEC` to stdout. Send diagnostics to
-stderr. The CLI checks the header, program table bounds and a nonempty
-file-backed executable load segment. These checks cannot establish that
-the result runs correctly or is free of runtime dependencies. This
-protocol excludes PIE, relocatable objects, libraries, suites and other
-backends. The planner hands the command only to the CLI's extended plan.
-
-The program runs on every build. A launch error, nonzero status or rejected
-output stops publication before the CLI writes the executable or cache key.
-The [focused replay](tests/linker.lyr) runs in the native Linux x86-64 WASI
-test driver, and tries a profile with `optimize` too. First run `./x boot` from the repository root and set
-[`$work`](../../.x/checks.md) to its directory. In that same Bash
-session, use the driver of the boot and a fresh private directory.
+Join `linux_{x64,code,records,segments}.lyr` and `program_entry.lyr` from
+[native backend](../compiler/backends/native/) into `native driver.lyr` and build with
+`lyr build //app:main --profile custom` in an `s0` project. Executed like `run` (workspace
+root, tool pins, literal args, no shell), it reads a [B0 image](../bootstrap/b0/) on stdin,
+writes little-endian x86-64 ELF64 `ET_EXEC` to stdout (diagnostics on stderr), and runs on
+every build. CLI validates ELF header, program table bounds, and a nonempty file-backed
+executable load segment (excludes PIE, relocatable objects, libraries, suites, other
+backends). Failures prevent publication. Focused Linux replay ([tests/linker.lyr](tests/linker.lyr),
+after `./x boot` with [`$work`](../../.x/checks.md)):
 
 ~~~bash
 bash .x/join.sh lyren/build/native/records.lyr .x/{native_host,test_shell}.lyr \
@@ -575,92 +298,37 @@ chmod 700 "$work/wasi"
 "$work/wasi" "$work/lyr" "$(mktemp -d)" --linker-only
 ~~~
 
-The probe passes the linker input straight to `workspace-tools/lower`
-and appends a marker to its output.
-Use `--native-only` with a fresh directory to exercise a new project's
-executable, task, native tests, explicit profile, B0 and Wasm builds.
-Both focused modes run offline. This LRP7 test driver currently requires
-Linux, so the Darwin-specific assertions remain untested here.
+Use `--native-only` with a fresh directory to test new-project builds, tasks, tests,
+profiles, B0, and Wasm offline on Linux (Darwin assertions remain untested there).
 
-## WebAssembly profiles
+## Related guides
 
-See [WebAssembly targets](wasm.md) for the available profiles, component
-adapters and per-profile feature switches.
+- [WebAssembly targets](wasm.md): profiles, component adapters, feature switches.
+- [Next dialect](next.md): `lyr check`, `lyr run`, `lyr build` results and exit codes.
+- [Packages and public names](packages.md): local packages, `--frozen` locks,
+  [public names](packages.md#public-names-of-a-library), and
+  [artifact inspection](packages.md#inspect-a-standalone-artifact).
 
-## Check, run and build the next dialect
+## CLI diagnostics and workspace suites
 
-`lyr check FILE...`, `lyr run FILE...` and
-`lyr build FILE...` take the files of one next-dialect unit. See
-[their results and exit statuses](next.md).
+Use `lyr help CMD` / `lyr CMD --help`. Diagnostics show path, 1-based line/char-column,
+code, <= `144`-cell excerpt (non-UTF-8/control/bidi shown as `?`), caret, and hint; `--ai`
+emits one JSON object per diagnostic on stderr (zero-based byte offset; dependent `E37`/`E38`
+include expected/inferred types; lint caps at `200`/file; fuel errors print e.g.
+`fmt: Out of fuel after 5 billion steps`; missing target files append label e.g.
+`Missing source file app/core.lyr of //app:core`). Exit is `1` on failure except for
+[next-dialect sources](next.md); stdout holds program bytes, formatted code, plans, help.
 
-## Local packages and frozen builds
+Renderer build order: (1) optional [memory.lyr](memory.lyr); (2) [common.lyr](../lsp/common.lyr)
+and [spelling.lyr](../lsp/spelling.lyr); (3) [messages.lyr](messages.lyr); (4)
+[utf8.lyr](../std/text/utf8.lyr) and [excerpt.lyr](excerpt.lyr); (5)
+[diagnostic_lines.lyr](diagnostic_lines.lyr) and [diagnostics.lyr](diagnostics.lyr). Reads
+`H`/`J` followed by u32-LE length-prefixed path, source (<= `3,000,000` bytes), and
+diagnostic packets.
 
-See [Packages and public names](packages.md) for dependency resolution,
-lock verification and a two-package example.
-
-## CLI diagnostics
-
-Run `lyr help check` or `lyr check --help` for command usage.
-By default a source diagnostic includes a path, a line and a column, a code, a
-source excerpt, a caret and a suggested fix. Lines and columns start at one, and
-a column counts characters.
-Use `lyr --ai check FILE` or `lyr --ai lint FILE` for one JSON object per
-diagnostic on stderr. The exit status records failure in both modes. It
-is 1 except for [next-dialect sources](next.md).
-Program bytes, formatted source, task plans and help stay on stdout.
-
-Located records carry severity, code, path, line, column, offset and message.
-Dependent diagnostics also carry a hint. E37 and E38 include the expected
-and inferred types in the message. The byte offset is zero-based. An excerpt
-shows up to 144 cells of the line. A question mark stands for a byte that is no
-UTF-8 and for a character that would change what the terminal shows, such as a
-control character or a mark that turns the line around.
-For E19 the caret points at the unresolved identifier. Lint displays up to 200
-findings per file and reports truncation. Workspace build positions refer to
-the concatenated target source. Type errors in generated test code refer to the
-expanded suite. Host failures without a source location carry the CLI code. Their
-message names a source that lyr cannot read or that a tool stopped on. If a
-target has the source, its label follows, as in
-`Missing source file app/core.lyr of //app:core`. A tool without fuel first writes
-a plain line with its limit, such as `fmt: Out of fuel after 5 billion steps`.
-
-Build the renderer in this order.
-
-1. [memory.lyr](memory.lyr) asks for the memory that a large unit with many
-   findings needs. With only small units it can stay out.
-2. [common.lyr](../lsp/common.lyr) reads packets, escapes JSON and supplies
-   the dependent messages shared with the editor, and
-   [spelling.lyr](../lsp/spelling.lyr) names a character that S0 does not take.
-3. [messages.lyr](messages.lyr) maps compiler, configuration, lint and test
-   codes to titles and hints.
-4. [utf8.lyr](../std/text/utf8.lyr) and [excerpt.lyr](excerpt.lyr) show the
-   line and place the caret below a character, which can take two cells or none.
-5. [diagnostic_lines.lyr](diagnostic_lines.lyr) locates source lines, then
-   [diagnostics.lyr](diagnostics.lyr) renders the findings as text or JSON.
-
-The renderer reads H or J followed by path, source and diagnostic packets. Each
-packet begins with its byte count as a little-endian u32. The source packet
-holds up to 3,000,000 bytes, including the first excess byte for a wide C0 unit.
-
-## Workspace suites
-
-Declare a suite with `suite` in a package module, as the [standard
-library](../std/.config.lyr) does. Give the suite a source file containing
-an env.test block and ordinary library dependencies. Run lyr test
-//std:spec for a working example. The test runtime, suite translator,
-resolved dependencies and source all contribute to the cache key. A binary
-cannot depend on a suite. With native dev, label suites use the same output
-paths as binaries. File suites such as `lyr test tests/example.lyr` and
-the test task of the template `s0` compile under `.work/dev/.suites/`. Outside a
-workspace, lyr lowers the file suite to a native program that runs from
-memory. `lyr --linked test FILE` runs it from a file in `.work/linked`,
-which a profiler or a debugger can open. The option also works for `run FILE.lyr`,
-for configurations and on Linux. Either way the suite's [report](../test/)
-goes to stdout and names each failed expectation by file, line and column. A
-failed case makes lyr exit with status 1. Set `LYREN_TEST_CASE` to run
-only the cases whose titles contain its text.
-
-## Public names of a library
-
-[Declare the names](packages.md#public-names-of-a-library) in the source of the
-library and [inspect the result](packages.md#inspect-a-standalone-artifact).
+Declare package suites with `suite` (e.g. [std/.config.lyr](../std/.config.lyr),
+`lyr test //std:spec`; binaries cannot depend on suites). File suites (`lyr test FILE`)
+compile under `.work/dev/.suites/` (or run in memory outside workspaces); `--linked` keeps
+the binary under `.work/linked` for profilers/debuggers (also works for `run FILE.lyr`,
+configs, Linux). Reports go to stdout with file/line/col per failed expectation (exit `1`);
+`LYREN_TEST_CASE` filters cases by title substring.

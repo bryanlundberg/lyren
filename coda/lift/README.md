@@ -1,10 +1,6 @@
 # Programs of C0 as modules
 
-C0 compiles S0 to a [B0 image](../../lyren/bootstrap/b0/README.md). The lifter
-reads such an image and writes the program as a module of
-[Coda](../graph/README.md). So every tool of this repository can run in the
-interpreter of Coda, go through its passes and become a
-[program for a processor](../arch/README.md), and C0 stays as it is.
+C0 compiles S0 to a [B0 image](../../lyren/bootstrap/b0/README.md). The lifter translates a B0 image into a [Coda](../graph/README.md) module so every repository tool can run in the Coda interpreter, pass through Coda optimizations, and lower to a [native target](../arch/README.md) without changing C0.
 
 ```sh
 lyr build //coda/lift:lift --profile release
@@ -14,320 +10,95 @@ lyr build //coda/graph:coda_asm --profile release
 P=.work/release/coda
 "$P+lift/lift" < .work/dev/coda+graph/verify.b0 > verify.cw
 "$P+graph/coda_asm" < coda/examples/sum.coda > sum.cw
-{ echo '600000/1000000000 main'; cat verify.cw sum.cw; } \
-  | "$P+graph/evaluate"
+{ echo '600000/1000000000 main'; cat verify.cw sum.cw; } | "$P+graph/evaluate"
 ```
 
-This runs the verifier in the interpreter, on an example. It prints `return`,
-since the example is valid, and `spent` with the number of records that the
-image runs.
+This runs `verify` on `sum.cw` and prints `return` plus `spent` (records executed).
 
-An `F` in front of the image asks for a module that counts no units. It has no `spend`,
-so nothing ends it for lack of them. `lyr build` asks for
-[a program of the full dialect](../../lyren/generate/program.md#through-coda) so, since
-[Lyren gives none a budget](../.x/spec/memory.md#11-budgets).
+Optional request prefixes may precede the image in the strict order `[F][M|W|I][E][S][R][P<pages>\n]`:
 
-An `M` asks for a module that calls the [library of macOS](#on-macos) and not Linux, a
-`W` for one that calls [functions of Windows](#on-windows), and an `I` for a [command of
-WASI](#in-a-command-of-wasi). The letter stands behind the `F` if both are there.
-
-An `E` asks for the first allocation of a program at the end of its memory, if `main` makes it
-before anything else and its size is a literal. A call to any head sharing that body
-prevents this placement. The other allocations then end in front of a placed array. An index
-behind that array is an address behind the memory, so WebAssembly [needs no
-check](../graph/webassembly.md#checks-that-the-engine-makes) for it, and neither does
-[x86-64](../arch/x64/README.md#checks-that-an-access-makes). `lyr build` asks for this in a
-module for WebAssembly and in a program of the full dialect for Linux, which works in one array.
-A program that starts [workers](#workers) keeps its array in front, since each of them has a
-copy of the used bytes, and these are counted from the start of the memory. The `E` stands
-behind the `F` and the letter of a system.
-
-An `S` says that whoever runs the module watches its stack, as an engine for WebAssembly does.
-Then no function counts its frame, and the module [has no
-`room`](../.x/spec/wasm.md). A program that calls `slack` wants to end in its own way before
-its stack is full, so its functions count all the same. `lyr build` asks for this in a module
-for WebAssembly. The `S` stands behind the `E`.
-
-An `R` says that only `read` takes the input of the program, though it has
-[imports that could](#processes). So the module reads ahead. The boot says that of
-[`optimize`](../graph/crew.md), whose processes read only their own pipes once they are
-several. It stands behind the `S`.
-
-A `P`, a number of pages and a line feed in front of the image ask for a module with that
-`memory`, instead of the pages of the image. It stands behind these letters.
-Only the field changes. The allocator still ends where the image has it, so with fewer
-pages a program can trap on memory that it was given. The changed runs of `lyr`
-[ask for 4,096](../../lyren/build/optimize.lyr) this way, and so does the boot for the
-[lowerers](../machine/README.md#a-wide-turn), since the budget of a module grows with its
-memory. [`optimize`](../graph/groups.md#a-wide-request) gets 8,192:
-
-```sh
-{ echo P4096; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.cw
-```
+| Prefix | Effect |
+| --- | --- |
+| `F` | Omit `spend` instructions (no unit budget). Used by `lyr build` for [full-dialect programs](../../lyren/generate/program.md#through-coda), since [Lyren has no budget](../.x/spec/memory.md#11-budgets). |
+| `M` / `W` / `I` | Target [macOS C library](#on-macos), [Windows API](#on-windows), or a [WASI command](#in-a-command-of-wasi) instead of Linux syscalls. |
+| `E` | Place the first allocation at the end of memory when `main` makes it first with a literal size and no call targets a head sharing that body. Subsequent allocations end before it, letting WebAssembly ([engine checks](../graph/webassembly.md#checks-that-the-engine-makes)) and [x86-64](../arch/x64/README.md#checks-that-an-access-makes) omit bounds checks past the array. Used by `lyr build` for WebAssembly and Linux full-dialect single-array programs; programs with [workers](#workers) keep allocations at the front because workers copy used bytes from address 0. |
+| `S` | Omit frame-size counting and [`room`](../.x/spec/wasm.md) when the runtime checks the stack (e.g., WebAssembly via `lyr build`). Ignored if the program calls `slack`. |
+| `R` | Enable read-ahead even when the module has [process imports](#processes) that could read stdin; used by boot for [`optimize`](../graph/crew.md), whose child processes read only their own pipes. |
+| `P<pages>\n` | Override the module's `memory` page count (`1..65536`) without moving the image's allocator limit (fewer pages can trap on granted memory). Changed `lyr` runs ([`optimize.lyr`](../../lyren/build/optimize.lyr)) and boot [lowerers](../machine/README.md#a-wide-turn) request `P4096`; [`optimize`](../graph/groups.md#a-wide-request) gets `P8192`: `{ echo P4096; cat .work/dev/coda+graph/verify.b0; } \| "$P+lift/lift" > verify.cw`. |
 
 ## Wire v2
 
-The module is one of [Wire v2](../graph/wire.md), with the bytes that
-[`coda_asm`](../graph/asm.md) makes of its text.
+Output uses [Wire v2](../graph/wire.md), matching [`coda_asm`](../graph/asm.md). [out.lyr](out.lyr) records instructions while walking the image, buffering bodies until the name, signature, and constant tables (5 MiB) are finalized so any refusal stands alone before emitting bytes.
 
-[out.lyr](out.lyr) takes each instruction during the walk through the image. The tables of
-names, signatures and constants stand in front of the code, so the lifter keeps the bodies
-until the end of the walk and leaves gaps for the numbers that it learns last. It says
-whether everything fits before it writes the first byte, so a refusal stands alone. The
-tables take 5 MiB.
+The [graph](../graph/places.lyr) holds at most 4,096 functions and imports combined. Every module has an entry (`main`) and an allocator (`alloc`), leaving up to 4,094 image functions; [lift_main.lyr](lift_main.lyr) counts only needed imports and optional helpers before walking bodies (e.g., 3 imports and 0 optional helpers leave 4,091 function slots).
 
-The [graph](../graph/places.lyr) has room for 4,096 functions and
-imports together. Every module has an entry and an allocator. Keep
-up to 4,094 functions of the image and [count](lift_main.lyr) the
-imports and helpers that the module actually needs before walking
-its bodies. Omit unused imports from this count. For example, three
-imports and no optional helpers leave 4,091 places for functions.
+If definitions exceed 4,094, numbering retries once:
+- **Body sharing ([identical.lyr](identical.lyr)):** Deduplicate called bodies of <= 64 records with identical opcodes, operands, frames, and call targets (internal jumps after the two frame records hashed/compared as offsets from the head; exclude external jumps and import stubs). Calls to earlier heads compare final retained numbers so wrappers share transitively; forward/recursive calls stay as written, and hash misses or unused copies stay separate. B0 positions and charges are preserved; the high 12 bits of each head count omitted preceding records, capping sharing if that counter would overflow. Temporary tables reuse empty value and join rows.
+- **Leaf inlining:** On the same retry, a called leaf consisting of 1–3 literals combined by add/sub/mul between matching frame moves expands at call sites (evaluating either grouping in B0 stack order with wrapping word arithmetic). A wrapper called at <= 6 sites may replace the first literal with a call to an earlier expanded body (at most 2 wrappers before a literal leaf). Entry, imports, unused functions, and jump targets stay numbered. [body.lyr](body.lyr) preserves frame moves and charges original leaf/wrapper records in separate segments (call counts saturate at 7 in the target-marking byte).
 
-When the image exceeds 4,094 definitions, retry numbering once.
-[Share](identical.lyr) a called duplicate of a body of at most 64
-records. Compare every opcode and operand, including the frame and
-call targets. A jump must land after the two frame records and inside
-the same function. Hash and compare its target as an offset from the
-function head. Exclude jumps outside that interval and import stubs.
-For a call to an earlier head compare its retained record, which
-already has a final number. Two wrappers can then share when their
-callees did. Leave forward and recursive calls as written. Missed
-hash buckets and unused copies stay separate. Keep all B0 positions,
-including each call and its charge. The high 12 bits of each head count
-omitted records before that head. If another copy would exceed that count,
-keep it. The temporary tables reuse the empty value and join rows.
-The module still has to fit with all imports and helpers.
+In [room.lyr](room.lyr), only the 125 system names need separate string-number slots; for defined functions [wire_tables.lyr](wire_tables.lyr) writes string numbers back into function rows, saving 15,884 bytes (see [boundary cases](../../tests/compiler/coda/lift/README.md)). [body.lyr](body.lyr) and [joins.lyr](joins.lyr) skip operand lists on no-op passes (literals take no instruction numbers, and only pass 2 writes operands; pass 1 still compares join values and counts segment work).
 
-On that same retry a called leaf can give its constant at the call site.
-Between matching frame moves, accept one to three literals combined
-by addition, subtraction or multiplication. Evaluate either grouping
-in B0 stack order with wrapping word arithmetic. A wrapper called at
-up to six sites can replace the first literal with a call to an earlier
-expanded body. Allow at most two wrappers before a literal leaf.
-Keep the entry, imports, unused functions and every jump target numbered.
-
-[The walk](body.lyr) keeps every frame move and pays the leaf's original
-records in a separate segment. Each wrapper pays through its call before
-entering the next body and pays for the rest only after that body returns.
-The site limit bounds duplication of these extra frames and segments.
-The call counts saturate at seven in the same byte used to mark targets.
-
-In [the scratch space](room.lyr) each name has a function number.
-Only the 125 system names need separate slots for string numbers.
-For a defined function the [string sort](wire_tables.lyr) writes the
-number back into the function row. This leaves 15,884 fewer bytes in
-the buffer even with the extra rows. See the
-[boundary cases](../../tests/compiler/coda/lift/README.md).
-
-For a call, a return or an edge, the [walk](body.lyr) and the
-[joins](joins.lyr) can skip a whole operand list when each visit would
-do nothing. Literals are operands, so neither round needs to give them
-instruction numbers, and only the second round writes the operands.
-The first round still compares the values at joins and counts the work
-of each segment.
-
-During the walk, [wire.lyr](wire.lyr) gives each distinct 32-bit word one
-row. Constants at a regular spacing can land in just a few initial slots.
-On a collision the search moves from `s` to `5 * s + d` modulo 32,768,
-with an odd `d` from the word's hash. One move changes the slot by an odd
-number. Doubling a run of `n` moves multiplies the displacement by
-`1 + 5^n`, which is 2 modulo 4. So the search returns after 32,768 moves
-but not after half as many. It visits every slot, and at most 16,384
-are occupied. Only the key in the row decides equality.
-
-Once the last body is written, the [tables](wire_tables.lyr) can use the
-space of the [record index](room.lyr). Already ordered keys need no work
-after one scan. For fewer than 256 entries a heap avoids the setup of
-counting by byte. Larger tables take four stable passes from the low byte
-to the high byte. Each key travels with the address that needs its final
-number. Four passes leave the entries back in their original buffer.
+[wire.lyr](wire.lyr) deduplicates 32-bit constants in a 32,768-slot open-addressed table (at most 16,384 occupied) probing `s -> (5 * s + d) mod 32768` with odd hash-derived `d`. Because each step is odd and doubling `n` steps scales displacement by `1 + 5^n ≡ 2 (mod 4)`, the cycle length is full (32,768). After emitting the last body, [wire_tables.lyr](wire_tables.lyr) reuses the [record index](room.lyr) space: already sorted keys take one scan, `< 256` entries use heapsort, and larger tables use 4 stable low-to-high byte radix passes returning entries to their original buffer.
 
 ## What becomes of an image
 
-An image of C0 starts with 246 records: a trap, seven routines and the entry.
-They are always the same, but for the two around the call of `main`, which
-depend on its type. The functions of the program follow. The module has a
-function `main` for the entry, `alloc` for the routine that takes memory, and
-`fN` for the function whose first record is N.
+A C0 image begins with 246 fixed records (a trap, seven routines, and the entry, varying only in two records around `main` by its type), followed by program functions. The lifted module names the entry `main`, the allocator `alloc`, and each function starting at record `N` as `fN`.
 
-The [reader](image.lyr) checks for space once per five-byte record.
-After the opcode it reads the low and high halves of the operand in
-little-endian order. Only the boundary between records can end the
-image. The reader checks every opcode, reserved operand and target,
-including those in unreachable code. The [body walk](body.lyr) then
-uses the opcode directly and reads an operand only when needed.
+[image.lyr](image.lyr) checks bounds once per 5-byte little-endian record and validates every opcode, reserved operand, and target (including unreachable code), letting [body.lyr](body.lyr) skip re-checks. [room.lyr](room.lyr) holds 2 bytes per record; [functions.lyr](functions.lyr) marks function heads and marks loop-back jumps to body start on the second frame record so neither body walk re-scans for loops.
 
-The [record table](room.lyr) starts at zero and has two bytes per record.
-[Finding the functions](functions.lyr) puts the function number at each
-head. Looking for the return also finds any jump back to the start of
-the body. A mark at the second frame record then tells both walks to open
-a loop. Neither walk needs to search the body again for that jump.
+**Result-count sweep ([functions.lyr](functions.lyr)):** Because B0 images omit function return arities, the lifter sweeps [B0 opcodes](../../lyren/bootstrap/b0/) from the last function downward, tracking stack heights (`h` stored as `h + 1`; `0` = unreachable). For an op taking `t` and pushing `g`, one unsigned check verifies `0 <= h - t < 1024 - g` (safe because calls take <= 63 inputs and return < 254 words). An unresolved callee pauses that path and records `[min_caller, max_caller]` in 4,095 rows of the segment table; resolving a callee schedules lower callers in the current sweep and higher ones in the next, keeping descending order and first-refusal semantics (linear for fixed-size chains). Remaining unresolved functions never return (result byte `254`; `255` = unknown; returning >= 254 words yields `unsupported record`, while [C0 products](../../lyren/bootstrap/c0/core/README.md) have <= 62 words). Forward branch heights share space with [joins.lyr](joins.lyr) via disjoint entry tags.
 
-The sweep for result counts reads each [B0 opcode](../../lyren/bootstrap/b0/)
-for its effect on the height of the stack. A call looks up its target once
-and needs its inputs even before the sweep knows its results. The sweep
-records stack heights at forward branch targets. [Joins](joins.lyr) can
-replace those heights. Both start after the two frame records, and the
-four kinds of entry have disjoint numbers. The image reader checks the
-record bounds first. A call to a body still fails at the caller.
+**Joins, frame slots, and value stack:** A join saves the first incoming stack and marks differing positions once across later ways, tracking the lowest marked index to determine block inputs and common prefix ([`incoming.lyr`](../../tests/compiler/coda/lift/programs/incoming.lyr)). [Frame slots](values.lyr) track a prefix <= 126 bytes (2 bytes/value); out-of-prefix reads/gaps are `nothing`, and joins intersect prefix lengths. When a literal directly feeds a slot read/write without an intervening branch target, [body.lyr](body.lyr) folds the offset directly while still counting the value, stack slot, and segment charge. The [value stack](values.lyr) packs 16-bit `(height, value_count)` adjacent, adjusting by `65536 ± 1` on single ops and `65537 * n` for groups of `n >= 2` new values (writing two entries at a time, falling back to step-by-step if any limit would be exceeded).
 
-The sweep stores a height of `h` words as `h + 1`. Zero means there is
-no known path. For a known effect that takes `t` words and gives `g`,
-the remaining `h - t` must fit in the interval from zero up to but
-excluding `1024 - g`. One unsigned comparison checks both ends. A
-shortfall wraps near 2^32 since no call takes more than 63 inputs.
-Results fit below 254, so subtracting their count from 1024 is safe.
-An unknown result needs only the input check before waiting.
-
-A join keeps the stack of the first incoming way. Each later way
-marks the positions where its values differ from that stack. A mark
-lasts for the rest of the walk, so count each position just once and
-keep the lowest marked index. These are the number of block inputs
-and the length of the common prefix. Open the block by copying the
-saved stack and defining an input at each marked position in order.
-The [three ways through a tuple](../../tests/compiler/coda/lift/programs/incoming.lyr)
-show how the same position can differ twice.
-
-[Frame slots](values.lyr) have a prefix of at most 126 bytes, two per
-value. A walk starts with an empty prefix. A store past the end fills
-the gap with `nothing`. A read outside the prefix sees `nothing` too.
-At a join, any slot beyond the shorter prefix has no value on at least
-one way. Keep the shorter length and compare the slots inside it, where
-two constants can still have the same word under different numbers.
-Opening the join restores that length along with the saved slots.
-
-When a literal gives the offset for the very next slot read or write,
-the [walk](body.lyr) can use it directly. The literal still takes a
-value and one word of stack space for the limit checks. Charge the same
-segment for both records and the work of the routine. If a branch leads
-to the call itself, open the join first. Another way may supply a
-different offset, even when the literal just before the call is valid.
-
-The [value stack](values.lyr) keeps two adjacent 16-bit counts. The
-height comes first, then the number of values. A literal offset and its
-call add one value and change the height by one, up for a read or down
-for a write. After checking the limits, add `65536 + 1` or `65536 - 1`
-to the pair. Neither change carries or borrows across the two halves.
-A swap exchanges two value numbers without changing the height. A
-binary result replaces the lower operand, and a call drops all its
-inputs with one subtraction.
-
-At a function or loop entry and after a call, a group of `n` new
-words takes consecutive value numbers and consecutive places in the
-module. The first numbers in the two sequences can differ because a
-literal has a value number and no place. For a group of two or
-more, check the three limits once, add `65537 * n` to the paired
-counts and advance the count of places by `n`. Write two stack entries
-at a time and a single entry for an odd last word. A group that
-would cross a limit takes the original steps in order so the same
-failure comes first.
-
-| In the image | In the module |
+| In the B0 image | In the Coda module |
 | --- | --- |
-| A slot of a frame, a word on the stack | The value itself, without any instruction |
-| A place where several ways meet | A block. Its inputs are the words of the stack that are not the same on all ways |
-| A jump back to the start of the function | An edge back to a block, so a loop |
-| A jump to another function, behind the end of the frame | `tail` |
-| A call of a function that never returns, also as the last one of a function that can | `call`, and the block ends with `trap` |
-| A branch to the trap | `check` |
-| The index of `get` or `put` | `lt_u` with the size, `check`, `add`, and then `load8` or `store8` |
-| The index p of `get4` or `put4` | p + 3 as an `i64`, `lt_u` with the size, `check`, `add`, and then `load32` or `store32` |
-| The sum of sixteen digits that programs of S0 write for [the bits that two words share](../../lyren/std/num/masks.lyr), 351 records | `and` |
-| The function of programs of S0 that [multiplies two words](../../lyren/generate/lowering.md) in parts of 16 bits and gives both halves, 92 records | `extend_u` of both, `mul`, `wrap` for the low half, `shr_u` by 32 and `wrap` for the high one |
-| The function of programs of S0 that gives [2 to a power](../../lyren/generate/bits.lyr) below 32 as a factor for each bit of it | `shl` of the literal 1. The function takes the power modulo 32, as `shl` does |
-| A function that only [copies](copies.lyr) bytes or words of a value, a turn for each, behind an `F`, from the first one on or from the last one | A way in front of the loop with one `copy`, where both parts lie inside of the value and no turn reads what one before it wrote. Else the loop runs as it is, a trap included |
-| One of the [fourteen functions](#words-of-64-bits) of programs of S0 that compute with the halves of a `u64`, behind an `F` | One instruction for words of 64 bits, with `extend_u`, `shl` by 32 and `or` around its inputs and `wrap` and `shr_u` by 32 behind it. The function has no `enter` and no `leave` |
-| One of the [fifteen functions](#floating-numbers) of programs of S0 that compute one operation on an `f32` or an `f64`, behind an `F` | `from_bits` of each, one instruction, and `bits` if the result is such a number |
-| A byte that is stored or written | A `check` that it is less than 256 before it |
-| A word of a sum or a list in the arena | `load32` or `store32` |
-| The two bytes at address 0 that count the free bytes for frames | A room of 64,512 bytes, with `enter N` and `leave N` for a frame of N bytes, and `room` where `slack ()` reads them |
-| The first allocation of the program, behind an `E` | A literal, the end of the memory less its size |
-| A later allocation of 0 bytes, as for a text without letters | The `load32` of the place where the arena goes on |
-| The units that the records take | One `spend` for each segment, or nothing behind an `F` |
+| Frame slot or stack word | Value directly (no instruction) |
+| Control-flow join / back-jump to function start | Block (inputs = differing stack words) / loop back-edge |
+| Tail jump after frame end | `tail` |
+| Call to non-returning function (even in tail position) | `call` followed by `trap` |
+| Branch to trap | `check` |
+| `get` / `put` index; `get4` / `put4` index `p` | `lt_u` size, `check`, `add`, `load8`/`store8`; for 4-byte, `i64(p + 3)` checked before `load32`/`store32` |
+| Stored/written byte | `check` `< 256` before store/write |
+| Sum/list word in arena | `load32` / `store32` |
+| 351-record S0 bitwise-AND ([`masks.lyr`](../../lyren/std/num/masks.lyr)) | `and` |
+| 92-record S0 16-bit-split multiply ([`lowering.md`](../../lyren/generate/lowering.md)) | `extend_u`, `mul`, `wrap` (low), `shr_u 32` + `wrap` (high) |
+| S0 power-of-two ([`bits.lyr`](../../lyren/generate/bits.lyr)) | `shl` of literal `1` (shift mod 32) |
+| Forward/backward byte or word copy loop ([copies.lyr](copies.lyr)) behind `F` | Fast path with `copy` when bounds fit and copy order has no read-after-write overlap; else original loop |
+| [14 `u64` runtime functions](#words-of-64-bits) behind `F` | Single `i64` op wrapped with `extend_u`/`shl 32`/`or` and `wrap`/`shr_u 32` (no `enter`/`leave`) |
+| [15 float runtime functions](#floating-numbers) behind `F` | `from_bits`, single float op, and `bits` (if float result) |
+| Address-0 two-byte frame-space counter | 64,512-byte `room`, `enter N`/`leave N`, and `room` for `slack ()` |
+| First allocation behind `E`; later 0-byte allocation | Literal `memory_end - size`; `load32` of arena cursor |
+| Record execution units | One `spend` per segment (omitted behind `F`) |
 
-For a copy the lifter tests the sign of the bitwise OR of the differences.
-Each part must fit and the distance in copy order must cover the extent.
-The distance still wraps as a word before widening. The extent is the count
-times one or four in 64 bits, so even the largest end is below 2^35.
-Each difference is negative exactly when its check fails. Any failure selects
-the original loop, including its order of reads and writes. The
-[word cases](../../tests/compiler/coda/lift/programs/copied_wide.lyr) distinguish
-an overlap that repeats a word from an extent that would wrap to four bytes.
-
-No function of an image says how many words it gives back. The lifter follows
-its records to the end, starting with the last function. A call with an
-unknown result stops one path. The [sweep](functions.lyr) records the lowest
-and highest caller that reached such a call for each callee. It uses 4,095
-rows of the segment table before the measured walk initializes the counts.
-
-When a result becomes known, callers below the callee in number still have
-their turn in this sweep. Higher numbers go into the next sweep. A path can
-change only when one of the results it needs becomes known. The two ranges
-may include extra callers but preserve the descending order and the first
-refusal. A chain calling the preceding function now takes linear work for
-fixed size bodies. Widely separated callers can still span most functions.
-When no range remains, every path to a remaining return goes through an
-unresolved call. These functions never return.
-
-The result byte reserves 254 for a function that never returns and 255 for
-an unknown count. A return of 254 or more words gives `unsupported record`
-at the return. [C0 products](../../lyren/bootstrap/c0/core/README.md) have
-at most 62 words.
-
-A segment is a piece of code that runs as a whole unless it traps. It begins
-with a function or a block, behind a call and behind a byte that was read or
-written.
+For `copy`, the lifter tests the sign of the bitwise OR of differences (extent `count * {1,4}` in 64 bits stays `< 2^35`; distance wraps as a 32-bit word before widening); any negative difference selects the original loop ([`copied_wide.lyr`](../../tests/compiler/coda/lift/programs/copied_wide.lyr)). A segment runs atomically unless it traps, starting at function/block entries, after calls, and after single-byte I/O.
 
 ## Words of 64 bits
 
-S0 has no word of more than 32 bits. A program that the
-[generator](../../lyren/generate/README.md) writes passes a `u64` as two words, the low
-one first, and calls a function of its
-[runtime](../../lyren/generate/runtime_integers.lyr) for each operation.
-[wide.lyr](wide.lyr) knows these by their records:
+Because S0 has only 32-bit words, the [generator](../../lyren/generate/README.md) passes `u64` as `(low, high)` and calls [runtime_integers.lyr](../../lyren/generate/runtime_integers.lyr). Behind `F` (no budget), [wide.lyr](wide.lyr) matches exact record patterns:
 
 | Function | Instruction |
 | --- | --- |
 | `wide_sum`, `wide_difference`, `wide_product` | `add`, `sub`, `mul` |
-| `whole_product`, which gives four words | `mul` and `mul_high_u` |
-| `wide_quot`, `wide_rem` | `div_u`, `rem_u`, which trap at a divisor of 0 as the function does |
+| `whole_product` (4 words) | `mul`, `mul_high_u` |
+| `wide_quot`, `wide_rem` | `div_u`, `rem_u` (trap on 0) |
 | `wide_below`, `wide_same` | `lt_u`, `eq` |
 | `wide_and`, `wide_or`, `wide_xor` | `and`, `or`, `xor` |
-| `wide_up`, `wide_down` | `shl`, `shr_u`, whose count is modulo 64 as in the function |
-| `wide_at`, `wide_put` | `load64`, `store64`, behind the `check` of the last byte |
+| `wide_up`, `wide_down` | `shl`, `shr_u` (count mod 64) |
+| `wide_at`, `wide_put` | `load64`, `store64` (behind last-byte `check`) |
 
-The ways through one of them run different numbers of records, and the instruction
-counts none. So only a module without a budget has them, which is one behind an `F`. A
-function that differs in one record stays what it is, as
-[halves.lyr](../../tests/compiler/coda/lift/programs/halves.lyr) shows for each of the
-others. The two of the division go through twelve more, and
-[shapes.lyr](shapes.lyr) has the records of all of these as texts. If one of them is not
-as it stands there, the division stays, too, as
-[quotients.lyr](../../tests/compiler/coda/lift/programs/quotients.lyr) shows. [`fold`](../graph/shorter.md#halves-of-a-word) then takes the halves away
-wherever one instruction hands its result to the next one.
+Any single-record mismatch leaves the function unlifted ([`halves.lyr`](../../tests/compiler/coda/lift/programs/halves.lyr)). Division/remainder span 12 helper functions whose record shapes live in [shapes.lyr](shapes.lyr) ([`quotients.lyr`](../../tests/compiler/coda/lift/programs/quotients.lyr)). [`fold`](../graph/shorter.md#halves-of-a-word) later eliminates adjacent pack/unpack pairs.
 
 ## Floating numbers
 
-S0 has no floating numbers either, so a generated program computes on their bits with the
-functions of [runtime_floats.lyr](../../lyren/generate/runtime_floats.lyr). A number is
-one word at `f32` and two at `f64`:
+Generated code operates on IEEE bits (`f32` = 1 word, `f64` = 2 words) via [runtime_floats.lyr](../../lyren/generate/runtime_floats.lyr), using round-to-nearest-even, subnormals, and [Coda's canonical NaN](../graph/floats.md):
 
 | Function | Instruction |
 | --- | --- |
 | `f32_sum`, `f32_difference`, `f32_product`, `f32_quotient` | `fadd`, `fsub`, `fmul`, `fdiv` |
 | `f32_below`, `f32_equal`, `f32_at_most` | `flt`, `feq`, `fle` |
-| `f64_sum` and so on | The same at `f64` |
-| `f64_root` | `fsqrt` |
+| `f64_sum` .. `f64_at_most`, `f64_root` | Same at `f64`, plus `fsqrt` |
 
-They round to nearest with ties to even, keep subnormal numbers and give the one NaN that
-[Coda has](../graph/floats.md), so each bit of a result is the same. Such a function goes
-through up to thirty others. [reals.lyr](reals.lyr) has the records of the 49 in question
-as texts in the language of [shapes.lyr](shapes.lyr), and a function with one other record
-somewhere stays what it is.
-
-Nobody writes these texts. [write_reals.lyr](write_reals.lyr) makes them from the image of
-a program whose last function calls the fifteen. If C0 or one of the functions changes,
-[suite 62](../../tests/compiler/coda/lift/README.md) says so, and this writes them again:
+Each function spans up to 30 helpers; [reals.lyr](reals.lyr) stores the 49 shapes in [shapes.lyr](shapes.lyr) format. Any mismatch leaves the function unlifted. Regenerate [reals.lyr](reals.lyr) if C0 or runtime functions change (caught by [suite 62](../../tests/compiler/coda/lift/README.md)):
 
 ```sh
 bash .x/join.sh tests/compiler/coda/lift/programs/reals.files > .work/reals.unit
@@ -339,320 +110,111 @@ mv .work/reals.lyr coda/lift/reals.lyr
 
 ## Processes
 
-The image of a program that calls the system has a
-[table](../../lyren/compiler/backends/native/process_table.lyr) in front, with the first
-record of each import. An import has a body that traps, and a linker puts its own code
-there. The lifter writes [blocks of its own](bodies.lyr) for each one that a module can do.
-Those that start another program are in [starts.lyr](starts.lyr), those that wait in
-[waits.lyr](waits.lyr) and those of sockets in [sockets.lyr](sockets.lyr).
-Each jump and call asks whether it goes to an import. The binder leaves these bodies
-beside each other, so the range of their records answers most of the questions.
-Three of them need no more than the module has or one call:
+System-calling images start with an [import table](../../lyren/compiler/backends/native/process_table.lyr) pointing to contiguous trapping stubs (checked by record range). The lifter replaces reachable stubs via [bodies.lyr](bodies.lyr), [starts.lyr](starts.lyr), [waits.lyr](waits.lyr), and [sockets.lyr](sockets.lyr), matching the [Linux process linker](../../lyren/compiler/backends/native/linux_files.lyr) (Linux x86-64 syscall numbers; LRPE indices shown; in LRP6 file ops start at 16 instead of 21):
 
-| Import | In the module |
+| LRPE import | Module lowering / Linux x86-64 syscall |
 | --- | --- |
-| 4, `process_exit` | `stop` |
-| 8, `host_write` | Two checks that the bytes are inside of the value, and `send` |
-| 15, `host_monotonic` | A call of `clock_gettime`, which the module [imports](../graph/imports.md) as `linux 228`, a `check` that it gave 0, and two `load32` |
+| `0` `argc`, `1` `arg_is`, `5` `host_arg` | `argc`, `arg_size`, `arg_copy` (`arg_is` reserves 2 extra pages for <= 131,072-octet args) |
+| `3` `select_output`, `18` `host_scratch` | No syscall: stream ID at addr 40; scratch `(addr, len)` at addrs 32, 36 |
+| `4` `process_exit`, `8` `host_write` | `stop`; two bounds checks + `send` |
+| `6` `host_open`, `7` `host_read`, `9` `host_close` | `2` (`open` with `O_CLOEXEC`), `0` (`read`), `3` (`close`, no EINTR retry) |
+| `10`–`12` pipe / fork / `dup2`, `14` `host_wait` | `293`, `57`, `33`, `61` (`wait4`) |
+| `13` `host_exec`, `19` `host_command` | `25` (`mremap`, page-size no-op to learn base addr) + `59` (`execve`, no retry; `19` reads `/proc/self/environ`) |
+| `15` `host_monotonic` | [Import](../graph/imports.md) `linux 228` (`clock_gettime`) into addrs 16–31, `check` 0, two `load32` |
+| `16` memfd, `17` seek, `20` lock | `319`, `8`, `73` |
+| `21`–`27` mkdir/chmod/unlink/rmdir/rename/link/symlink | `83`, `90`, `87`, `84`, `82`, `86`, `88` |
+| `28`–`32` stat/lstat/readlink/getdents64/getcwd | `4`, `6`, `89`, `217`, `79` |
+| `33` `host_signal`, `34` `host_poll`, `35` `host_queue` | `14` (`rt_sigprocmask`) + `128` (`rt_sigtimedwait`); `7` (`poll`, skipping trailing `(-1, 0, 0)`); `291`/`233`/`232` (`epoll`) |
+| `36` `host_ring` | `425`/`426` (`io_uring`) + `25` (`mremap`); 32-bit addrs verified (memory < 2 GiB, image <= 1 GiB) |
+| `37` `host_socket` | [12 socket syscalls](../../lyren/compiler/backends/native/socket_process.lyr) (`41`–`54`, `72`); others return `ENOSYS` |
+| `38`–`40` open/unlink/rmdir below fd | `257`, `263` (0 / `AT_REMOVEDIR`) |
+| `41`–`43` [worker](#workers) spawn/join/result, `44` `host_thread` | `2052`–`2054` (x86-64 lowerer only); `186` (`gettid`) |
 
-The others do what the [process linker](../../lyren/compiler/backends/native/linux_files.lyr)
-writes in machine code. The number is the place in the table of LRPE, the longest one. An
-LRP6 table has the names of files behind the clock, so its 16 is 21:
+Imports `0`–`32` except `close` and `execve` retry on `EINTR`; later imports return it directly. Out-of-bounds slices and empty, non-NUL-terminated, or `> 32,768`-octet paths trap. Return values use the low 32-bit word (`-4095..-1` for errors). Modules are stricter than the process linker on `epoll`, `io_uring`, `getsockname`, and `socketpair` record bounds ([`edges.lyr`](../../tests/compiler/files/edges.lyr), [`starts.lyr`](../../tests/compiler/files/starts.lyr), [`waits.lyr`](../../tests/compiler/files/waits.lyr)). Only reachable imports are emitted.
 
-| Import | Service or system call |
-| --- | --- |
-| 0, `argc` | `argc` |
-| 1, `arg_is` | `arg_size`, and `arg_copy` if the length is the same |
-| 3, `select_output` | None. The number of the stream is at 40, and each byte goes there at once |
-| 5, `host_arg` | `argc`, `arg_size` and `arg_copy` |
-| 6, `host_open` | 2, `open`, always with `O_CLOEXEC` |
-| 7, `host_read` | 0, `read` |
-| 9, `host_close` | 3, `close`, once |
-| 10 to 12, pipes, another process, `dup2` | 293, 57 and 33 |
-| 13, `host_exec` | 25, `mremap`, and 59, `execve`, once |
-| 14, `host_wait` | 61, `wait4` |
-| 16, 17 and 20, a file in memory, a place in a file, locks | 319, 8 and 73 |
-| 19, `host_command` | As 13, with the variables from `/proc/self/environ` |
-| 18, `host_scratch` | None. The place and the length of the reserved bytes are at 32 and 36 |
-| 21 to 27, folders, modes, removing, `rename` and links | 83, 90, 87, 84, 82, 86 and 88 |
-| 28 to 32, facts, links, names and the folder | 4, 6, 89, 217 and 79 |
-| 33, `host_signal` | 14, `rt_sigprocmask`, and 128, `rt_sigtimedwait` |
-| 34, `host_poll` | 7, `poll`, omitting trailing spare records `(-1, 0, 0)` |
-| 35, `host_queue` | 291, 233 and 232 of `epoll` |
-| 36, `host_ring` | 425 and 426 of `io_uring`, and 25, `mremap`, for the address of a place |
-| 37, `host_socket` | The [twelve calls](../../lyren/compiler/backends/native/socket_process.lyr) that it lists, from 41 to 54 and 72. Any other number gets `ENOSYS` |
-| 38 to 40, below an open folder | 257, and 263 without and with `AT_REMOVEDIR` |
-| 41 to 43, a [worker](#workers), its join and its result | 2052 to 2054, which only the lowerer for x86-64 knows |
-| 44, `host_thread` | 186, `gettid` |
-
-Each call from 0 to 32 but `close` and `execve` starts again if a signal comes first.
-The others answer with that error, since the program knows how much of its time is left.
-A range that leaves its bytes traps, and so does a path that is empty, has no zero octet
-at its end or is longer than 32,768 octets with it. The answer is the low word of what
-the system gives, so an error is a number from -4095 to -1 as in the image.
-[edges.lyr](../../tests/compiler/files/edges.lyr),
-[starts.lyr](../../tests/compiler/files/starts.lyr) and
-[waits.lyr](../../tests/compiler/files/waits.lyr) try each of these on both ways. In one
-point a module is stricter: a record that the system reads or fills for `epoll`,
-`io_uring`, `getsockname` or `socketpair` has to lie in the bytes of the call, and the
-process linker does not look.
-
-The numbers are those of Linux on x86-64. Another target refuses a module with such an
-import, or would call something else. The module names
-only those that its program can call, so one of a program that writes and ends has none.
-The system writes the time to addresses 16 to 31, where the image has frames and a module
-has nothing.
-
-`execve` takes lists of addresses, and a module of Coda does not know where its memory is
-for the machine. So it asks `mremap` to keep the first page as large as it is. That
-changes nothing and gives the address of the page. The lists stand behind the memory of the
-program, for which the module has 102 pages more: 5 for the arguments, which have at most
-32,768 octets, and 97 for the variables, of which Linux passes on no more than 6 MiB. The
-import says `!memory`, since the system reads through the addresses. An
-`arg_is` alone needs two pages there, as Linux passes on no argument with more than
-131,072 octets. A page that no call uses costs nothing.
-
-The process linker asks the system for each single byte. Coda keeps those that a program
-writes until a call of the system, and [reads ahead](../system/README.md#imports). Another
-process or a slice would miss what has been read. So a program that reads single bytes and
-also has import 7, 9, 11, 12, 13, 17, 19, 41 or one from 34 to 37 calls a function `take`,
-which reads one byte, unless there is an `R` in front of the image.
-[octets.lyr](../../tests/compiler/files/octets.lyr) shows that both ways agree.
-
-`io_uring` reads and writes at addresses that the program puts into its memory. The first
-word of `host_ring` gives them. A program of Coda for Linux has its memory at a fixed place
-below 2 GiB, and an image has at most 1 GiB, so each address has one word, and the lifter
-checks that. These imports say `!memory`, and so do `accept` and `fcntl`, which can
-get an address too.
+For `execve`, the module adds 102 pages behind program memory (5 pages for <= 32,768 octets of args, 97 for <= 6 MiB of env); `execve`, `io_uring`, `accept`, and `fcntl` declare `!memory`. Because Coda buffers output until syscalls and [reads ahead](../system/README.md#imports), programs combining single-byte reads with imports `7, 9, 11, 12, 13, 17, 19, 34–37, 41` use a 1-byte `take` helper unless `R` is set ([`octets.lyr`](../../tests/compiler/files/octets.lyr)).
 
 ### Workers
 
-A program can start [workers](../../lyren/compiler/backends/native/workers.md), each on a
-thread with a copy of its memory. Linux has no such call, so
-[the lowerer for x86-64](../arch/x64/README.md#workers) answers the numbers from 2048 on itself.
-[workers.lyr](workers.lyr) writes what a program needs beside them:
-
-- Both threads come back from 2052. The new one gets a 0 and stores a 1 at address 60 of its
-  memory, which says from then on that the code runs in a worker.
-- A worker may not do all that its program may. So a test of that word stands in front of
-  each such import, for one with a file only if that is 0, 1 or 2. The answer is `EPERM`
-  then. A program that starts no worker has none of these tests.
-- A worker has no stream for single bytes, so `emit` and `take` end it with status 3 and the
-  line of the runtime.
-- The answer of a join has the status in its lower half and the length in the upper one.
-
-In a program with the table of LRPE import 37 also stands for the memory that all threads
-share, with the numbers 2048 to 2051 for both the call and the module. Number
-2055 reads the [exit status of the caller](../../lyren/compiler/backends/native/workers.md#shared-memory)
-so a worker can stop waiting on a lock after a trap.
-
-[lifted.lyr](../../tests/compiler/workers/lifted.lyr) runs the programs of the tests for
-workers on both ways.
+For [worker threads](../../lyren/compiler/backends/native/workers.md), the [x86-64 lowerer](../arch/x64/README.md#workers) handles syscalls `2048+`, and [workers.lyr](workers.lyr) emits:
+- Spawn (`2052`) returns `0` in the worker, which stores `1` at address 60 to mark worker mode.
+- Disallowed worker imports (or fd imports targeting fds `0..2`) check address 60 and return `EPERM` (omitted when no worker is spawned).
+- `emit` and `take` terminate workers with status `3` and the runtime line.
+- Join packs status in the low 16 bits and length in the high 16 bits.
+- In LRPE, import `37` also handles shared thread memory (`2048`–`2051`); `2055` reads the [caller's exit status](../../lyren/compiler/backends/native/workers.md#shared-memory) so a worker can stop waiting on a lock after a trap. Tested by [`lifted.lyr`](../../tests/compiler/workers/lifted.lyr).
 
 ### On macOS
 
-macOS promises nothing about the numbers of its calls. Behind an `M` the module imports
-[functions of C](../system/README.md#functions-of-c) instead and does what the
-[process linker of a Mac](../../lyren/compiler/backends/native/darwin_host.lyr) writes:
+Behind `M`, the module imports [C library functions](../system/README.md#functions-of-c) matching the [macOS process linker](../../lyren/compiler/backends/native/darwin_host.lyr):
 
-| Import | In the module |
+| LRPE import | macOS C lowering |
 | --- | --- |
-| 0, 1, 4, 5 and 18 | The same as for Linux. For 5, in LRP4, LRP5 and from LRP7 on, the index 4294967295 with room for 4,096 bytes gives the path of the program with `getpid` and `proc_pidpath` |
-| 3, `select_output` | The same as for Linux, with [`send`](#other-programs-on-macos) |
-| 6, `host_open` | `open` with the flags of macOS, again if a signal comes first |
-| 7, `host_read` | `read`, again if a signal comes first |
-| 8, `host_write` | `write`, again if a signal comes first |
-| 9, `host_close` | `close`, once |
-| 10, `host_pipe` | `pipe`, then `fcntl` with `F_SETFD` and `FD_CLOEXEC` for each end. If one fails, both are closed |
-| 11, `host_fork` | `fork`, once |
-| 12, `host_dup` | `dup2`, again if a signal comes first |
-| 13 and 19, `host_exec` and `host_command` | `memcpy` of no bytes for the address of the memory, `_NSGetEnviron` for the variables, and `execve`, once |
-| 14, `host_wait` | `waitpid`, again if a signal comes first |
-| 15, `host_monotonic` | `clock_gettime` with the number 6, and a `check` of the 0 |
-| 16, `host_memfd` | `tmpfile`, `fileno`, then `fcntl` with `F_DUPFD_CLOEXEC`, which gives a descriptor of its own, and `fclose` |
-| 17, `host_seek` | `lseek` with a position of 64 bits, once |
-| 20, `host_lock` | `flock`, again if a signal comes first |
-| 21 to 27, folders, modes, removing, `rename` and links | `mkdir`, `chmod`, `unlink`, `rmdir`, `rename`, `link` and `symlink`, once |
-| 28 and 29, `host_stat` and `host_lstat` | `stat` and `lstat`, once. The first byte of the record becomes 4, the place of the mode |
-| 30, `host_readlink` | `readlink`, once |
-| 31, `host_entries` | `__getdirentries64`, once. The first byte of the records becomes 21, the place of a name |
-| 32, `host_folder` | `getcwd`, once. The answer is 0 and not a length |
-| 38, `host_open_below` | `openat` with the flags `0x1100100`, which are `O_DIRECTORY`, `O_NOFOLLOW` and `O_CLOEXEC` there, again if a signal comes first |
-| 39 and 40, `host_remove_below` and `host_remove_folder_below` | `unlinkat` with 0 and with the `AT_REMOVEDIR` of macOS, `0x80`, once. There is no `rmdirat` |
+| `0`, `1`, `4`, `5`, `18` | Same as Linux; for `5` (LRP4, LRP5, LRP7+), index `4294967295` with >= 4,096 bytes calls `getpid` + `proc_pidpath` |
+| `3` `select_output` | Same as Linux, with [`send`](#other-programs-on-macos) |
+| `6`–`9`, `12`, `14`, `20` | `open` (translated flags), `read`, `write`, `close` (no retry), `dup2`, `waitpid`, `flock` (others retry on `EINTR`) |
+| `10`, `11`, `15` | `pipe` + `fcntl(F_SETFD, FD_CLOEXEC)` (closing both on failure); `fork` (once); `clock_gettime(6)` + `check 0` |
+| `13`, `19` | `memcpy` (0 bytes for base addr), `_NSGetEnviron` (for `19`), `execve` (once) |
+| `16`, `17` | `tmpfile` -> `fileno` -> `fcntl(F_DUPFD_CLOEXEC)` -> `fclose`; 64-bit `lseek` (once) |
+| `21`–`27`, `30`, `32` | `mkdir`, `chmod`, `unlink`, `rmdir`, `rename`, `link`, `symlink`, `readlink`, `getcwd` (returns 0, not length) — all once |
+| `28`–`29`, `31` | `stat`/`lstat` (first byte set to 4 = mode offset); `__getdirentries64` (first byte set to 21 = name offset; 8-byte position at addr 56) — once |
+| `38`–`40` | `openat` (`0x1100100` = `O_DIRECTORY\|O_NOFOLLOW\|O_CLOEXEC`, retries); `unlinkat` (`0` / `0x80` `AT_REMOVEDIR`, once) |
 
-The folder 4294967196 of a program, the `AT_FDCWD` of Linux, becomes -2 for the three
-calls below a folder. Any other number stays, so -2 also stands for the folder where the
-program runs, as with the process linker. A path ends with a zero octet, and the two of
-`rename`, `link` or `symlink` stand in one value. Here only the second one has at most
-32,768 octets with its zero octet, as in the process linker of a Mac, and not both
-together.
+Linux `AT_FDCWD` (`4294967196`) maps to `-2` (`-2` also passes through). In two-path calls (`rename`, `link`, `symlink`), only the second path is bounded to <= 32,768 octets including NUL. Linux `open` flags translate whole-word with `O_CLOEXEC` added (others return `-22` after path checks; variadic mode is handled by the [lowerer](../system/README.md#functions-of-c)):
 
-A program asks for a file with the flags of Linux, and the bits of macOS are others. The
-module takes the eight words that the process linker takes, as wholes, and adds the
-`O_CLOEXEC` of macOS to each:
-
-| Asked | Meaning | Given to `open` |
+| Linux flag | Meaning | macOS `open` flag |
 | --- | --- | --- |
-| 0, 1, 2 | Read, write, or both | `0x1000000`, `0x1000001`, `0x1000002` |
-| 193 | Write a new file | `0x1000a01` |
-| 577 | Write an empty file | `0x1000601` |
-| 1089 | Write at the end | `0x1000209` |
-| 133120 | Read what is no link, without waiting | `0x1000104` |
-| 133697 | The same for 577 | `0x1000705` |
+| `0`, `1`, `2` | Read, write, read/write | `0x1000000`, `0x1000001`, `0x1000002` |
+| `193`, `577`, `1089` | Create new, truncate, append | `0x1000a01`, `0x1000601`, `0x1000209` |
+| `133120`, `133697` | `O_NOFOLLOW\|O_NONBLOCK` read / trunc-write | `0x1000104`, `0x1000705` |
 
-Any other word is -22 without a call. The path is looked at first, as for Linux. C
-declares `open` with `...`, and the lowerer [puts the mode where that looks for
-it](../system/README.md#functions-of-c).
-
-The library says -1 for a failure and keeps the reason in `errno`, outside of the
-memory of the module. `__error` gives the address of that. For Coda this is an `i64`
-that it can [only pass on](../.x/spec/host.md#31-types-at-the-boundary), so `memcpy`
-brings the four bytes to address 16, where the time comes, too. The answer is the
-reason below zero, as on Linux. Nothing between the two calls changes `errno`: the
-output that waits has gone out before the first one.
-
-`__getdirentries64` also writes the position in the folder that it began at. The library
-does not read what was there, and no module does, so the 8 bytes at address 56 serve
-every call. The descriptor itself knows where the next one goes on.
-
-`send` would lose that reason, so a slice goes to the system with `write`. A module
-without a `send` [ignores `SIGPIPE`](../system/README.md#how-a-program-ends), and a pipe
-that nobody reads is an error of the write, as in a program of the process linker.
+On `-1` errors, `__error` yields an opaque [`i64` address](../.x/spec/host.md#31-types-at-the-boundary) copied via `memcpy` (4 bytes) to address 16 and negated; buffered output flushes beforehand so `errno` is undisturbed. Slices use `write` (not `send`) to preserve `errno`; modules without `send` [ignore `SIGPIPE`](../system/README.md#how-a-program-ends).
 
 #### Other programs on macOS
 
-A module that calls `select_output` or starts another program has a `send`, as for Linux.
-It leaves `SIGPIPE` as it is, so a pipe that nobody reads ends the program, and a program
-that it starts gets the signal as this one had it. A program of the process linker of a Mac
-ignores it and gets -32 instead. The `send` of no bytes in front of `execve` goes to the
-stream -1: on macOS a `write` of no bytes to a pipe that nobody reads still fails and sends
-the signal, so a closed output would end the program before it starts the other one.
+Modules using `select_output` or spawning processes include `send` and leave `SIGPIPE` default (unlike the Mac process linker, which ignores it and gets `-32`). Before `execve`, a 0-byte `send` targets stream `-1` to avoid triggering `SIGPIPE` on a closed pipe.
 
-macOS has no `mremap`. `memcpy` gives back its target, so a copy of no bytes to address 0
-says where the memory is. The lists stand behind the memory as for Linux, and the module
-has 5 pages for them, and none for the variables: `_NSGetEnviron` gives the address of the
-list that C keeps, which `memcpy` brings to address 16. `host_exec` passes on no variables,
-as the process linker does: its list of them is the zero behind the arguments.
-[`started.lyr`](../../tests/compiler/darwin/started.lyr) runs these calls on both ways.
+With no `mremap`, a 0-byte `memcpy` to address 0 returns the memory base. Argument lists use 5 pages behind memory (`host_exec` passes an empty env pointer; `host_command` copies `_NSGetEnviron` to address 16; tested by [`started.lyr`](../../tests/compiler/darwin/started.lyr)). Because macOS caps args+env at 1 MiB total, `arg_is` reserves 16 pages (also holding lists).
 
-macOS has no limit for one argument, only one of 1 MiB for all of them together with the
-variables. So a module with `arg_is` has 16 pages behind the memory, which also hold the
-lists.
-
-Each import states a `stack` of 32 KiB. That is as much as the
-[lowerer](../system/stack.lyr) leaves for the functions that it calls itself, and a
-program [makes sure of it](../system/README.md#the-stack-of-c) when it starts.
-
-Any other import is `unsupported import N`. The lifter looks through all calls first,
-so a program that only has one in its table is fine, as each generated program has all
-of them there. One that starts a worker, waits for more than one descriptor or a signal,
-or uses a socket goes to the
-[process linker](../../lyren/generate/program.md#through-coda).
-
-A program that reads single bytes beside one of those calls has the function `take` here,
-too, which calls `read` and starts again if a signal comes first.
-
-[lifted.lyr](../../tests/compiler/darwin/lifted.lyr) runs these calls on both ways, and
-with a library that lets a signal come first.
-
-Only the image of a process can have more memory than 15 MiB. The last byte of its header
-is then the power of two of its bytes, from 24 for 16 MiB to 30 for 1 GiB.
+Every C import declares `stack` 32 KiB ([`stack.lyr`](../system/stack.lyr), [verified at startup](../system/README.md#the-stack-of-c)). Unimplemented imports fail with `unsupported import N` only if actually called; workers, multi-fd/signal waits, and sockets fall back to the [process linker](../../lyren/generate/program.md#through-coda). Single-byte readers with process imports also get a retrying `take`. Tested by [`lifted.lyr`](../../tests/compiler/darwin/lifted.lyr). Only process images may exceed 15 MiB memory, encoding `log2(bytes)` in the last header byte (`24` = 16 MiB through `30` = 1 GiB).
 
 ### On Windows
 
-Behind a `W` the module imports [functions of
-Windows](../system/README.md#functions-of-windows). So far a program can end and use its three
-streams there. The lifter refuses one with any other import, with `unsupported import N`.
-
-| Import | In the module |
-| --- | --- |
-| 4, `process_exit` | `stop`, as for Linux |
-| 7, `host_read` | `ReadFile`, once |
-| 8, `host_write` | `WriteFile`, once |
-
-`GetStdHandle` gives the handle for the numbers 0 to 2. Any other number is a handle itself.
-Windows promises that 32 bits of a handle count, so a program can keep one in a word.
-
-A failure has the reason of `GetLastError`, and the program gets the number of Linux for it
-below zero. [windows.lyr](windows.lyr) has a table of those that a program can do something
-about, and any other one is `EIO`. A pipe without a writer is the end of the input.
+Behind `W`, the module imports [Windows APIs](../system/README.md#functions-of-windows) for exit and standard I/O (`4` `process_exit` -> `stop`, `7` `host_read` -> `ReadFile` once, `8` `host_write` -> `WriteFile` once); any other called import yields `unsupported import N`. `GetStdHandle` resolves fds `0..2`; other values are 32-bit handles directly. Errors map `GetLastError` via [windows.lyr](windows.lyr) to negative Linux errnos (default `EIO`); broken pipe on read signals EOF.
 
 ### In a command of WASI
 
-Behind an `I` the module imports nothing but the [services of the
-process](../graph/imports.md#services-of-the-process), and what WASI has for files if the
-program asks for that. [wasi.md](wasi.md) says how.
+Behind `I`, the module imports only [process services](../graph/imports.md#services-of-the-process) and WASI file APIs when used; see [wasi.md](wasi.md).
 
 ## What stays the same
 
-A program that halts writes the same as a module, and spends the same units. If
-it traps, the module traps with the same output. It has paid for the whole
-segment by then, so it may have spent more. If the units do not suffice, both
-run out, and the module does not start a segment that it cannot pay. The
-[segment generator](../../lyren/compiler/backends/native/linux_segments.lyr) for
-Linux charges in the same way.
+Halting programs produce identical output and unit counts; trapping programs produce identical output (potentially paying for the full current segment); out-of-fuel programs refuse to start an unaffordable segment, matching the [Linux segment generator](../../lyren/compiler/backends/native/linux_segments.lyr).
 
-The image has four properties that the lifter takes for granted, since C0 sees
-to them:
-
-- No `bytes` value has an address below 65,536. The frames are there, and the
-  module does not write them. An image that computes such an address itself
-  reads something else there as a module.
-- No `bytes` value has more bytes than the memory. For the index of a word the
-  image looks at p + 3, or at p if that wraps. A size close to 2^32 could be above
-  such a p, where the sum of 64 bits says no.
-- A function reads a slot only after it has written it. The lifter refuses a
-  slot that has no value on some way.
-- The words on the stack fit. B0 traps above 4,096 of them, over all open
-  calls, and the module has no such limit. C0 makes a frame larger for each
-  word that waits while the function calls another, so the
-  [frames run out first](../../lyren/bootstrap/c0/core/calling-convention.md).
+Assumptions guaranteed by C0:
+- No `bytes` address lies below 65,536 (B0 frame space, unused by modules).
+- No `bytes` length exceeds memory size (for `get4`/`put4`, 64-bit `p + 3` prevents 32-bit wraparound).
+- Frame slots are written on all paths before being read (otherwise refused).
+- B0's 4,096-word global stack cap is preempted by C0's [frame limit](../../lyren/bootstrap/c0/core/calling-convention.md).
 
 ## Answers
 
+On error, the lifter prints no partial module, ends with the line below, and exits with status 1:
+
 | Answer | Meaning |
 | --- | --- |
-| `malformed image` | The letters in front stand in another order, the number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
-| `unsupported import N` | The program calls import N of the table of LRPE, for which the lifter has no blocks for [macOS](#on-macos), [Windows](#on-windows) or [WASI](#in-a-command-of-wasi). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
-| `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
-| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,094 functions in the image, or [more than 4,096 names](#wire-v2) in the module, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 56 imports |
-
-Each of these is the last line, and the tool ends with status 1. No part of a module
-stands before it.
+| `malformed image` | Bad prefix order, `P` page count outside `1..65536` or missing LF, invalid header, truncated/unknown record, or out-of-image branch |
+| `unsupported import N` | Reached LRPE import `N` (LRP5 workers mapped to `41+`) has no lowering for [macOS](#on-macos), [Windows](#on-windows), or [WASI](#in-a-command-of-wasi) (printed as first line) |
+| `unsupported record N` | Unexpected/unsupported record `N` (e.g., 1,025th stack word, 129th join word; `N = 0` means the first 246 records do not match C0) |
+| `unsupported size` | Over 557,056 records, 4,094 image functions, [4,096 module names](#wire-v2), 56 imports, or per-function limits: 4,000 joins, 4,095 blocks, 16,000 segments, 60,000 values |
 
 ## Files
 
-| File | Contents |
+| File(s) | Contents |
 | --- | --- |
-| [lift_main.lyr](lift_main.lyr) | The tool, and the functions `main` and `alloc` |
-| [image.lyr](image.lyr) | Reads an image and checks its records |
-| [imports.lyr](imports.lyr) | The request in front of an image, the table in front of a process, and which of these the module needs |
-| [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr) | The blocks of each import, and the words for blocks that no walk finds |
-| [starts.lyr](starts.lyr) | The imports that start another program, and the functions for single bytes beside them |
-| [reasons.lyr](reasons.lyr) | What the blocks for [macOS](#on-macos) do with a failure |
-| [windows.lyr](windows.lyr) | How a program reads and writes on [Windows](#on-windows), and the reasons for a failure |
-| [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | The imports that wait, and the one for sockets |
-| [wasi_files.lyr](wasi_files.lyr) | The functions of WASI Preview 1 for [files](wasi.md#files) |
-| [wasi3_files.lyr](wasi3_files.lyr) | Those [with WASI 0.3](wasi.md#files-with-wasi-03), and those for [connections](wasi.md#connections-with-wasi-03) |
-| [workers.lyr](workers.lyr) | Those of [workers](#workers), and the tests in front of the others |
-| [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |
-| [functions.lyr](functions.lyr) | Finds the functions, their inputs and their results |
-| [body.lyr](body.lyr) | Walks through a function, once to find joins and segments, and once to write |
-| [copies.lyr](copies.lyr) | Finds the functions that only copy, and writes their way without a loop |
-| [shapes.lyr](shapes.lyr) | The records of functions that call each other, as texts, for the division of words of 64 bits |
-| [reals.lyr](reals.lyr) | The records of the functions on [floating numbers](#floating-numbers), which [write_reals.lyr](write_reals.lyr) wrote |
-| [wide.lyr](wide.lyr) | Finds the functions that compute with [words of 64 bits](#words-of-64-bits) and with floating numbers, and writes their instruction |
-| [joins.lyr](joins.lyr) | The places where ways meet |
-| [values.lyr](values.lyr) | What stands in the slots and on the stack |
-| [piece.lyr](piece.lyr) | The first allocation, at the end of the memory |
-| [out.lyr](out.lyr) | The instructions of the module, as the walk finds them |
-| [codes.lyr](codes.lyr), [names.lyr](names.lyr) | The operations and the names of a module, as numbers and as texts |
-| [origins.lyr](origins.lyr) | The declarations of what a module imports |
-| [wire.lyr](wire.lyr) | Keeps the bodies of [Wire v2](#wire-v2) until the tables are known |
-| [wire_tables.lyr](wire_tables.lyr) | Sorts the names, signatures and constants |
-| [wire_sections.lyr](wire_sections.lyr) | Checks that all fits, and writes the sections |
-| [refusal.lyr](refusal.lyr) | The answers that give no module |
-| [room.lyr](room.lyr) | Where all of this lies in memory |
+| [lift_main.lyr](lift_main.lyr), [image.lyr](image.lyr), [imports.lyr](imports.lyr), [runtime.lyr](runtime.lyr) | Entry point (`main`/`alloc`), B0 reader/validator, prefixes and process import tables, 246 C0 runtime records and costs |
+| [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr), [starts.lyr](starts.lyr), [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | Linux process import lowerings, exec/byte-I/O helpers, waits, and sockets |
+| [reasons.lyr](reasons.lyr), [windows.lyr](windows.lyr), [wasi_files.lyr](wasi_files.lyr), [wasi3_files.lyr](wasi3_files.lyr), [workers.lyr](workers.lyr) | [macOS](#on-macos) `errno`, [Windows](#on-windows) I/O and errors, WASI [Preview 1](wasi.md#files) & [0.3](wasi.md#files-with-wasi-03)/[connections](wasi.md#connections-with-wasi-03), [workers](#workers) |
+| [functions.lyr](functions.lyr), [identical.lyr](identical.lyr), [body.lyr](body.lyr), [joins.lyr](joins.lyr), [values.lyr](values.lyr), [piece.lyr](piece.lyr) | Function discovery/return sweep, body deduplication, two-pass body walk, joins, slots/stack, end-of-memory first allocation |
+| [copies.lyr](copies.lyr), [wide.lyr](wide.lyr), [shapes.lyr](shapes.lyr), [reals.lyr](reals.lyr), [write_reals.lyr](write_reals.lyr) | Copy-loop fast path, [64-bit](#words-of-64-bits) & [float](#floating-numbers) pattern lifting, helper shapes and generator |
+| [out.lyr](out.lyr), [codes.lyr](codes.lyr), [names.lyr](names.lyr), [origins.lyr](origins.lyr), [wire.lyr](wire.lyr), [wire_tables.lyr](wire_tables.lyr), [wire_sections.lyr](wire_sections.lyr), [refusal.lyr](refusal.lyr), [room.lyr](room.lyr) | Instruction emission, opcodes/names/imports, [Wire v2](#wire-v2) buffering, sorting, section layout, refusals, scratch memory layout |
 
-[Suite 62](../../tests/compiler/coda/lift/README.md) runs programs as images and
-as modules.
+[Suite 62](../../tests/compiler/coda/lift/README.md) compares programs as B0 images and lifted Coda modules.

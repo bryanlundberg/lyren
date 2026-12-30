@@ -1,560 +1,157 @@
 # Moved slices
 
-Each section records a slice of the [legacy cases](README.md) as it
-moved out of tests/cases: which IDs joined which family, why they belong
-to its rule, and what each stage answered at that revision. The README
-explains how to read, replay and move the cases.
+Records each slice of [legacy cases](README.md) migrated out of `tests/cases`: target family/shard, rule provenance, and stage verdicts at migration time. See [README.md](README.md) for replay and migration instructions.
 
 ## The first slice
 
-Six pairs of IDs named identical bytes, form, context and observation.
-Their identities differ: a law example, a pair half or a boundary point.
-Their grammar does not: each module pair keeps the earlier draft, and
-each expression pair is a fragment in both families. The accepted halves
-P04a, P05a and P10a moved with their pairs.
+Six ID pairs shared identical bytes, form, context, and observation (differing only as law/pair/boundary identities; module pairs keep the earlier draft and expression pairs are fragments). Accepted halves `P04a`, `P05a`, and `P10a` moved with their pairs:
 
 | Case | IDs | Observation |
 | --- | --- | --- |
-| EFF.STAGE.002 | R040, P05b | check rejected |
-| RUN.NUM.001 | R096, U255 | value 0 |
-| RUN.NUM.002 | R155, F64_1 | value 0x8000000000000000 |
-| EFF.STAGE.004 | R157, P04b | check rejected |
-| SYN.LIT.002 | R190, P10b | check rejected |
-| SYN.LIT.003 | R203, X255 | hex ff |
+| `EFF.STAGE.002` | `R040`, `P05b` | check rejected |
+| `RUN.NUM.001` | `R096`, `U255` | value `0` |
+| `RUN.NUM.002` | `R155`, `F64_1` | value `0x8000000000000000` |
+| `EFF.STAGE.004` | `R157`, `P04b` | check rejected |
+| `SYN.LIT.002` | `R190`, `P10b` | check rejected |
+| `SYN.LIT.003` | `R203`, `X255` | hex `ff` |
 
-At this revision the [literal adapter](../../../../tests/corpus/adapter.lyr)
-reproduces the three expression cases and answers `unsupported` for the
-six module IDs. No stage checks a module case for its rule:
-
-- The [dependent checker](../../../compiler/dependent/), asked with `D`,
-  accepts P10a. It rejects R190 and P10b with E31 at `42u32`, by the suffix
-  rule, as SYN.OP.018 observes in the next dialect. It stops at the
-  unknown name `comptime` (E32) in P05a and at `()` or `| ->` (E31) in
-  the other three sources.
-- The next-dialect group filter answers `unsupported tree@0` for every
-  `let x = e`. It accepts `let x := 42`, yet leaves `let x := 42u32`
-  unsupported too. Its parser keeps the suffix in one error token.
-
-The staging fixtures call `random ()` with nothing in scope. Chapter 19
-draws entropy only through `random.entropy` from an explicit source, so
-P04a's acceptance needs such a source, and a rejection of P04b, R040 or
-R157 must come from the stage, not from an unknown name. That decision
-is open.
+The [literal adapter](../../../../tests/corpus/adapter.lyr) reproduces the 3 expression cases and returns `unsupported` for the 6 module IDs:
+- The [dependent checker](../../../compiler/dependent/) (`D`) accepts `P10a`, rejects `R190`/`P10b` with `E31` at `42u32` (suffix rule, matching `SYN.OP.018` in next dialect), and stops at `comptime` (`E32`) in `P05a` and `()` or `| ->` (`E31`) in the other three.
+- The next group filter returns `unsupported tree@0` for `let x = e`; it accepts `let x := 42`, but leaves `let x := 42u32` unsupported (lexer keeps the suffix in one error token).
+- Open decision: staging fixtures call `random ()` out of scope, whereas Chapter 19 requires `random.entropy` with an explicit source, so `P04a` needs a source and rejections of `P04b`, `R040`, `R157` must come from staging rather than an unknown name.
 
 ## Numerals
 
-The pairs P00, P11, P12, P13 and P19 and the laws R189, R191, R192 and
-R193 joined SYN.LIT: spellings in numerals.lyr, exact values in values.lyr
-and destination ranges in ranges.lyr. Each source had one ID. The literal
-adapter answers `unsupported` for all fourteen.
+Pairs `P00`, `P11`, `P12`, `P13`, `P19` and laws `R189`, `R191`–`R193` (one ID each) joined `SYN.LIT`: `numerals.lyr` (spellings), `values.lyr` (exact values), and `ranges.lyr` (destination ranges). Literal adapter: `unsupported` for all 14.
 
-- With `D` the dependent checker stops at the unknown name `u8` (E32) in
-  P00, at a point (E30) in P11, P12 and P13, and rejects both halves of
-  P19 with E36, reading `0b101` as `0` applied to `b101`. The compiler
-  adapter therefore fails P19a and passes P19b for that reason alone.
-- In the next dialect `let x : u8 := 1` is accepted and `:= 256` rejected
-  as `type`, so the range rule runs there. `0.5`, `1.0` and `0x1.8p1`
-  reach the checker, which leaves a fraction unsupported, and `.5`, `1.`,
-  `0x1.8p`, `0b101` and `0b102` stay `unsupported tree@0`.
-- Chapter 14 names no binary numerals and the next lexer reads `0b101`
-  as an error token, so P19a's acceptance has no rule yet. The rules of
-  R189, R191, R192 and R193 are observed by the next lexer's own tests in
-  [tests/compiler/syntax](../../../../tests/compiler/syntax/numerals.md),
-  apart from these cases.
+- Dependent checker (`D`): stops at `u8` (`E32`) in `P00`, `.` (`E30`) in `P11`–`P13`, and rejects both halves of `P19` (`E36`, parsing `0b101` as `0` applied to `b101`), so the compiler adapter fails `P19a` and passes `P19b` incidentally.
+- Next dialect: `let x : u8 := 1` passes and `:= 256` fails as `type` (range rule active); `0.5`, `1.0`, `0x1.8p1` reach the checker (fractions unsupported); `.5`, `1.`, `0x1.8p`, `0b101`, `0b102` return `unsupported tree@0`.
+- Chapter 14 omits binary numerals and the next lexer tokenizes `0b101` as an error, leaving `P19a` without a rule. Rules for `R189`, `R191`–`R193` are covered separately in [`tests/compiler/syntax/numerals.md`](../../../../tests/compiler/syntax/numerals.md).
 
 ## Stages
 
-The laws R037–R042 follow the rows of chapter 9's stage table, so they
-joined EFF.STAGE: the quotation laws R037, R038 and R039 in
-quotation.lyr, R041's embedded array beside R040 in comptime.lyr and R042's
-reduced length in conversion.lyr. Each source had one ID, and three keep
-the setup of a scenario in their context. The literal adapter answers
-`unsupported` for all five. With `D` the dependent checker stops at the
-list literal (E30) in R041 and R042, at the unknown name `expr` (E32) in
-R037 and at `quote` (E31) in R038 and R039, so all five are pending.
+Laws `R037`–`R042` (Chapter 9 stage table, 1 ID each; 3 retain scenario setup in context) joined `EFF.STAGE`: `quotation.lyr` (`R037`–`R039`), `comptime.lyr` (`R041` beside `R040`), and `conversion.lyr` (`R042`). Literal adapter: `unsupported` for all 5; dependent checker (`D`) stops at list literals (`E30`, `R041`–`R042`), `expr` (`E32`, `R037`), and `quote` (`E31`, `R038`–`R039`).
 
 ## Arithmetic
 
-The book's division and precision laws R125–R138 and the pairs P01, P02
-and P03 joined RUN.NUM: quotients and zero divisors in division.lyr,
-fixed widths in widths.lyr, two roundings beside R155 in floats.lyr and
-growth, tolerance and library laws in approximation.lyr. P01b and R128
-both reject a zero denominator but differ in bytes, so they stay apart.
-The literal adapter answers `unsupported` for all twenty, and with `D`
-the dependent checker stops at a slash or a name in every module case
-(E30, E31, E32). In the next dialect `let x := u32 1 + u32 2` is
-accepted and `u32 1 + u8 2` rejected as `type`, so P02's rule runs
-there; `div` is no name in scope and a slash is unsupported, so P01 and
-P03 have no next-dialect control yet.
+Laws `R125`–`R138` and pairs `P01`–`P03` joined `RUN.NUM`: `division.lyr` (quotients/zero divisors; `P01b` and `R128` stay separate due to different bytes), `widths.lyr` (fixed widths), `floats.lyr` (two roundings beside `R155`), and `approximation.lyr` (growth/tolerance/library). Literal adapter: `unsupported` for all 20; dependent checker (`D`) stops at `/` or unknown names (`E30`/`E31`/`E32`). In next dialect, `let x := u32 1 + u32 2` passes and `u32 1 + u8 2` fails as `type` (`P02` control); `div` and `/` are unsupported (`P01`, `P03` have no next control yet).
 
 ## Machine and mathematical numbers
 
-The laws R097–R109 joined RUN.NUM. The float laws went to floats.lyr,
-R100 and R101 to exact.lyr with R125's growth, R105 to approximation.lyr
-beside R136, and the four library laws to constructions.lyr, which also
-took R137 and R138: that shard follows chapter 14's paragraph on library
-constructions law by law. Moving a case kept its ID. The literal adapter
-answers `unsupported` for all thirteen. R097 stops the dependent checker
-at its fraction (E30), and spelled `let x : f32 := f32 1.5` the next
-checker rejects `f32` as `scope`, so no stage knows the float types yet.
+Laws `R097`–`R109` joined `RUN.NUM`: `floats.lyr` (float laws), `exact.lyr` (`R100`–`R101` with `R125`), `approximation.lyr` (`R105` beside `R136`), and `constructions.lyr` (4 library laws plus `R137`–`R138`, matching Chapter 14 law by law). Moving kept IDs. Literal adapter: `unsupported` for all 13; `R097` stops dependent checker at fraction (`E30`), and next checker rejects `f32` in `let x : f32 := f32 1.5` as `scope`.
 
 ## Conversions
 
-The book's inference and conversion laws R110–R124 are numeric rules
-too, so all but R122 joined the RUN.NUM shards of their concept: ties,
-pi at binary32 and strict order in floats.lyr, the rational default,
-immediate storage and exact scaling in exact.lyr, comptime folding in
-widths.lyr, rounding error, the sine lemma and explicit approximation in
-approximation.lyr, and static shapes and units in constructions.lyr.
-R124's literal at the nominal `yen` joined SYN.LIT's ranges. R122, the
-dispatch of known dictionaries, belongs to chapter 9 and stays in
-tests/cases for a slice of its own. The literal adapter answers
-`unsupported` for all fourteen.
+Laws `R110`–`R124` (except `R122`) joined `RUN.NUM` by concept: `floats.lyr` (ties, pi at binary32, strict order), `exact.lyr` (rational default, immediate storage, exact scaling), `widths.lyr` (comptime folding), `approximation.lyr` (rounding error, sine lemma, explicit approximation), and `constructions.lyr` (static shapes/units). `R124` (nominal `yen`) joined `SYN.LIT` `ranges.lyr`. `R122` (known-dictionary dispatch, Chapter 9) moved later under [Ownership](#ownership). Literal adapter: `unsupported` for all 14.
 
 ## Evaluation
 
-The book's values and computation laws R142–R154 and R156 state how
-chapter 2's terms evaluate, so they form RUN.EVAL: sharing, delay and
-memoization in sharing.lyr, argument and component order and laziness in
-order.lyr, arm priority, skipped guards and structural recursion in
-clauses.lyr, and partial application, currying, captures and saturated
-calls in application.lyr. Six observe traces, which the reader takes as
-products of texts and the runner gives back as the JSON arrays that the
-rows held. The literal adapter answers `unsupported` for all fourteen.
-R139, R140 and R141, the scale, range and generalization of numbers,
-went to the numeric shards, as [Scale and range](#scale-and-range)
-records.
+Laws `R142`–`R154` and `R156` (Chapter 2 evaluation) formed `RUN.EVAL`: `sharing.lyr` (sharing/delay/memoization), `order.lyr` (argument/component order, laziness), `clauses.lyr` (arm priority, skipped guards, structural recursion), and `application.lyr` (partial application, currying, captures, saturated calls). Six observe traces (read as text products, emitted as JSON arrays). Literal adapter: `unsupported` for all 14. `R139`–`R141` moved under [Scale and range](#scale-and-range).
 
 ## Text
 
-The laws R194–R202 complete the rule index's group of literals and
-characters, so they joined SYN.LIT with the pairs P09 and P15: the
-scalar of a char in characters.lyr, the bytes of text beside R203 in
-bytes.lyr, and decoding, views, indexing, graphemes, normalization and
-ASCII in text.lyr. R201 and P09b both reject `'ab'` but differ by P09b's
-annotation, so they stay apart. R194, R200 and R202 hold UTF-8 beyond
-ASCII, which the reader decodes as the lexer does. No stage checks any
-of the thirteen for its rule:
+Laws `R194`–`R202` and pairs `P09`, `P15` joined `SYN.LIT`: `characters.lyr` (char scalars), `bytes.lyr` (bytes beside `R203`), and `text.lyr` (decoding, views, indexing, graphemes, normalization, ASCII). `R201` and `P09b` stay separate (`P09b` adds annotation); `R194`, `R200`, `R202` contain non-ASCII UTF-8 decoded as in the lexer.
 
-- The literal adapter answers `unsupported` for all thirteen.
-- With `D` the dependent checker stops at the opening quote of each char
-  and text literal (E30) and at R197's `| ->` (E31), which the compiler
-  adapter counts as unsupported.
-- In the next dialect `let s := "abc"` is accepted, and so is
-  `let x : char := 'a'`, see [characters](../../../elaborate/characters.md), while
-  `let c := 'ab'` is `rejected literal` at the literal. `let x : array u8 4 := "abcd"`
-  stops the checker at the array (`unsupported type@8`).
-
-Chapter 14 states every law here, but no rule lets a text literal
-elaborate at an array, so P15a's acceptance comes from the pair alone.
-`utf8.decode`, `str.view`, `own` and `ascii_str` are names of the
-earlier draft. [Chapter 43](../../spec/43-operations.md) decodes with
-`str.from_utf8` and iterates with `str.graphemes`. R200 observes only
-the nfc half of its law, and no case compares the two spellings without
-nfc or writes a code point past U+10FFFF as a char.
+- Literal adapter: `unsupported` for all 13; dependent checker (`D`) stops at opening quotes (`E30`) and `| ->` in `R197` (`E31`).
+- Next dialect: accepts `let s := "abc"` and `let x : char := 'a'` ([characters](../../../elaborate/characters.md)), rejects `let c := 'ab'` as `rejected literal`, and stops at `array` in `let x : array u8 4 := "abcd"` (`unsupported type@8`).
+- Spec drift: Chapter 14 has no rule elaborating text literals to arrays (`P15a` rests on the pair alone); `utf8.decode`, `str.view`, `own`, `ascii_str` are draft names ([Chapter 43](../../spec/43-operations.md) uses `str.from_utf8` and `str.graphemes`); `R200` checks only the NFC half, with no non-NFC comparison or char > `U+10FFFF`.
 
 ## Labels
 
-The book's labeled product laws R158–R171 and the pair P06 follow
-chapter 2's labels, spread and assignment and chapter 7's products, so
-they form TYP.PROD: construction, lookup, order and repeated, unknown,
-missing or shorthand fields in labels.lyr, initializers in defaults.lyr
-and spreads in spreads.lyr. R162 and P06b both reject a repeated label but
-differ in bytes, so they stay apart. The literal adapter answers
-`unsupported` for all sixteen, and with `D` the dependent checker stops
-at the `=` of the first field (E31) in R162, P06a and P06b.
+Laws `R158`–`R171` and pair `P06` (Chapters 2 & 7) formed `TYP.PROD`: `labels.lyr` (construction, lookup, order, repeated/unknown/missing/shorthand fields; `R162` and `P06b` stay separate by bytes), `defaults.lyr` (initializers), and `spreads.lyr`. Literal adapter: `unsupported` for all 16; dependent checker (`D`) stops at `=` (`E31`) in `R162`, `P06a`, `P06b`.
 
-The draft's examples for R158, R161 and R165 broke
-[chapter 2](../../spec/02-language.md#labels-spread-and-assignment). These
-cases have an example in the next dialect instead, and the laws R161 and
-R165 say what chapter 2 does:
+Three draft examples contradicted [Chapter 2](../../spec/02-language.md#labels-spread-and-assignment) and were updated to next-dialect examples (with `R161` and `R165` aligned to Chapter 2):
 
-| Case | ID | The draft's example | Example now |
+| Case | ID | Draft example | Current example |
 | --- | --- | --- | --- |
-| TYP.PROD.001 | R158 | `()` asks connect for its defaults | The labels of one record. A bare `()` remains unit ([chapter 7](../../spec/07-defaults.md#expected-record-type)) |
-| TYP.PROD.004 | R161 | Fields out of declaration order are accepted | The trace of fields in declaration order |
-| TYP.PROD.010 | R165 | A bare `x` reads as `x = x` | A bare `x` for a labeled field is rejected |
+| `TYP.PROD.001` | `R158` | `()` requests `connect` defaults | Labels of one record; bare `()` stays unit ([Chapter 7](../../spec/07-defaults.md#expected-record-type)) |
+| `TYP.PROD.004` | `R161` | Out-of-order fields accepted | Trace of fields in declaration order |
+| `TYP.PROD.010` | `R165` | Bare `x` means `x = x` | Bare `x` for a labeled field rejected |
 
-R160's anonymous product keeps its observation under the current rules.
-[Programs](../../../../tests/next/rules/products/transcript.txt) show both
-sides of the other three, and suite 39 those of R161 and R165:
-[ordered](../../../../tests/compiler/defaults/cases/ordered.lyr) is
-accepted, [reversed](../../../../tests/compiler/defaults/cases/reversed.lyr)
-is `rejected type@160` and
-[bare_names](../../../../tests/compiler/defaults/cases/bare_names.lyr)
-`rejected type@154`. The next checker also rejects a repeated label in a product
-literal, `let p := (x := u32 1, x := u32 2)`, as `scope@22`, an unknown
-field as `type@91` and a missing required one as `type@66`, and accepts
-`(a := u32 1, b := u32 2)`, so R162, R163, R164 and P06 have controls in
-the next dialect. There a product of one field needs its trailing comma:
-`(x := u32 42,)` is accepted and `(x := u32 42)` stays
-`unsupported tree@0`, while chapter 2 says only that a trailing comma
-can mark a singleton.
+`R160` keeps its anonymous-product observation. Controls exist in [`transcript.txt`](../../../../tests/next/rules/products/transcript.txt) and suite 39: [`ordered.lyr`](../../../../tests/compiler/defaults/cases/ordered.lyr) passes, [`reversed.lyr`](../../../../tests/compiler/defaults/cases/reversed.lyr) fails `rejected type@160`, and [`bare_names.lyr`](../../../../tests/compiler/defaults/cases/bare_names.lyr) fails `rejected type@154`. Next checker also has controls for `R162`–`R164` and `P06`: accepts `(a := u32 1, b := u32 2)`, rejects `let p := (x := u32 1, x := u32 2)` (`scope@22`), unknown field (`type@91`), and missing required field (`type@66`). Single-field products currently require a trailing comma in next (`(x := u32 42,)` passes; `(x := u32 42)` gives `unsupported tree@0`), whereas Chapter 2 says only that a trailing comma can mark a singleton.
 
 ## Updates
 
-The laws R172–R188 finish chapter 2's section: spread names, overrides,
-competing sources, ownership, privacy, forwarding and dependent lengths
-joined spreads.lyr, and simultaneous assignment's snapshot, order,
-failure, shape, invariants, swaps, aliasing, capacity, storage and
-atomicity form assignment.lyr. Each source had one ID, and the current
-rules agree with every observation, read with the next dialect's `:=`
-for the draft's `=`. Chapter 2 orders the right sides left to right,
-chapter 21 keeps capacity apart from initialized length and chapter 25
-keeps an ordinary assignment a move or copy, which needs no heap for
-R187's swap. Chapter 25 forbids a whole temporary only for a direct
-initializer such as `box.init`, so R177's forwarding for a plain spread
-comes from the rule index. The literal adapter answers
-`unsupported` for all seventeen. With `D` the dependent checker stops at
-R174's first field (E31) and at R185's first semicolon (E30). The next
-parser reads `(..a, ..b)` and `(p, q) := (q, p);`, but the next checker
-leaves a spread unsupported (`expression`) and stops at `mut` before any
-assignment, so neither concept has a next-dialect control yet.
+Laws `R172`–`R188` (1 ID each) joined `TYP.PROD` `spreads.lyr` (spread names, overrides, conflicts, ownership, privacy, forwarding, dependent lengths) and `assignment.lyr` (simultaneous assignment snapshot, order, failure, shape, invariants, swaps, aliasing, capacity, storage, atomicity). All match current rules (reading `:=` for draft `=`; Chapter 2 orders RHS left-to-right, Chapter 21 separates capacity from initialized length, Chapter 25 keeps assignment a move/copy so `R187` swaps without heap; `R177` plain-spread forwarding comes from the rule index since Chapter 25 restricts no-temporary guarantees to direct initializers like `box.init`). Literal adapter: `unsupported` for all 17; dependent checker (`D`) stops at `R174` first field (`E31`) and `R185` semicolon (`E30`). Next parser accepts `(..a, ..b)` and `(p, q) := (q, p);`, but next checker rejects spreads (`unsupported expression`) and `mut`.
 
 ## Scale and range
 
-The rule index files R139, R140 and R141 under values and computation,
-but chapter 14 states them, so they joined RUN.NUM: R139's fixed scale
-beside the other output precision laws in approximation.lyr, R140's range
-in widths.lyr and R141's two instantiations of `1 / 3` beside the
-rational default in exact.lyr. Each source had one ID. No chapter names
-R140's `parse_as`; chapter 14 states its range rule for literals, which
-the case applies to parsed text. The literal adapter answers
-`unsupported` for all three. With `D` the dependent checker stops at
-R141's slash (E30). The next checker accepts `let third := 1 / 3` and
-[third.lyr](../../../../tests/next/rules/numbers/third.lyr) uses it at three types. R122, the dispatch of known dictionaries, joined
-TYP.SPEC under [Ownership](#ownership), since chapter 9 states it.
+Laws `R139`–`R141` (1 ID each, Chapter 14) joined `RUN.NUM`: `approximation.lyr` (`R139` fixed scale), `widths.lyr` (`R140` range; no chapter names `parse_as`, applying Chapter 14's literal range rule to parsed text), and `exact.lyr` (`R141` two instantiations of `1 / 3`). Literal adapter: `unsupported` for all 3; dependent checker (`D`) stops at `/` in `R141` (`E30`). Next checker accepts `let third := 1 / 3` and [`third.lyr`](../../../../tests/next/rules/numbers/third.lyr) uses it at 3 types. `R122` joined `TYP.SPEC` under [Ownership](#ownership).
 
 ## Costs
 
-The rule index files R043–R048 under metaprogramming and staging, but
-they state costs and termination, so they form RUN.COST: divergence,
-mutual tail calls and tail construction in recursion.lyr, and an unmet
-stack limit, peak against cumulative allocation and the query algebra
-in budgets.lyr. Each source had one ID. Chapter 8 lets uncertified
-recursion carry `diverge`, and chapters 21 and 31 state the budgets
-exactly: sixteen cumulative bytes and eight peak bytes for two steps of
-eight, sequential sums, the largest branch, and rejection of a hard
-limit that cannot be justified. Two observations are the laws' alone:
-chapter 31 gives tail position no credit and asks the final image for
-evidence of stack reuse, so R044's constant stack is no promise of the
-current chapters, and chapter 25 forbids staging allocations only for a
-promised direct initializer, so R045's zero auxiliary allocations for a
-plain `map` is none either.
+Laws `R043`–`R048` (1 ID each) formed `RUN.COST`: `recursion.lyr` (divergence, mutual tail calls, tail construction) and `budgets.lyr` (unmet stack limit, peak vs cumulative allocation — 16 cumulative vs 8 peak bytes for two 8-byte steps, sequential sums, max branch, hard-limit rejection). Chapters 8, 21, and 31 match except two rule-index-only promises: Chapter 31 requires final-image evidence for stack reuse (`R044` constant stack is not promised), and Chapter 25 limits zero-staging guarantees to promised direct initializers (`R045` zero auxiliary allocations for plain `map` is not promised).
 
-The literal adapter answers `unsupported` for all six. The next group
-filter observes R043's rule on its next-dialect spelling: without a
-written signature, `let forever := | (x : u32) : u32 -> forever x` is
-`accepted diverge forever`, while `let forever : u32 -> u32 := | x ->
-forever x` asks to be total and is `rejected termination@37`. The next
-checker then leaves the accepted group `unsupported recursion@4`, and no
-stage measures a stack, allocation or query budget yet.
+Literal adapter: `unsupported` for all 6. Next group filter checks `R043`: unannotated `let forever := | (x : u32) : u32 -> forever x` returns `accepted diverge forever`, while annotated `let forever : u32 -> u32 := | x -> forever x` returns `rejected termination@37`. Next checker leaves the accepted group `unsupported recursion@4`; no stage measures stack/allocation/query budgets yet.
 
 ## Allocation
 
-The rule index's allocation and address laws R013–R020 follow chapter
-21's placement and costs, so they form MEM.ALLOC: the caller's region,
-exhaustion and initialization in regions.lyr, pinned handles and local
-pins in pins.lyr, and awaiting and cancelling futures in futures.lyr.
-R018 and R019 name the same bytes, `t.await`, but differ in context and
-observation, so they stay two cases with one digest. The other sources
-had one ID each. Chapter 21 states R013, R014 and R016–R019, chapter 25
-adds that a full arena never retries on the heap, and chapter 29 never
-retries parent cancellation (R020). R015 boxes `large ()`, and chapter
-21 promises direct initialization only for `box.init`, so its zero
-full-size temporaries are the law's alone. The literal adapter answers
-`unsupported` for all eight, the compiler adapter has no scenario
-setup, and the next checker rejects `box` as `scope`, so none is checked
-for its rule yet.
+Laws `R013`–`R020` (Chapters 21, 25, 29) formed `MEM.ALLOC`: `regions.lyr` (caller region, exhaustion — full arenas never fall back to heap — initialization), `pins.lyr` (pinned handles, local pins), and `futures.lyr` (awaiting/cancelling; parent cancellation never retries, `R020`). `R018` and `R019` share bytes `t.await` with distinct contexts/observations (2 cases, 1 digest). `R015` (zero full-size temporaries when boxing `large ()`) is law-only since Chapter 21 promises direct init only for `box.init`. Literal adapter: `unsupported` for all 8; next checker rejects `box` as `scope`.
 
 ## Effects
 
-The rule index's effects and public contracts R049–R060 split by
-concept. Operations, resolution, composition, bounds, partial signatures
-and local mutation (R049, R053–R057) and the three handler laws R050–R052
-follow chapter 21's effects and handlers, so they form EFF.HANDLE.
-R058–R060 state what definitional equality may use, a pure
-interpretation of local state, no unfolding of an opaque export and no
-simplifier rule, so they form TYP.CONV. Each source had one ID. The
-literal adapter answers `unsupported` for all twelve, and with `D` the
-dependent checker stops at R056's result type `()` (E31) and R057's
-effect slash (E30).
+Laws `R049`–`R060` (1 ID each) split into `EFF.HANDLE` (`R049`–`R057`: operations, handlers, resolution, composition, bounds, partial signatures, local mutation — Chapter 21) and `TYP.CONV` (`R058`–`R060`: definitional equality — pure local-state interpretation, no unfolding opaque exports, no simplifier rules). Literal adapter: `unsupported` for all 12; dependent checker (`D`) stops at `()` (`E31`, `R056`) and `/` (`E30`, `R057`).
 
-The draft's example for R056 inferred stdout for
-`let f : int -> unit = | n -> print n`. The next checker's
-[contract](../../../elaborate/effects.md) gives a function type in a
-signature exactly the effects it names and lets only a clause infer them,
-and [chapter 9](../../spec/09-types.md) says so now. The law and its case
-follow. [effects_of_clause](../../../../tests/next/rules/types/effects_of_clause.lyr)
-and [effects_of_signature](../../../../tests/next/rules/types/effects_of_signature.lyr)
-show both sides.
+Draft `R056` inferred `stdout` for `let f : int -> unit = | n -> print n`. Per the next checker's [effects contract](../../../elaborate/effects.md) and [Chapter 9](../../spec/09-types.md), function signatures carry exact named effects and only clauses infer effects; `R056` and its case were updated, with controls in [`effects_of_clause.lyr`](../../../../tests/next/rules/types/effects_of_clause.lyr) and [`effects_of_signature.lyr`](../../../../tests/next/rules/types/effects_of_signature.lyr).
 
 ## Memory
 
-The rule index files R069–R072 under proofs and patterns and R073–R083
-under borrows and memory, but chapter 21 states all fifteen nearly word
-for word. Places, disjointness, reservations, argument positions, last
-use, reborrows and disjoint access sets follow its usage and lifetime,
-so they form MEM.BORROW. Provenance, element offsets, alignment,
-initialization, foreign layout, byte order, bit fields and volatile
-reads follow its places, bits and raw memory, so they form MEM.RAW, in
-pointers.lyr and representation.lyr. Each source had one ID, and every
-observation agrees with the current rules. All but R081 are scenarios
-whose setup is prose, so neither compiler pipeline reads them, and the
-literal adapter answers `unsupported` for all fifteen. R061–R068
-followed in [Proofs and patterns](#proofs-and-patterns).
+Laws `R069`–`R083` (1 ID each, Chapter 21) formed `MEM.BORROW` (places, disjointness, reservations, argument positions, last use, reborrows, disjoint access sets) and `MEM.RAW` (`pointers.lyr`, `representation.lyr`: provenance, offsets, alignment, initialization, foreign layout, byte order, bit fields, volatile reads). All match current rules; all but `R081` are prose scenarios; literal adapter: `unsupported` for all 15. `R061`–`R068` moved under [Proofs and patterns](#proofs-and-patterns).
 
 ## Ownership
 
-The rule index's usage and ownership laws follow chapter 21's usage and
-lifetime, so eleven of them form MEM.OWN: duplication, drops, exclusive
-arms and guarded moves in moves.lyr, captures and one-shot closures in
-closures.lyr, and partial moves, fallible close, scoped cleanup and
-escaping references in cleanup.lyr. R003 erases bounds evidence and
-R122 dispatches a known dictionary, which chapter 9 states together:
-"Specialize known dictionaries and remove unused evidence." They form
-TYP.SPEC. Each source had one ID, and every observation agrees with the
-current rules; R008's guard follows chapter 2, where only a successful
-guard commits moves. The literal adapter answers `unsupported` for all
-thirteen. R001 and R002 observe inferred requirements, which neither
-compiler pipeline reads, the rest are scenarios, and the next checker
-leaves a product result such as `(u32, u32)` unsupported, so no stage
-checks these rules yet.
+Eleven usage/ownership laws (Chapter 21; `R008` guard follows Chapter 2 where only successful guards commit moves) formed `MEM.OWN`: `moves.lyr` (duplication, drops, exclusive arms, guarded moves), `closures.lyr` (captures, one-shot closures), and `cleanup.lyr` (partial moves, fallible close, scoped cleanup, escaping references). `R003` (erase bounds evidence) and `R122` (dispatch known dictionary) formed `TYP.SPEC` per Chapter 9 ("Specialize known dictionaries and remove unused evidence."). All 13 have 1 ID each, match current rules, and return `unsupported` in the literal adapter (`R001`–`R002` observe inferred requirements; next checker leaves product results like `(u32, u32)` unsupported).
 
 ## Tasks
 
-The concurrency laws R021–R026 follow chapter 21's sharing and
-asynchronous work and chapter 29's commitment, so they form EFF.TASK:
-pending captures, race cleanup, ordered attempts, scoped children, a
-migrating executor and rc inside a product. R032 and R033 multiply
-matrices, which chapter 14's library constructions state, so they
-joined RUN.NUM beside R111 and R138; they name the same bytes, `matmul
-a b`, under a static and a dynamic setup, so they stay two cases with
-one digest. The other sources had one ID each, and every observation
-agrees with the current rules.
-
-R026's source, `let state := (value : rc int,)`, binds with `:=`, so
-the reader now also takes `dialect := next` and refuses any other
-dialect by line. The next parser and group filter accept that source,
-and the next checker stops at `rc int` (`unsupported type@22`). The
-literal adapter answers `unsupported` for all eight.
+Laws `R021`–`R026` (Chapters 21 & 29) formed `EFF.TASK` (pending captures, race cleanup, ordered attempts, scoped children, migrating executor, `rc` in a product). `R032` and `R033` (matrix multiply, Chapter 14) joined `RUN.NUM` beside `R111` and `R138` (sharing bytes `matmul a b` under static vs dynamic setup -> 2 cases, 1 digest). All 8 agree with current rules and return `unsupported` in the literal adapter. `R026` (`let state := (value : rc int,)`) introduced `dialect := next` in the reader (rejecting unknown dialects by line); next parser and group filter accept it, and next checker stops at `rc int` (`unsupported type@22`).
 
 ## Dictionaries
 
-R027–R031 resolve, derive and specialize dictionaries, so they joined
-TYP.SPEC: derivation, an imported alternative and a local dictionary
-for a foreign pair in dictionaries.lyr, which chapter 9 states nearly
-word for word, and a static branch on a type description and
-guaranteed CPU features in specialization.lyr beside R003 and R122. No
-chapter states R030's static branch, and chapter 36 only lets a board
-descriptor name the CPU and its features, so R030's first arm and
-R031's absent runtime probe are the laws' alone. Each source had one
-ID. The literal adapter answers `unsupported` for all five, which are
-scenarios whose setup is prose. R034–R036, refinement, search and
-tactics, followed with R061–R068.
+Laws `R027`–`R031` (1 ID each, prose scenarios) joined `TYP.SPEC`: `dictionaries.lyr` (derivation, imported alternative, local dictionary for foreign pair — Chapter 9) and `specialization.lyr` beside `R003`/`R122` (static branch on type description, guaranteed CPU features). `R030`'s static branch and `R031`'s absent runtime probe are law-only (Chapter 36 only lets board descriptors name CPU/features). Literal adapter: `unsupported` for all 5. `R034`–`R036` moved next.
 
 ## Proofs and patterns
 
-Refinement, search and tactics (R034–R036) and linear transport,
-reflection and NaN equality (R061, R063, R064) state what evidence and
-conversion accept, so they form TYP.PROOF in proofs.lyr: chapter 9's
-propositions and equality, chapter 27's checked transport, by which a
-mathematical equivalence alone preserves no runtime resource, chapter
-40's refusal to analyze arbitrary inhabitants of type, and chapter 14's
-note that IEEE comparison with NaN differs from path reflexivity. R062's
-size of a concrete representation joined MEM.RAW, and the guard and
-pattern laws R065–R068 joined RUN.EVAL's clauses.lyr: a positive guard's
-evidence, guards that cover no input by themselves, a failed extractor
-and a prism round trip, as chapters 2 and 6 state them. Each source had
-one ID, and every observation agrees with the current rules. The literal
-adapter answers `unsupported` for all eleven. This finishes the rule
-index's groups of concurrency and derivation and of proofs and
-patterns.
+Laws `R034`–`R036` (refinement, search, tactics) and `R061`, `R063`, `R064` (linear transport, reflection, NaN equality) formed `TYP.PROOF` `proofs.lyr` (Chapters 9, 27 — mathematical equivalence preserves no runtime resource — 40, and 14 — IEEE NaN comparison differs from path reflexivity). `R062` (concrete representation size) joined `MEM.RAW`. `R065`–`R068` joined `RUN.EVAL` `clauses.lyr` (positive guard evidence, guards give no coverage, failed extractor, prism round trip — Chapters 2 & 6). All 11 match current rules and return `unsupported` in the literal adapter, completing the concurrency/derivation and proofs/patterns groups.
 
 ## Grammars
 
-The rule index's syntax scope laws R241–R256 follow chapter 2's
-operators and extension scopes, so they form SYN.GRAMMAR: introduction,
-visibility, scope exit and re-export in scope.lyr, hygiene, expansion
-types, origins, rename, free references and inspection in expansion.lyr,
-and embedding, ambiguity, invalidation, formatting and agreement in
-parsing.lyr. Chapter 2 states all but two nearly word for word, and
-chapter 32's editing and conformance supplies the rest: formatting
-requires idempotence (R252) and rename follows resolved identity (R251).
-R249 and R256 name the same bytes, `sql "select a"`, under different
-setups and observations, so they stay two cases with one digest; R250
-keeps its `${id}`, which a raw string preserves. The other sources had
-one ID each, and every observation agrees with the current rules. The
-literal adapter answers `unsupported` for all sixteen, which are
-scenarios whose setup is prose.
+Laws `R241`–`R256` (Chapter 2; plus Chapter 32 for idempotent formatting `R252` and resolved-identity rename `R251`) formed `SYN.GRAMMAR`: `scope.lyr` (introduction, visibility, scope exit, re-export), `expansion.lyr` (hygiene, expansion types, origins, rename, free refs, inspection), and `parsing.lyr` (embedding, ambiguity, invalidation, formatting, agreement). `R249` and `R256` share bytes `sql "select a"` under different setups (2 cases, 1 digest); `R250` preserves `${id}` via raw string. All 16 match current rules (prose scenarios; literal adapter: `unsupported`).
 
-The syntax extension runtime laws R257–R269 joined SYN.GRAMMAR in
-runtime.lyr: shared checking, isolation at the delimiter, optional
-completion, first-class parsers, build effects, reproduction, capture
-by spelling, forged nodes, nested origins, observed settings, recovery,
-completion budgets and fragment order. Chapter 2's operators and
-extension scopes state them, with chapter 9's ban on untracked host
-effects during build evaluation for R261. Each source had one ID, and
-every observation agrees with the current rules. The literal adapter
-answers `unsupported` for all thirteen. This finishes the rule index's
-syntax extension groups.
+Laws `R257`–`R269` (1 ID each, Chapter 2; plus Chapter 9 ban on untracked build host effects for `R261`) joined `SYN.GRAMMAR` `runtime.lyr` (shared checking, delimiter isolation, optional completion, first-class parsers, build effects, reproduction, spelling capture, forged nodes, nested origins, observed settings, recovery, completion budgets, fragment order). All 13 match current rules (literal adapter: `unsupported`), completing syntax-extension groups.
 
 ## Operators
 
-The rule index's names and operators R226–R240 form SYN.OP: scripts,
-arrow glyphs and NFC identifiers in names.lyr, which chapter 3's tokens
-and source spans state; chains, precedence, mixfix, associativity,
-transitivity, cycles, unrelated operators and selective imports in
-precedence.lyr; and partial application, overloading, recovery and
-formatting in resolution.lyr, which chapter 2's operators and extension
-scopes and chapter 32's idempotent formatting state. Each source had one
-ID, and every observation agrees with the current rules. The contexts
-of R230, R233, R235 and R236 name `⊗` and `⊕`, so plain strings now
-hold well-formed UTF-8 too, and a malformed sequence in one stops the
-reader at its line (`precedence.lyr:32: expected the end of a plain
-string`). The literal adapter answers `unsupported` for all fifteen.
-The syntax README's links to R229 and R232 follow the cases.
+Laws `R226`–`R240` (1 ID each) formed `SYN.OP`: `names.lyr` (scripts, arrow glyphs, NFC identifiers — Chapter 3), `precedence.lyr` (chains, precedence, mixfix, associativity, transitivity, cycles, unrelated ops, selective imports), and `resolution.lyr` (partial application, overloading, recovery, formatting — Chapters 2 & 32). All 15 match current rules (literal adapter: `unsupported`). Contexts of `R230`, `R233`, `R235`, `R236` use `⊗`/`⊕`, so plain strings now accept valid UTF-8 and reject malformed sequences by line (`precedence.lyr:32: expected the end of a plain string`). Syntax README links to `R229`/`R232` were updated.
 
 ## Pairs
 
-Four of the six pairs left joined the families of their rules: P07's
-refl over equal and unequal numerals in TYP.PROOF, P14's wildcard
-against a lone clause for 0 in RUN.EVAL beside R066's coverage, P16's
-bool against a numeral in SYN.LIT's ranges, and P18's left operand
-against a wildcard argument in SYN.OP beside R237. Each half had its
-own bytes, and both halves of each pair agree with the current rules.
-The literal adapter answers `unsupported` for all eight. P08, an array
-of two elements at lengths 2 and 3, and P17, nat at type 0 and type 1,
-stay in tests/cases: chapter 9 states them under levels and dependent
-terms, which the levels work owns.
+Four remaining pairs joined their rule families (8 halves, all matching current rules; literal adapter: `unsupported`): `P07` (`refl` on equal/unequal numerals -> `TYP.PROOF`), `P14` (wildcard vs lone `0` clause -> `RUN.EVAL` beside `R066`), `P16` (`bool` vs numeral -> `SYN.LIT` `ranges.lyr`), and `P18` (left operand vs wildcard arg -> `SYN.OP` beside `R237`). `P08` (length-2 array at 2 vs 3) and `P17` (`nat` at `type 0` vs `type 1`, Chapter 9) stayed in `tests/cases` for the levels work.
 
 ## Quotation
 
-Sixteen of the rule index's strings and interpolation laws joined
-SYN.LIT: borrowing, ownership, C strings and the three lengths of a
-grapheme in text.lyr; scalar and byte escapes, empty quotes, an unknown
-escape and decoded spans in escapes.lyr; and SQL parameters, piped,
-streamed, plain and nested holes, static concatenation and separators
-in interpolation.lyr. Chapter 14's text representations and quotation
-and interpolation state each of them; R212's source is that chapter's
-own example. Each source had one ID, and every observation agrees with
-the current rules. The literal adapter still reproduces R207 from its
-decoded source and answers `unsupported` for the other fifteen. Six
-laws stay in tests/cases until the reader decodes them: R204's lone ff
-byte, the escaped values of R214 and R219, and R215, R217 and R218,
-whose sources hold three quotes in a row.
+Sixteen string/interpolation laws (Chapter 14; `R212` is Chapter 14's example) joined `SYN.LIT`: `text.lyr` (borrowing, ownership, C strings, 3 grapheme lengths), `escapes.lyr` (scalar/byte escapes, empty quotes, unknown escape, decoded spans), and `interpolation.lyr` (SQL params, piped/streamed/plain/nested holes, static concat, separators). All match current rules; literal adapter reproduces `R207` and returns `unsupported` for the other 15. Six laws initially stayed in `tests/cases` (`R204` lone `0xff`, `R214`/`R219` escaped values, `R215`/`R217`/`R218` triple quotes).
 
 ## Validation
 
-The rule index's low-level validation laws R084–R095 form MEM.CHECK:
-atomic orders, lane arithmetic, lane masks and assembly outputs in
-machine.lyr, address spaces, calling conventions, C layout and the
-unsafe boundary in boundaries.lyr, and model-checked accesses and
-generated inputs in models.lyr. Chapters 21, 14, 35 and 23 state nine of
-them. Three are the laws' alone: no chapter states R086's lane count
-rule, R094's fitting generated inputs or R095's shrinking. R092 and
-R093 name the same bytes, `unsafe (ptr.write p 1)`, under different
-setups and observations, so they stay two cases with one digest. The
-other sources had one ID each. The literal adapter answers
-`unsupported` for all twelve, which are scenarios or expressions without
-a literal value. This leaves six laws in tests/cases, besides P08, P17
-and the boundary families.
+Laws `R084`–`R095` formed `MEM.CHECK`: `machine.lyr` (atomic orders, lane arithmetic/masks, asm outputs), `boundaries.lyr` (address spaces, calling conventions, C layout, unsafe boundary), and `models.lyr` (model-checked accesses, generated inputs). Chapters 21, 14, 35, and 23 state 9 of them; `R086` (lane count), `R094` (fitting generated inputs), and `R095` (shrinking) are law-only. `R092` and `R093` share bytes `unsafe (ptr.write p 1)` under distinct setups (2 cases, 1 digest). Literal adapter: `unsupported` for all 12.
 
 ## Quotes
 
-Five of those six joined SYN.LIT in quotes.lyr: R214's `raw "\n${x}"`
-and R219's `raw "\d+"` keep their backslashes and markers, R217 keeps
-the line break between its lines, R215 loses the closing indentation and
-keeps the relative one, and R218's four quotes enclose a run of three.
-Chapter 14's quotation and interpolation states each of them, and the
-next lexer's `syntax_contents` decodes each source to its expected text,
-as [contents.lyr](../../../../tests/compiler/syntax/contents.lyr) checks
-too. The reader now takes a delimiter of three or more quotes and raw
-values, so the sources of R215, R217 and R218 keep their bytes inside
-four and five quotes, and the values with line breaks, quotes,
-backslashes and dollar signs read as raw strings. A run as long as the
-delimiter inside a raw string, fewer than three quotes after `raw`, a
-raw text in a trace and a raw string without its closing line each stop
-the reader at their line. Each source had one ID, and the literal
-adapter answers `unsupported` for all five. Of the laws, only R204 stays
-in tests/cases, besides P08, P17 and the boundary families.
+Laws `R214`, `R215`, `R217`, `R218`, `R219` (Chapter 14; verified by next lexer's `syntax_contents` and [`contents.lyr`](../../../../tests/compiler/syntax/contents.lyr)) joined `SYN.LIT` `quotes.lyr`: `raw "\n${x}"` (`R214`), `raw "\d+"` (`R219`), preserved line break (`R217`), stripped closing indentation (`R215`), and four quotes enclosing three (`R218`). The reader now supports >= 3-quote delimiters and `raw` values (rejecting runs >= delimiter length, `< 3` quotes after `raw`, raw text in traces, and unclosed raw strings by line). Literal adapter: `unsupported` for all 5.
 
 ## Boundary families
 
-The boundary families C, F, N, I, T, U and X moved whole, each into the
-shards of its rule. Each case has a boundary ID alone, and each source
-had one ID. None is pending: the checks job's literal adapter reproduces
-every one from the decoded sources, and a copy with one wrong
-expectation fails, as `C000080 FAIL observation mismatch` shows for c2
-81 of `\u{80}`, `N1258` for an accepted `let n : i8 := 128`, `I1053`
-for `div (-128) (3)` truncated to -42, `U127` for `(u8 127) + 1` read
-as the signed -128 and `X128` for `bytes "\x80"` written as the UTF-8 c2
-80 of U+0080.
+Boundary families `C`, `F`, `N`, `I`, `T`, `U`, `X` moved whole (1 ID each, none pending). The literal adapter reproduces every case and catches mutations (verified via `C000080 FAIL observation mismatch` on `c2 81` for `\u{80}`, `N1258` on `let n : i8 := 128`, `I1053` on `div (-128) (3)` = `-42`, `U127` on `(u8 127) + 1` = `-128`, `X128` on `bytes "\x80"` = `c2 80`):
 
-- C, the 17 scalar escapes of bytes literals, joined SYN.LIT in
-  scalars.lyr. As chapter 3's literals state, a scalar up to `\u{7f}`
-  writes one byte, up to `\u{7ff}` two, up to `\u{ffff}` three and up to
-  `\u{10ffff}` four, while the surrogates `\u{d800}` to `\u{dfff}` and
-  `\u{110000}` name no scalar and are rejected. The cases sit at the ends
-  of these ranges.
-- F, the IEEE patterns that `bits` reads of zero, 1.5, 0.1, 16777217,
-  -3.125, 1e-40 and 1e-5 at f32 and f64 and of negative zero at f32,
-  joined RUN.NUM in floats.lyr beside R155, whose source F64_1 already
-  named. Chapter 14 rounds a literal directly to its destination with
-  ties to even, so 16777217 becomes 16777216 at f32, 1e-40 is subnormal
-  there, and negative zero keeps its sign bit. The floats header keeps
-  its four lines, so the anchors into floats.lyr hold.
-- N, `let n : T := v` at the least and greatest values of each integer
-  width from 8 to 128 bits, their inner neighbors and one past either
-  end, joined SYN.LIT in signed.lyr and unsigned.lyr. Chapter 14 checks
-  the sign-sensitive value against the destination's range. The sources
-  bind with `:=`, so they are `dialect := next`.
-- I, `div`, `mod`, `quot` and `rem` of the dividends -128, -17, -7, -1,
-  0, 1, 7, 17 and 127 by the divisors -7, -3, -1, 1, 3 and 7, joined
-  RUN.NUM in five shards named for the signs of the operands. Chapter 16
-  rounds the quotient of div down and truncates that of quot, so the two
-  pairs differ only where the signs differ and the division is inexact.
-  The comment above each operand pair derives its four values. The
-  operands are unconstrained whole numbers, so `div (-128) (-1)` is 128
-  at arbitrary precision, while R130 keeps -128 at i8.
-- T, `let s : str := "\xHH"` for each octet from 00 to ff, joined SYN.LIT in
-  eight shards named for the hex range, from text_octets_00_1f.lyr to
-  text_octets_e0_ff.lyr. Chapter 3 keeps `\xHH` for bytes literals and
-  rejects it in an ordinary text for every octet, so each case is
-  rejected, also for the octets of ASCII that a text holds as they are.
-  The sources bind with `:=`, so they are `dialect := next`. When the
-  slice moved, the runner's [compiler adapter](../../../../tests/corpus/README.md#compiler-adapter)
-  `next` passed all 256: the next checker answers `rejected literal@16`,
-  at the backslash, and a copy that expects T065 to be accepted fails with
-  `T065 FAIL observation mismatch`. `"a"`, `"\u{41}"` and `"\0"` in their
-  place are accepted. This leaves R204, P08 and P17 in tests/cases.
-- U, `(u8 n) + 1` for each n from 0 to 254, joined RUN.NUM in eight
-  shards named for the hex range of n, from byte_successors_00_1f.lyr to
-  byte_successors_e0_fe.lyr. Chapter 14 reduces unsigned addition modulo
-  two to the width, so each of these successors is exact, and only
-  U255's `(u8 255) + 1`, which shares addition.lyr with R096, wraps to
-  zero. The cases carry no comments: the header of each shard states the
-  rule, and the source and value of each case show the rest.
-- X, `bytes "\xHH"` for each octet from 00 to fe, joined SYN.LIT in eight
-  shards named for the hex range, from byte_escapes_00_1f.lyr to
-  byte_escapes_e0_fe.lyr, beside X255 and R203 in bytes.lyr. Chapter 3
-  keeps `\xHH` for bytes literals, and chapter 14 decodes it as one
-  octet, so each case writes its octet alone, even the continuations and
-  leads of UTF-8 and the octets that UTF-8 never uses, which the shard
-  headers name.
+- **`C` (17 scalar escapes -> `SYN.LIT` `scalars.lyr`):** Chapter 3 boundaries for 1/2/3/4-byte UTF-8 (`\u{7f}`, `\u{7ff}`, `\u{ffff}`, `\u{10ffff}`) and rejected surrogates `\u{d800}`..`\u{dfff}` and `\u{110000}`.
+- **`F` (IEEE `bits` patterns -> `RUN.NUM` `floats.lyr` beside `R155`/`F64_1`):** `0`, `1.5`, `0.1`, `16777217` (rounds ties-to-even to `16777216` at `f32`), `-3.125`, `1e-40` (`f32` subnormal), `1e-5` at `f32`/`f64`, and `-0.0` at `f32` (Chapter 14). Header keeps 4 lines so anchors hold.
+- **`N` (`let n : T := v` -> `SYN.LIT` `signed.lyr`, `unsigned.lyr`):** Min, max, inner neighbors, and one past either end for 8–128-bit integers (`dialect := next`, Chapter 14).
+- **`I` (`div`, `mod`, `quot`, `rem` -> `RUN.NUM`, 5 sign-named shards):** Dividends `-128, -17, -7, -1, 0, 1, 7, 17, 127` by divisors `-7, -3, -1, 1, 3, 7`. Chapter 16 floors `div` and truncates `quot` (differing only on inexact mixed-sign pairs). Unconstrained precision makes `div (-128) (-1) = 128` (vs `R130` `-128` at `i8`).
+- **`T` (`let s : str := "\xHH"`, `00`..`ff` -> `SYN.LIT` `text_octets_00_1f.lyr`..`text_octets_e0_ff.lyr`):** `dialect := next`; Chapter 3 rejects `\xHH` in text literals even for ASCII. [Compiler adapter](../../../../tests/corpus/README.md#compiler-adapter) `next` passed all 256 (`rejected literal@16`; expecting `T065` accepted fails with `T065 FAIL observation mismatch`; `"a"`, `"\u{41}"`, `"\0"` pass).
+- **`U` (`(u8 n) + 1`, `0`..`254` -> `RUN.NUM` `byte_successors_00_1f.lyr`..`byte_successors_e0_fe.lyr`):** Chapter 14 wraps mod `2^8`, so `0..254` are exact and only `U255` (`addition.lyr` with `R096`) wraps to `0`.
+- **`X` (`bytes "\xHH"`, `00`..`fe` -> `SYN.LIT` `byte_escapes_00_1f.lyr`..`byte_escapes_e0_fe.lyr` beside `X255`/`R203` in `bytes.lyr`):** Chapters 3 & 14 decode `\xHH` as raw single octets, including UTF-8 continuation/lead/invalid octets.
 
 ## Encoding
 
-R204's source is `let x = "`, the byte ff and a quote. Every source byte
-of Lyren belongs to valid UTF-8, so no raw string holds ff, and the
-reader takes a source as a byte literal too: the case says
-`source := bytes "let x = \"\xff\""`. It joined SYN.LIT in text.lyr as
-SYN.LIT.706, beside the other laws of text representations, and keeps
-its rejection, since chapter 3 scans UTF-8 and never repairs invalid
-input. The runner writes the eleven bytes of the deleted
-tests/cases/R204.lyr byte for byte, and the digest of its row checks
-them. A copy that spells the octet as `\xfe` fails that digest, one with
-`\u{ff}` or a hole stops the reader at its line, and
-`\x6Cet x = \x22\xFF\"` writes the same bytes. The literal adapter
-answers `unsupported`, as it did for the file. This leaves P08 and P17
-in tests/cases.
+`R204` (`let x = "`, byte `0xff`, `"`) joined `SYN.LIT` `text.lyr` as `SYN.LIT.706` using byte-literal source syntax `source := bytes "let x = \"\xff\""` (Chapter 3 rejects invalid UTF-8 without repair). The runner emits the exact 11 bytes of deleted `tests/cases/R204.lyr` verified by row digest (`\xfe` fails digest; `\u{ff}` or holes stop the reader by line; `\x6Cet x = \x22\xFF\"` produces identical bytes). Literal adapter: `unsupported`. Only `P08` and `P17` remain in `tests/cases`.

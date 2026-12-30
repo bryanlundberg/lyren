@@ -1,178 +1,89 @@
 # Reference evaluator
 
-This library runs a next-dialect unit that the [next-dialect checker](../elaborate/)
-accepted and observes it from outside the program: each guard entry, the arm each
-guarded match selects, each resource it destroys and where. It is the evaluator that
-[pure guards](../.x/spec/06-guards.md) and the built-in interpreter of [checked
-execution](../.x/spec/30-execution.md) describe, for the checker's fragment. It trusts
-the checker's verdict, so run the checker first.
+Runs a next-dialect unit accepted by the [next-dialect checker](../elaborate/) and
+records guard entries, selected arms, and resource destructions ([pure
+guards](../.x/spec/06-guards.md), [checked execution](../.x/spec/30-execution.md)).
+Trusts the checker's verdict—run the checker first.
 
-Like the checker, the evaluator loads the tree image that the parse filter wrote. It is
-two filters, each one C0 unit, so that running a unit and reporting what it did each
-have room within C0's limits: the run filter `interpret` runs the unit and writes what
-it observed as a trace, and the observer filter `observe` prints that trace in one line.
-The lists [run.files](run.files) and [observe.files](observe.files) name their files.
-Both start with [memory.lyr](memory.lyr). Follow [shared.files](shared.files)
-for the common inputs in order. The [module writer](../modules/README.md)
-lowers [floating formats](words/formats.lyr) and [scalar widths](words/widths.lyr)
-before either filter is built.
-[arena.lyr](arena.lyr) holds the registers, tables, limits, outcomes and value
-records. [numbers.lyr](numbers.lyr) reads integer words from those records.
-[trace.lyr](trace.lyr) records events and lays out what the run leaves for
-the observer. The run filter also uses these files in order.
+## Filter architecture and requests
 
-1. [spelled.lyr](spelled.lyr) compares names of the tree and of the tool, and
-   [values.lyr](values.lyr) makes values, resources, captures and texts with the values
-   of their holes, and wraps integers.
-2. [evaluate.lyr](evaluate.lyr) evaluates names, calls and groups in frames
-   of bindings. [snapshots.lyr](snapshots.lyr) notes what a call of `log`, `print`,
-   `println` or `debug` writes, for `debug` with a copy of the value as it is then.
-3. [facts.lyr](facts.lyr) keeps the declaration that a name denotes, the last
-   name in a chain of type aliases, the binder of a local, the scalar of a type
-   and the value of a numeral. [shapes.lyr](shapes.lyr) does so for a pattern,
-   [calls.lyr](calls.lyr) for a call and [selections.lyr](selections.lyr) for a
-   selection, which the last two then run. [plain.lyr](plain.lyr) keeps what a walk
-   of a whole value found, see [What a run keeps](#what-a-run-keeps).
-4. [frames.lyr](frames.lyr) runs a body in the frame of its call, and a
-   [call in last position](calls.md#calls-in-last-position) in the same frame.
-5. [guards.lyr](guards.lyr) runs matches and their guards, selects the clause that an
-   argument takes, through the guards of its group, and reads the width that a written
-   type names. [lent_patterns.lyr](lent_patterns.lyr) lends the parts that a pattern
-   names with a type `mut t`. An input that is a name alone and a clause without a
-   result have the types that the parse filter took from the signature.
-6. [numerals.lyr](numerals.lyr) tests a numeral pattern against a number and
-   reads the integer scalar that a name spells.
-7. [floats.lyr](floats.lyr) gives a numeral the scalar that a written type
-   names and keeps the literals.
-8. [literals.lyr](literals.lyr) reads the exact value of a numeral and rounds a
-   number to a floating format, see [floats](floats.md). The
-   [generator](../generate/lowering.md) joins this file, too.
-9. [reals.lyr](reals.lyr) runs the operators on floating numbers, and
-   `ieee.equal` and `bits.equal`, and gives the bits of a number.
-   [rationals.lyr](rationals.lyr) runs those on [rationals](../elaborate/fractions.md).
-10. [records.lyr](records.lyr) constructs nominal values, through their
-    constructor clauses or, for a record, field by field, reads fields and
-    drops values. [cells.lyr](cells.lyr) reads and writes cells, and
-    [updates.lyr](updates.lyr) writes [places](#places-that-change), whose contents
-    [exchanges.lyr](exchanges.lyr) replaces and swaps. Those that begin
-    [empty](places.md) are in [empty_places.lyr](empty_places.lyr).
-11. [handlers.lyr](handlers.lyr) finds the handler of a scope `with h (e)` and
-    runs `with attempt (e)`, whose sum of [several
-    failures](../elaborate/results.md#several-failures) [caught_types.lyr](caught_types.lyr)
-    makes.
-12. [requests.lyr](requests.lyr) runs the [operations of a program and their
-    handlers](../elaborate/handlers.md), and [settled.lyr](settled.lyr) what a clause
-    does after the rest.
-13. [storage.lyr](storage.lyr) makes boxes and arenas and runs the scope
-    `with (alloc p) (e)`.
-14. [pointers.lyr](pointers.lyr) runs the members of `ptr`, of which
-    [addresses.lyr](addresses.lyr) has those that derive a pointer, and asks each access
-    of a place that has a pointer or a loan whether it is valid, and
-    [part_places.lyr](part_places.lyr) finds the fields and elements that they name.
-15. [operators.lyr](operators.lyr) runs integer and truth operations. Integers
-    and float significands share [word arithmetic](words/arithmetic.lyr).
-16. [overflow.lyr](overflow.lyr) runs `checked.add`, `overflowing.add` and
-    `saturating.add`, and the same forms of `sub` and `mul`.
-17. [bits.lyr](bits.lyr) and wide.lyr share [word shifts](words/bits.lyr).
-18. [division.lyr](division.lyr) runs `div`, `mod`, `quot` and `rem`.
-19. [wide.lyr](wide.lyr) runs numbers of more than 64 bits, and
-    [quotients.lyr](quotients.lyr) divides them.
-20. [quadruple.lyr](quadruple.lyr) rounds to `float 128` and runs its
-    operators. The [division loop](words/quotient.lyr) takes two normalized
-    significands. [fused.lyr](fused.lyr) runs `fma` for every format.
-21. [roots.lyr](roots.lyr) finds square roots with integers, and
-    [lanes.lyr](lanes.lyr) runs [vectors and masks](operators.md#lanes).
-22. [arrays.lyr](arrays.lyr) makes arrays and reads their elements,
-    [array_copies.lyr](array_copies.lyr) copies them,
-    [stored_arrays.lyr](stored_arrays.lyr) keeps `stack.array` in a sparse
-    16-way trie, unless they are the loans of [array_loans.lyr](array_loans.lyr).
-    [lent_parts.lyr](lent_parts.lyr) finds the temporary that a lent part lies in.
-    [lent_names.lyr](lent_names.lyr) lends a local to a letter or into an option, a
-    result or a sum without a name.
-23. [slices.lyr](slices.lyr) makes the slices `xs[a..b]` and runs `slice.get`.
-24. [locals.lyr](locals.lyr) runs sequences, binds their locals and drops
-    them when they end. An application runs there too, since the input
-    of a pipeline waits for it as a hidden local. `drop x` is one, and
-    `linear x`, which is `x`. Its [pattern](guards.lyr) moves the whole
-    subject to the new name. [retained.lyr](retained.lyr) drops the captures
-    left by a future or a [call of a function that owns them](calls.md).
-25. [sums.lyr](sums.lyr) constructs values of declared sums and gives a
-    payload the widths that its declaration writes.
-26. [results.lyr](results.lyr) makes the values `ok v` and `err x`, `inl v`
-    and `inr x`, and reads the types that `result t e` and `(t | e)` write.
-27. [products.lyr](products.lyr) makes products, names the inputs of a clause,
-    binds the parts of products and records in patterns and takes them out of
-    what a match or a call consumes.
-28. [letters.lyr](letters.lyr) finds the loans that a type letter stands for.
-29. [futures.lyr](futures.lyr) makes clause values and futures with their
-    captures and awaits futures. [joins.lyr](joins.lyr) runs the children
-    of `join` and `race`.
-30. [tasks.lyr](tasks.lyr) runs `with scope (e)` and the tasks that `spawn`
-    gives it. [pauses.lyr](pauses.lyr) leaves a task that gives its
-    [turn](ownership.md#turns-of-tasks) and goes on with it later, and
-    [loops.lyr](loops.lyr) one that waits for a time.
-31. [atomics.lyr](atomics.lyr) runs the operations on atomic cells,
-    [mutexes.lyr](mutexes.lyr) those on a mutex and its guard, and
-    [counts.lyr](counts.lyr) those on [strong and weak
-    handles](../elaborate/sharing.md#strong-and-weak-handles).
-32. [vecs.lyr](vecs.lyr) and [vec_storage.lyr](vec_storage.lyr) run
-    [vecs](storage.md#vecs) and tail guards, [appends.lyr](appends.lyr) appends a slice,
-    [vec_turns.lyr](vec_turns.lyr) moves elements within one and to another, and
-    [general.lyr](general.lyr) runs the general `len`. [features.lyr](features.lyr) answers a
-    test for a [feature of the processor](../elaborate/features.md) with `none`.
-33. [stages.lyr](stages.lyr) evaluates the `comptime` expressions before
-    `main` and writes their values into a tree, see
-    [values at build time](stages.md). [lasting.lyr](lasting.lyr) writes a name for each
-    [owner that lives on](stages.md#owners-that-live-on) after its call.
-34. [extents.lyr](../compiler/layout/extents.lyr) and
-    [layouts.lyr](../elaborate/layouts.lyr) compute the layout of a written
-    type, and [queries.lyr](queries.lyr) answers `mem.size_of`,
-    `mem.align_of` and `mem.offset_of` with them.
-35. [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)
-    decode a literal, and [texts.lyr](texts.lyr) and [octet_texts.lyr](octet_texts.lyr)
-    run the operations of `str` and `string.view` on the
-    [bytes](texts.md#how-a-program-reads-a-text).
-36. [run.lyr](run.lyr) calls `main` and checks that nothing leaked. [watch.lyr](watch.lyr)
-    stops the run for a [debugger](stops.md).
-37. [main.lyr](main.lyr) is the run filter and [written.lyr](written.lyr) its output.
+Split into two C0-sized filters reading the parse filter's tree image: `interpret`
+([run.files](run.files)) runs the unit and emits a binary trace, and `observe`
+([observe.files](observe.files)) formats the trace in one line. Both begin with
+[memory.lyr](memory.lyr) and [shared.files](shared.files) (after [module
+writer](../modules/README.md) lowers [formats.lyr](words/formats.lyr) and
+[widths.lyr](words/widths.lyr)), including [arena.lyr](arena.lyr),
+[numbers.lyr](numbers.lyr), and [trace.lyr](trace.lyr).
 
-For the observer, join [text.lyr](../syntax/text.lyr) and
-[fragments.lyr](../syntax/fragments.lyr) of lyren/syntax, which decode a
-literal as the lexer reads it, then [digits.lyr](digits.lyr), which prints
-integers and counts the observer's work, [observe.lyr](observe.lyr), which
-reports a run in one line, and [report.lyr](report.lyr), the observer
-filter.
+- **`interpret` modules (in join order):**
+  1. *Core & caching:* [spelled.lyr](spelled.lyr), [values.lyr](values.lyr),
+     [evaluate.lyr](evaluate.lyr), [snapshots.lyr](snapshots.lyr),
+     [facts.lyr](facts.lyr), [shapes.lyr](shapes.lyr), [calls.lyr](calls.lyr),
+     [selections.lyr](selections.lyr), [plain.lyr](plain.lyr), [frames.lyr](frames.lyr)
+     ([tail calls](calls.md#calls-in-last-position)), [guards.lyr](guards.lyr),
+     [lent_patterns.lyr](lent_patterns.lyr).
+  2. *Numbers & floats:* [numerals.lyr](numerals.lyr), [floats.lyr](floats.lyr),
+     [literals.lyr](literals.lyr) ([floats.md](floats.md); shared with
+     [generator](../generate/lowering.md)), [reals.lyr](reals.lyr),
+     [rationals.lyr](rationals.lyr) ([fractions.md](../elaborate/fractions.md)),
+     [operators.lyr](operators.lyr) ([arithmetic.lyr](words/arithmetic.lyr)),
+     [overflow.lyr](overflow.lyr), [bits.lyr](bits.lyr) ([bits.lyr](words/bits.lyr)),
+     [division.lyr](division.lyr), [wide.lyr](wide.lyr), [quotients.lyr](quotients.lyr),
+     [quadruple.lyr](quadruple.lyr) ([quotient.lyr](words/quotient.lyr)),
+     [fused.lyr](fused.lyr), [roots.lyr](roots.lyr), [lanes.lyr](lanes.lyr)
+     ([lanes](operators.md#lanes)).
+  3. *Records, handlers, memory:* [records.lyr](records.lyr), [cells.lyr](cells.lyr),
+     [updates.lyr](updates.lyr), [exchanges.lyr](exchanges.lyr),
+     [empty_places.lyr](empty_places.lyr) ([places.md](places.md)),
+     [handlers.lyr](handlers.lyr), [caught_types.lyr](caught_types.lyr) ([several
+     failures](../elaborate/results.md#several-failures)), [requests.lyr](requests.lyr)
+     ([handlers.md](../elaborate/handlers.md)), [settled.lyr](settled.lyr),
+     [storage.lyr](storage.lyr), [pointers.lyr](pointers.lyr),
+     [addresses.lyr](addresses.lyr), [part_places.lyr](part_places.lyr).
+  4. *Collections & binders:* [arrays.lyr](arrays.lyr),
+     [array_copies.lyr](array_copies.lyr), [stored_arrays.lyr](stored_arrays.lyr)
+     (sparse 16-way trie for `stack.array`), [array_loans.lyr](array_loans.lyr),
+     [lent_parts.lyr](lent_parts.lyr), [lent_names.lyr](lent_names.lyr),
+     [slices.lyr](slices.lyr), [locals.lyr](locals.lyr), [retained.lyr](retained.lyr)
+     ([calls.md](calls.md)), [sums.lyr](sums.lyr), [results.lyr](results.lyr),
+     [products.lyr](products.lyr), [letters.lyr](letters.lyr).
+  5. *Concurrency, storage, staging, text, entry:* [futures.lyr](futures.lyr),
+     [joins.lyr](joins.lyr), [tasks.lyr](tasks.lyr), [pauses.lyr](pauses.lyr)
+     ([turns](ownership.md#turns-of-tasks)), [loops.lyr](loops.lyr),
+     [atomics.lyr](atomics.lyr), [mutexes.lyr](mutexes.lyr), [counts.lyr](counts.lyr)
+     ([sharing.md](../elaborate/sharing.md#strong-and-weak-handles)),
+     [vecs.lyr](vecs.lyr), [vec_storage.lyr](vec_storage.lyr),
+     [appends.lyr](appends.lyr), [vec_turns.lyr](vec_turns.lyr),
+     [general.lyr](general.lyr), [features.lyr](features.lyr)
+     ([features.md](../elaborate/features.md)), [stages.lyr](stages.lyr)
+     ([stages.md](stages.md)), [lasting.lyr](lasting.lyr)
+     ([owners](stages.md#owners-that-live-on)),
+     [extents.lyr](../compiler/layout/extents.lyr),
+     [layouts.lyr](../elaborate/layouts.lyr), [queries.lyr](queries.lyr),
+     [text.lyr](../syntax/text.lyr), [fragments.lyr](../syntax/fragments.lyr),
+     [texts.lyr](texts.lyr), [octet_texts.lyr](octet_texts.lyr)
+     ([texts.md](texts.md#how-a-program-reads-a-text)), [run.lyr](run.lyr),
+     [watch.lyr](watch.lyr) ([stops.md](stops.md)), [main.lyr](main.lyr),
+     [written.lyr](written.lyr).
+- **`observe` modules:** [text.lyr](../syntax/text.lyr),
+  [fragments.lyr](../syntax/fragments.lyr), [digits.lyr](digits.lyr),
+  [observe.lyr](observe.lyr), [report.lyr](report.lyr). Both filters must match on
+  `arena.lyr` and `trace.lyr`.
 
-Request `R` runs the unit in the image that follows it, and request `L`
-runs it the same way and also lists the text of each log entry, in
-order, after `logs`. Request `D` runs it and names the declaration of
-each value destroyed, in order, after `destroys`, so a test can see
-which owner went first, then lists the log entries as `L` does. What the
-checker's request `E` solved for the same image may follow it: the declaration
-that each `default` call runs and the name in the place of each
-[dictionary](../elaborate/dictionaries.md), at most 256 of both, the
-[types of the numerals](operators.md) that no written type gives, the declaration
-that a [product constructs](../elaborate/products.md#expected-records) and the
-conversions, which only the generator needs. A row that does not fit the image, a missing end or a byte after it runs nothing. Without
-the table a `default` call and an operation on two such numerals are
-unsupported 1.
+| Request | Output |
+| --- | --- |
+| `R` | One-line trace: `entries <n> body <names> drops <names> value <v>` |
+| `L` | Same as `R`, plus `logs <entries>` |
+| `D` | Same as `L`, plus `destroys <declarations>` in drop order before `logs` |
+| `P`, `N` | [CLI reports for `lyr`](#reports-for-lyr) |
+| `T` | [`lyr test --coverage`](../test/coverage.md#the-full-dialect) header (`T`, LE u32 steps, LE u32 source length, per-byte clause-entry flags) before `P` output (not accepted by `observe`) |
 
-The run filter writes the request, the tree it loaded and the trace: the outcome
-byte, registers from byte one, declarations, events, values and the bytes of texts the
-program read, as `trace_region` in trace.lyr lays them out. The observer reads them back
-at the same places, so both filters must come from the same arena.lyr and trace.lyr. It
-prints as the request asks, and `unsupported tree` when the run filter had no tree or
-resolutions to run, which it shows by writing the request alone. Requests `P` and `N`
-print [reports for lyr](#reports-for-lyr).
-
-The run filter answers request `T` with what it writes for `P` and puts in front of it
-what [`lyr test --coverage`](../test/coverage.md#the-full-dialect) reads: `T`, the steps of
-the run and the length of the source, four bytes each with the low one first, and then a
-byte for each place of the source. It is 1 if the body of a clause starts there and ran.
-The observer does not take these.
-
-A trace that ends early, goes on or counts more records than their tables hold prints
-nothing, as an unknown request does in either filter.
+Checker `E` answers may follow the image: up to 256 `default` and
+[dictionary](../elaborate/dictionaries.md) resolutions, [untyped numeral
+types](operators.md), [expected records](../elaborate/products.md#expected-records), and
+conversions (missing `E` makes `default` and untyped-numeral ops `unsupported 1`;
+malformed rows/tails run nothing and `observe` prints `unsupported tree`).
+Truncated/oversized traces or unknown requests print nothing.
 
 ```text
 $ printf I | cat - lyren/.x/tests/guards/fallback.lyr | parse > fallback.image
@@ -183,484 +94,200 @@ $ printf R | cat - fallback.image | interpret | observe
 entries 1 body recover drops recover value 2
 ```
 
-The guard ran once and failed, the fallback arm took the payload, and
-`recover` dropped it when its call ended. main gave 2.
-
 ## Ownership at run time
 
-[ownership.md](ownership.md) says how the evaluator moves, lends and drops values.
+See [ownership.md](ownership.md) for moves, loans, drops, temporaries, and task turns.
 
 ## Local bindings
 
-In a sequence, `let x := e;` runs `e` once and binds `x` for the rest of
-the sequence, as [chapter 02](../.x/spec/02-language.md) evaluates it, so
-`e` never sees its own binding. `let x : t := e;` also gives a number the
-width that `t` writes, and `let _ := e;` drops the value before the next
-element runs. A later binding of a name hides an earlier one.
-
-- A local owns its value as an input owns its argument, and moves the
-  same way. A local that binds a loan views what it lends. If that was
-  dropped already, a use of the local is invalid 5 and an unused one
-  breaks nothing.
-- When the sequence ends, after its value was made, its locals drop what
-  they still hold in reverse order of binding, a hidden one too. A
-  failure drops them the same way, before a `with attempt (e)` around the
-  sequence gives its payload. The checker lets such a sequence give only
-  a truth value, an integer, a text, unit or a product of these, so no loan of
-  a local leaves it.
-- A future moves from place to place even when it owns nothing, so
-  `let _ := f;` ends the loans that `f` kept.
-
-```text
-$ printf D | cat - binding_moved.image | interpret | observe
-entries 0 body - drops main,main destroys first,second value 3
-```
-
-There `let x := first 1; let y := second 2; let z := x;` left `z` as the
-last owner bound, so the first handle goes before the second one.
-`let (a, b) := e;` binds its names for the rest of the sequence, as the
-[rule](../elaborate/rules.md#bindings-of-a-pattern) says, so a part that no name takes
-drops at the end of the sequence. So does a box that [`box p`](storage.md) opened.
+`let x := e;` evaluates `e` once before binding `x` ([chapter
+02](../.x/spec/02-language.md)); `let x : t := e;` applies width `t`; `let _ := e;`
+drops immediately; shadowing hides earlier bindings. Locals own values like inputs
+(borrowed locals become views; using a dropped view is `invalid 5`). On sequence exit or
+failure, all still-held locals (including hidden ones) drop in reverse binding order;
+futures move even when empty (`let _ := f;` ends retained loans). `let (a, b) := e;`
+drops unnamed parts at sequence end
+([rules.md](../elaborate/rules.md#bindings-of-a-pattern)), as does an opened [`box
+p`](storage.md).
 
 ## Calls
 
-A call evaluates its callee, then its arguments once, left to right, in
-the caller's scope, then runs the clause in a frame of its own.
-[calls.md](calls.md) describes pipelines, partial applications, calls
-with more arguments and how a callee of several clauses selects one.
-
-## Operators
-
-`+`, `-`, `*`, `&`, `|`, `^` and the comparisons take two integers of one
-type, `~` and the shifts one, and `∧`, `∨` and `¬` take truth values.
-`checked.add`, `overflowing.add` and `saturating.add`, the same forms of `sub`
-and `mul`, and `div`, `mod`, `quot` and `rem` take two integers as `+` does, and
-`ieee.equal` and `bits.equal` two [floating numbers](floats.md#equality). How
-they run, and how an addition finds the width at which it wraps, are on
-[a page of their own](operators.md).
-
-## Arrays
-
-How arrays and slices run, and when an array is copied, is on [a page of its own](arrays.md).
+Evaluates the callee, then arguments left-to-right in caller scope, then runs the clause
+in its own frame; see [calls.md](calls.md). Operators (`+`, `-`, `*`, `&`, `|`, `^`,
+`~`, shifts, comparisons, `∧`, `∨`, `¬`, overflow ops, division, and [float
+equality](floats.md#equality)) are in [operators.md](operators.md); arrays and slices in
+[arrays.md](arrays.md); boxes, arenas, and vecs in [storage.md](storage.md); `ptr`
+provenance checks (`invalid 7`/`8`/`9`) in [pointers.md](pointers.md).
 
 ## Text
 
-A text literal runs to a value that keeps the literal and the value of
-each of its holes. How the holes run, how the observer prints a text and
-when it prints `other` instead are on [a page of their own](texts.md).
-
-## Storage
-
-`box e`, `box.init e`, `arena n` and the scope `with (alloc p) (e)` run as
-[boxes, arenas and vecs](storage.md) describes: the order of a request, the
-failure `oom`, the drops, what ends with an arena and how a `vec t` grows.
-
-## Pointers
-
-The operations of `ptr` run, and each access
-is checked against the [origin of its pointer](pointers.md). A misuse ends the
-run as invalid 7, 8 or 9.
+A text literal stores its literal and hole values; interpolation, printing, and `other`
+fallbacks are in [texts.md](texts.md).
 
 ## Places that change
 
-Assignments, `mem.replace`, `mem.swap` and the loans that `mut` inputs take are on
-[a page of their own](places.md).
-
-For a [loop](../elaborate/updates.md#loop-headers), [guards.lyr](guards.lyr)
-holds each new state until the selected arm releases its remaining owners.
-The next iteration starts in the same frame. [pauses.lyr](pauses.lyr)
-distinguishes a pause while computing the state from a pause in the arm.
-Cancelling either unwinds the suspended scopes once.
+Assignments, `mem.replace`, `mem.swap`, and `mut` loans are in [places.md](places.md).
+For [loops](../elaborate/updates.md#loop-headers), [guards.lyr](guards.lyr) holds new
+state until arm cleanup and reuses the frame; [pauses.lyr](pauses.lyr) separates
+state-computation vs arm pauses for single-unwind cancellation.
 
 ## Captures
 
-A clause value or a future captures each named binding of the frame
-that makes it. Which owners its body takes along, which it lends from
-their places, and where that is unsupported are on
-[a page of their own](captures.md).
+Closure and future captures, lending walks, and unsupported cases are in
+[captures.md](captures.md).
 
 ## Construction
 
-A nominal value is a new resource that holds its representation. A plain `new u32` takes
-the representation as given, a number in its written width. With constructor clauses, as
-in `new u8 with | () -> 3 | (n : u8) -> n`, the argument selects the clause as it
-selects a candidate of an overload set, see [Calls](calls.md): `()` takes unit, `u8` and
-`u32` take a number, an `option` input takes `none` and `some`, and a nominal input the
-value of its declaration. That clause runs in a frame of the nominal declaration, which
-owns the argument, and its body gives the representation. `main` reports such a value
-with its declaration and representation, as `value retry_count 3`. The scalar
-constructors `u32` and `u8` give their argument, which then carries its width.
-
-The checker selects a clause by the argument's type, which this evaluator does not keep.
-When a number fits two heads, as a numeral without a constructor fits both a u8 and a
-u32 input, the call is unsupported rather than guessed. Constructor clauses of one head
-are a group too, whose guards run in the nominal declaration's frame, as in `new u32
-with | (n : u32) when big n -> 3 | (m : u32) -> m`.
-
-A `default ()` call that the checker resolved constructs its target
-exactly as applying that type to `()` does, through the same unit entry
-and with no dictionary in between, so `default ()` at `retry_count`
-reports `value retry_count 3` like `retry_count ()`. Without its
-resolution the name `default` has no value and the run is unsupported.
-
-A record runs its construction in two passes. The explicit fields are evaluated once, in
-source order, in the caller's scope. Then each field in declaration order either keeps
-its explicit value or runs its initializer, in a frame of the record's declaration that
-sees only the fields bound before it, so an overridden initializer never runs. The
-record holds the field values. It owns something while a field does, so a write can
-begin or end that, also through a loan. For a record with a [local
-destructor](../elaborate/declarations.md#destructors), the parse filter supplies the
-call that consumes it. Its remaining fields drop from the last one declared to the
-first, as [partial moves and destruction](../.x/spec/26-destruction.md#exit-paths)
-orders them, so a field that owns fields drops them the same way.
-
-For a [counted payload](../elaborate/sharing.md#payload-destruction),
-the [block](counts.lyr) holds the destructor declaration plus one in the
-upper half of its kind word. Zero selects structural cleanup. A release
-can reach the last handle through a field, a capture or an unwind, so the
-drop walk carries the syntax image to enter the destructor's ordinary
-frame. It detaches the payload before that call and restores a pending
-failure afterwards.
-
-`main` reports a record by label, as in
-`value size (width 512, height 512)`, a product as it is written, as in
-`value (3, (true, ()))`, `value (3,)` or `value (a := 1, b := 2)`, and an option as its
-constructor applies, as in `value none` or `value some 5000000000`. A numeral that no
-written type reached is exact, and a negative one keeps a mark of its sign, so it prints
-as written, as in `value some -1`. A payload that is itself `some`, a nominal value or
-`bytes` takes parentheses, as in `value some (some 255)`. Any other value, such as a
-function or a cell, prints as `value other`.
-
-A field holds the number its initializer or argument gave with the width its declaration
-writes, as the checker typed it there, so `size (width := 512,)` holds a `u32` 512 for
-`width : u32`. A later initializer reads that width too, so `height : u32 := width + 1`
-adds as a `u32`. `p.name` reads the field `name` of the record that `p` holds, as [field
-projection](../.x/spec/26-destruction.md#field-projection-functions) does. A receiver
-that is a place, a name in parentheses too, or a path of projections from one, as
-`f.inner` in `f.inner.width`, stays where it is, lent for the read, and each field of
-the path is read in place. Any other receiver is a temporary, which the running frame
-drops once its field is read, so `(size (width := 7,)).width + 1` gives 8, or which ends
-with the [call that borrows the field](ownership.md#parts-of-temporaries). A field of a
-place that an argument lends to a `ref` or `mut` input is lent in place, so `peek s.h`
-for `h : handle` gives `peek` a view of the handle that `s` keeps, and the frame that
-owns `s` drops the record and then the handle, as INF.PROJ.027 runs. Any other field
-read must copy: one that holds a resource, read by value or from a temporary, needs a
-place inside the record, so such a run is unsupported 1. So `| (f : frame) ->
-f.inner.width`, for a `frame` whose `inner` is a `size (width := 512,)`, gives 512 with
-request `D` as `drops - value 512`: both records copy, so the run destroys neither. And
-a rule renders its fields through the holes of a text, as RUN.UNIT.014 gives `"title:
-Reading\nlimit: 3"`.
+- **Nominal types (`new`).** Plain `new u32` wraps its representation with written
+  width; constructor clauses dispatch like [overloads](calls.md) in a nominal frame
+  (ambiguous untyped numeral heads report unsupported rather than guessing; single-head
+  clauses form guarded groups). Resolved `default ()` calls the unit constructor
+  directly (else unsupported). Prints as `value retry_count 3`.
+- **Records.** Two-pass construction: explicit fields evaluate left-to-right in caller
+  scope, then fields initialize in declaration order seeing only prior fields
+  (overridden initializers never run; written field types set numeric widths). Records
+  own while any field owns; [local
+  destructors](../elaborate/declarations.md#destructors) come from the parse filter;
+  remaining fields drop last-to-first ([chapter
+  26](../.x/spec/26-destruction.md#exit-paths)). [Counted
+  payloads](../elaborate/sharing.md#payload-destruction) store `destructor_id + 1` in
+  the upper half of [counts.lyr](counts.lyr)'s kind word (`0` = structural), detaching
+  payload before calling `drop` and preserving pending failures.
+- **Printing & projection.** `main` prints records (`value size (width 512, height
+  512)`), products (`(3, (true, ()))`, `(3,)`, `(a := 1, b := 2)`), options (`none`,
+  `some 5000000000`, `some -1`, `some (some 255)`), and `other` for functions/cells.
+  `p.name` ([chapter 26](../.x/spec/26-destruction.md#field-projection-functions)) lends
+  places/paths in place (including `ref`/`mut` arguments like `peek s.h` in
+  INF.PROJ.027); temporary receivers drop after read or [call
+  end](ownership.md#parts-of-temporaries); copying an owning field by value or from a
+  temporary is `unsupported 1`.
 
 ## Failure
 
-`fail x` raises `x` as the declared failure of the call, as
-[effects and handlers](../.x/spec/21-resources.md#effects-and-handlers)
-describe. It unwinds to the nearest `with attempt (e)` around it, see
-below, or else to main's caller, and the run reports what
-[checked execution](../.x/spec/30-execution.md#integrated-mode) calls an
-expected program failure:
+`fail x` ([chapter 21](../.x/spec/21-resources.md#effects-and-handlers), [chapter
+30](../.x/spec/30-execution.md#integrated-mode)) halts evaluation, unwinds frames
+newest-first (including already-evaluated call arguments and partial record fields),
+owns `x` (dropped after `main` if uncaught: `drops end failed reason 7@199`), and
+reports `failed <value>@<offset>`. Invalid drops/leaks during unwind still report
+`invalid`.
 
-```text
-$ printf L | cat - sequence_stop.image | interpret | observe
-entries 0 body - drops - logs before failed "stop"@217
-```
-
-- Evaluation stops at the raise. A sequence runs its next element, a
-  call its next argument and its body, and a match its arms only after
-  what comes before completes, so the log after the failure never runs.
-- Failure is an exit for ownership. Each frame the failure leaves drops
-  what its owners still hold, in reverse order of acquisition, and those
-  drops count for the frame's declaration. When an argument fails, the
-  call never starts, and the caller drops the arguments it already gave.
-  When a record's initializer fails, the record's frame drops the field
-  values it holds, and the record never exists.
-- The failure owns its value. After main's frame is gone the run drops
-  it, so `fail (reason 7)` reports `drops end failed reason 7@199`.
-- The events before the raise stay. The line ends with the failure
-  instead of main's value and with the offset of the `fail` that raised
-  it.
-
-A raise is not an outcome: an invalid drop or a leak found while the
-failure unwinds still ends the run as `invalid`.
-
-`with attempt (e)`, the prelude's handler of failure, protects `e` as
-[typed failure composition](../.x/spec/21-resources.md#typed-failure-composition)
-asks. A failure raised in `e` ends it at once, the frames it leaves drop
-what they own on the way, and the scope gives `err` of the failure's
-payload, while an `e` that completes gives `ok` of its value, and the
-run goes on after the scope. Where a sequence discards the result, the
-scope gives the payload itself, which the discard drops in the running
-frame, as dropping `ok v` or `err x` drops `v` or `x`. `alloc p` selects
-the provider of [boxes](storage.md).
-
-Binding, returning or capturing `attempt`, `attempt t` or `alloc p` installs
-nothing. Both `with h (e)` and `let _ := with h;` evaluate `h` once outside
-its own scope. A selector returned by `| (x : a) -> attempt a` keeps the
-class and head of the input type, without retaining the input. See
-[EFF.HANDLE.238 and 240](../.x/tests/effects/handlers/selected.lyr).
-
-EFF.FAIL.121 to 127 trace kept results. Around [failures of several
-types](../elaborate/results.md#several-failures) the checker says in which order the
-types stand in the sum. The evaluator finds the payload among them by its head, as
-below, and wraps it in `inl` and `inr`. EFF.FAIL.292 to 300 trace those.
-
-For a declared sum with a payload the evaluator remembers the first written
-signature whose argument heads it knows. Passing the value through a generic
-function preserves that information. A different argument head can rule out
-a branch even when both constructors hold the same value. An unknown
-argument, a shared nullary constructor or a difference hidden inside an
-argument can leave several branches possible. The run then reports
-`unsupported 1`. See [EFF.FAIL.344 and 392–394](../.x/tests/effects/failure/held.lyr).
-
-For a sum with both `str` and `string`, identical bytes can take different
-branches. The [checker](../elaborate/answers.lyr) marks each literal of type
-`str`. A view made by `string.view` shares its owner's bytes but keeps a
-separate value when the unit has failure sums. See
-[EFF.FAIL.364 to 367](../.x/tests/effects/failure/texts.lyr).
-
-`with (attempt t) (e)` does so for a payload of type `t`. Any other failure goes on
-to the next handler. The evaluator reads the head of `t` off the
-payload, as it does for [overloads](#calls). It asks each part of a tuple, and one
-that differs shows that the types do. For `option t` it compares the value inside
-`some` with `t` by the same rules. It follows
-[constructor aliases](../elaborate/declarations.md#higher-kinds) such as
-`let maybe := option`. In [EFF.FAIL.404](../.x/tests/effects/failure/selected.lyr)
-the selector follows 65 names for `option` and eight for `u8` to tell two
-failures apart. The value `none` gives no evidence of `t`, so choosing
-between options stays `unsupported 1` there, as for a function, a declared
-type with parameters, a product with labels and a number without a scalar.
-
-`let _ := with attempt;` protects the rest of its sequence, whose last call then
-keeps the frame. [EFF.FAIL.349–352](../.x/tests/effects/failure/selected.lyr)
-show how nested selectors distinguish `some (u16 7)` from `some (u8 7)` in both
-orders and what escapes without the outer handler. EFF.FAIL.240 to 249 trace
-the scopes, and EFF.FAIL.264 and 265 take tuples.
-
-`e?` runs `e` once and gives the payload of `ok v`, or raises that of
-`err x` as `fail x` does, at the offset of `e`. EFF.FAIL.141 to 145 trace
-both.
-
-```lyren full
-let env.core.(effect.(attempt, fail), num.(u32))
-let env.std.io.(println)
-
-let handle := new u32
-
-let reason := new u32
-
-let risky :=
-  | (h : handle) : u32 -> fail (reason 7)
-
-let keep :=
-  | (h : handle) : u32 ->
-    with attempt
-      risky (handle 2)
-      println "after"
-    3
-
-let main :=
-  | () -> keep (handle 1)
-```
-
-```text
-$ printf D | cat - keep.image | interpret | observe
-entries 0 body - drops risky,keep,keep destroys handle,reason,handle value 3
-```
-
-`risky`'s frame dropped its handle as the failure left it, the scope
-caught `reason 7`, which `keep` dropped there, `after` never logged, and
-`keep` dropped its own handle as it returned. RUN.UNIT.010 and 011 trace
-the failing and the completing scope.
+- **`with attempt (e)` and `e?`.** Catches failures in `e` and yields `ok v` / `err x`
+  (discarded scopes drop the inner payload directly). Binding/returning `attempt`,
+  `attempt t`, or `alloc p` installs nothing; `| (x : a) -> attempt a` keeps type
+  class/head without retaining `x` ([EFF.HANDLE.238,
+  240](../.x/tests/effects/handlers/selected.lyr)). `e?` unwraps `ok` or re-raises `err`
+  at `e`'s offset (EFF.FAIL.141–145). `let _ := with attempt;` scopes over the remaining
+  sequence, keeping the last call's frame ([EFF.FAIL.240–249, 264–265,
+  349–352](../.x/tests/effects/failure/selected.lyr)).
+- **Typed failure sums & selective `attempt t`.** Multi-type sums ([EFF.FAIL.121–127,
+  292–300](../.x/tests/effects/failure/held.lyr)) wrap payloads in `inl`/`inr` using
+  checker order and remembered argument heads (ambiguous cases report `unsupported 1`,
+  [EFF.FAIL.344, 392–394](../.x/tests/effects/failure/held.lyr)). `str` vs `string`
+  distinguishes [checker-marked literals](../elaborate/answers.lyr) and `string.view`
+  ([EFF.FAIL.364–367](../.x/tests/effects/failure/texts.lyr)). `with (attempt t) (e)`
+  matches by head, tuple parts, `some` payloads, and [constructor
+  aliases](../elaborate/declarations.md#higher-kinds)
+  ([EFF.FAIL.404](../.x/tests/effects/failure/selected.lyr) follows 65 `option` and 8
+  `u8` aliases); `none`, functions, parameterized types, labeled products, and untyped
+  numbers stay `unsupported 1`.
 
 ## Outcomes
 
-A run that does not complete prints its outcome, its detail and the
-source offset, as in `invalid 2@318`.
+Printed as `<outcome> <detail>@<offset>` (prefixed with `comptime` for
+[comptime](stages.md) runs). `invalid` indicates a checker soundness bug.
 
 | Outcome | Detail |
 | --- | --- |
-| `invalid` | 1 a moved value was used, 2 a resource was dropped twice, 3 one leaked, 4 no arm matched, 5 a view was used after what it lends was dropped, 6 a loan conflict: a call would start with an exclusive loan of a resource that another input holds, or a resource would move while a call that has not started holds a loan of it |
-| `unsupported` | 1 an expression, 2 a call, also of a function whose body is [foreign](../elaborate/bindings.md#foreign-functions), 3 a loan that another value would keep, 4 no `main` of unit or a foreign one, 5 a capture or a supplied argument that owns a resource or holds a future, or a [place outside a task](pointers.md#tasks) that it reaches through a pointer, 6 an [operation of the host](record.md) that no recorded run answers, 7 a value that `debug` has no text for |
-| `limit` | 1 declarations, 2 bindings, 3 events, 4 resources, 5 values, 6 steps, 7 depth |
-
-An invalid outcome means the checker accepted a unit it should have rejected. A missing
-feature and an exhausted limit never count as a completed run or a failure. An outcome
-or a failure of a [value at build time](stages.md) has the word `comptime` before it.
-Once a run raised a failure or ended, a missing feature that only reflects the value it
-did not give is no new outcome.
+| `invalid` | `1` use after move; `2` double drop; `3` leak; `4` non-exhaustive match; `5` use of view after owner drop; `6` loan conflict (aliased `mut` input, pending loan move, or live future reader); `7`/`8`/`9` [pointer misuse](pointers.md) |
+| `unsupported` | `1` expression; `2` call (incl. [foreign](../elaborate/bindings.md#foreign-functions)); `3` stored loan; `4` missing/foreign `main`; `5` owning/future capture or cross-task [pointer](pointers.md#tasks); `6` unrecorded [host op](record.md); `7` unprintable `debug` value |
+| `limit` | `1` declarations, `2` bindings, `3` events, `4` resources, `5` values, `6` steps, `7` depth |
 
 ## Reports for lyr
 
-`lyr run --interpret` runs a unit with request `P`, so the observer prints
-what the program gave: each entry of `log` on a line of its own, what `print` and
-`println` [write](../.x/spec/30-execution.md#output) as it is and, after a completed
-run, `value` and main's value. What `debug` shows is a line for the error output, so it
-stands behind a NUL and a `d`, and a NUL that the program writes is two. If that value
-is an [exit](../.x/spec/30-execution.md#program-entry), it has no line. After the last
-NUL come the row `exit 7` of such a program, with which `lyr` ends, and then rows for
-the user, in which no NUL stands: why the run stopped, if it did, and that [something
-did not fit](texts.md#limits) into these lines. A row, as
-`N34@81 main failed with "too large"`, goes to the CLI diagnostics, and the first one
-decides the exit status.
+`lyr run --interpret` uses request `P`: writes `log` lines, raw `print`/`println`
+[output](../.x/spec/30-execution.md#output), `value <v>` (omitted for
+[`exit`](../.x/spec/30-execution.md#program-entry)), `debug` lines behind `\0d` (escaped
+`\0` -> `\0\0`), then after final `\0`: `exit <n>` and diagnostic lines (`N34@81 main
+failed with "too large"`):
 
-| Code | Severity | Run |
+| Code | Severity | Meaning |
 | --- | --- | --- |
-| N34 | Error | a failure reached main's caller, at the `fail` that raised it, or left a `comptime` expression, as in `comptime failed with "zero"` |
-| N35 | Warning | unsupported, as in `Not evaluated yet: unsupported call` |
-| N36 | Warning | limit, as in `the evaluator's limit on steps was reached`, or `on output` where a text or a value printed as `other` for want of room |
-| N37 | Error | invalid, as in `The checker accepted a run that used a moved value` |
+| `N34` | Error | Uncaught failure from `main` or `comptime` |
+| `N35` | Warning | `unsupported` (`Not evaluated yet: ...`) |
+| `N36` | Warning | `limit` on steps or [output](texts.md#limits) |
+| `N37` | Error | `invalid` run |
 
 ## Limits and cost
 
 | Limit | Bound |
 | --- | --- |
-| declarations | 1,024 in 1,024 name buckets |
-| bindings | 512 |
-| events | 262,144, and 105,000 beside the most values |
-| resources | 262,144 |
-| values | 640,000 records of 16 bytes, and 522,000 beside the most events |
-| steps | 2,000,000, see [Steps](#steps) |
-| depth | 120, less what the value of the most levels reserves, nested evaluations, constructions, guards of a group's clauses and applications of leftover arguments |
-| levels of a value | 64, see [Ownership](ownership.md) |
-| resolutions | 256 resolved `default` calls, read before the run |
+| Declarations | 1,024 (in 1,024 hash buckets) |
+| Bindings | 512 |
+| Events | 262,144 (105,000 alongside max values) |
+| Resources | 262,144 |
+| Values | 640,000 16-byte records (522,000 alongside max events; never freed; unit/bools/`none`/prelude/unit vals shared; wide numbers take +1 per 4 words, so `2^65535 - 1` = 513) |
+| Steps | 2,000,000 ([Steps](#steps)) |
+| Depth | 120 minus `ceil(max_value_levels / 2)` (64 value levels max; direct `cons (n, box (build (n - 1)))` fits 19 boxes, `let rest := ...` fits 31) |
+| Resolutions | 256 `default` / dictionary rows |
 
-Both filters have 15 MiB of memory, and the arena takes 13,304,224 bytes beside the
-2,052,608 of the syntax arena. Its tables start as zeros. The values go up behind them
-and the events go down from the end, so a run touches only the memory that it uses: a
-small unit takes 3.6 MiB. A run without room for the next record ends with the limit of
-the one that it was about to write. [trace.lyr](trace.lyr) lists where each table stands
-and which ones the observer has no use for. That has about 240,000 bytes for the texts
-that it prints. A value is never freed in a run.
-Unit, the Booleans, none and each prelude word have one shared value, and a function, a
-constructor or a top-level value is made at its first use and shared by every later one,
-so a call or a discarded result takes no record and reading a top-level value never runs
-its initializer again. Each capture takes a value record, so making a clause value in a
-frame of n named bindings takes n records. A number that needs more than two words takes
-a record more for each four of them, so 2^65535 - 1 takes 513, see [Wide
-numbers](operators.md#wide-numbers).
-
-A name lookup compares only the declarations whose names hash to the
-same bucket, as the checker's lookups do, and only when the run meets the name
-the first time. A local is found where it stood at the last use of the name, and only
-if it is not there, by the node that binds it. A loop that calls a
-function in each turn takes about 520,000 B0 records a turn that way. On darwin-01 a main that calls
-each of 1,000 functions once runs to its value in 0.18 s of user time.
-
-A function that builds a list by recursion meets the limit on depth before that on levels.
-With 120 evaluations and 64 levels,
-
-```lyren
-| n -> cons (n, box (build (n - 1)))
-```
-
-ends after 19 boxes, since each takes six evaluations. With the call in a local each takes
-three, and 31 boxes fit, as many as a value holds:
-
-```lyren
-| n -> (
-  let rest := build (n - 1);
-  cons (n, box rest)
-)
-```
+Both filters allocate 15 MiB (13,304,224-byte arena + 2,052,608-byte syntax arena; small
+runs touch ~3.6 MiB; observer keeps ~240,000 bytes for output text). Hash-bucket name
+lookup + cached local slots cost ~520,000 B0 records/turn (1,000 function calls: 0.18 s
+user time on `darwin-01`). Joined sizes: `interpret` = 736,600 / 2,359,295 bytes
+(~145,600 / 425,982 [wide C0](../bootstrap/c0/core/README.md#units-with-more-tokens)
+tokens); `observe` = 111,900 bytes (~23,200 tokens); `lookup_cost` = 0.28 s run + 0.03 s
+observe on `darwin-01`.
 
 ### What a run keeps
 
-Most of what the evaluator asks about a node has one answer for the whole run, and what it
-asks about a value seldom changes. The first use finds the answer, and later ones read it:
+Memoized tables speed runs to 0.2–0.9× baseline
+([evaluator.md](../../.x/bench/evaluator.md)) while preserving search step counts
+(`pass_search`):
 
-| Table | Row | Answers |
+| Table | Entry | Cached answers |
 | --- | --- | --- |
-| [facts.lyr](facts.lyr) | two words for a node | the declaration of a name, the last name in a chain of aliases, where a local stands in the frame, a scalar, the value of a numeral, the form of a [call](calls.lyr) or of a [selection](selections.lyr), whether an arm of a match has a guard |
-| [shapes.lyr](shapes.lyr) | a byte for a node | what the head of a pattern names, how an input takes its argument and whether an expression reads a value that stays in its place |
-| [plain.lyr](plain.lyr) | a word for each of 32,768 values | whether something in the value moves or drops, whether it has an array and whether a number or a declared sum still needs type information |
-| [plain.lyr](plain.lyr) | two words for each of 512 values | that nothing in the value was dropped yet |
+| [facts.lyr](facts.lyr) | 2 words / node | Declaration, alias target, local slot, scalar, numeral value, [call](calls.lyr)/[selection](selections.lyr) form, arm guard flag |
+| [shapes.lyr](shapes.lyr) | 1 byte / node | Pattern head, input passing mode, in-place read flag |
+| [plain.lyr](plain.lyr) | 1 word / 32,768 values | Moves/drops flag, contains-array flag, needs-type flag |
+| [plain.lyr](plain.lyr) | 2 words / 512 values | No nested value dropped yet |
 
-The source alone decides the first two. An answer about a value holds until a write puts
-something into a value that may hold the asked one. A write of a number, a text or
-anything else that neither moves nor lacks a scalar cannot change it. After any other write
-`place_takes` starts a new round, which forgets all of these answers. A drop, the end of an
-arena and the release of a handle count too for the last table. A new operation that
-changes a value in its place has to do the same: write first, then call `place_takes` with
-the new part, or `count_drop` for a resource. In a unit that names `ptr` or `ptr_mut`,
-whose writes reach a place by any way, the run keeps no answers about values. On the
-programs of [these measurements](../../.x/bench/evaluator.md) a run takes 0.2 to 0.9 of
-the time that it took without them.
-
-An answer may replace a search, but the steps of the search stay: `pass_search` takes those
-of the one that finds no local with the name of a prelude word. A walk of a value takes
-steps only while no answer is kept, so leave out neither its first question nor its order.
+Value caches invalidate via `place_takes` (after non-trivial writes) and `count_drop`
+(on drops/arena end/handle release), and disable completely in units naming
+`ptr`/`ptr_mut`.
 
 ### Steps
 
-A step is a measure of work. An evaluation takes one, and so does each of these:
+One step charges each evaluation, hash-bucket comparison, capture check, 8 stack frames,
+4 partial-app inputs, failed match arm, clause selection, 3 named inputs, [batched
+countdown](calls.md#counting-down-in-one-frame) call/edge, type-letter scan arg, capture
+source byte, lending walk node, 8 value-walk pairs, half of `mem.replace`/`mem.swap`,
+[layout query](../elaborate/layouts.md#layout-queries) step, and
+float/[wide](operators.md#wide-numbers) op.
 
-- a declaration of its name's bucket that the first lookup of a name compares
-- a capture that a lookup compares, eight places of the stack that it passes, or four
-  inputs that a partial application or a clause value looks through
-- an arm that does not match, a clause that a call selects, three inputs that it
-  names, or an input that a partial application kept
-- a call in a [batched countdown](calls.md#counting-down-in-one-frame) or an
-  edge followed to another clause while searching for the cycle
-- an argument or an input of a function type that the search for a
-  [type letter](#ownership-at-run-time) reads
-- a source byte that a capture check scans, or a node that the lending walk visits
-- eight pairs that a walk of a whole value passes, which looks for what moves, or eight
-  pairs or sums where it looks for what was dropped
-- half of a `mem.replace` or a `mem.swap`, beside the step of its call
-- a step of a [layout query](../elaborate/layouts.md#layout-queries)
-- an operation on two floating numbers, and more for a quotient, for `float 128` and
-  for [wide numbers](operators.md#wide-numbers)
-
-Native B0 code runs on a fixed fuel of B0 records, 75 billion for 15 MiB, and stops
-once it is spent. A step of a plain call takes about 29,000 of them. The run writes its
-trace at the end, 230 for each byte of up to 14 MB. So behind 1,880,000 steps
-the run takes another one for each 128 bytes that the trace has by then, and one for
-each 40 bytes behind the first 8 MiB. With
-[call_budget](../../tests/compiler/execution/cases/call_budget.lyr) of the execution
-suite 22% of the fuel is left when the run has ended, and
-[fuel.lyr](../../tests/compiler/execution/fuel.lyr) fails there once it is less than 3%.
-With [trace_budget](../../tests/compiler/execution/cases/trace_budget.lyr), whose trace
-has 10 MB, about 17% is left. A step of a unit whose vecs and records own much takes
-up to 36,300, which leaves 3%. The reading of a unit takes about 18,000 for each node.
-Each node behind the first 32,760 counts as a step of `main`, so a longer unit leaves no
-less. The dearest steps can still spend the fuel before they end, as behind 20,000
-nodes. Then the evaluator gives no result. All steps take about a second on darwin-01.
-
-A loop of 100,000 turns ends with its value if a turn takes at most 20 steps, as one
-that tests a number, calls a function and goes on with two arguments does. One that
-makes a record anew in each turn takes 30 and stops after 66,000 turns.
-
-Asking whether the run has halted reads one byte, which every
-evaluation does several times.
-
-Joined, the run filter takes 736,600 of the 2,359,295 bytes and about 145,600 of
-the 425,982 tokens that the
-[wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads, and
-the observer, with the lexer's text decoder, 111,900 bytes and about 23,200 tokens.
-A written byte takes a system call, and the run filter writes the tree again for
-the observer, so lookup_cost's run took 0.28 s and its report 0.03 s on darwin-01.
+B0 fuel is 75 billion records (15 MiB): plain call step ~29,000 records;
+owning-vec/record step up to 36,300; unit read ~18,000/node (nodes past 32,760 charge as
+steps); trace write 230/byte up to 14 MB (past 1,880,000 steps, charges 1 step per 128
+trace bytes, then per 40 bytes past 8 MiB). Margins:
+[call_budget.lyr](../../tests/compiler/execution/cases/call_budget.lyr) 22% left
+([fuel.lyr](../../tests/compiler/execution/fuel.lyr) fails `< 3%`);
+[trace_budget.lyr](../../tests/compiler/execution/cases/trace_budget.lyr) (10 MB) ~17%
+left; full budget ~1 s on `darwin-01`. A 100,000-turn loop completes at `<= 20`
+steps/turn (30 steps/turn hits limit at 66,000 turns).
 
 ## Not yet
 
-Captures of an owner's resource or future that [the walk](captures.md) cannot place,
-partial applications of a callee that owns its captures, captures of a
-view of a future, suspension itself, loans kept inside other values apart from
-[array loans, shared loans of owners and exclusive scalar loans](ownership.md)
-in options and shared loans of owners in results and sums without a name,
-calls that give a loan type in braces beyond the
-[shared loans the checker marks](ownership.md) in a complete call,
-the exclusivity of a `mut` loan taken as a value or by a type letter, patterns of products
-with labels that no record declares, moving a field that does not copy out by value,
-leading-dot projections that lack a written function type, what the
-[handlers](../elaborate/handlers.md) of a program do not take, destructors after partial moves
-and constructor clauses are missing, and so is the checker's choice between heads that one
-value class does not tell apart, as `u8` and `u32` inputs, for a numeral that no written
-type reached. So are a comparison chain, a [scaled integer](floats.md#literals) past 64 bits,
-a choice between heads by any other integer type, and the loan that a clause value bound
-in the caller's frame keeps while a later call takes the same place exclusively, which
-needs the liveness of that binding, since a clause value that no later use reaches keeps
-no live loan. The checker rejects the kept readers that the evaluator ends with invalid
-6, a call's own input and a pending future of its caller or of a moved place's frame.
-Nor does the evaluator see that a local which views `x` is read after `bump x` took `x`
-exclusively, as in `let v := view x; bump x; size v`, so that run completes, although
-the checker [rejects it](../elaborate/loans.md) at `x`.
+- Captures of owning resources/futures outside [captures.md](captures.md); partial apps
+  of owning closures; capturing future views; suspension itself.
+- Loans stored in values outside [ownership.md](ownership.md)
+  (array/shared-owner/exclusive-scalar loans in options, shared-owner loans in
+  results/unnamed sums); braced loan calls beyond checker-marked complete calls;
+  exclusivity of `mut` loans passed as values or via type letters.
+- Unregistered labeled-product patterns; moving non-copyable fields by value; untyped
+  leading-dot projections; unsupported [program handlers](../elaborate/handlers.md);
+  destructors after partial moves or constructor clauses.
+- Overload selection between same-class heads (`u8` vs `u32`) for untyped numerals or
+  other integer widths; comparison chains; [scaled integers](floats.md#literals) `> 64`
+  bits.
+- Liveness-based loan conflicts for bound closure values and post-mutation view reads
+  (`let v := view x; bump x; size v`), which the [checker
+  rejects](../elaborate/loans.md) while the evaluator completes.

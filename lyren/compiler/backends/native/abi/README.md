@@ -1,22 +1,6 @@
 # C boundary records
 
-[abi.lyr](../abi.lyr) applies C profile 1 of
-[35-abi.md](../../../../.x/spec/35-abi.md#native) to records on the two
-named native targets. The files in this directory apply the rest of the
-profile. Each is a module named after its path. A file of another member
-imports it so:
-
-```lyren full
-let env.deps.(compiler.backends.native.abi, compiler.backends.native.abi.records)
-```
-
-`abi.member` and `records.check` are then the declarations that this
-page names so. Files in this directory write `env.package.backends` for the
-same path. Join the files of a program with [join.sh](../../../../../.x/join.sh),
-which closes each with its
-[module header](../../../../.x/spec/s0/modules.md).
-No front end produces records or contracts yet. Callers build them with
-the constructors.
+[abi.lyr](../abi.lyr) implements C profile 1 of [35-abi.md](../../../../.x/spec/35-abi.md#native) for records on two native targets; sibling modules implement the rest of the profile. Each file is a module named by its path (`env.package.backends` locally, or `env.deps.(compiler.backends.native.abi, compiler.backends.native.abi.records)` from other members), joined via [join.sh](../../../../../.x/join.sh) with [module headers](../../../../.x/spec/s0/modules.md). Callers construct records and contracts directly (no front end emits them yet):
 
 ```lyren
 let env.core.num.(u32)
@@ -29,593 +13,66 @@ let header : u32 -> abi.members :=
 
 | Target | Convention | Member types | Address |
 | --- | --- | --- | --- |
-| `abi.linux`, x86_64-linux-none | sysv64 | 8, 16, 32 and 64-bit integers, f32, f64 | 8 bytes |
-| `abi.board`, thumbv7m-none-eabi | aapcs32-base | 8, 16 and 32-bit integers | 4 bytes |
+| `abi.linux` (`x86_64-linux-none`) | `sysv64` | 8/16/32/64-bit ints, `f32`, `f64`, `abi.boolean` (`u8`) | 8 bytes |
+| `abi.board` (`thumbv7m-none-eabi`, [board contract](../../../../.x/spec/36-freestanding.md#board-contract)) | `aapcs32-base` | 8/16/32-bit ints, `abi.boolean` (`u8`) | 4 bytes |
 
-The board row follows the
-[board contract](../../../../.x/spec/36-freestanding.md#board-contract),
-which has neither 64-bit integers nor floating point. An `abi.boolean`
-crosses as a u8 on both targets.
+## Layout, contracts, and images
 
-## Layout
-
-`abi.lay_out (target, members)` places each member in declaration order
-at the next multiple of its alignment, which equals its size. The record
-aligns to its widest member and its size rounds up to that alignment.
-The result is `abi.laid_out` with the size, the alignment and one offset
-per member, or `abi.refused` with a reason and the member at fault:
-
-| Refusal | Cause |
-| --- | --- |
-| `abi.empty_record` | An empty record |
-| `abi.outside_profile` | A member type the target lacks, or a width other than 8, 16, 32 or 64 |
-| `abi.too_many_members` | More than 1023 members, the C17 limit for one structure |
-
-The member limit bounds the work and keeps every offset and size below
-2^14, so the sums cannot overflow. Counting stops one member past the
-limit.
-
-## Contracts
-
-[records.lyr](records.lyr) holds the contract and image checks below,
-which only programs that read records need; the adapters need the layout
-alone. `records.check (members, laid, contract)` compares an
-[interface contract](../../../../.x/spec/18-interfaces.md#interface-contracts)
-with the layout of the same members. A contract claims each member's
-offset by name, in any order, then the alignment and the size. It must
-claim every member exactly once, since an unclaimed member could move
-without changing any claimed number. The check reports the first breach:
-an unknown member, more claims than members, a member claimed twice or
-not at all, a moved member, then a wrong alignment or size. Its work is
-at most quadratic in the member limit.
-
-## Images
-
-`records.read_image (target, members, laid, image)` decodes one foreign
-record before any typed value exists. The image must hold exactly one
-record. Only member bytes are read, so padding never matters. A Boolean
-member must hold 0 or 1, as checked by `records.lift_boolean`. The
-values are two words per member, low then high. Signed members keep
-their bits.
-
-`records.write_image (target, members, laid, values, image)` is the
-inverse. It checks every value first, so a refusal writes nothing: the
-image must hold exactly one record, the values two words per member, a
-Boolean 0 or 1 and every value must fit its member. Then it writes
-member bytes only. Padding keeps whatever the image held, which suits a
-native call slot. Zero the padding before exporting a serialized image.
+* **Layout** (`abi.lay_out (target, members)`): places members in declaration order at multiples of their alignment (= size), aligns record to widest member, rounds size up. Returns `abi.laid_out` (size, alignment, offsets) or `abi.refused` with `abi.empty_record`, `abi.outside_profile` (unsupported type or width not in `{8, 16, 32, 64}`), or `abi.too_many_members` (`> 1023`, C17 struct limit; keeps offsets/sizes `< 2^14`, stopping 1 past limit).
+* **Contracts** ([records.lyr](records.lyr), `records.check (members, laid, contract)`): validates an [interface contract](../../../../.x/spec/18-interfaces.md#interface-contracts) claiming every member offset exactly once by name (any order), plus alignment and size (`O(N^2)` bounded). Reports first breach: unknown member, excess claims, duplicate/missing member, moved offset, wrong alignment/size.
+* **Images** (`records.read_image`, `records.write_image`): decode/encode one exact-size record reading/writing only member bytes (padding untouched; zero padding before exporting). Booleans must be `0`/`1` (`records.lift_boolean`); each value is two words `(low, high)` preserving signed bits. `write_image` validates all values before writing anything.
 
 ## Calls
 
-[calls.lyr](calls.lyr) lowers signatures. `calls.lower (target, result,
-params)` decides where each argument and the result of a C call live. A
-parameter or result is a scalar or a record, and a scalar is laid out as
-a record of one member. Each value becomes pieces: bytes `[from, from +
-count)` in a core register, a floating register or at a byte offset of
-the stack argument area. Core registers use their encoding numbers.
+[calls.lyr](calls.lyr) (`calls.lower (target, result, params)`) lowers scalars (as 1-member records) and records into byte pieces `[from, from + count)` in core registers (by encoding number), FP registers, or stack offsets. Returns `calls.lowered` or `calls.unlowered` (position `0` = result, or C parameter index; `calls.too_many_params` above C17 limit of 127 C params, counting span/callback as 2, owned span as 4, C string as 1).
 
 | Target | Arguments | Result |
 | --- | --- | --- |
-| `abi.linux` | Each eightbyte is INTEGER if it holds an integral member, otherwise SSE. INTEGER takes rdi, rsi, rdx, rcx, r8, r9 and SSE takes xmm0 to xmm7. A value over 16 bytes, or one whose eightbytes do not all fit, is copied whole to the next eightbyte of the stack, and later arguments can still use the remaining registers. | rax and rdx, xmm0 and xmm1. Over 16 bytes the caller passes the address in rdi and the callee returns it in rax. |
-| `abi.board` | Words go to r0 to r3 when they all fit (C.4). Otherwise the first such argument is split between the remaining registers and the stack (C.5). Every later argument goes to the stack, a word at least. | r0 up to four bytes. A larger result lives at the address the caller passes in r0, and arguments start at r1 (A.4). |
+| `abi.linux` | Each eightbyte is INTEGER (`rdi, rsi, rdx, rcx, r8, r9`) if it has an integral member, else SSE (`xmm0..xmm7`). Values `> 16` bytes or not fitting remaining regs copy whole to stack; later args still use remaining regs. | `rax`/`rdx`, `xmm0`/`xmm1`. `> 16` bytes: caller passes address in `rdi`, callee returns it in `rax`. |
+| `abi.board` | Words go to `r0..r3` if all fit (C.4); first overflowing arg splits across remaining regs + stack (C.5); all later args go to stack (`>= 1` word). | `r0` (`<= 4` bytes); larger result uses address in `r0` and args start at `r1` (A.4). |
 
-A parameter can also be `calls.bytes_param`, a Lyren bytes value
-crossing as a span of u8. It is lowered as two consecutive parameters,
-the address of its first byte, then its length, an unsigned integer of
-the target's width, as profile 1 requires. So it differs from a record
-of those two: with one integer register left on `abi.linux`, the address
-takes it and the length goes to the stack, where the record would go
-whole. Its pieces are those of one argument, the address from byte 0 and
-the length from the address's width on.
+Special parameter/result descriptors:
 
-`calls.owned_param` is an owned span of u8: the span's two parameters
-followed by a context and the code pointer of a nonthrowing release
-function, `void (void *context, void *address, size_t length)`, which
-takes the original address and length. Its pieces are those of one
-argument, the four parts an address's width apart, and it counts as four
-parameters. The release function is a callback returning void whose own
-parameters, `calls.release_params t`, are a span's two. An owning
-transfer happens only when the receiver succeeds, and then the receiver
-releases exactly once; after a failure the caller keeps the span and
-releases it.
+* **`calls.bytes_param`** (borrowed `u8` span): lowered as 2 consecutive params `(ptr, len)` (so on `abi.linux` with 1 int reg left, `ptr` takes the reg and `len` goes to stack).
+* **`calls.owned_param`** (owned `u8` span): 4 consecutive params `(ptr, len, context, release_fn)` where `release_fn` has `void (void*, void*, size_t)` (`calls.release_params t`). Ownership transfers only on receiver success (released once); caller keeps and releases on failure.
+* **`calls.callback_param (lifetime, result, params, later)`**: `calls.borrowed` (call duration) or `calls.registered` (until revoked and in-flight calls drain); lowered as 2 consecutive params `(code_ptr, context)`. `calls.invocation_params params` prepends `context` when lowering the callback's own signature.
+* **`calls.string_param (encoding, accessible, policy, later)`** / **`calls.returning_string (encoding, length, policy)`**: 1 address param/return with `calls.nullable` (null -> empty) or `calls.never_null`. `accessible = 0` always fails as unterminated; export adapter traps above `1 MiB`. Fingerprint distinguishes all three fields and plain addresses. `calls.lower_status` refuses string results.
 
-A parameter can be `calls.callback_param (lifetime, result, params,
-later)` as well, a callback whose own signature has `result` and
-`params`. Its lifetime is `calls.borrowed`, for the call that passes it
-only, or `calls.registered`, until the receiver's registry revokes it
-and its calls in flight return, as below. The sender may free the
-context only after that. Either way it is lowered as two consecutive
-parameters too, its code pointer, then its context, a data address. A
-code pointer is a thin pointer of the target's width and takes the same
-homes as an address, while the parameter keeps it apart from data. Its
-pieces are those of one argument, the code pointer from byte 0 and the
-context from the address's width on. Lowering the signature does not
-lower the callback's own: each invocation passes the context first, so
-`calls.invocation_params params` gives the parameters to lower for the
-call of the callback.
+## Spans, status results, and C strings
 
-`calls.string_param (encoding, accessible, policy, later)` is a C
-string: one parameter, the address of its first byte, lowered as an
-address is. Its declaration states the encoding, how many bytes are
-accessible from that address, terminator included, and whether a null
-address stands for no string (`calls.nullable`, which Lyren code sees as
-the empty value) or never comes (`calls.never_null`); a bound of 0
-leaves no room for the terminator, so every such string is refused as
-unterminated, and the export adapter traps at a bound above 1 MiB, as
-for a span. The fingerprint compares all three, so a string of another
-encoding, bound or policy, or a plain address in the same register, is a
-different binding. A result can be `calls.returning_string (encoding,
-length, policy)` alike, returned and lowered as an address. No status
-payload carries one, so `calls.lower_status` refuses it at the result as
-outside the profile.
+* **Spans** ([spans.lyr](spans.lyr), `spans.lift (target, element, regions, permission, address, length)`): validates `(address, length)` (`spans.wide` high/low words) without touching memory: (1) both fit target width (32-bit on board); (2) empty (`length = 0`, null or not) -> `spans.empty_view`, non-empty null refused; (3) element lays out and address is aligned; (4) `length * size` and last-byte address do not wrap; (5) one region covers all bytes with matching permission (RAM serves read-only; device serves device only). Returns `spans.bytes_at` or `spans.refused`.
+* **Status results** ([status.lyr](status.lyr), `calls.lower_status (target, payload, params)`): fallible functions return signed `i32` (`0` = ok) and append an output pointer (counted in the 127-param limit) if a payload exists. `status.take` reads payload via `records.read_image` on `0` (skips slot on nonzero); `status.give` writes via `records.write_image` and returns `0` on success, or returns nonzero without writing (refuses failure with status `0`).
+* **C strings** ([strings.lyr](strings.lyr), per [36-freestanding.md](../../../../.x/spec/36-freestanding.md#one-foreign-contract)): explicit encoding (`abi.utf8` or `abi.raw`), accessible byte bound (including NUL), and interior-NUL policy; scans never read past accessible bytes (spans remain preferred). `strings.lift (image, encoding)` returns `strings.text_of length` or refuses with `strings.unterminated` / `strings.ill_formed at` (RFC 3629 UTF-8: lead `c2..f4`, valid 2nd byte rejecting overlong/surrogate/`> U+10FFFF`, continuations `80..bf`). `strings.lower (text, encoding, out)` writes text + NUL or refuses without writing (`strings.interior_nul at`, `strings.ill_formed at`, `strings.no_room`). Export adapters copy exactly `accessible` bytes into the arena; import adapters require a NUL within `min(len, accessible)` (passing null for empty if nullable); import string results copy from `rax` before resuming Lyren (null traps unless nullable; exports never return C strings).
 
-`calls.lowered` holds the result and the pieces of each argument in
-order. `calls.unlowered` names the position, 0 for the result or the C
-parameter, with the record refusal, and `calls.too_many_params` refuses
-more than 127 parameters, the C17 limit for one function, counting a
-span or a callback as two, an owned span as four and a C string as one.
-The recursion over parameters is bounded by that limit.
+## Registered callbacks and owned spans
 
-## Spans
+* **Registry** ([callbacks.lyr](callbacks.lyr)): `callbacks.create slots` allocates 28-byte slots in the arena (overflowing `2^32 - 1` bytes yields an empty table). `callbacks.register (reg, code, ctx)` returns `callbacks.registered (slot, generation)` or `callbacks.unregistered callbacks.full`. Generations start at `1`; slots reaching `2^32 - 1` retire permanently so handles never repeat (all ops bounds-check `slot` and run in `O(1)` except `register`).
 
-[spans.lyr](spans.lyr) checks foreign spans. A span crosses as an address,
-then a length in elements, each an unsigned integer of the target's
-width, held as a high and a low word in `spans.wide`. `spans.lift
-(target, element, regions, permission, address, length)` checks the
-descriptor in this order and receives no memory, so every refusal comes
-before an access:
-
-1. Both words fit the target's width: 32 bits on the board.
-2. An empty descriptor, null or not, is `spans.empty_view`. It reads no
-   byte. A null address with elements is refused.
-3. The element type lays out on the target, and the address is a
-   multiple of its alignment.
-4. The length times the element size fits the width without wrapping,
-   and so does the address of the last byte.
-5. One region holds every byte and its permission serves the span. A
-   read-only span accepts RAM. Device bytes serve device spans only.
-
-The result is `spans.bytes_at` with the first byte and the byte count,
-or `spans.refused` with the first failed check. The regions describe the
-flat data address space of native profile 1. A board supplies them from
-its descriptor.
-
-## Status results
-
-A fallible function returns a signed i32 status, zero for success, and
-takes a final output pointer when a payload exists. `calls.lower_status
-(target, payload, params)` in calls.lyr lowers that signature, so the
-pointer counts toward the parameter limit and takes the next home after
-the last parameter. [status.lyr](status.lyr) handles the slot in both
-directions:
-
-| Direction | Success | Failure |
-| --- | --- | --- |
-| `status.take`, after a foreign call | Reads the payload with `records.read_image`, which can still refuse it | Returns the status without reading the slot, which the callee left untouched |
-| `status.give`, returning to a foreign caller | Writes the payload with `records.write_image` and returns 0, or refuses without writing | Returns the status without writing. A failure with status 0 is refused, since the caller would read a slot holding no payload |
-
-## C strings
-
-A C string has an explicit encoding, `abi.utf8` or `abi.raw` of abi.lyr,
-an accessible length that includes its terminator, and a policy for zero
-bytes inside it, as
-[36-freestanding.md](../../../../.x/spec/36-freestanding.md#one-foreign-contract)
-asks. [strings.lyr](strings.lyr) checks both directions. Every scan stops
-at its image's length, so no byte past the accessible ones is read. A
-binding names a C string with `calls.string_param`; the export adapter
-copies exactly the accessible bytes into the arena, and the Lyren
-function lifts that image. The import adapter passes the address of a
-bytes value only when a zero byte lies among its first bytes, as many as
-it holds or as the declaration makes accessible, whichever is fewer, so
-the callee never reads past either; where a null address stands for no
-string, the empty value goes as one. Lyren code makes such a value with
-`strings.lower`. A C string result of an import is copied like an
-export's parameter, from the address in rax, before Lyren code runs
-again, and a null address traps unless the policy makes it the empty
-value; no export returns one, since its bytes would be lent past the
-return without an explicit loan.
-
-| Request | Gives | Refuses |
-| --- | --- | --- |
-| `strings.lift (image, encoding)`, a string from C whose accessible bytes are `image` | `strings.text_of length`, the bytes before the first zero byte | `strings.unterminated` without a zero byte, then `strings.ill_formed at` for the first byte of UTF-8 text that does not begin a well-formed sequence |
-| `strings.lower (text, encoding, out)`, text into C | `strings.text_of length` with text and a zero byte written to the start of `out` | `strings.interior_nul at` for the first zero byte of `text`, then `strings.ill_formed at`, then `strings.no_room` when `out` cannot hold the terminator; a refusal writes nothing |
-
-UTF-8 is well formed as RFC 3629 defines it: a lead byte from c2 to f4,
-its second byte in the range its lead allows, which excludes overlong
-forms, surrogates and values above U+10FFFF, then continuation bytes from
-80 to bf, all before the terminator. Bytes after the terminator are never
-read. Length-bearing spans remain the preferred crossing.
-
-## Callbacks with a registered lifetime
-
-A callback that Lyren code keeps beyond the call that passed it has a
-registered lifetime. [callbacks.lyr](callbacks.lyr) keeps such callbacks
-in a registry, a table of 28-byte slots in the arena from
-`callbacks.create slots`. `callbacks.register (registry, code, context)`
-takes the first vacant slot and gives `callbacks.registered (slot,
-generation)`, or `callbacks.unregistered callbacks.full` when no slot is
-vacant. Then Lyren code asks the registry before each call and reports
-each return:
-
-| Request | Live registration | Revoked registration | Unknown handle |
+| Op | Live | Revoked | Unknown |
 | --- | --- | --- | --- |
-| `callbacks.enter` before a call | `callbacks.admitted (code, context)`, one more call in flight | `callbacks.rejected callbacks.revoked`: no call | `callbacks.rejected callbacks.unknown` |
-| `callbacks.leave` after the call returns | `callbacks.live` | `callbacks.draining n` while n calls remain, then `callbacks.quiescent context` at the last return | `callbacks.refused callbacks.unknown` |
-| `callbacks.revoke` | `callbacks.quiescent context` with no call in flight, otherwise `callbacks.draining n` | `callbacks.refused callbacks.revoked` | `callbacks.refused callbacks.unknown` |
+| `callbacks.enter` | `admitted (code, ctx)` (+1 in flight) | `rejected revoked` | `rejected unknown` |
+| `callbacks.leave` | `live` (or `not_in_flight`) | `draining n` -> `quiescent ctx` at last return | `refused unknown` |
+| `callbacks.revoke` | `quiescent ctx` (if 0 in flight) else `draining n` | `refused revoked` | `refused unknown` |
 
-`callbacks.quiescent` hands back the context, which may be released only
-then, so the context outlives every call in flight. A return without a
-call in flight is refused as `callbacks.not_in_flight`. A draining slot
-is not vacant, since it still holds that context.
+`quiescent ctx` returns the context only once no calls remain in flight (draining slots stay non-vacant).
 
-A slot's generation counts the registrations it has taken, so no handle
-has generation 0. A slot of generation 2^32 - 1 is retired rather than
-taken again, so no handle is issued twice: the handle of an ended
-registration keeps meaning that registration, and calls through it are
-rejected, as revoked until its slot is taken again and as unknown after,
-never admitted for a later registration. Every request checks the slot
-index against the table before it computes an offset. A slot count whose
-bytes would pass 2^32 - 1 gets an empty table, which refuses every
-registration, rather than a smaller one that wrapped. Each request takes
-constant work except registration, which scans the slots once.
+* **Owned spans** ([transfers.lyr](transfers.lyr)): `transfers.offer (addr, len, ctx, release)` allocates a 36-byte arena `transfers.span` (`O(1)` ops). Receiver decides once: `transfers.take` -> `transferred`, `transfers.give_back` -> `kept_by_caller` (re-deciding -> `refused decided`). `transfers.admit_release` yields `release_with (release, ctx, addr, len)` once on a taken span, else `release_refused` (`not_taken`, `given_back`, `released`, `moved_on`). `transfers.pass_on` forwards an offered/taken span (`onward_with (addr, len, ctx, release)`); while in flight other ops return `passing_on` until `transfers.pass_returned owned status` (success -> `transferred`/`moved_on`; failure -> `kept_by_caller` restoring prior state; no active pass -> `nothing_passed`).
 
-## Owned spans
+## Peer declarations and binding selection
 
-An owned span from C moves to the receiver only when the receiver
-succeeds. [transfers.lyr](transfers.lyr) records one: `transfers.offer
-(address, length, context, release)`, the words that the export adapter
-passes after the copy, gives a `transfers.span`, a 36-byte record in the
-arena, offered until the receiver decides.
-
-| Request | Offered | Taken | Given back or released |
-| --- | --- | --- | --- |
-| `transfers.take` when the receiver succeeds | `transfers.transferred` | `transfers.refused transfers.decided` | `transfers.refused transfers.decided` |
-| `transfers.give_back` when it fails | `transfers.kept_by_caller` | `transfers.refused transfers.decided` | `transfers.refused transfers.decided` |
-| `transfers.admit_release` | `transfers.release_refused transfers.not_taken` | `transfers.release_with (release, context, address, length)`, then released | `transfers.release_refused transfers.given_back` or `transfers.released` |
-
-The receiver decides once. Only a taken span admits a release, and only
-once, with the release function that came with it and the original
-context, address and length, so a cleanup that runs on every path may
-ask again and no second release reaches C. A span given back stays the
-caller's to release. Each request takes constant work.
-
-The receiver can also pass the span on to a C callee as an owned span
-with the same origin, which retains the release function and its context
-through the release. `transfers.pass_on` admits one pass of an offered
-or taken span at a time and gives `transfers.onward_with (address,
-length, context, release)`, the parts in the order of the C parameters.
-Until `transfers.pass_returned owned status` reports how the
-callee returned, every other request is refused with
-`transfers.passing_on`:
-
-| The callee | Then | Release, decision, pass |
-| --- | --- | --- |
-| Succeeded | `transfers.transferred`: the span moved on, and its release is the callee's | `transfers.moved_on`, a decision `transfers.decided` |
-| Failed | `transfers.kept_by_caller`: the span is offered or taken again, as before the pass | As before the pass |
-
-A receiver that passes an offered span on decides by its callee: after a
-success the transfer happened through it, and after a failure it can
-still take the span or give it back. A report with no pass in flight is
-refused with `transfers.nothing_passed`.
-
-## Peer declarations
-
-[peers.lyr](peers.lyr) checks a declaration of a peer function against the
-peer table of
-[36-freestanding.md](../../../../.x/spec/36-freestanding.md#one-foreign-contract)
-before anything binds it. A `peers.function` names its convention, how
-it can leave besides returning, its result and its parameters, each a C
-value or a `peers.native_type` of the peer language. `peers.check`
-reports the first breach, in this order:
-
-| Check | Refusal | Remedy the table names |
-| --- | --- | --- |
-| The convention is C linkage, callconv(.C) or extern "C" | `peers.not_extern_c` | Declare the function with C calls |
-| No C++ exception escapes and no Rust panic unwinds, per 35-abi.md | `peers.escapes peers.throws` or `peers.escapes peers.panics_unwind` | Catch in a wrapper that returns a status, or abort |
-| The result, then each parameter, has a C layout | `peers.no_c_layout (position, type)`, 0 for the result | Classes, containers, Vec, trait objects, references and enums without a fixed representation behind handles; slices as spans and error unions as statuses; extern struct or repr(C) records |
-| At most 127 parameters | `peers.too_many_params` | Split the function |
-
-A declaration that passes gives `peers.binds (result, params)`, the C
-signature that `calls.lower` lowers. The walk over the parameters stops
-at the limit, so its depth stays bounded.
-
-## Binding selection
-
-[selection.lyr](selection.lyr) resolves bindings as the binding section of
-[35-abi.md](../../../../.x/spec/35-abi.md#binding-and-target-selection)
-asks. A `selection.binding` holds a subject's name, a direction, a
-symbol, a target, a convention, an error protocol, a result and
-parameters. With `selection.plain_result` the result crosses as it is.
-With `selection.status_result` the function returns an i32 status, zero
-for success, and the result is the payload, which crosses through an
-output pointer after the last parameter unless it is void, as
-`calls.lower_status` lowers it. `selection.resolve (target, bindings)`
-checks every binding in order, whichever target it serves, and reports
-the first at fault by its position from 1:
-
-| Check | Refusal |
-| --- | --- |
-| At most 255 bindings, before anything else | `selection.too_many_bindings` |
-| sysv64 on x86_64-linux-none, aapcs32-base on thumbv7m-none-eabi | `selection.not_its_convention` |
-| The signature of its protocol lowers on the binding's own target, a payload's output pointer counting toward the 127 parameters | `selection.not_lowered` |
-| The symbol is a nonempty ASCII C identifier | `selection.not_an_identifier` |
-| No earlier binding has the same target, direction and symbol | `selection.bound_twice` |
-| An import of the selected target has the fingerprint of its symbol's export there, if one exists | `selection.fingerprints_differ` |
-
-Then `selection.resolved (selected, excluded)` gives the bindings of the
-target in order and counts the others: a specialization for another
-target is neither instantiated nor imported, but it must still be well
-formed on its own. The fingerprint compares the error protocol, then the
-result and the parameters without names: scalar kinds with their
-signedness and width, records member by member, a scalar apart from a
-record of one member, borrowed spans, owned spans with their release
-function, and callbacks with their lifetime and their own signature. A
-status whose payload is a u32 comes back in eax as a u32 result does,
-and a status without a payload takes the parameters of a void result,
-yet only the status reports failure, so the protocols differ. An owned
-span and a borrowed span followed by a callback put the same bytes in
-rdi, rsi, rdx and rcx, yet their fingerprints differ, since only the
-first moves the span to its receiver. A borrowed and a registered
-callback put the same code pointer and context in the same homes too,
-yet a caller that lends its callback for the call may free the context
-while a receiver that registered it still calls it, so they differ as
-well. An import without an export of its symbol resolves to a foreign
-definition.
+* **Peer checks** ([peers.lyr](peers.lyr), `peers.check` per [36-freestanding.md](../../../../.x/spec/36-freestanding.md#one-foreign-contract)): validates a `peers.function` in order: (1) C linkage (`callconv(.C)` / `extern "C"`) -> `peers.not_extern_c`; (2) no escaping C++ exception or Rust unwind -> `peers.escapes peers.throws` / `panics_unwind` (wrap with status or abort); (3) C layout on result (`0`) and params -> `peers.no_c_layout (pos, type)` (handles for classes/containers/`Vec`/trait objects/refs/non-fixed enums; spans for slices; status for error unions; `extern struct`/`repr(C)` records); (4) `<= 127` params -> `peers.too_many_params`. Passing yields `peers.binds (result, params)`.
+* **Binding selection** ([selection.lyr](selection.lyr), `selection.resolve (target, bindings)` per [35-abi.md](../../../../.x/spec/35-abi.md#binding-and-target-selection)): checks every binding across all targets (1-based position): `<= 255` bindings (`too_many_bindings`), target convention (`not_its_convention`), signature lowers under `plain_result` or `status_result` (`not_lowered`), nonempty ASCII C identifier (`not_an_identifier`), unique `(target, direction, symbol)` (`bound_twice`), and matching import/export fingerprint on the selected target (`fingerprints_differ`). Returns `selection.resolved (selected, excluded)`. Fingerprints compare protocol (`plain` vs. `status`), unnamed result/param shapes (scalars distinct from 1-field records; borrowed vs. owned spans; borrowed vs. registered callbacks and their own signatures); unmatched imports bind to foreign definitions.
 
 ## Adapters on x86-64
 
-[x64.lyr](x64.lyr) holds the B0 machine, the instruction helpers and the
-words of a signature, and [x64/exports.lyr](x64/exports.lyr) the export
-adapters. `exports.emit (result, params, entry, base, out)` emits
-machine code that receives a SysV call as `calls.lower` decided it and
-runs a function of a static image from the ordinary lowerer in
-[linux_x64.lyr](../linux_x64.lyr), whose first block is at `entry`. The image
-has one MiB of [memory](../../../../bootstrap/b0/README.md#memory), whose
-addresses the adapters hold. `base` is where the adapter is loaded. Each member of each parameter, then of
-the result, is one word of the function's flattened argument or result,
-in declaration order. An eight-byte member, an integer or an address, is
-two words, low then high, as `records.read_image` gives them, so a Lyren
-function takes and returns a u64 as `(u32, u32)`.
+[x64.lyr](x64.lyr) defines B0 machine helpers and flattened signature word counts (`x64.input_words`, `x64.result_words`; 8-byte members = 2 words `(low, high)`; empty C params and `void` results use 1 dummy `u32` word since S0 has no `()`: exports push `0` / drop result; imports drop arg / push `0`). Static images from [linux_x64.lyr](../linux_x64.lyr) have 1 MiB of [memory](../../../../bootstrap/b0/README.md#memory) starting at `0x1000000`; `x64.machine_state` (`0x1108000`, 8 bytes mapped by [Suite 44](../../../../../tests/compiler/abi/)'s linker) saves operand/return stack tops across nested C <-> Lyren re-entry.
 
-The adapters do not support the S0 type `()`, which has no word, so every
-function takes and returns a word. One bound to an empty C parameter list,
-`(void)` in C, takes one u32 word, and one bound to a void result returns
-one. Neither word crosses the boundary: the adapter passes 0 into Lyren code
-and drops the word that comes out of it. `x64.input_words` and
-`x64.result_words` count these words with the others.
+* **Exports** ([x64/exports.lyr](x64/exports.lyr), `exports.emit (result, params, entry, base, out)`): (1) saves `rbx`/`rbp`; resumes above saved stack tops if re-entering from an import, else initializes `elf_registers`, `r10` (exit-1 stub), and [frame zero](../../../../bootstrap/c0/core/calling-convention.md) arena cursor `65536` + `64,512` free frame bytes if unset; (2) unpacks args from regs (`movq rax, xmmN` for FP) or caller stack (`rsp + 24`) to operand stack (booleans `0`/`1`), aligns `rsp` to 16 bytes (pushing `rdi` for memory results else `sub rsp, 8`), sets fuel in `r8`; (3) pushes return address and jumps to `entry`; (4) verifies exact result word count/ranges, packs into `rax`/`rdx`/`xmmN` (via `r8`) or caller result area (leaving padding untouched), restores `rbp`/`rbx`, returns. Spans copy `<= 1 MiB` via `rep movsb` into the arena (empty -> `(0, 0)` without reading; non-empty null/`> 1 MiB`/wrap traps; saves `rdi`/`rsi`/`rcx`). Owned spans become 10 words (2 copy + 8 original descriptor). Callbacks become 4 words `(code, ctx)` unchecked until invocation. Traps exit `1`; rejects `x64.unlowered` or `> 32` result words (`x64.unsupported`).
+* **Imports** ([x64/imports.lyr](x64/imports.lyr), [x64/pack.lyr](x64/pack.lyr), `imports.emit (result, params, callee, out)`): (1) checks arg words, reserves 16-byte-aligned result area if needed, saves `r8`, `r10`, and outer 16-byte machine state; (2) clears `rdi..r9`, reserves 16-byte-aligned outgoing stack, validates/packs args using `r11`/`rax`/`movq xmmN` (spans pass `0x1000000 + offset` and `len`; owned spans forward their last 8 words; callbacks forward their 4 words; memory result addr goes in `rdi`); (3) pops args, saves stack tops to `x64.machine_state`, calls `callee`, restores stack/state/`r10`/`r8`; (4) unpacks results (`movq r11, xmmN`, booleans `0`/`1`) and returns. Rejects `> 32` arg words.
+* **Callbacks**: `imports.invoke (result, params, out)` lowers `calls.invocation_params params`, checks non-null code pointer in `r11`, and calls `r11`. `imports.code_pointer (address, out)` emits a 57-byte B0 stub replacing its `u32` arg with `(address, 0)` for linker-placed export stubs. Floating values cross as raw bits (`f32` = 1 word, `f64` = 2 words).
 
-| Placeholder | Export adapter | Import adapter |
-| --- | --- | --- |
-| Empty parameter list | Pushes 0 and reads no register | Drops the word and passes nothing |
-| Void result | Requires the word and drops it; rax holds no result | Pushes 0, whatever rax holds |
+## Objects, checks, and limits
 
-1. Save rbx and rbp, which SysV preserves and the B0 machine uses. When
-   C code calls in from inside an import adapter's call, continue both
-   stacks from the tops in the machine state below, above the B0 frames
-   that wait for that call. Otherwise set them to their bases, the values
-   of `elf_registers`. Set r10 to the exit status 1 stub. Unless `main`
-   or an earlier call did, store the arena's first cursor, 65536, and the
-   64,512 bytes that are free for frames in
-   [frame zero](../../../../bootstrap/c0/core/calling-convention.md), as the C0
-   entry would. A foreign entry never runs that. From cursor 0 the first
-   allocation would overwrite frame zero, and without free bytes the first
-   call would trap.
-2. Copy each argument member into a word on the operand stack, zero above
-   its width, or an eight-byte member into two: from its register bits,
-   read from a floating register with `movq rax, xmmN`, or from its bytes
-   in the caller's stack area, 24 bytes above rsp once the return address,
-   rbx and rbp lie below it. A Boolean must be 0 or 1. Then take 8 more
-   bytes of stack, so that the B0 code runs with rsp 16-byte aligned, as
-   at the process entry, and an import adapter it reaches calls C code
-   aligned: for a result through memory push rdi, which holds the address
-   of the caller's result area and which the function's code can change,
-   and otherwise `sub rsp, 8`. Only then set the fuel in r8, which can
-   hold an argument.
-3. Push the return address after the jump, as a B0 call does, and jump
-   to `entry`.
-4. Require exactly the result's words on the operand stack above where
-   step 1 started it, and check each against its member. Release the 8
-   bytes and merge each member into its
-   bits of rax or rdx, an eight-byte one filling its register, or into
-   r8, which collects a floating eightbyte and goes to its register with
-   `movq xmmN, r8`, or pop the area's address into rax, which must return
-   it, and store each member at its offset there, in 1, 2, 4 or 8 bytes.
-   Padding keeps the caller's bytes. Restore rbp and rbx and return.
-
-A span from C becomes a bytes value of the arena, two words, in step 2.
-An empty span, null or not, is the canonical empty value, offset and
-length 0, and reads no byte. Otherwise a null address, more bytes than
-1 MiB or an end past 2^64 traps before any byte is read. Then the bytes
-are copied with `rep movsb` to the arena's cursor, which must stay
-within its end, and the words are the old cursor and the length. rdi,
-rsi and rcx are saved around the copy, since they can hold later
-arguments. The copy serves a borrowed read-only span: writes through the
-bytes value never reach the caller's memory, and the bytes stay in the
-arena after the call. The address itself is trusted as the caller gives
-it.
-
-An owned span from C becomes ten words: its bytes are copied as a span's
-are, then its original address and length, its context and its release
-function follow, two words each, as the members of a record of those
-four would. The copy leaves their homes as they were. Lyren code records
-the last eight words with `transfers.offer` and releases the original by
-invoking the release function that `transfers.admit_release` admits with
-the context, the address and the length. The copy stays in the arena.
-
-A callback from C becomes four words in step 2, its code pointer and its
-context, each low then high, as the members of a record of two addresses
-would. Neither is checked there: a null code pointer is refused when Lyren
-code invokes it, so a callback that is never invoked may be null.
-
-A failed check or a trap in the function exits with status 1, as any
-trap of the image does. The result is the code's length, `x64.unlowered`
-for a signature `calls.lower` refuses, or `x64.unsupported` for more
-than 32 result words.
-
-`imports.emit (result, params, callee, out)` in
-[x64/imports.lyr](x64/imports.lyr) emits the other direction: a B0 call of
-the function that stands for a foreign one, with its first block
-redirected to the adapter, calls the C function at `callee`.
-[x64/pack.lyr](x64/pack.lyr) places its argument words. The B0 code,
-entered at the process entry or through an export adapter, leaves rsp
-16-byte aligned.
-
-1. Require the argument words on the operand stack. For a result through
-   memory, reserve its area, rounded up to 16 bytes. Then save r8 and r10,
-   which the callee may change, and the machine state of any outer import
-   in 16 bytes.
-2. Clear rdi, rsi, rdx, rcx, r8 and r9. Reserve the outgoing stack area,
-   rounded up to 16 bytes, so that rsp stays 16-byte aligned after the
-   four pushes. Then check each argument word against its member and
-   place it: merged into its register bits, moved into a floating
-   register, or stored at its bytes of the area. r11 holds each word,
-   since no SysV argument uses it, and the two words of an eight-byte
-   member, assembled with rax. A double goes to its register with `movq
-   xmmN, r11`; the floats of one eightbyte are collected in rax and moved
-   with `movq xmmN, rax`. A span's two words, a bytes value's offset and
-   length, become its address, 0x1000000 plus the offset since the B0
-   machine's data starts there, and its length, each zero above 32 bits.
-   Every bytes value of C0 code, a literal included, is a region of its
-   arena, which the data holds, so neither word is checked. An owned span
-   takes the ten words that an export adapter gave Lyren code: the copy's
-   two stay behind, and the original address, length, context and
-   release function are placed as the members of a record of those four.
-   Put the result area's address, above the saved pair, in rdi.
-3. Pop the argument words, store the operand and return stack tops in the
-   machine state, call `callee`, release the outgoing area, then restore
-   the state, r10 and r8. rbx and rbp survive, since SysV preserves them.
-4. Push each result member, zero above its width, or an eight-byte one as
-   two words, from its bits of rax, rdx or a floating register, read with
-   `movq r11, xmmN`, or from its bytes in the result area, which is then
-   released. The address in rax is not used. A Boolean must be 0 or 1.
-   Return as a B0 return does.
-
-`imports.invoke (result, params, out)` emits the same adapter for a
-callback whose own signature has `result` and `params`, which Lyren code
-received as four words. The function standing for it takes the callback,
-then the callback's arguments. The adapter lowers
-`calls.invocation_params params`, places the context and the arguments,
-then, before popping the words, assembles the code pointer from the
-first two in r11 and traps if it is null. It calls r11 instead of
-`callee`.
-
-A function of Lyren code crosses to C as a callback through an export
-adapter of its own, of the callback's invocation signature, the context
-first. `imports.code_pointer (address, out)` emits the 57-byte B0
-function that stands for that adapter's code pointer: it requires its
-u32 argument and room for one more word, replaces the argument with the
-two words of `address`, low then 0, and returns as a B0 return does.
-Lyren code passes the pair on to C as a callback's code pointer, with a
-context of its own choice. The adapter runs inside the import that
-called C, so it continues above the waiting frames as any export entered
-while the state is set does.
-
-During its C call an import adapter keeps the operand and return stack
-tops in the machine state, two words at `x64.machine_state`, 0x1108000,
-just past the B0 machine's data segment, and restores the previous pair
-afterwards. An export adapter entered while the state is set continues
-above the frames that wait for that call, and it checks its result
-against the same tops, which every inner import restores before it
-returns. So C code reached through an import, a callback included, can
-call back into Lyren code, as deep as the two stacks hold. B0 code never
-writes the state, since a call traps before the return stack reaches it.
-An image that links the adapters must map those 8 bytes: suite 44's test
-linker grows the data segment's memory size over them, and refuses an
-image whose data does not end there.
-
-Unsupported signatures are the same as for exports, with more than 32
-argument words in place of result words. An import adapter passes a
-callback to C as Lyren code holds it, the code pointer and the context
-that C code gave it, placed as the pieces of a record of two addresses
-and neither checked nor changed, and an owned span the same way, as the
-parts that C code gave. Lyren code gives a code pointer of its own only
-through a stub that a linker places, and has no release function of its
-own, so it has no owned span of its own to pass. A record over 16 bytes
-takes the stack
-path member by member in both directions; its padding is neither read
-nor written. Floating values cross as their bits: a Lyren function holds
-a double as two words and a float as one, since S0 has no floating type.
-
-## Objects
-
-A binding names its target and convention, and its objects must match
-them before linking. In [objects.lyr](objects.lyr), `objects.offer
-(target, object)` reads only the file header, in header order:
-
-| Field | x86_64-linux-none, sysv64 | thumbv7m-none-eabi, aapcs32-base |
-| --- | --- | --- |
-| Magic and class | ELF64, a 64-byte header | ELF32, a 52-byte header |
-| Byte order and header version | Little endian, version 1 | Little endian, version 1 |
-| Type | Relocatable or executable | Relocatable or executable |
-| Machine | EM_X86_64 (62) | EM_ARM (40) |
-| Flags | Any | EABI version 5, no hardware floating point |
-
-The result is `objects.serves` or `objects.refused` with the first field
-at fault. Shared objects and other types are refused as not static,
-since the profile has no dynamic loader.
-
-## Checks
-
-[Suite 44](../../../../../tests/compiler/abi/) replays the
-[ABI scenarios](../../../../.x/tests/abi.jsonl) with these modules. Its
-page also gives the commands that run the probes by hand.
-
-## Limits
-
-Records are flat. Nested records, arrays, unions, bitfields and packing
-are not modeled. An owned span crosses from C, and back into C only as
-it came. Its record admits one release, and only after the receiver
-takes it, but Lyren code must ask it: nothing stops code from invoking
-the release function directly or passing the parts on without asking,
-and nothing ties taking the span, or a pass, to the status that the
-receiver or the callee returns. A callback crosses from C into Lyren
-code, which holds it as four words and can invoke it. The registry
-decides whether a call may begin, but Lyren code must ask it and report
-each return: nothing yet stops code from invoking a callback without
-asking. A call revoked while it runs on the processor would need one
-registry in two exports of one image: suite 44's linker builds the
-second export for a lent callback, but S0 code has no global through
-which both reach the registry. A function of Lyren code crosses to C
-only through the stub that a linker places for `callback_code`: S0 has
-no function values, so the pairing of the stub with its function is the
-linker's, and the context is whatever two words Lyren code passes. The
-registry serves one thread, since S0 has no threads, and no request
-synchronizes. A code pointer is not a member type of records. A span
-crosses as a bytes value of u8 only, borrowed for the call: into C as
-its own bytes, and from C as a copy. The export adapter applies the
-checks of `spans.lift` that need no regions, since a Linux process has
-no region list. A C string from C is the copy of the accessible bytes
-that its declaration states, which Lyren code must lift with
-`strings.lift` and the binding's encoding: nothing ties the two
-encodings together, and a declaration that claims more accessible bytes
-than C provides makes the copy read past them. Into C the import adapter
-checks only for the terminator: the encoding and the refusal of interior
-zero bytes are `strings.lower`'s, which Lyren code must use, and a bytes
-value with an earlier zero byte crosses as the shorter string. Names are
-compared byte for byte, with no normalization. The checks do not consult
-the native representation chosen by [layout](../../../layout/). Peer
-declarations are given as data: nothing reads a C header, C++, Zig or
-Rust source yet, and whether a declaration states its peer truthfully,
-such as a function that claims to return only, is not checked. Bindings
-are given as data too: no manifest or sidecar format is read or written,
-the fingerprint leaves out a failure policy, and nesting of callback
-signatures is bounded only by the data that the caller builds. A
-callback's lifetime is declared, not inferred: nothing checks that Lyren
-code keeps a borrowed callback only for the call, or that it registers a
-registered one, as `hook` does.
-
-Adapters exist only for x86-64 and only for the subset above. None
-exists for the board, and no adapter is part of any build yet: suite 44
-links them into an image itself. An export adapter entered with no import
-in progress sets up the B0 machine afresh, so the function must not rely
-on state left by `main`. Each export entry starts with fresh fuel, so
-nested calls bound the work of each entry, not their total. The machine
-state is one global, so the adapters serve a single thread. What
-exported calls allocate stays allocated until the process ends, since
-the arena is never freed. The address of a
-result through memory is trusted as the psABI gives it, not checked.
-Extension of small scalars, the bits above a piece and stack alignment
-beyond eight bytes are not modeled. Neither target here has varargs,
-128-bit integers, long double or vector types, and the board has no
-64-bit or floating values, so doubleword alignment (C.3, C.7) never
-applies.
+* **Objects** ([objects.lyr](objects.lyr), `objects.offer (target, object)`): validates ELF header only (`objects.serves` or `objects.refused`): little-endian v1 static relocatable/executable (`ELF64` 64-byte header + `EM_X86_64 (62)` for Linux; `ELF32` 52-byte header + `EM_ARM (40)` + EABI v5 soft-float for board; shared objects refused).
+* **Checks**: [Suite 44](../../../../../tests/compiler/abi/) replays [abi.jsonl](../../../../.x/tests/abi.jsonl) and documents manual probe commands.
+* **Limits**: Flat records only (no nested records, arrays, unions, bitfields, packing, varargs, 128-bit ints, long double, vectors, small-scalar extension, or `> 8`-byte stack alignment; board has no 64-bit/float so AAPCS C.3/C.7 never apply). Adapters exist only for x86-64 (not board, not integrated into builds yet), are single-threaded (global `machine_state`, unsynchronized registry, no S0 globals for shared cross-export revocation), reset B0 state on fresh export entry with per-entry fuel, never free arena allocations, trust psABI result-area pointers, and ignore [layout](../../../layout/) native choices. Owned-span release discipline, callback registry/lifetime checks, `strings.lift`/`strings.lower` encoding alignment, and peer/binding truthfulness are caller-enforced (not checked automatically; no C/C++/Zig/Rust header parser or sidecar format; fingerprint omits failure policy; code pointers cannot be record members; Lyren cannot originate owned spans without a release function; exact byte-for-byte name comparison).

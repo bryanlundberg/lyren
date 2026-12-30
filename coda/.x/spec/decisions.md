@@ -2,660 +2,277 @@
 
 [Contents](README.md) · [Overview](overview.md) · [Instructions](instructions.md)
 
-Status: proposed, unless a record says otherwise. It replaces chapters 35 and 36.
-An accepted decision binds this proposal only and takes effect after review. The settled
-[extension contracts](extensions.md) win where a decision differs ([status](README.md#status)).
-Numbers never change or get reused; superseded records live in [the old table](decisions-old.md).
+Status: proposed unless noted otherwise; replaces chapters 35 and 36. Accepted records bind this proposal until review; settled [extension contracts](extensions.md) win on conflicts ([status](README.md#status)). Numbers are never reused; superseded records live in [decisions-old.md](decisions-old.md).
 
-| Word | Meaning (compared with [main][graph]) |
-| --- | --- |
-| Main | Main follows it already |
-| Partly | Main has a part of it. The text says which |
-| Proposed | No tool follows it yet |
+Legend vs [main][graph]: **Main** (implemented), **Partly** (subset on main, noted in text), **Proposed** (not yet implemented).
 
 ## Scope and format
 
 ### ADR-001
 
-**Coda is standalone and knows no source language.** Main.
-
-A module, its rules and its tools work without a Lyren installation and without the
-state of a compiler. A front end lowers its checked program and says what it assumes. An
-IR that has to trust one type system cannot serve others and cannot check itself.
-Rejected: a thin layer over LLVM or MLIR. It would make a large framework necessary for
-every build and bring its open set of operations along.
+**Coda is standalone and knows no source language.** *(Main)* Modules, rules and tools run without Lyren or compiler state; front ends lower checked code and state assumptions. Rejected: a thin LLVM/MLIR wrapper (heavy framework dependency, open op set).
 
 ### ADR-002
 
-**The name is Coda.** Main.
-
-Plectra is the old name. It appears only where old commits and issues are cited. No
-format field, tool or message uses it.
-Rejected: both names as equal. Every reader and every cache key would need the second
-spelling.
+**The name is Coda.** *(Main)* "Plectra" appears only in historical commits/issues, never in format fields, tools or messages. Rejected: keeping both spellings as aliases.
 
 ### ADR-038
 
-**A reader refuses what it does not know.** Main.
-
-A module has one version number, and upstream assigns it. An unknown version, field,
-type, instruction or ending is refused. Nothing is skipped, guessed or converted
-silently. The minor version and the list of required features of the old text have no
-field in a module any more (ADR-069).
-Rejected: accept a newer module and ignore the unknown parts. The reader would run
-another program than the one that was written.
+**A reader refuses what it does not know.** *(Main)* One upstream-assigned version number; unknown versions, fields, types, instructions or endings are refused without skipping or silent conversion. Minor versions and feature lists are gone (ADR-069). Rejected: ignoring unknown parts.
 
 ### ADR-039
 
-**A refusal and a trap are different things.** Main.
-
-A refusal comes before the run, has a code and leaves no trace of a run. The codes are T1
-to T14 for a text, D1 to D10 for the bytes of a module, G1 to G16 for the graph and F3 to
-F16 for owned memory. A trap belongs to a run, and its reason is only a diagnostic
-(ADR-071). The V and T numbers of this proposal are old names that help to find a rule.
-Rejected: one list of codes for both. A test could not tell whether the program had
-started.
+**A refusal and a trap are different things.** *(Main)* Refusals precede execution with codes (`T1–T14` text, `D1–D10` bytes, `G1–G16` graph, `F3–F16` owned memory; V/T numbers here are legacy labels) and leave no run trace. Traps occur at runtime; their reason is diagnostic only (ADR-071). Rejected: one shared code list.
 
 ### ADR-040
 
-**Limits are part of the format.** Main.
-
-Each limit has a number and a refusal, and it is checked before memory is taken for the
-data. Nothing is cut off to make it fit. A tool may be able to do less. Then it says
-`unsupported size`, which is no verdict about the module.
-Rejected: let each tool choose. The same module would be valid on one machine and
-invalid on another.
+**Limits are part of the format.** *(Main)* Every limit has a fixed bound and refusal checked before allocation (no truncation). A tool with lower capacity reports `unsupported size` rather than invalidating the module. Rejected: per-tool limits.
 
 ### ADR-069
 
-**The extensions are forms of one exchange format.** Main.
-
-Types, instructions, endings and parts of a module came step by step, and the closed
-format refuses a new form until a tool knows it. Until December 2026 that format was
-the JSON of Wire v1. [ADR-084](#adr-084) put Wire v2 in its place.
-Rejected: two formats that stay. Each rule would exist twice, so JSON ended with ADR-084.
+**The extensions are forms of one exchange format.** *(Main)* Closed format refuses unknown forms until supported. Wire v1 JSON lasted until December 2026, replaced by Wire v2 ([ADR-084](#adr-084)). Rejected: maintaining two permanent formats.
 
 ### ADR-084
 
-**Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.**
-Approved, main has it in part: maintainer wogikaze [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
-at `6c2b085f7`, and ubugeeei, the owner, has recorded no approval. No tool reads or writes
-Wire v1 since [phase 5](roadmap.md#4-phased-migration-plan). The
-[extension contracts](extensions.md) hold for Wire v2. It ended the hold on
-[ADR-037](decisions-old.md#adr-037). `.coda` has no second verifier, and a loader's
-[`const` cells](wire-v2-binary.md#constants-in-a-graph) cost no fuel. [Vectors](../tests/wire-v2.md).
+**Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.** *(Approved; partly on main)* Maintainer `wogikaze` [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) at `6c2b085f7`; owner `ubugeeei` has recorded no approval. No tool reads/writes Wire v1 since [phase 5](roadmap.md#4-phased-migration-plan). [Extension contracts](extensions.md) hold for Wire v2; lifts the hold on [ADR-037](decisions-old.md#adr-037). `.coda` has no second verifier, and loader [`const` cells](wire-v2-binary.md#constants-in-a-graph) cost no fuel. [Vectors](../tests/wire-v2.md).
 
 ### ADR-075
 
-**Only the features that Lyren needs are a condition.** Proposed.
-
-What a Lyren program can contain is a condition, either as a form or written by the
-lowering. Boards and components are targets and come later. A form belongs in Coda only if words, calls and branches lose something that
-the machine or the optimizer could use. [Overview](overview.md#3-features) has the list.
-The other designs stay available, and a measurement or a counterexample can move a
-feature.
-Rejected: all features as a condition. Coda would wait for a collector and for
-exceptions that Lyren does not use.
+**Only the features that Lyren needs are a condition.** *(Proposed)* Lyren constructs are required (directly or via lowering); boards/components come later. A form enters Coda only if words/calls/branches lose information needed by machines or passes ([overview](overview.md#3-features)); measurements or counterexamples can move features. Rejected: requiring GC/exceptions Lyren does not use.
 
 ## Values and control flow
 
 ### ADR-004
 
-**Values are in typed SSA form.** Main.
-
-Each value is defined once, has a type and is used only where its definition dominates.
-No type changes without an instruction. The verifier can check each operand on its own,
-and a check of a pass can relate the values before and after it.
-Rejected: a stack machine such as Wasm. It hides which value goes where, and a pass
-would have to find that out first.
+**Values are in typed SSA form.** *(Main)* Single definition, fixed type, dominance-checked uses, explicit conversions. Rejected: stack machine (like Wasm) hiding def-use structure.
 
 ### ADR-005
 
-**Blocks have inputs, and there are no phi nodes.** Main.
-
-An edge lists one operand for each input of its target. All operands are read before the
-first input is set, also on an edge back to the same block. So two inputs can be swapped
-without a special rule.
-Rejected: phi nodes. They need their own rule for dominance and hide the parallel move
-at the edge.
+**Blocks have inputs, and there are no phi nodes.** *(Main)* Edges pass operands in parallel (read before assigning, allowing direct swaps on self-edges). Rejected: phi nodes.
 
 ### ADR-006
 
-**Every block has exactly one ending, and every block is checked.** Main.
-
-Nothing falls through to the next block. Block 0 is the entry, and no edge leads to it.
-Blocks that no path reaches are checked too, since a pass could make them reachable. The
-endings are `return`, `jump`, `switch`, `tail` and `trap`. The proposal adds
-`return_as`, `tail_ref`, `alloc`, `invoke` and `invoke_ref`.
-Rejected: structured control flow only. Front ends would need extra variables for a
-graph that does not nest.
+**Every block has exactly one ending, and every block is checked.** *(Main)* No fallthrough; block 0 is entry with no incoming edges; unreachable blocks are still verified. Main endings: `return`, `jump`, `switch`, `tail`, `trap`. Proposed: `return_as`, `tail_ref`, `alloc`, `invoke`, `invoke_ref`. Rejected: structured-only control flow.
 
 ### ADR-008
 
-**Types are equal if their structure is equal.** Proposed.
-
-This matters for `fn(in) → out`: two function types are the same if their lists are
-the same. A module has no named types and no aliases, so the rules for alias cycles have
-no subject.
-Rejected: named types that differ. Names are a matter of the source language, and calls
-between separately compiled units would depend on them.
+**Types are equal if their structure is equal.** *(Proposed)* Two `fn(in) → out` types match when their lists match; no named types or aliases exist. Rejected: nominal types.
 
 ### ADR-026
 
-**A function has a list of results.** Main.
-
-A call defines one value for each result, in order. The list is no value: it cannot be
-stored or passed on as a whole. Failures use it for a tag beside the value.
-Rejected: a tuple type. It would need a layout, equality and storage of its own.
+**A function has a list of results.** *(Main)* Calls define one value per result in order; the list is not a first-class value (failures return tag + value). Rejected: tuple value type.
 
 ### ADR-027
 
-**Functions can be called through typed references.** Proposed.
-
-`ref` makes a reference, `call_ref` and `tail_ref` use it. Its type is checked before
-the run. It is never null, and no word becomes a reference, so the call adds no trap. A
-closure passes its captured values as ordinary inputs.
-Rejected: one closure format with two words for all. It fixes a layout that known calls
-do not need and hides the captured values from passes.
+**Functions can be called through typed references.** *(Proposed)* `ref`, `call_ref`, `tail_ref` are statically typed, non-null, and trap-free; closures pass captures as normal inputs. Rejected: fixed two-word closure layout.
 
 ### ADR-028
 
-**Tail calls are endings.** Main.
-
-A tail call has the result types of the function that it leaves. Nothing can follow it,
-so a call with cleanup behind it is an ordinary call. ADR-072 says what happens to the
-frame.
-Rejected: only loops and ordinary calls. Mutual recursion and state machines would need
-a loop around a stored next step.
+**Tail calls are endings.** *(Main)* Must match caller result types; calls with trailing cleanup stay ordinary calls (frame reuse in ADR-072). Rejected: loops + ordinary calls only.
 
 ### ADR-072
 
-**A tail call inside the internal convention always reuses the frame.** Main.
-
-This holds for every signature, also with more inputs than registers. A backend that
-cannot do it for a foreign convention refuses the module. An ordinary call in its place
-would turn a loop into recursion without a bound, and nobody would see it before the
-stack is full.
-Rejected: a guarantee for calls of a function to itself only. Lyren promises it for
-groups of functions too.
+**A tail call inside the internal convention always reuses the frame.** *(Main)* Holds for all signatures regardless of register count; backends unable to guarantee it for foreign conventions refuse the module. Rejected: self-tail-call-only guarantee.
 
 ## Meaning of a run
 
 ### ADR-010
 
-**No operation is undefined.** Main.
-
-There is no `undef`, `poison` or `freeze` and no flag that promises something. For each
-input an instruction gives a result or a trap. What needs a proof is refused without it.
-A pass may use only what the module shows or what the verifier can check again.
-Rejected: flags such as `notrap` that a producer sets. A wrong flag would let a correct
-pass break the program.
+**No operation is undefined.** *(Main)* No `undef`, `poison`, `freeze`, or producer `notrap` flags; every input yields a result or trap, and unproven claims are refused. Passes rely only on module facts or re-verifiable properties. Rejected: unchecked producer flags.
 
 ### ADR-011
 
-**A trap comes before any effect of its instruction and ends the run.** Main.
-
-What the run did before stays. Nobody catches a trap, and no cleanup runs after it.
-Failures that a program can handle are values and edges.
-Rejected: traps that a handler can catch. Every trapping instruction would become a
-hidden edge.
+**A trap comes before any effect of its instruction and ends the run.** *(Main)* Prior effects persist; traps are uncatchable and run no cleanup (recoverable failures use values/edges). Rejected: catchable traps.
 
 ### ADR-070
 
-**Only a zero divisor stops a division, and every shift has a result.** Main.
-
-The signed minimum divided by −1 is the minimum with remainder 0. A shift takes its
-count modulo the width. Lyren defines `quot`/`rem` in the same way (while floored
-`div`/`mod` adds a small adjustment) and compares shift counts first, so a trap would
-never help it. A shift moves freely, as does a division with a non-zero divisor.
-Rejected: a wide shift that gives 0. x86-64, aarch64, riscv64, loongarch64 and Wasm
-mask the count (other targets emit an explicit mask).
+**Only a zero divisor stops a division, and every shift has a result.** *(Main)* Signed `MIN / -1` yields `MIN` with remainder `0`; shift counts mask modulo width (matching Lyren `quot`/`rem`; floored `div`/`mod` adjusts). Shifts and nonzero divisions hoist freely. Rejected: overshift-to-0 (`x86-64`, `aarch64`, `riscv64`, `loongarch64`, Wasm mask natively; other targets mask explicitly).
 
 ### ADR-071
 
-**All traps are one outcome, and the reason is a diagnostic.** Proposed.
-
-This answers the open [question Q4][order] of upstream. That a run trapped and what it
-did before can be observed. The reason cannot be read by any program. So a pass may join
-or reorder two traps if nothing observable stands between them. It never moves a trap
-past an effect, a call that may not return, or a failure edge.
-Rejected: codes that every target must keep. Each pass would pay for a difference that
-no Lyren program can see.
+**All traps are one outcome, and the reason is a diagnostic.** *(Proposed)* Resolves upstream [Q4][order]. Trap occurrence and prior effects are observable, not the reason; passes may merge/reorder traps without crossing effects, diverging calls or failure edges. Rejected: mandatory per-target trap codes.
 
 ### ADR-073
 
-**A program counts its stack and its budget, and running out is no trap.** Partly.
-
-Main has the actions. The lowering of Lyren that uses them is proposed. A producer
-compares `room` with what a call needs, takes a failure edge if it is less, and else
-charges with `enter`. The image reserves enough machine stack for every admitted call,
-or the build fails. `spend` is used only if the program asks for a budget. The answer
-depends on numbers in the module, so no pass and no target changes it.
-Rejected: an instruction that asks for the machine stack. Its answer would change with
-the optimization level.
+**A program counts its stack and its budget, and running out is no trap.** *(Partly)* Main has actions; Lyren lowering is proposed. Producers compare `room`, branch to a failure edge if short, else `enter`; images reserve enough stack or fail the build. `spend` is emitted only when requested. Deterministic from module constants. Rejected: querying physical machine stack.
 
 ### ADR-034
 
-**Limits on resources are checked against the finished code, and they are no types.**
-Proposed.
-
-Frames and spills are known only after registers are chosen. So a stack bound is checked
-after that, and a required bound that fails stops the build. ADR-073 decides stack and
-budget. The other limits of the old text, such as the number of allocations or
-suspensions, have no field in a module.
-Rejected: limits as a part of the type. Two functions with equal signatures would stop
-being interchangeable.
+**Limits on resources are checked against the finished code, and they are no types.** *(Proposed)* Stack bounds are verified after register allocation; unmet required bounds fail the build. Other legacy per-function resource fields (allocations, suspensions) are omitted. Rejected: limits inside function types.
 
 ### ADR-076
 
-**Floating-point arithmetic has one NaN result.** Proposed.
-
-An operation that gives a NaN gives the positive quiet one with only the high fraction
-bit set. Moves, loads, stores and reinterpretation keep all bits. Then runs on two
-targets agree bit by bit. x86-64 and Wasm need a comparison and a selection where the
-bits can be read.
-Rejected: leave it to the front end. Each one would add the same code, and the
-interpreter would have several permitted answers.
+**Floating-point arithmetic has one NaN result.** *(Proposed)* NaN-producing ops return canonical positive quiet NaN (only high fraction bit set); moves/loads/stores/bitcasts preserve all bits for bit-identical cross-target runs (`x86-64`/Wasm canonicalize when bits are observable). Rejected: leaving canonicalization to front ends.
 
 ## Owned memory
 
-These records are about the separate space of owned objects. Flat memory in main needs
-no tokens. Its actions keep their order because of where they stand.
+Records below apply to owned objects; flat memory in main needs no tokens and orders by instruction position.
 
 ### ADR-012
 
-**The order of memory effects and the authority for them are a linear value.** Proposed.
-
-A `state` is used exactly once on each path. An access takes one and gives back the
-next. It has no bits at run time and is stored nowhere. The verifier sees order and
-permission in the operands and needs no analysis of aliases.
-Rejected: attributes such as `readonly` on functions. Nobody checks them, and they do
-not order two accesses inside one function.
+**The order of memory effects and the authority for them are a linear value.** *(Proposed)* `state` is used once per path, threaded through accesses, and erased at runtime; verifier checks order/permissions without alias analysis. Rejected: unchecked function attributes like `readonly`.
 
 ### ADR-015
 
-**A join and a merge follow different rules, and neither creates a grant.** Proposed.
-
-Different edges may pass the same state, since only one is taken. Each edge brings
-exactly the grants that the block lists. `merge` gives the union of two states without
-an overlap. The old rule took the intersection at a join.
-Rejected: a union at a join. A path would get the right to write that it never had.
+**A join and a merge follow different rules, and neither creates a grant.** *(Proposed)* Branch edges pass the same `state` matching block-listed grants (replacing legacy intersection); `merge` forms the disjoint union of two states. Rejected: union at a join.
 
 ### ADR-016
 
-**Authority is divided by bytes or by a declared protocol.** Proposed.
-
-`split` divides a state by a range, so its parts never overlap and need no certificate.
-`share` allows only atomic access. What a lock protects follows a protocol that the
-module declares and people review. The verifier records that assumption and does not
-call it proved.
-Rejected: find races at run time. A pass may have moved the access before such a check
-could see it.
+**Authority is divided by bytes or by a declared protocol.** *(Proposed)* `split` partitions by byte range without certificates; `share` restricts to atomic access; lock-protected bytes use a reviewed protocol recorded as an unproved assumption. Rejected: runtime race detection.
 
 ### ADR-020
 
-**A pointer belongs to the object that it came from.** Proposed.
-
-Each `alloc` and `slot` makes a new object, also at an address that was used before.
-`offset` stays in its object. The verifier knows the object, the range, the mode and
-which bytes have values. No table, tag or second pointer word exists at run time.
-Rejected: check only addresses and bounds. An old pointer to a reused address would
-pass.
+**A pointer belongs to the object that it came from.** *(Proposed)* Each `alloc`/`slot` creates a distinct object even at a reused address; `offset` stays within its object; verifier tracks provenance, range, mode and initialization with zero runtime overhead. Rejected: address-and-bounds-only checking.
 
 ### ADR-021
 
-**There is one pointer type, without the type of what it points to.** Proposed.
-
-The access names the type. The address spaces of the old text are gone: functions have
-references, and device memory is a declared mapping. Pointers are compared through
-`address`, and nothing makes a pointer from a word.
-Rejected: a pointer type for each kind of target. Types would become recursive, and
-different views of the same bytes would need casts.
+**There is one pointer type, without the type of what it points to.** *(Proposed)* Accesses specify types; legacy address spaces are gone (functions use `ref`, devices use mappings). Pointers compare via `address`; no int-to-ptr op exists. Rejected: typed pointers.
 
 ### ADR-025
 
-**Only a function that uses owned memory has a `state` in its signature.** Proposed.
-
-A function without one touches no owned object. It may still use flat memory and trap.
-A signature may have several, at any place. ADR-081 says what they list.
-Rejected: a state for every function. Pure functions would look as if they used memory.
+**Only a function that uses owned memory has a `state` in its signature.** *(Proposed)* Functions without `state` touch no owned objects (may still use flat memory or trap); multiple `state` parameters are allowed (ADR-081). Rejected: universal `state`.
 
 ### ADR-032
 
-**The layout of data in memory follows one fixed rule.** Proposed.
-
-Fields keep declared order for `layout c` and `layout packed`, while plain Lyren
-records allow deterministic front-end ordering (`24-layout.md`), and no backend changes
-what the producer writes. Padding has no defined value. In owned memory a copy reads all
-bytes of its range, so the producer fills padding first or copies field by field.
-Rejected: a layout that each backend chooses. Separately compiled code would disagree
-about offsets.
+**The layout of data in memory follows one fixed rule.** *(Proposed)* `layout c` and `layout packed` keep declared field order; plain Lyren records allow deterministic front-end ordering (`24-layout.md`), never changed by backends. Padding is undefined; owned-memory copies read all bytes so producers zero padding or copy per field. Rejected: backend-chosen layouts.
 
 ### ADR-035
 
-**Source ownership is checked by the front end, and Coda checks its own tokens.**
-Proposed.
-
-Loans, regions and drop order do not reach a module. Destructors arrive as calls. The
-verifier proves its own smaller claims: the object lives, the bytes are granted and have
-values, and the duty to free is used once.
-Rejected: trust the word “checked” of the front end. A mistake in the lowering would
-become a wrong access that nobody finds.
+**Source ownership is checked by the front end, and Coda checks its own tokens.** *(Proposed)* Loans, regions and drop order do not enter Coda; destructors arrive as calls. Coda independently proves liveness, granted ranges, initialization and single `own` consumption. Rejected: trusting front-end claims.
 
 ### ADR-056
 
-**A grant covers a range of bytes in one object.** Proposed.
-
-It has a start and an end, and says whether these bytes may be read or written and
-whether they have values: `r`, `w` or `rw`. A shared grant allows atomic access and nothing else. The duty to free is
-not a grant but a value of type `own`, and `free` needs both that value and all grants
-of the object.
-Rejected: grants for whole objects. Two halves of an array could not go to two threads.
+**A grant covers a range of bytes in one object.** *(Proposed)* Specifies `[start, end)` and mode (`r`, `w`, `rw`, or shared for atomics only). `own` is a separate linear duty; `free` requires `own` plus full write grants for the object. Rejected: whole-object grants.
 
 ### ADR-074
 
-**Authority is proved before the run and leaves nothing behind.** Proposed.
-
-The verifier refuses an access that it cannot prove. A comparison in the module can
-supply a bound. Data without a proof goes to flat memory, which checks its own bounds.
-The reference interpreter still tracks objects, but only as a test of the verifier.
-Lyren excludes tables and tags at run time by default.
-Rejected: trust the checker of Lyren. A false claim would be undefined behavior.
+**Authority is proved before the run and leaves nothing behind.** *(Proposed)* Unprovable owned accesses are refused; unproven data uses bounds-checked flat memory. The reference interpreter tracks objects only to test the verifier; Lyren excludes runtime tags/tables by default. Rejected: trusting Lyren's checker.
 
 ### ADR-081
 
-**A call lends the grants that its signature lists, and keeps the rest.** Proposed.
-
-A result names an input, so the caller has its own pointer and rights back. `r` ranges
-may overlap for the length of a call. Bounds follow from fixed rules without a search.
-Rejected: a `split` and `merge` around each call, and lifetimes in types. The first
-cannot lend `r` from `rw`, and the second repeats the checker of Lyren.
+**A call lends the grants that its signature lists, and keeps the rest.** *(Proposed)* Results name input pointers; `r` ranges may overlap during the call; bounds follow fixed rules without search. Rejected: `split`/`merge` around every call, or lifetimes in types.
 
 ### ADR-082
 
-**A function may have several lists of results.** Proposed.
-
-`return_as` picks one and `invoke` has an edge for each. So no edge brings an object that
-does not exist. Rejected: an `own` that may be absent. Each use would need a proof that
-it is there, which the edge gives for nothing.
+**A function may have several lists of results.** *(Proposed)* `return_as` chooses an outcome and `invoke` branches per outcome so no edge carries an absent `own`. Rejected: nullable/optional `own`.
 
 ### ADR-083
 
-**Vectors have 128 bits, and a function names the features it needs.** Proposed.
-
-Every target has registers of this size. A test guards code that needs more. Rejected:
-scalar code only, and a foreign call as the test, which the verifier could not check.
+**Vectors have 128 bits, and a function names the features it needs.** *(Proposed)* Every target has 128-bit registers; a verifier-checked `feature` test guards wider code. Rejected: scalar-only or opaque foreign feature tests.
 
 ## Atomic and device access
 
 ### ADR-017
 
-**Every atomic access names its order.** Proposed.
-
-Load, store, read-modify-write, compare-and-swap and fence are separate instructions,
-because each permits other orders. The lists of orders, types and operations are closed.
-A backend that cannot provide an order refuses the module.
-Rejected: `seq_cst` where nothing is written. Weaker programs could not be expressed,
-and nobody would see the cost.
+**Every atomic access names its order.** *(Proposed)* Load, store, RMW, CAS and fence are distinct ops with closed order/type/op sets; unsupported orders refuse the module. Rejected: implicit `seq_cst`.
 
 ### ADR-018
 
-**Volatile access has its own instructions and needs a declared mapping.** Proposed.
-
-Each access can be observed, keeps its order and is never joined or dropped, even if
-nobody reads the result. The module declares the address, the size and the permitted
-widths. Volatile access orders nothing between threads.
-Rejected: decide by the address alone. A pass would need knowledge of the target to know
-what it may remove.
+**Volatile access has its own instructions and needs a declared mapping.** *(Proposed)* Observable, ordered, never merged or dropped even if unused; module declares address, size and widths. Orders nothing across threads. Rejected: address-based heuristics.
 
 ## Passes and validation
 
 ### ADR-041
 
-**Every pass has a written contract.** Partly.
-
-It says what the pass needs, what it guarantees, which observations it keeps, what it
-may spend and whether a failure stops the build. Main has [common obligations][passes]
-for all passes. The contract for each pass is proposed.
-Rejected: a test suite as the proof. Tests cover some inputs, and a pass has to be right
-for all.
+**Every pass has a written contract.** *(Partly)* Declares preconditions, guarantees, preserved observations, work budget and failure behavior. Main has [common obligations][passes]; per-pass contracts are proposed. Rejected: test suites alone.
 
 ### ADR-042
 
-**A second program checks what a pass did.** Partly.
-
-Main runs the verifier after each pass and keeps the old function if it refuses the new
-one. That finds an invalid module but no valid one that computes something else. A
-witness checks its choice of registers. The proposed checker reads both bodies and a
-proof record and trusts no claim of the pass. The record stays outside of the program.
-If a required check fails, nothing is published.
-Rejected: validate only the final file. An early mistake would be found late, and nobody
-could say which pass made it.
+**A second program checks what a pass did.** *(Partly)* Main re-verifies each pass (reverting on refusal) and checks register choices with a witness. Proposed: an external translation checker reading old/new bodies and an out-of-band proof record; failing a required check publishes nothing. Rejected: final-only validation.
 
 ### ADR-043
 
-**The same input gives the same code.** Partly.
-
-Passes compare candidates by declared costs and break ties by a fixed rule. A budget
-counts work, not seconds. If a time limit stops a build, it reports that and never
-publishes another result. The passes in main count their work, and declared costs for
-each target are proposed.
-Rejected: measured profiles as an input. The code would depend on one workload. The
-[plan](optimization.md) asks to open this again.
+**The same input gives the same code.** *(Partly)* Passes use declared costs, fixed tie-breaking and work budgets (never wall-clock timeouts publishing alternate code). Main counts work; per-target cost models are proposed. Rejected: PGO profiles (though [optimization.md](optimization.md) asks to revisit).
 
 ### ADR-044
 
-**Every pass is known by name, and an unknown one is refused.** Main.
-
-A pass can enter only together with its contract and its check. The old text fixed
-eleven passes in one order. Main has other passes and runs some of them twice, so that
-list no longer holds. Which passes come next is an [open point](#open-points).
-Rejected: passes from plugins. Nobody could check what they do.
+**Every pass is known by name, and an unknown one is refused.** *(Main)* Passes require contracts and checks; legacy 11-pass fixed order no longer applies (see [open points](#open-points)). Rejected: plugin passes.
 
 ### ADR-059
 
-**Link-time optimization selects bodies and is no pass.** Proposed.
-
-The profiles are `dev`, `release`, `size` and `full`. A summary of each function tells
-the build which bodies to load. A summary that was read and a body that was loaded are
-recorded as different dependencies. `full` runs only on request. Exports, functions with
-a reference to them and registered functions always stay.
-Rejected: one more pass for the whole program. It would need a proof about all units at
-once.
+**Link-time optimization selects bodies and is no pass.** *(Proposed)* Profiles: `dev`, `release`, `size`, `full` (`full` opt-in). Function summaries drive body loading with separate dependency tracking; exports, referenced and registered functions stay. Rejected: whole-program IR pass.
 
 ### ADR-054
 
-**The interpreter is the reference, and wrong modules are tests too.** Main.
-
-Each backend is compared with the reference interpreter. Each refusal has a module that
-causes it. Refused, trapped, exhausted, unsupported and inconclusive are counted as
-different results. A run that stops for lack of fuel proves nothing about its end.
-Rejected: the Wasm validator as the reference. It checks types and stacks of Wasm, not
-the meaning of the module.
+**The interpreter is the reference, and wrong modules are tests too.** *(Main)* Backends compare against the reference interpreter; every refusal has a test module; refused/trapped/exhausted/unsupported/inconclusive stay distinct. Rejected: Wasm validator as oracle.
 
 ### ADR-063
 
-**The lowering from Lyren needs its own evidence.** Proposed.
-
-A valid module says nothing about whether it means the same as the source. So the
-adapter is compared with the evaluator of Lyren, gives the same module in an independent
-build, lists what it erased, and has source programs that must be refused. Its layout
-and calls are checked too. An assumption is never reported as a proof.
-Rejected: let the Coda checker cover the adapter. It would have to know the types and
-proofs of Lyren.
+**The lowering from Lyren needs its own evidence.** *(Proposed)* Compared against Lyren's evaluator, checked for deterministic builds, erasure reports, rejected inputs, layout and calls; assumptions never report as proofs. Rejected: embedding Lyren's type system in Coda.
 
 ## Place beside Lyren
 
 ### ADR-050
 
-**The bootstrap stays independent, and Coda becomes the main backend when it has earned
-it.** Proposed.
-
-B0 is the seed image and its executor. C0 owns syntax, types and output for its subset.
-The path from B0 to machine code stays beside Coda. Coda replaces it for ordinary
-programs only under the [conditions](overview.md) for the main backend. A second
-generation that equals the first shows that the build is reproducible, not that it is
-correct.
-Rejected: replace B0 now. The seed would depend on the compiler that it has to build.
+**The bootstrap stays independent, and Coda becomes the main backend when it has earned it.** *(Proposed)* B0/C0 stay independent until Coda meets [main-backend conditions](overview.md); reproducible second generation proves determinism, not correctness. Rejected: replacing B0 now.
 
 ### ADR-051
 
-**No proof term of Lyren enters a module.** Main.
-
-Lyren checks first, then erases the evidence. What Coda needs arrives as a comparison,
-as a token that the verifier checks, or as a declared assumption about a protocol or
-foreign code. Without one of them the check stays in the program. Certificates may
-follow once Coda has its own checker for them.
-Rejected: send the proof terms along. Every other front end would need the kernel of
-Lyren.
+**No proof term of Lyren enters a module.** *(Main)* Lyren checks and erases proofs; Coda receives comparisons, tokens or declared assumptions (else runtime checks stay). Certificates wait for a Coda checker. Rejected: shipping Lyren proof terms.
 
 ### ADR-053
 
-**Nothing runs before it is verified.** Partly.
-
-Main verifies each module before it runs, compiles or changes it. For artifacts and
-caches the rule is proposed: a digest identifies bytes and says nothing about their
-meaning, so a remote cache is not trusted by default. Imports and device access must be
-declared.
-Rejected: rely on the sandbox of the host. It cannot show which services a module will
-ask for.
+**Nothing runs before it is verified.** *(Partly)* Main verifies before running, compiling or transforming. Proposed for caches: digests do not prove validity, remote caches are untrusted by default, and imports/device accesses must be declared. Rejected: relying on host sandboxes.
 
 ### ADR-045
 
-**A cache is keyed by content, and a hit equals a fresh build.** Proposed.
-
-The key has everything that can change the output, such as the module, the target, the
-options, the versions of the tools and the summaries that were read. A failed update
-leaves the published state as it was. Inputs in use, output of the user, lock files and
-seeds are never evicted. Upstream has removed the sessions that existed for Wire v0.
-Rejected: paths and time stamps as the key. They differ between machines and miss
-changes of a tool.
+**A cache is keyed by content, and a hit equals a fresh build.** *(Proposed)* Keys cover module, target, options, tool versions and read summaries; failed updates leave published state intact; active inputs, user outputs, lockfiles and seeds are never evicted. Wire v0 sessions were removed upstream. Rejected: paths/timestamps.
 
 ### ADR-046
 
-**The LYRA container wraps a module and does not replace its reader.** Proposed.
-
-Code, source maps, evidence and dependencies are sections beside the module. Who takes a
-module out of a container verifies it as usual. Evidence never goes into the executable
-file. The section for the IR holds `.cw` without `0x80 NAMES` ([ADR-084](#adr-084)).
-Rejected: put all of it into the module. Its identity would change with a source map.
+**The LYRA container wraps a module and does not replace its reader.** *(Proposed)* Code, source maps, evidence and dependencies sit in sibling sections; extracted modules are still verified; evidence never enters executables; IR section holds `.cw` without `0x80 NAMES` ([ADR-084](#adr-084)). Rejected: embedding metadata in the module.
 
 ## Targets and calls
 
 ### ADR-022
 
-**A freestanding target gets nothing that the module does not declare.** Proposed.
-
-There is no hidden libc, start code, allocator or thread runtime. A service of the host
-is an import. Otherwise the module is refused before any optimization. Compiler and seed
-need this for themselves.
-Rejected: a small hidden start routine. Boards without an operating system could not use
-it, and nobody would see it in the module.
+**A freestanding target gets nothing that the module does not declare.** *(Proposed)* No hidden libc, start code, allocator or thread runtime; missing imports refuse before optimization. Rejected: hidden start routines.
 
 ### ADR-023
 
-**Internal and foreign calls have separate conventions.** Proposed.
-
-Functions inside a program use the convention `coda`, which can change if everything is
-built again. An import or export names a platform convention, its symbol and its
-signature, and that boundary stays stable. No failure unwinds across it.
-Rejected: one convention for both. Either internal calls could not improve, or foreign
-code would break with each change.
+**Internal and foreign calls have separate conventions.** *(Proposed)* Internal `coda` convention evolves across rebuilds; imports/exports pin a stable platform ABI without unwinding. Rejected: one convention for both.
 
 ### ADR-048
 
-**Wasm is a target and not the IR.** Partly.
-
-Main compiles modules (including flat memory, actions, charges and WASI Preview
-1 via `compile_wasi`) to Wasm. F0 to F5 forms follow next. WASI Preview 1 uses only
-imports that the module declares, and the component model comes later. Wasm has no jump
-to any place and does not know owned memory.
-Rejected: a valid Wasm file as proof of a correct compilation. Its validator never sees
-the module that it came from.
+**Wasm is a target and not the IR.** *(Partly)* Main compiles flat memory, actions, charges and WASI Preview 1 (`compile_wasi`); F0–F5 and Component Model follow. Wasm lacks arbitrary jumps and owned memory. Rejected: Wasm validation as compilation proof.
 
 ### ADR-057
 
-**Each artifact says which internal ABI it uses.** Proposed.
-
-The version is 1. It changes with the physical convention and not with each compiler. A
-record of 42 bytes, `CABI`, holds it together with the version of the format, the digest
-of the target and the extension flags. A linker or a host refuses a mismatch.
-Rejected: the revision of the compiler as the version. Each change in the optimizer
-would force a complete new build.
+**Each artifact says which internal ABI it uses.** *(Proposed)* Version 1 (changes only with physical convention); 42-byte `CABI` record carries ABI version, format version, target digest and extension flags; mismatches are refused. Rejected: compiler revision as ABI version.
 
 ### ADR-062
 
-**A foreign view fixes five things.** Proposed.
-
-They are the address, the length, the owner, whether it may be written, and the function
-that releases it. A view is read-only unless the declaration says otherwise. An owned
-view is writable and is released exactly once. A generated C header that differs is
-refused. The digest of the declaration is part of the interface.
-Rejected: writable by default. Foreign code could change data that Lyren has only lent
-for reading.
+**A foreign view fixes five things.** *(Proposed)* Address, length, owner, writability (read-only by default), and release function (owned views are writable and released once). Mismatched generated C headers are refused; declaration digest is part of the interface. Rejected: writable by default.
 
 ### ADR-068
 
-**The identity of a target covers everything that can change code or layout.** Proposed.
-
-It includes the triple, conventions, features, object format, relocation, code model,
-alignments and the settings for loading, unwinding, debugging, Wasm and boards. Its
-digest is in each artifact and each cache key (reconciled with the five-field container
-descriptor in `34-artifacts.md`). Flags in the `CABI` record announce extensions, and a
-loader refuses one that it does not know. Unused extension flags stay unset.
-Rejected: only the triple and the basic properties. Two builds with different settings
-would share one cache entry.
+**The identity of a target covers everything that can change code or layout.** *(Proposed)* Covers triple, conventions, features, object/relocation/code models, alignments and loading/unwinding/debug/Wasm/board settings (reconciled with `34-artifacts.md`'s 5-field descriptor). `CABI` extension flags default unset; unknown flags are refused. Rejected: triple-only identity.
 
 ### ADR-077
 
-**Linux x86-64 is the first condition among the targets.** Proposed.
-
-The bootstrap, the tests and the ABI of Lyren are there. Main already has seven native
-targets with `x64_linux` and `aarch64_macos` at Supported status, sharing register
-choice and the witness. Wasm Core32 follows, and no other target is a condition.
-Rejected: all twelve targets at once, for the reason of ADR-075.
+**Linux x86-64 is the first condition among the targets.** *(Proposed)* Bootstrap, tests and Lyren ABI live there. Main already has 7 native targets (`x64_linux`, `aarch64_macos` Supported) sharing register allocation and witness; Wasm Core32 follows. Rejected: requiring all 12 targets at once (ADR-075).
 
 ### ADR-078
 
-**Flat memory is a complete memory.** Proposed.
-
-It gets start data, all widths, `copy`, `fill`, atomic access and ranges for foreign
-code, and it lives as long as its instance. So a Lyren program runs without any proof
-about its data, and owned memory adds speed and checks. A race of plain accesses has a
-result, since the format has no undefined behavior. Rejected: flat memory as a way out
-for hard cases only. Two threads and C could not reach the data that needs them most,
-such as literals and trees. A single memory with proofs was rejected too: most data of a
-first lowering has none.
+**Flat memory is a complete memory.** *(Proposed)* Has start data, all widths, `copy`, `fill`, atomics and foreign ranges for the instance lifetime; plain races still have a defined result. Owned memory adds speed and static checks. Rejected: flat memory as a rare fallback or proofs-only memory.
 
 ### ADR-079
 
-**An import says where its code is and which bytes it touches.** Proposed.
-
-It is a symbol of C, a system call, a name of Wasm or a service of the start code. A
-range of flat memory is an argument with a length, and the call traps if the range is
-outside. The rest is a reviewed assumption. A program for Linux needs no C library.
-Rejected: a form that turns a flat address into a machine word. Its value would differ
-between images, and nobody would check what foreign code does with it.
+**An import says where its code is and which bytes it touches.** *(Proposed)* C symbol, syscall, Wasm name or start service; flat ranges pass pointer + length and trap if out of bounds; rest is a reviewed assumption. Linux programs need no libc. Rejected: converting flat addresses to machine words.
 
 ### ADR-080
 
-**A thread runs a function of the module with one word.** Proposed.
-
-`thread`, `wait` and `wake` are actions, and joining, locks and channels are library
-code. Linux and Wasm have the same pair for waiting. A stack of its own and a full
-`room` belong to each thread. Rejected: starting threads by an import. The start needs a
-stack, and an import gets no function of the module. A joined handle as a linear value
-was rejected too, because Lyren has checked its scopes already.
+**A thread runs a function of the module with one word.** *(Proposed)* `thread`, `wait` and `wake` are actions (Linux/Wasm share wait/wake); joins/locks/channels are library code; each thread gets its own stack and full `room`. Rejected: starting threads via imports or linear join handles.
 
 ## Open points
 
-Points about the forms of tokens are in [types](types.md) and [memory](memory.md).
+Token-form open points live in [types.md](types.md) and [memory.md](memory.md).
 
 | Question | State |
 | --- | --- |
-| Which passes follow, and in which order? (ADR-044) | The [plan](optimization.md) needs passes for checks, loops and vectors. Each one needs a contract and a check first |
-| May a profile be an input? (ADR-043) | No, until that decision changes. Then the profile has to be part of the cache key |
-| Do limits on allocations or work need a field? (ADR-034) | The old text had seven fields for each function. The new forms have none |
+| Which passes follow, and in which order? (ADR-044) | [optimization.md](optimization.md) needs check, loop and vector passes, each with contract and check first |
+| May a profile be an input? (ADR-043) | No until ADR-043 changes; would then enter the cache key |
+| Do limits on allocations or work need a field? (ADR-034) | Legacy text had 7 per-function fields; new forms have none |
 
 [graph]: ../../graph/README.md
 [order]: ../../optimizations/order.md#questions

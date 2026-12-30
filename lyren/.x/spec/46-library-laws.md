@@ -4,72 +4,32 @@
 
 ## Evidence for every export
 
-The full dialect requires a checked contract for every public operation
-under env.core, env.alloc and env.std, including generated overloads,
-derived operations and unsafe entries. Apply the same rule to public
-constants, constructors and protocol implementations. A re-export refers
-to its origin and its evidence. An adapter that changes a precondition,
-effect, representation or ordering needs its own refinement proof.
+The full dialect requires a checked contract for every public operation, constant, constructor, overload, derived op, `unsafe` entry and protocol implementation under `env.core`, `env.alloc` and `env.std` (re-exports reference origin evidence; adapters changing preconditions, effects, representations or ordering need their own refinement proof).
 
-For each implementation publish the following through its existing
-interface. The names below describe obligations, not new source syntax.
-
-| Obligation | What must be checked |
+| Obligation | Required check |
 | --- | --- |
-| Meaning | For all admitted inputs and environments, every result and failure satisfies the declared relation. Prove coverage and termination or specify divergence or productivity. |
-| Resources | Refine the input ownership ledger to the output ledger on each exit, including failure, suspension and cancellation. Account for outstanding loans, initialization, drop order and allocation failure. |
-| Effects | Project the implementation trace to allowed observations. Preserve order, multiplicity, short circuiting and error values. State what the environment may do. |
-| Cost | Prove promised bounds in the [cost model](31-cost.md), including scratch space. Account for callbacks separately. Prove any advertised absence of allocation or dynamic dispatch. |
-| Laws | Quantify over the exact operations and relations selected. Prove every law used by callers, optimizations or further derivations. |
+| Meaning | Admitted inputs/environments satisfy declared result/failure relations; prove coverage and termination (or specify divergence/productivity). |
+| Resources | Refine input to output ownership ledger on every exit (failure, suspension, cancellation), accounting for loans, init, drop order and OOM. |
+| Effects | Project implementation traces to allowed observations preserving order, multiplicity, short-circuiting and errors; state environment permissions. |
+| Cost | Prove promised [cost bounds](31-cost.md) (including scratch space, separate callback costs, and advertised no-alloc/no-dynamic-dispatch claims). |
+| Laws | Quantify over exact selected operations/relations and prove every law relied on by callers, optimizations or derivations. |
 
-Use ordinary dependent functions and paths. Generalize over an abstract
-implementation and its hypotheses to prove a derivation once. Instantiate
-that proof at each selected dictionary. Check evidence with the kernel
-before erasure. A specialized body must preserve the proved observations.
-An external primitive has a named assumption, target and scope. Publish
-its transitive use in all dependent claims. A wrapper may prove a theorem
-conditional on that contract. A syscall returning the requested bytes,
-eventual scheduling and successful allocation are never implicit axioms.
-
-Cache the statement, body, selected methods, normalized hypotheses,
-assumptions, kernel profile and dependency fingerprints together. Recheck
-on any semantic change. Show each claim as pending, checked with its
-assumption set, or rejected. An unavailable checker leaves it pending.
-A stable profile may publish only checked claims within its declared
-trust boundary. A pre-alpha run, a finite model and a written argument
-are separate evidence. No existing inventory row gains proof status
-from this policy. No new runtime proof object or implicit heap is needed.
+Prove derivations once over abstract dictionaries and instantiate per dictionary; verify with the kernel before erasure (specializations must preserve proved observations). External primitives declare named assumptions, target and scope propagated transitively (syscalls returning requested bytes, eventual scheduling and allocation success are never implicit axioms). Cache `(statement, body, methods, hypotheses, assumptions, kernel profile, dep fingerprints)` and mark each claim `pending`, `checked` (with assumptions) or `rejected` (stable profiles publish only `checked` claims within their trust boundary; pre-alpha runs, finite models and prose arguments are separate; no runtime proof objects or implicit heap).
 
 ## Selecting operators and helpers
 
-Use [implicit bindings](18-interfaces.md#implicit-bindings) and the
-[ordinary selection algorithm](42-inference.md). Built-in infix syntax
-and its parenthesized operator share the standard operation's identity.
-The named path must be in scope when spelled as a name. Resolving an
-operator never searches all imported modules for a method. A local value
-called add cannot change the meaning of +.
+Use [implicit bindings](18-interfaces.md#implicit-bindings) and [ordinary selection](42-inference.md). Infix and parenthesized operators share standard operation identity (named paths must be in scope; never scan all imports; a local `add` never rebinds `+`). Fix protocol and input heads before projecting results, effects, usage and laws:
 
-For the following families, fix the protocol and input heads before
-projecting the associated result, effects, usage and laws. Each row
-describes the smallest sufficient evidence. Type letters are schematic.
-
-| Origin | Required evidence | Available operations |
+| Origin | Minimal sufficient evidence | Operations |
 | --- | --- | --- |
-| env.std.ops | One checked binary method on A and B with unique output C and row E | The corresponding operator, named function, higher-order form and its ordinary partial applications |
-| env.std.cmp | A shared comparison consistent with the selected equivalence, with totality, transitivity, antisymmetry modulo that equivalence and reflexivity | cmp, min, max, clamp and total comparisons |
-| env.std.slice | That order with a terminating, pure, non-retaining comparator | sort, is_sorted, binary_search on a sorted slice |
-| env.std.iter | A checked step and its disposal contract | from, map, filter, take, fold, any, all, find, enumerate, zip |
-| env.std.iter | Traversal plus a specific sink and its resource contract | collect_as, fill_into subject to capacity and sink support |
-| env.std.algebra | A closed combination, a two-sided identity and associativity | gather and grouping preserving element order |
+| `env.std.ops` | Checked binary method on `A, B` -> unique `C / E` | Operator, named fn, higher-order and partial applications |
+| `env.std.cmp` | Total, transitive, reflexive comparison antisymmetric mod equivalence | `cmp`, `min`, `max`, `clamp`, total comparisons |
+| `env.std.slice` | Total order with pure, terminating, non-retaining comparator | `sort`, `is_sorted`, `binary_search` on sorted slices |
+| `env.std.iter` | Checked step + disposal contract | `from`, `map`, `filter`, `take`, `fold`, `any`, `all`, `find`, `enumerate`, `zip` |
+| `env.std.iter` | Traversal + sink resource contract | `collect_as`, `fill_into` (subject to capacity/sink) |
+| `env.std.algebra` | Closed associative op + two-sided identity | `gather`, order-preserving grouping |
 
-Each operator has its own key. For example add, sub, mul and bitxor
-have spellings +, -, * and ^. Distinct heads can give a different
-answer type, as for a point minus a point giving a displacement.
-Two add implementations on the same heads cannot be distinguished
-by result alone. Commutation, reassociation, a reverse direction or
-an assignment method requires separate evidence. A consuming method
-cannot stand in for a borrowing method. No implicit copy, integer
-widening or conversion through an unrelated type is permitted.
+Operators (`+`/`add`, `-`/`sub`, `*`/`mul`, `^`/`bitxor`) have distinct keys; distinct input heads may produce distinct result types (e.g., point minus point -> displacement), but two `add` impls on identical heads cannot disambiguate by result alone. Commutation, reassociation, reverse direction and assignment need separate evidence; consuming methods never substitute for borrowing ones; no implicit copies, widening or conversions.
 
 ```lyren
 let env.core.num.(u8)
@@ -79,588 +39,205 @@ let parity : exact u8 3 -> u8 :=
   | xs -> xs |> fold 0 (_ ^ _)
 ```
 
-The iterator fixes the next element to u8. The expected accumulator
-and the homogeneous XOR signature determine the zero and the first
-operand. Solve the entire stage before defaulting literals. A blocked
-dictionary waits for those constraints. A selected prefix never changes
-implementation at a later use. A sequential fold needs no associativity.
-For a checked addition retain overflow effects on every step unless
-the bound is proved. For an empty fold return the seed without calling
-the operation. This follows by eliminating the step once, then applying
-the same argument to the remaining sequence after each emission.
+Here the iterator fixes `u8` and homogeneous `^` fixes `0` and accumulator before literal defaulting (selected prefixes stay fixed; sequential folds need no associativity; checked addition retains overflow unless proved bounded; empty folds return the seed without invoking the op).
 
-### Ordering
-
-min and max consume two values, compare through shared loans once
-and return the first minimum or last maximum. End loans before moving
-the winner and discharge the other exactly once. The three outcomes
-less, equal and greater select respectively (left, right), (left, right)
-and (right, left) for the two independent operations. Thus each result
-is an original input and bounded by both inputs on the indicated side.
-This also defines the explicit comparator versions smaller and larger.
-
-clamp takes two bounds in either order, then the value. Compare bounds,
-borrow the lower and upper, and select the lower below range, the upper
-above range and the original value otherwise. The three cases plus
-transitivity prove containment and identity inside the interval, even
-for reversed or equal bounds. Never duplicate a bound to compute both
-extrema. Drop unselected inputs in ordinary cleanup order. Numeric
-[clamp](43-operations.md) agrees on the common domain.
-
-A partial comparison alone yields no total methods. In particular, IEEE
-numerical comparison cannot authorize a total sort. Supply an explicit
-proved total ordering or a refined domain. Keep the explicit comparator
-API for alternate orders. Passing an unproved function grants no law.
-
-For a mutable slice, sort is a stable permutation under the selected
-order. Require exclusive access, no implicit allocation and no lost
-owner. A reference implementation inserts each next element after the
-equal prefix by rotating its range. Initially the empty prefix is sorted.
-A rotation is a permutation. The cut partitions the old prefix into
-elements at most the key and those greater, preserving their internal
-order. Thus the extended prefix is sorted and stable by induction.
-This construction takes constant auxiliary element storage and at most
-n(n-1)/2 comparisons. Charge comparison cost separately. is_sorted
-checks adjacent pairs, with transitivity covering more distant pairs.
-binary_search returns the first equal index or the insertion point,
-maintaining a half-open interval with all earlier keys strictly smaller
-and all later keys at least the query. Each midpoint shrinks the interval.
-Use an overflow-safe midpoint and require sortedness evidence for the
-search guarantee. No unchecked memory access follows from user evidence.
+**Ordering.** `min`/`max` consume two values, compare once via shared loans, end loans, return first minimum / last maximum, and drop the other once (`less`/`equal`/`greater` pick `(left, right)`, `(left, right)`, `(right, left)`; same for explicit `smaller`/`larger`). `clamp` takes two bounds in either order then the value, compares bounds without duplicating them, returns lower/upper/value accordingly, and drops unselected inputs in cleanup order (matching numeric [clamp](43-operations.md)). Partial orders (e.g., IEEE floats) never authorize total sorts without an explicit total order or refined domain. Mutable-slice `sort` is an exclusive, non-allocating stable permutation (reference insertion-by-rotation uses O(1) extra storage and `<= n(n-1)/2` comparisons); `is_sorted` checks adjacent pairs; `binary_search` uses an overflow-safe midpoint on a sorted slice returning the first equal index or insertion point (user evidence never licenses unchecked memory access).
 
 ## Pairs
 
-[Implementation](../../std/next/function.lyr) · [Examples](../../../tests/next/function_pairs.lyr)
-· [Core proofs](../tests/evidence/functions/utilities.lyr)
-· [Pending checks](../tests/library/derived.lyr)
+[Implementation](../../std/next/function.lyr) · [Examples](../../../tests/next/function_pairs.lyr) · [Core proofs](../tests/evidence/functions/utilities.lyr) · [Pending checks](../tests/library/derived.lyr)
 
-| env.std.function | Inputs in order | Result |
-| --- | --- | --- |
-| map_first | A -> C / E, (A, B) | (C, B) / E |
-| map_second | B -> D / F, (A, B) | (A, D) / F |
-| bimap | A -> C / E, B -> D / F, (A, B) | (C, D) / union E F |
-| swap | (A, B) | (B, A) |
+| `env.std.function` | Inputs | Result | Pointwise reduction |
+| --- | --- | --- | --- |
+| `map_first` | `A -> C / E`, `(A, B)` | `(C, B) / E` | `(f x, y)` |
+| `map_second` | `B -> D / F`, `(A, B)` | `(A, D) / F` | `(x, g y)` |
+| `bimap` | `A -> C / E`, `B -> D / F`, `(A, B)` | `(C, D) / E union F` | `(f x, g y)` |
+| `swap` | `(A, B)` | `(B, A)` | `(y, x)` |
 
-For any pair eliminate its sole constructor to obtain x and y. Reduction
-gives (f x, y), (x, g y), (f x, g y) and (y, x) respectively. Every
-input occurs exactly once, so no copy constraint is needed. Reducing
-swap twice gives (x, y). Substituting same for both callbacks gives
-(x, y). Applying map_first f then map_second g gives (f x, g y) in
-the same callback order as bimap. These are pointwise derivations for
-total pure functions. No equality of function bodies is assumed.
-
-For effects, evaluate f before g. If f fails, release untouched y and
-do not start g. If g fails, release the completed first component.
-Account for cleanup and callback effects. No helper requests storage
-or loops. Each supplied callback runs once on success. Swapping effectful
-callbacks requires independent evidence about their observed order.
-
-The explicit dependent translation checks double swap, map composition
-and identity for pure functions over type 0. Its negative control asks
-whether a single swap preserves an arbitrary homogeneous pair. It does
-not check module elaboration, effectful callbacks or generated code.
-The imported equations in LIB.DERIVE remain pending until the checker
-can follow the actual module definitions.
+Each input is used once (no copy required); `swap (swap p) = p`, `bimap same same p = p`, and `map_second g (map_first f p) = bimap f g p` pointwise for total pure functions. Effectfully, `bimap` runs `f` before `g` (if `f` fails, drop `y` and skip `g`; if `g` fails, drop `f x`; swapping callbacks needs independent order evidence; no allocation or loops). Explicit dependent terms check double swap, composition and identity over `type 0` (negative control: single swap != identity); module-linked `LIB.DERIVE` equations remain pending.
 
 ## Function proof coverage
 
-The [utility cases](../tests/evidence/functions/utilities.lyr) are
-explicit terms. Recheck each against the dependent checker.
+Explicit terms in [utilities.lyr](../tests/evidence/functions/utilities.lyr) checked by the dependent checker:
 
-| Case | Checked statement or control |
+| Case | Checked statement / control |
 | --- | --- |
-| PRF.UTIL.001 | swap twice returns the original pair |
-| PRF.UTIL.002 | bimap agrees with successive component maps and preserves identity |
-| PRF.UTIL.003 | A claimed identity after one swap fails at refl |
-| PRF.UTIL.004 | compose has same as both units, associates and preserves a constant outer function |
-| PRF.UTIL.005 | flip is involutive and curry and uncurry cancel pointwise |
-| PRF.UTIL.006 | on projects both operands and preserves the operation at identity |
-| PRF.UTIL.007 | A pure trace model of tap records the observation and returns the input |
-| PRF.UTIL.008 | Both projections associate |
-| PRF.UTIL.009 | Two pure mapping steps fuse in input order |
-| PRF.UTIL.010 | First and last cannot be equated for arbitrary inputs |
-
-The trace model imposes no runtime representation for a trace. Proving
-that the concrete tap issues exactly one borrow and releases it on all
-exits requires the effect and ownership semantics as well.
+| `PRF.UTIL.001` | Double `swap` returns original pair |
+| `PRF.UTIL.002` | `bimap` equals successive component maps and preserves identity |
+| `PRF.UTIL.003` | Single `swap` identity fails at `refl` (negative control) |
+| `PRF.UTIL.004` | `compose` has `same` as both units, associates, preserves outer `constant` |
+| `PRF.UTIL.005` | `flip` is involutive; `curry`/`uncurry` cancel pointwise |
+| `PRF.UTIL.006` | `on` projects both operands and preserves op at `same` |
+| `PRF.UTIL.007` | Pure trace model of `tap` records observation and returns input (no runtime trace; concrete borrow/release requires effect/ownership checking) |
+| `PRF.UTIL.008` | Both pair projections associate |
+| `PRF.UTIL.009` | Two pure `mapping` steps fuse in input order |
+| `PRF.UTIL.010` | First and last cannot be equated for arbitrary inputs |
 
 ## Fold consumers
 
-Assume a source that visits each owned input once in order and returns the
-final accumulator. On normal completion, reduce_with on n items invokes join
-exactly max(0, n - 1) times. The accumulator after an empty prefix is none.
-The first input establishes some x. Each subsequent input y replaces some x
-by some (join x y). Induction on the prefix gives left association even
-for subtraction. Preserve the effect order and the source's cleanup on exit.
-
-For mapping f step, substitute f x for the input of step. Substitution twice
-gives g (f x). For filtering p step, borrow x for p once. End that borrow
-before passing x to step or dropping x and keeping the accumulator. Neither
-adapter needs storage proportional to input length. Preserve moves, drops
-and observable effects in any fusion.
-
-For a total preorder, ordered compares once and exchanges only a descending
-pair. Its projections select the first minimum and last maximum. Applying
-each selector to the prefix result and the next item preserves this
-invariant, proving the tie rule of min_by and max_by. Equivalent keys alone
-give no path between payloads.
-
-The optional lift has none as both units. In any triple containing none,
-both associations delete the absent operands and keep the remaining order.
-For three present operands the obligation is precisely associativity of
-the supplied operation. The first and last projections satisfy it by
-reduction. An arbitrary supplied function still needs evidence before
-regrouping. The checked terms above cover pure models. Connecting them
-to the executable modules remains a separate refinement obligation.
+On an `n`-item single-pass owned source, `reduce_with join` calls `join` `max(0, n - 1)` times, starting at `none`, establishing `some x` on the first item and updating `some (join x y)` left-associatively while preserving effect order and cleanup. `mapping f step` substitutes `f x` (fusing `g (f x)`); `filtering p step` borrows `x` once for `p`, ends the loan, then forwards or drops `x` (both O(1) space; fusion preserves moves/drops/effects). For a total preorder, `ordered` compares once and swaps only descending pairs, establishing `min_by` (first min) and `max_by` (last max) tie rules (equivalent keys give no payload path). Lifting an op to `option` makes `none` both units and reduces associativity on triples to the inner op's associativity (first/last satisfy it by reduction; arbitrary ops need evidence; connecting pure models to executable modules remains a refinement obligation).
 
 ## Pull operations
 
-In [env.std.iter.pull](../../std/next/iter.md#selecting-items), each adapter
-transforms one [step](43-operations.md#implementing-a-source) per request.
-Construction pulls nothing. A source skip passes through without invoking a
-callback or changing the adapter's position. A source end gives done. For
-an emitted x the following rules apply.
+In [`env.std.iter.pull`](../../std/next/iter.md#selecting-items), adapters transform one [step](43-operations.md#implementing-a-source) per request without pulling at construction (source `skip` passes through without calling callbacks or advancing counters; `done` gives `done`):
 
-| Adapter | Callback | Output |
+| Adapter | Callback | On emitted `x` |
 | --- | --- | --- |
-| `filter_map f` | Consume x for f | Emit y for some y, skip for none |
-| `map_while f` | Consume x for f | Emit y for some y, stop for none |
-| `take_while p` | Borrow x for p | Emit x for true, stop for false |
-| `skip_while p` | Borrow x for p until the first false | Skip the true prefix, then emit that first false item and every later item |
-| `skip_n n` | None | Skip the first n emissions and emit all later items |
-| `step_by n` | None | Emit the first item and every nth item after it, skipping the rest |
-| `inspect visit` | Borrow x for visit | Emit x unchanged after visit returns |
+| `filter_map f` | Consume `x` | `some y` -> emit `y`; `none` -> skip |
+| `map_while f` | Consume `x` | `some y` -> emit `y`; `none` -> stop |
+| `take_while p` | Borrow `x` | `true` -> emit `x`; `false` -> stop |
+| `skip_while p` | Borrow `x` until first `false` | Skip `true` prefix, emit first `false` item and all later items |
+| `skip_n n` (`u32`) | None | Skip first `n` emissions (`skip_n 0` = identity) |
+| `step_by n` (`u32`) | None | Emit 1st and every `n`th emission (`step_by 1` = identity; `step_by 0` raises `fail bounds` and drops source unpolled) |
+| `inspect visit` | Borrow `x` | Run `visit`, emit `x` unchanged |
 
-Both counts are u32. `skip_n 0` and `step_by 1` preserve every step.
-Constructing `step_by 0` raises `fail bounds` and releases the source
-without pulling it. Each skipped emission consumes one request. No
-counter advances on a source skip.
-
-A sink consumes the source and ignores skips. Its effects include the
-pulls, callbacks and cleanup that can run, and divergence even on a
-source that only skips. Propagate failure before any further pull.
-Drop discarded items before the next pull. Close the remaining state
-once on early exit. None of these operations needs a collection.
-
-- `nth n` returns some x at the zero-based u32 emission index n and stops.
-  Exhaustion before that item gives none. `find_map f` is `filter_map f`
-  followed by `nth 0`.
-- `all p` borrows each item once for p and stops with false on the first
-  false answer. Exhaustion gives true.
-- `reduce join` follows the [left reduction](#fold-consumers) above.
-  `last` chooses the later item at every join. Both give none on empty input.
-- `min_by order` reduces with `smaller order` and `max_by order` with
-  `larger order`. For equal keys they keep the first minimum and last
-  maximum. Both use a pure order and return none on empty input.
-- `is_sorted_by order` compares each adjacent pair once, earlier item
-  first. Stop with false at the first greater result. Propagate a failed
-  comparison. Exhaustion gives true, including zero or one emission.
-- `for_each visit` gives each item by value to visit in order and returns
-  unit on exhaustion.
+Sinks consume sources ignoring skips (effects include pulls, callbacks, cleanup, and divergence on skip-only sources; propagate failures before further pulls; drop discarded items before next pull; close once on early exit; no collection needed):
+- `nth n`: returns `some` at 0-based `u32` index `n` (or `none`); `find_map f = filter_map f |> nth 0`.
+- `all p`: borrows each item, stops with `false` on first `false`, `true` on exhaustion.
+- `reduce join` (see [left reduction](#fold-consumers)) and `last` (picks later item): `none` on empty.
+- `min_by order` / `max_by order`: reduce with `smaller`/`larger` using pure `order` (first min / last max; `none` on empty).
+- `is_sorted_by order`: compares adjacent pairs once (earlier first), stops `false` on `greater`, propagates comparison failure, `true` on `<= 1` items.
+- `for_each visit`: moves each item to `visit` in order, returning `()`.
 
 ## Items in place
 
-Of these operations of `env.std.vec` only `grow`, `insert`, `split_off` and `extend`
-ask for storage. `xs` is the row of items, `xs ++ ys` one row behind the other, o an
-order and f a test. The items that `retain` leaves out are dropped, and the rest remain
-once. `chunks n xs` and `runs s xs` are the slices that `look_chunks n` and `look_runs s`
-give, one behind the other, `join` puts the items of such a row into one, and g is a
-function of a place. A law with an arrow says what two vecs hold after the call.
+In `env.std.vec`, only `grow`, `insert`, `split_off` and `extend` allocate (`xs ++ ys` = concatenation, `o` = order, `f` = predicate, `chunks n`/`runs s` = slices from `look_chunks n`/`look_runs s`, `join` = concat slices, `g` = index fn; `->` shows two post-call vecs):
 
 ```text
-reverse (reverse xs) = xs
-rotate (len xs) (xs ++ ys) = ys ++ xs
-retain f (xs ++ ys) = retain f xs ++ retain f ys
-retain f (retain f xs) = retain f xs
-sort o xs = a permutation of xs in the order o, items that are equal in it as before
-sort o (sort o xs) = sort o xs
-sort_unstable o xs = a permutation of xs in the order o
-search o x (sort o xs) = found i, the least i of an item that is equal to x
-search o x (sort o xs) = gap i, if none is equal and x would keep the order at i
-join (chunks n xs) = xs, if n is not 0
-each slice of chunks n xs has n items, and the last one 1 to n
-join (runs s xs) = xs
-two neighbors of xs are in one slice of runs s xs if s holds for them, and in two otherwise
-grow n g xs = xs ++ [g (len xs), g (len xs + 1), ...] with n items behind xs
-insert (len xs) x (xs ++ ys) = xs ++ [x] ++ ys
-insert n x xs = xs ++ [x], if n is larger than len xs
-remove (len xs) (xs ++ [x] ++ ys) = xs ++ ys, and it gives some x
-split_off (len xs) (xs ++ ys) zs -> xs and zs ++ ys
-split_off n xs zs -> xs and zs, if n is larger than len xs
-extend xs zs -> [] and zs ++ xs
+reverse (reverse xs) = xs                               rotate (len xs) (xs ++ ys) = ys ++ xs
+retain f (xs ++ ys) = retain f xs ++ retain f ys        retain f (retain f xs) = retain f xs
+sort o xs = stable permutation in order o               sort o (sort o xs) = sort o xs
+sort_unstable o xs = permutation in order o
+search o x (sort o xs) = found i (least equal i) | gap i (insertion index keeping order)
+join (chunks n xs) = xs (n != 0; chunks have len n, last in 1..n); join (runs s xs) = xs (split iff !s)
+grow n g xs = xs ++ [g (len xs), ..., g (len xs + n - 1)]
+insert (len xs) x (xs ++ ys) = xs ++ [x] ++ ys          insert n x xs = xs ++ [x] (n > len xs)
+remove (len xs) (xs ++ [x] ++ ys) = xs ++ ys (returns some x)
+split_off (len xs) (xs ++ ys) zs -> xs, zs ++ ys        split_off n xs zs -> xs, zs (n > len xs)
+extend xs zs -> [], zs ++ xs
 ```
 
-Both [searches](../../std/next/vec.md#finding-the-first-equal-item) borrow x and xs.
-`search_pure` requires a pure order and may visit different items for the same answer.
-
-Any other place that the vec does not have changes nothing. An order that contradicts
-itself gives some permutation, and the call still ends.
-
-A `grow` that is refused storage for one of its items, or whose g fails, ends with that
-failure. After a refusal the vec is xs again. An `insert` that is refused storage gives
-x back, a `split_off` or an `extend` fails, and each vec is what it was.
-
-A [program](../../../tests/next/vecs/laws.lyr) runs these laws on each length up to 40,
-[another one](../../../tests/next/vecs/parts.lyr) those of slices and of `grow`, and
-[a third one](../../../tests/next/vecs/moves.lyr) those of `insert` and what stands below
-it at each place of each length up to 24.
-None of them has a proof yet.
+`retain` drops omitted items; both [searches](../../std/next/vec.md#finding-the-first-equal-item) borrow `x, xs` (`search_pure` requires pure `o`). Out-of-bounds indices change nothing; contradictory orders still terminate with a permutation. Refused `grow`/failing `g` leaves `xs` unchanged; refused `insert` returns `x`; refused `split_off`/`extend` fails leaving both vecs unchanged. Checked up to len 40 ([laws.lyr](../../../tests/next/vecs/laws.lyr), [parts.lyr](../../../tests/next/vecs/parts.lyr)) and len 24 ([moves.lyr](../../../tests/next/vecs/moves.lyr)); unproven.
 
 ## Maps in place
 
-`env.std.hash_map` changes a map m in place. `get k m` is the value under the key k, j is a
-key that is not the same as k, f is a test of a key and its value, and g a change of a value
-that may read its key. `push k x m` is for a map whose values are vecs. Two maps are equal
-here if they have the same keys with the same values, in whatever order.
+`env.std.hash_map` mutates `m` in place (`j != k`; equality by key-value set; `push` for vec-valued maps; `env.std.hash_set` obeys the same laws without values):
 
 ```text
-get k (insert k v m) = some v
-get j (insert k v m) = get j m
-insert k w (insert k v m) = insert k w m
-get k (remove k m) = none
-get j (remove k m) = get j m
-remove k (insert k v m) = m, if m has no k
-get k (retain f m) = get k m, if f passes k with its value, and none otherwise
-get k (push k x m) = some (xs ++ [x]), if get k m = some xs
-get k (push k x m) = some [x], if get k m = none
-get j (push k x m) = get j m
-get k (change g m) = some (g k v), if get k m = some v, and none otherwise
-reserve n m = m
-size m = the number of keys that lead to a value
-look visits each key of m once
+get k (insert k v m) = some v                   get j (insert k v m) = get j m
+insert k w (insert k v m) = insert k w m        get k (remove k m) = none
+get j (remove k m) = get j m                    remove k (insert k v m) = m (k absent)
+get k (retain f m) = get k m if f k v else none reserve n m = m
+get k (push k x m) = some (xs ++ [x]) if some xs else some [x]; get j (push k x m) = get j m
+get k (change g m) = some (g k v) if some v else none
+size m = count of keys; look visits each key once (insert order, remove swaps last into slot)
 ```
 
-They hold if the test for equal keys is an equivalence and equal keys have one hash.
-Without that a key may stand in the map twice, and each call still ends. The order of
-`look` is that of the first insert of each key, but `remove` puts the last key in the place
-of the one that goes. `env.std.hash_set` has the same laws without values.
-
-A [program](../../../tests/next/hash_maps/laws.lyr) runs these laws on maps of up to 30
-keys, also where all keys have one hash, and
-[another one](../../../tests/next/hash_maps/group_laws.lyr) those of `push` and `change`.
-None of them has a proof yet.
+Requires equivalence + consistent hashing (otherwise duplicate keys may appear, calls still terminate). Tested up to 30 keys including single-bucket collisions ([laws.lyr](../../../tests/next/hash_maps/laws.lyr), [group_laws.lyr](../../../tests/next/hash_maps/group_laws.lyr)); unproven.
 
 ## Maps in order in place
 
-`env.std.sorted_map` changes a map m in place. `get k m` is the value under the key k, j is a
-key that is not the same as k, f is a test of a key and its value, and g a change of a value
-that may read its key. `row m` is the row of its entries, the least key first, and
-`from k xs`, `after k xs`, `before k xs` and `up_to k xs` are the entries of a row whose key
-comes not before, after, before and not after k.
+`env.std.sorted_map` mutates `m` in place (`row m` = ascending entries; `from`/`after`/`before`/`up_to` filter keys `>=`/`>`/`<`/`<=`; `env.std.sorted_set` mirrors without values):
 
 ```text
-get k (insert k v m) = some v
-get j (insert k v m) = get j m
-insert k w (insert k v m) = insert k w m
-get k (update f v k m) = some (f w), where w is get k m, or v if m has no k
-get k (remove k m) = none
-get j (remove k m) = get j m
-remove k (insert k v m) = m, if m has no k
-look visits the entries of row m in their order, and their keys rise
-size m = the length of row m
-first m = the first of row m, and last m = the last of it, or none
-first_from k m = the first of from k (row m), or none
-first_after k m = the first of after k (row m), or none
-last_before k m = the last of before k (row m), or none
-last_up_to k m = the last of up_to k (row m), or none
-look_between k j visits from k (before j (row m)) in its order, and nothing if j <= k
-row (pop_first m) = row m without its first entry, which pop_first gives
-row (pop_last m) = row m without its last entry, which pop_last gives
-row (retain f m) = the entries of row m that pass f, in their order
-row (change g m) = row m with g applied to each value
-get k (push k x m) = some (xs ++ [x]), if get k m = some xs, and some [x] if m has no k
+get k (insert k v m) = some v                   get j (insert k v m) = get j m
+insert k w (insert k v m) = insert k w m        get k (update f v k m) = some (f (get k m ?? v))
+get k (remove k m) = none                       get j (remove k m) = get j m
+remove k (insert k v m) = m (k absent)          size m = len (row m)
+look visits row m in rising key order           first/last m = first/last of row m (or none)
+first_from/first_after k m = first of from/after k (row m) (or none)
+last_before/last_up_to k m = last of before/up_to k (row m) (or none)
+look_between k j visits from k (before j (row m)) (empty if j <= k)
+pop_first / pop_last removes and returns first / last entry of row m
+row (retain f m) = filtered row m in order      row (change g m) = mapped values of row m
+get k (push k x m) = some (xs ++ [x]) if some xs else some [x]
 ```
 
-They hold for an order in which any two keys have a place and which does not contradict
-itself. With any other one each call still ends, and `look` visits each entry once.
-`env.std.sorted_set` has the same laws without values.
-
-A [program](../../../tests/next/sorted_maps/laws.lyr) runs these laws on maps of up to 60
-keys. None of them has a proof yet.
+Requires total consistent order (otherwise calls still terminate and `look` visits each entry once). Tested up to 60 keys ([laws.lyr](../../../tests/next/sorted_maps/laws.lyr)); unproven.
 
 ## The first in place
 
-`env.std.heap` changes a heap h in place. `items h` is its row of items, o the order and
-`sort` that of [items in place](#items-in-place). `drain h` is the row of what `pop o h`
-gives until it gives none, x is an item and f a function of one. Two rows are equal here if
-o finds none before the other at any place.
+`env.std.heap` mutates `h` in place (`drain h` = repeated `pop o h` until `none`; rows compared modulo `o`-equivalence; `sort` per [items in place](#items-in-place)):
 
 ```text
-drain (of_vec o xs) = sort o xs
-drain (push o x h) = sort o (items h ++ [x])
-first h = the first of drain h, or none
-push_pop o x h = the item that pop o gives behind push o x h, and the same heap is left
-drain (update o f h) = sort o (items h with f applied to the item of first h)
-size h = the number of items of drain h
-look visits each item of h once
+drain (of_vec o xs) = sort o xs                 drain (push o x h) = sort o (items h ++ [x])
+first h = first of drain h (or none)            push_pop o x h = pop o (push o x h)
+drain (update o f h) = sort o (items h with f on first h)
+size h = len (drain h); look visits each item once
 ```
 
-They hold for an order in which any two items have a place and which does not contradict
-itself. With any other one each call still ends, and `drain` gives each item once.
-
-A [program](../../../tests/next/heaps/laws.lyr) runs these laws on heaps of up to 40 items,
-with few and with many different ones. None of them has a proof yet.
+Requires total consistent order (else terminates and `drain` visits each item once). Tested up to 40 items ([laws.lyr](../../../tests/next/heaps/laws.lyr)); unproven.
 
 ## A row with two ends
 
-`env.std.deque` changes a deque d in place. `items d` is its row of items from the first to
-the last, as `look` visits them, `[]` the empty row, and ++ puts one row behind another. n,
-i and j are numbers and x an item. A line with an arrow says what a change makes of
-`items d`.
+`env.std.deque` mutates `d` in place (`items d` = front-to-back sequence as `look` visits it):
 
 ```text
-push_back x d        items d -> items d ++ [x]
-push_front x d       items d -> [x] ++ items d
-pop_back d           xs ++ [x] -> xs, and gives x; [] stays, and gives none
-pop_front d          [x] ++ xs -> xs, and gives x; [] stays, and gives none
-rotate n d           xs ++ ys -> ys ++ xs, where n is the size of xs and ys is not empty
-replace n x d        xs ++ [y] ++ ys -> xs ++ [x] ++ ys, and gives y, where n is the size of xs
-swap i j d           the items behind the first i and the first j trade places
-truncate n d         xs ++ ys -> xs, where n is the size of xs
-clear d              items d -> []
-
-size d = the number of items of d
-at n d = the item behind the first n, or none
-first d = at 0 d
-last d = at (size d - 1) d, or none where size d = 0
+push_back x d  : xs -> xs ++ [x]                push_front x d : xs -> [x] ++ xs
+pop_back d     : xs ++ [x] -> xs (x); [] -> none
+pop_front d    : [x] ++ xs -> xs (x); [] -> none
+rotate n d     : xs ++ ys -> ys ++ xs (len xs = n, ys != [])
+replace n x d  : xs ++ [y] ++ ys -> xs ++ [x] ++ ys (y, len xs = n)
+swap i j d     : swap positions i, j            truncate n d : xs ++ ys -> xs (len xs = n)
+clear d        : xs -> []                       size d = len (items d)
+at n d = nth item (or none); first d = at 0 d; last d = at (size d - 1) d (none if empty)
 ```
 
-Where a number reaches past the last item, `rotate`, `swap` and `truncate` change nothing,
-and `replace` gives none and drops x. A refused push fails with `oom` and leaves `items d`.
-
-A [program](../../../tests/next/deques/laws.lyr) runs these laws on rows of up to 20 items
-from each of ten slots on, against [items in place](#items-in-place). None of them has a
-proof yet.
+Out-of-bounds `rotate`/`swap`/`truncate` are no-ops; out-of-bounds `replace` returns `none` and drops `x`; refused pushes fail with `oom` preserving `items d`. Tested up to 20 items across 10 start slots against [items in place](#items-in-place) ([laws.lyr](../../../tests/next/deques/laws.lyr)); unproven.
 
 ## Lines of what comes in pieces
 
-`env.std.text.scan` cuts what a function `more` gives, piece by piece. t is the text of all
-pieces, s a scanner that holds nothing, f a step and x where it starts. `parts c t` are the
-bytes of t between the bytes c, and what is behind the last c counts if it has a byte.
-`all n` calls n until it gives none and folds the answers with f from x on.
+`env.std.text.scan` reads chunks from `more` (concatenation `t`, empty scanner `s`, `parts c t` = bytes between `c` including nonempty tail, `all n` = fold `n` until `none`):
 
 ```text
-lines f x more s = ok (text.lines f x t)
-all (line more) = text.lines f x t
-all (word more) = text.words f x t
-all (until c more) = the fold of parts c t with f from x on
+lines f x more s = ok (text.lines f x t)        all (line more) = text.lines f x t
+all (word more) = text.words f x t              all (until c more) = fold (parts c t) f x
 ```
 
-For these equalities take valid UTF-8, enough storage, a successful step
-and every finite partition into nonempty byte pieces. The producer returns
-`ok 0` on every subsequent poll. A piece can end inside a scalar or CR LF.
-Compare results, step arguments and step effects in order, ignoring the
-producer's own reads. A step cannot retain a loan into the scanner.
-
-For [lines](49-unicode.md#lines-and-their-endings) also check each side
-against the bodies of `line_spans lf_crlf t`. In the full profile a bare
-CR at end of input belongs to the body. Both stage folds currently drop
-it and can agree even when this independent check fails.
-
-For [words](49-unicode.md#counting-and-reading-fields) compare against
-`fields_by ascii_space t`. A word consumes one following blank if present.
-For example, after reading `"a"` from `"a  b"` a line read gives `" b"`.
-Two consecutive word reads would hide this difference. The
-[mixed reads](../tests/operations/unicode/word_scan.lyr) test the cursor
-even after a malformed word or a retry.
-
-A read error preserves unfinished input for retry. Invalid UTF-8 consumes
-the offending record and returns `no_text` in its place. A subsequent
-call resumes behind that record. See [reader boundaries](49-unicode.md#a-reader-that-reuses-storage)
-for the effect of another poll after a zero-byte read.
-
-A [program](../../../tests/next/scan/laws.lyr) runs these laws on each text of up to five
-letters from a set of four, in pieces of one to three bytes. Two others show the
-[errors](../../../tests/next/scan/steps.lyr) and the
-[bytes that are no text](../../../tests/next/scan/files.lyr). None of them has a proof yet.
+Holds for valid UTF-8, sufficient storage, succeeding steps and all nonempty finite chunk partitions (even splitting scalars or CR LF), with `more` returning `ok 0` on subsequent polls; compare results, step args and step effects in order; steps cannot retain scanner loans. Check [lines](49-unicode.md#lines-and-their-endings) independently against `line_spans lf_crlf t` bodies (full profile keeps trailing bare CR; stage folds currently drop it). Compare [words](49-unicode.md#counting-and-reading-fields) against `fields_by ascii_space t`: `word` consumes one following blank (`"a  b"` -> word `"a"`, then line `" b"`; see [word_scan.lyr](../tests/operations/unicode/word_scan.lyr)). Read errors preserve unfinished input for retry; invalid UTF-8 consumes the offending record, returns `no_text`, and resumes after it (see [reader boundaries](49-unicode.md#a-reader-that-reuses-storage)). Tested in [laws.lyr](../../../tests/next/scan/laws.lyr), [steps.lyr](../../../tests/next/scan/steps.lyr) and [files.lyr](../../../tests/next/scan/files.lyr); unproven.
 
 ## Searches with an expression
 
-`env.std.regex` finds the matches of an expression in a text t. a and b are expressions,
-`a|b`, `ab`, `a*` and the like the ones whose parts they are, each within `(?:` and `)`.
-Let n be the byte length of t, s a scalar boundary in t and h a selected whole hit.
-The [match contract](50-regex.md) specifies the evidence carried by each hit.
+`env.std.regex` matches `x` in text `t` of byte length `n` (`s` = scalar boundary, `h` = whole hit; subexpressions grouped with `(?:...)`; see [match contract](50-regex.md) and [Go comparison](../../std/regex/README.md#how-it-is-tested)):
 
 ```text
-here s t x = the match of x that starts at s, or none
-next s t x = the first of here s t x, here s' t x, ... for the offsets from s on, or none
-first t x = next 0 t x
-after [i,n) t x = none
-for j < n let k be the first scalar boundary strictly after j
-after [j,j) t x = next k t x
-after [i,j) t x for i < j = next j t x, replacing a result of [j,j) by next k t x
-occurs t x = whether first t x is some
-here s t (a|b) = here s t a, or here s t b if that is none
-whole t (a|b) = whole t a or whole t b
-whole t a = occurs t (\Aa\z)
-a+ finds what aa* does, a? what a| does, a?? what |a does, and a{2} what aa does
-first t (escape u) = the first place of the text u in t
-fold f z t x visits first t x, then after h t x for each h before, until that is none
-split f z t x ignores hits [0,0) and [n,n) as cuts and keeps every field, even an empty one
-replace "$0" t x = t
-replace u t x substitutes u for every visited hit, even at the edges, if u has no $
-group 0 (groups_of h t x) = some h
-captured t x = none if first t x is none
-otherwise it gives the texts of groups 1 to count x of that hit, "" for an absent group
+here s t x = match starting at s (or none); inside scalar -> none; past n -> none
+next s t x = first here at scalar boundaries >= s; first t x = next 0 t x
+after [i,n) t x = none; after [j,j) t x = next k t x (k = next scalar boundary > j < n)
+after [i,j) t x (i < j) = next j t x (if [j,j), use next k t x); occurs t x = is_some (first t x)
+here s t (a|b) = here s t a ?? here s t b (first alternative wins); whole t a = occurs t (\Aa\z)
+whole t (a|b) = whole t a or whole t b; a+ = aa*, a? = a|, a?? = |a, a{2} = aa
+first t (escape u) = first literal occurrence of u in t
+fold f z t x visits first then after h until none; split ignores [0,0) and [n,n) keeping all fields
+replace "$0" t x = t; replace u t x (no $) replaces every visited hit including edges
+group 0 (groups_of h t x) = some h; captured t x = none or texts of groups 1..count x ("" if absent)
 ```
 
-Inside a scalar `here` gives `none` and `next` starts at the next scalar boundary.
-Both give `none` past n. At the same start the first successful alternative wins.
-See the [comparison with Go](../../std/regex/README.md#how-it-is-tested).
-
-The [search tests](../../../tests/next/regex/laws.lyr) compare thirteen expressions
-in pairs on four texts. The [capture tests](../../../tests/next/regex/captured_laws.lyr)
-exercise `captured` on six texts with an expression of four groups.
-These are executable observations. Proofs remain open.
+Tested on 13 expression pairs × 4 texts ([laws.lyr](../../../tests/next/regex/laws.lyr)) and 6 texts × 4 groups ([captured_laws.lyr](../../../tests/next/regex/captured_laws.lyr)); unproven.
 
 ## Texts in place
 
-`env.std.text.builder` changes a text b in place. `view b` is the text so far, "" the empty
-one, and + puts one text behind another. s is any text and c the number of a character.
-`within` is the [cut of a text by bytes](../../std/next/text.md#characters).
-
-```text
-view (empty_in r) = ""
-view (add s b) = view b + s
-view (add_char c b) = view b + the character c
-view (add_u64 n b) = view b + the digits of n
-view (add_f64 x b) = view b + shown x
-view (truncate n b) = the first part of within n (view b)
-view (clear b) = ""
-text b = view b
-len b = the number of bytes of view b
-last b = the last byte of view b, or none
-ends s b = whether view b is t + s for some t
-```
-
-A builder whose provider refuses an `add` stays as it was. The numbers that have no
-character stand for 65533.
-
-A [program](../../../tests/next/text/builder/laws.lyr) runs these laws on twelve texts, on
-all pairs of them and on every cut. The
-[numbers](../../../tests/next/text/builder/numbers.lyr) have one of their own. None of the
-laws has a proof yet.
+`env.std.text.builder` mutates `b` in place (`within` = [byte cut](../../std/next/text.md#characters)): `view (empty_in r) = ""`, `add s` appends `s`, `add_char c` appends scalar `c` (invalid -> U+FFFD = 65533), `add_u64 n` appends digits, `add_f64 x` appends `shown x`, `truncate n` keeps first part of `within n (view b)`, `clear` resets to `""`, `text b = view b`, `len b` = byte count, `last b` = last byte or `none`, `ends s b` checks suffix `s`. Refused `add` leaves `b` unchanged. Tested in [laws.lyr](../../../tests/next/text/builder/laws.lyr) (12 texts, all pairs/cuts) and [numbers.lyr](../../../tests/next/text/builder/numbers.lyr); unproven.
 
 ## Numbers as short texts
 
-`shown x` of `env.std.num.f64` is a text of an `f64`, and `parse` reads one.
-
-```text
-For every finite x, parse (shown x) recovers the same bits.
-For finite nonzero x, no shorter significand reads as x.
-Of those with as many digits, none is nearer to x.
-Of two nearest significands, the chosen one ends in an even digit.
-```
-
-The [rendering rules](15-numeric.md#numbers-in-text) count significant
-digits before placing the point. They also fix the spelling of negative
-zero and nonfinite values. `shown`, `add_f64` and an ordinary `f64` hole
-produce the same bytes. The temporary owner of an explicit `shown`
-call has its own storage effects.
-
-Two programs compare it with what Node writes, for
-[chosen numbers](../../../tests/next/floats/shown.lyr) and for
-[150,000 others](../../../tests/next/floats/shown_many.lyr).
+`env.std.num.f64.shown x` and `parse`: for every finite `x`, `parse (shown x)` recovers exact bits; for finite nonzero `x`, shortest significand round-tripping to `x`, nearest to `x`, ties to even final digit. [Rendering rules](15-numeric.md#numbers-in-text) fix decimal point placement, `-0` and nonfinite spellings; `shown`, `add_f64` and `f64` interpolation emit identical bytes (`shown` charges its own temporary owner storage). Compared with Node in [shown.lyr](../../../tests/next/floats/shown.lyr) and [shown_many.lyr](../../../tests/next/floats/shown_many.lyr) (150,000 values).
 
 ## Whole numbers of any length
 
-In `env.std.num.big` x, y, z and m are numbers, n is a `u32` and b a base. The operators
-are those of the whole numbers, and `=` means the same sign and the same digits.
-
-```text
-x |> plus y = x + y            x |> less y = x - y            x |> times y = x * y
-x = whole * y + rest, for both x |> over y and x |> cut y with y <> 0
-over: rest = 0, or rest has the sign of y and |rest| < |y|
-cut:  rest = 0, or rest has the sign of x and |rest| < |y|
-x |> power_in m k = some ((x |> power n |> over m).rest), for the k that is n
-r = root x means r * r <= x < (r + 1) * (r + 1), for x >= 0
-x |> gcd y divides both, and each number that divides both divides it
-x |> halved n = (x |> over (of 1 |> doubled n)).whole
-parse_in b (shown_in b x) = ok x
-```
-
-[many.lyr](../../../tests/next/num/big/many.lyr) compares 2,820 answers with those of
-Python. None of the laws has a proof yet.
+In `env.std.num.big` (`=` means equal sign and digits; `n : u32`, `b` = base): `plus`/`less`/`times` match exact `+`/`-`/`*`; `over`/`cut` satisfy `x = whole * y + rest` (`y != 0`) with `|rest| < |y|` and nonzero `rest` matching the sign of `y` (`over`) or `x` (`cut`); `power_in m k = some ((x |> power n |> over m).rest)` for `k = n`; `root x` (`x >= 0`) satisfies `r^2 <= x < (r+1)^2`; `gcd` is greatest common divisor; `halved n = (x |> over (of 1 |> doubled n)).whole`; `parse_in b (shown_in b x) = ok x`. Compared with Python across 2,820 cases in [many.lyr](../../../tests/next/num/big/many.lyr); unproven.
 
 ## Samples that a test draws
 
-In `env.std.testing.sample` a body is a function of the numbers that `draw` gives it.
-`row` is what a sample drew, and shorter comes before longer, then the lesser number at the
-first difference.
+In `env.std.testing.sample`, `row` is the drawn sequence ordered shorter-first, then lexicographically: `draw most one <= most`; `between first last` in `[first, last]` (`first <= last`); `index n < n` (`n > 0`); `repeat n act` runs `<= n` times hitting all `0..n`; `text n` concatenates `repeat n` chars; `fill n item xs = repeat n (| () -> put (item ()) xs)`; `each n body = seeded 0 n body` (deterministic per seed; succeeds iff all `n` samples pass); for stateless bodies, any reported failing row fails, came from actual draws, and is `<=` the first failing row (not necessarily minimal overall). Tested in [ranges.lyr](../../../tests/next/testing/ranges.lyr), [draws.lyr](../../../tests/next/testing/draws.lyr), [smaller.lyr](../../../tests/next/testing/smaller.lyr) and [pairs.lyr](../../../tests/next/testing/pairs.lyr); unproven.
 
-```text
-draw most one <= most, and between first last lies between both, for first <= last
-index n < n, for n > 0
-repeat n act runs act at most n times, and each count from 0 to n comes in some sample
-text n = the characters that repeat n puts one behind another
-fill n item xs = repeat n (| () -> put (item ()) xs), from the same numbers
-each n body misses nothing if no sample of the n does
-each n body = seeded 0 n body, and each seed gives the same rows in every run
-the row that is shown misses something, and comes no later than the first one that did
-a row that is shown is one that the body drew, so every value came through its draws
-```
-
-The last two hold for a body that keeps nothing from one run to the next.
-[ranges.lyr](../../../tests/next/testing/ranges.lyr),
-[draws.lyr](../../../tests/next/testing/draws.lyr),
-[smaller.lyr](../../../tests/next/testing/smaller.lyr) and
-[pairs.lyr](../../../tests/next/testing/pairs.lyr) test them. None has a proof. The row
-that is shown need not be the first of all that miss something.
-
-For `exhaustive limit body`, take a terminating body whose draws and expectations
-depend only on the answers so far. Each `draw most one` branches on every number
-from zero to `most` in order, whatever the sampling weight `one`. Finish each
-branch before the next. A body without draws has one row, the empty one.
-
-- A successful search visits every row once. It may finish on row `limit`.
-- The first row that misses an expectation ends the search. Replay it once for
-  the report, outside the limit. The order here compares the first differing
-  answers and gives no preference to shorter rows.
-- If another row remains at the limit, or storage for a row runs out, report
-  an incomplete search through `missed`. A limit of zero runs no body.
-
-[Exhaustive draws](../../../tests/next/testing/exhaustive.lyr),
-[incomplete searches](../../../tests/next/testing/incomplete.lyr) and
-[long rows](../../../tests/next/testing/long_rows.lyr) exercise these laws.
-They have no proof yet.
+For `exhaustive limit body` (terminating, deterministic given prior draws): each `draw most one` branches `0..most` in order depth-first ignoring `one` (no draws = one empty row). Successful searches visit every row once (up to `limit`); the first failing row stops the search and replays once outside `limit` (lexicographic order, no shorter-first preference); exceeding `limit` or storage reports incomplete via `missed` (`limit = 0` runs nothing). Tested in [exhaustive.lyr](../../../tests/next/testing/exhaustive.lyr), [incomplete.lyr](../../../tests/next/testing/incomplete.lyr) and [long_rows.lyr](../../../tests/next/testing/long_rows.lyr); unproven.
 
 ## Sums and texts of data
 
-`env.std.checksum.crc32` and `env.std.checksum.adler32` have the same names. x and y are
-rows of bytes, and ++ puts one behind another.
+- `env.std.checksum.{crc32, adler32}`: `of x = add x start`; `add y (of x) = of (x ++ y)` ([checksums](../../std/checksum/README.md)).
+- `env.std.encoding.base64`: `items (into f xs (encode f x)) = items xs ++ x`; `encode f` is injective; valid `into f xs s` appending `x` implies `encode f x = s` ([Base64](../../std/next/encoding.md#base64)).
+- `env.std.encoding.csv`: `rows s (encode s t) = t` (rectangular nonempty rows); `fold_uneven s step b (encode s t)` folds all cells of nonempty rows ([tables](../../std/next/csv.md)).
+- `env.std.encoding.json` (finite numbers, unique object keys, nesting `<= 128`): `parse (encode v) = v`, `parse (indented n v) = v`, `encode (parse (encode v)) = encode v`, `find "" v = some v` ([JSON](../../std/next/json.md)).
 
-```text
-of x = add x start
-add y (of x) = of (x ++ y)
-```
-
-In `env.std.encoding.base64` f is a form and x a row of bytes. `into` puts bytes behind
-those of a vec, and `items` is what the vec has.
-
-```text
-items (into f xs (encode f x)) = items xs ++ x
-encode f x = encode f y only if x = y
-if into f xs s has no problem and puts x behind xs, then encode f x = s
-```
-
-In `env.std.encoding.csv` s is a separator and t a table, a list of rows of texts.
-
-```text
-rows s (encode s t) = t, if all rows of t have as many cells and at least one
-fold_uneven s step b (encode s t) = what step makes of the cells of t, if no row is empty
-```
-
-In `env.std.encoding.json` v is a value whose numbers are finite, whose objects have no name
-twice and which nests at most 128 levels deep. n is a number of blanks.
-
-```text
-parse (encode v) = v
-parse (indented n v) = v
-encode (parse (encode v)) = encode v
-find "" v = some v
-```
-
-The programs of each module, listed at [checksums](../../std/checksum/README.md),
-[Base64](../../std/next/encoding.md#base64), [tables](../../std/next/csv.md) and
-[JSON](../../std/next/json.md), run these laws on their cases and compare the texts with
-those that Python, Node or Go write. None of the laws has a proof yet.
+Each suite runs against Python, Node or Go; proofs remain open.

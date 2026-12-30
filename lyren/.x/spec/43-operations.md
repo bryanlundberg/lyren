@@ -2,46 +2,28 @@
 
 [Contents](README.md) · [Cases](../tests/operations.jsonl)
 
-The schemas extend [library profile 1](19-services.md) under env.std. The last
-data argument is the pipeline input. A bare input moves, ref borrows, mut borrows
-exclusively. A returned view keeps its loan. N is a checked natural extent, E and F
-are input effects and index has the target width. Count effects of mutation,
-cleanup, callbacks and providers where they run. Sinks and comparators, like
-protocols, are ordinary values without receiver search. See [GPU](../../std/next/gpu.md).
+Schemas extend [library profile 1](19-services.md) under `env.std`. The last data argument is the pipeline input; bare inputs move, `ref` borrows, `mut` borrows exclusively, and returned views keep their loan. `N` is a checked natural extent, `E`/`F` are input effects, and `index` has target width. Count mutation, cleanup, callback and provider effects where they run. Sinks and comparators are ordinary values (no receiver search). See [GPU](../../std/next/gpu.md).
 
 ## Traversal
 
 | Path | Inputs | Result |
 | --- | --- | --- |
-| iter.take | n, iter[A,E] | iter[A,E] with at most n items |
-| iter.zip | iter[B,F], iter[A,E] | iter[(A,B), E union F] |
-| iter.zip_exact | length equality, exact[B,N,F], exact[A,N,E] | exact[(A,B),N,E union F] |
-| iter.enumerate | iter[A,E] | iter[(nat,A),E] with index storage accounted |
-| iter.fold | initial B, (B,A) to B / F, iter[A,E] | B / E union F |
-| iter.any | ref A to bool / F, iter[A,E] | bool / E union F |
-| iter.find | ref A to bool / F, iter[A,E] | option A / E union F |
-| iter.count | iter[A,E] | nat / E and required exact arithmetic |
-| iter.reverse | double_ended[A,E] | double_ended[A,E] |
-| iter.chain | iter[A,F], iter[A,E] | iter[A,E union F] |
+| `iter.take` | `n`, `iter[A,E]` | `iter[A,E]` (at most `n` items) |
+| `iter.zip` | `iter[B,F]`, `iter[A,E]` | `iter[(A,B), E union F]` |
+| `iter.zip_exact` | `len eq`, `exact[B,N,F]`, `exact[A,N,E]` | `exact[(A,B), N, E union F]` |
+| `iter.enumerate` | `iter[A,E]` | `iter[(nat,A), E]` (index storage accounted) |
+| `iter.fold` | init `B`, `(B,A) -> B / F`, `iter[A,E]` | `B / E union F` |
+| `iter.any` | `ref A -> bool / F`, `iter[A,E]` | `bool / E union F` |
+| `iter.find` | `ref A -> bool / F`, `iter[A,E]` | `option A / E union F` |
+| `iter.count` | `iter[A,E]` | `nat / E` + required exact arithmetic |
+| `iter.reverse` | `double_ended[A,E]` | `double_ended[A,E]` |
+| `iter.chain` | `iter[A,F]`, `iter[A,E]` | `iter[A, E union F]` |
 
-Advance the pipeline input first. Zip keeps a left item over right skips and
-releases an unmatched item at the end. Stop at the first end and close both states.
-Chain exhausts the pipeline input first. Take zero polls nothing. Find and any stop
-at the first success. Fold associates left in emission order. An exact iterator
-certifies emissions left on normal exhaustion. Skip preserves the count, emit
-decrements it, done requires zero. Map preserves this evidence. Filter may lose it.
-
-Count emissions in `nat`. Preserve required pulls, failure, divergence and cleanup
-even with an exact length. Include `alloc, fail oom` for possible dynamic storage
-of the accumulator or result. A [text view](14-data.md#traversal-and-chunking)
-bounds every prefix. Move the accumulator without duplicating its digits.
+Advance the pipeline input first. `zip` retains a left item across right skips, releases unmatched items on stop, stops at the first end and closes both; `chain` exhausts the pipeline input first; `take 0` polls nothing; `find`/`any` stop at first success; `fold` associates left. Exact iterators certify remaining emissions on normal exhaustion (`skip` preserves count, `emit` decrements, `done` requires 0; `map` keeps it, `filter` may lose it). `count` counts in `nat`, preserving pulls/failure/divergence/cleanup, charging `alloc, fail oom` if dynamic storage is needed (a [text view](14-data.md#traversal-and-chunking) bounds every prefix; move the accumulator without duplicating digits).
 
 ### One traversal protocol
 
-[Traversal](19-services.md#required-operation-contracts) uses one advance operation
-under `env.std.iter`, ordinary calls, [projections](26-destruction.md#field-projection-functions)
-and effects. No loop syntax, method search or implicit choice of executor.
-For an owned input and a copyable flag,
+[Traversal](19-services.md#required-operation-contracts) uses one advance op under `env.std.iter`, ordinary calls, [projections](26-destruction.md#field-projection-functions) and effects (no loop syntax, method search or implicit executor):
 
 ```lyren
 let env.std.iter.(from, filter, map, take, collect)
@@ -55,413 +37,139 @@ let names :=
     |> collect
 ```
 
-Construct stages left to right without pulling. The sink requests at most eight
-names. Inspect as many users as needed, stopping at the eighth match. Keep the
-source, callbacks and allocator live only for their loans and cleanup duties.
+Stages construct left-to-right without pulling; `collect` pulls at most 8 matches, keeping source, callbacks and allocator live only for their loans and cleanup. Setup, pulling and closing have distinct effect/cost summaries.
 
-Use these library types in signatures. Each carries the latent pull effects of its
-implementation, written E in the schemas above. The unqualified examples below use pure
-pulls. Setup, pulling and closing have distinct effect and cost summaries.
-
-| Type under env.std.iter | Guaranteed observation |
+| Type under `env.std.iter` | Guaranteed observation |
 | --- | --- |
-| `iter A` | An emitted A may survive another pull, subject to A's own lifetime |
-| `lending A` | The shared view of A is valid only during this step |
-| `exact A n` | An ordinary iterator with n emissions left on normal exhaustion |
-| `splittable A n` | An exact iterator with a checked independent prefix partition |
+| `iter A` | Emitted `A` may survive later pulls (within `A`'s lifetime) |
+| `lending A` | Shared view of `A` valid only during this step |
+| `exact A n` | Ordinary iterator with `n` remaining emissions on normal exhaustion |
+| `splittable A n` | Exact iterator with checked independent prefix partition |
 
-These are presentations of checked operations and evidence. Use explicit
-dictionary projection when forgetting a capability. No structural
-subtyping, ambient registration or test of the representation at runtime.
-Check a generic body at the capabilities it declares. A concrete argument
-cannot secretly provide an extra operation inside that body.
+Forget capabilities via explicit dictionary projection (no structural subtyping, ambient registration or runtime representation test; generic bodies check only declared capabilities).
 
 #### Implementing a source
 
-`derive advance` packages an owned state S and a function from S to `step S A` with its
-latent effects. Use the existing `done`, `skip s` and `emit (a, s)` constructors. The
-input of `from` supplies the initial state. Derive map, filter, take and folds from
-advance alone when their usage and cleanup obligations hold. For a reusable buffer,
-`derive_lending` takes a producer checked with a fresh step lifetime for each advance.
-Its success continuation receives the view and exclusive permission to resume **after**
-that lifetime ends. An implementation must keep the backing state stable during the
-loan. Do not move a referenced buffer into the successor. The continuation can be
-inlined.
-
-More generally the item is a family A indexed by the fresh step lifetime. A constant
-family gives ordinary iteration, including references into independently borrowed
-storage. A mutable view requires an exclusive loan and an independent proof of
-disjointness for any simultaneous views. An issued step packages the item and suspended
-successor together. The successor cannot be advanced, moved out or destroyed through
-another path while a dependent view is live. Discarding a step releases the item before
-closing its successor. Closing consumes the remaining state once. No extra allocation,
-reference count or dynamic loan flag is required.
+`derive advance` pairs owned state `S` with `S -> step S A` (`done`, `skip s`, `emit (a, s)`), deriving `map`/`filter`/`take`/`fold` when usage/cleanup hold (`from` supplies initial state). For reusable buffers, `derive_lending` checks producers under a fresh step lifetime whose success continuation receives the view and exclusive resume permission *after* that lifetime ends (backing state stays stationary during the loan; continuation is inlineable). In general, items are indexed by step lifetime (constant family = ordinary iteration; mutable views need exclusive loans and disjointness proofs for simultaneous views). Steps package item and suspended successor so the successor cannot be advanced/moved/dropped while a view lives; discarding releases item before closing successor; closing consumes state once with no extra allocation, refcount or runtime loan flag.
 
 #### Retaining an item
 
-Check the callback for **every** fresh step lifetime. Retain dependencies
-through tuples, closures, futures, handlers, dictionaries and sink state.
-A returned value may outlive the step only if the checker proves that
-its type, captures and cleanup have no such dependency.
+Callbacks check for *every* fresh step lifetime, tracking dependencies through tuples, closures, futures, handlers, dictionaries and sinks; returned values outlive the step only if type, captures and cleanup have no step dependency:
 
-- Map returning a detached value restores ordinary iteration. Mapping
-  identity over a loan keeps the loan. Copying a field can detach it.
-  Never synthesize a clone. Filter borrows for the predicate and forwards
-  the original item on success. Rejection discharges it before the next pull.
-- Take and enumerate retain the input restriction. Zip ties a pair to both steps and
-  holds the left loan over right skips or suspension. Reject an overlapping pull. Chain
-  checks both sources against the same output contract.
-- Fold must return an accumulator independent of the current step. A short-circuit
-  predicate may inspect a loan. Find cannot return a reference to a cursor it closes.
-  Collect, buffering, sending and returning a residual cursor require the same escape
-  check. References into an external slice may survive if that slice's loan does.
-- A disjoint mutable slice iterator may yield independently retained references. A
-  sliding mutable window with overlap must lend each window only until its next advance.
-  Equal element types do not imply equal retention rights.
+- `map` returning a detached value restores `iter` (identity keeps the loan; copying a field detaches; never clone). `filter` borrows for its predicate, forwards on match, and drops rejects before the next pull.
+- `take`/`enumerate` preserve lending restrictions; `zip` ties pairs to both steps (holding left loan across right skips/suspensions, rejecting overlapping pulls); `chain` checks both sources against the output contract.
+- `fold` accumulators must be step-independent; `find` cannot return a cursor-bound loan; `collect`/buffering/sending/returning cursors enforce the same escape check (loans into external slices may survive with the slice). Disjoint mutable slice iterators yield independently retained refs; overlapping sliding mutable windows lend only per step.
 
-#### Suspension and cancellation
+**Suspension, cancellation & remaining emissions.** Async `advance` suspends in place (`future`/`.await` drive terminals; a `map` returning futures yields futures *as data*, never auto-awaited). At most one advance per cursor is active: `pending` keeps suspended op/wake/extent without replaying prefixes (`skip` completes an advance, never stands for pending); step loans crossing suspension follow [frame/migration rules](28-computation.md) with no background prefetch. Cancellation stops demand, joins outstanding work, unwinds consumers before lenders, finishes mandatory close and applies [scope arbitration](29-concurrency.md#scope-arbitration) (caught errors count as emissions; escaping failures end without normal exhaustion).
 
-An advance with the async effect can suspend in the current computation. Use `future` to
-defer the terminal and postfix `.await` to drive it. A map callback returning a future
-produces a future **as data**. Await in the callback to sequence the work. Neither the
-source nor a collection of futures becomes awaitable by derivation.
-
-At most one advance per cursor is outstanding. Pending preserves the same suspended
-operation, registered wake and remaining extent. Repoll that operation without replaying
-its prefix. Skip completes an advance. It cannot stand for pending. A step loan crossing
-suspension obeys [frame and migration checks](28-computation.md). A consumer may await
-while holding a view only when the lender remains stable and inaccessible for
-conflicting uses. No background prefetch.
-
-On cancellation stop demand, cancel and join outstanding work, unwind
-consumers before their lenders and finish mandatory close. Never free a
-buffer while a worker or callback can observe it. Unpolled work releases
-captures only. Apply [scope arbitration](29-concurrency.md#scope-arbitration)
-to simultaneous failures. A caught error item counts as an emission.
-An escaping failure ends traversal without claiming normal exhaustion.
-
-#### Remaining emissions
-
-Track bounds over mathematical naturals. For exact inputs of n and m
-remaining emissions the following rules apply on normal exhaustion.
-
-| Stage | Remaining evidence |
-| --- | --- |
-| map, enumerate, reverse with reverse evidence | n |
-| take k | min(n, k) |
-| zip | min(n, m) |
-| zip_exact | n after checking n equals m |
-| chain | n + m |
-| filter | between zero and n, exact zero for n zero |
-
-A checked cardinality proof can refine the interval. A size hint cannot. Neither an
-upper bound nor a finite exact count proves termination, absence of skips or permission
-to duplicate a callback. Use an upper bound on actual calls for [one-shot
-captures](21-resources.md). In particular `filter f |> take 1` can invoke f many times.
-Revalidate extent after every transition. Checked conversion to a target index and
-checked byte size precede allocation. A reserved slot becomes initialized only after a
-successful write. On failure destroy just the initialized prefix and release all
-remaining duties. A proved count can remove a growth check, never a required pull,
-allocation failure or destructor.
+Exact remaining counts (`n`, `m` in `nat`): `map`/`enumerate`/`reverse` -> `n`; `take k` -> `min(n, k)`; `zip` -> `min(n, m)`; `zip_exact` (with `n = m`) -> `n`; `chain` -> `n + m`; `filter` -> `[0, n]` (`0` if `n = 0`). Checked cardinality proofs refine intervals (size hints do not). Counts prove neither termination, absence of skips, nor callback reusability (use call-count bounds for [one-shot captures](21-resources.md); `filter f |> take 1` may call `f` many times). Revalidate extent per step; check index/byte conversions before allocation; drop only initialized prefixes on failure; proved counts may remove growth checks, never required pulls, OOM paths or destructors.
 
 #### Partition, parallel execution and SIMD
 
-`split_at k` consumes `splittable A n` with checked evidence that k is at most n. Return
-two splittable traversals of k and n minus k in that order. Either may be empty. The
-provider proves coverage without gaps or duplication, independent state and cleanup, and
-disjoint writable storage. Concatenating their emissions must reproduce the remaining
-input. A shared immutable backing allocation may be borrowed by both. Splitting must not
-run user callbacks. Exact length, reverse traversal and contiguity alone grant no split.
-Filter generally loses the split by output index. Split the input first if output ranks
-are unknown.
+`split_at k` consumes `splittable A n` with `k <= n`, returning two `splittable` halves (`k`, `n - k`, either possibly empty) covering the stream without gaps/duplication, with independent state/cleanup, disjoint writable storage, shared immutable backing if borrowed, and no callback calls (exactness/reverse/contiguity alone grant no split; `filter` loses output-index splitting).
 
-Parallel work is explicit through [scoped tasks](29-concurrency.md) on the partitions.
-Check transfer, shared access, exclusive loans, callback usage and budgets per task.
-Preserve partition order for ordered output regardless of completion order. Track
-initialized prefixes separately until joining. On failure join all users before
-reclaiming any shared backing store. Do not silently introduce a scheduler or a heap in
-a freestanding build. A compiler transformation must preserve every observable pull,
-failure, cancellation, cleanup and effect. No speculative poll across a short circuit
-unless the extra work is unobservable and safe.
+Parallelism uses explicit [scoped tasks](29-concurrency.md) per partition (checking transfer/loans/usage/budgets, preserving ordered output regardless of completion order, tracking initialized prefixes separately, joining all users before freeing shared backing, never adding hidden schedulers/heaps in freestanding builds). Transformations must preserve all pulls, failures, cancellations, cleanups and effects (no unsafe speculative polls past short-circuits).
 
-For a contiguous partition of length p and supported positive lane width w, issue at
-most floor(p / w) full blocks and handle p modulo w remaining items locally. Prove
-range, alignment or legal unaligned access, aliasing and target support per block. A
-masked tail requires inactive lanes to perform no observable access, arithmetic fault or
-callback. Otherwise use a scalar tail. No load may cross into a neighboring partition.
-For length eight split at three with width four, the left side has three scalar items
-and the right has one full block and one scalar item.
-
-Fusion, vectorization and parallel scheduling are separate choices. Preserve lane order
-and first-failure behavior. Regrouping a reduction requires [checked
-associativity](02-language.md#laws-and-optimization) and the appropriate identity for
-empty partitions. Permutation also needs commutativity. These laws must include
-overflow, rounding and effects. Keep the specified sequential fold for ordinary IEEE
-addition. Report surviving buffers, calls, checks, task costs and scalar tails in
-[inspection](45-inspection.md).
-
-[S0](../../std/iter/) and the [next dialect](../../std/next/iter.md) cover subsets of the
-[traversal cases](../tests/operations/traversal/). See [model limits](../tests/models.md#traversal-models).
-The [pull laws](46-library-laws.md#pull-operations) define strides, observation and ordering.
+Contiguous partitions of length `p` and lane width `w` issue `<= floor(p / w)` full blocks plus `p mod w` tail items (proving range, alignment, aliasing and target support per block; masked tails must avoid observable inactive-lane accesses/faults/callbacks, else scalar tails; no cross-partition loads; e.g., length 8 split at 3 with `w = 4` gives 3 scalar left, 1 block + 1 scalar right). Fusion, vectorization and parallelism are independent: keep lane order and first-failure semantics; regrouping reductions needs [checked associativity](02-language.md#laws-and-optimization) and identity (plus commutativity for permutation) covering overflow/rounding/effects (keep sequential folds for IEEE floats). Report surviving buffers/calls/checks/costs/scalar tails in [inspection](45-inspection.md). See [S0](../../std/iter/), [next iter](../../std/next/iter.md), [traversal cases](../tests/operations/traversal/), [model limits](../tests/models.md#traversal-models) and [pull laws](46-library-laws.md#pull-operations).
 
 ## Functions
 
-See [pair operations](46-library-laws.md#pairs) and the
-[curry and uncurry rules](02-language.md#curried-calls-and-product-adapters).
+See [pairs](46-library-laws.md#pairs) and [curried calls](02-language.md#curried-calls-and-product-adapters).
 
-| Path | Inputs | Result |
-| --- | --- | --- |
-| function.same | A | A |
-| function.constant | A, B | A |
-| function.compose | B to C / F, A to B / E, A | C / E union F |
-| function.flip | A to B to C / F, B, A | C / F |
-| function.curry | (A, B) to C / F, A, B | C / F |
-| function.uncurry | A to B to C / F, (A, B) | C / F |
-| function.on | A to B / E, B to B to C / F, A, A | C / E union F |
-| function.tap | ref A to unit / F, A | A / F |
+| Path | Inputs | Result | Definition |
+| --- | --- | --- | --- |
+| `function.same` | `A` | `A` | `same x = x` |
+| `function.constant` | `A`, `B` | `A` | `constant x y = x` |
+| `function.compose` | `B -> C / F`, `A -> B / E`, `A` | `C / E union F` | `compose g f x = g (f x)` |
+| `function.flip` | `A -> B -> C / F`, `B`, `A` | `C / F` | `flip f x y = f y x` |
+| `function.curry` | `(A, B) -> C / F`, `A`, `B` | `C / F` | `curry f x y = f (x, y)` |
+| `function.uncurry` | `A -> B -> C / F`, `(A, B)` | `C / F` | `uncurry f (x, y) = f x y` |
+| `function.on` | `A -> B / E`, `B -> B -> C / F`, `A`, `A` | `C / E union F` | `on part f x y = f (part x) (part y)` |
+| `function.tap` | `ref A -> () / F`, `A` | `A / F` | `tap look x = (look x; x)` |
 
-Compose runs its second function first. On takes the part of its first value before that
-of the second one. Tap lends its value to the callback and then gives the same one.
-
-```text
-same x           = x
-constant x y     = x
-compose g f x    = g (f x)
-flip f x y       = f y x
-curry f x y      = f (x, y)
-uncurry f (x, y) = f x y
-on part f x y    = f (part x) (part y)
-tap look x       = (look x; x)
-
-compose same f = f
-compose f same = f
-compose (compose h g) f = compose h (compose g f)
-compose (constant x) f = constant x
-compose f (constant x) = constant (f x)
-flip (flip f) = f
-curry (uncurry f) = f
-uncurry (curry f) = f
-on same f = f
-on (compose q p) f = on p (on q f)
-tap (constant ()) = same
-```
-
-The two laws of constant drop a call of f or move it, and the last law of on changes the
-order of the calls. These three hold for pure functions that end. The others hold with
-effects too. The [laws](../../../tests/next/function_laws.lyr) of the
-[module](../../std/next/README.md#functions) run in the reference evaluator.
+`compose` runs `f` before `g`; `on` evaluates `part x` before `part y`; `tap` lends `x` then returns it. Laws: `compose same f = f`, `compose f same = f`, `compose (compose h g) f = compose h (compose g f)`, `flip (flip f) = f`, `curry (uncurry f) = f`, `uncurry (curry f) = f`, `on same f = f`, `tap (constant ()) = same`; and for pure terminating functions: `compose (constant x) f = constant x`, `compose f (constant x) = constant (f x)`, `on (compose q p) f = on p (on q f)`. See [function laws](../../../tests/next/function_laws.lyr) and [module](../../std/next/README.md#functions).
 
 ## Optional values
 
-An option holds one value or none. A callback runs at most once, and an
-input that the result does not hold is dropped.
+Callbacks run at most once; unreturned inputs drop. `fold` takes `none` then `some` answers; `or_else` runs only on `none`; `filter` lends its value.
 
-| Path | Inputs | Result |
-| --- | --- | --- |
-| option.fold | B, A to B / F, option A | B / F |
-| option.map | A to B / F, option A | option B / F |
-| option.and_then | A to option B / F, option A | option B / F |
-| option.flatten | option (option A) | option A |
-| option.filter | ref A to bool / F, option A | option A / F |
-| option.or_value | A, option A | A |
-| option.or_else | unit to option A / F, option A | option A / F |
+| Path | Inputs | Result | Equational definition |
+| --- | --- | --- | --- |
+| `option.fold` | `B`, `A -> B / F`, `option A` | `B / F` | primitive (`fold none some = same`) |
+| `option.map` | `A -> B / F`, `option A` | `option B / F` | `fold none (compose some f)` |
+| `option.and_then` | `A -> option B / F`, `option A` | `option B / F` | `fold none f` |
+| `option.flatten` | `option (option A)` | `option A` | `fold none same` |
+| `option.filter` | `ref A -> bool / F`, `option A` | `option A / F` | `filter (constant true) = same`, `filter (constant false) = constant none` |
+| `option.or_value` | `A`, `option A` | `A` | `fold x same` |
+| `option.or_else` | `() -> option A / F`, `option A` | `option A / F` | `compose (or_else f) nothing = f`, `compose (or_else f) some = some` |
 
-Fold takes one answer for each constructor, in their order. Or_else runs its
-callback only for none. Filter lends the value to its callback and gives the
-same one. With the [functions](#functions) above:
-
-```text
-map f      = fold none (compose some f)
-and_then f = fold none f
-flatten    = fold none same
-or_value x = fold x same
-
-fold none some = same
-map same = same
-map (compose g f) = compose (map g) (map f)
-compose (and_then f) some = f
-and_then some = same
-and_then (compose (and_then g) f) = compose (and_then g) (and_then f)
-compose (or_else f) nothing = f
-compose (or_else f) some = some
-or_else nothing = same
-or_else (compose (or_else g) f) = compose (or_else g) (or_else f)
-filter (constant true) = same
-filter (constant false) = constant none
-```
-
-Here `nothing ()` is none. Both sides of a law run the same callbacks in the same order,
-so it holds with their effects too. The [laws](../../../tests/next/option_laws.lyr) of
-the [module](../../std/next/README.md#optional-values) run in the reference evaluator.
+With `nothing () = none`, all effectful laws hold: `map same = same`, `map (compose g f) = compose (map g) (map f)`, `compose (and_then f) some = f`, `and_then some = same`, `and_then (compose (and_then g) f) = compose (and_then g) (and_then f)`, `or_else nothing = same`, `or_else (compose (or_else g) f) = compose (or_else g) (or_else f)`. See [option laws](../../../tests/next/option_laws.lyr) and [module](../../std/next/README.md#optional-values).
 
 ## Results
 
-A result holds the value of a step or the cause of its failure. A callback
-runs at most once, and an input that the answer does not hold is dropped. X
-and Y denote types of causes.
+Callbacks run at most once; unreturned inputs drop (`X`, `Y` are error types). `fold` takes `ok` then `err`; `or_else` runs only on `err`; `transpose` maps `none` to `ok none`.
 
-| Path | Inputs | Result |
-| --- | --- | --- |
-| result.fold | A to B / F, X to B / F, result A X | B / F |
-| result.map | A to B / F, result A X | result B X / F |
-| result.map_err | X to Y / F, result A X | result A Y / F |
-| result.and_then | A to result B X / F, result A X | result B X / F |
-| result.or_else | X to result A Y / F, result A X | result A Y / F |
-| result.flatten | result (result A X) X | result A X |
-| result.or_value | A, result A X | A |
-| result.swap | result A X | result X A |
-| result.to_option | result A X | option A |
-| result.from_option | X, option A | result A X |
-| result.transpose | option (result A X) | result (option A) X |
+| Path | Inputs | Result | Equational definition |
+| --- | --- | --- | --- |
+| `result.fold` | `A -> B / F`, `X -> B / F`, `result A X` | `B / F` | primitive (`fold ok err = same`) |
+| `result.map` | `A -> B / F`, `result A X` | `result B X / F` | `fold (compose ok f) err` |
+| `result.map_err` | `X -> Y / F`, `result A X` | `result A Y / F` | `fold ok (compose err f)` |
+| `result.and_then` | `A -> result B X / F`, `result A X` | `result B X / F` | `fold f err` |
+| `result.or_else` | `X -> result A Y / F`, `result A X` | `result A Y / F` | `fold ok f` |
+| `result.flatten` | `result (result A X) X` | `result A X` | `fold same err` |
+| `result.or_value` | `A`, `result A X` | `A` | `fold same (constant x)` |
+| `result.swap` | `result A X` | `result X A` | `fold err ok` |
+| `result.to_option` | `result A X` | `option A` | `fold some (constant none)` |
+| `result.from_option` | `X`, `option A` | `result A X` | `option.fold (err e) ok` |
+| `result.transpose` | `option (result A X)` | `result (option A) X` | `option.fold (ok none) (map some)` |
 
-Fold takes one answer for each constructor, in their order. Or_else runs its
-callback only for err. Transpose gives `ok none` for none, since a step that
-did not run did not fail.
-
-```text
-map f         = fold (compose ok f) err
-map_err f     = fold ok (compose err f)
-and_then f    = fold f err
-or_else f     = fold ok f
-flatten       = fold same err
-or_value x    = fold same (constant x)
-swap          = fold err ok
-to_option     = fold some (constant none)
-from_option e = option.fold (err e) ok
-transpose     = option.fold (ok none) (map some)
-
-fold ok err = same
-map same = same
-map (compose g f) = compose (map g) (map f)
-compose (map g) (map_err f) = compose (map_err f) (map g)
-compose (and_then f) ok = f
-and_then ok = same
-and_then (compose (and_then g) f) = compose (and_then g) (and_then f)
-compose swap swap = same
-compose swap (map_err f) = compose (map f) swap
-compose swap (or_else f) = compose (and_then (compose swap f)) swap
-compose to_option (from_option e) = same
-compose (from_option e) to_option = map_err (constant e)
-compose (fold (option.map ok) (compose some err)) transpose = same
-```
-
-The three laws of swap carry those of map and and_then over to map_err and or_else. The
-last line has the way back from transpose. These laws hold with the effects of the
-callbacks, as those of an option do. The [laws](../../../tests/next/result_laws.lyr) of
-the [module](../../std/next/README.md#results) run in the reference evaluator.
+Effectful laws: `map same = same`, `map (compose g f) = compose (map g) (map f)`, `compose (map g) (map_err f) = compose (map_err f) (map g)`, `compose (and_then f) ok = f`, `and_then ok = same`, `and_then (compose (and_then g) f) = compose (and_then g) (and_then f)`, `compose swap swap = same`, `compose swap (map_err f) = compose (map f) swap`, `compose swap (or_else f) = compose (and_then (compose swap f)) swap`, `compose to_option (from_option e) = same`, `compose (from_option e) to_option = map_err (constant e)`, `compose (fold (option.map ok) (compose some err)) transpose = same`. See [result laws](../../../tests/next/result_laws.lyr) and [module](../../std/next/README.md#results).
 
 ## Integers
 
-For [env.std.num.T](15-numeric.md#one-module-for-each-type) with T in u8, u16, u32, u64, i8, i16, i32, i64, U is its unsigned peer.
-Operations give exact numbers or causes. None wraps, fails or allocates.
+For [`env.std.num.T`](15-numeric.md#one-module-for-each-type) (`T` in `u8..u64`, `i8..i64`; `U` = unsigned peer), ops return exact values or `num.overflow` (`too_large` / `too_small` only below min `T`) without wrapping, failing or allocating:
 
-| Path | Inputs | Result | Types |
+| Path | Inputs | Result | Scope |
 | --- | --- | --- | --- |
-| num.overflow | | too_large or too_small | |
-| num.T.lowest, highest | | T | all |
-| num.T.least, greatest | T, T | T | all |
-| num.T.clamp | T, T, T | T | all |
-| num.T.distance | T, T | U | all |
-| num.T.power | u32, T | result T overflow | all |
-| num.T.gcd | T, T | T | without a sign |
-| num.T.lcm | T, T | result T overflow | without a sign |
-| num.T.root | T | T | without a sign |
-| num.T.digits | T | u32 | without a sign |
-| num.T.size | T | U | with a sign |
+| `lowest`, `highest` | | `T` | all |
+| `least`, `greatest`, `clamp` | `T, T` / `T, T, T` | `T` | all (`clamp` order-agnostic on bounds) |
+| `distance`, `size` | `T, T` / `T` | `U` | all / signed (`size x = distance x 0`) |
+| `power` | `u32` (exp), `T` | `result T overflow` | all (`power 0 x = 1`, `power (n+1) x = power n x * x`) |
+| `gcd`, `lcm` | `T, T` | `T` / `result T overflow` | unsigned (`gcd x 0 = x`, `gcd x y * lcm x y = x * y`) |
+| `root`, `digits` | `T` | `T` / `u32` | unsigned (`root x^2 <= x < (root x + 1)^2`; `digits x <= n+1 <=> x < 10^(n+1)`) |
 
-Clamp returns the point nearest its third input between two bounds in either
-order. Power takes the exponent first. Only values below T's minimum give
-too_small. The laws use exact numbers and apply to results when ok.
-
-```text
-least highest = same
-greatest lowest = same
-clamp a b x = greatest (least a b) (least (greatest a b) x)
-clamp a b = clamp b a
-least x y + distance x y = greatest x y
-size x = distance x 0
-
-power 0 x = 1
-power (n + 1) x = power n x * x
-gcd x 0 = x
-gcd x y divides x and y, and every n that divides both divides gcd x y
-gcd x y * lcm x y = x * y
-root x * root x ≤ x < (root x + 1) * (root x + 1)
-digits x ≤ n + 1 if and only if x < power (n + 1) 10
-```
-
-The [modules](../../std/next/README.md#numbers) have laws for every pair of [u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) values.
+Also `least highest = same`, `greatest lowest = same`, `clamp a b x = greatest (least a b) (least (greatest a b) x)`, `clamp a b = clamp b a`, `least x y + distance x y = greatest x y`, and `gcd x y` is the greatest common divisor. Exhaustive [u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) laws live under [numbers](../../std/next/README.md#numbers).
 
 ## Storage, text and services
 
-[Indexing](30-execution.md#indexing) may `fail bounds`. `slice.get` and `slice.at` cannot.
-See [prelude text](14-data.md#operations-of-the-prelude), [text operations](14-data.md#text-operations), [fields and word segments](49-unicode.md#fields-trimming-and-word-boundaries), [regular expressions](50-regex.md) and [globs](../../std/next/text.md#globs).
+[Indexing](30-execution.md#indexing) may `fail bounds`; `slice.get`/`slice.at` cannot. See [prelude text](14-data.md#operations-of-the-prelude), [text ops](14-data.md#text-operations), [Unicode](49-unicode.md#fields-trimming-and-word-boundaries), [regex](50-regex.md) and [globs](../../std/next/text.md#globs).
 
-| Path | Inputs | Result or requirement |
+| Path | Inputs | Result / contract |
 | --- | --- | --- |
-| sized.len | ref T with a sized dictionary | index, in constant time |
-| slice.len | ref slice[A] | index, the len of a slice |
-| slice.get | index, ref slice[A] | option (ref A) |
-| slice.at | fin N, ref slice[A,N] | ref A |
-| slice.split_at | fin (N+1), mut slice[A,N] | disjoint mutable prefix and suffix |
-| [vec operations](#collection-storage) | fixed or growable owner | see storage contracts |
-| deque.pop_front | mut deque[A] | option A |
-| map.get | ref K, ref map[K,V] | option (ref V) |
-| map.insert | K, V, mut map[K,V] | result (option V) (K,V,capacity_error) |
-| set.contains | ref K, ref set[K] | bool |
-| str.from_utf8 | bytes | result (ref str) index |
-| str.slice | index, index, ref str | result (ref str) index |
-| [str.slice_at](14-data.md#views-and-evidence) | index, index, ref str, evidence | ref str |
-| str.chars | ref str | iter[char] |
-| str.graphemes | ref str | iter[ref str] borrowing the source under the pinned Unicode profile |
-| [str.lines](49-unicode.md#lines-and-their-endings) | ref str | iter[ref str] of bodies under lf_crlf |
-| [str.line_spans](49-unicode.md#the-span-invariant) | line_endings, ref str | iter[line_span] borrowing the source |
-| mem.reserve | layout, mut provider[R] | result owned_block[R] alloc_error / provider effects |
-| mem.release | owned_block[R], mut provider[R] | unit / provider effects |
-| io.flush | mut writer | result unit io_error / writer effects |
-| [fs.glob](../../std/fs/README.md#matching-names) | ref str, ref str | result (list str) io_error / fs.read, alloc, fail oom |
-| net.accept | mut listener | result stream net_error / selected provider |
-| net.url.parse | ref str | net.url.url / fail net.url.problem |
-| sync.send | A, mut sender[A] | result unit (A,send_error) / async, state r |
-| simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
-| simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
-| math.sum | additive identity and operation, iter[A,E] | A / E and operation effects, folding left from the given identity. Reordering needs a checked law and effect independence |
-| [num.decimal.read_rounded](../../std/next/exact.md#quoted-amounts) | rounding, u32 p, str text | result decimal problem for the exact written value rounded once at p places. Reject p above 18, then malformed input, then rounded units outside i64 |
-| [num.decimal.of_f64, near](../../std/next/exact.md#binary-readings) | rounding, u32 p, f64 x or ref decimal | result decimal cause for x rounded once at p places, or result f64 cause for the nearest binary value with ties to even. Reject nonfinite inputs, scales above 18 and rounded units outside i64 with out_of_range |
-| [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
-| [num.rational.limited](../../std/next/exact.md#ratios) | u64 cap, ref ratio x | result ratio cause, nearest reduced ratio with denominator at most cap. Break ties by smaller denominator then smaller magnitude. Return by_zero for a zero denominator, otherwise out_of_range for zero cap |
-| [num.interval.square, sqrt](../../std/next/exact.md#intervals) | ref interval x, with u32 p first for sqrt | result interval cause, tight bounds for the square of one value or outward multiples of 2^-p for square roots. Zero denominators give by_zero. Negative root inputs, p above 63 and unrepresentable ends give out_of_range |
-| [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
-| [num.f64.of_u64, to_u64](../../std/next/floats.md#unsigned-counts) | u64 n or f64 x | f64 nearest to n, ties to even. The reverse gives some u64 exactly for whole x in [0, 2^64), either zero maps to 0, otherwise none |
-| [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient. For finite inputs and a nonzero divisor round the exact slope once to nearest f64 with ties to even. Use stepwise arithmetic for nonfinite inputs or a zero divisor |
-| [stats.repeated](../../std/next/stats.md#frequency-counts) | u64 n, f64 x | sample, empty for zero, otherwise n copies of x with zero spread in range or NaN for nonfinite x |
-| [stats.paired](../../std/next/stats.md#paired-readings) | empty (), add x y, covariance extent, correlation, predict x | add to readings while the count fits u64. Queries borrow readings and return option f64. Covariance uses the variance divisor, Pearson correlation needs two varying samples, least squares prediction needs varying x |
-| [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
-| proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
+| `sized.len` / `slice.len` | `ref T` (sized) / `ref slice[A]` | `index` (O(1)) |
+| `slice.get` / `slice.at` / `slice.split_at` | `index`/`fin N`/`fin (N+1)`, slice | `option (ref A)` / `ref A` / disjoint mutable halves |
+| [vec operations](#collection-storage) | fixed or growable owner | see below |
+| `deque.pop_front` | `mut deque[A]` | `option A` |
+| `map.get` / `map.insert` / `set.contains` | `ref K`, map/set | `option (ref V)` / `result (option V) (K,V,capacity_error)` / `bool` |
+| `str.from_utf8`, `str.slice`, [`str.slice_at`](14-data.md#views-and-evidence) | bytes / indices + `ref str` (+ evidence) | `result (ref str) index` / `ref str` |
+| `str.chars`, `str.graphemes`, [`str.lines`](49-unicode.md#lines-and-their-endings), [`str.line_spans`](49-unicode.md#the-span-invariant) | `ref str` (+ `line_endings`) | `iter[char]` / `iter[ref str]` (pinned Unicode / `lf_crlf`) / `iter[line_span]` |
+| `mem.reserve`, `mem.release` | layout / `owned_block[R]`, `mut provider[R]` | `result owned_block[R] alloc_error` / `()` (provider effects) |
+| `io.flush`, [`fs.glob`](../../std/fs/README.md#matching-names), `net.accept` | writer / `ref str, ref str` / listener | `result () io_error` / `result (list str) io_error` (`fs.read, alloc, fail oom`) / `result stream net_error` |
+| `net.url.parse`, `sync.send` | `ref str` / `A, mut sender[A]` | `net.url.url / fail net.url.problem`; `result () (A,send_error) / async, state r` |
+| `simd.load`, `simd.store` | `ref`/`mut slice[A,N]` | `lanes[A,N]` / `()` at [element alignment](35-abi.md#portable-lane-access) ([lane ops](35-abi.md#lane-operations)) |
+| `math.sum`, `proof.decide` | `(0, +), iter[A,E]` / decision evidence | left fold `A / E, op` (reordering needs law) / `decision P` |
+| [`num.decimal.read_rounded`](../../std/next/exact.md#quoted-amounts), [`of_f64`, `near`](../../std/next/exact.md#binary-readings), [`times_rounded`](../../std/next/exact.md#decimals) | rounding, `u32 p`, text/`f64`/decimal | single rounding at `p <= 18` within `i64` units (ties-to-even for `near`; reject `p > 18`, malformed, nonfinite, out-of-range) |
+| [`num.rational.limited`](../../std/next/exact.md#ratios), [`num.interval.square`, `sqrt`, `over`](../../std/next/exact.md#intervals) | `u64 cap` / `u32 p` + `ref ratio`/`interval` | nearest reduced ratio `denom <= cap` (tie: smaller denom, magnitude); tight bounds (`sqrt` outward `2^-p`, `p <= 63`); `by_zero`/`out_of_range` |
+| [`num.f64.of_u64`, `to_u64`](../../std/next/floats.md#unsigned-counts), [`num.dual.wide_times`, `wide_over`](../../std/next/math.md#slopes) | `u64`/`f64` / `ref dual, ref dual` | ties-to-even / exact whole in `[0, 2^64)` (`±0 -> 0`); single-rounded finite slope with nonzero divisor, stepwise otherwise |
+| [`stats.repeated`](../../std/next/stats.md#frequency-counts), [`paired`](../../std/next/stats.md#paired-readings), [`combine`](../../std/next/stats.md#combining-batches) | `u64 n, f64 x` / `empty, add, covariance, correlation, predict` / `ref sample` | `sample` (`0 -> empty`, nonfinite -> NaN spread); `u64`-bounded readings returning `option f64`; pooling (`empty` identity, `none` on overflow) |
 
-Keep the resident key on replacement, release the spare and return the old value.
-On capacity failure return both inputs unchanged and preserve the container.
-Equal keys must hash alike under lawful equality. No implicit IEEE NaN key policy,
-entropy or allocator. A fixed-capacity small vec spills only if its provider allows.
-A failed send transfers nothing. Release needs the original allocation identity even for providers
-of the same type. A fallible asynchronous close stays in the explicit resource protocol.
+Keep resident keys on map replacement, returning old values; capacity failures return inputs intact; equal keys hash alike (no implicit NaN policy, entropy or allocator); fixed small vecs spill only if provider allows; failed sends transfer nothing; release requires original allocation identity; fallible async close stays explicit.
 
-### URL parts
-
-For a [valid URL or relative link](../../std/next/url.md), `net.url.parse` borrows
-all parts as written, escapes included, without allocation or network access.
-The path is text. [Each optional part](../../../tests/next/net/url/choices.lyr)
-independently gives `none` if absent or `some` of its text, even if empty.
-Failure gives the problem kind and zero-based byte offset. For ordered pairs
-`p`, [`net.query.parse (net.query.encode p) = p`](../../std/next/url.md#query-pairs).
-Lookup returns the first matching value or `none`, and `values_of` keeps all in order.
+**URL parts.** For [valid URLs/relative links](../../std/next/url.md), `net.url.parse` borrows all parts as written (escapes intact, no alloc/net); path is text; [optional parts](../../../tests/next/net/url/choices.lyr) are `none` if absent or `some` (even empty); failure gives kind + 0-based byte offset. [`net.query.parse (net.query.encode p) = p`](../../std/next/url.md#query-pairs); lookup returns first match or `none`, `values_of` returns all in order.
 
 ## Collection storage
 
-A vec owns a prefix of live values and the right to use the remaining slots. Capacity
-measures slots. Length counts live, published values. An exclusive writer can
-temporarily own a second, unpublished prefix. Storage policy changes where slots come
-from. It leaves element ownership, iteration order and the meaning of insertion alone.
+A `vec` owns a live prefix (`len`) and remaining slots (`capacity`); an exclusive writer may hold an unpublished tail. Storage policy selects slot origin without altering ownership, order or insertion semantics:
 
 ```lyren
 let env.core.(
@@ -487,180 +195,52 @@ let append_pair :=
   )
 ```
 
-The first example returns the insertion result. The second changes the
-caller's vec. There is one fallible reserve before either write.
-The two successful writes follow from the same lower bound on free space.
-No unchecked operation, length assignment or user proof is needed.
+One fallible `reserve 2` justifies both `put` writes with no `unsafe` or manual proof.
 
 ### One interface, explicit storage
 
-Use ordinary imports. The following operations live under `env.std.vec`.
-The non-growing subset is available under `env.core.vec` and the
-provider extension under `env.alloc.vec` even without standard services.
-These paths share operation identities. C ranges over owners with checked
-vec evidence for element A. G additionally supports growth. A fixed
-owner cannot acquire growth from an ambient allocation handler.
+Operations under `env.std.vec` share identities with `env.core.vec` (non-growing) and `env.alloc.vec` (provider growth). `C` = checked `vec` owner of `A`, `G` = growable `C` (fixed owners never gain growth from ambient handlers):
 
 | Operation | Inputs | Output |
 | --- | --- | --- |
-| fixed | A, static extent N, unit | empty inline owner of N slots |
-| empty_in | provider R, unit | empty growable vec in R |
-| len, capacity | ref C | index |
-| view | ref C | shared slice of the published prefix |
-| try_push | A, mut C | result unit A |
-| pop | mut C | option A |
-| reserve | additional index, mut G | result unit alloc_error |
-| push | A, mut G | result unit (A, alloc_error) |
-| append | ref slice[A] whose A copies, mut G | result unit alloc_error |
-| truncate | new length, mut C | unit |
-| turn | from, middle and to, mut C | unit |
-| pour | kept length, mut C, mut G of the same A | result unit alloc_error |
-| spare | mut C | exclusive tail guard |
-| write | A, mut guard | result unit A |
-| put | A, mut guard with a free slot | unit |
-| finish | owned guard | unit |
+| `fixed` / `empty_in` | `A, N, ()` / `provider R, ()` | empty inline `N`-slot owner / empty growable `vec` (cap 0, no alloc) |
+| `len`, `capacity`, `view` | `ref C` | `index` / shared slice of published prefix |
+| `try_push`, `pop` | `A, mut C` / `mut C` | `result () A` (no alloc) / `option A` (keeps cap) |
+| `reserve`, `push`, `append` | `k`/`A`/`ref slice[A]` (copy `A`), `mut G` | `result () alloc_error` / `result () (A, alloc_error)` |
+| `truncate`, `turn`, `pour` | `n`/`from, mid, to`/`n, mut C`, `mut C`/`G` | `()` / `()` / `result () alloc_error` |
+| `spare`, `write`, `put`, `finish` | `mut C` / `A, mut guard` / owned guard | tail guard / `result () A` / `()` (needs static room) / `()` |
 
-Fixed construction checks inline layout and initializes no A. Empty dynamic construction
-fixes the provider and starts at capacity zero without requesting storage. Infer A from
-uses. An unresolved A needs context. Moving an owner transfers its provider obligation.
-Changing the surrounding [handler](25-placement.md) never redirects growth or release. A
-provider borrow must cover the last release, including after moves across tasks. Sharing
-and transfer require the corresponding element **and** provider evidence.
-
-`try_push x xs` checks room, writes once and increments length, or returns x intact.
-It never requests storage. `push x xs` reserves one additional slot then inserts,
-returning x with the cause on failure. `append part xs` reserves the length of part at
-once, then copies its elements in order. On failure it adds none of them. The loan of
-part excludes xs itself. All evaluate arguments once in ordinary call order. The
-pipeline evaluates its input first. Propagation with `?` transfers the entire error
-payload. No form clones x. Pop moves the last item out or returns absence, retaining
-capacity. `truncate n xs` drops the items behind the first n, the last one first, and
-changes nothing where xs has no more than n. Its cost is that of the drops, so it is
-constant for items without a destructor. Removal never triggers shrinking.
-
-`turn from middle to xs` puts the items from middle up to `to` before those from `from` on
-and does nothing unless `from < middle < to <= len`. `pour n ys xs` reserves room for the
-items of ys behind the first n and moves them, in order, to the end of xs, or none.
+Moving an owner transfers its provider obligation (ambient [handlers](25-placement.md) never redirect growth/release; provider borrows must outlive last release; `send`/`sync` need both element and provider evidence). `push` reserves 1 then inserts (returning `(x, err)` on failure); `append` reserves full length atomically (loan of slice excludes `xs`); no op clones `x`. `truncate n` drops items past `n` last-first (O(1) without destructors, no shrink). `turn from mid to` rotates `[mid..to)` before `[from..mid)` when `from < mid < to <= len`. `pour n ys xs` reserves and moves `ys[n..]` in order onto `xs` atomically.
 
 ### Reserve and relocation
 
-For a growable contiguous vec let n be length, c capacity, k additional slots and s
-the aligned array stride. Validate alignment, element layout and target object limits
-first. Let M be the largest representable index whose array layout is permitted,
-including byte and pointer-offset limits. For zero stride M is the index limit. Maintain
-0 <= n <= c <= M.
+For length `n`, capacity `c`, additional `k`, aligned stride `s`, and max valid array index `M` (index limit when `s = 0`), maintain `0 <= n <= c <= M`:
 
-1. Reject k greater than M minus n with capacity overflow before calling
-   a provider. If k fits in c minus n, succeed without touching storage.
-2. For zero stride set capacity to M on growth. Keep distinct logical
-   slots, moves, loans and destructor counts. Empty and zero-byte views
-   require a live aligned origin under [provenance](23-provenance.md).
-3. Otherwise the default vec requests exactly s times `max(n + k, min(M, 2 * c))`
-   bytes at the element alignment. Compute doubling with saturation at M. The requested
-   slot count becomes the visible capacity even if the provider rounds up. No implicit
-   retry, provider change or hidden fallback to a smaller request.
-4. Renew or replace the block in [one transaction](25-placement.md#backing-storage).
-   On refusal retain the old origin, capacity, length, values and release
-   duty. Provider effects already performed remain observable. A provider that destroys
-   the old block on refusal cannot implement renewal directly.
-5. Preflight relocation and release before committing. Transfer each live value once, in
-   order, with no user callback, cancellation point, read of unused slots or destructor
-   on a moved source. Publish the new block and retire the old duty once. Renewal
-   consumes the old token itself. Replacement releases through the original instance and
-   layout. A bulk arena can defer physical reclamation under its own contract.
+1. Reject `k > M - n` with capacity overflow before calling providers; if `k <= c - n`, succeed as a no-op (still requiring exclusive access).
+2. Zero stride sets `c = M` on growth while keeping logical slots/loans/drops and a live aligned [provenance](23-provenance.md) origin.
+3. Otherwise request exactly `s * max(n + k, min(M, 2 * c))` bytes at element alignment (saturating doubling; visible capacity = requested slots even if provider rounds up; no retry/fallback).
+4. Renew/replace in [one transaction](25-placement.md#backing-storage): refusal preserves old origin, capacity, length, values and release duty while keeping performed provider effects observable.
+5. Preflight relocation/release; move each live value once in order (no callbacks, cancellation, unused reads or source drops); publish new block and retire old duty once.
 
-Successful growth of a backing block renews authority even at the same address. A no-op
-reserve preserves it. Require exclusive access even for a no-op. A live slice, iterator
-loan or tail excludes structural mutation. Reject potential relocation of pinned values
-before attempting growth. Proven in-place append may preserve pinned elements with
-independent access to unused slots. Pinning the handle alone supplies no such proof.
-Apply [storage obligations](26-destruction.md#storage-obligations) to inline moves,
-spills, arena reset, removal and rehash as well.
+Successful growth renews authority even at the same address; live slices/iterators/tails block growth; reject relocating pinned elements (proven in-place append may preserve pinned elements; pinning the handle alone does not). Apply [storage obligations](26-destruction.md#storage-obligations) to inline moves, spills, arena resets, removals and rehashes.
 
-### Initialization and rollback
-
-`spare xs` freezes n and c and borrows the owner exclusively. Its counter w starts at
-zero. Only slots in [n, n + w) belong to the guard. Never form a safe slice of the
-uninitialized remainder. On success write the next slot, register it and advance w as
-one non-suspending step. At w = c minus n, `write` returns the input unchanged and keeps
-the guard usable. `put` requires static evidence of room at that step. A successful
-reserve establishes at least k free slots. Each successful insertion or private write
-spends one. Finish retains the residual bound, rollback restores the bound at guard
-creation, and joins take the minimum across incoming paths. Discarding a result proves
-no success. Lose the fact on an unknown mutation and reject an unproved put. Use write
-when room depends on runtime data.
-
-Finish consumes the guard, publishes n + w and transfers cleanup to the owner. An
-unfinished guard destroys exactly w values in reverse order before releasing the loan on
-ordinary exit, propagation or cancellation. The original length and any earlier
-successful reservation survive. Require valid cleanup on every exit. Linear duties need
-a checked consuming action. Reject suspension unless the loan, storage stability and
-cancellation cleanup all survive it. No safe operation can publish a hole. A raw
-producer needs separately checked initialization evidence.
+**Initialization and rollback.** `spare xs` freezes `n, c` exclusively with `w = 0` (guard owns `[n, n + w)`, never forming slices of uninitialized slots). `write` initializes next slot and increments `w` atomically (returning input at `w = c - n`); `put` requires static room (`reserve k` gives `>= k`, each push/write spends 1, `finish` keeps remainder, rollback restores pre-guard bound, joins take min, discarded results prove nothing, unknown mutation invalidates). `finish` publishes `n + w`; unfinished guards drop `w` items in reverse order on every exit/cancel while keeping original `n` and reservations (rejecting suspension unless loan/stability/cancel cleanup survive).
 
 ### Sinks and costs
 
-- `collect` selects the default provider at construction under the active allocation
-  handler. `collect_in r` selects r explicitly. For a checked exact extent reserve that
-  count once before the first pull. Zero still runs the source protocol. For unknown
-  extent grow on each emission that needs space. Hints authorize no speculative request.
-  Preserve this order under fusion, including observable failure before a pull.
-- On a failed insertion discharge the uninserted value first, then close the residual
-  source and clean up the private builder. A failed initial reservation closes the
-  untouched source. Default collect reports capacity overflow or refusal through its
-  declared oom channel. Use explicit reserve for the precise cause. A retaining sink
-  requires independently owned or sufficiently long-lived items.
-- `fill_into` remains bounded and leaves the residual source available. A full
-  destination causes no pull. `collect_as` uses the selected sink's contract. A ring
-  preserves logical order across wrap and relocation. A spill requires an explicit
-  growable policy. Hashed insertion checks for an existing key before capacity failure,
-  even when full. Finish fallible hashing, equality and placement planning before moving
-  entries. Preserve resident entries on refusal.
-- Charge actual mutation, provider and cleanup effects. A proved fit removes the request
-  path before checking allocation restrictions. A dynamic request in a fixed arena still
-  counts as allocation. Specializing a known provider needs no vtable, per-element tag,
-  allocation for evidence or runtime loan flag. Retain stateful provider data when
-  needed. A statically known write count can erase w. Dynamic rollback may require a
-  live counter. Cost reports distinguish bounds checks, requests, bytes, transferred
-  elements and cleanup. No rewrite may erase observable provider calls or change failure
-  order.
-
-[Storage cases](../tests/operations/storage/) cover the bounded models
-and source contracts. The [model protocol](../tests/models.md#storage-models)
-defines the observations independently of diagnostic wording.
+- `collect` binds the active allocation handler at construction (`collect_in r` selects `r`); exact extents reserve once before first pull (`0` still runs source protocol); unknown extents grow on demand (hints trigger no speculative alloc); fusion preserves order including pre-pull failure.
+- Failed inserts drop the uninserted item, close residual source and clean up builder (failed initial reserve closes untouched source); default `collect` reports overflow/refusal via `oom`; retaining sinks need independent/long-lived items.
+- `fill_into` is bounded (full dest never pulls) leaving residual source; `collect_as` uses sink contract; rings keep logical order across wrap/relocation; spills need explicit growable policies; hashed inserts check existing keys before capacity failure and finish fallible hash/eq/placement before moving entries.
+- Proved fit erases allocation paths before checking `no_alloc`; fixed-arena dynamic requests still count as allocation. Known providers specialize without vtables, per-element tags, evidence alloc or runtime loan flags; static write counts erase `w`. Cost reports separate bounds checks, requests, bytes, transfers and cleanup; no rewrite erases provider calls or changes failure order. See [storage cases](../tests/operations/storage/) and [model protocol](../tests/models.md#storage-models).
 
 ## Orders and monoids
 
-An [order](../../std/next/README.md#orders) gives `less`, `equal` or `greater`. A monoid has `combine` and `empty ()`.
-
-```text
-reversed (reversed o) = o
-then r (then p o) = then (then r p) o
-vec.search_pure o x xs = vec.search o x xs for pure o and xs sorted by o
-combine (empty ()) x = x
-combine x (empty ()) = x
-combine (combine x y) z = combine x (combine y z)
-```
+[Orders](../../std/next/README.md#orders) (`less`, `equal`, `greater`) and monoids (`combine`, `empty ()`): `reversed (reversed o) = o`, `then r (then p o) = then (then r p) o`, `vec.search_pure o x xs = vec.search o x xs` (pure `o`, sorted `xs`), `combine (empty ()) x = x = combine x (empty ())`, `combine (combine x y) z = combine x (combine y z)`.
 
 ## Time of day
 
-A [`clock.reading`](../../std/time/README.md#time-of-day) counts nanoseconds from
-midnight in [0, 86,400,000,000,000). The count determines the order.
-`at` accepts exactly the unsigned fields below 24, 60, 60 and 1,000,000,000
-respectively. Applying it to `parts t` gives `some t`. Reading the text of
-`show t` gives `ok t`. [`later d t` and `earlier d t`](../../../tests/next/clock/midnight.lyr)
-add and subtract the duration in mathematical integers, then take the nonnegative
-remainder modulo 86,400,000,000,000. For every local time `l`,
-`on (time.date_of l) (of_local l) = some l`. For any date and reading, `on`
-succeeds exactly when the combined count fits in an `i64`.
+[`clock.reading`](../../std/time/README.md#time-of-day) counts nanoseconds from midnight in `[0, 86,400,000,000,000)` (count determines order). `at` accepts unsigned fields `< (24, 60, 60, 1,000,000,000)`, with `at (parts t) = some t` and parsing `show t` giving `ok t`. [`later d t` / `earlier d t`](../../../tests/next/clock/midnight.lyr) add/subtract in exact integers mod `86,400,000,000,000`. For local time `l`, `on (time.date_of l) (of_local l) = some l`; `on` succeeds iff the combined count fits `i64`.
 
 ## Publishing an operation
 
-For every [inventory member](20-std-crosswalk.md), expand the canonical path, strip
-inventory markers and record the origin, member, design status, required or derived
-role, complete binder telescope, result, usage, effect rows by phase, laws, safety and
-target predicates. Resolve aliases by origin identity. A target-only operation needs a
-positive target witness. Reject ambiguous paths and derived dependency cycles without a
-primitive base. Require valid and invalid client fixtures and a no_std capability check.
-A missing signature remains unavailable. A family schema does not publish all members of
-the Rust inventory. The single declarations remain a task of the library.
+For each [inventory member](20-std-crosswalk.md), expand canonical path, strip markers, and record origin, member, status, required/derived role, binder telescope, result, usage, phased effect rows, laws, safety and target predicates (resolving aliases by origin). Target-only ops need positive target witnesses; reject ambiguous paths and baseless derived cycles; require valid/invalid client fixtures and `no_std` capability checks. Missing signatures remain unavailable; family schemas do not publish individual Rust inventory members.

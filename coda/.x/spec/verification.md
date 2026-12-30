@@ -1,125 +1,97 @@
 # Verification
 
-[Contents](README.md) · [Instructions](instructions.md) · [Memory](memory.md) ·
-[Optimization](optimization.md) · [Decisions](decisions.md)
+[Contents](README.md) · [Instructions](instructions.md) · [Memory](memory.md) · [Optimization](optimization.md) · [Decisions](decisions.md)
 
-Status: proposed. This page says what a run means, what the verifier checks, and what
-a pass has to show. It replaces chapters 13 to 16 and section 10 of chapter 36.
-
-The base is main: its [execution rules][exec], its
-[refusals][refusals] and its [pass obligations][duties]. They hold as they are. This
-page adds what the [new forms](instructions.md) need, and says where main has no check
-yet.
+Status: proposed. Defines run semantics, verifier checks, and pass proof obligations, replacing chapters 13 to 16 and section 10 of chapter 36. Main's [execution rules][exec], [refusals][refusals], and [pass obligations][duties] still hold; this specification adds requirements for the [new forms](instructions.md) and notes where main lacks checks.
 
 ## 1. Runs
 
-1. A module is verified as a whole before it runs. A refused module has no run, no
-   output and no trap.
-2. A run is a sequence of transitions. Each one executes one instruction or one
-   ending, and all of them have one total order on a thread.
-3. Whatever can trap is tested before the instruction changes anything. A `copy`
-   or `store32` never leaves half of its bytes behind.
-4. A new object is another object, even at an address that was used before.
-5. `state` and `own` have no value at run time. An interpreter may keep one to
-   test the verifier.
+1. A module is verified as a whole before running; a refused module has no run, output, or trap.
+2. A run is a sequence of transitions, each executing one instruction or ending, in one total order per thread.
+3. All trap conditions are tested before an instruction mutates state (`copy` and `store32` never leave partial writes).
+4. Each new object is distinct even if it reuses a previous address.
+5. `state` and `own` have no runtime representation, though an interpreter may track them to test the verifier.
 
 ### 1.1 How a run ends
 
-| End | Meaning | Is it an answer? |
+| End | Meaning | Answer? |
 | --- | --- | --- |
-| Return | The outermost function returned its results | Yes |
-| Trap | One outcome. Its reason is a diagnostic ([ADR-071](decisions.md#adr-071)) | Yes |
+| Return | Outermost function returned its results | Yes |
+| Trap | Single outcome; reason is diagnostic ([ADR-071](decisions.md#adr-071)) | Yes |
 | *Exhausted* | `spend` found too few units ([ADR-073](decisions.md#adr-073)) | Yes |
-| Endless | The run has no end. No tool can report this | Yes, but only an argument shows it |
-| Inconclusive | An interpreter gave up: no fuel, no room for its own frames, a missing model | No |
-| Refused, unsupported | The verifier or the tool did not start the run | No |
+| Endless | Non-terminating run; unreportable by tools | Yes (by proof only) |
+| Inconclusive | Interpreter gave up (no fuel, no frame room, missing model) | No |
+| Refused, unsupported | Verifier or tool did not start the run | No |
 
-An inconclusive run is no evidence of an endless one, and it never counts as a
-passed test. A failure of a Lyren program is a returned value, not an end of its own.
+An inconclusive run is not evidence of non-termination and never passes a test. A Lyren program failure is a returned value, not a separate run ending.
 
-### 1.2 What comes from outside
+### 1.2 External inputs
 
-One module gives the same behavior for the same answers from outside. These are the
-answers:
+Given identical external answers, a module produces the same behavior:
+- the export, inputs, input bytes, arguments, and budget;
+- for each `alloc`, whether it succeeds and its returned address;
+- foreign function results and memory writes;
+- volatile load values and device faults;
+- thread scheduling order within the memory model;
+- one or two roundings per `fmuladd`.
 
-- the export, its inputs, the bytes of the input, the arguments and the budget,
-- for each `alloc`, whether it succeeds and at which address,
-- the results of foreign functions and what they write,
-- the values of volatile loads, and faults of a device,
-- the order in which threads take turns, within the memory model,
-- one or two roundings for each `fmuladd`.
-
-Time, host addresses, locale and random numbers are no such answers. A program sees
-them only through a foreign function.
+Time, host addresses, locale, and randomness are not external answers; a program observes them only via foreign functions.
 
 ### 1.3 The reference interpreter
 
-The [interpreter of main][run] defines what each instruction does. For new forms it
-has these duties. None of them is implemented.
+Main's [interpreter][run] defines existing instruction semantics. For new forms it has the following unimplemented duties:
 
 | Subject | Duty |
 | --- | --- |
-| Objects | It knows for each object the size, whether it lives, which bytes have values, and the grants. If a verified module breaks a rule of owned memory, the verifier is wrong. The tool reports its own failure and no trap |
-| Addresses | It never uses an address twice, so a stale pointer cannot hit a new object |
-| Answers | The request contains them, or a rule fixes them. The same request always gives the same answer |
-| Threads | The order is part of the request. Without one, threads that can run take turns by ascending number. It promises no fairness |
-| Foreign functions | It calls a model that was chosen for the run, never the host. Without a model the run is inconclusive |
-| Fuel | One unit for each transition, also for a form that copies or fills. What long copies cost the tool itself is counted in [steps][run] |
+| Objects | Tracks each object's size, liveness, initialized bytes, and grants. An owned-memory violation in a verified module is a verifier bug: report an internal failure, not a trap |
+| Addresses | Never reuses addresses, preventing stale pointers from hitting new objects |
+| Answers | Supplied by the request or fixed by a rule; identical requests yield identical answers |
+| Threads | Order comes from the request; otherwise runnable threads take turns by ascending number (no fairness promised) |
+| Foreign functions | Calls the chosen run model, never the host; missing model makes the run inconclusive |
+| Fuel | One unit per transition, including copy/fill forms; host cost of long copies is counted in [steps][run] |
 
-## 2. What can be observed
+## 2. Observable behavior
 
-A pass or a lowering has to keep everything in this table.
+Passes and lowerings must preserve every observation below:
 
-| Observation | What counts |
+| Observation | Preserved property |
 | --- | --- |
-| End | Return, trap, *exhausted* or endless. A trap stays a trap, also with another reason |
-| Results | Every bit, the bits of a NaN included |
-| Output | All bytes in their order, also those before a trap |
-| Units | How many the run has spent. An *exhausted* run may differ by the [joined charges][charges] |
-| Room | Each comparison with `room` has the same answer, so the same call fails |
-| Foreign calls | Which function, inputs, results, order, and the bytes that it is allowed to read |
-| Requests | Size, alignment, answer and order of each `alloc`, and each `free`. Whether they have to stay is [Q9](optimization.md) of upstream. Until then they do |
-| Volatile access | Address, width, value and order |
-| Shared objects | What another thread can read by the [memory model][l22] |
-| Objects that live at the end | Their bytes with values. A byte without a value is not compared |
-| Interface | Name, inputs, results, convention and visible layout of an export |
+| End | Return, trap (reason may change), *exhausted*, or endless |
+| Results | Every bit, including NaN bit patterns |
+| Output | All bytes in order, including those written before a trap |
+| Units | Total spent; an *exhausted* run may differ by [joined charges][charges] |
+| Room | Each comparison with `room` gives the same result, so the same call fails |
+| Foreign calls | Callee, inputs, results, order, and readable bytes |
+| Requests | Size, alignment, answer, and order of each `alloc` and `free` (pending upstream [Q9](optimization.md)) |
+| Volatile access | Address, width, value, and order |
+| Shared objects | What another thread can read under the [memory model][l22] |
+| Live objects at end | Initialized bytes (uninitialized bytes are not compared) |
+| Interface | Export name, inputs, results, convention, and visible layout |
 
-These things are not observable: the reason of a trap, fuel, time, the number of
-instructions, blocks that no path reaches, and values that nobody uses.
+Not observable: trap reason, fuel, wall time, instruction count, unreachable blocks, and unused values.
 
-## 3. When one module may replace another
+## 3. Module refinement
 
-Module B may replace module A if both have the same exports and, for the same answers
-from outside, every behavior of B is a behavior of A. Three consequences:
+Module B may replace module A if both have identical exports and, for identical external answers, every behavior of B is a behavior of A:
+- Deterministic behaviors of A remain identical in B.
+- `fmuladd` may narrow to one rounding, and B may exhibit fewer thread interleavings than A, without introducing new ones or losing states A always reaches.
+- Endless runs stay endless, and terminating runs stay terminating.
 
-- If the answers leave A one behavior, B has the same one.
-- `fmuladd` may be narrowed to one of its roundings. With threads, B may show fewer
-  orders than A. It may not show a new one, and what A always reaches B reaches too.
-- An endless run stays endless, and a run that ends does not become endless.
+### 3.1 Simulation relation
 
-### 3.1 The relation
-
-The proof is a relation between positions in A and positions in B, together with a map
-from the objects of A to those of B. A checker shows these points:
+Proof uses a relation between positions in A and B plus a map from A's objects to B's objects. A checker verifies:
 
 | Point | Rule |
 | --- | --- |
-| Start | The entries of each export are related, with equal inputs |
-| Step of A | B answers with zero or more steps to related positions, and with the same observation |
-| Step of B | A answers in the same way |
-| No standstill | Where one side does not move, a natural number gets smaller. So neither side can run forever while the other waits |
-| End | Both end in the same way with equal results |
-| Objects | The map takes different objects to different objects. An object and its image have the same size, start and end at related steps, and have equal grants and equal bytes with values |
+| Start | Export entries are related with equal inputs |
+| Step of A / B | Each step of one side is matched by zero or more steps of the other to related positions with identical observations |
+| No standstill | Stuttering steps strictly decrease a natural number, preventing one side from diverging while the other waits |
+| End | Both terminate identically with equal results |
+| Objects | Bijective map: each object and its image share size, start/end at related steps, and hold equal grants and initialized bytes |
 
-The map compares objects and offsets, not addresses. It has one entry for each object
-of A and no object of B without a partner. So a pass cannot remove an object, and that
-is stricter than some optimizations need. See the [open points](#10-open-points).
+The map compares objects and offsets rather than raw addresses. Because it is bijective with no unpaired objects in A or B, passes cannot eliminate objects (stricter than some optimizations need; see [open points](#10-open-points)). The same relation covers module-to-machine-code lowering, where the [section 6](#6-duties-of-each-pass) witness maps registers and slots back to IR values.
 
-This is the relation between two modules and also between a module and its machine
-code. Machine code has more state, such as registers and slots, and the witness of
-[section 6](#6-duties-of-each-pass) relates that to values.
-
-### 3.2 An example
+### 3.2 Example
 
 ```text
 coda 2 {
@@ -134,386 +106,285 @@ coda 2 {
 }
 ```
 
-Nobody uses values 2 and 3. A pass may drop the `add`, since it cannot trap. It may
-not drop the division: `keep 5 0` traps, and without the division it would return 10.
+Values `%2` and `%3` are unused. A pass may drop `%3` (`add` cannot trap) but not `%2`: `keep 5 0` traps, whereas dropping division would return `10`.
 
 ## 4. The verifier
 
-### 4.1 What acceptance means
+### 4.1 Acceptance guarantees
 
-| Shown for every run | Not shown |
+| Proven for every run | Not proven |
 | --- | --- |
-| Each operand is computed before its use and has the right type | That the run ends |
-| Each edge, call and return passes the right values | That no trap happens |
-| Each `state` and `own` is used exactly once on every path | That the front end lowered its program correctly |
-| Each access to owned memory is safe ([memory](memory.md)) | What foreign code and devices do. That is a declared assumption |
-| No limit is exceeded | That the code is fast, or fits a target |
+| Operands are defined before use with matching types | Termination |
+| Edges, calls, and returns pass valid values | Absence of traps |
+| Each `state` and `own` is used once on every path | Front-end lowering correctness |
+| Owned-memory accesses are safe ([memory](memory.md)) | Foreign code and device behavior (declared assumptions) |
+| Format and size limits hold | Speed or target fit |
 
-- The verifier decides from the module alone. It believes no mark of a front end,
-  no record of a pass and no run that went well.
-- What it cannot prove about owned memory it **refuses**
-  ([ADR-074](decisions.md#adr-074)). It may refuse a safe module. It never accepts
-  an access without a proof.
-- What depends on a value at run time is no reason for a refusal in flat memory or
-  in arithmetic. There the instruction has a trap.
-- A module that a target cannot run is still valid. The lowering says
-  *unsupported*, as in [section 9.3](#93-decided-by-the-lowering).
+- The verifier decides solely from the module, ignoring front-end marks, pass records, and successful runs.
+- Unproven owned-memory claims are **refused** ([ADR-074](decisions.md#adr-074)): false rejections are allowed; unproven accesses are never accepted.
+- Runtime-dependent flat-memory and arithmetic faults trap instead of causing refusal.
+- Target limitations do not invalidate a module; lowering reports *unsupported* ([section 9.3](#93-decided-by-the-lowering)).
 
-### 4.2 Answer
+### 4.2 Diagnostics
 
-A tool is silent for a valid module. Else it prints one line and stops at the first fault,
-as the [graph][refusals] defines it: `D3@19` counts bytes of the module, `T5@58` bytes of
-a text, and `G2@sum.3.1` names function, block and instruction. The same module always
-gives the same line. A failure of the tool itself must not look like a refusal.
+Valid modules produce no output. Otherwise the verifier prints one deterministic line and stops at the first fault ([graph refusals][refusals]): `D3@19` (module byte offset), `T5@58` (text byte offset), or `G2@sum.3.1` (function, block, instruction). Internal tool failures must not look like refusals.
 
-### 4.3 Order
+### 4.3 Check order
 
-The order decides which fault is reported if there are several. Steps 1 to 3 are those
-of the graph, and steps 4 and 5 those of [owned memory](../../graph/owned.md).
+Check order fixes the first reported fault. Steps 1–3 belong to the graph; steps 4–5 belong to [owned memory](../../graph/owned.md).
 
 | Step | Checks | Scope |
 | --- | --- | --- |
-| 1 | The bytes: header, sections, numbers, tables and limits (D1 to D10). For a text words, numbers, names and lists (T1 to T14) | In the order of the bytes |
-| 2 | Names of functions that a text defines further on (T8) | At the end of the text |
-| 3 | Targets of all edges (G4). Then for each instruction: number of inputs, missing `memory` or `room`, operands from left to right with value and type, cases of a `switch`. Then its literals: order, width, alignment | Function after function, blocks and instructions in order |
-| 4 | Each `state` and `own` exactly once | Once for each function, when all its instructions have types |
-| 5 | Claims about owned memory, in the order of [section 4.4](#44-claims-about-owned-memory) | The same function, blocks and instructions in order |
+| 1 | Binary bytes: header, sections, numbers, tables, limits (`D1`–`D10`); text: words, numbers, names, lists (`T1`–`T14`) | Byte order |
+| 2 | Forward-defined text function names (`T8`) | End of text |
+| 3 | Edge targets (`G4`); per instruction: input counts, missing `memory`/`room`, left-to-right operand definitions/types, `switch` cases, then literals (order, width, alignment) | Function, block, and instruction order |
+| 4 | Linear use (exactly once) of each `state` and `own` | Per function once all instructions are typed |
+| 5 | Owned-memory claims ([section 4.4](#44-claims-about-owned-memory)) | Same function, block, and instruction order |
 
-A block that no path reaches is checked like all others. It sees only its own values,
-and steps 4 and 5 hold there too.
+Unreachable blocks are checked like all others: they see only their own values and must satisfy steps 4 and 5.
 
 ### 4.4 Claims about owned memory
 
-What a grant contains and how it changes is the subject of [memory](memory.md). For
-one instruction the verifier asks in this order:
+Grant structure and transitions live in [memory](memory.md). Per instruction, the verifier checks in order:
+1. Object is live.
+2. Access range is within the object.
+3. Address is aligned.
+4. `state` grants the access in the required mode.
+5. Bytes are initialized (for reads).
+6. Form-specific rules: whole object for `free`, non-overlap for `merge`, declared mapping and width for volatile access.
 
-1. Does the object live?
-2. Is the range inside of it?
-3. Is the address aligned?
-4. Does the state grant the access, in the right mode?
-5. Do the bytes have values, if it reads?
-6. The rule of the form itself: the whole object for `free`, no overlap for
-   `merge`, a declared mapping and width for volatile access.
+At calls, edges, and returns, type lists are checked left to right, verifying `from`/`to` order before bytes for each grant. Bound derivation rules are in [memory](memory.md#how-a-bound-is-shown); anything unproven counts as missing. Analysis walks blocks and instructions in fixed order under a fixed work bound (never a wall-clock timeout); hitting the bound leaves the claim missing.
 
-At a call, an edge or a return it takes the list of types from left to right. For each
-grant it asks for the order of `from` and `to` first and then for the bytes.
-
-The facts and the way to a bound are in [memory](memory.md#how-a-bound-is-shown). What
-they do not show counts as missing.
-
-The analysis goes through blocks and instructions in a fixed order, with a fixed
-bound on its work. Where the bound ends it, the claim is missing. It never depends on a
-time limit.
-
-## 5. What a pass has to show
+## 5. Pass obligations
 
 ### 5.1 Contract
 
-A pass is a function from a valid module to a module. Nobody trusts it. For each pass
-these things are written down before it is used:
+A pass maps a valid module to a module and is untrusted. Each pass specifies before use:
 
 | Part | Contents |
 | --- | --- |
-| Name and revision | Both are part of each report and each record |
-| Rules | Each rewrite with its conditions. A condition is something that the verifier can decide or the checker can compute |
-| Facts | What it reads besides the module: target, facts, summaries. Each of them is checked again |
-| Evidence | Which layer of [section 5.2](#52-layers) shows that it is right |
-| Limits | How much work and growth it may cause, as whole numbers |
-| Order | Which candidate comes first |
-| On refusal | *Optional* or *required*, see [section 7](#7-when-a-check-fails) |
-| Controls | Wrong rewrites that the checker has to refuse |
+| Name and revision | Included in every report and record |
+| Rules | Each rewrite and its verifier-decidable or checker-computable conditions |
+| Facts | External inputs (target, facts, summaries), all rechecked |
+| Evidence | Verification layer from [section 5.2](#52-layers) |
+| Limits | Integer bounds on work and code growth |
+| Order | Deterministic candidate priority |
+| On refusal | *Optional* or *required* ([section 7](#7-when-a-check-fails)) |
+| Controls | Invalid rewrites the checker must refuse |
 
-A pass without controls is not accepted. A checker that has never refused anything
-shows nothing.
+Passes without negative controls are rejected; a checker that never refuses proves nothing.
 
 ### 5.2 Layers
 
-| Layer | Shows | Needed for | In main |
+| Layer | Proves | Required for | In main |
 | --- | --- | --- | --- |
-| Verifier | The output is a valid module | Every pass, every time | Yes, for each function |
-| Proof of a rule | A rewrite is right for all inputs and widths | Rules on values | No |
-| All 8-bit inputs | The same for small numbers | A new rule, before its proof | A [sweep][sweep] over literals |
-| Comparison of two bodies | B may replace A | Passes that change blocks, loops, calls or memory | No |
-| Witness | Each value is where the code reads it | Registers, moves, order of machine code | Yes, across all seven native targets ([witness][witness]) |
-| Compared runs | Equal answers for chosen inputs | Every pass in CI. This finds errors and proves nothing | Yes |
+| Verifier | Output is a valid module | Every pass, every time | Yes (per function) |
+| Rule proof | Rewrite holds for all inputs and widths | Value rules | No |
+| Exhaustive 8-bit check | Same for small widths | New rules prior to proof | Literal [sweep][sweep] |
+| Body comparison | B refines A | Passes changing blocks, loops, calls, or memory | No |
+| Witness | Values reside where code reads them | Register allocation, moves, machine order | Yes, all 7 native targets ([witness][witness]) |
+| Differential runs | Matching outputs on selected inputs | Every pass in CI (finds bugs, proves nothing) | Yes |
 
-The verifier alone is not enough. A pass can turn a valid module into another valid
-module that computes something else.
+Verification alone is insufficient because a pass can transform one valid module into another with different semantics.
 
 ### 5.3 Record
 
-If a rewrite is checked by proof or comparison, a record says what was checked
-([ADR-042](decisions.md#adr-042)). It stands beside the program and never inside it. It
-has no time, host path, worker or random number.
+Proof- or comparison-checked rewrites emit an external deterministic record ([ADR-042](decisions.md#adr-042)) containing no timestamps, host paths, worker IDs, or randomness:
 
 | Field | Contents |
 | --- | --- |
-| Input, output | Digests of both modules, function name, signature and digest of each body |
-| Pass, rule | Name, revision and parameters |
-| Conditions | Each condition of the rule, also a trivial one, with its evidence |
-| Relation | The pairs of positions, the map of objects and the decreasing number |
-| Coverage | What was changed, and which parts are the same |
+| Input, output | Module digests, function name, signature, and body digests |
+| Pass, rule | Name, revision, and parameters |
+| Conditions | Every rule condition (including trivial ones) with evidence |
+| Relation | Position pairs, object map, and decreasing measure |
+| Coverage | Changed and unchanged regions |
 | Assumptions | Target, facts, summaries, foreign declarations |
-| Limits | The bounds of the function before and after, and what the pass used |
+| Limits | Pre/post function bounds and pass work used |
 | Checker | Name and revision |
-| Verdict | *Accepted*, *refused*, *out of budget* or *inconclusive* |
+| Verdict | *Accepted*, *refused*, *out of budget*, or *inconclusive* |
 
 ### 5.4 Checker
 
-- It shares no rewriting code with the pass, so one error cannot hide in both.
-- It reads both bodies and computes each condition again. The verdict in a record and
-  the claims of the pass are no evidence.
-- It refuses a record with an unknown rule, a missing condition, a missing part of the
-  coverage or another revision than its own.
-- Its work has a bound. If it cannot finish, the verdict is *inconclusive*, and that
-  is no acceptance.
-- If an input, a fact, the target or the checker changes, the record is void. The same
-  holds for a name that was looked up and not found.
-- It runs from a pinned build outside of the compiler that is being tested.
+- Shares no rewrite code with the pass.
+- Reads both bodies and recomputes every condition; ignores pass claims and stored verdicts.
+- Refuses unknown rules, missing conditions, missing coverage, or mismatched revisions.
+- Runs under a fixed work bound; hitting it yields *inconclusive* (not acceptance).
+- Any change to input, fact, target, checker, or negative name lookup invalidates the record.
+- Runs from a pinned build outside the compiler under test.
 
 ## 6. Duties of each pass
 
-These hold for all of them:
+Universal pass invariants:
+- Replaced values keep identical runtime values and types.
+- No trap, action, call, or failure edge is added, dropped, or reordered except as permitted by [main][order] and [ADR-071](decisions.md#adr-071); failure edges never merge with traps or other failures.
+- Each `state` and `own` remains linear, grants never grow, and source cleanup runs once per path.
+- Charges change only per [main rules][charges]; call `room` is never lowered below the producer's request.
+- Volatile and atomic accesses keep their order and are never merged, split, or dropped.
+- Source locations follow instructions when present and never influence pass decisions.
 
-- Every use of a replaced value sees the same value, and the types stay.
-- In no run is a trap, action, call or failure edge added, dropped or moved past another
-  one, except where [main][order] and [ADR-071](decisions.md#adr-071) permit it. A
-  failure edge never merges with a trap or with another failure.
-- Each `state` and `own` is still used once on every path, and no grant grows.
-- Clean-up of a source program runs exactly once on each path, as before.
-- Charges change only by the [rules of main][charges]. Room for a call is never less
-  than the producer asked for.
-- Volatile and atomic accesses keep their order, and are not joined, split or dropped.
-- Positions in the source go with the instructions, if the module has them. They never
-  influence a decision.
+The **Main** column names [optimizer][optimize] passes (whose own rules win). Limits are per-function defaults that profiles may only lower.
 
-The column **Main** names the words of the [optimizer][optimize]. Its own limits and
-conditions stand there and win for these passes. The limits here are defaults for one
-function, and a profile may only lower them.
-
-| Old name | Main | May act if | Limits |
+| Old name | Main | Condition | Limits |
 | --- | --- | --- | --- |
-| `verify` | Before and after each pass | It never changes the module | Those of the format |
-| `fold-constants` | `fold` | All operands are literals, and the operation cannot trap for them. The result is computed in the width of the type | 4,096 results, 8 rounds |
-| `simplify-arithmetic` | `fold` | Both sides are equal for every input of the width. A trap on one side is on the other too, or is impossible | 8,192 rewrites, 16 rounds |
-| `dce` | `dead` | Nobody uses the results. It is no action, it cannot trap, and any call removed is proven pure and terminating (`summary.lyr`, `I6`). An owned load hands its state on | 65,536 instructions, 8 rounds |
-| `load-elimination` | `loads` (flat memory, M6) | An earlier access gives the same bytes of the same object with the same width, and dominates. Between them stands no write that may overlap, no `free`, and no atomic access or call that may change them. The trap of a flat load is impossible or came earlier | 2 accesses back at one address, 16,384 of a function |
-| – | `checks` | A check of the same value dominates this one, or the first of two [joined checks](semantics.md#joined-checks) asks for both. Nothing between them can trap or can be told | The blocks of the function, 4 additions for an address |
-| – | `thread` | An edge with literals decides the switch of each block that it passes last, by the rules of `fold`. The new block computes the same in the same order. No passed block has a call or an atomic access or starts a loop, and nobody needs its values behind the new block. A literal can move to the first block of the function | 8 blocks and 8 operations for an edge, 4 times the code to read, a quarter and 256 bytes more to write |
-| – | `frames` | The module is [level](semantics.md#charges). At a call of a function that can tell, a `room` that is read, an `enter` that may trap and the end of a function as much room is left as before. Each question for room gets the same answer. If a function that cannot tell keeps its code, the module stays as it was | The blocks of the function, 12 rounds. The calls of the module, once in each direction |
-| – | `once` | The switch of the first block of a loop depends on nothing that a round changes, one side leaves the loop, and nobody needs a value of the block behind that. The block does nothing but compute and read `room` | 8 instructions, an eighth and 256 bytes more to write |
-| `block-fusion` | `line` | The first block has one edge, it leads to the second, and no other edge does. The operands of the edge take the place of the inputs, all at once | 4,096 blocks |
-| – | `line` | Every way behind a switch has the same charges in the same order, nothing else that acts or can trap, and ends with the same edge. One way stands for all then. An `i32` at its end can also be 0 behind the edge for 0 and 1 behind the only other edge if the switch asks a comparison, which then takes its place | 32 instructions and blocks for two ways |
-| `inline` | `inline` | The callee is in the module. Inputs, results, traps, endless runs and its charges stay. One call becomes one copy of the body | 1,024 calls, 65,536 bytes of growth, depth 8 |
-| `reachability` | All passes for blocks, `uncalled` for functions | No path from block 0 leads to the block. No export, call or `ref` leads to the function from a function that stays | 65,536 blocks or functions |
-| `instruction-selection` | Six processors across seven targets ([machine][machine]) | The relation of section 3 holds for each instruction. No access is added. Orders of atomics and the NaN pattern stay. What the target cannot do is *unsupported*, never something similar | 1,000,000 matches, 8 instructions for one |
-| `register-allocation` | [Spots][machine] | The witness accepts it | 65,536 slots, 32 rounds |
-| `layout-optimization` | – | Each branch reaches its block. Exports, visible layout and alignment stay | 1,024 candidates, 100,000 steps |
+| `verify` | Before/after each pass | Never mutates the module | Format limits |
+| `fold-constants` | `fold` | All operands are literals, non-trapping, computed at type width | 4,096 results, 8 rounds |
+| `simplify-arithmetic` | `fold` | Equal for all inputs at width; traps match or are impossible | 8,192 rewrites, 16 rounds |
+| `dce` | `dead` | Unused results, non-action, non-trapping; removed calls proven pure and terminating (`summary.lyr`, `I6`); owned loads pass `state` on | 65,536 instructions, 8 rounds |
+| `load-elimination` | `loads` (flat memory, M6) | Dominating earlier access reads same object, bytes, and width; no potentially overlapping write, `free`, atomic, or mutating call between; flat-load trap impossible or earlier | 2 accesses back per address, 16,384 per function |
+| – | `checks` | Dominating check on same value, or first of two [joined checks](semantics.md#joined-checks) covers both; no trapping or observable op between | Function blocks, 4 additions per address |
+| – | `thread` | Literal-bearing edge decides each passed block's switch via `fold`; new block preserves order/computation; passed blocks have no call, atomic, loop start, or post-block live values; literals may hoist to block 0 | 8 blocks and 8 ops per edge, 4× read code, +25% + 256 bytes written |
+| – | `frames` | [Level](semantics.md#charges) module; preserves remaining `room` at observable calls, `room` reads, trapping `enter`, and function exits; preserves every `room` query; unchanged if non-observable function keeps its code | Function blocks, 12 rounds; module calls once each direction |
+| – | `once` | Loop header switch is loop-invariant, one edge exits loop, no values used past exit; block only computes and reads `room` | 8 instructions, +12.5% + 256 bytes written |
+| `block-fusion` | `line` | Single-edge predecessor targeting single-predecessor successor; edge operands replace block inputs simultaneously | 4,096 blocks |
+| – | `line` | All switch arms share identical charges in order, have no other observable/trapping ops, and end with the same edge; an `i32` ending with `0` on edge `0` and `1` on the sole other edge may become the tested comparison | 32 instructions and blocks for two arms |
+| `inline` | `inline` | In-module callee; preserves inputs, results, traps, non-termination, and charges; one call becomes one body copy | 1,024 calls, 65,536 bytes growth, depth 8 |
+| `reachability` | All passes (blocks), `uncalled` (functions) | Unreachable from block 0, or unreachable via export, call, or `ref` from live functions | 65,536 blocks or functions |
+| `instruction-selection` | 6 processors, 7 targets ([machine][machine]) | Section 3 relation holds per instruction; no added accesses; atomic orders and NaN patterns preserved; missing target ops report *unsupported* | 1,000,000 matches, 8 instructions per IR op |
+| `register-allocation` | [Spots][machine] | Accepted by witness | 65,536 slots, 32 rounds |
+| `layout-optimization` | – | All branches reach targets; exports, visible layout, and alignment preserved | 1,024 candidates, 100,000 steps |
 
-`share`, `pure`, `ranges`, `inputs`, `charges`, `hoist`, `embed`, `given`, `loop` and
-`halt` of main have no old name. The common duties hold for them. A further pass joins
-only with a contract, a check and controls ([ADR-044](decisions.md#adr-044)). Which
-ones come next is a [decision](optimization.md#7-decisions-that-are-needed).
+Main's `share`, `pure`, `ranges`, `inputs`, `charges`, `hoist`, `embed`, `given`, `loop`, and `halt` have no legacy names and obey the common duties. New passes require a contract, check, and controls ([ADR-044](decisions.md#adr-044)); upcoming pass selection is a [decision](optimization.md#7-decisions-that-are-needed).
 
-The witness of register choice checks, for each place in a function:
+The register-allocation witness verifies at every point in a function that:
+- Operands reside in their assigned register or a previously written slot (slots start empty).
+- Simultaneously live values do not share a location, and calls clobber volatile registers.
+- Edge and call moves act simultaneously.
+- The frame fits all slots, preserves stack alignment, and restores callee-saved registers (`state` and `own` get no location).
 
-- An operand is in its register or in a slot that was written. Slots count as empty
-  before that.
-- Two values that live at once do not share a place, and a call empties what it may
-  change.
-- Moves of an edge or a call happen as if at once.
-- The frame has room for all slots, keeps the alignment of the stack, and restores
-  the registers that belong to the caller.
-- `state` and `own` have no place at all.
-
-Main does the first three with its codes [W1 to W5][witness]. W3 checks that the frame
-knows each register that has to be restored. A refusal by the witness is an error of
-the lowerer and never one of the module.
+Main checks the first three via [`W1`–`W5`][witness], with `W3` verifying callee-saved register tracking in the frame. Witness refusal is always a lowerer bug, never a module fault.
 
 ## 7. When a check fails
 
 | Case | Optional pass | Required pass |
 | --- | --- | --- |
-| The rewrite is refused | The last checked body stays, and the pass goes on or stops. The report names rule and condition | The build stops with pass, rule and condition |
-| The check is *inconclusive*, unsupported or ended with an error | The same as a refusal | The build stops |
-| The pass reaches a limit | The last checked body stays. The report names the limit | The build stops |
-| The output is no valid module | The function stays as it was, as in main | The build stops |
-| The record or its check is missing | The rewrite does not count | The build stops |
+| Rewrite refused | Keep last checked body; pass continues or stops; report rule and condition | Stop build with pass, rule, and condition |
+| *Inconclusive*, unsupported, or checker error | Same as refusal | Stop build |
+| Pass hits limit | Keep last checked body; report limit | Stop build |
+| Invalid output module | Keep previous function (as in main) | Stop build |
+| Missing record or check | Discard rewrite | Stop build |
 
-`verify`, `instruction-selection` and `register-allocation` are required. The others are
-optional, unless a profile makes them required. No profile makes `verify` optional,
-and leaving out a required pass is an error.
+`verify`, `instruction-selection`, and `register-allocation` are required; others are optional unless a profile requires them. `verify` is never optional, and omitting a required pass is an error.
 
-A result is published only if the module is valid, all required checks have passed, each
-optional rewrite in it was accepted, the interface is unchanged and the [bounds beside
-it](types.md#7-resource-bounds) hold for the final machine code. Nothing is published in
-part. A failed build leaves the last published result, its counters and its cache as
-they were. A cached result needs a check by the present checker, like a new one. Its key
-and its storage are described in [later](later.md).
+Results publish atomically only when the module is valid, all required checks pass, every applied optional rewrite is accepted, the interface is unchanged, and final machine code meets its [resource bounds](types.md#7-resource-bounds). Failed builds leave prior outputs, counters, and caches untouched. Cached results must be rechecked by the current checker (keys and storage in [later](later.md)).
 
-## 8. Same input, same output
+## 8. Determinism and cost models
 
-1. The output depends on the module, the target, the options, the limits, the order of
-   passes and the revisions, and on nothing else. Time, addresses, hash order,
-   environment, file order and the number of workers do not count.
-2. Functions, blocks, instructions and operands are visited in their order. Equal
-   candidates are decided by position, then by rule.
-3. Work in parallel is joined in that same order.
-4. A cached result has the same bytes as a new one. So has the report.
-5. A time limit may end a build. It never selects another result.
-6. A measurement or a profile is no input of a pass
-   ([ADR-043](decisions.md#adr-043)). People use measurements to choose defaults.
+1. Output depends solely on module, target, options, limits, pass order, and tool revisions—never time, addresses, hash order, environment, file order, or worker count.
+2. Functions, blocks, instructions, and operands are visited in order; ties break by position, then rule.
+3. Parallel work merges in that same deterministic order.
+4. Cached outputs and reports match fresh builds byte-for-byte.
+5. Timeouts may abort builds but never alter chosen outputs.
+6. Measurements and profiles never feed into passes ([ADR-043](decisions.md#adr-043)); humans use them to pick defaults.
 
-A pass that compares costs says how it knows each number: *exact*, *proved bound*,
-*estimate*, *measurement* or *unknown*. An estimate never takes the place of a bound,
-and nothing follows from *unknown*.
+Cost-comparing passes tag every value as *exact*, *proved bound*, *estimate*, *measurement*, or *unknown*. Estimates never substitute for bounds, and *unknown* licenses nothing.
 
-| Quantity | How it adds up |
+| Quantity | Aggregation |
 | --- | --- |
-| Bytes of code and data | Sum. A shared helper counts once |
-| Work, copied bytes, requests | Sum along a path, maximum of alternatives, sum of threads that are joined |
-| Stack | The deepest point for each thread. Frames of nested calls add up |
-| Live heap | The highest point. For a then b: max(high of a, change by a + high of b) |
-| Latency | Sum along a path, maximum of parallel parts |
-| Estimated cycles | Only to decide between candidates that are equal otherwise |
+| Code and data bytes | Sum (shared helpers counted once) |
+| Work, copied bytes, requests | Sum along paths, max across branches, sum across joined threads |
+| Stack | Maximum depth per thread; nested call frames add |
+| Live heap | Peak: for `a` then `b`, `max(peak(a), delta(a) + peak(b))` |
+| Latency | Sum along paths, max across parallel parts |
+| Estimated cycles | Tie-breaker only between otherwise equal candidates |
 
-A call counts with the summary of its callee. A foreign function or an open reference
-without a summary makes the sum *unknown*. All sums use numbers that cannot overflow.
+Calls use callee summaries; foreign functions or open references without summaries yield *unknown*. All arithmetic is overflow-free.
 
-### 8.1 What is trusted
+### 8.1 Trust boundary
 
-| Trusted | Not trusted |
+| Trusted | Untrusted |
 | --- | --- |
-| Verifier, checker and witness at a pinned revision | Passes and their claims |
-| The description of the target | Marks and hints of a producer |
-| Declarations of foreign functions and devices, as assumptions with a name | A cached result or a record without a new check |
-| The hardware that runs the checker | Samples, a fixed point, or two equal builds as a proof |
+| Verifier, checker, and witness at a pinned revision | Passes and their claims |
+| Target descriptions | Producer marks and hints |
+| Named foreign function and device declarations (as assumptions) | Cached results or records without fresh checks |
+| Hardware running the checker | Sampling, fixed points, or matching builds as proof |
 
-A digest says that bytes are equal. It says nothing about whether they are right. The
-checks here cover passes and machine code. That a front end lowered its program
-correctly needs [evidence of its own](overview.md#6-evidence)
-([ADR-063](decisions.md#adr-063)).
+Digests prove byte equality, not correctness. Front-end lowering requires [separate evidence](overview.md#6-evidence) ([ADR-063](decisions.md#adr-063)).
 
-## 9. The old codes
+## 9. Legacy verification codes
 
-The old registry had the codes V100 to V819. None of them is used any more. Each one
-stands in one of the tables below. Ranges have no gaps. T is the answer for a
-[text](../../graph/asm.md#answers), D the one for a [module](../../graph/wire.md#answers),
-and G the one for the [graph][refusals] of both.
+Legacy codes `V100`–`V819` are retired and mapped below without gaps: `T` ([text](../../graph/asm.md#answers)), `D` ([module](../../graph/wire.md#answers)), and `G` ([graph][refusals]).
 
-### 9.1 Covered by a code of the tools
+### 9.1 Covered by current tool codes
 
-| Old codes | Subject | Now |
+| Old codes | Subject | Replacement |
 | --- | --- | --- |
-| V100, V107, V108 | No module, text that ends early or goes on | T3, D1 |
-| V400, V403, V404, V418, V501 | No block, no ending or two, no last edge, another number of operands in a form of fixed length | T3. A module without blocks is D7, and an unknown ending D6 |
-| V301, V305 | Malformed type | T3, or T4 for an unknown word. D8 |
-| V109, V200, V201 | Bytes, characters or length of a name | T3 or T4, D8 |
-| V505 | A literal outside its type | T5 |
-| V813 | A number too large | T5. D3 for its bytes, and D7 for a count |
-| V101, V102 | Another version | T5, D1 |
-| V814 | Unknown extension | T4. D4 for a section, D6 for an operation |
-| V202, V203, V205, V207, V208, V211, V213, V511, V519 | A name used twice, without a declaration or of the wrong kind | T7, T8 or T13. D8, or D10 for an export |
-| V807 to V809 | Too many inputs or results | T14, D7 |
-| V116, V300, V314, V315, V500, V504, V507 | Unknown feature, type, convention, instruction, attribute or predicate | T4, D6 or D8. A feature with a right name is `unsupported feature` |
-| V212 | Malformed import | T4, T5 or T13, D10 |
-| V310, V609, V629 | `state`, `own` or another type that memory cannot hold | T4, D6, since `W` does not list it |
-| V506, V617 | Conversion that does not exist | T4 or D6 for an unknown form, G2 for a wrong operand |
-| V117, V801, V803 to V805, V817 | Too large | D7, or `unsupported size` for a limit of the tool |
+| V100, V107, V108 | Missing module, truncated or trailing text | T3, D1 |
+| V400, V403, V404, V418, V501 | Missing block/ending, duplicate ending, missing last edge, fixed-form arity | T3 (no blocks: D7; unknown ending: D6) |
+| V301, V305 | Malformed type | T3 (unknown word: T4), D8 |
+| V109, V200, V201 | Name bytes, characters, or length | T3/T4, D8 |
+| V505 | Literal out of type range | T5 |
+| V813 | Number too large | T5 (bytes: D3; count: D7) |
+| V101, V102 | Unsupported version | T5, D1 |
+| V814 | Unknown extension | T4 (section: D4; op: D6) |
+| V202, V203, V205, V207, V208, V211, V213, V511, V519 | Duplicate, undeclared, or wrong-kind name | T7/T8/T13, D8 (export: D10) |
+| V807–V809 | Too many inputs or results | T14, D7 |
+| V116, V300, V314, V315, V500, V504, V507 | Unknown feature, type, convention, instruction, attribute, or predicate | T4, D6/D8 (valid feature name: `unsupported feature`) |
+| V212 | Malformed import | T4/T5/T13, D10 |
+| V310, V609, V629 | Non-storable type (`state`, `own`, etc.) | T4, D6 (absent from `W`) |
+| V506, V617 | Non-existent conversion | T4/D6 (unknown form), G2 (bad operand) |
+| V117, V801, V803–V805, V817 | Size limit exceeded | D7, or `unsupported size` (tool limit) |
 | V806 | Too many instructions | G9, or `unsupported size` |
-| V407, V409 to V411 | Operand without a visible definition | G1 |
-| V413, V415, V416, V502, V508, V509, V513, V515, V602 | Wrong type | G2 |
-| V412, V512 | Wrong number at an edge or a call, also of outcomes | G3 |
-| V419 | Wrong return | G3 for the number, G2 for a type |
-| V600, V601 | A missing `state`, or one too many | T3 in a form of fixed length, else G3 |
-| V402, V406 | Edge to block 0 or to no block | G4 |
-| V417 | Case used twice | T10. G5 in a graph that a pass has made |
-| V514 | Tail call with other results | G6 |
+| V407, V409–V411 | Operand without visible definition | G1 |
+| V413, V415, V416, V502, V508, V509, V513, V515, V602 | Type mismatch | G2 |
+| V412, V512 | Wrong edge/call arity or outcome count | G3 |
+| V419 | Invalid return | G3 (count), G2 (type) |
+| V600, V601 | Missing or extra `state` | T3 (fixed length), else G3 |
+| V402, V406 | Edge to block 0 or missing block | G4 |
+| V417 | Duplicate switch case | T10 (pass-produced graph: G5) |
+| V514 | Tail call with mismatched results | G6 |
 
-### 9.2 New reasons
+### 9.2 New refusal reasons
 
-These are the reasons of [instructions](instructions.md#9-what-is-refused), which also has
-the codes for owned memory.
+Defined in [instructions](instructions.md#9-what-is-refused) (including owned-memory codes):
 
 | Old codes | Reason |
 | --- | --- |
-| V603 to V605, V614 | A linear value is used twice, or on some path never. A second `free` is such a case |
-| V606 | States overlap at a `merge` or in the list of a call, an edge or a return brings other grants, or a range has no order |
-| V308, V608 | Not proved to be aligned, or the alignment is no power of two |
-| V610 | Not proved to read bytes with values |
-| V611 | Not proved to be inside of the object |
-| V612 | Not granted by the state |
-| V613 | Not proved that the object lives |
-| V615 | `free` without the whole object, with another pointer, or for an object of an import |
-| V618 | Volatile access outside of a mapping, or of another width |
-| V317, V619 to V621 | An order, type or operation that atomics do not have |
-| V643, V725, V732 | A function that [needs a feature](vectors.md#4-processor-features) is named without its test, or exported |
-| V645 (T5, D6) | A lane or a byte number of a [vector](vectors.md) is too large |
+| V603–V605, V614 | Linear value used twice or dropped on some path (including double `free`) |
+| V606 | Overlapping states at `merge`/call, mismatched edge/return grants, or unordered range |
+| V308, V608 | Unproven alignment or non-power-of-two alignment |
+| V610 / V611 / V612 / V613 | Unproven: initialized read (V610), in-bounds (V611), granted by `state` (V612), live object (V613) |
+| V615 | `free` without full object, wrong pointer, or imported object |
+| V618 | Volatile access outside mapping or wrong width |
+| V317, V619–V621 | Invalid atomic ordering, type, or operation |
+| V643, V725, V732 | [Feature-gated function](vectors.md#4-processor-features) referenced without test or exported |
+| V645 (T5, D6) | Out-of-range [vector](vectors.md) lane or byte index |
 
 ### 9.3 Decided by the lowering
 
-A module names no target. These cases are answers of a lowering that cannot do its
-work, or of the check of a target description. They are no verdict about the module.
-The rules are in [machine](machine.md) and [Wasm](wasm.md).
+Modules do not name targets; these are lowering or target-description errors ([machine](machine.md), [Wasm](wasm.md)), not module refusals:
+- `V115`, `V319`, `V700`–`V703`, `V708`, `V712`–`V716`, `V719`: target description.
+- `V704`, `V705`, `V717`, `V718`, `V735`: calling convention, symbol names, ABI record.
+- `V706`, `V711`, `V818`: unsupported target operation or feature.
+- `V709`, `V710`: linkage and freestanding restrictions.
 
-| Old codes | Subject |
-| --- | --- |
-| V115, V319, V700 to V703, V708, V712 to V716, V719 | Description of the target |
-| V704, V705, V717, V718, V735 | Convention, symbol names and ABI record |
-| V706, V711, V818 | Operation or feature that the target does not have |
-| V709, V710 | Linkage, and what a program without a system may use |
+### 9.4 Obsolete checks
 
-### 9.4 Nothing left to refuse
-
-| Old codes | Subject | Why |
+| Old codes | Subject | Reason removed |
 | --- | --- | --- |
-| V103 to V106, V110 to V114, V118, V119 | Header, sections, flags and binary numbers | The old container is [on hold](decisions.md#adr-069) |
-| V204, V218, V219, V800 | Names for types | Types are written out |
-| V206, V209, V210, V518, V802, V816 | Globals, their linkage and constant data | No form. Data lives in flat memory |
-| V214, V215, V302 to V304, V309, V313, V516, V517, V810 to V812 | Structs, enums and arrays | One value for each field. The [layout](types.md) belongs to the lowering |
-| V306, V307, V607, V707 | Address spaces | One kind of pointer |
-| V311, V312, V318, V401, V405, V408, V414, V503, V510 | `multi`, `unit`, `never`, trap codes, entry marks, labels, names of values, second list of inputs, result types, `select` | The format cannot express the fault, or the form is gone |
-| V616 | Size of a request overflows | A request that is too large takes the second edge of `alloc` |
-| V622 | Certificate for a split | `split` needs none |
-| V316, V624 to V626, V628 | Declared effects, memory profile, `trace` | No effect list. Signature, grants and the [summary](optimization.md) of a function say what it does |
-| V216, V217, V623 | Declared protocol for shared state | No [form](memory.md#protocols) yet |
-| V627, V815 | Resource contract of a function | `room` and `spend`. Other bounds stand [beside the module](types.md#7-resource-bounds) |
-| V819 | Reserved | It was never reported |
+| V103–V106, V110–V114, V118, V119 | Container header, sections, flags, binary numbers | Old container [on hold](decisions.md#adr-069) |
+| V204, V218, V219, V800 | Named types | Types are written inline |
+| V206, V209, V210, V518, V802, V816 | Globals, linkage, constant data | No form; data lives in flat memory |
+| V214, V215, V302–V304, V309, V313, V516, V517, V810–V812 | Structs, enums, arrays | Scalarized fields; [layout](types.md) is lowered |
+| V306, V307, V607, V707 | Address spaces | Single pointer kind |
+| V311, V312, V318, V401, V405, V408, V414, V503, V510 | `multi`, `unit`, `never`, trap codes, entry marks, labels, value names, second input list, result types, `select` | Unexpressible or removed forms |
+| V616 | Request size overflow | Oversized `alloc` takes its second edge |
+| V622 | Split certificate | `split` needs none |
+| V316, V624–V626, V628 | Declared effects, memory profile, `trace` | Replaced by signature, grants, and [summary](optimization.md) |
+| V216, V217, V623 | Shared-state protocol declarations | No [form](memory.md#protocols) yet |
+| V627, V815 | Function resource contract | `room`/`spend`; other bounds sit [beside the module](types.md#7-resource-bounds) |
+| V819 | Reserved | Never reported |
 
-### 9.5 Gone with a feature
+### 9.5 Removed with deferred features
 
-[Later](later.md) keeps what was decided about these features. If one of them returns,
-it brings its own reasons.
-
-| Old codes | Feature |
-| --- | --- |
-| V630 to V632 | `effect_rows` |
-| V633, V634 | `handlers` |
-| V635 | `fail` |
-| V636, V720, V727 | `threads` |
-| V637 | `channels` |
-| V638 | `async` |
-| V639, V724, V726, V729 | `exceptions` |
-| V640, V723, V728 | `gc` |
-| V641 | `state_regions` |
-| V642, V721, V722, V733, V739 | `dynamic` |
-| V644, V731, V736 | `debug` |
-| V646 | `wideint` |
-| V647 | `f128` |
-| V648 | `fin` |
-| V649 | `collections`, `mutable_views` |
-| V650 | `niche` |
-| V651 | `fastmath` |
-| V730, V738 | `component` |
-| V734, V737 | `board` |
+Recorded in [later](later.md); returning features define their own codes: `V630`–`V632` (`effect_rows`), `V633`–`V634` (`handlers`), `V635` (`fail`), `V636`/`V720`/`V727` (`threads`), `V637` (`channels`), `V638` (`async`), `V639`/`V724`/`V726`/`V729` (`exceptions`), `V640`/`V723`/`V728` (`gc`), `V641` (`state_regions`), `V642`/`V721`/`V722`/`V733`/`V739` (`dynamic`), `V644`/`V731`/`V736` (`debug`), `V646` (`wideint`), `V647` (`f128`), `V648` (`fin`), `V649` (`collections`, `mutable_views`), `V650` (`niche`), `V651` (`fastmath`), `V730`/`V738` (`component`), `V734`/`V737` (`board`).
 
 ## 10. Open points
 
 | Question | State |
 | --- | --- |
-| May a pass remove an object that nobody observes? | The old rules say no, so a `slot` never becomes a value. The relation needs an entry for objects without a partner |
-| Is an address part of a result? | The old rules let a pass change addresses, but `address` turns one into a word that a program can return. Either the address is an answer from outside, as in section 1.2, or such a program has several behaviors |
-| Must the first block of a loop write down its grants? | If it does, one walk is enough. If not, the analysis has to repeat until nothing changes |
+| May a pass remove an unobserved object? | Disallowed by current rules, preventing `slot`-to-value promotion; the relation needs unpaired object entries |
+| Is an address part of a result? | Old rules allow changing addresses, but `address` exposes them as words; either addresses are external answers (section 1.2) or such programs are non-deterministic |
+| Must loop headers declare their grants? | Declaring grants allows a single pass; otherwise analysis must iterate to a fixed point |
 
 [exec]: semantics.md#execution
 [order]: semantics.md#traps-and-order

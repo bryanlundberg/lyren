@@ -2,16 +2,11 @@
 
 [Library modules of the next dialect](README.md)
 
-A mail, a link or a configuration holds text alone. The modules here spell any bytes
-with a few harmless characters and read them again.
-
-For an XML document see [reading and writing XML](xml.md), including the
-difference between literal text, quoted attribute values and references.
+These modules encode arbitrary bytes into text-safe formats and decode them back. For XML documents (literal text, quoted attribute values, and references), see [reading and writing XML](xml.md).
 
 ## Numbers in bytes
 
-`env.std.encoding.binary` reads and writes the numbers of a file or of a network. A
-format says which byte of a number stands first, so every function takes that order.
+`env.std.encoding.binary` reads and writes multi-byte integers with an explicit byte order (`big` or `little`).
 
 ```text
 $ cat page.lyr
@@ -35,44 +30,25 @@ the bytes end first
 value ()
 ```
 
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `u16_at order at data`, `u32_at`, `u64_at` | The number in the two, four or eight bytes from an offset on, or `none` where the bytes end first |
-| `put_u16 order n xs`, `put_u32`, `put_u64` | Puts the bytes of a number behind those that a vec has, or fails with `no_room` |
+| `u16_at order at data`, `u32_at`, `u64_at` | Reads 2, 4, or 8 bytes from `at`, or `none` if too few bytes remain |
+| `put_u16 order n xs`, `put_u32`, `put_u64` | Appends bytes of `n` to `vec` `xs`, or fails with `no_room` |
 
-- `little` keeps the lowest byte first, as x86-64, Arm64 and WebAssembly do. `big` keeps
-  the highest one first, as network protocols do.
-- A reader never reads past the bytes. An offset near the largest number gives `none`
-  as well, since the guard takes the width from the length and adds to the offset only
-  after that.
-- A writer puts one byte at a time. What it put before the room ended stays in the
-  vec, so truncate the vec to drop a number that is there in part.
+- `little` puts the least-significant byte first (x86-64, Arm64, WebAssembly); `big` puts the most-significant byte first (network byte order).
+- Readers never read past the buffer and handle offsets near `u32::MAX` safely by subtracting width from length before comparing with `at`.
+- Writers append one byte at a time; bytes written before `no_room` remain in `xs` (truncate `xs` to discard a partial write).
 
 ```text
-u32_at order 0 (the bytes that put_u32 order n puts) = some n
-u32_at big at data = u32_at little at (the same four bytes in the other order)
+u32_at order 0 (bytes written by put_u32 order n) = some n
+u32_at big at data = u32_at little at (the same four bytes reversed)
 ```
 
-A [program](../../../tests/next/encoding/binary/binary_laws.lyr) tries four laws on 12
-numbers in both orders: the readers give what the writers put, the bytes of `big` are
-those of `little` turned around, `little` puts the lowest byte first, and a reader
-gives `none` exactly where too few bytes are left.
-
-The [cases](../../../tests/next/encoding/binary/cases.lyr) and the
-[edges](../../../tests/next/encoding/binary/edges.lyr) have numbers and bytes that
-Python's `int.from_bytes` and `to_bytes` give. The edges read next to the end of the
-bytes and next to the largest offset, and refuse each byte of a writer in turn. The
-[transcript](../../../tests/next/encoding/binary/transcript.txt) runs both with the
-evaluator and as a native program, and ends with the error for a text in the place of
-the bytes.
-
-For whole [UTF-16 files and packets](utf16.md), the same byte orders
-apply to every code unit, including both halves of a surrogate pair.
+[binary_laws.lyr](../../../tests/next/encoding/binary/binary_laws.lyr) checks four laws on 12 numbers in both orders (round trip, byte reversal between `big` and `little`, `little` low-byte-first, and `none` when truncated). [cases.lyr](../../../tests/next/encoding/binary/cases.lyr) and [edges.lyr](../../../tests/next/encoding/binary/edges.lyr) verify results against Python's `int.from_bytes`/`to_bytes`, boundary offsets, and per-byte writer failures; [transcript.txt](../../../tests/next/encoding/binary/transcript.txt) runs both in the evaluator and natively, ending with the type error for passing text instead of bytes. For whole [UTF-16 files and packets](utf16.md), the same byte orders apply to every code unit, including surrogate-pair halves.
 
 ## Hexadecimal digits
 
-`env.std.encoding.hex` spells each byte as two digits, as
-[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-8) does under the name base16.
+`env.std.encoding.hex` encodes each byte as two hex digits ([RFC 4648 section 8](https://www.rfc-editor.org/rfc/rfc4648#section-8), base16).
 
 ```text
 $ cat read.lyr
@@ -101,78 +77,46 @@ Hé
 value ()
 ```
 
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `encode letters data` | The text of some bytes, with `lower` or `upper` letters |
-| `text source` | The text whose bytes `source` spells |
-| `into xs source` | Puts the bytes behind those of the vec `xs` |
-| `fold step made source` | What `step` makes of the bytes, one after another |
-| `byte_at at source` | The byte whose two digits stand at an offset |
-| `digit letters n` | The digit of the lowest four bits of `n` |
-| `message` | What a problem is in words |
+| `encode letters data` | Encodes bytes using `lower` or `upper` digits |
+| `text source` | Decodes `source` into a UTF-8 `string` |
+| `into xs source` | Appends decoded bytes to `vec` `xs` |
+| `fold step made source` | Folds decoded bytes sequentially via `step` |
+| `byte_at at source` | Decodes the two digits at byte offset `at` |
+| `digit letters n` | Hex digit for the low 4 bits of `n` |
+| `message` | Formats a `problem` as text |
 
-All but `encode`, `digit` and `message` fail with a `problem`, which has the offset `at`
-and what is wrong there:
+All functions except `encode`, `digit`, and `message` fail with `problem` (`at` offset + `what` reason): `unfinished` (ends after the first digit of a byte), `stray` (non-hex character), `no_text` (`text` only: invalid UTF-8, `at` points to the first bad byte's digits), and `no_room` (`into` only: vec provider out of space).
 
-| `what` | Text |
-| --- | --- |
-| `unfinished` | It ends behind the first digit of a byte |
-| `stray` | Something else stands in the place of a digit |
-| `no_text` | `text` alone: the bytes are no UTF-8. The digits of the first wrong byte stand at `at` |
-| `no_room` | `into` alone: the provider of the vec gives no more room |
-
-- Digits count in either case. A blank, a line end, a `:` between two bytes and a `0x`
-  in front do not belong to the format, so a program takes them off itself, with
-  `text.replace` or `text.drop_start "0x"`.
-- Bytes that are no text go into a vec of the caller, whose arena says how much a
-  stranger may send. `vec.view xs` lends them as `bytes`, which `fs.write` takes.
-  `bytes` own nothing, so no function here can give new ones back.
-- `fold` stops at the first problem. The steps before it have run, and `into` leaves
-  their bytes in the vec.
-- `digit` and `byte_at` are for formats that hide a byte in a text, as `%2F` or `\x2f`.
+- Decoding accepts either case; whitespace, line endings, `:`, and `0x` prefixes are not part of the format (strip them with `text.replace` or `text.drop_start "0x"`).
+- Non-UTF-8 bytes decode into a caller-supplied `vec` (whose arena bounds untrusted input; `vec.view xs` lends `bytes` for `fs.write`). `bytes` is non-owning, so no function here returns new `bytes`.
+- `fold` stops at the first problem (prior steps have run); `into` keeps bytes written before failure. `digit` and `byte_at` support embedded hex escapes like `%2F` or `\x2f`.
 
 ```text
-fold step made (encode letters data) = what step makes of the bytes of data
+fold step made (encode letters data) = step folded over bytes of data
 text (encode letters (str.bytes t)) = t
 encode lower data = ascii.lower (encode upper data)
 ```
 
-[cases.lyr](../../../tests/next/encoding/hex/cases.lyr) has the texts of the standard
-and the damaged ones, and [long.lyr](../../../tests/next/encoding/hex/long.lyr) takes
-300,000 bytes there and back as a native program. `encode` formats 128 input bytes (256
-ASCII digits) per chunk so a long input grows its string in place rather than taking one
-text per digit. The [transcript](../../../tests/next/encoding/hex/transcript.txt) ends
-with the error for a text in the place of the bytes.
+[cases.lyr](../../../tests/next/encoding/hex/cases.lyr) covers RFC vectors and malformed inputs; [long.lyr](../../../tests/next/encoding/hex/long.lyr) round-trips 300,000 bytes natively. `encode` formats 128 input bytes (256 ASCII digits) per chunk to grow strings in place. [transcript.txt](../../../tests/next/encoding/hex/transcript.txt) ends with the type error for text instead of bytes.
 
 ## Quoted bytes
 
-[`env.std.encoding.quote`](encoding/quote.lyr) puts any bytes between double quotes
-on one ASCII line. For example, the bytes 97, 10 and 0 become `"a\n\x00"`.
-A tab, line feed, carriage return, double quote and backslash become `\t`, `\n`,
-`\r`, `\"` and `\\`. Other printable ASCII bytes stand for themselves. Every
-other byte takes `\x` and two lowercase hexadecimal digits.
+[`env.std.encoding.quote`](encoding/quote.lyr) formats arbitrary bytes as a single-line double-quoted ASCII literal (e.g., `97, 10, 0` -> `"a\n\x00"`). Tab, LF, CR, `"`, and `\` become `\t`, `\n`, `\r`, `\"`, and `\\`; other printable ASCII stays literal; all other bytes use `\x` + two lowercase hex digits.
 
 | Call | Result |
 | --- | --- |
-| `quote.width data` | The byte count including both quotes, as a `u64` |
-| `quote.encode data` | A string of that length |
-| `quote.into row at data` | `some stop` after writing the same bytes to the mutable slice from `at` up to but excluding `stop`, or `none` without writing if they do not fit |
-| `quote.decode data` | `ok` with a vec of the original bytes, or `err at` at the first invalid byte |
+| `quote.width data` | Encoded byte count including both quotes (`u64`) |
+| `quote.encode data` | Encoded `string` of that length |
+| `quote.into row at data` | `some stop` after writing to mutable slice `row` at `[at, stop)`, or `none` without writing if too short |
+| `quote.decode data` | `ok` with a `vec` of decoded bytes, or `err at` at the first invalid byte |
 
-Both inputs to the [round trip](../../../tests/next/encoding/quote/cases.lyr) are
-byte slices. Use `str.bytes (string.view text)` to read the string that `encode`
-returns. The reader accepts either case of hex digit. A missing byte gives the
-length of the input. Anything after the closing quote fails at its first byte.
-Only `encode` and `decode` allocate and can fail with `oom`.
-
-The [S0 suite](../encoding/texts_spec.lyr) keeps the same spellings, error offsets
-and write at offset one. Its writer stops the program on a short destination.
+Both inputs in [cases.lyr](../../../tests/next/encoding/quote/cases.lyr) are byte slices (`str.bytes (string.view text)` reads `encode`'s output). `decode` accepts either hex case, reports input length for a missing byte, and fails at the first byte after the closing quote. Only `encode` and `decode` allocate and can fail with `oom`. The [S0 suite](../encoding/texts_spec.lyr) matches spellings, error offsets, and offset-1 writes, except its writer traps on a short destination.
 
 ## Base64
 
-`env.std.encoding.base64` spells three bytes with four signs, as
-[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-4) does, so a text grows by a
-third and not to twice its size.
+`env.std.encoding.base64` encodes 3 bytes as 4 characters ([RFC 4648 section 4](https://www.rfc-editor.org/rfc/rfc4648#section-4)), expanding size by one third.
 
 ```text
 $ cat read.lyr
@@ -203,72 +147,29 @@ Hé?!~~
 value ()
 ```
 
-| Form | Signs beside letters and digits | Last group |
+| Form | Non-alphanumeric chars | Final group |
 | --- | --- | --- |
-| `standard` | `+` and `/` | Always four signs, with `=` for those that no byte needs |
-| `url` | `-` and `_`, which a link and the name of a file may have | As short as it comes |
+| `standard` | `+`, `/` | Padded to 4 chars with `=` |
+| `url` | `-`, `_` (URL/filename-safe) | Unpadded |
 
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `encode form data` | The text of some bytes |
-| `add form data page` | Puts it into a [builder](builder.md) |
-| `text form source` | The text whose bytes `source` spells |
-| `into form xs source` | Puts the bytes behind those of the vec `xs` |
-| `message` | What a problem is in words |
+| `encode form data` / `add form data page` | Encodes bytes to a `string` or appends to a [builder](builder.md) |
+| `text form source` / `into form xs source` | Decodes to UTF-8 `string` or appends bytes to `vec` `xs` |
+| `message` | Formats a `problem` as text |
 
-`text` and `into` fail with a `problem`, which has the offset `at` and what is wrong
-there:
+`text` and `into` fail with `problem` (`at` + `what`): `stray` (invalid char or trailing data after final group), `unfinished` (ends mid-group), `loose_bits` (nonzero unused bits in final char), `no_text` (`text` only: invalid UTF-8 starting at the sign at `at`), `no_room` (`into` only: vec out of space).
 
-| `what` | Text |
-| --- | --- |
-| `stray` | Something else stands in the place of a sign, or something follows the last group |
-| `unfinished` | It ends within a group |
-| `loose_bits` | The last sign of the text has bits that no byte takes. An encoder leaves them 0 |
-| `no_text` | `text` alone: the bytes are no UTF-8, from the one that starts in the sign at `at` on |
-| `no_room` | `into` alone: the provider of the vec gives no more room |
+- Encoding is canonical per form (different valid texts mean different bytes), which is why `loose_bits` and missing padding fail. Line breaks are `stray` (join 76-char mail lines first).
+- `into` appends up to 768 bytes per batch, retaining bytes decoded before an error. Laws: `into form xs (encode form data)` appends `data` to `xs`; `text form (encode form (str.bytes t)) = t`.
 
-- Each row of bytes has one text in each form, so two texts that differ mean different
-  bytes. That is why `loose_bits` and missing fillers are problems.
-- A line end is a `stray`. A mail breaks its lines after 76 signs, so join them first.
-- `into` puts up to 768 bytes into the vec at once and leaves there what came before
-  the problem.
+Each alphabet uses a constant 256-entry `u32` inverse table (`k` for value `k`, `0xffffffff` for all invalid bytes including non-ASCII), so packing four entries needs no subtraction. Emitted signs and `=` are pure ASCII, so the writer appends directly to the builder without UTF-8 re-validation. The reader decodes 4 groups into scratch space, appending only the prefix before the first bad/padded group using the same packed words (no re-decoding); reader/writer load/store 8 signs together to share native address checks, with a separate loop finishing up to 3 trailing triples into the same append (kept on final padded-group failure).
 
-```text
-into form xs (encode form data) puts data behind xs
-text form (encode form (str.bytes t)) = t
-```
-
-The [cases](../../../tests/next/encoding/base64/cases.lyr) have the texts of the RFC and
-the damaged ones. They also read each whole alphabet as the values 0 through
-63 in order. Each alphabet has a constant 256-entry `u32` inverse table. A sign
-with value k has entry k. `0xffffffff` rejects every other byte, including
-non-ASCII bytes at the beginning of a character, so packing four entries needs
-no subtraction. Because every emitted sign and `=` filler is ASCII, the writer
-appends each run directly into the builder without re-validating UTF-8.
-[long.lyr](../../../tests/next/encoding/base64/long.lyr) spells each
-part of a row of 45 bytes in both forms and gets it back, and compares the texts with
-those of Python. [signs.lyr](../../../tests/next/encoding/base64/signs.lyr)
-checks each position against the alphabets of RFC 4648. It tries every
-last sign for loose bits and checks the bytes and error offsets around
-the end of a 768-byte run. The reader decodes four groups into scratch
-space and appends only the prefix before the first bad or padded group.
-It uses the same packed words to locate that group, so no complete group
-has to be decoded again. The reader loads eight signs together and the writer
-stores eight together so native code can share address checks. Once the input
-or the output has room for fewer than four groups, the writer finishes up to
-three whole triples in a separate loop. They still go into the same append.
-A refusal of the final padded group leaves those triples in the builder.
-The tests put a bad sign at each of the 16 positions with more input behind it. When a
-block has a bad sign, [cases.lyr](../../../tests/next/encoding/base64/cases.lyr)
-checks that the reader tries to append the complete groups before reporting
-the sign, even when the vec has no room for those groups. The
-[transcript](../../../tests/next/encoding/base64/transcript.txt) runs them.
+Tests: [cases.lyr](../../../tests/next/encoding/base64/cases.lyr) (RFC vectors, malformed inputs, full 0–63 alphabet decode, bad-sign prefix flush even when vec lacks room), [long.lyr](../../../tests/next/encoding/base64/long.lyr) (all prefixes of 45 bytes in both forms vs Python), [signs.lyr](../../../tests/next/encoding/base64/signs.lyr) (alphabet positions, loose bits, 768-byte boundaries, bad signs at all 16 positions with trailing input), run in [transcript.txt](../../../tests/next/encoding/base64/transcript.txt).
 
 ## Blocks with a label
 
-`env.std.encoding.pem` has the form in which certificates and keys stand in a file,
-which RFC 7468 defines. A block is a line with `-----BEGIN` and a label, the bytes in
-Base64 with 64 signs to a line, and a line with `-----END` and the same label.
+`env.std.encoding.pem` implements RFC 7468 PEM blocks: `-----BEGIN <label>-----`, 64-char Base64 lines, and `-----END <label>-----`.
 
 ```text
 $ cat page.lyr
@@ -299,45 +200,20 @@ GREETING: 68656c6c6f2c20776f726c64, then the rest
 value ()
 ```
 
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `encode label data` | The text of one block |
-| `add label data page` | Puts a block behind what a builder has |
-| `find text` | `some (label, lines, rest)` for the first whole block, or `none` |
-| `into xs lines` | Puts the bytes of the lines of a block behind those that a vec has, or fails with the problem of `base64` |
+| `encode label data` / `add label data page` | Formats one block as a `string` or appends to a builder |
+| `find text` | `some (label, lines, rest)` for the first complete block, or `none` |
+| `into xs lines` | Appends decoded bytes to `xs`, or fails with `base64.problem` |
 
-- `find` passes what stands before a block, as the notes that people put around a
-  certificate. It passes a start without its end too, and a start or an end that is
-  no whole line. Lines with another start in them are no block, and the search goes on
-  from that start. Call it again with the rest for the next block.
-- A text of many starts without an end costs the square of its length, since `find`
-  looks for the end again from each start.
-- `into` takes lines that end with a line feed or with a carriage return and a line
-  feed, and blanks at the ends of a line. Each line holds whole groups of four signs,
-  as every writer makes them. After a line with a filler only blank lines may come.
-- The offset of a problem counts from the start of the lines.
-- The headers of RFC 1421, as `Proc-Type`, are not read. `into` reports their first
-  sign that is none of Base64.
-- The label of `encode` is the caller's. One with a line feed or five hyphens makes a
-  text that `find` reads otherwise.
+- `find` skips surrounding notes, unmatched `BEGIN` lines, and non-full-line markers; nested `BEGIN` lines restart the search from the inner `BEGIN`. Call again on `rest` for subsequent blocks. Many unmatched starts cost quadratic time.
+- `into` accepts LF or CRLF, trailing blanks per line, and full 4-char groups per line; after a padded line only blank lines are allowed. Error offsets count from the start of `lines`. RFC 1421 headers (e.g., `Proc-Type`) are not parsed (`into` rejects their first non-Base64 char). `encode` does not sanitize `label` (a label with LF or five hyphens alters `find`).
 
-```text
-find (encode label data) = some (label, lines, "") and into gives data for lines
-```
-
-A [program](../../../tests/next/encoding/pem/pem_laws.lyr) tries five laws on 8 blocks
-with three labels. Among them: each line but the last has 64 signs, and `find` gives
-two blocks after each other.
-
-The [cases](../../../tests/next/encoding/pem/cases.lyr) use signs that Python's `base64`
-gives. The [transcript](../../../tests/next/encoding/pem/transcript.txt) runs them with
-the evaluator and as a native program, and ends with the error for bytes in the place
-of a text.
+Law: `find (encode label data) = some (label, lines, "")` and `into` decodes `lines` to `data`. [pem_laws.lyr](../../../tests/next/encoding/pem/pem_laws.lyr) checks five laws on 8 blocks across 3 labels (including 64-char lines and consecutive blocks). [cases.lyr](../../../tests/next/encoding/pem/cases.lyr) compares against Python `base64`; [transcript.txt](../../../tests/next/encoding/pem/transcript.txt) runs in evaluator and natively, ending with the bytes-instead-of-text type error.
 
 ## Texts inside of HTML
 
-`env.std.encoding.html` writes a text so that a page shows it and reads none of it as
-markup.
+`env.std.encoding.html` escapes text for HTML display without parsing entities.
 
 ```text
 $ cat page.lyr
@@ -358,45 +234,21 @@ $ lyr exec page.lyr
 value ()
 ```
 
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `encode text` | The text for the content of an element, with an entity for `&`, `<` and `>` |
-| `encode_value text` | The text for the value of an attribute in quotes or in apostrophes, with `&quot;` and `&#39;` too |
-| `entity code` | What stands for one character: a name for these four, and a number as `&#39;` for any other |
+| `encode text` | Element content escaping: `&`, `<`, `>` -> named entities |
+| `encode_value text` | Quoted/apostrophe attribute escaping: also `"` -> `&quot;` and `'` -> `&#39;` |
+| `entity code` | Named entity for `&`, `<`, `>`, `"`; numeric `&#N;` otherwise |
 
-- A value belongs between quotes or apostrophes. Without them a blank ends it.
-- `encode` is not for the content of `script` and `style`. A browser reads no entity
-  there, and a quote or a backslash that stays can end a text of the script.
-- `entity` gives `&#65533;`, the replacement character, for a number whose reference a
-  reader takes for another character or for none. These are the controls except tab,
-  line feed, form feed and carriage return, the numbers from 127 to 159, the halves of
-  a pair of UTF-16, the numbers that Unicode keeps free, and all past 1114111.
-- The S0 library leaves an apostrophe in a value and numbers every code.
-- `encode` writes an entity again: `&amp;` becomes `&amp;amp;`. Encode a text once.
-- Nothing here reads entities. A reader needs the table of their names.
-- The four characters are one byte each, so a character of more bytes stays whole.
+- Attribute values must be quoted (unquoted blanks end them). Do not use `encode` inside `script` or `style` (browsers do not decode entities there).
+- `entity` returns `&#65533;` (replacement character) for disallowed/remapped codes: controls other than tab/LF/FF/CR, `127..159`, UTF-16 surrogates, Unicode noncharacters, and values `> 1114111`. (The S0 library leaves `'` unescaped in attribute values and emits numeric entities for all codes.)
+- `encode` is not idempotent (`&amp;` -> `&amp;amp;`); encode once. All escaped characters are 1-byte ASCII, preserving multibyte UTF-8 sequences. Entity decoding is omitted (requires the named-entity table).
 
-```text
-encode_value t = encode t, if t has no quote and no apostrophe
-encode t = t, if t has none of & < >
-```
-
-A [program](../../../tests/next/encoding/html/html_laws.lyr) tries seven laws on 10
-texts and 16 numbers. Among them: the length of `encode t` follows from the characters
-of `t`, and the entities of two characters that a reader takes differ.
-
-The [cases](../../../tests/next/encoding/html/cases.lyr) have the texts that Python's
-`xml.sax.saxutils.escape` gives, and the numbers that its `html.unescape` reads as the
-same character. The
-[transcript](../../../tests/next/encoding/html/transcript.txt) runs them with the
-evaluator and as a native program, and ends with the error for bytes in the place of a
-text.
+Laws: `encode_value t = encode t` when `t` has no `"` or `'`; `encode t = t` when `t` has no `&`, `<`, `>`. [html_laws.lyr](../../../tests/next/encoding/html/html_laws.lyr) checks seven laws on 10 texts and 16 codes. [cases.lyr](../../../tests/next/encoding/html/cases.lyr) compares against Python's `xml.sax.saxutils.escape` and `html.unescape`; [transcript.txt](../../../tests/next/encoding/html/transcript.txt) runs in evaluator and natively, ending with the bytes-instead-of-text error.
 
 ## Texts inside of a URL
 
-`env.std.encoding.percent` writes a text for any part of a URL, as RFC 3986 does in its
-section 2.1. Letters, digits and `-`, `.`, `_`, `~` stay. Every other byte is `%` and
-two hexadecimal digits.
+`env.std.encoding.percent` implements RFC 3986 section 2.1 percent-encoding: ASCII letters, digits, `-`, `.`, `_`, and `~` stay literal; all other bytes become `%` + two uppercase hex digits.
 
 ```text
 $ cat page.lyr
@@ -424,35 +276,14 @@ café & tea/2
 100% ends within a byte at offset 4
 ```
 
-| Function | Type | Answer |
+| Function | Type | Behavior |
 | --- | --- | --- |
-| `encode t` | `str -> string` | The text for a URL, with capitals in the digits |
-| `into xs t` | `mut {r} (vec u8) -> str -> () / alloc, state r, fail hex.problem` | Puts the bytes that `t` stands for behind those of `xs` |
-| `text t` | `str -> string / alloc, fail hex.problem` | The text that `t` stands for |
+| `encode t` | `str -> string` | Percent-encodes `t` with uppercase hex digits |
+| `into xs t` | `mut {r} (vec u8) -> str -> () / alloc, state r, fail hex.problem` | Appends decoded bytes of `t` to `xs` |
+| `text t` | `str -> string / alloc, fail hex.problem` | Decodes `t` to UTF-8 `string` |
 
-- A problem is the one of `hex`, and `hex.message` says it in words. Its offset is
-  that of the wrong digit in the text. For bytes that are no text it is the offset in
-  the bytes.
-- A `%` without two digits behind it is a problem. Python's `unquote` leaves it as it
-  is.
-- A `+` stays a `+` in both directions. The forms of HTML write a blank that way, and
-  a URL does not.
-- `encode` writes every reserved character with a `%`, also `/` and `:`. Encode the
-  parts of a URL one by one and put the marks between them.
-- `encode` takes a text. Nothing here writes bytes that are no text.
-- The time of `encode` grows with the length of the text.
-  [long.lyr](../../../tests/next/encoding/percent/long.lyr) writes and reads 300,000
-  bytes as a native program. The evaluator has a limit on the bytes of texts and stops
-  far below that.
+- Errors use `hex.problem` (`hex.message` formats them): `at` is the bad digit's text offset, or the byte offset for invalid UTF-8.
+- Incomplete `%` escapes fail (unlike Python's `unquote`). `+` stays literal in both directions (HTML form encoding is separate). `encode` escapes reserved characters including `/` and `:`—encode URL components individually before joining. `encode` takes `str` only (no raw-byte encoder here).
+- `encode` runs in linear time: [long.lyr](../../../tests/next/encoding/percent/long.lyr) round-trips 300,000 bytes natively (beyond the evaluator's text-byte limit).
 
-```text
-text (encode t) = t
-encode (x + y) = encode x + encode y
-```
-
-A [program](../../../tests/next/encoding/percent/percent_laws.lyr) tries five laws on
-10 texts. The [cases](../../../tests/next/encoding/percent/cases.lyr) have the texts
-that Python's `urllib.parse.quote` gives with no safe character. The
-[transcript](../../../tests/next/encoding/percent/transcript.txt) runs them with the
-evaluator and as a native program, and ends with the error for bytes in the place of a
-text.
+Laws: `text (encode t) = t`; `encode (x + y) = encode x + encode y`. [percent_laws.lyr](../../../tests/next/encoding/percent/percent_laws.lyr) checks five laws on 10 texts; [cases.lyr](../../../tests/next/encoding/percent/cases.lyr) matches Python's `urllib.parse.quote` with `safe=""`; [transcript.txt](../../../tests/next/encoding/percent/transcript.txt) runs in evaluator and natively, ending with the bytes-instead-of-text error.

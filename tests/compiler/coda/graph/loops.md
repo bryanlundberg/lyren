@@ -1,665 +1,132 @@
 # Loop bounds in suite 52
 
-These [pass tests](README.md#passes) check the
-[scalar evolution](../../../../coda/graph/bounds.md#scalar-evolution)
-of loop inputs. Compare the rewrites in [bounds.txt](bounds.txt) and
-the `lane_gap` rewrites in [passes.txt](passes.txt) with the results and
-traps in [actions.txt](actions.txt) and the Wasm instruction counts in
-[steps.txt](steps.txt).
+These [pass tests](README.md#passes) check [scalar evolution](../../../../coda/graph/bounds.md#scalar-evolution) of loop inputs, comparing rewrites in [bounds.txt](bounds.txt) and `lane_gap` in [passes.txt](passes.txt) with results/traps in [actions.txt](actions.txt) and Wasm instruction counts in [steps.txt](steps.txt).
 
-[Progressions](modules/progressions.coda) joins equal and differing low bits.
-`stride 0` reads the four items at indices 1, 4, 7 and 10, adds 4 each time
-and returns 12 and 25. The optimized code must keep the load. A second seed
-in `side` or a wrapping step in `wrap` can reach a failing check. In
-`wrap`, starting at −3 and adding 4 always leaves the low bits `01`.
-The loop cannot reach −1 and traps at 1. Change the seed to −5 and the
-first step reaches −1, so the loop exits. In
-[lanes](modules/lane_gap.coda) copying four words ahead is safe in groups
-of four. Copying one word ahead must carry the previous store into the next
-load. Both give 9 at byte 48 after twelve rounds.
-
-[Coupled steps](modules/coupled_steps.coda) checks the body and exit of
-loops with a varying limit. In `climb` the second input is always four
-times the first plus three. A limit of 15 reaches byte 59 and exits at
-63. In `down` the second counter forces at least eight steps down from
-31, so the exit is below 16. A changing limit and a wrapping input must
-still trap, and different rates leave a difference that varies.
-In [stretched](stretched.lyr) `i4095` fills the recurrence table over
-32 loops. Both differences in the last loop are zero. With one more
-input, the first difference must still fold.
-
-[Seed ranges](modules/seed_ranges.coda) starts `slice` in `[0, 3]` and
-steps by 3 up to a limit in `[9, 16]`. Two to six turns put the companion
-at most at 25 in the body and at least at 13 on exit. In `back` the exit
-lies in `[1, 8]`. In `middle` the two extreme seeds reach the limit exactly
-but an intermediate seed wraps. Keep its trap and the underflow in `under`.
-In `related` the second index stays four times the first plus three, even
-across wrap. Check the difference with independent inputs in `offset` and
-two possible jumps from one switch in `choice`. The last two varying inputs
-in `j4052` share a seed and step. Their 42 width slots just fit. In `j4053`
-there is no room for all widths, so neither difference should fold.
-
-[Remaining rounds](modules/remaining.coda) and [its countdown](modules/remaining_after.coda)
-stop on the same visit. Check that [ahead and abreast](remaining.txt)
-still recognise the loop. [Run both forms](remaining_actions.txt) with
-an early exit, a shared zero, a trap and nested loops. In `observed`,
-adding 0 + 1 + 2 + 3 reduces to adding six. The `remaining_index`
-edit uses exclusive OR, which still needs the ascending index.
-See [the rule](../../../../coda/graph/reduction.md#a-counter-that-only-stops-the-loop).
-
-[Step distances](modules/step_distances.coda) compares a changing index
-with a limit derived from the same input. In `window` the gap is 11 and
-the step is 4, so three turns read bytes 4 through 15. In `tail` the gap
-is 12. Starting at -13 as an unsigned word reaches the greatest word in
-three turns. Starting at -12 wraps the limit to zero and skips the body.
-With a gap of 11, `slip -12` wraps on its third step and traps on the
-fourth visit. Keep the trap in `moving`, where the limit changes on every
-turn, and the different counts from the two entries in `choice`.
-
-[Relative indices](modules/relative_indices.coda) checks the distance from
-the start and to the end of a slice. In `bytes` each load needs four of
-the twelve bytes. In `rates` the difference grows by two and reaches 11 on
-exit even when the two inputs wrap. In `past` a check that always holds in
-the body can still trap on exit. Keep the checks against a doubling input
-in `drift` and an independent input in `mixed`. In `cross` the differences
-are 3, 1 and -1, so the third unsigned check must trap.
-
-[Descending counters](modules/descending.coda) steps down by three from
-`[23, 26]` toward `[5, 8]`. Five to seven turns leave the byte index at
-least at 20 on exit and at most at 24 in the body. In `slice` a start
-below 12 skips the body. With a gap of 11, `borrow 11` crosses zero and
-must trap. In `middle` the extreme seeds 6 and 9 land on zero but seed 7
-does not. The changing limit in `shift` must leave the exit check intact.
-
-[Inclusive guards](modules/inclusive.coda) take the body on a false
-comparison in both directions. The step of four lands on the endpoint
-after two turns in `through` and `back`, so both need a third turn.
-In `strict` the case for one enters the body. In `last` only the exit
-can fail its check. Both `top -1` and `bottom 0` must keep running past
-wrap and trap. Replacing the inclusive endpoint by its successor would
-lose the trap there.
-
-[Equality exits](modules/landings.coda) take four turns for a gap of 24
-and step 6. Changing the gap to 23 makes it unreachable. In `around`,
-three steps sum to 2^32 + 5. In `cycle`, three negative steps reach the
-target in a period of four. In `rewind` all exit values fall in 1..4
-after wrap. In `split` only some seeds wrap, so the exit can still trap.
-Keep the checks for independent inputs, a moving limit and the opposite
-guard. [bounds.lyr](bounds.lyr) compares the count with repeated addition
-for all 65,536 pairs of steps and distances confined to the top byte.
-Walk one cycle per step and record the first visit to each nonzero
-distance. Both an immediate exit and an unreachable exit give zero.
-
-[Moving targets](modules/meetings.coda) start 24 apart in `toward` and
-move by 4 and -2. Four turns read the bytes at offsets 0, 4, 8 and 12.
-In `twice` the left side of the equation `2*i + 5 = j` advances by 8.
-The other side advances by 3. Raising its step to 4 makes the distance
-of 15 impossible to close. In `closing` two constant seeds meet at 13.
-
-Keep the traps for an unreachable target in `apart`, a doubling input
-in `flee` and a masked value in `masked`. In `choice` the same predecessor
-supplies a distance of 4 or 8. Only the second case traps. In `ordered`,
-the changing upper limit must still allow the fifth check to fail.
-
-In `miss` and `apart` the gap starts at 6 and changes by 4 per turn.
-It cannot reach zero. The optimized loops have no exit edge, but the
-check still traps when the counter reaches 3.
-
-[Masked limits](modules/masked_trips.coda) put both endpoints to use.
-`ascending` reads at most three words at offsets 0, 4 and 8. On exit
-the offset can reach 12. Test both checks by shortening their bounds.
-`descending` can take zero to three turns too. In `until` the target
-is 4. In `shifted` the product must be zero, reached from -4 across
-wrap. In `shared` the counter starts four before that same product.
-Retain the common base when computing their difference. In `wider` the
-target can also be 6, so the fifth body visit must still trap.
-
-[Word distances](modules/word_distances.coda) checks the low bits of
-differences. In `stripes` the residue 2 modulo 4 excludes both zero and
-the greatest word. In `same` subtracting the scales leaves 16. Reducing
-19 to 11 makes the fourth bit vary. In `borrow` either incoming value
-ends in binary `001`. Subtracting a word ending in `100` gives `101`.
-The other edge in `fork` allows a zero difference.
-
-In `moving` one input advances by 13 and the other by 5. The difference
-stays at 5 modulo 8 through wrap and on exit, even though the trip count
-is unknown. A gap of 8 instead lets them meet after one turn in `catch`.
-Keep the checks for unsigned order in `ordered` and distinct inputs in
-`independent`.
+- **[Progressions](modules/progressions.coda)**: `stride 0` reads indices `1, 4, 7, 10`, adds 4 each time, returns `12` and `25` (load stays). `side` (second seed) and `wrap` (from `-3` by `+4`, low bits `01`, cannot hit `-1`, traps at `1`; seed `-5` hits `-1` and exits) check failing traps. [lane_gap.coda](modules/lane_gap.coda) copies 4 words ahead safely in groups of 4 while 1 word ahead carries previous stores; both yield `9` at byte 48 after 12 rounds.
+- **[Coupled steps](modules/coupled_steps.coda)**: `climb` keeps `second = 4*first + 3` (limit 15 reaches byte 59, exits 63); `down` forces `≥ 8` steps from 31 (exit `< 16`); changing limits, wrapping inputs, and differing rates keep traps/differences. In [stretched.lyr](stretched.lyr), `i4095` fills the recurrence table across 32 loops (both last-loop differences are 0); one extra input still folds the first difference.
+- **[Seed ranges](modules/seed_ranges.coda)**: `slice` starts in `[0, 3]` stepping by 3 to `[9, 16]` (2–6 turns; companion `≤ 25` in body, `≥ 13` on exit); `back` exits in `[1, 8]`; `middle` (extreme seeds hit limit, intermediate wraps) and `under` keep traps; `related` keeps `4*first + 3` across wrap; `offset` (independent) and `choice` (two jumps from one switch) check differences. `j4052`'s last two inputs share seed/step and just fit 42 width slots; `j4053` overflows so neither folds.
+- **[Remaining rounds](modules/remaining.coda)** & **[countdown](modules/remaining_after.coda)**: stop on the same visit; [ahead and abreast](remaining.txt) still recognize the loop. [remaining_actions.txt](remaining_actions.txt) tests early exit, shared zero, trap, and nested loops; `observed` reduces `0 + 1 + 2 + 3` to `+6`, while `remaining_index` uses XOR and keeps the ascending index ([rule](../../../../coda/graph/reduction.md#a-counter-that-only-stops-the-loop)).
+- **[Step distances](modules/step_distances.coda)**: `window` (gap 11, step 4 -> 3 turns, bytes `4..15`); `tail` (gap 12: unsigned `-13` reaches max word in 3 turns, `-12` wraps limit to 0 and skips body); `slip -12` (gap 11) wraps on step 3 and traps on visit 4; `moving` and `choice` keep traps/distinct counts.
+- **[Relative indices](modules/relative_indices.coda)**: `bytes` (4 of 12 bytes per load); `rates` (diff grows by 2, exits at 11 across wrap); `past` (body-safe check traps on exit); `drift` (doubling) and `mixed` (independent) keep checks; `cross` (diffs `3, 1, -1`) traps on 3rd unsigned check.
+- **[Descending counters](modules/descending.coda)**: steps down by 3 from `[23, 26]` to `[5, 8]` (5–7 turns; byte index `≥ 20` on exit, `≤ 24` in body); `slice` (`< 12` skips body); `borrow 11` (gap 11) crosses 0 and traps; `middle` (seeds 6, 9 hit 0; seed 7 wraps); `shift` (changing limit) keeps exit check.
+- **[Inclusive guards](modules/inclusive.coda)**: body taken on false comparison; `through` and `back` (step 4 hits endpoint after 2 turns -> 3rd turn); `strict` (case 1 enters body); `last` (only exit fails); `top -1` and `bottom 0` run past wrap and trap (replacing inclusive endpoint by successor would lose traps).
+- **[Equality exits](modules/landings.coda)**: gap 24, step 6 -> 4 turns (23 unreachable); `around` (3 steps = `2^32 + 5`); `cycle` (3 negative steps, period 4); `rewind` (exits in `1..4` after wrap); `split` (partial wrap keeps trap); independent, moving-limit, and opposite-guard checks stay. [bounds.lyr](bounds.lyr) checks all 65,536 top-byte step/distance pairs by walking one cycle per step (immediate/unreachable -> 0).
+- **[Moving targets](modules/meetings.coda)**: `toward` (gap 24, steps `4` and `-2` -> 4 turns, offsets `0, 4, 8, 12`); `twice` (`2*i + 5 = j`, left `+8`, right `+3`; raising right to `4` makes gap 15 unreachable); `closing` (constants meet at 13); `apart`, `flee`, `masked`, `choice` (gap 4 or 8; only 8 traps), and `ordered` (5th check fails) keep traps. `miss` and `apart` (gap 6, step 4) have no exit edge but trap at counter 3.
+- **[Masked limits](modules/masked_trips.coda)**: `ascending` (`≤ 3` words at `0, 4, 8`; exit `≤ 12`; test shortened bounds); `descending` (0–3 turns); `until` (target 4); `shifted` (product 0 from `-4` across wrap); `shared` (starts 4 before same product); `wider` (target 6 traps on 5th visit).
+- **[Word distances](modules/word_distances.coda)**: `stripes` (`2 mod 4` excludes 0 and max word); `same` (scale diff 16; `19 -> 11` varies bit 3); `borrow` (`...001 - ...100 = ...101`); `fork` (allows 0); `moving` (`+13` vs. `+5` stays `5 mod 8`); `catch` (gap 8 meets in 1 turn); `ordered` and `independent` keep checks.
 
 ## Short copies
 
-Compare [short_copies](modules/short_copies.coda) with
-[the result](modules/short_copies_less.coda) of `ahead abreast`.
-The [pass requests](remaining.txt) move each count across its
-[threshold](../../../../coda/graph/checks.md#short-loops).
-Check the original in [remaining_actions.txt](remaining_actions.txt)
-and the rewritten loops in [vectors.txt](vectors.txt).
-
-In `seven` the first index and the limit share a base. At -8 the
-loop stores seven words. At -7 the limit wraps to zero and it stores
-none. Neither needs a vector copy. The same bound holds in `down`.
-Keep vectorization in `eight`, in `reversed` where wrapping can give
-a long loop and in `fork` where the switch supplies two starts.
-In `early` the extra exit can save at most three comparisons. Four
-are enough in `keep`. A check alone needs eight rounds, so `checked`
-keeps its check and can still trap on the seventh round.
+Compare [short_copies.coda](modules/short_copies.coda) with [short_copies_less.coda](modules/short_copies_less.coda) (`ahead abreast`), [pass requests](remaining.txt) ([threshold](../../../../coda/graph/checks.md#short-loops)), [remaining_actions.txt](remaining_actions.txt), and [vectors.txt](vectors.txt). `seven` (shared base: `-8` stores 7 words, `-7` wraps limit to 0 -> 0 words) and `down` drop vector copies; `eight`, `reversed` (wrap yields long loop), and `fork` (two switch starts) keep vectorization. `early` saves `≤ 3` comparisons (dropped); `keep` reaches 4 (kept); `checked` needs 8 rounds for a check alone and still traps on round 7.
 
 ## Bounded ends
 
-[bounded_copies](modules/bounded_copies.coda) and
-[the result](modules/bounded_copies_less.coda) cover
-[entry intervals](../../../../coda/graph/checks.md#short-loops).
-In `both` even the least start is eight and the greatest limit is
-fifteen. In `count` the three high bits give the number of rounds.
-The [edits](remaining.txt) move the limit across the threshold for
-a copy, including a negative scale and a shift by more than 31.
-
-Keep a vector copy for `larger`, which reaches eight, and for
-`crossing`, where subtracting one from a masked zero wraps.
-Check the last stored word or the result of the early exit in
-[remaining_actions.txt](remaining_actions.txt) and [vectors.txt](vectors.txt).
-The last check in `test` fails for a limit of 18 and passes for 19.
+[bounded_copies.coda](modules/bounded_copies.coda) and [bounded_copies_less.coda](modules/bounded_copies_less.coda) cover [entry intervals](../../../../coda/graph/checks.md#short-loops): `both` (min start 8, max limit 15), `count` (high 3 bits give rounds), and [edits](remaining.txt) crossing the threshold (including negative scale and shift `> 31`). Keep vector copies for `larger` (reaches 8) and `crossing` (`masked 0 - 1` wraps). Check [remaining_actions.txt](remaining_actions.txt) and [vectors.txt](vectors.txt); the last check in `test` fails at 18 and passes at 19.
 
 ## Cyclic gaps
 
-Compare [cyclic_gaps](modules/cyclic_gaps.coda) with
-[the result](modules/cyclic_gaps_less.coda) of `ahead abreast`.
-See the [pass requests](remaining.txt), [actions](remaining_actions.txt)
-and [vector runs](vectors.txt).
+Compare [cyclic_gaps.coda](modules/cyclic_gaps.coda) with [cyclic_gaps_less.coda](modules/cyclic_gaps_less.coda) (`ahead abreast`), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), and [vectors.txt](vectors.txt):
 
-- In `seven` the [clipped difference](../../../../coda/graph/checks.md#short-loops)
-  leaves at most seven rounds. In the earlier `relative_split` edit
-  the four possible counts are 2, 1, 0 and 0. Drop both vector copies.
-- In `small` the counter limit is twice a word in -4..-1 plus eight.
-  The range is 0..6. Adding seven instead lets the limit wrap to
-  the greatest word in `split`. Keep its vector copy.
-- The gap in `before` runs from -127 to zero. It misses 1..15,
-  including at equal starts. For `both` test only the reverse order.
-  In the `cyclic_wide` edit the gap is `(9 - 2^30)*x`. Only multiples
-  of four can come close. The first positive gap is 36 at x = 4.
-  In `crossing` one more byte brings both directions into play.
-  In `wrapped` the second stream starts in -7..0 and can trap.
-- [distances.lyr](distances.lyr) reverses either or both arcs of
-  each interval pair. It also checks the affine image and the clipped
-  interval against every word on short arcs.
+- `seven` ([clipped difference](../../../../coda/graph/checks.md#short-loops) `≤ 7` rounds) and `relative_split` (counts `2, 1, 0, 0`) drop vector copies.
+- `small` (`2 * (-4..-1) + 8` = `0..6`) drops; `split` (`+7` wraps to max word) keeps vector copy.
+- `before` (gap `-127..0`, misses `1..15` including equal starts); `both` tests reverse order only; `cyclic_wide` (`(9 - 2^30)*x`, first positive gap `36` at `x = 4`); `crossing` (`+1` byte tests both directions); `wrapped` (second stream in `-7..0` can trap).
+- [distances.lyr](distances.lyr) reverses either/both arcs and checks affine image and clipped interval on every word of short arcs.
 
 ## Relative gaps
 
-Compare [relative_gaps](modules/relative_gaps.coda) with
-[the result](modules/relative_gaps_less.coda) of `ahead abreast`.
-See [the edits](remaining.txt), [original actions](remaining_actions.txt)
-and [vector runs](vectors.txt).
+Compare [relative_gaps.coda](modules/relative_gaps.coda) with [relative_gaps_less.coda](modules/relative_gaps_less.coda) (`ahead abreast`), [edits](remaining.txt), [remaining_actions.txt](remaining_actions.txt), and [vectors.txt](vectors.txt):
 
-- In `separate` the addresses are `8*x` and `9*x + 16` for x in 0..127.
-  They stay at least sixteen bytes apart. In `later` the gap can
-  be as small as four bytes. Keep one guard for the forward order and
-  in `prior` one for the reverse. At an offset of -1 the gap can cross
-  zero. Keep both directions.
-- For stream i in `shared` the start is `(24 + i)*x + 16*i + i*i`.
-  Consecutive streams are at least seventeen bytes apart. No pair
-  needs a test. Run 1,024 turns at x = 0 and 127. The returned first
-  word must be 1 at both ends.
-- For x in 0..3, `shorter` has x + 4 rounds and `down` has 7 - x.
-  Neither reaches eight. Keep a copy for x + 5 in `longer`. At most
-  three rounds reach the early exit test of `stop`.
+- `separate` (`8*x` vs. `9*x + 16`, `x ∈ 0..127`, gap `≥ 16`); `later` (min gap 4 -> forward guard); `prior` (reverse guard); offset `-1` crosses zero -> both guards.
+- `shared` (stream `i` starts at `(24 + i)*x + 16*i + i*i`, consecutive gap `≥ 17`, no tests; 1,024 turns at `x = 0` and `127` return first word `1`).
+- For `x ∈ 0..3`, `shorter` (`x + 4`) and `down` (`7 - x`) drop copies, `longer` (`x + 5`) keeps one, and `stop` reaches early exit in `≤ 3` rounds.
 
 ## Bounded addresses
 
-Compare [bounded_lanes](modules/bounded_lanes.coda) before and
-[after](modules/bounded_lanes_less.coda) `abreast`. See the
-[pass requests](remaining.txt), [actions](remaining_actions.txt)
-and [vector runs](vectors.txt). For every pair of sampled intervals
-[distances.lyr](distances.lyr) shifts one interval by each distance
-from 1 to 17 and checks intersection on the circle.
+Compare [bounded_lanes.coda](modules/bounded_lanes.coda) and [bounded_lanes_less.coda](modules/bounded_lanes_less.coda) (`abreast`), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), and [vectors.txt](vectors.txt). [distances.lyr](distances.lyr) checks circle intersection for shifts `1..17`.
 
-- In `apart` the least gap is 16. Moving the second stream back one
-  byte needs a test. In `touch` the greatest gap is zero.
-- In `forward` the gap can be 0..14. Even with both orders only
-  the forward test remains. In `reverse` keep the other direction.
-  In `wrap` the first address can approach 2^32 from below and the
-  second from above zero. The gap is always in 1..15, so keep only
-  the scalar loop. Starting at −22 admits 15 through 29 and needs a
-  test. Starting at −23 admits 16 through 30 and needs none.
-- For `unknown` with inputs 19 and 0, the addresses are 18 and 23.
-  The byte 9 moves five bytes per overlapping copy and reaches byte
-  58. The load at 55 reads 9 in its high byte.
-- In `bands` the eleven streams start in separate 128-byte intervals
-  spaced 4,096 bytes apart. None of the 55 pairs needs a test. Run
-  1,024 turns with inputs i for i from 0 through 10. The word 160
-  bytes after the first start must be 1. With four turns it stays zero.
+- `apart` (min gap 16; `-1` byte needs test), `touch` (max gap 0), `forward` (gap `0..14`, forward test only), `reverse` (reverse test only).
+- `wrap`: gap always in `1..15` -> scalar only; starting at `-22` (`15..29`) needs a test; `-23` (`16..30`) needs none.
+- `unknown` (`19, 0` -> addresses `18, 23`): byte `9` moves 5 bytes per overlapping copy to byte 58; load at 55 reads `9` in its high byte.
+- `bands`: 11 streams in 128-byte intervals spaced 4,096 bytes apart (0 of 55 pairs need tests); 1,024 turns with `0..10` give word `1` at `+160` bytes (`0` for 4 turns).
 
 ## Masked addresses
 
-Compare [masked_lanes](modules/masked_lanes.coda) and the
-[rewritten loops](modules/masked_lanes_less.coda). Check both the scalar
-rows in [flat.txt](flat.txt) and the vector rows in [vectors.txt](vectors.txt).
-
-In `aligned` both addresses have four clear low bits. In `shared`
-only two are clear but the difference of the scales is four. In
-`tagged` the starts are 16 bytes apart modulo 32 even though both
-low fields are 31. All three loops can drop the overlap test. In
-`near` the unsafe gap of four bytes must still copy 9 along the array.
-In `difference` the result is four times a word ending in binary
-`11`, so its low four bits give 12.
-
-In `many` alignment rules out all 55 hazards. Giving the fifth
-address only two clear bits restores ten tests. For timing, export
-just `many` and compare before and after `ranges dead abreast`.
-Pass 1024 turns and eleven addresses `4097*i` for i from 0 through
-10. The result must be 1. With addresses i instead, all eleven stores
-write the same location each round and the result must be 11. Check
-short runs separately. Four turns take the scalar path.
+Compare [masked_lanes.coda](modules/masked_lanes.coda) and [masked_lanes_less.coda](modules/masked_lanes_less.coda) on [flat.txt](flat.txt) and [vectors.txt](vectors.txt). `aligned` (4 clear low bits), `shared` (2 clear bits, scale diff 4), and `tagged` (16 bytes apart mod 32 despite low fields 31) drop overlap tests; `near` (gap 4) still carries `9`; `difference` (`4 * (...11)`) has low 4 bits `12`. In `many`, alignment drops all 55 hazards (2 clear bits on address 5 restores 10 tests); timing exports `many` alone (`ranges dead abreast`), 1,024 turns with `4097*i` (`i = 0..10`) -> `1`, with `i` -> `11` (4 turns take scalar path).
 
 ## Shared tests
 
-[Lane tests](modules/lane_tests.coda) checks the run-time guards that
-[abreast](../../../../coda/graph/vectors.md#loops-in-lanes) puts in front
-of a loop. In `copies` the two corresponding pairs have the same distance.
-Moving one destination by four bytes needs another test. In `orders` the
-last store puts both directions at risk for the second pair. With inputs
-`16 4 0` keeping just the first direction gives 5 instead of 4.
-In `clash` distances 16,384 apart have the same hash.
-Dropping the second test gives 3
-instead of 1 for `16 16384 4`.
+[lane_tests.coda](modules/lane_tests.coda) tests run-time guards from [`abreast`](../../../../coda/graph/vectors.md#loops-in-lanes) on [flat.txt](flat.txt) and [vectors.txt](vectors.txt) (`through_passes` in [requests.lyr](requests.lyr) keeps vectorization separate): `copies` shares one distance (`+4` bytes needs another test); `orders` tests both directions on pair 2 (`16 4 0` gives `4`, vs. `5` if first only); `clash` separates distances `16,384` apart sharing a hash (`16 16384 4` gives `1`, vs. `3` if dropped). In `forty`, the last pair duplicates `(194 - 185)*x = (185 - 176)*x` on a full table (`117 -> 118` yields 41 distinct tests -> scalar, like `independent` with 55).
 
-Run the same requests on the [original](flat.txt) and
-[vectorized](vectors.txt) modules. The usual sequence in
-[through_passes](requests.lyr) leaves vectorization to a separate pass.
-
-In `forty` the last pair has the same gap as an earlier pair,
-`(194 - 185) * x = (185 - 176) * x`. The table is already full.
-Changing the earlier multiplier 117 to 118 gives 41 distinct tests.
-Keep that loop scalar, as well as `independent` with 55 distinct tests.
-
-In [directions](modules/directions.coda) the first two stores of
-`facing` need a test of `y - x`. The last two need `x - y`. Check
-both orders in [one test](modules/directions_less.coda). Keeping just
-the first would give 6 instead of 5 for `16 4 0`. Moving the fourth
-address by four bytes needs a separate test.
-
-The 16 streams of `zigzag` give 41 different signed gaps to test.
-Pairing opposites leaves 20 tests of both orders and one of a single
-order. A multiplier of 94 in place of 24 leaves enough extra tests
-to exceed the limit on code growth. Only `facing` then changes.
+In [directions.coda](modules/directions.coda) ([directions_less.coda](modules/directions_less.coda)), `facing` combines `y - x` and `x - y` into one bidirectional test (`16 4 0` gives `5`, vs. `6` if one-way; `+4` on 4th address needs a separate test). `zigzag` (16 streams, 41 signed gaps) pairs opposites into 20 bidirectional + 1 single test; replacing multiplier `24` with `94` exceeds code-growth limit so only `facing` changes.
 
 ## Equal starts
 
-In [in_place](modules/in_place.coda) the two inputs of `together`
-start at the same address. The second load sees the first store.
-The last word of 17 rounds is 4, including the scalar tail.
-[The vector loop](modules/in_place_less.coda) needs no distance test.
-In `update` and `wide` the addresses come from separate arguments.
-Use the vector loop at equal starts but keep the scalar loop for
-distances of one word in either direction.
-
-With zeroed memory, `update 17 0 0` writes 7 over 1 before it reads
-the word back and adds 2. Moving the second address forward by four
-bytes carries each increment into the next round, so the last result
-is 19. Moving the first address forward instead lets the last round
-overwrite the result of the previous one with 1.
+In [in_place.coda](modules/in_place.coda) ([in_place_less.coda](modules/in_place_less.coda)), `together` starts both inputs equal (17 rounds -> last word `4`, no distance test). `update` and `wide` use the vector loop at equal starts and scalar for `±4`-byte gaps: on zeroed memory, `update 17 0 0` writes `7` over `1` then adds `2`; `+4` on arg 2 carries increments to `19`; `+4` on arg 1 overwrites with `1`.
 
 ## Path differences
 
-In [guarded](modules/path_differences.coda), compute `9*x + 16` and `8*x`
-before testing `x < 8`. On the true edge the difference lies in 16 through
-23. The [rewrite](modules/path_differences_less.coda) keeps the other
-test. There, 8 traps and −1 returns −1. Increasing the limit to 9 or
-lowering the second limit to 23 in [bounds.txt](bounds.txt) requires
-both tests.
-
-Joining 0 and 7 gives the same bound. So does subtracting products with
-scales 0x80000000 and 0x7fffffff and adding 16. With scales 8 and 9
-in `negative`, the result is `7 - (x & 7)`. In `split`, subtracting from
-6 can reach 0xffffffff. In `independent`, equal intervals still allow
-different inputs. Check both answers in [arithmetic.txt](arithmetic.txt).
-
-In `loop` the seed increases by 16 plus its bottom three bits. After
-three rounds these bits are zero. Compare [instruction counts](steps.txt)
-for zero, seven and eight rounds. To time the removed test, export only
-`loop`, run the usual passes and call it with 8,388,607 and varying seeds.
+In [path_differences.coda](modules/path_differences.coda) ([path_differences_less.coda](modules/path_differences_less.coda), [bounds.txt](bounds.txt), [arithmetic.txt](arithmetic.txt)), `guarded` computes `9*x + 16` and `8*x` before `x < 8`, proving diff in `16..23` (`8` traps, `-1` returns `-1`; limit `9` or second limit `23` keeps both tests). Joining `0` and `7` or subtracting scales `0x80000000` and `0x7fffffff` (`+16`) gives the same bound; `negative` (scales `8, 9`) gives `7 - (x & 7)`; `split` (`6 - ...`) reaches `0xffffffff`; `independent` keeps distinct inputs. In `loop`, seed adds `16 + (seed & 7)` (low 3 bits clear after 3 rounds; compare [steps.txt](steps.txt) at 0, 7, 8 rounds; time by exporting `loop` with `8,388,607`).
 
 ## Recovered bases
 
-In the loop above, [share](../../../../coda/graph/shorter.md#recovering-a-base)
-turns `(9*x + 16) - 8*x` into `x + 16`. This leaves the same test for
-`ranges` to remove. The two products and the subtraction disappear.
-Check the same seven and eight rounds in [steps.txt](steps.txt).
-
-In [recovered_bases](modules/recovered_bases.coda), `root` asks twice
-for the same difference with offset zero. The [result](modules/recovered_bases_less.coda)
-uses the original input twice. The scales in `back` are −1 and −2.
-In `part`, keep the division and its trap. In `live` both operands
-have other readers. The [edits](bounds.txt) remove either extra read
-and test both signs of 4095 and 4096. In `wide`, the scales differ by
-2^32 + 1, so the high half changes from 1 to 4 when the low half is 3.
-Check the two halves in [arithmetic.txt](arithmetic.txt).
+[`share`](../../../../coda/graph/shorter.md#recovering-a-base) rewrites `(9*x + 16) - 8*x` to `x + 16`, removing both products and the subtraction (check 7 and 8 rounds in [steps.txt](steps.txt)). In [recovered_bases.coda](modules/recovered_bases.coda) ([recovered_bases_less.coda](modules/recovered_bases_less.coda), [bounds.txt](bounds.txt), [arithmetic.txt](arithmetic.txt)), `root` reuses the original input twice; `back` uses scales `-1, -2`; `part` keeps division/trap; `live` tests extra readers and `±4095, ±4096`; `wide` (scale diff `2^32 + 1`) shifts high half from `1` to `4` when low half is `3`.
 
 ## Entry turns
 
-In [rise](modules/entry_turns.coda), `x` is between 0 and 7. From
-`8*x` to `9*x + 4` the distance is 4 through 11. Stepping by 3 takes
-two through four turns. The last load is at most at byte 12 and the
-exit index is at least 8. In `fall` the inclusive distance is `12 - x`.
-Stepping down by 2 takes three through six turns. The
-[rewrite](modules/entry_turns_less.coda) drops both checks in each
-function. Tightening either by one in [bounds.txt](bounds.txt) keeps it.
-
-The positive part of `3 - x` in `split` ends at 3. In `closed`, the
-comparison includes the endpoint and the bound is 4. In `wrapped`, the
-modular gap is 9 through 16, but at zero the seed is −8 and the limit
-is 1. The exit check must still trap. In `overflow 7`, stepping from
-−8 to −1 by 2 wraps and enters the body a fifth time. In `other` the
-two variables can differ. See [calls](remaining_actions.txt) and
-[instruction counts](steps.txt).
-
-[distances.lyr](distances.lyr) checks the four corners of each pair
-of sampled intervals with steps 1 through 17. Use a short arc containing
-the actual gap. Check the overshoot and turn count by quotient and
-remainder, including zero when the loop skips its body.
+In [entry_turns.coda](modules/entry_turns.coda) ([entry_turns_less.coda](modules/entry_turns_less.coda), [bounds.txt](bounds.txt), [remaining_actions.txt](remaining_actions.txt), [steps.txt](steps.txt)), `rise` (`x ∈ 0..7`, `8*x` to `9*x + 4`, diff `4..11`, step 3 -> 2–4 turns; last load `≤ 12`, exit `≥ 8`) and `fall` (inclusive `12 - x`, step `-2` -> 3–6 turns) drop both checks (tightening by 1 keeps them). `split` (`3 - x` ends at 3), `closed` (inclusive -> 4), `wrapped` (gap `9..16`, at `x = 0` seed `-8` to limit `1` traps on exit), `overflow 7` (`-8` to `-1` by 2 wraps -> 5th body visit), and `other` (independent). [distances.lyr](distances.lyr) checks 4 corners of sampled interval pairs for steps `1..17` (including 0 turns).
 
 ## Unavoidable dependences
 
-In [tight](modules/blocked_pairs.coda) the starts are `8*x` and `10*x + 1`
-with x between 0 and 7. Their gap is always in 1..15. Even though the
-individual intervals overlap, the vector test always fails. Moving the
-second start by one in either direction admits 0 or 16. Keep both
-copies in `alias` and `edge`.
-
-In `odd`, both orders matter. The gap `2*x - 7` crosses zero but is
-always odd. Adding one makes equality possible in `equal`. In `reverse`
-the gap is in −15..−1. In `bands`, two independent inputs give 0..7 and
-8..15. Moving the second interval up by one admits 16 in `loose`.
-Compare [the four remaining copies](modules/blocked_pairs_less.coda)
-and [the edits](remaining.txt). Run the [original](remaining_actions.txt)
-and [rewritten](vectors.txt) functions with the same overlapping words.
-
-[distances.lyr](distances.lyr) checks both shifted windows for four
-orientations of 3,025 pairs of sample intervals. In each of the 24,200
-cases, walk the two arcs until a difference lies outside the window
-or every pair of words has been checked.
+In [blocked_pairs.coda](modules/blocked_pairs.coda) ([blocked_pairs_less.coda](modules/blocked_pairs_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)), `tight` (`8*x` vs. `10*x + 1`, `x ∈ 0..7`, gap `1..15`) always fails the vector test -> scalar (`alias` and `edge` shift by `±1` admitting `0` or `16` and keep copies). `odd` (`2*x - 7` crosses 0, always odd -> scalar; `equal` adds 1), `reverse` (gap `-15..-1`), `bands` (`0..7` vs. `8..15` -> scalar; `loose` shifts `+1` admitting `16`). [distances.lyr](distances.lyr) checks 4 orientations of 3,025 interval pairs (24,200 cases).
 
 ## Strided gaps
 
-In [apart](modules/spaced_gaps.coda) the starts are `8*x + 16` and
-`41*x` with x in 0..7. The gap `33*x - 16` jumps from −16 to 17.
-Neither direction needs a test in the [rewrite](modules/spaced_gaps_less.coda).
-Replacing 41 by 39 admits 15 in `near`. Keep only the forward test.
-Exchange the addresses in `back` and `close`. In `same`, consecutive
-gaps are 0 and 17. In `fixed`, the first start is always 16.
+In [spaced_gaps.coda](modules/spaced_gaps.coda) ([spaced_gaps_less.coda](modules/spaced_gaps_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)), `apart` (`8*x + 16` vs. `41*x`, `x ∈ 0..7`, gap `33*x - 16` jumps `-16` to `17`) needs no test; `near` (scale `39` admits `15`) keeps forward test; `back`/`close` swap addresses; `same` (gaps `0, 17`); `fixed` (start `16`). `wide` (gap `(2^30 + 3)*x`: overflows width; at `x = 4`, gap `12` carries word 36 bytes; no `-15..-1` -> forward test only; masking to low 2 bits in [remaining.txt](remaining.txt) gives only gap `0`; check trap at `x = 1`).
 
-In `wide` the gap is `(2^30 + 3)*x`. Its width overflows. At x = 4
-the gap is 12, so three copies carry the initial word 36 bytes forward.
-No gap in −15..−1 occurs, so the [test](modules/spaced_gaps_less.coda)
-only needs the forward direction. With just the low two bits of x
-in [this edit](remaining.txt), the width fits and the only small gap
-is zero. Check the [original](remaining_actions.txt) and [rewritten](vectors.txt)
-functions, including the trap at x = 1.
-
-Suite 52 runs [distances.lyr](distances.lyr) twice to give each group
-its own step budget. Empty input checks pairs of intervals from
-[the same endpoints](samples.lyr) as [bounds.lyr](bounds.lyr).
-The byte `a` checks affine extrema, exit steps, [wrapped gaps](#wrapped-gaps)
-and [independent strides](#independent-strides).
-Empty input also checks 282,880 progressions starting at −64 through 63
-with magnitudes 0 through 64 in both directions and 1 through 17 steps.
-Compare the test for 1..15 with direct enumeration, including the start.
+Suite 52 runs [distances.lyr](distances.lyr) twice: empty input checks interval pairs from [samples.lyr](samples.lyr) plus 282,880 progressions (starts `-64..63`, magnitudes `0..64` both directions, steps `1..17`) against `1..15`; byte `a` checks affine extrema, exit steps, [wrapped gaps](#wrapped-gaps), and [independent strides](#independent-strides).
 
 ## Trip peaks
 
-Run `ahead abreast` on [trip_peaks](modules/trip_peaks.coda). The
-[result](modules/trip_peaks_less.coda) keeps five of the ten copies.
-Compare [the edits](remaining.txt), [original calls](remaining_actions.txt)
-and [rewritten calls](vectors.txt).
-
-In `fall` the start is `-7*x` and the limit is `7 - 8*x` for x in
-0..15. At most seven rounds run. In `rise` only x = 0 enters, from
-zero to seven. A limit of eight in `edge` justifies a copy. With an
-early exit, three rounds in `early` are too few but four in `late`
-suffice. In `high`, shifting the base interval −16..−1 to start at
-zero gives the same two expressions as in `rise`.
-
-In `middle`, from `2*x - 8` to `x + 4`, neither endpoint enters.
-At x = 4 the first expression wraps to zero and eight rounds run.
-In `before`, from `6 - 2*x` to `11 - x` for x in 0..7, the maximum
-is eight at x = 3, just before the wrap. Reducing either limit by
-one drops the copy.
-
-In `even`, doubling the two scales gives 4 and 0 modulo 2^32.
-Even inputs take at most seven rounds and odd inputs at most five.
-In `twice`, the doubled steps still span more than a word. Keep
-the copy. [distances.lyr](distances.lyr) compares the maximum with
-repeated addition for all 10,000 combinations of two scales and two
-offsets from the ten endpoints at widths 0..17, giving 180,000 cases.
+`ahead abreast` on [trip_peaks.coda](modules/trip_peaks.coda) ([trip_peaks_less.coda](modules/trip_peaks_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)) keeps 5 of 10 copies: `fall` (`-7*x` to `7 - 8*x`, `x ∈ 0..15`, `≤ 7` rounds), `rise` (only `x = 0` enters, `0..7`; `edge` limit 8 keeps copy), `early` (`≤ 3` rounds) vs. `late` (4 keeps copy), `high` (shifts `-16..-1` to `0`), `middle` (`2*x - 8` to `x + 4`, wraps to 0 at `x = 4` -> 8 rounds), `before` (`6 - 2*x` to `11 - x`, `x ∈ 0..7`, max 8 at `x = 3`; `-1` drops copy), `even` (doubled scales `4, 0 mod 2^32`, `≤ 7` even / `≤ 5` odd), `twice` (spans `> 1` word -> keeps copy). [distances.lyr](distances.lyr) tests 10,000 scale/offset pairs across widths `0..17` (180,000 cases).
 
 ## Ordered trip bounds
 
-Run `ranges dead` on [peak_turns](modules/peak_turns.coda). Compare the
-[result](modules/peak_turns_less.coda), [edits](remaining.txt),
-[calls](remaining_actions.txt) and [instruction counts](steps.txt).
-Each loop checks the number of visits in its body and again on exit.
-
-In `rise`, x is in 0..15. The distance from −x to 2x + 7 modulo 2^32
-is 3x + 7. Only x = 0 enters, so the greatest positive distance in
-unsigned order is seven. The same bound works in reverse for `down`.
-For an inclusive test, advance the limit by one in the direction of
-travel before comparing the two words, as in `closed` and `below`.
-With a step of three, `steps` makes at most three visits.
-
-In `alternate`, odd inputs skip the loop. Even inputs enter with a
-gap of 3x + 7, at most 49 at x = 14. In `wide` the arc of the difference
-covers the whole word but the greatest positive distance is seven.
-In `skip` no input enters. Keep zero as the lower count and use one as
-the upper bound because zero there would discard the proof.
-
-Two checks must still trap. With independent inputs 0 and 1 the loop
-in `independent` tries to visit an eighth time. With x = 0 in `unsafe`
-the counter goes from 7 to 5, 3, 1, then wraps. The positive distance
-alone cannot prove the exit step fits. [distances.lyr](distances.lyr)
-checks both a short arc and the whole circle against quotient and
-remainder when the exit is known to fit.
+`ranges dead` on [peak_turns.coda](modules/peak_turns.coda) ([peak_turns_less.coda](modules/peak_turns_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [steps.txt](steps.txt)): `rise` (`x ∈ 0..15`, `-x` to `2x + 7`, diff `3x + 7`, only `x = 0` enters -> max 7), `down` (reverse), `closed`/`below` (inclusive, advance limit by 1), `steps` (step 3 -> `≤ 3` visits), `alternate` (even inputs only, gap `≤ 49` at `x = 14`), `wide` (arc covers word, max positive diff 7), `skip` (0 entries -> bounds `[0, 1]` because upper 0 discards proof). Traps kept: `independent` (`0, 1` reaches visit 8), `unsafe` (`x = 0`: `7 -> 5 -> 3 -> 1` wraps). [distances.lyr](distances.lyr) verifies short-arc and whole-circle quotient/remainder counts when exit fits.
 
 ## Exit residues
 
-Run `ranges dead` on [aligned_turns](modules/aligned_turns.coda).
-Compare the [result](modules/aligned_turns_less.coda), [edits](remaining.txt),
-[calls](remaining_actions.txt) and [instruction counts](steps.txt).
-
-In `rise`, take x in 0..15. The gap from x − 24 to 3x − 46 is even
-whenever the body runs. Both endpoints can be odd or even. Pairing the
-least seed with the greatest limit gives an odd distance, but no such
-pair occurs. A step of two lands exactly on the limit even at the
-greatest word. The same reasoning works down to zero in `down`. Adjust
-the inclusive limits in `closed` and `below` before taking the residue.
-
-With step four in `spare`, every positive gap is three modulo four.
-The exit needs one spare unit. With step six in `six`, an even gap
-allows overshoots of zero, two or four. At x = 15 the gap is eight and
-the last step uses all four spare units. The low bits can come from a
-mask in `masked`, from two independent even scales in `separate` or
-from the odd seed and constant limit in `literal`.
-
-At x = 15 in `unsafe`, stepping by two across a gap of seven wraps and
-the fifth visit traps. In `short` a gap of six with step four needs two
-spare units but only one is available. The third visit must trap.
-
-[distances.lyr](distances.lyr) tests steps 1..64 against all residues
-modulo 1, 2, 4, 8, 16, 32 and 64. For each of the 8,128 combinations,
-enumerate a full cycle of remainders and check the greatest overshoot.
-Place the limit where exactly that much space remains, then try one unit
-less when the overshoot is positive. Also check steps 2^31 and 2^32 − 2.
+`ranges dead` on [aligned_turns.coda](modules/aligned_turns.coda) ([aligned_turns_less.coda](modules/aligned_turns_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [steps.txt](steps.txt)): `rise` (`x ∈ 0..15`, `x - 24` to `3x - 46`, always even -> step 2 lands exactly even at max word), `down` (to 0), `closed`/`below` (adjust inclusive limit first), `spare` (step 4, gap `3 mod 4`, needs 1 spare unit), `six` (step 6, even gap -> overshoots `0, 2, 4`; at `x = 15`, gap 8 uses all 4 spare units), `masked`, `separate`, `literal`. Traps kept: `unsafe` (`x = 15`, step 2 across gap 7 wraps -> visit 5 traps), `short` (gap 6, step 4 needs 2 spare units, has 1 -> visit 3 traps). [distances.lyr](distances.lyr) tests steps `1..64` against residues mod `1..64` (8,128 combinations, exact and `-1` spare) plus steps `2^31` and `2^32 - 2`.
 
 ## Unsigned order
 
-Run `ranges dead` on [word_order](modules/word_order.coda). Compare
-[the result](modules/word_order_less.coda), [edits](remaining.txt),
-[calls](arithmetic.txt) and [instruction counts](steps.txt).
-
-For `a <u b`, take the positive part of the ordinary difference b − a
-after reducing each word. A minimum above zero proves the test true.
-A maximum of zero proves it false. Between consecutive wraps the
-ordinary difference is linear and its positive part is monotone.
-[distances.lyr](distances.lyr) checks both extrema by repeated addition
-on the 180,000 inputs used for [trip peaks](#trip-peaks). The maximum
-also bounds [scalar trip counts](#ordered-trip-bounds).
-
-In `tight`, 9x is below 8x + 8 for every x in 0..7. With 8x + 7 in
-`touch` the last input gives equality. The reverse test in `never`
-is always false. In `branch` both expressions predate the test on x.
-Only its true arm restricts x to 0..7. In `upper`, x is in −7..−1 on
-that arm. The edits also compare each expression with a literal.
-
-In `wrap` the two words alternate between the lower and upper halves
-together. In `jump` they separate at x = 2. In `middle` the comparison
-of 2x − 12 with x − 8 succeeds at both ends of 0..7 but fails at 4
-and 5. Keep the comparisons of independent bases and of x + 1 with
-x + 2 for unrestricted x. In `loop`, each visit restricts x to 0..7,
-so 8x is below 9x + 16. The trap and both products disappear.
+`ranges dead` on [word_order.coda](modules/word_order.coda) ([word_order_less.coda](modules/word_order_less.coda), [remaining.txt](remaining.txt), [arithmetic.txt](arithmetic.txt), [steps.txt](steps.txt)): for `a <u b`, min positive part of `b - a > 0` proves true, max `0` proves false ([distances.lyr](distances.lyr) checks both extrema on the 180,000 [trip-peak](#trip-peaks) inputs; max also bounds [scalar trips](#ordered-trip-bounds)). `tight` (`9x < 8x + 8` on `0..7`), `touch` (`8x + 7` ties at 7), `never` (false), `branch` (true arm restricts `0..7`), `upper` (`-7..-1`; edits also compare literals), `wrap` (both alternate halves together), `jump` (split at `x = 2`), `middle` (`2x - 12` vs. `x - 8` fails at `4, 5`), independent/`x + 1 < x + 2` kept, `loop` (`8x < 9x + 16` drops trap and products).
 
 ## Minimum trip counts
 
-Run `ranges dead` on [least_turns](modules/least_turns.coda). Check
-[the result](modules/least_turns_less.coda), [edits](remaining.txt),
-[calls](remaining_actions.txt) and [instruction counts](steps.txt).
-After proving the [exit fits](#exit-residues), use both extrema from
-[unsigned order](#unsigned-order) to tighten the [counts](#ordered-trip-bounds).
-
-In `rise` the seed is 7x − 28 and the limit is 8x − 26 for x in 0..15.
-Both wrap between x = 3 and x = 4. The gap stays positive at x + 2, so
-the exit count is in 2..17 even though the seed and limit intervals
-overlap. Reverse the direction in `down`, include the endpoint in
-`closed` and `below`, and round up to 1..9 visits in `stride`.
-
-In `alternate` the gap is x + 7 on both parities. In `wide` the modular
-arc covers the whole word. Even inputs have a gap of 2^31 + 7 and odd
-inputs a gap of seven. With a step of 2^30 there are three visits or one.
-
-Keep the exit checks when the bases are independent or the loop can
-skip its body. At x = 3 in `miss` the limit has already wrapped but
-the seed has not. At odd inputs in `touch` both words are equal.
-[distances.lyr](distances.lyr) supplies the exact distance at each corner
-where the exit is known to fit. A short arc and the whole circle must
-give the same exact count. An upper distance alone must allow that count.
+`ranges dead` on [least_turns.coda](modules/least_turns.coda) ([least_turns_less.coda](modules/least_turns_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [steps.txt](steps.txt)) combines [exit fits](#exit-residues) and both [unsigned-order](#unsigned-order) extrema to tighten [counts](#ordered-trip-bounds): `rise` (`7x - 28` to `8x - 26`, `x ∈ 0..15`, both wrap between 3 and 4, gap `x + 2` -> exit in `2..17`), `down`, `closed`/`below`, `stride` (`1..9`), `alternate` (gap `x + 7`), `wide` (even `2^31 + 7`, odd `7`, step `2^30` -> 3 or 1 visits). Exit checks stay for independent bases, `miss` (`x = 3`: limit wrapped, seed not), and `touch` (equal at odd inputs). [distances.lyr](distances.lyr) checks exact corner counts on short arc vs. whole circle.
 
 ## Wrapped gaps
 
-In [apart](modules/wrapped_gaps.coda) the starts differ by
-`(9 - 2^31)*x` for x in 0..7. Odd inputs land far apart. Even inputs
-give 0, 18, 36 or 54. Neither order can give a gap of 1..15 bytes.
-The [copy](modules/wrapped_gaps_less.coda) needs no distance test.
-In `near` the coefficient is two less. At x = 2, a gap of 14
-propagates the input word to offset 28. Keep that order. Exchange
-the addresses in `back` and `close`. Use an even scale in `even`,
-a constant start in `fixed` and inputs −8..−1 in `high`.
-
-In `last`, the last input reaches a gap of 3 since
-`7 * 613566757 = 2^32 + 3`. In `miss`, raising the scale by two
-gives 17 instead. [Edits](remaining.txt) shorten the interval,
-put the gap exactly at 16 and allow both orders by shifting one start.
-Compare [scalar](remaining_actions.txt) and [lane](vectors.txt) results,
-including out-of-bounds traps.
-
-For each width 0..17, [distances.lyr](distances.lyr) enumerates the
-two orders with 64 scales near a half, third, quarter or seventh of
-the modulus and offsets −16..15. Check six whole-word inputs separately
-where the period alone determines the reachable offsets.
+In [wrapped_gaps.coda](modules/wrapped_gaps.coda) ([wrapped_gaps_less.coda](modules/wrapped_gaps_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)), `apart` (`(9 - 2^31)*x`, `x ∈ 0..7`: even gaps `0, 18, 36, 54`, odd far apart -> no test), `near` (coeff `-2`: gap 14 at `x = 2` -> forward test), `back`/`close`, `even`, `fixed`, `high` (`-8..-1`), `last` (`7 * 613566757 = 2^32 + 3` -> gap 3), `miss` (scale `+2` -> 17). [distances.lyr](distances.lyr) checks widths `0..17` with 64 scales near `1/2, 1/3, 1/4, 1/7` of modulus, offsets `-16..15`, and 6 whole-word period inputs.
 
 ## Independent strides
 
-In [apart](modules/separate_steps.coda) one start is in 32..38 and
-the other takes eight values starting at 16, spaced 38 bytes apart.
-The second start can be 16 or 54 but nothing between them. The
-minimum gap of 16 allows a [copy](modules/separate_steps_less.coda)
-without a distance test. A spacing of 37 in `near` admits 53.
-With the other start at 38 the gap is 15, so the copy must test
-the forward direction. Exchange the streams in `back` and `close`.
-
-In `fall` the larger range counts down from 54. In `cross` it starts
-at −1 and crosses zero. In `high` the first start uses a mask that
-forces the high bits. In `over` the product wraps more than once.
-Input 4 gives 48, only ten bytes above 38. In `almost` both arcs
-are wide enough to overflow the enlarged window. Keep both orders
-in these last two functions. Check [edits](remaining.txt) on each
-side of the 16-byte boundary and compare [original](remaining_actions.txt)
-and [rewritten](vectors.txt) runs including traps.
-
-[distances.lyr](distances.lyr) compares both orders against all pairs
-from a dense interval of width 0..15 and four addresses starting in
-−40..23 with a spacing of 1..40. A separate check makes the enlarged
-window exactly 2^32 bytes wide.
+In [separate_steps.coda](modules/separate_steps.coda) ([separate_steps_less.coda](modules/separate_steps_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)), `apart` (`32..38` vs. 8 values from 16 spaced by 38: `16` or `54`, gap `≥ 16` -> no test); `near` (spacing 37 admits `53`, gap `15` -> forward test); `back`/`close`; `fall` (down from 54); `cross` (from `-1` across 0); `high` (forced high bits); `over` (multi-wrap, input 4 -> `48`, gap `10`) and `almost` (enlarged window overflows) keep both orders. [distances.lyr](distances.lyr) checks dense widths `0..15` vs. 4 addresses from `-40..23` (spacing `1..40`) plus an exact `2^32`-byte window.
 
 ## Stepped inputs
 
-Let K be 2^30. In [short](modules/stepped_turns.coda) the input x is
-masked with 60. Its values are 0, 4, …, 60, so K times x is zero
-modulo 2^32. The counter starts at `(K - 1)*x` and stops at
-`(K + 2)*x + 7`. At x = 0 it runs seven times. Otherwise the seed
-is already above the limit. The [result](modules/stepped_turns_less.coda)
-drops the check for fewer than seven earlier visits. In `loose`,
-mask 62 admits x = 2, where thirteen turns would be needed. The
-eighth visit must trap.
+With `K = 2^30`, [stepped_turns.coda](modules/stepped_turns.coda) ([stepped_turns_less.coda](modules/stepped_turns_less.coda), [remaining.txt](remaining.txt), [remaining_actions.txt](remaining_actions.txt), [steps.txt](steps.txt)) masks `x` with `60` (`K*x = 0 mod 2^32`): `short` runs `(K - 1)*x` to `(K + 2)*x + 7` (7 turns at `x = 0`, else skipped -> drops `< 7` check); `loose` (mask 62 admits `x = 2`, 13 turns -> 8th traps).
 
-- In `down` exchange seed and limit and count down. In `high` the
-  input is −61, −57, …, −1. The offsets compensate for the first
-  value so the same two expressions apply.
-- In `join` the two inputs are multiples of eight and those same values
-  plus four. Both keep the low two bits clear. Adding two instead
-  leaves only one bit clear in `either`. Keep its check.
-- In `path` use the limit of 64 only on the entering arm. Above
-  that limit the function returns −1.
-- In `rise` the two expressions reduce to `7*x - 112` and `8*x - 110`.
-  They both wrap between 12 and 16, so the difference x + 2 is
-  positive on every allowed input. Check the inclusive variant in
-  `closed`, and the comparison alone in `always`. In `miss` only the
-  upper expression has wrapped at 12. The loop skips and the check
-  after the loop traps.
-- In `gap` the modular difference reduces to x + 7. The largest
-  possible value is 67. [Change](remaining.txt) the strict bound
-  from 68 to 67 and the comparison must stay.
+- `down` (reverse), `high` (`-61, -57, ..., -1`), `join` (`8*k` and `8*k + 4` keep 2 clear bits; `either` `+2` leaves 1 -> keeps check), `path` (limit 64 on entering arm, else `-1`).
+- `rise` (`7*x - 112` to `8*x - 110`, both wrap between `12` and `16`, gap `x + 2 > 0`), `closed`, `always`; `miss` (only upper wraps at 12 -> loop skips, post-loop check traps).
+- `gap` (diff `x + 7 ≤ 67`; lowering strict bound `68 -> 67` keeps comparison).
 
-Compare [calls](remaining_actions.txt) and [instruction counts](steps.txt).
-[distances.lyr](distances.lyr) compares the arc and both unsigned
-extrema for 8,192 progressions with steps from 2 to 256, starting
-near zero or ending near the greatest word. It also checks that a
-mismatched lower bound cannot justify dropping intervening words.
+[distances.lyr](distances.lyr) checks 8,192 progressions (steps `2..256`, near 0 or max word) and mismatched lower bounds.
 
 ## Masked bases
 
-In [apart](modules/indexed_gaps.coda), x is masked with 28. The gap
-between the two starts is `5*x`. Its first positive value is 20, so
-the [copy](modules/indexed_gaps_less.coda) needs no test. With mask
-30 in `near`, x = 2 gives a gap of 10. The quotient in `dense` has
-the same endpoints 0 and 28 as `apart` but can also be 2. Keep both
-of these forward tests.
-
-Reverse the order in `back`, use a constant start in `fixed` and
-add half the modulus to the scale in `wrap`. In `high` the values
-−29, −25, …, −1 give gaps `5*(x + 1)` from −140 to zero, spaced by
-20. In `cross` the gap is `5*x - 32`. It reaches −12 and 8, so test
-both directions.
-
-The last four functions check the length test. As in the
-[stepped inputs](#stepped-inputs), `short` takes zero or seven turns. In
-`flat`, multiplying the masked base by 2^30 always gives zero.
-The limit is seven. Neither loop needs a copy. Keep one for `edge`
-where 2 is possible and for `eight` where the first input admits
-eight turns. See the [edits](bounds.txt), [original calls](remaining_actions.txt)
-and [vector calls](vectors.txt).
+In [indexed_gaps.coda](modules/indexed_gaps.coda) ([indexed_gaps_less.coda](modules/indexed_gaps_less.coda), [bounds.txt](bounds.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)), `apart` (`x & 28`, gap `5*x`, first positive `20` -> no test); `near` (`x & 30`, `x = 2` -> gap `10`) and `dense` (quotient admits `2`) keep forward tests; `back`, `fixed`, `wrap` (`+2^31`), `high` (`-29..-1` step 4 -> `5*(x + 1)` in `-140..0` step 20), `cross` (`5*x - 32` hits `-12, 8` -> both orders). Length tests (like [stepped inputs](#stepped-inputs)): `short` (0 or 7 turns) and `flat` (`2^30 * masked = 0`, limit 7) drop copies; `edge` (`2` possible) and `eight` (8 turns) keep them.
 
 ## Address steps
 
-In [apart](modules/address_steps.coda), x runs from 32 to 38 by two.
-The other start is `16 + 19*(b & 14)`. Its first two values are 16
-and 54, both at least 16 bytes from every x. The [copy](modules/address_steps_less.coda)
-needs no distance test. In `near` the scale is 18 and 52 can follow
-38 by 14. In `loose` the mask is 15 and 35 can be on either side of x.
-
-Reverse the order in `back` and the stride in `fall`. In `high`
-the base starts at −15 and advances by two. In `wrap` the scale is
-19 − 2^31 so the step is still 38. In `zero` it vanishes.
-In `mixed` the two masks agree but their inputs are independent.
-With inputs 2 and 0 the starts are 70 and 56. In `over` use 4 for b
-to reach 48 after wrapping. See the [edits](bounds.txt) and compare
-[scalar](remaining_actions.txt) and [vector](vectors.txt) calls.
-The [common stride](dependences.md#common-strides) rules out the
-forward direction in `mixed`.
+In [address_steps.coda](modules/address_steps.coda) ([address_steps_less.coda](modules/address_steps_less.coda), [bounds.txt](bounds.txt), [remaining_actions.txt](remaining_actions.txt), [vectors.txt](vectors.txt)), `apart` (`x ∈ 32..38` step 2 vs. `16 + 19*(b & 14)` -> `16, 54`, gap `≥ 16` -> no test); `near` (scale `18` -> `52`, gap `14`); `loose` (mask `15` -> `35` on either side); `back`, `fall`, `high` (`-15` step 2), `wrap` (`19 - 2^31`, step `38`), `zero`, `mixed` (matching masks, independent inputs: `2, 0` -> `70, 56`; [common stride](dependences.md#common-strides) drops forward order), and `over` (`b = 4` wraps to `48`).

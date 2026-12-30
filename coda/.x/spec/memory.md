@@ -1,122 +1,31 @@
 # Memory
 
-[Contents](README.md) · [Instructions](instructions.md) · [Types](types.md) ·
-[Verification](verification.md) · [Targets](machine.md)
+[Contents](README.md) · [Instructions](instructions.md) · [Types](types.md) · [Verification](verification.md) · [Targets](machine.md)
 
-Status: proposed. This page has the rules for memory, its order between threads, the
-stack and budgets. It replaces chapters 09, 11 and 12, and sections 5 to 8 of chapter 43
-where they are about memory.
+Status: proposed. Covers memory spaces, cross-thread ordering, stack capacity and budgets; replaces chapters 09, 11, 12 and memory parts of chapter 43 (sections 5–8).
 
-Flat memory, `enter`, `leave`, `room` and `spend` exist in the [graph package][graph]
-today. The [verifier](../../graph/owned.md) and the interpreter of the graph have sections 2
-to 7 and the shapes of [section 9](#9-pointers-in-memory), and so do `coda_asm` and
-`coda_dis`. No tool reads the forms of section 8. F1 to F4, M2 and M3 are steps of the
-[order of work](overview.md). What each form does stands in the
-[instruction tables](instructions.md#6-owned-memory).
+Flat memory, `enter`, `leave`, `room` and `spend` exist in [coda/graph][graph]. The [owned-memory verifier](../../graph/owned.md), interpreter, `coda_asm` and `coda_dis` implement sections 2–7 and [section 9](#9-pointers-in-memory) shapes; no tool implements section 8 yet. F1–F4, M2 and M3 refer to [overview.md](overview.md); instruction forms are in [instructions.md](instructions.md#6-owned-memory).
 
 ## 1. Two memories
 
-| | Flat memory | Owned memory |
+| Property | Flat memory (main) | Owned memory (proposed, F2) |
 | --- | --- | --- |
-| Exists | main | Proposed, step F2 |
-| Contents | One row of bytes from address 0 on | Separate objects |
-| Address | An `i32` word | A `ptr`. No instruction makes one from a word |
-| At the start | Every byte is 0 | The bytes of an object have no value |
-| Wrong access | Traps | The module is refused |
-| Who may access | Every function | Whoever holds a grant |
-| Cost of an access | A bounds check | Nothing beyond comparisons that the module itself has |
+| Model & address | Single zero-initialized byte array; `i32` offset | Separate uninitialized objects; `ptr` (no int->ptr) |
+| Access & safety | Any function; runtime bounds check -> trap | Requires matching grant; unproven access refused |
 
-The two are different spaces. An owned pointer is no flat address, and a flat access
-cannot reach an owned object. The number that `addr` gives is of no use to `ld32`.
-
-A first lowering should use flat memory. With the forms of step F0 and F3 it can hold
-all data of a Lyren program, also what [threads and C code](host.md) share. The
-[gaps](overview.md#10-what-is-missing-for-all-of-lyren) name the exceptions. Flat memory
-does not say who owns which bytes. So a pass cannot move a load past a store to other
-data, and every access is checked. Owned memory adds that knowledge.
-
-Data for which a proof is missing stays in flat memory
-([ADR-074](decisions.md#adr-074)). Nothing is checked at run time in its place: there is
-no table of objects, no bitmap of initialized bytes and no tag in a pointer.
+The two spaces are disjoint (`addr` cannot feed `ld32`). First lowerings use flat memory (steps F0/F3 cover nearly all Lyren data incl. [threads and C](host.md); exceptions in [gaps](overview.md#10-what-is-missing-for-all-of-lyren)). Data lacking static proofs stays in flat memory ([ADR-074](decisions.md#adr-074)) — owned memory adds zero runtime tables, bitmaps or pointer tags.
 
 ## 2. Objects
 
-An object is a range of bytes with a size, an alignment and a lifetime. A new object is
-different from every other one, also from an earlier one at the same address. A pointer
-to the earlier one does not become valid again.
-
-| Storage | How | It ends |
-| --- | --- | --- |
-| Heap | `alloc`. If the provider has no room, the second edge is taken | With `free` |
-| Frame | `slot`. The size is constant and part of the frame | With `free`, before the function leaves its frame |
-| Arena | Library code that divides one large object with `split` | A reset needs all parts merged again. `free` ends the whole |
-| Constants and globals | Flat memory, with [start data](host.md#12-data). Owned objects have [no form yet](instructions.md#12-open-points) | |
-| Storage of one thread | Foreign calls | As the foreign function says |
-| Device registers | A [mapping](#8-volatile-and-device-access) that the module declares | |
-
-A scope that is shorter than its function ends its slots with `free` where the scope
-ends. No function has to be split for this.
-
-### Pointers
-
-| Rule | Reason |
-| --- | --- |
-| A `ptr` is an address and the object that it came from. It can be copied | |
-| It gives no permission by itself. The permission is in the `state` | Two copies of a pointer would be two permissions |
-| `off` keeps the object and never checks. The address can lie outside of it. Only an access needs a proof | The end of an array is a useful pointer, and a bound is checked once |
-| There is no null pointer | `alloc` has a second edge, and `option` has a tag |
-| Pointers are compared by `addr`. Equal numbers do not mean the same object | An address is used again after `free` |
-| `addr` gives a word, and no instruction goes back | A word has no object, so nobody could check its use |
-
-`with_address p a` of [Lyren][l23] picks an address in the object of p. It is
-`offset p (a - address p)` behind a comparison of a with the bounds. If a foreign
-function returns such an address, the producer uses the pointer that it passed in as p.
-`map_address p f` is the same with `a = f (address p)`. The call of f happens once and
-keeps its effects, also when the comparison fails afterwards.
+Each object has size, alignment and unique identity (never conflated with an earlier freed object at the same address).
+- **Storage:** Heap (`alloc` with failure edge, ended by `free`), frame (`slot` of constant size, `free`d before frame exit — inner scopes `free` inline without splitting functions), arena (library `split`s one object, resets after merging all parts), constants/globals (flat [start data](host.md#12-data); owned globals [open](instructions.md#12-open-points)), TLS (foreign calls), device registers (declared [mapping](#8-volatile-and-device-access)).
+- **Pointers:** `ptr` carries address + object provenance, is copyable, holds no permission (permissions live in `state`), and is never null (`alloc` branches; `option` tags). `off` preserves provenance without checking (only accesses require proof). `addr` yields an integer for comparison (equal addresses do not prove same object) with no inverse. [Lyren][l23] `with_address p a` lowers to bounds-checked `offset p (a - address p)`; `map_address p f` evaluates `f (address p)` once, preserving effects even if the bounds check fails.
 
 ## 3. Grants, states and owners
 
-A **grant** says what may be done with one range of bytes of one object. A `state` is a
-set of grants. An `own` is the duty to end one object. Neither has a representation at
-run time.
+A **grant** authorizes a byte range of one object (`w` uninitialized writable; `rw` initialized read/write; `r` initialized read-only; `shared.r`/`shared.rw` initialized [atomic-only](#7-sharing-and-atomic-access)). `state` is a grant set; `own` is the linear duty to end an object; both erase at runtime. `alloc`/`slot` yield `w` for the whole object; writes promote written bytes to `rw`. Across all states, ranges never overlap (except `r` inputs during a [call](#6-lending-to-a-call)), proving non-aliasing without certificates.
 
-| Mode | Bytes | Allows |
-| --- | --- | --- |
-| `w` | Have no value yet | Writing |
-| `rw` | Have values | Reading and writing |
-| `r` | Have values | Reading |
-| shared | Have values | [Atomic access](#7-sharing-and-atomic-access) and nothing else |
-
-`alloc` and `slot` give a `w` grant for the whole object. A write turns its bytes into
-`rw`. This holds for exactly the bytes that were written.
-
-The ranges in all states together never overlap. `alloc` and `slot` give new bytes,
-`split` divides and `merge` refuses an overlap. So two grants are also the proof that
-two pointers do not reach the same bytes. No certificate is needed. The one exception
-is `r` in the inputs of a [call](#6-lending-to-a-call), where nobody can write.
-
-### Linear values
-
-`state` and `own` are [linear](types.md#51-linear-values): each path uses such a value
-exactly once. Each edge of a branch passes the same `state` on, since only one runs. No
-instruction ends a `state`. It goes to the caller with `return`, or to the callee of a
-tail call. An `own` ends with
-`free`, or it is passed on, also to a foreign function that releases the object.
-
-A second `free` uses an `own` twice, and a forgotten one never uses it. So both are
-refused, and a leak is an error too. `free` also needs grants to write, `w` or `rw`, for
-all bytes of the object. Two such grants never share a byte, so no part can still be in
-the hands of someone else, under any name. Grants to read are not enough, since two names
-may read [the same bytes](#two-names-for-the-same-bytes). A call of an import that takes an
-`own` can end the object too, so its list needs the same grants.
-
-`free` takes the pointer besides, since an `own` is nothing at run time. In a list of
-types an `own` names its pointer, its size and [what ends it](types.md#31-grants-in-a-type).
-`free` ends only objects of `alloc` and `slot`. The `own` of a `slot` never leaves its
-function, but its bytes can be lent.
-
-Instructions on one chain of states run in the order of the chain. A function without a
-`state` input cannot touch owned memory.
+`state` and `own` are [linear](types.md#51-linear-values) (used once per path; branch edges pass the same `state`). `state` exits via `return`/`tail`; `own` ends via `free` (or a releasing import), which also requires full `w`/`rw` write grants for the entire object (`r` is insufficient because aliases may exist). `free` also takes the pointer (since `own` is erased) and only ends `alloc`/`slot` objects (`slot` `own` never leaves its function). Instructions chained on one `state` execute in chain order; functions without `state` cannot touch owned memory.
 
 ```text
 coda 2 {
@@ -137,93 +46,33 @@ coda 2 {
 }
 ```
 
-The function stores its input in a new object of 8 bytes, reads it back and ends the
-object. It returns the tag 0 and the word, or the tag 1 for `fail oom`.
+(Returns `(0, val)` or `(1, 0)` on `fail oom`.)
 
 ## 4. What the verifier proves
 
-For each access the verifier follows the `state` to a grant. If one claim has no proof,
-the module is refused.
-
-| Claim | Proof |
-| --- | --- |
-| The object lives | Its `own` has not been used by `free` on this path |
-| The range is inside of the object and granted | The [rules below](#how-a-bound-is-shown) |
-| The bytes have values, for a read | The mode says so after the writes on every path |
-| The address is aligned | The alignment of the object and that of the offset. An access that may be unaligned says 1 |
-
-- A range of 0 bytes may begin at the end of an object, so `0 <= offset <= size`. For the
-  verifier the object still has to live, and an `alloc(0)` or `slot(0)` keeps a marker for
-  that in `state` until `free`.
-- An access to 0 bytes touches nothing. So it is correct at run time also if the object has
-  ended. The verifier cannot always see that: a caller that keeps the bytes from m to 8
-  does not know that m is 8, and that who got the rest could end the object.
-- `cpy_at` needs values in all bytes that it reads, also in the padding between fields.
-  A producer writes the padding first or copies the fields.
-- Every pattern of bits is a value of each scalar word or float access type. A tag or a
-  `bool` with an impossible number is a matter of the `?` that reads it. Reading a
-  `ptr` from memory requires pointer provenance tracking (step F4 shapes); raw integer
-  bits never become a `ptr`.
+Every access must prove from `state`: (1) object liveness (`own` not `free`d on path), (2) range in-bounds and granted ([rules below](#how-a-bound-is-shown)), (3) bytes initialized on all paths for reads, and (4) alignment from object + offset (or `1` if unaligned).
+- Zero-byte ranges allow `0 <= offset <= size` on a live object (`alloc(0)`/`slot(0)` keep a liveness marker until `free`). Zero-byte accesses touch nothing at runtime, though the verifier may lack proof that `m == 8`.
+- `cpy_at` requires all read bytes initialized (including padding). Any bit pattern is valid for scalar words/floats; reading a `ptr` requires provenance tracking (step F4 shapes), never raw integer bits.
 
 ### How a bound is shown
 
-These rules are all that the verifier has. They need no search, so two tools give the
-same answer.
+Deterministic, search-free rules so all verifiers agree:
 
 | Step | Rule |
 | --- | --- |
-| Sums | It writes a word as c + k₁·v₁ + k₂·v₂ and so on, with literals c and k. Literals, `+`, `-`, `zext`, and `×` and `≪` by a constant give such a sum, but only if it can show that the exact number fits the width. Every other word is an unknown v of its own. A pointer is an object and a sum |
-| Facts | They have the form x ≤ y + c, for two unknowns or one and 0. A relation between k·x and k·y (for k > 0) is divided by k, rounded to the safe side |
-| Where facts come from | The width of an `i32`. An edge of a `?` on `<u`, `=`, or `≠` (the edge 0 of `x ≠ y` gives x = y, and the edge 1 of `x ≠ 0` gives 1 ≤ x). A grant that the function, the block or a call received: `from` ≤ `to` ≤ 2^63 − 1. The first edge of `alloc`: the size is at most 2^63 − 1 |
-| Chains | x ≤ y + a and y ≤ z + b give x ≤ z + a + b, computed with exact/checked integer arithmetic (no wrap); negative cycles (contradictory facts on an unreachable edge) stop propagation cleanly |
-| A question A ≤ B | It writes B − A in canonical order by value ID, greedily pairs the first positive and first negative terms of equal k (deterministic across verifiers), and puts the best fact in place of each pair. What is left is compared with 0 |
-| Ranges | Two ranges of one mode that touch become one; an empty range carries no bytes but does not erase object liveness. An access, a `split` or a call may reach over several ranges that touch, if the mode of each is enough |
-| Alignment | The greatest common divisor of the alignment of the pointer and all numbers in the sum |
+| Sums | `c + k₁·v₁ + k₂·v₂ + …` from literals, `+`, `-`, `zext`, and constant `×`/`≪` when exact non-wrapping fits width; else fresh unknown `v`. A `ptr` is `(object, sum)` |
+| Facts | `x ≤ y + c` (or vs `0`); `k·x ≤ k·y + c` (`k > 0`) divides by `k` rounded safely. Sources: `i32` width; `?` edges on `<u`, `=`, `≠` (edge 0 of `x ≠ y` -> `x = y`; edge 1 of `x ≠ 0` -> `1 ≤ x`); received grants (`from ≤ to ≤ 2^63 - 1`); `alloc` ok edge (`size ≤ 2^63 - 1`) |
+| Chains & queries | Transitivity (`x ≤ y + a`, `y ≤ z + b` -> `x ≤ z + a + b`) uses exact/checked arithmetic (negative cycles on unreachable edges stop cleanly). To check `A ≤ B`, write `B - A` sorted by value ID, greedily pair first positive and negative terms of equal `k`, apply best fact, compare remainder with `0` |
+| Ranges & alignment | Adjacent same-mode ranges coalesce (empty ranges preserve liveness); accesses/`split`/calls may span adjacent sufficient ranges. Alignment = `gcd(ptr_align, sum constants/coefficients)` |
 
-At a block with several edges the facts are those at the end of the block that dominates
-it, and what its listed grants say. No bound is found by watching a loop. The producer
-writes the range that holds at the loop head into the block input.
-
-An example: i < n gives i ≤ n − 1. An element of 8 bytes at i · 8 ends at 8i + 8, and
-8n − (8i + 8) is at least 0. So one comparison is enough for elements of every size. The
-product cannot wrap, because the grant says that 8n is at most 2^63 − 1.
-
-Lyren asks for the comparison at `xs[i]` anyway, and its other edge is `fail bounds`.
-Lyren can have a proof that the verifier cannot repeat. Then the comparison stays, and
-its other edge ends in `⊥`. That is no lowered failure, because the edge is
-proved impossible and only Coda does not know it.
-
-The interpreter keeps track of objects, grants and values of bytes and reports a
-violation. If it finds one in a module that the verifier accepts, the verifier is wrong.
+At multi-predecessor blocks, facts come from the immediate dominator plus listed block grants (no loop inference; producers annotate loop-head ranges). Example: `i < n` -> `i ≤ n - 1` -> `8i + 8 ≤ 8n` (no overflow since grant bounds `8n ≤ 2^63 - 1`). For Lyren `xs[i]`, the comparison stays (`fail bounds` or unreachable `⊥` if Lyren proved it outside Coda). The reference interpreter tracks objects/grants/initialization as an oracle against verifier bugs.
 
 ## 5. Splitting, merging and joins
 
-| Place | What happens to the grants |
-| --- | --- |
-| `split s p n` | The first state gets the bytes from p to p + n, the second all others. The range has to be granted |
-| `merge s t` | The union. The states do not have to come from one `split` |
-| Several edges to one block | All edges have to bring what the block lists. If it lists nothing, all bring the same, and it speaks only of values that are visible in the block |
-
-The two states of a `split` have no order between them and may be used in turn.
-Observable events keep their order also then. Passing a `state` to another thread waits
-for [gap #5](overview.md#10-what-is-missing-for-all-of-lyren).
-
-A `slot` instruction lowers to a fixed stack offset in its function's frame. To prevent
-a loop from aliasing two live instances of the same `slot`, the verifier refuses any
-module where a `slot` instruction `S` is reachable along a path on which an `own`
-produced by `S` is still live (every loop edge back to `S` must have freed `S`'s `own`
-first).
-
-`split` needs no proof that its parts are disjoint. The first one is defined as an
-interval and the second as the rest.
-
-A join adds nothing and drops nothing. It is refused if one edge has freed an object or
-written bytes and the other has not. A producer does the same on both edges, for
-instance with `fill_at`. The rule is strict because a dropped grant could never come
-back, and then nobody could end the object.
-
-A loop lists the grants of its head. This function fills an array with zeros. At the head
-the first i elements have values and the others do not.
+- `split s p n` yields `[p, p+n)` (must be granted) and the complement without disjointness proofs; the two states are unordered relative to each other (observable events remain ordered; sending a `state` across threads waits on [gap #5](overview.md#10-what-is-missing-for-all-of-lyren)).
+- `merge s t` forms the disjoint union (inputs need not share a `split`).
+- **Joins:** Every incoming edge must supply the exact grants listed on the block (if unlisted, identical grants referencing only in-scope values). Joins neither add nor drop grants (no asymmetric `free` or partial init; pad with `fill_at` if needed).
+- **Loop `slot` safety:** Verifier refuses any module where a `slot` `S` is reachable while an `own` from `S` is still live (back edges must `free` `S` first).
 
 ```text
 coda 2 {
@@ -251,33 +100,12 @@ coda 2 {
 
 ## 6. Lending to a call
 
-A function is checked without its callers. So the `state` in its inputs lists what the
-function needs, and the one in its results lists what it gives back. The
-[notation](types.md#31-grants-in-a-type) names pointers and lengths by their places.
+Callee inputs list needed grants and results list returned grants ([notation](types.md#31-grants-in-a-type)). Callers retain unmentioned grants (the "rest"), returned alongside state result `k` (for multi-outcome calls, every outcome maps its `state` results positionally to input `state` indices; omitted results require an empty rest). All input grants must hold before results apply; tail calls check like call+return; callees cannot retain grants; `alloc` cannot be reordered past observable providers.
 
-The caller may pass a `state` that holds more. The rest stays with the caller, and the
-callee cannot reach it. State result k brings the rest of state input k back, together
-with the listed grants (for a function with outcomes, every outcome maps its `state`
-results by position to the same input `state` indices; if an outcome has no matching
-`state` result, that input's rest must be empty). If there is no such result, nothing
-may be left.
-
-| The function lists | The caller needs | After the call the caller has |
+| Callee lists | Caller needs | Caller has after call |
 | --- | --- | --- |
-| `rw` | `rw` | What the results list |
-| `w` | `w` or `rw` | What the results list |
-| `r` that comes back whole | `r` or `rw` | What it had before, so `rw` stays `rw` |
-| `r` that does not come back, or only in part | `r` or `rw` | What the results list, as `r` |
-
-- What all states of a call are asked for is shown before anything counts that the results
-  say. The callee reads and writes first and only then returns, if it returns at all.
-- A tail call is checked like a call with a return behind it. So it cannot lose the grants
-  of a `slot`, and what is left over goes to the caller of the function.
-- A function returns exactly the grants of its results. It cannot keep one for itself.
-- `alloc` stays where the source has it, since the provider of the storage can observe a
-  request.
-
-This program puts an `i64` into a box, reads it through a loan and ends the box.
+| `rw` / `w` | `rw` / (`w` or `rw`) | Result list |
+| `r` returned whole / not whole | `r` or `rw` | Original mode (`rw` stays `rw`) / result list as `r` |
 
 ```text
 coda 2 {
@@ -317,199 +145,42 @@ coda 2 {
 }
 ```
 
-`box` has two [outcomes](instructions.md#outcomes), and only the first one has an object.
-`get` asks for `r`, and `use` still has `rw` afterwards. So `free` finds the whole
-object.
-
 ### Two names for the same bytes
 
-Whoever gets a list takes two pointers in it for two objects. So a second name for the same
-bytes is only safe where nobody can rely on that.
-
-| List | May two of its ranges share a byte |
-| --- | --- |
-| Inputs of a function | If both read. So one text can be both inputs of a comparison. Each of them has to come back whole and under its own name, `in(%k)` |
-| Results of a function, inputs of a block | Never, even if both read |
-
-- If one of two names did not come back, the callee could have ended the object by it or
-  kept it, and the other name would still count.
-- A result that names an input a second time would outlive it. The caller could end the
-  object by the old name and read it by the new one.
-- A range that is empty shares no byte. An access to it touches nothing, also after the
-  object has ended under another name.
-- An object of 0 bytes goes with its `own`, and nothing of it stays with the caller.
+Function inputs may alias two ranges only if both are `r` and each returns whole under its own `in(%k)` name (results and block inputs may never overlap even for `r`). Empty ranges share no bytes; 0-byte objects travel solely with their `own`.
 
 ### What the caller knows
 
-The results of a function are held to its body. An import has no body, and a function can
-call one and pass its results on. So the results of every call count only as far as nothing
-that the caller knows speaks against them.
+Because imports have no body, returned grants/owns only take effect where consistent with caller knowledge:
+- Returned ranges cannot overlap caller-retained states, must fit known object sizes (or equal the passed range), and `r`/`shared.r` inputs stay `r`/`shared.r`.
+- Grants and `own` return only under the pointer name passed in (passing `p` never authorizes `q`, even if aliased).
+- A returned `own` must start at object base, match known size, and be unique; omitting an input `own` requires passing full write grants (or `shared.rw` for functions) as in `free`. Foreign-held `own`s may return later; locally freed ones cannot.
 
-| What comes back | Has to |
-| --- | --- |
-| A range | Share no byte with what the caller still has in any `state`. It lies inside of its object, if the caller knows how large that is, or is the range that went along. What went along as `r` or `shared.r` comes back as one of these |
-| A range or an `own` | Come under the name by which it went along. If only p did, nothing comes back for q, also if both are the same address |
-| An `own` | Begin where the object does, have the size that the caller knows, and be the only one for the object |
-| No `own` for one that went along | Then one `state` took the whole object along to write, as for `free`. For a function that can be `shared.rw` |
+**Returning a loan:** Return slice offsets `(start, end)` splitting `in(%0)` into three `r` ranges (`0..%0`, `%0..%1`, `%1..in(%1)`) so the caller learns `start ≤ end ≤ length` and recovers its full right; choosing between two inputs uses two outcomes.
 
-- `look(p,q)` that takes a grant for p and gives one for q can still have p. If the caller
-  passes the same address twice and believed q, it could write or end what foreign code
-  reads.
-- A range without a byte is only held to its object, since nobody can read or write with it.
-- An object whose `own` is with foreign code can come back in a later call, since the caller
-  cannot know what became of it. One that the program itself has ended cannot.
-
-### A loan as a result
-
-A function that returns a part of its input returns two numbers, not a new pointer. Its
-grants cut the input at these numbers. Here are the results of a function that finds a
-word in a text of `in(%1)` bytes. Here `%0` and `%1` are the two numbers of the list:
-
-```text
-(i64, i64, state[in(%0): 0..%0 × 1 r, in(%0): %0 × 1..%1 × 1 r, in(%0): %1 × 1..in(%1) × 1 r])
-```
-
-The caller learns from the list that start ≤ end ≤ length. The three ranges together are
-the whole input, so the caller has its old right back. It can read at `offset p start` as
-soon as it has compared start with end.
-
-A function that picks one of two inputs returns them as two outcomes.
-
-### Facts for passes
-
-| A pass may | Condition |
-| --- | --- |
-| Exchange two accesses | Both read, or their ranges have no common byte. Neither is atomic, a fence or volatile |
-| Use an earlier load again | The same bytes and type, and no write to them between the two on the chain |
-| Drop a `ld` that nobody reads | Always. It cannot trap |
-| Drop a store | The bytes are written again or their object ends before anything reads them |
-| Move an access past a call | The call does not list its bytes, or lists them as `r`, gives them back, and the access reads |
-| Keep a loaded word over a call | The same. No byte changes that the call does not list as `rw` or `w` |
-| Widen a store to neighbouring bytes | Never without a grant for them |
-| Drop an atomic or volatile access or a fence | Never because its result is unused |
-
-The new module is verified again. General duties are in [Execution](semantics.md) and
-[Verification](verification.md).
+**Pass facts (re-verified; see [semantics.md](semantics.md), [verification.md](verification.md)):** May reorder non-atomic/non-volatile accesses if both read or ranges are disjoint; forward loads without intervening writes; drop unused `ld` (never traps) and dead stores (overwritten or object freed); hoist reads/values across calls that do not take those bytes as `w`/`rw`. May never widen stores beyond granted bytes or drop atomics/volatiles/fences.
 
 ## 7. Sharing and atomic access
 
-The [memory model of Lyren][l22] says what the orders mean, when one event happens
-before another and what a data race is. Coda uses it without a change. There is one
-model for all modules, and no field selects another. The forms and the permitted orders
-are in the [instruction table](instructions.md#7-atomic-volatile-and-device-access).
-
-The forms [`spawn` and `join`](host.md#4-threads) start a thread and wait for it. A module
-that has them beside owned memory is `unsupported profile`, so a form that also
-hands a `state` to the new thread and takes it back is missing.
-
-| Rule | |
-| --- | --- |
-| Exclusive | `r`, `w` and `rw` grants are held by one state. Another thread cannot touch these bytes |
-| `share` | Each grant of the state is `r` or `rw` and becomes `shared.r` or `shared.rw`. The bytes need values first, so a `w` cannot be shared (F10). To share a part, `split` it off first |
-| `unshare` | Each grant of the state is shared and becomes `r` or `rw` again |
-| Shared grant | One state holds it, like any other grant, and `split` and `merge` divide it by bytes. `ald_at` needs `shared.r` or `shared.rw`, and the other atomic forms need `shared.rw` |
-| Wrong mode | F12, for an atomic access through an exclusive grant, any other access through a shared one, `share` of a shared grant and `unshare` of an exclusive one. A `free` needs exclusive grants (F15) |
-| In a list | A function that lists `shared.r` gets it from `shared.r` or `shared.rw`, and one that lists `shared.rw` only from that. The caller has to `share` first. A shared range overlaps no other one |
-| Same bytes | Two atomic accesses to one place use the same width at the same address |
-| Waiting, time, volatile access | They order nothing between threads |
-
-No form gives two threads grants for the same bytes yet. Such a form comes with a
-[protocol](#protocols), which also has to say how its parts come together before `unshare`,
-and how the rule about the same bytes is kept. Until then only one thread has them.
-
-So a valid module has no data race inside of owned memory. For flat memory
-[Host](host.md#4-threads) says what a race gives.
-
-| Subject | Rule |
-| --- | --- |
-| `armw_at` | Arithmetic is modulo the width of `W` |
-| `ptr` | `xchg`, load and cas give the old pointer with its object, but no grant for it |
-| `compare_exchange_weak` of Lyren | May become `acas_at` or `acas`, which has only runs that Lyren permits. A recorded run with a failure for equal words cannot be repeated with it |
-| Target without a lock-free form | The build says unsupported. It never puts a lock there silently |
-| Critical section as a replacement | It is selected separately, never by default. It has to exclude all cores and interrupts, undo itself on every exit and order the compiler and the devices. It is not lock-free |
-| Loops that try again | They promise no bound on the time |
-| Foreign code on the same bytes | Layout, width, alignment, lifetime, orders and the set of threads have to match. A C declaration proves none of them. An access function is better |
+Uses [Lyren's memory model][l22] unchanged (forms/orders in [instructions.md](instructions.md#7-atomic-volatile-and-device-access)). `spawn`/`join` ([host.md](host.md#4-threads)) beside owned memory currently give `unsupported profile` until thread-state transfer exists.
+- **Modes:** `share` converts `r`/`rw` (never uninitialized `w`, `F10`) to `shared.r`/`shared.rw` (split first to share a part); `unshare` reverses it. `ald_at` requires `shared.r`/`shared.rw`; other atomics require `shared.rw`; wrong modes give `F12`, `free` on shared gives `F15`. Shared ranges never overlap other ranges; concurrent atomics to one location must match address and width; waiting/time/volatile do not synchronize threads.
+- **Semantics:** `armw_at` wraps mod width; `ptr` atomics preserve provenance without grants; Lyren `compare_exchange_weak` may lower to `acas`/`acas_at`; targets lacking lock-free ops report unsupported (critical-section fallback is explicit opt-in, never default, disabling cores/interrupts and restoring on every exit); retry loops have no time bound; foreign shared-memory code must match layout/width/align/lifetime/orders/thread-set (access helpers preferred).
 
 ### Protocols
 
-An acquire order alone gives no grant. A lock has to hand out the exclusive grant of
-what it protects, and the verifier cannot derive that from atomic operations. It is a
-statement about the code of the lock, a **protocol**, and somebody has to review it.
-
-| Part of a protocol | Values |
-| --- | --- |
-| Name | Unique in the module |
-| Kind | `mutex`, `rwlock`, `semaphore`, `atomic`, `external` |
-| Order | One of the five orders |
-| Scope | `thread`, `process`, `device`. The target has to support it |
-| Grants | What a function of the protocol takes and gives, as in section 6 |
-
-| Who | Does what |
-| --- | --- |
-| Verifier | Checks the declaration and every use of the grants. It does not check that the code keeps the promise |
-| Reviewer | Checks that code. A test or an interpreter run is no proof |
-| Interpreter | Runs a simple model of a kind and reports a violation. For a protocol without a model the run is inconclusive |
-| Cache | A changed declaration makes all results that used it invalid |
-
-If a protocol is wrong, the guarantees end there. That gives the optimizer no
-permission to assume anything else.
+Acquire orders alone do not mint exclusive grants; locks declare a **protocol** (`name`, `kind` [`mutex`|`rwlock`|`semaphore`|`atomic`|`external`], `order`, `scope` [`thread`|`process`|`device`], `grants`). Verifier checks declaration and grant uses (not implementation soundness); humans review the lock code; interpreter checks a simple model (or marks inconclusive); cache keys invalidate on declaration change. A broken protocol voids guarantees without granting optimizer UB license.
 
 ## 8. Volatile and device access
 
-A module declares a mapping with its address, its size and the permitted widths. Only
-`vld` and `vst` reach it. No tool has these forms yet.
-
-| Rule | |
-| --- | --- |
-| Each access runs once, at its width | It is never dropped, joined, divided, repeated or moved past another observable event, also if nobody reads the result |
-| No permission from a number | An owned pointer with the same address does not replace the mapping |
-| No atomic access | A register is never treated as an atomic object |
-| No plain access | `ld` and `st` on a mapping are refused |
-| Order | Volatile accesses keep their order. They order nothing between threads |
-| Fault of the device | A trap |
-| Direct access of a device to memory (DMA) | Needs a contract that says who holds the bytes when, and who cleans the cache |
-
-The contract of the device also fixes the direction of each register, its order and the
-care for the cache. Coda trusts it like a foreign declaration.
+Modules declare mappings `(address, size, permitted widths)`, reachable only via `vld`/`vst` (not yet implemented): every access executes once at exact width (never dropped, merged, split, duplicated or reordered past observables), requires the mapping (owned pointers do not substitute), forbids plain/atomic accesses, preserves volatile order (no cross-thread sync), traps on device fault, and requires an external contract for DMA, register direction/order and cache maintenance.
 
 ## 9. Pointers in memory
 
-A list or a tree keeps the pointer to a node inside another node. A store of a `ptr`
-writes it. After a load of one the verifier knows the address but no grant. The duty
-to free the node must have been somewhere in between, and an `own` cannot be in memory.
-Three rules for that are possible.
-
-| Way | How | Cost |
-| --- | --- | --- |
-| Shapes | The module declares records whose fields may own an object of a shape. A store moves the token into the field, and a load takes it out | A second, small type system in the verifier |
-| Certificates | The producer sends a proof | A checker that does not exist |
-| Flat memory | Such data stays there | No facts about aliasing inside of trees |
-
-Flat memory needs no decision and is the start. Shapes are the recommendation, because
-the data declarations of Lyren have the same form. They are step F4, and the
-[records](wire-v2-records.md#shapes) have their encoding. An experiment came first: the
-[verifier](../../graph/roots.md) accepts a
-[tree](../../../tests/compiler/coda/wire/tree.txt) and a
-[list that is reversed in place](../../../tests/compiler/coda/wire/reversed.txt). In this
-form a node changes hands as a whole. `pack` takes all of it and the trees below it, and
-`unpack` gives them back, so no access reads or writes a link.
-
-A form in which `ld` or `st` reaches a pointer has to keep these rules:
-
-- A pointer is read only from a place where a store of a `ptr` wrote it, or where one
-  `cpy_at` put all bytes of it. A pointer that was written in parts, filled or stored
-  as a word is not one. Otherwise memory would turn a word into a pointer.
-- A copy of the bytes copies the pointer and never the duty to free.
-
-A pointer that is not the owner, such as the link to a parent, gives an address and
-nothing more. Its access needs a grant from elsewhere.
+Storing a `ptr` in memory loses its grant on load since `own` cannot be stored. Options: **shapes** (recommended, step F4, matching Lyren data; [wire-v2-records.md](wire-v2-records.md#shapes); prototype [verifier](../../graph/roots.md) handles [tree.txt](../../../tests/compiler/coda/wire/tree.txt) and [reversed.txt](../../../tests/compiler/coda/wire/reversed.txt) via whole-node `pack`/`unpack`), **certificates** (no checker), or **flat memory** (default start, no tree alias facts). Any direct `ld`/`st` of `ptr` must read only from a whole `ptr` store or whole `cpy_at` (never word bits/fills/partials) and copies never duplicate `own`; non-owning pointers (e.g., parent links) carry address only.
 
 ## 10. Stack capacity
 
-[Lyren][l31] accepts a bound of the stack, or a check that decides before the stack
-grows. A bound needs nothing in the module. The check uses the
-[actions of main][actions]. The module says in `room` how many bytes its frames have,
-and a call that could be one too many asks first ([ADR-073](decisions.md#adr-073)).
+[Lyren][l31] accepts static bounds or pre-growth checks using [main's actions][actions] ([ADR-073](decisions.md#adr-073)): `room` sets total frame budget, recursive cycles compare `room` before `enter`/`leave` (covering the failure path and destructors; tail calls charge 0; `enter` traps only if unchecked; `slot` counts toward real frames). Producers choose charges (passes never alter them except [main's charge-joining rules][charges]).
 
 ```text
 coda 2 {
@@ -537,56 +208,20 @@ coda 2 {
 }
 ```
 
-The room admits 64 nested calls of 64 bytes. The interpreter returns `0 2080` for 64.
-For 65 the first word is 1, the failure, and the second one means nothing.
-
-| Rule | |
-| --- | --- |
-| Who pays | Only a cycle of calls that no bound covers. One comparison may cover a whole tree of calls below it |
-| Who chooses the number | The producer. No pass changes it, or the optimizer would decide which call fails. Charges join only by the [rules of main][charges] |
-| Way out | What the failure path calls is part of the comparison, destructors included. It is no second request |
-| Tail calls | Charge nothing. They reuse the frame |
-| `enter` without enough room | Traps. After the comparison it cannot happen |
-| `slot` | Its bytes belong to the real frame |
-
-The image makes the count true. The lowering knows the real frame of every function.
-
-1. For each charge it takes the deepest stack that can grow before the next charge, with
-   the largest frame that tail calls can reach.
-2. It divides that depth by the charge. The largest ratio times `room` is the reserve.
-3. It adds what stands above the first charge, foreign calls (using a fixed build-time
-   allowance or a per-import stack bound, since opaque C symbols carry none), and
-   permitted interrupts.
-4. If the target cannot give that much, the build fails. It also fails if a cycle of
-   calls has no charge and no bound.
-
-These steps are for a module with a `room`. Without one a module promises nothing about its
-frames, and its image has a *checked stack*: a function that calls another one compares its
-frame with the end of the stack before it grows, or its first write faults at an address below
-the stack that does not exist. A full stack ends the run there, which is *inconclusive* and no
-trap. That counts like a bound, also for a cycle of calls. A board has a
-checked stack for every module, since a bound would often ask for more than all of its memory.
-How large a checked stack is does not change a result, so it is no part of the module. The
-caller of the lowering [states it](../../machine/README.md#the-size-of-the-stack).
+(`sum(64)` returns `0 2080`; `sum(65)` returns failure `1 0`.) Reserve computation: for each charge find max stack growth before the next charge (incl. tail-call max frame), take `max(depth / charge) * room`, add pre-charge frames + foreign-call allowance/bounds + interrupts; fail build if target cannot provide it or a call cycle lacks charge and bound. Modules without `room` (and all boards) use a *checked stack* ([caller-sized](../../machine/README.md#the-size-of-the-stack)) whose overflow ends *inconclusive* (not a trap).
 
 ## 11. Budgets
 
-`spend` takes units from the budget of a run. A Lyren program has none, so its lowering
-writes no `spend`. A program or compiler that wants a deterministic limit writes it, for
-instance for evaluation at compile time. The end is *exhausted*, which is no trap and no
-result. The fuel of an interpreter stays outside of the program.
-
-Bounds on work, allocations or bytes are no part of a module. A build can
-[check them beside it](types.md#7-resource-bounds).
+`spend` deducts deterministic run budget (not emitted by Lyren programs; used by compile-time evaluation, ending *exhausted*, distinct from traps; interpreter fuel stays external). Work/allocation/byte bounds stay outside modules ([checked beside them](types.md#7-resource-bounds)).
 
 ## 12. Open points
 
 | Question | State |
 | --- | --- |
-| Two threads that read the same bytes | A call can lend them twice, but `spawn` cannot take a `state`. The same gap as for [shared grants](instructions.md#12-open-points) |
-| Bounds that these rules do not show | A product of two unknowns, such as row · width + column, and an index behind `remu` or `&`. The comparison stays, or a [certificate](optimization.md#7-decisions-that-are-needed) replaces it |
-| Order of inputs that point into one object | The callee takes two pointers for two objects. It cannot join neighbouring ranges of them. The caller can |
-| Protocols and mappings | The [records](wire-v2-records.md#other-sections) have a form, and no tool reads it: `unsupported profile`. It is also open where the direction, the order and the care for the cache of a device are written |
+| Two threads reading the same bytes | Calls can lend twice, but `spawn` cannot take `state` (same gap as [shared grants](instructions.md#12-open-points)) |
+| Unprovable bounds | Products of two unknowns (`row * width + col`) and indices behind `remu`/`&` keep runtime checks or await [certificates](optimization.md#7-decisions-that-are-needed) |
+| Aliasing of two pointers into one object | Callees treat distinct pointer params as distinct objects and cannot coalesce adjacent ranges (callers can) |
+| Protocols and mappings | [Wire v2 records](wire-v2-records.md#other-sections) exist, but tools still return `unsupported profile`; device direction/order/cache fields remain open |
 
 [graph]: ../../graph/README.md
 [actions]: semantics.md#actions

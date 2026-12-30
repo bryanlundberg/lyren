@@ -1,42 +1,18 @@
 # Call a core Wasm library from JavaScript
 
-Use `lyr build --wasm-core --js` when JavaScript drives the loop. Await
-[`instantiate()`](#use-the-generated-module) once, then call public functions
-synchronously. To manage Wasm memory yourself, omit `--js` and
-[write a host](#reuse-the-instance-and-the-buffer). To let Lyren wait for a
-JS Promise, use the [poll target](poll.md).
+Use `lyr build --wasm-core --js` when JavaScript drives the loop: `await` [`instantiate()`](#use-the-generated-module) once, then call public functions synchronously. Omit `--js` to [manage Wasm memory directly](#reuse-the-instance-and-the-buffer), or use the [poll target](poll.md) to await JS Promises from Lyren.
 
 ## Compatibility
 
-The [Web host contract](../../.x/spec/36-freestanding.md#web-hosts) describes
-who owns memory and when the host can reuse it. The exact calling convention
-exposed by `--wasm-core` is experimental.
-Keep the `.wasm` and any `.js`, `.d.ts` and `.abi.json` from **one build**
-together. Even with unchanged source, a new compiler can change the words
-of a call, the error tags or the layout in memory. Rebuild and test your
-host adapter with the module. A build replaces only the files you request,
-so use a fresh output directory when changing options.
+The [Web host contract](../../.x/spec/36-freestanding.md#web-hosts) defines memory ownership and reuse. The `--wasm-core` calling convention is experimental: keep the `.wasm`, `.js`, `.d.ts`, and `.abi.json` from **one build** together (compiler updates can change call words, error tags, or memory layout even with unchanged source). Because builds overwrite only requested files, use a fresh output directory when changing options.
 
-Each core module carries a `lyren.build` custom section. Its 16 ASCII hex
-digits depend on the compiled code and source field map. The ID also
-appears in the declaration comment and in `buildId` in the map. The JS
-loader rejects a missing, duplicate or mismatched ID before instantiation.
-If this happens, deploy the files together and preserve custom sections.
-The ID detects accidental mixups. It provides no authenticity guarantee.
+Each core module embeds a `lyren.build` custom section (16 ASCII hex digits derived from compiled code and source field map), repeated in the declaration comment and `buildId` in the map. The JS loader rejects missing, duplicate, or mismatched IDs before instantiation (accidental-mixup detection only, not authenticity). Deploy files together and preserve custom sections.
 
-The generated module keeps memory, offsets and failure tags private. If
-you write a host, keep [raw calls](#read-the-source-field-map) inside it. See
-[Choose an interface](../wasm.md#choose-an-interface) for the generated
-async API and the WIT component path.
+The generated module keeps memory, offsets, and failure tags private; keep [raw calls](#read-the-source-field-map) inside a host adapter. See [Choose an interface](../wasm.md#choose-an-interface) for the async API and WIT component path.
 
 ## Build the library
 
-The [example](../../../tests/compiler/wasm/core/step.lyr) has three public
-functions. `advance` returns a pair, `count` reads the length of a slice
-and `first` reads its first element or returns zero for an empty slice.
-
-Run the following in Bash from the repository root on Linux x86-64 or
-Apple silicon with Node.js 24. Use the same shell for all the examples.
+[step.lyr](../../../tests/compiler/wasm/core/step.lyr) exports three functions: `advance` (returns a pair), `count` (slice length), and `first` (first element or `0` on empty). Run in Bash from the repo root (Linux x86-64 or Apple silicon, Node.js 24) and reuse this shell for all examples below:
 
 ```bash
 set -euo pipefail
@@ -50,41 +26,27 @@ cmp "$out/step.wasm" "$out/typed.wasm"
 cat "$out/typed.d.ts"
 ```
 
-`cmp` exits silently. The second build adds `typed.d.ts`. Neither build
-generates a JS loader. Without `--out` the output is
-`.work/next/NAME.wasm`, named after the last input. A full-dialect project
-can omit `--dialect full`.
+`cmp` succeeds silently; the second build adds `typed.d.ts` (neither writes a JS loader). Without `--out`, output goes to `.work/next/NAME.wasm` (named after the last input). Full-dialect projects can omit `--dialect full`.
 
 ## Profile internal functions
 
-Add `--names` to put a WebAssembly `name` section in the core module.
-For example, to profile a library that takes its memory from the host:
+Add `--names` (off by default) to emit a WebAssembly `name` section so profilers show surviving [lowered functions](../../coda/README.md) such as `mix` across index changes (inlined functions are absent; some names are generated for specializations or collisions):
 
 ```sh
 src=tests/compiler/wasm/core/step.lyr
 lyr build --dialect full --wasm-core --names --import-memory "$src" --out step.wasm
 ```
 
-A profiler that reads this section can show a private loop as `mix` even if
-its function index changes on the next build. The names belong to the
-[lowered functions](../../coda/README.md) that survive
-optimization. A function that was inlined away has no entry. Some names are
-generated, for example for a specialization or to avoid a collision.
-
-Omit `--names` to keep internal names out of the binary. It is off by default.
-It adds no exports and changes no instructions. The section contributes to
-the build ID, so use any generated host files from the same build.
+`--names` adds no exports and changes no instructions, but contributes to `lyren.build`, so pair generated host files from the same build.
 
 ## Use the generated module
 
-Continue in the [same shell](#build-the-library). The third build adds
-`app.js` and `app.d.ts`. It produces the same Wasm as the first build.
+In the [same shell](#build-the-library), `--js` adds `app.js` and `app.d.ts` without changing the Wasm bytes:
 
 ```bash
 "$lyr" build --dialect full --wasm-core --js "$src" --out "$out/app.wasm"
 cmp "$out/step.wasm" "$out/app.wasm"
-"$lyr" build --dialect full --wasm-core --js tests/compiler/wasm/core/fields.lyr \
-  --out "$out/table.wasm"
+"$lyr" build --dialect full --wasm-core --js tests/compiler/wasm/core/fields.lyr --out "$out/table.wasm"
 (
   cd "$out"
   printf '%s\n' '{"type":"module"}' > package.json
@@ -92,11 +54,9 @@ cmp "$out/step.wasm" "$out/app.wasm"
 import { readFile } from 'node:fs/promises'
 import { instantiate } from './app.js'
 import { instantiate as fields } from './table.js'
-
 const app = await instantiate({ wasm: await readFile('./app.wasm') })
 const [ticks, next] = app.advance(0.125, 0.5)
 console.log(ticks, next, app.first(new Uint32Array([42])))
-
 const table = await fields({ wasm: await readFile('./table.wasm') })
 const rows = [{ mark: 4, price: 55.5, id: 24 }]
 for (const i of [0, 1]) {
@@ -107,50 +67,24 @@ JS
 )
 ```
 
-Expect `1 0.625 42`, `55.5` and `bounds`, each on its own line. In a
-browser, `await instantiate()` fetches the sibling Wasm file relative to
-the module URL. For a library that logs, pass a synchronous `write(byte)`
-callback in the options. If the module imports `env.write` and the option is
-missing or is not a function, `instantiate()` rejects with a `TypeError` that
-names the missing `write` option before WebAssembly instantiation. A getter or
-callback cannot reenter the same instance.
+Expect `1 0.625 42`, `55.5`, and `bounds`. In a browser, `await instantiate()` fetches the sibling `.wasm` relative to the module URL. For logging modules (importing `env.write`), pass synchronous `write(byte)` in options; if missing or non-function, `instantiate()` rejects with a `TypeError` naming `write` before instantiation. Getters and callbacks cannot reenter the same instance.
 
-- `Core` in the generated declarations describes the returned object.
-  Tuples use arrays in source order. Records use their field names. A sole
-  unit input takes no argument and a unit result is `undefined`.
-  Booleans use `boolean`. Floats and integers up to 32 bits use `number`.
-  Wider integers up to 64 bits use `bigint`.
-- A function with `fail` returns `{ ok: true, value }` or `{ ok: false, error }`.
-  Prelude failures carry only `error.type`. A user failure also carries
-  `error.value`. For example, `table.choice([], 9)` returns
-  `{ ok: false, error: { type: 'u32', value: 42 } }`. Traps still throw.
-- Read-only slices accept array-like inputs including typed arrays. Each
-  call copies them into the [host buffer](#choose-a-buffer-size). Allow room
-  for all arguments and alignment padding. Integers in slice elements must
-  have 8, 16, 32 or 64 bits. A wrong shape throws `TypeError`.
-  An integer out of range or a buffer too small throws `RangeError`.
-
-Use the raw host for imported memory, mutable or nested loans, borrowed results,
-strings, fixed arrays or slices of packed records. Unsupported signatures
-and a public function named `then` (reserved for Promise resolution) give
-N38 with `--js`. Choose either `--js` or `--types`. Add `--abi` to either
-build to inspect the field map. The generated JS needs no separate map file.
+* `Core` types the returned object: tuples are arrays in source order, records use field names, a sole unit input takes no argument, unit returns `undefined`, booleans use `boolean`, floats and integers `<= 32` bits use `number`, and 64-bit integers use `bigint`.
+* Fallible (`fail`) functions return `{ ok: true, value }` or `{ ok: false, error }`. Prelude failures set only `error.type`; user failures also set `error.value` (e.g., `table.choice([], 9)` returns `{ ok: false, error: { type: 'u32', value: 42 } }`). Traps throw.
+* Read-only slices accept array-like inputs (including typed arrays) and copy into the [host buffer](#choose-a-buffer-size) per call (accounting for all arguments and alignment padding; element integers must be 8, 16, 32, or 64 bits). Wrong shape throws `TypeError`; out-of-range integer or insufficient buffer throws `RangeError`.
+* Use the raw host for imported memory, mutable/nested loans, borrowed results, strings, fixed arrays, or packed-record slices. Unsupported signatures or a public function named `then` fail with `N38` under `--js`. Choose either `--js` or `--types`; add `--abi` to either to inspect the map (generated JS embeds it).
 
 ## Reuse a numeric slice
 
-For repeated calls, reserve space in the instance with `withSlice`. The
-following example uses [the generated module](#use-the-generated-module)
-in the same shell. The whole host buffer fits exactly three `u32` values.
+Reserve reusable host-buffer space via `withSlice` (below, the buffer holds exactly three `u32`s):
 
 ```bash
-"$lyr" build --dialect full --wasm-core --js --host-buffer 12 "$src" \
-  --out "$out/small.wasm"
+"$lyr" build --dialect full --wasm-core --js --host-buffer 12 "$src" --out "$out/small.wasm"
 (
   cd "$out"
   node --input-type=module <<'JS'
 import { readFile } from 'node:fs/promises'
 import { instantiate, withSlice } from './small.js'
-
 const app = await instantiate({ wasm: await readFile('./small.wasm') })
 withSlice(app, 'u32', 3, xs => {
   xs.copyFrom(new Uint32Array([10, 20, 30]))
@@ -162,21 +96,11 @@ JS
 )
 ```
 
-Expect `3 10` and `11`. `copyFrom(values, offset = 0)` copies the input once.
-The offset counts elements. To produce data directly in the zeroed buffer,
-use `set(index, value)`. Calls that take the handle read those bytes in place.
-Passing an ordinary array or typed array still copies it on each call.
+Expect `3 10` and `11`. `copyFrom(values, offset = 0)` copies once (element offset); `set(index, value)` writes directly into the zeroed buffer; calls read in place (plain/typed arrays still copy per call).
 
-- The [declarations](core.d.ts) give the element type, for example
-  `Slice<'u32'>`. Choose the exact integer width and signedness or use
-  `f32` or `f64`. A `u64` or `i64` slice takes `bigint` values.
-- The handle is valid only inside the synchronous callback and only on
-  its instance. It expires on return or throw, including the first
-  suspension of an async callback. Do not keep it across `await`. Access
-  from a log callback or getter during an active call throws.
-- Nested reservations and copied arguments share the remaining space,
-  including alignment padding. They cannot overwrite a live slice.
-  Reserve a [larger buffer](#choose-a-buffer-size) if the inputs do not fit.
+* [core.d.ts](core.d.ts) types element handles (e.g., `Slice<'u32'>`: exact integer width/signedness, `f32`, `f64`; `u64`/`i64` use `bigint`).
+* Handles are valid only inside the synchronous callback on that instance, expiring on return, throw, or first async suspension (never hold across `await`; access from a log callback or getter during an active call throws).
+* Nested reservations and copied arguments share remaining space with alignment padding without overwriting live slices; increase [`--host-buffer`](#choose-a-buffer-size) if needed.
 
 ## Reuse the instance and the buffer
 
@@ -185,7 +109,6 @@ Passing an ordinary array or typed array still copies it on each call.
   cd "$out"
   node --input-type=module <<'JS'
 import { readFile } from 'node:fs/promises'
-
 const module = await WebAssembly.compile(await readFile('./step.wasm'))
 const instance = new WebAssembly.Instance(module)
 const { advance, count, first, host_buffer, memory } = instance.exports
@@ -204,24 +127,16 @@ JS
 )
 ```
 
-Expect `1 0.625 3 10` and `1 1.125 3 11`. The same view works across calls.
-In a browser you can load the same file with
-`await WebAssembly.compileStreaming(fetch('./step.wasm'))` when the server
-sends `application/wasm`.
+Expect `1 0.625 3 10` and `1 1.125 3 11`. Views stay valid across calls. Browsers can use `await WebAssembly.compileStreaming(fetch('./step.wasm'))` with `application/wasm`.
 
 ## Choose a buffer size
 
-The default is 1 MiB. Use `--host-buffer BYTES` to reserve a different size
-when building the module. For example, a grid of 256 by 256 cells with 40
-bytes per cell needs 2,621,440 bytes. This example fills its last word and
-passes that one-element slice back to Lyren.
+Default is 1 MiB. Set `--host-buffer BYTES` (positive decimal up to `4,294,967,295`; total memory with guest storage and page rounding must fit in 4 GiB, else `N38`). Example for a 256×256 grid × 40 bytes (`2,621,440` bytes):
 
 ```bash
-"$lyr" build --dialect full --wasm-core --host-buffer 2621440 --types \
-  "$src" --out "$out/grid.wasm"
+"$lyr" build --dialect full --wasm-core --host-buffer 2621440 --types "$src" --out "$out/grid.wasm"
 node --input-type=module - "$out/grid.wasm" <<'JS'
 import { readFile } from 'node:fs/promises'
-
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]))
 const { first, host_buffer, memory } = instance.exports
 const [base, length] = host_buffer().map(n => n >>> 0)
@@ -232,25 +147,18 @@ console.log(length, first(last.byteOffset, last.length))
 JS
 ```
 
-Expect `2621440 42`. The option takes a positive decimal byte count up to
-4,294,967,295. The total memory, including Lyren's storage and page rounding,
-must fit in 4 GiB. If the build reports N38 for the host buffer, reduce the
-requested size. The host must also be able to allocate the memory at load time.
+Expect `2621440 42`. The host must also be able to allocate the requested memory at load time.
 
 ## Supply memory at instantiation
 
-The module defines a fixed memory by default. Use `--import-memory` to supply an unshared
-`WebAssembly.Memory` as `env.memory`. The module re-exports the same
-object. You can combine this option with `--host-buffer`, `--types` and `--abi`.
+Use `--import-memory` (combinable with `--host-buffer`, `--types`, `--abi`) to pass an unshared `WebAssembly.Memory` as `env.memory` (re-exported by the module):
 
 ```bash
-"$lyr" build --dialect full --wasm-core --import-memory --host-buffer 4194304 \
-  "$src" --out "$out/host.wasm"
+"$lyr" build --dialect full --wasm-core --import-memory --host-buffer 4194304 "$src" --out "$out/host.wasm"
 (
   cd "$out"
   node --input-type=module <<'JS'
 import { readFile } from 'node:fs/promises'
-
 const module = await WebAssembly.compile(await readFile('./host.wasm'))
 const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
 const minimum = new DataView(layout).getUint32(0, true)
@@ -264,161 +172,75 @@ JS
 )
 ```
 
-Expect `true 4194304 42`. The `lyren.memory` custom section holds the
-minimum size in 64 KiB pages as one little-endian unsigned 32-bit integer.
-It includes the guest storage and the host buffer rounded up to whole
-pages. The engine rejects an undersized or shared memory when linking.
-
-To fill the buffer before instantiation when you know the requested byte
-count, use `(minimum - Math.ceil(bytes / 65536)) * 65536` as the offset.
-Leave earlier bytes zeroed and exclusive to this instance.
-
-Extra pages beyond the minimum belong to the host. After `memory.grow`
-between calls, create fresh views over `memory.buffer`. The guest heap
-and the range reported by `host_buffer()` stay unchanged.
+Expect `true 4194304 42`. `lyren.memory` stores the minimum 64 KiB page count (guest storage + page-rounded host buffer) as one little-endian `u32`; engines reject undersized or shared memory. To pre-fill before instantiation, use offset `(minimum - Math.ceil(bytes / 65536)) * 65536`, keeping earlier bytes zeroed and exclusive. Extra pages beyond `minimum` belong to the host; recreate views after `memory.grow` between calls (`host_buffer()` and guest heap stay unchanged).
 
 ## Ownership and representation
 
-- Call `host_buffer()` once on the instance. It returns the byte offset
-  and the exact byte length of the host region as two unsigned 32-bit
-  words. JS receives signed Wasm integers, so use `>>> 0` for each.
-  The offset can be zero. Earlier bytes belong to Lyren.
-- The host region starts on a 64 KiB page boundary.
-  Only the allocation rounds up to whole pages. Leave any trailing padding
-  unused. The default buffer occupies the last 1 MiB of the minimum size.
-- For a `slice u32`, pass the **byte offset** and **element count** as
-  two arguments. Use four-byte alignment and little-endian elements.
-  Keep the slice within the host buffer or extra host pages.
-  For example, use `xs.subarray(1)` to get the offset and count of the
-  last two elements.
-  An arbitrary offset can refer to guest storage. The raw interface
-  trusts the caller to supply a valid slice.
-- The host owns the bytes. Lend them for the call and reuse them once it
-  returns. Finish reading any result that borrows the input before
-  overwriting those bytes.
-- The last file's `{pub}` functions are the entry points. A private
-  `main` stays private and never runs at instantiation. The names `memory`
-  and `host_buffer` are reserved for the two host exports. Pure arithmetic
-  needs no function imports.
-  Inspect `WebAssembly.Module.imports(module)` before using effects such
-  as logging.
+* `host_buffer()` returns `[base, byteLength]` as signed Wasm `i32`s (`>>> 0` to decode; `base` can be `0`, earlier bytes belong to Lyren). The region starts on a 64 KiB page boundary; only allocation rounds up to whole pages (leave trailing padding unused; default 1 MiB occupies the last 1 MiB of minimum memory).
+* A `slice u32` passes `(byteOffset, elementCount)` with 4-byte alignment and little-endian elements within the host buffer or extra host pages (e.g., `xs.subarray(1)`). The raw interface trusts the caller not to pass guest-storage offsets.
+* Host owns the bytes, lends them for the call, and may reuse them on return (after reading any borrowed result).
+* Only the last file's `{pub}` functions are exported; private `main` never runs at instantiation. `memory` and `host_buffer` are reserved. Pure arithmetic needs no imports; inspect `WebAssembly.Module.imports(module)` for effects like logging.
 
 ## Read the source field map
 
-Add `--abi` to write `NAME.abi.json` beside `NAME.wasm`. It works with or
-without `--types`. Both options leave the Wasm bytes unchanged.
-
-`version` identifies the JSON format only. `scope: "same-build"` tells a
-reader when the map applies. Check `buildId` against the module even if
-the version matches. Two maps with the same version can describe
-different layouts. If an older map lacks `buildId` or a fallible function's
-`okTag`, regenerate the module and the map together.
-
-In [fields.lyr](../../../tests/compiler/wasm/core/fields.lyr), `pure`
-and `sample` both give a pair of an `f64` and a `u32`. Only `sample` can
-fail. In this build Wasm returns its tag first and shares the remaining
-columns between success and failure. Use the map to read the pair in
-source order.
-
-In the shell from [Build the library](#build-the-library), run
+Add `--abi` to emit `NAME.abi.json` beside `NAME.wasm` (Wasm bytes unchanged). Check `version === 1`, `scope === "same-build"`, and `buildId` against `lyren.build` (maps with the same version can differ; regenerate if `buildId` or `okTag` is absent). In [fields.lyr](../../../tests/compiler/wasm/core/fields.lyr), `pure` and `sample` both return `(f64, u32)`, but fallible `sample` prepends its tag and shares remaining columns:
 
 ```bash
-"$lyr" build --dialect full --wasm-core --abi --types \
-  tests/compiler/wasm/core/fields.lyr --out "$out/fields.wasm"
+"$lyr" build --dialect full --wasm-core --abi --types tests/compiler/wasm/core/fields.lyr --out "$out/fields.wasm"
 node --input-type=module - "$out/fields" <<'JS'
 import { readFile } from 'node:fs/promises'
-
 const stem = process.argv[2]
 const map = JSON.parse(await readFile(stem + '.abi.json', 'utf8'))
 if (map.version !== 1 || map.scope !== 'same-build') throw new Error('Unknown map format')
 const module = await WebAssembly.compile(await readFile(stem + '.wasm'))
 const ids = WebAssembly.Module.customSections(module, 'lyren.build')
-if (ids.length !== 1 || Buffer.from(ids[0]).toString() !== map.buildId) {
+if (ids.length !== 1 || Buffer.from(ids[0]).toString() !== map.buildId)
   throw new Error('Use the module and field map from the same build')
-}
-const instance = new WebAssembly.Instance(module)
-const { host_buffer, memory, pure, sample } = instance.exports
-const [base] = host_buffer()
-const xs = new Float64Array(memory.buffer, base >>> 0, 1)
+const { host_buffer, memory, pure, sample } = new WebAssembly.Instance(module).exports
+const xs = new Float64Array(memory.buffer, host_buffer()[0] >>> 0, 1)
 xs[0] = 1.25
-
 function pair(fn, words) {
-  if (fn.tagColumn !== undefined) {
-    const tag = words[fn.tagColumn]
-    if (tag !== fn.okTag) {
-      const failure = fn.errors.find(e => e.tag === tag)
-      if (!failure) throw new Error('Unknown result tag')
-      return failure.value.type
-    }
+  if (fn.tagColumn !== undefined && words[fn.tagColumn] !== fn.okTag) {
+    const failure = fn.errors.find(e => e.tag === words[fn.tagColumn])
+    if (!failure) throw new Error('Unknown result tag')
+    return failure.value.type
   }
   return fn.ok.fields.map(field => words[field.columns[0]])
 }
-
 console.log(pair(map.exports.pure, pure(xs[0])))
 console.log(pair(map.exports.sample, sample(xs.byteOffset, xs.length)))
 console.log(pair(map.exports.sample, sample(xs.byteOffset, 0)))
 JS
 ```
 
-The first two lines both give `[ 1.25, 7 ]`. The raw results were
-`[1.25, 7]` and `[0, 7, 1.25]`. The last line gives `bounds`.
-
-Reversing the two fields of `sample` changes the build ID even when the
-Wasm instructions and raw TypeScript signature stay the same.
-The [field order test](../../../tests/compiler/wasm/core/abi.test.mjs)
-rebuilds that export and reads `[7, 1.25]` with the new map.
+Outputs `[ 1.25, 7 ]`, `[ 1.25, 7 ]`, and `bounds` (raw results were `[1.25, 7]` and `[0, 7, 1.25]`). Reversing `sample`'s fields changes `buildId` even when Wasm and raw `.d.ts` stay identical ([abi.test.mjs](../../../tests/compiler/wasm/core/abi.test.mjs) reads `[7, 1.25]`).
 
 ### Map version 1
 
-`exports` maps the names of public source exports to their signatures.
-The two built-ins `memory` and `host_buffer` have no source entries.
-Indices start at zero.
+`exports` maps public source names to signatures (`memory` and `host_buffer` excluded; 0-based indices):
 
 | Key | Meaning |
 | --- | --- |
-| `params`, `results` | The Wasm word types in call order. Normalize a single JS result to a one-element array before indexing it. A unit result has no words. |
-| `inputs`, `ok` | The source arguments in order and the successful return value. A tuple or record has `fields` in source order, with a `name` for each labeled field. A named type can also have a `declaration`. |
-| `type`, `columns` | Each leaf identifies its type and the indices of its words in `params` or `results`. A unit has `[]`. A type such as a closure or a sum marked `opaque` gives only its raw columns. |
-| `tagColumn`, `okTag`, `errors` | Present only for fallible functions. Read the tag at `tagColumn`. If it equals `okTag`, read `ok`. Otherwise find the entry in `errors` with the matching `tag` and read its `value` using the same result array. Ignore inactive columns. |
-| `returnArea` | When present, pass an address in the extra parameter at `column`. Reserve `bytes` at the given `alignment` in the host buffer, disjoint from the inputs. |
+| `params`, `results` | Wasm word types in call order (normalize single JS return to 1-element array; unit has no words). |
+| `inputs`, `ok` | Source arguments and success return; tuples/records have source-order `fields` (labeled fields carry `name`; named types may carry `declaration`). |
+| `type`, `columns` | Leaf type and word indices in `params`/`results` (`[]` for unit; `opaque` closures/sums give raw columns only). |
+| `tagColumn`, `okTag`, `errors` | Fallible exports only: compare `results[tagColumn]` to `okTag` to read `ok` or matching `errors[i].value`; ignore inactive columns. |
+| `returnArea` | Extra parameter at `column` taking a host-buffer address of `bytes` at `alignment`, disjoint from inputs. |
 
-A `slice` has two words. Its `units` are `["bytes","elements"]`. A
-borrowed slice also records its `loan` as `ref` or `mut`. The byte address
-of element `i` is `base + i * stride`. Use the slice's `alignment` for
-`base`. Inside `element`, each field has a byte `offset` relative to its
-immediate parent. Packed bit fields also give a `bitOffset` from the low
-bit of that byte and a `bitWidth`. The [tests](../../../tests/compiler/wasm/core/abi.test.mjs)
-use these values to fill a padded record and a two-byte color.
+A `slice` has two words with `units: ["bytes","elements"]`, optional `loan` (`ref`/`mut`), `alignment`, and `stride` (`base + i * stride`). Inside `element`, fields carry byte `offset` relative to parent; packed bit fields add `bitOffset` (from low bit) and `bitWidth` (tested in [abi.test.mjs](../../../tests/compiler/wasm/core/abi.test.mjs) with a padded record and two-byte color).
 
 ## Temporary storage across calls
 
-The guest uses a 1 MiB bump heap for temporary values such as joined
-text, recursive lists and closures. On entry from the host, an eligible
-export saves the heap cursor. On success or a returned `fail`, it clears
-the bytes it took and restores the cursor. Earlier results, literals and
-the host buffer stay intact. Calls within Lyren share the outer call's
-storage.
+The guest has a 1 MiB bump heap for temporary values (joined text, recursive lists, closures). Eligible host exports save the cursor on entry and zero/restore it on return or `fail`, keeping earlier results, literals, and the host buffer intact (internal Lyren calls share the outer cursor).
 
-The [compiler](../../coda/core_library.lyr) checks the Lyren types.
-Results and failure payloads must be scalars, unit, or tuples, options
-and results of those types. Inputs may also be `str` or a slice of those
-values. Calls with `log` or `unsafe` keep their storage. For example, a
-host callback could call another export and keep its result.
-
-Other exports, including those returning a `string` or failing with one,
-can exhaust the heap across calls. Use a fresh instance when you can
-discard their results. A single call can still exhaust the heap. A Wasm
-trap skips cleanup. Increasing `--host-buffer` does not grow the heap.
+[core_library.lyr](../../coda/core_library.lyr) checks types: results/failure payloads must be scalars, unit, or tuples/options/results thereof; inputs may also be `str` or slices of those types; calls with `log` or `unsafe` retain storage (a host callback could re-export and keep a result). Other exports (e.g., returning/failing with `string`) can exhaust the heap across calls—reinstantiate when discarding results. Single calls can still exhaust the heap, traps skip cleanup, and `--host-buffer` does not grow the heap.
 
 ## TypeScript
 
-With `--types`, the generated `CoreExports` type describes the flattened Wasm signatures
-of this build. Keep it private to the adapter. Here `step` gives callers
-named fields and hides the order of the result words.
+`--types` emits `CoreExports` for flattened Wasm signatures (keep private to an adapter):
 
 ```ts
 import type { CoreExports } from './typed.d.ts'
-
 export function step(instance: WebAssembly.Instance, x: number) {
   const core = instance.exports as CoreExports
   const [base, size] = core.host_buffer()
@@ -428,52 +250,10 @@ export function step(instance: WebAssembly.Instance, x: number) {
 }
 ```
 
-A Wasm `i64` uses `bigint`. An `i32`, `f32` or `f64` uses `number`.
-Use `>>> 0` to read an unsigned 32-bit result. Multiple results form
-a tuple and a function with no result returns `void`.
+`i64` maps to `bigint`; `i32`/`f32`/`f64` map to `number` (use `>>> 0` for unsigned `i32`); multiple results form a tuple; empty result is `void`. For `fail` functions, check `tagColumn`/`okTag` via the [map](#map-version-1): in [calls.lyr](../../../tests/compiler/wasm/core/calls.lyr), `label(123)` returns `[0, 9]` (`frame 123`) and `stop(123)` returns `[1, 0]` (`oom`).
 
-For a function with `fail`, use the [map](#map-version-1) to find the tag
-at `tagColumn`, compare it with `okTag` and read only the active columns.
-In this build of [calls.lyr](../../../tests/compiler/wasm/core/calls.lyr),
-`label(123)` returns `[0, 9]` for the nine bytes of `frame 123`, and
-`stop(123)` returns `[1, 0]` for `oom`.
-
-The target uses the [Coda library subset](../../coda/README.md#supported-fragment).
-If a build reports N38, check the indicated declaration and the supported
-types before using any previous output. After boot, run the [tests](../../../tests/compiler/wasm/core/library.test.mjs)
-with Node.js 24 and [the pinned TypeScript compiler](promises.md#test-browser-io) on PATH.
-
-```bash
-node --test tests/compiler/wasm/core/*.test.mjs
-```
+Target uses the [Coda library subset](../../coda/README.md#supported-fragment) (`N38` names unsupported declarations/types). After boot, run [library.test.mjs](../../../tests/compiler/wasm/core/library.test.mjs) with Node.js 24 and the [pinned `tsc`](promises.md#test-browser-io) on `PATH`: `node --test tests/compiler/wasm/core/*.test.mjs`.
 
 ## Compiler path
 
-The CLI sends `A` (raw) or `G` (`--js`) and the checked unit to
-[`next_coda`](../../coda/README.md). With an explicit size, a `+` and a
-little-endian u32 byte count follow the request letter.
-[The library writer](../../coda/core_library.lyr) emits the declarations,
-a zero byte and the Wire v2 module. Request `A` prefixes this with
-[the JSON map](../../coda/core_abi.lyr) and a zero byte. Request `G` keeps
-this prefix and [writes source types](../../coda/core_js.lyr). The CLI
-uses the map for the build ID even when no sidecars are requested.
-With `--js` it embeds the map in the [JS adapter](core.js). Each export
-uses the same scratch space for its fields and declarations, and all
-exports are checked before the compiler writes them. The map uses
-[the failure order](../../coda/failures.lyr) and the same column indices
-as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes through
-the same signature and export tables as user functions.
-[The Wire writer](../../coda/wire2_write.lyr)
-adds the host pages after fixing the guest's heap and frame bounds.
-The CLI asks the optimizer for `core small` with fixed memory and
-[`core growing`](../../../coda/graph/webassembly.md#imported-memory) with
-`--import-memory`. Both can inline calls and turn tail calls into loops.
-The [`core` prefix](../../../coda/graph/webassembly.md#core-libraries) carries the
-[same guarantee](../../coda/wire2_unused.lyr) that lets the compiler skip
-unused fields. It checks slice indices and trusts the host to pass valid slices.
-An inlined helper can therefore read just the fields it uses.
-If optimization is unavailable, the CLI keeps the original module.
-It sends the result to the [Wasm compiler](../../../coda/graph/README.md#compile-a-module),
-installed as `compile_core`. The prefix is `M` only for imported memory.
-With `--names`, [an initial `N`](../../../coda/graph/webassembly.md#function-names)
-precedes that prefix or the module itself.
+The CLI sends `A` (raw) or `G` (`--js`)—optionally followed by `+` and a little-endian `u32` byte count—and the checked unit to [`next_coda`](../../coda/README.md). [core_library.lyr](../../coda/core_library.lyr) emits declarations, `\0`, and Wire v2; `A` prefixes [core_abi.lyr](../../coda/core_abi.lyr) + `\0`; `G` keeps that prefix and uses [core_js.lyr](../../coda/core_js.lyr). The CLI computes `lyren.build` from the map even without sidecars and embeds it in [core.js](core.js) under `--js`. Exports share scratch space, are all checked before emission, and share [failure order](../../coda/failures.lyr), [column indices](../../coda/columns.lyr), and signature/export tables (including `host_buffer`). [wire2_write.lyr](../../coda/wire2_write.lyr) adds host pages after guest heap/frame bounds. The optimizer runs `core small` (fixed memory) or [`core growing`](../../../coda/graph/webassembly.md#imported-memory) (`--import-memory`)—both inline, turn tail calls into loops, and skip [unused fields](../../coda/wire2_unused.lyr) under the [`core` prefix](../../../coda/graph/webassembly.md#core-libraries) (bounds-checking slices while trusting host validity); if unavailable, the unoptimized module passes to [`compile_core`](../../../coda/graph/README.md#compile-a-module) with prefix `M` (imported memory) and leading `N` ([`--names`](../../../coda/graph/webassembly.md#function-names)).

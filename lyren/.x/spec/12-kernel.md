@@ -4,467 +4,153 @@
 
 ## Logical elaboration
 
-Resolve operands and the expected sort before selecting a connective. On bool, ∧ and ∨
-use the lazy right argument and ¬ is complement. On propositions, ∧ forms a product, ∨
-forms the propositional truncation of a sum and ¬ is implication to void. Check the
-operands are propositions. Do not truncate arbitrary data implicitly. In particular,
-elimination of a logical disjunction into data requires a proof that the target is a
-proposition. Use an ordinary sum for inspecting a choice. A guard accepts either
-resolved reading subject to the [guard contract](06-guards.md). Reject an unresolved
-choice. Never try a decision procedure to select a reading. A general Path is not a
-proposition.
+Resolve operands and expected sort before selecting a connective: on `bool`, `∧`/`∨` are short-circuiting and `¬` is complement; on propositions, `∧` is product, `∨` is propositional truncation of a sum (eliminating into data requires proving the target is a proposition — use a sum to inspect choices), and `¬` is implication to `void`. Never truncate data implicitly, resolve unresolved choices, or use decision procedures to select a reading. [Guards](06-guards.md) accept either resolved reading. A general `Path` is not a proposition.
 
 ## Search profile 1
 
-Give each omitted proof a separate default of 4096 logical attempts.
-An explicit nonnegative override is an input to elaboration. Zero disables
-search. Checking supplied evidence and kernel conversion use no attempts.
-Visit obligations in declaration order then left-to-right subterm order,
-after ordinary type constraints settle. On a blocked metavariable wait for
-its inputs. Do not commit provisional proofs from speculative overloads.
+Each omitted proof gets a default budget of `4096` logical attempts (nonnegative override is an elaboration input; `0` disables search; checking supplied evidence and kernel conversion cost `0`). Visit obligations in declaration order, then left-to-right subterm order after type constraints settle; wait on blocked metas; never commit proofs from speculative overloads.
 
-Charge one before each attempted direct assumption, reflexivity proof, theory candidate
-or explicit rule application, successful or not. Visit local evidence newest first in
-lexical binder order, then reflexivity, then applicable built-in theories in this order:
-propositional, congruence, linear natural, integer, rational, fixed-width, polynomial,
-constructor. Use the [solver's pinned row order](../../../tono/README.md#search) for
-natural goals, which [linear arithmetic](13-solver.md#search) extends. Charge one per
-attempted complete assignment in finite enumeration. Charge shared subgoals as if
-visited without a cache. A theory profile must publish its candidate enumeration and
-certificate checker before activation. Unsupported theories contribute no proofs.
-Include the profile and enabled theories in the interface build inputs.
-
-After built-ins, use explicitly scoped rules in declaration order with breadth-first
-expansion, oldest pending subgoal first. Break ties by the stable rule identity then
-premise position. Reject cyclic certificates. The first success in this logical order
-wins regardless of worker timing. An invalid certificate is an error. A budget stop is
-inconclusive. A memory or time limit can interrupt, never alter a completed answer. Do
-not charge a single step for an unbounded nested solver call.
+Charge 1 attempt before every direct assumption, `refl`, theory candidate, or explicit rule application (success or failure). Search order: local evidence (newest lexical binder first) -> `refl` -> enabled built-in theories (`propositional`, `congruence`, `linear natural`, `integer`, `rational`, `fixed-width`, `polynomial`, `constructor`; natural goals follow [Tono's pinned row order](../../../tono/README.md#search) extended by [linear arithmetic](13-solver.md#search)) -> explicitly scoped rules (declaration order, BFS, oldest subgoal first; tie-break by stable rule ID then premise position). Charge 1 per complete finite-enumeration assignment; charge shared subgoals as if uncached; publish candidate enumeration and certificate checker per theory and pin profile/theories in build inputs. Reject cyclic certificates; first success in logical order wins regardless of worker timing; invalid certificates error; budget/time/memory stops are inconclusive (never altering completed answers; never hide unbounded nested calls behind one step).
 
 ## Cubical core
 
-Use the pure rules of [Cohen et al., CCHM](https://arxiv.org/abs/1611.02108v1)
-for interval substitution, systems, composition, Glue and universes,
-with the [predicative level rules](11-levels.md). In a conflict keep the
-smaller fragment and reject the unsupported term. No additional kernel
-equations from tactics, compiler optimizations or ownership evidence.
+Adopt pure [CCHM](https://arxiv.org/abs/1611.02108v1) interval substitution, systems, composition, `Glue`, and universes with [predicative levels](11-levels.md) (on conflict keep the smaller fragment; no extra kernel equations from tactics, optimizations, or ownership):
+- **Dimensions:** Free De Morgan algebra (push `¬` inward via involution/De Morgan; distributivity, absorption, bounds, idempotence; never assume `i ∨ ¬i = 1`).
+- **Faces:** Bounded distributive lattice of endpoint atoms (`i=0 ∧ i=1 = ⊥`), normalized to antichains of consistent finite assignments (empty family = `⊥`, singleton empty assignment = `⊤`; endpoints do not cover the interval; substitute dimensions before normalizing: `(r ∧ s) = 1` iff both `1`, `= 0` iff either `0`; dualize `∨`, swap under `¬`).
+- **Systems & composition:** Check systems on every inhabited overlap under the ambient face and require coverage. Composition along `i` in `A` over extent `φ` (independent of `i`) with tube `u : A` on `φ` and base `a : A[0]` agreeing with `u[0]` on `φ` yields `A[1]` restricting to `u[1]` on `φ` (total tube reduces to endpoint; empty extent gives transport). Compute via the two operations of [Coquand et al. §3.4](https://arxiv.org/abs/1802.01170v2) (transport along a face-constant line + homogeneous composition; heterogeneous composition is their combination by lemma 5), by type former (contravariant domain filling for functions, dependent second components for pairs, endpoint constraints for paths, `Glue` for universes; neutral heads stick unless a face applies).
+- **Funext & univalence:** `funext h := | i x -> h x i` (matching dependent endpoints). `ua e` glues `A` by `e` on `i=0` and `B` by `id` on `i=1` over base `B` at a common level; transport along `ua` exposes the forward map via a checked computation path (no extra judgmental rule; erasure/execution obey [resource transport](27-transport.md)).
+- **HITs:** Admit circle, suspensions, and pushouts per [Coquand et al.](https://arxiv.org/abs/1802.01170v2) with homogeneous composition and strict positivity; reject arbitrary user rewrites, higher recursion through unknown families, unchecked HITs, and UIP.
 
-- Dimensions form a free De Morgan algebra. Normalize negation inward
-  using involution and De Morgan laws. Use distributivity, absorption,
-  bounds and idempotence. Never assume i joined with its reversal is 1.
-- Faces form the bounded distributive lattice on endpoint atoms with opposite endpoints
-  of the same name meeting to false. Normalize to an antichain of consistent finite
-  endpoint assignments. Conjunction merges compatible assignments, disjunction takes
-  union, and a weaker assignment subsumes its extensions. The empty family is false and
-  the singleton empty assignment is true. Endpoints do not cover the interval.
-  Substitute dimensions before normalization. For a meet, endpoint 1 requires both
-  factors and endpoint 0 either factor. Dualize for join and swap endpoints under
-  reversal.
-- Check a system on every inhabited overlap under the ambient face. Ignore impossible
-  overlaps. Require coverage of the requested face. For composition along fresh i with
-  family A, extent independent of i, tube u and base a, check u in A under the extent
-  and a in A at zero. Require conversion of the base and tube at zero there. The result
-  inhabits A at one and restricts to u at one on the extent. A total tube reduces to its
-  endpoint. Empty extent gives transport, not an arbitrary cast. Two operations compute,
-  as in section 3.4 of [Coquand et al.](https://arxiv.org/abs/1802.01170v2): transport
-  along a line that is constant on a face, and composition in one type. The composition
-  along A is the term made of both, by lemma 5 there. Each computes by the former of the
-  type, including contravariant domain filling for functions, dependent second
-  components for pairs, endpoint constraints for paths and Glue for the universe. A
-  neutral head remains stuck unless a face equation applies.
-- Function extensionality maps a pointwise path h to the path whose value at i and x is
-  h x at i. Require matching dependent endpoints. For e from A to B, ua e uses B as
-  base, gluing A by e on i=0 and B by identity on i=1. Require a checked equivalence at
-  a common level. Expose transport along ua as the forward map via a checked computation
-  path. Do not install an extra judgmental equation. Erasure or execution must also
-  satisfy [resource transport](27-transport.md).
-- Admit the circle, suspensions and pushouts by the indexed rules for those
-  constructions in [Coquand et al.](https://arxiv.org/abs/1802.01170v2). Include
-  homogeneous composition and check its elimination clause. Point and dimension
-  constructors compute on their own methods subject to every boundary. Require small,
-  strictly positive data. Reject arbitrary user rewrite rules, higher recursive
-  occurrences through unknown families and HIT signatures without checked composition
-  and elimination rules. Do not assume uniqueness of identity proofs.
-
-The [dependent checker](../../compiler/dependent/) has dimensions, as [paths by
-points](#paths-by-points), with [transport](#transport) and [composition](#composition)
-for the induction along them. It has [sums with paths](#sums-with-paths) and the type
-`ua e` at each point, as a [glued type](#glued-types), with transport along it and boxes
-of types. [Its plan](../../compiler/dependent/cubical.md) says in which order the rest
-comes and what the kernel checks. [A library](../../compiler/dependent/faces.md#systems)
-already computes with the systems of this section.
+The [dependent checker](../../compiler/dependent/) implements dimensions, [paths by points](#paths-by-points), [transport](#transport), [composition](#composition), [sums with paths](#sums-with-paths), and [glued types](#glued-types) (`ua e` and boxes of types); see its [roadmap](../../compiler/dependent/cubical.md) and [systems library](../../compiler/dependent/faces.md#systems).
 
 ## Eta for functions
 
-A clause converts to a function if both agree at a fresh input. This is the
-stage contract of the [dependent checker](../../compiler/dependent/README.md):
-
-```text
-(| (x : a) -> t) and g convert if t and g x do, for a fresh x : a
-```
-
-- The rule holds in either order, below several inputs, for an implicit input and
-  where the type of the result depends on x. Usage and braces belong to the type,
-  which both sides share.
-- Two variables or calls still convert only as terms. So `refl` does not prove
-  that two functions are equal because their values are. That needs
-  [a path by its points](#paths-by-points).
-- [Pairs](#dependent-pairs) have such a rule, and paths have none.
+Stage contract of the [dependent checker](../../compiler/dependent/README.md): `(| (x : a) -> t)` converts to `g` (in either order, under multiple/implicit/dependent inputs; usage and braces live in the shared type) iff `t` converts to `g x` for fresh `x : a`. Two variables/calls convert only syntactically (extensional equality needs [paths by points](#paths-by-points)). [Pairs](#dependent-pairs) have eta; paths do not.
 
 ## Paths by points
 
-A path has a point at each dimension, and a clause gives a path by its points. This
-is the stage contract of the
-[dependent checker](../../compiler/dependent/paths.md#points-of-a-path):
+Stage contract of the [dependent checker](../../compiler/dependent/paths.md#points-of-a-path):
 
 ```text
-path {| i -> a} x y : type u                    for a : type u, x : a at 0, y : a at 1
-| i -> t : path {| i -> a} (t at 0) (t at 1)    for t : a
-p r : a at r                                    for p : path {| i -> a} x y
+path {| i -> a} x y : type u                    for a : type u, x : a[0], y : a[1]
+| i -> t : path {| i -> a} (t[0]) (t[1])        for t : a
+p r : a[r]                                      for p : path {| i -> a} x y
 r = 0 | 1 | i | ¬r | r ∧ r | r ∨ r
-
-p 0 converts to x, p 1 to y and (| i -> t) r to t at r
+p 0 ≡ x,   p 1 ≡ y,   (| i -> t) r ≡ t[r]
 ```
 
-- The line `{| i -> a}` can have another type at each dimension i. `x = y` is the
-  type of the paths over a line that is one type everywhere.
-- A dimension is neither a value nor a type and has no usage. One where a value
-  belongs is rejected, and so is a value where a dimension belongs (E37).
-- A path does not use its ends, so `refl` can join an erased value to itself. Whoever
-  reads an end uses it: for `p : x = y`, `p 0` uses p and x, and `p 1` uses p and y. Any
-  other point uses p alone, and [both ends](47-glued-types.md#erased-inputs-and-paths-between-types)
-  if its dimension moves something else too (E49).
-- Two terms r convert if they have one normal form in the free De Morgan algebra of
-  the [cubical core](#cubical-core). So `¬(i ∧ j)` is `¬i ∨ ¬j`, but `i ∧ ¬i` is not 0.
-- The ends of a clause must convert to those of the path type that is expected (E38).
-  Without an expected type a clause of names alone is no path (E36).
-- Two clauses convert if their points at a fresh dimension do, as clauses of
-  functions do at a fresh input. No other path converts to a clause, so a variable p
-  stays apart from `| i -> p i`, and `refl` from `| i -> x`. Otherwise a transport
-  along every constant line would be the identity by conversion, as an induction along
-  `refl` is its method. CCHM does not have that (section 9.1).
-- `refl` and `elim` take paths in one type. A line of types that is the same at a
-  fresh dimension as at 0 is one type.
-- A point of a variable path keeps both ends of that path, since `p r` becomes one
-  of them once r does. The kernel compares them with the ends in the type of p.
+- `x = y` is a path over a constant line. Dimensions are neither values nor types and carry no usage (mixing values and dimensions fails with `E37`).
+- Paths do not consume endpoints (`refl` works on erased values); evaluating `p 0` uses `p` and `x`, `p 1` uses `p` and `y`, and `p r` uses `p` (plus [both ends](47-glued-types.md#erased-inputs-and-paths-between-types) if `r` moves something else, `E49`).
+- Dimension expressions convert by free De Morgan normal form (`¬(i ∧ j) ≡ ¬i ∨ ¬j`, `i ∧ ¬i != 0`). Clause endpoints must match expected path endpoints (`E38`; unannotated name-only clauses need an expected path type, `E36`).
+- Two path clauses convert if equal at a fresh dimension, but no variable `p` converts to `| i -> p i` and `refl` does not convert to `| i -> x` (avoiding constant-line transport collapsing to judgmental identity; CCHM §9.1). `refl` and `elim` require constant lines (`a[i] ≡ a[0]`). Variable-path applications retain both endpoints for kernel checking.
 
 ## Path induction
 
-The stage contract of the [dependent checker](../../compiler/dependent/paths.md) is
-one eliminator with the prelude name `elim`:
+Stage contract ([`paths.md`](../../compiler/dependent/paths.md)): prelude `elim`:
 
 ```text
-elim p : p x refl -> ∀ {z : a} -> ∀ (h : x = z) -> p z h
-p      : ∀ (z : a) -> x = z -> type v
+elim p : p x refl -> ∀ {z : a} -> ∀ (h : x = z) -> p z h    where p : ∀ (z : a) -> x = z -> type v
 ```
 
-- The motive p fixes the carrier a, the start x and the level v. It maps
-  every end and every path from x to a type. Any other motive is rejected.
-- `elim p d refl` is d by conversion. Along a clause `| i -> t` it is a
-  [transport](#transport) of d. Along any other path the term is neutral. A path adds
-  no conversion between its endpoints.
-- The kernel derives the type of `elim p d h` from h, the motive and the method, and
-  rechecks each. It never trusts the endpoints that the checker read.
-- d moves to the result once, as an [identity transport](27-transport.md#admissible-execution)
-  does. h decides whether the term computes, so neither d nor h is erased.
-  Code is emitted only for a term without paths. An induction along refl
-  leaves none, and neither does a transport that computes. An induction along a
-  variable and a transport that stays are rejected.
-
-In CCHM, an induction built from composition reduces on refl only up to a path. The
-identity types of its section 9.1 give the conversion above. An element of one is a
-path with a face where it is known to be constant. `x = y` is that type here.
+Motive `p` fixes carrier `a`, start `x`, and level `v` (other motives rejected). `elim p d refl ≡ d`; along `| i -> t` it reduces to [transport](#transport); along other paths it is neutral (paths add no conversion). Kernel re-derives and rechecks `h`, motive, and method. `d` moves once ([identity transport](27-transport.md#admissible-execution)); neither `d` nor `h` is erased. Codegen accepts only path-free reduced terms (rejecting stuck `elim`/transport). Following CCHM §9.1 identity types, `x = y` pairs a path with a constancy face so `elim` computes strictly on `refl`.
 
 ## Transport
 
-A transport moves a value along a line of types. No program writes one, or its face.
-Both come from an induction along a path by its points. This is the stage contract of
-the [dependent checker](../../compiler/dependent/paths.md#transport):
+Stage contract ([`paths.md#transport`](../../compiler/dependent/paths.md#transport)): internal `tr` arises from `elim` on path clauses:
 
 ```text
-tr {| i -> a} [f] x : a at 1    for x : a at 0, and a that does not depend on i where f
+tr {| i -> a} [f] x : a[1]            for x : a[0], a independent of i on f
+elim p d (| i -> t) = tr {| i -> p t (h i)} [g] d   (h i = | j -> t[i ∧ j], const on g ∨ i=0)
 
-elim p d (| i -> t) = tr {| i -> p t (h i)} [g] d
-h i                 = | j -> t at (i ∧ j), constant where g or i = 0
+tr {| i -> a} [f] x = x                                     where f holds
+tr {| i -> type u | u32 | bool | nat | plain sum} [f] x = x
+tr {| i -> ∀ (y : b i) -> c i y} [f] g = | (y : b 1) -> tr {| i -> c i (y to i)} [f] (g (y to 0))
+tr {| i -> (y : b i, c i y)} [f] (x, z) = (tr {| i -> b i} [f] x, tr {| i -> c i (x to i)} [f] z)
 ```
 
-Here g is the face where `| i -> t` is known to be constant. It is false for a clause
-that a program writes. With `b r` for the type b at r:
-
-```text
-tr {| i -> a} [f] x                    = x    where f holds
-tr {| i -> type u} [f] x               = x    also for u32, bool, nat and a sum
-                                              without parameters or indices
-tr {| i -> ∀ (y : b i) -> c i y} [f] g
-  = | (y : b 1) -> tr {| i -> c i (y to i)} [f] (g (y to 0))
-tr {| i -> (y : b i, c i y)} [f] (x, z)
-  = (tr {| i -> b i} [f] x, tr {| i -> c i (x to i)} [f] z)
-```
-
-- **Places.** `y to i` is y moved from b 1 back to b i, and `x to i` is x moved from
-  b 0 to b i. Both are transports, over the part of the line up to i. So they are
-  constant where that part has no length, and there they are y and x.
-- **Sums.** A constructor of a sum with parameters moves input by input, like a pair of
-  them. Its result is the same constructor at the parameters at 1.
-- **What stays.** The term is neutral over a variable or another neutral type, over an
-  order, for a path that is assumed and for an element of a sum with parameters that is
-  no constructor. It is so for each element of a family with an index, since an input that
-  moves can change the index. A pair that is a variable moves by its projections.
-- **Conversion.** A transport that stays converts to one with the same face, a line
-  that has the same types and an equal x. It does not convert to x, even if the line is
-  one type at every i. Such a line is not known to be constant, as `| i -> x`
-  [is not refl](#paths-by-points). `elim` proves that both paths are equal, and
-  [an example](../../compiler/examples/dependent/constant.lyr) shows how.
-- **Usage.** One that stays uses x and all that its line names.
-- **Inputs with a usage.** A function or a constructor stays if one of its inputs would
-  say how the rest moves and [may not](47-glued-types.md#erased-inputs-and-paths-between-types).
-- **Faces.** Where the face of a path holds everywhere, the path is refl. The kernel
-  asks for each cell of a face whether the point at i converts to the point at 0, with
-  the endpoints of the cell in place of its dimensions.
-
-Along [`ua`](#glued-types) a value moves by the map. Chapter 47 has
-[the rule](47-glued-types.md#transport-along-glued-types).
+`g` is the constancy face (`⊥` for source clauses). `y to i` (from `b 1` to `b i`) and `x to i` (from `b 0` to `b i`) are partial transports (identity when segment length is 0). Parameterized sum constructors transport field by field to the `i=1` parameters; variable pairs transport by projections. Transport sticks on neutral types, orders, assumed paths, non-constructor parameterized sums, indexed families, and functions/constructors whose [erased inputs would steer transport](47-glued-types.md#erased-inputs-and-paths-between-types). Stuck transports convert structurally (matching face, line, and `x`; never reducing to `x` on non-face-constant lines — prove equality via `elim`, see [`constant.lyr`](../../compiler/examples/dependent/constant.lyr)) and use `x` plus line names. A path whose face is `⊤` is `refl` (kernel checks `t[i] ≡ t[0]` per face cell). Transport along [`ua`](#glued-types) follows [Chapter 47](47-glued-types.md#transport-along-glued-types).
 
 ## Composition
 
-A composition closes a box in one type. Its base is x, and each side u is a point for
-every i on a face f, which starts at x. No program writes one. It comes from the
-transport of a path, whose ends move as well. This is the stage contract of the
-[dependent checker](../../compiler/dependent/paths.md#composition):
+Stage contract ([`paths.md#composition`](../../compiler/dependent/paths.md#composition)): internal `comp` arises from transporting paths:
 
 ```text
-comp a [f -> u, g -> v] x : a    for x : a, with u : a at every i where f holds,
-                                 v : a where g does, u at 0 = x, v at 0 = x,
-                                 and u = v where both hold
-
+comp a [f -> u, g -> v] x : a    (u, v : a on f, g; u[0] = v[0] = x; u = v on f ∧ g)
 tr {| i -> path {| j -> a i j} (l i) (r i)} [f] p
-  = | j -> box {| i -> a i j} [f] [f -> p j, j = 0 -> l i, j = 1 -> r i] (p j)
+  = | j -> box {| i -> a i j} [f] [f -> p j, j=0 -> l i, j=1 -> r i] (p j)
 box {| i -> a i} [f] [g -> u] x
-  = comp (a 1) [g -> tr {| k -> a (i ∨ k)} [f ∨ i = 1] u] (tr {| i -> a i} [f] x)
+  = comp (a 1) [g -> tr {| k -> a (i ∨ k)} [f ∨ i=1] u] (tr {| i -> a i} [f] x)
+
+comp a [f -> u] x                  = u[1]    where f holds
+comp (∀ (y : b) -> c y) [f -> u] g = | y -> comp (c y) [f -> u y] (g y)
+comp (y : b, c y) [f -> u] p       = (to 1, box {| i -> c (to i)} [f -> u.1] p.1)
+  where to i                       = comp b [f -> u.0[i ∧ k], i=0 -> p.0] p.0
+comp (path {| j -> a j} l r) [f -> u] p = | j -> comp (a j) [f -> u j, j=0 -> l, j=1 -> r] (p j)
 ```
 
-A path moves so if it is `refl` or given by its points. The result is constant where f
-holds and p was constant. For `[f -> u]` in place of all sides, and `b y` and `c x` for
-the types behind an input:
-
-```text
-comp a [f -> u] x                    = u at 1    where f holds
-comp (∀ (y : b) -> c y) [f -> u] g   = | y -> comp (c y) [f -> u y] (g y)
-comp (y : b, c y) [f -> u] p
-  = (to 1, box {| i -> c (to i)} [f -> u.1] p.1)
-to i                                 = comp b [f -> u.0 at (i ∧ k), i = 0 -> p.0] p.0
-comp (path {| j -> a j} l r) [f -> u] p
-  = | j -> comp (a j) [f -> u j, j = 0 -> l, j = 1 -> r] (p j)
-```
-
-- **Paths.** The last rule needs p and each u to be `refl` or given by points. The
-  result is constant where f holds and u at 1 is constant.
-- **Numbers.** Over `nat`, `u32` and `bool` the result is x if each side is x at every
-  i. A proof of an order is x.
-- **Sums.** Over a sum without an index and without [paths](#sums-with-paths), equal
-  constructors in x and in all sides are composed input by input, like a pair of the
-  inputs. For a nonempty enumeration E, `comp E [] x = x` also holds for a variable.
-  E has no parameters or indices and every constructor has type E itself. Substitution
-  leaves the sides empty. If x becomes a constructor, the rule above gives the same
-  result since the constructor has no inputs.
-- **Types.** In a universe the result is a [glued type](47-glued-types.md#boxes-of-types).
-- **What stays.** Any composition outside these rules is neutral.
-  In particular `comp a [] x` does not convert to x over a type that is assumed.
-- **Conversion.** Two compositions that stay convert if their types, their bases and
-  their sides do, in the same order and on the same faces. The sides are compared at
-  every place, also where their face does not hold. So this refuses some that CCHM takes
-  for one, which asks for equal sides on the faces alone.
-- **Kernel.** It checks a side on each cell of its face. There it puts the endpoints
-  of the cell in place of the dimensions, in the side, in a, in x and in the types of
-  all variables in scope. The side has to be a point of a and to start at x. Two sides
-  have to agree on each cell that both have.
-
-With it a proof can go [over two paths](../../compiler/examples/dependent/compose.lyr)
-one after the other.
+Path rules require `p` and each `u` to be `refl` or path clauses (preserving constancy on `f` when `p` or `u[1]` is constant). Over `nat`, `u32`, `bool`, `comp` returns `x` when every side is `x` at all `i`; order proofs return `x`. Over unindexed pathless sums, matching constructors compose fieldwise; for nonempty enumerations `E`, `comp E [] x = x` even for variables. In universes, `comp` yields a [glued type](47-glued-types.md#boxes-of-types). All other compositions are neutral (including `comp a [] x` for assumed `a`). Neutral compositions convert structurally (comparing sides globally, not only on faces — stricter than CCHM). The kernel checks each side per face cell by substituting cell endpoints across the context and verifying overlaps ([`compose.lyr`](../../compiler/examples/dependent/compose.lyr)).
 
 ## Glued types
 
-A glued type is a type with an equivalence from another type on each of some faces. It
-makes a path between two types out of an equivalence. [Chapter 47](47-glued-types.md)
-has the rules for these types, for their elements and for values that move along them.
+A glued type attaches equivalences on faces to turn an equivalence into a path between types; see [Chapter 47](47-glued-types.md).
 
 ## Dependent pairs
 
-The checker reads [a pair type](09-types.md) as one of two components. Its stage
-contract gives the projections the numbers 0 and 1:
+Stage contract ([`09-types.md`](09-types.md)):
 
 ```text
-(x : a, b x) : type (max u v)    a : type u, b : a -> type v
-(l, r)       : (x : a, b x)      l : a, r : b l
-p.0          : a                 p : (x : a, b x)
-p.1          : b p.0
+(x : a, b x) : type (max u v)   (a : type u, b : a -> type v)
+(l, r)       : (x : a, b x)     (l : a, r : b l)
+p.0 : a,     p.1 : b p.0        (l, r).0 ≡ l,   (l, r).1 ≡ r
 ```
 
-- Without an expected type, `(l, r)` forms an unlabeled product of two types
-  or a value of such a product. The checker never infers a dependent fiber.
-- `(l, r).0` converts to l and `(l, r).1` to r. Neutral projections stay neutral.
-- `(l, r)` converts to p of its type when l and r convert to `p.0` and `p.1`,
-  even for an assumed p. Two assumed pairs convert only as terms.
-- The label x belongs to the [identity of the type](02-language.md#labels-spread-and-assignment),
-  so `(x : a, b)`, `(y : a, b)` and `(a, b)` do not convert to each other.
-- The kernel checks the stored pair type for formation, l at a and r at `b l`.
-  A projection rechecks the pair that it reduces.
-- A longer product nests to the right: `(a, b, c)` is `(a, (b, c))`, as a type and as
-  a value. The label of the last component belongs to the identity of the type too.
-- `p.x` selects the component with the label x and is the projection, or the
-  projections, that lead to it. `(x := l, y := r)` is `(l, r)` against a type with
-  these labels in this order. The kernel sees no labels in either.
-- Spread and patterns need the full rules of chapter 2 and are rejected here.
+Without an expected type, `(l, r)` forms a non-dependent pair (no inferred dependent fiber). Eta holds: `(l, r) ≡ p` when `l ≡ p.0` and `r ≡ p.1` (two assumed pairs convert only syntactically). Field labels belong to [type identity](02-language.md#labels-spread-and-assignment) (`(x : a, b)`, `(y : a, b)`, `(a, b)` are distinct). Longer tuples nest right (`(a, b, c) = (a, (b, c))`, preserving the last label). `p.x` elaborates to numeric projections and `(x := l, y := r)` to `(l, r)` (labels erased before kernel checking, which verifies formation, components, and reduced projections). Spreads and pair patterns are rejected here.
 
 ## Declared sums
 
-For `p : bool -> type u`, `elim p : p false -> p true -> ∀ (x : bool) -> p x`.
-The motive is erased. The methods and input are unrestricted. The kernel
-checks both fibers. False selects the first method, true the second.
-[Neutral inputs](../../compiler/dependent/sums.md#booleans) wait for substitution.
+For `p : bool -> type u`, `elim p : p false -> p true -> ∀ (x : bool) -> p x` (erased motive, unrestricted methods/input, kernel checks both fibers; [neutral inputs](../../compiler/dependent/sums.md#booleans) stick).
 
-A top-level [sum](02-language.md#products-sums-and-nominal-identity) with a
-written universe also gives constructors and induction to the [checker](../../compiler/dependent/sums.md).
+Top-level [sums](02-language.md#products-sums-and-nominal-identity) with a written universe also generate constructors and `elim` ([`sums.md`](../../compiler/dependent/sums.md)):
 
 ```text
-let t : type u := (
-  | c
-  | d a
-)
-
-c      : t
-d      : a -> t
-elim p : ∀ (c : p c) (d : ∀ (y : a) -> p r -> ... -> p (d y)) (x : t) -> p x
-p      : t -> type v
+let t : type u := (| c | d a)
+c : t,   d : a -> t
+elim p : ∀ (c : p c) (d : ∀ (y : a) -> p r -> ... -> p (d y)) (x : t) -> p x   (p : t -> type v)
 ```
 
-- Each r is a component of the payload y that is of type t, in order, so d receives one
-  hypothesis for each. With `a := (t, t)` they are `p y.0` and `p y.1`.
-- `elim p c d` at a constructor is the method of that constructor, applied
-  to its payload and to the inductions over the components. At any other
-  element it is neutral. An induction adds no conversion between elements.
-- Two declarations are two types, and two constructors are two values, even
-  with the same alternatives.
-- The sum must be [strictly positive](08-recursion.md#inductive-declarations) in each
-  payload. This stage takes it as the whole payload, as a component of a pair or as the
-  codomain of a function. Pairs and functions nest. The one other place is the parameter
-  of an older sum, as in [nested types](08-recursion.md#nested-types).
-- A component `f : ∀ (z : e) -> t` gives d the hypothesis `∀ (z : e) -> p (f z)`. At a
-  constructor `elim p c d` supplies `| (z : e) -> elim p c d (f z)` for it.
-- A payload lives in the universe of its sum or a smaller one. The motive
-  can lead to any universe, so an induction can compute a type.
-- The kernel derives the universe, each constructor's type and each
-  method's type from the declaration alone. It checks the declaration
-  itself once, before any use, with its own test of strict positivity.
+Each recursive component `r` of payload `y` (whole payload, nested pair component, function codomain `∀ (z : e) -> t` giving `∀ (z : e) -> p (f z)`, or parameter of an older [nested sum](08-recursion.md#nested-types)) adds an induction hypothesis under [strict positivity](08-recursion.md#inductive-declarations). Declarations are generative; `elim` computes on constructors and sticks otherwise; payloads/indices fit in `<= u` while motives target any `type v`. Kernel checks declarations once before use.
 
-A clause before the alternatives gives the sum parameters. A function type
-before its universe gives it indices, which each alternative can state:
+Parameterized/indexed sums use clauses before alternatives and function types before `type u`:
 
 ```text
-let t :=
-  | (a : b) : (i -> type u) -> (
-    | d {y : c} (z : t a j, e) : t a k
-  )
-
-d      : ∀ {a : b} -> ∀ {y : c} -> (z : t a j, e) -> t a k
-elim p : ∀ (d : m) -> ... -> ∀ {n : i} -> ∀ (x : t a n) -> p n x
-p      : ∀ (n : i) -> t a n -> type v
-m      : ∀ {y : c} -> ∀ (w : (z : t a j, e)) -> p j w.0 -> p k (d {y := y} w)
+let t := | (a : b) : (i -> type u) -> (| d {y : c} (z : t a j, e) : t a k)
+d      : ∀ {a : b} {y : c} -> (z : t a j, e) -> t a k
+elim p : ∀ (d : m) ... {n : i} (x : t a n) -> p n x    (p : ∀ (n : i) -> t a n -> type v)
+m      : ∀ {y : c} (w : (z : t a j, e)) -> p j w.0 -> p k (d {y := y} w)
 ```
 
-- A constructor takes the parameters as implicit inputs, then those that
-  the alternative binds in braces. A parameter can be a level. The type
-  expected of a constructor's call fixes them before its payload checks.
-- Every occurrence of t in the declaration has the parameters a, so one induction is
-  about a single a. Only the index differs. Neither j nor k can mention t.
-- An alternative without a result builds t at its parameters. With an index
-  it must state one. No index is guessed.
-- An index lives in the universe of the sum or a smaller one, like a
-  payload. A family can define paths between two indices, and a path in a
-  larger carrier belongs to a larger universe.
-- The declared payload decides which components are of type t. With `some : a -> option
-  a` an element of `option (option nat)` gives the method no hypothesis.
-- A sum without alternatives, `match` and recursive functions over a
-  declared sum are not part of this stage.
+Parameters (which may be levels) are uniform across all `t` occurrences and implicit in constructors (indices `j, k` cannot mention `t`; indexed alternatives must state explicit results; declared payloads decide recursive positions). Empty sums, `match`, and general recursive functions over sums are outside this stage.
 
-Sums whose declarations need each other are one group, as chapter 8 says for every
-recursive dependency. This stage finds it by the names that they use, wherever they
-stand in the unit. Any other declaration that needs itself back is rejected at the use
-that closes the cycle, since this stage has no recursive functions:
-
-```text
-let t := | (a : type 0) : type 0 -> ( | c (a, s a) )
-let s := | (a : type 0) : type 0 -> ( | n | d (t a, s a) )
-
-elim (p, q) : ∀ (c : m) (n : q n) (d : k) -> r
-m           : ∀ (w : (a, s a)) -> q w.1 -> p (c w)
-k           : ∀ (w : (t a, s a)) -> p w.0 -> q w.1 -> q (d w)
-r           : (∀ (x : t a) -> p x, ∀ (y : s a) -> q y)
-```
-
-- The families are declared first, then all constructors. No family's type
-  can mention a sum of its group, and all have the same parameters.
-- An occurrence of any sum of the group must be where one of the sum itself
-  could be, at the parameters of the declaration. So the cycle through
-  `s -> nat` in t and t in s is negative.
-- An induction takes a tuple of motives, at most one for each sum of the
-  group, and gives the tuple of their functions in the same order. Its
-  methods are those of the constructors of these sums, in the order of the
-  declarations. A single motive gives a single function.
-- A component of a sum without a motive gives no hypothesis. So an induction
-  about one sum of a group needs no method for the others.
-- The kernel takes the group from the list of constructors that its sums share. This
-  list starts with one of the oldest sum, and no sum of the group mentions a younger one
-  that is not in it. So groups depend only on older groups.
+Mutually dependent sums form one group (same parameters, families declared before constructors without self-references, strictly positive occurrences across the group). `elim (p, q)` takes a tuple of motives (`<= 1` per sum; sums without motives add no hypotheses) and returns the matching tuple of functions (single motive -> single function). Kernel checks groups in older-before-newer dependency order.
 
 ## Sums with paths
 
-An alternative of a [declared sum](#declared-sums) can end in a path between two
-elements of the sum. `elim` takes a path over the motive for it. This is the stage
-contract of the [dependent checker](../../compiler/dependent/sums.md#sums-with-paths):
+Stage contract ([`sums.md#sums-with-paths`](../../compiler/dependent/sums.md#sums-with-paths)): alternatives may end in `l = r` over `t a`:
 
 ```text
-let t := | (a : b) : type u -> (
-  | c d
-  | s {x y : t a} (z : e) : l = r
-)
-
-s      : ∀ {a : b} -> ∀ {x y : t a} -> ∀ (z : e) -> l = r
-elim p : ∀ (c : m) (s : n) (x : t a) -> p x
-n      : ∀ {x : t a} (h : p x) {y : t a} (k : p y) (z : e) ->
-         path {| i -> p (s z i)} (elim p c s l) (elim p c s r)
-
-elim p c s (s z i) = s h k z i    with h = elim p c s x and k = elim p c s y
-elim p c s (comp (t a) [f -> u] x)
-  = box {| i -> p (to i)} [f -> elim p c s u] (elim p c s x)
+let t := | (a : b) : type u -> (| c d | s {x y : t a} (z : e) : l = r)
+s : ∀ {a : b} {x y : t a} (z : e) -> l = r
+n : ∀ {x : t a} (h : p x) {y : t a} (k : p y) (z : e) ->
+    path {| i -> p (s z i)} (elim p c s l) (elim p c s r)
+elim p c s (s z i) = s h k z i   (h = elim p c s x, k = elim p c s y)
+elim p c s (comp (t a) [f -> u] x) = box {| i -> p (to i)} [f -> elim p c s u] (elim p c s x)
 ```
 
-- **Elements.** `s z` is a path without points of its own, and `s z i` is an element of
-  the sum that is l at 0 and r at 1. It is not l elsewhere, so `s z` is not `refl` by
-  conversion.
-- **Ends.** l and r are elements of `t a` made of inputs and of the constructors before
-  s. An end cannot hold an induction over t, since that would need the method for s.
-- **Methods.** In the type of a method the inductions at the ends are computed. At a
-  constructor that is its method, and at an input x the hypothesis h. At `f z`, for an
-  input f with values in t a, it is the hypothesis for f at z.
-- **Boxes.** A [composition](#composition) in such a sum is an element of its own, also
-  if its base and all sides are the same constructor. An induction gives the box of the
-  values, over `to i`, the part of the composition up to i. In a sum without paths
-  constructors are still composed input by input.
-- **Transport.** Along a line of parameters a constructor that is no path moves input by
-  input. A point of a path and a box stay.
-- **Squares.** Only `flat {x y : T} {c d : x = y} : c = d` with these plain
-  implicit inputs and endpoints may take paths in T (E58). Indexed paths
-  remain invalid (E38). The [square rule](../../compiler/dependent/sums.md#set-quotients)
-  gives the method, its two dimensions and the face of each row.
-- **Kernel.** It derives l and r with the constructors before s alone. It computes the
-  type of the method from the methods that it has checked before.
+`s z i` reduces to `l` at `0` and `r` at `1` (`s z` is not `refl`; `l, r` use only inputs and earlier constructors, no `elim`). In method types, endpoint inductions compute (`c` -> its method, `x` -> `h`, `f z` -> `h z`). Compositions in HITs stay as box elements (reducing under `elim` via `box` over `to i`), while pathless sums still compose fieldwise; parameter transport moves point constructors fieldwise and sticks on path points/boxes. Only `flat {x y : T} {c d : x = y} : c = d` may take paths in `T` (`E58`; indexed paths fail `E38`; see [set quotients](../../compiler/dependent/sums.md#set-quotients)). Kernel derives `l, r` from earlier constructors and checks methods sequentially.
 
 ## Numbers
 
-`2 * (m + n)` and `n + m + (m + n)` are one number, whatever m and n are, and no
-program should have to prove it. So conversion compares natural numbers by a normal
-form: a sum of products, each with a numeral that counts it.
+`nat` terms convert by polynomial normal form (sum of numeral-weighted products of convertible `nat` factors, ignoring context assumptions so conversion stays decidable):
 
 ```lyren
 let env.core.(num.(nat), proof.(refl))
@@ -473,25 +159,7 @@ let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
   | m n -> refl
 ```
 
-- **Conversion.** Two numbers with equal normal forms are equal by conversion. The
-  order and the grouping of the parts do not matter, and a factor is any other term of
-  type `nat`, compared by conversion itself. No fact of the context takes part, such as
-  a proof of `m = n` among the inputs. So conversion stays decidable, and such a proof
-  has to be used by a program.
-- **Operands.** `+` and `*` take two values of type `nat`. A `u32` can wrap around and
-  has other laws. After a level, `+` and a numeral still give a successor.
-- **Order.** For two numbers, `x ≤ y` is a type in `type 0`. `x < y` is the type
-  `x + 1 ≤ y`, and `≥` and `>` exchange the sides. `refl` proves `x ≤ y` if the normal
-  form of y has each product of x at least as often. That holds for `m ≤ 3 * m + n`. It
-  does not hold for `n ≤ n * n`, which is true and needs a proof.
-- **Induction.** `elim` applied to a motive `p : nat -> type v` is the function
-  `| (z : p 0) (s : ∀ (n : nat) -> p n -> p (n + 1)) (n : nat) -> elim p z s n`.
-  `elim p z s 0` is z, and `elim p z s (n + 1)` is `s n (elim p z s n)`. So it
-  computes on a numeral. For a number that is not known it takes a step only if the
-  numeral at the end of its normal form is one or more: `elim p z s (n + 2)` takes two
-  steps, and `elim p z s (m + n)` none.
-
-A law that holds for all numbers but not by counting takes induction:
+`+` and `*` operate on `nat` (distinct from wrapping `u32`; after a level, `+ k` forms successors). `x ≤ y : type 0` (`x < y` is `x + 1 ≤ y`, `≥`/`>` swap sides); `refl` proves `x ≤ y` when every monomial in `x` has `<=` multiplicity in `y` (`m ≤ 3 * m + n` holds; `n ≤ n * n` needs a proof). `elim p` for `p : nat -> type v` has type `p 0 -> (∀ (n : nat) -> p n -> p (n + 1)) -> ∀ (n : nat) -> p n`, computing on numerals and on normal forms with trailing constant `>= 1` (`n + 2` steps twice; `m + n` does not step):
 
 ```lyren
 let env.core.(num.(nat), proof.(elim, refl))
@@ -512,9 +180,6 @@ let law : ∀ (n : nat) -> 2 * sum n = n * (n + 1) :=
 
 ### Proofs of orders
 
-`refl` proves an order by counting. All others follow from orders that are known, and
-the operations of numbers build their proofs:
-
 ```lyren
 let env.core.num.(nat)
 
@@ -525,82 +190,18 @@ let squares : ∀ (a b : nat) -> a ≤ b -> 2 * a * b ≤ a * a + b * b :=
   | a b h -> h * h
 ```
 
-- **Sum.** For `h : a ≤ b` and `k : c ≤ d`, `h + k` proves `a + c ≤ b + d`.
-- **Product.** `h * k` proves `a * d + b * c ≤ a * c + b * d`, which says that b - a times
-  d - c is not negative. A number n next to a proof stands for a proof of `0 ≤ n`, so
-  `n * h` proves `n * a ≤ n * b`. The product of two numbers is always a number, and a
-  proof and a number have no sum.
-- **Counting.** A proof of `p ≤ q` also proves `x ≤ y` if `y + p` has all products of
-  `x + q` at least as often. This step has no sign. It happens where the type of a proof
-  is known, as for an argument or the body of a clause with a result type.
-- **Refutation.** Let x have all products of `y + 1` at least as often. Then no number
-  satisfies `x ≤ y`, and for a motive `p : x ≤ y -> type v` the function `elim p` is
-  `| (h : x ≤ y) : p h -> elim p h`. It has no method. So an arm that cannot run needs
-  no value. The contradiction has to show for all numbers: `n < n` has a refutation, and
-  `n ≤ 0` has none, since it holds for 0.
-- **Conversion.** Two proofs of one order are equal by conversion. Nothing can tell them
-  apart, since an order has no elimination but its refutation. So `(i, h)` and `(i, k)`
-  are one element of `(i : nat, i < n)`, whatever h and k are. This also holds for two
-  inputs of a type parameter that became an order, so `| m n h k -> refl` proves
-  `is_prop (m ≤ n)` for `is_prop a = ∀ (x y : a) -> x = y`.
-- **Usage.** An order has no value when the program runs, and no code comes from its
-  proof. So a proof can use erased inputs, and nothing counts how often an input that
-  proves an order is used.
-
-These rules prove all that [certificates](13-solver.md#search) of sums and products can.
-A proof by contradiction starts from a split, `x ≤ y` or `y < x`. That is a program by
-induction over both numbers and no rule.
+- **Sum / Product:** `h : a ≤ b`, `k : c ≤ d` -> `h + k : a + c ≤ b + d` and `h * k : a * d + b * c ≤ a * c + b * d`; `n * h : n * a ≤ n * b` (using `0 ≤ n`; `n + h` is invalid).
+- **Counting:** `p ≤ q` silently proves `x ≤ y` at a known expected type when `y + p` dominates `x + q` monomial-by-monomial.
+- **Refutation:** When `x` dominates `y + 1` (e.g., `n < n`, not `n ≤ 0`), `elim p : ∀ (h : x ≤ y) -> p h` takes no methods.
+- **Proof irrelevance & erasure:** Any two proofs of `x ≤ y` convert (proving `is_prop (m ≤ n)` via `refl`), have no runtime representation, may reference erased inputs, and are exempt from usage counting. These rules cover all [sum/product certificates](13-solver.md#search) (splits `x ≤ y ∨ y < x` are proved by induction).
 
 ## Usage in a normal form
 
-For [clause inputs](04-typed-clauses.md#usage-annotations), even from a signature,
-the kernel requires zero uses for `@ 0`, one for `@ 1` and the same parameter for `@ q`.
-Order proofs have no value to consume. [Runtime uses](../../compiler/dependent/trusted.md#source-demand)
-must agree with counts and lookups. The kernel checks
-[written quantities](../../compiler/dependent/trusted.md#written-quantities),
-[argument bindings](../../compiler/dependent/trusted.md#argument-bindings),
-[renaming under a binder](../../compiler/dependent/trusted.md#renaming-under-a-binder)
-and [substitution](../../compiler/dependent/trusted.md#symbolic-substitution).
-It also checks scope extensions, active scope at synthesis, local results,
-selected visits, argument products and restored multipliers.
-An [inferred zero](../../compiler/dependent/trusted.md#inferred-erasure)
-requires an unannotated input without demand. Common inputs must agree on erasure.
+For [clause inputs](04-typed-clauses.md#usage-annotations) (including from signatures), the kernel checks `0` uses for `@ 0`, `1` for `@ 1`, and matching `q` for `@ q` (order proofs consume nothing), verifying [source demand](../../compiler/dependent/trusted.md#source-demand), [written quantities](../../compiler/dependent/trusted.md#written-quantities), [argument bindings](../../compiler/dependent/trusted.md#argument-bindings), [renaming](../../compiler/dependent/trusted.md#renaming-under-a-binder), [substitution](../../compiler/dependent/trusted.md#symbolic-substitution), scope extensions, synthesis scope, local results, visits, argument products, restored multipliers, and [inferred erasure](../../compiler/dependent/trusted.md#inferred-erasure) (common inputs must agree).
 
-The kernel also checks the normal body t of each clause, even one used up by
-a call. Since `(3, x).0` is `3` and `x * 0` is `0`, these bounds allow lost uses.
-
-```text
-x @ 0    t has no use of x
-x @ 1    t has at most one use of x, at multiplier 1
-x @ q    t has at most one use of x, at multiplier q
-```
-
-- **Multiplier.** It is 1 for t and multiplied by the usage of the input for an argument.
-  As in the source, a use is unrestricted in a type that is a value, in the motive of a
-  path induction or of an induction over a sum with paths, and in the methods and the
-  element of an induction, and in the ends of a path that a point uses. A usage is 0, 1 or a parameter. Any other number counts as
-  unrestricted.
-- **No use.** The types that stand beside a value, the parameters of a constructor, the
-  proofs of orders and what fills an `@ 0` input have no use of x. Neither have a line of
-  types that does not vary, the type of a composition and the two types that an
-  equivalence joins, unless they change with a dimension. An erased input can come there
-  when a function moves along a path, and it chooses nothing. The map and the proofs of the equivalence do have uses, also
-  where they take a glued element to its base.
-- **Sums.** The types of the constructors use the parameters of their sum without a limit.
-  So the family of a declared sum has no usage at a parameter.
-- **Copies.** Computing copies a value where it moves a pair along a path or multiplies a
-  sum. For `@ 1` and `@ q` a projection and all that a path moves are therefore no use,
-  except for the ends and types that say how something moves. A sum has the uses of the
-  part that has most.
-- **Source counts.** `x + x` is `2 * x` with a single x. For `x @ 1`, the checker
-  rejects `x + x` and `3` with E49. Counts of two and zero also fail the kernel's
-  demand check. The normal body alone cannot establish either error.
+The kernel also bounds the normal body `t` (allowing lost uses like `(3, x).0 ≡ 3` or `x * 0 ≡ 0`): `@ 0` has `0` uses; `@ 1` has `<= 1` use at multiplier `1`; `@ q` has `<= 1` use at multiplier `q`. Multipliers compose on arguments (unrestricted in value-level types, path/HIT motives, induction methods/targets, and active path endpoints; quantities are `0`, `1`, `q`, else unrestricted). Types beside values, constructor params, order proofs, `@ 0` args, constant lines, composition types, static equivalence types, and declared-sum type families contribute no uses (equivalence maps/proofs do). Because transport/multiplication can copy, projections and transported values do not count as copies for `@ 1`/`@ q` (sums take max branch use). Source counts still reject `x + x` (`≡ 2 * x`) and `3` for `x @ 1` (`E49`).
 
 ## Opaque definitions
-
-A law is used for its type. If conversion could still see its proof, each proof
-that uses a law would carry the proofs of all laws below it. So a declaration can
-close its body:
 
 ```lyren
 let env.core.(num.(nat), proof.(refl))
@@ -609,56 +210,12 @@ let start := opaque
   | (n : nat) : n = n -> refl
 ```
 
-`opaque` has this meaning only right after the `:=` of a top-level declaration and
-in front of a body, as [`new`](10-elaboration.md#binding-and-identity) has its own.
-Anywhere else it is a name like any other. A bar after it there starts the clauses of
-a body, so group the bits of a name, as in `let y := (opaque | 4)`.
-
-- Check the body against its type like any other. From then on the name is a constant of
-  that type. It has no rule of computation, so `start 3` converts to itself alone and
-  not to `refl`. Two opaque definitions with the same body are two constants.
-- An opaque definition is no evidence for itself, also not through others. The
-  kernel takes its type only after it has verified the body.
-- The body is still there for the code. Closing it changes what conversion sees,
-  not what the program does.
-- A sum has constructors that must be seen, a level stands in types that compute with
-  it, and two clauses need the type of their argument. None of them can be opaque.
-
-Leave the word out where a type computes with the definition, as with a function in
-an index or a path along which a value moves. The type of the result cannot decide
-this. A path type can have more than one element, and `cong f refl` is `refl` only
-as long as `cong` is open. The checker could close a definition on its own if it knew
-that any two elements of the result type are equal. It has no such types yet.
+Contextual `opaque` directly after top-level `:=` (a normal name elsewhere; write `let y := (opaque | 4)` for bitwise OR) checks the body normally, then seals it as a distinct constant (no unfolding in conversion; two identical opaque bodies stay distinct; self-reference cannot prove itself; body remains available for codegen). Sums, levels, and multi-clause overloads cannot be opaque. Keep definitions transparent when types compute with them (e.g., `cong f refl ≡ refl` requires transparent `cong`).
 
 ## Soundness obligations
 
-The trusted mathematical judgment is a small, independently specified
-core. Treat elaboration, search, macros, inference and optimization as
-untrusted. Before claiming soundness, publish machine-checked statements
-and proofs for each supported fragment, with the following dependencies.
-
-1. Prove weakening, substitution for terms, levels and dimensions, face
-   restriction, conversion congruence and preservation of well-formed
-   contexts. Prove checking sound relative to these declarative judgments.
-2. For closed pure terms establish preservation and canonicity at nat
-   and bool, and consistency (no closed inhabitant of void). Establish
-   normalization and decidability for each advertised conversion fragment.
-   Prove composition stable under substitution and Glue and HIT boundary
-   equations coherent. A metatheorem for a different calculus is insufficient.
-3. For a well-typed runtime configuration with a valid store and linear
-   obligations, each step preserves typing, live permissions and cleanup
-   ownership. A maximal run returns, emits an admitted effect, suspends
-   under its protocol or diverges where allowed. Exclude stuck safe
-   accesses and data races under stated scheduler and foreign assumptions.
-4. Relate erasure to retained observations by simulation. Prove each
-   lowering pass or check a translation certificate against source and
-   target semantics, including traces, failure, resource bounds and ABI.
-   Unsafe imports and device behavior are explicit hypotheses.
-
-Keep a theorem ledger keyed by statement, semantic revision, dependencies,
-checker build and admitted axioms. A missing proof, placeholder, circular
-self-justification or unreviewed assumption blocks certification. Use
-independent replay from a pinned checker outside the candidate compiler.
-Publish the trusted base, including checker execution and hardware. The one of
-the dependent checker is [written down](../../compiler/dependent/trusted.md).
-A self-host fixed point or finite test pass certifies none of these claims.
+Keep the trusted mathematical core small; treat elaboration, search, macros, inference, and optimization as untrusted. Before claiming soundness, publish machine-checked proofs in a theorem ledger (keyed by statement, revision, dependencies, checker build, and axioms; replayed by a pinned independent checker; publishing the full trusted base, e.g., [dependent checker TCB](../../compiler/dependent/trusted.md) — self-hosting or finite tests certify nothing):
+1. Weakening, term/level/dimension substitution, face restriction, conversion congruence, context preservation, and checker soundness.
+2. Closed-term preservation, `nat`/`bool` canonicity, consistency (no closed `void`), normalization/decidability per conversion fragment, composition stability under substitution, and `Glue`/HIT boundary coherence.
+3. Runtime store/linear-obligation preservation and progress (return, admitted effect, suspension, or allowed divergence; no stuck safe accesses or data races under stated scheduler/FFI assumptions).
+4. Erasure simulation and lowering proofs or translation certificates covering traces, failure, resource bounds, and ABI (with unsafe imports/devices as explicit hypotheses).

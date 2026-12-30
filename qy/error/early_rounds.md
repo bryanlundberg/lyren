@@ -1,244 +1,170 @@
 # Rounds 1 to 9
 
-What each of the first rounds changed and why. [history.md](history.md) has the numbers of
-all rounds in two tables and tells of the later ones.
+Changes and findings from the first nine rounds. [history.md](history.md) holds the
+summary tables for all rounds and covers rounds 10 onward.
 
 ## Round 1, 25 December 2026
 
-At `9232266`, with the first rubric. The judges were middle models and the repairers
-small ones.
+At `9232266`, using the initial rubric with middle-model judges and small repairers:
 
-- *Action* rewarded concrete advice also if it was false, and three pairs of judges were
-  2 apart on it.
-- Many messages of the compiler say `Rejected by the type check` and no more. The
-  judges could not tell whether this names a kind of mistake (*cause*) and whether it is
-  a word that the reader knows (*words*).
-- A message can point at the text that breaks the rule or at the text that has to change.
-  *Place* did not say which one counts.
-- The first form of [replay](replay.lyr) only knew repaired and broken. Some programs
-  printed the right text because the repairer had taken the faulty step out. They count as
-  a *detour* since then, and the results of this round were computed again.
-- Wrong messages are worse than none: 7 of 18 programs were repaired with one and 12
-  without any. The compiler reached 14 and the clear messages 18.
+- *Action* rewarded concrete false advice; three judge pairs were 2 apart.
+- Bare `Rejected by the type check` left *cause* (names a kind of mistake) and *words*
+  (known vocabulary) ambiguous.
+- *Place* did not state whether to reward the rule-breaking text or the text to edit.
+- [replay](replay.lyr) initially tracked only repaired vs broken. Programs that printed
+  the right output by deleting the faulty step now count as a *detour*, and round 1
+  results were recomputed.
+- Wrong messages hurt repair: 7/18 repaired with a wrong message, 12/18 with none,
+  14/18 with the compiler, and 18/18 with clear messages.
 
 ## Round 2, 25 December 2026
 
-Expected: *action* gives the wrong messages about 0 with no pair 2 apart, and *cause* and
-*words* have fewer splits. The changes: *action* asks what happens if the reader does what
-the message says to the letter. The name of a check counts as a kind of mistake but not as
-known words. *Place* takes both places. *Focus* counts findings and lines that help.
+Expected: *action* ~0 on wrong messages with no pair 2 apart, and fewer splits on
+*cause* and *words*. Rubric changes: *action* tests following advice to the letter; a
+check name counts as a mistake kind (*cause*) but not known words (*words*); *place*
+accepts both locations; *focus* counts findings and helpful lines.
 
-All of this happened. But *focus* and *place* fell below 0.80:
+All expectations held, but *focus* and *place* fell below 0.80:
 
-- "Every line of it helps" made half of the judges ask whether a wrong help helps, which
-  belongs to *action* and *truth*.
-- "Another part of the same step, clause or type" left open how large a step is.
-- *Words* had perfect agreement and gave every wrong message full marks. It asked only
-  how a message sounds.
+- "Every line of it helps" made half the judges grade whether false help helps
+  (*action*/*truth*).
+- "Another part of the same step, clause or type" left step size vague.
+- *Words* reached perfect agreement but gave wrong messages full marks because it judged
+  phrasing alone.
 
 ## Round 3, 25 December 2026
 
-Expected: *place* and *focus* reach 0.80, and *words* gives the wrong messages 0. The
-changes: *words* gives 0 if the *cause* is 0. *Focus* counts findings and repeated lines
-and nothing else. *Place* names the caret, the smallest expression around the text and
-what counts if something is missing.
+Expected: *place* and *focus* >= 0.80, and *words* = 0 on wrong messages. Changes:
+*words* = 0 when *cause* = 0; *focus* counts only findings and repeated lines; *place*
+specifies the caret, smallest enclosing expression, and missing-token targets.
 
-All of this happened, and each criterion has at least 0.85 on both sets. But the new *place*
-had lost "the text that breaks the rule". So it took points from clear messages, 1.50
-after 2.00, and one pair of judges was 2 apart over it.
+Every criterion reached >= 0.85 on both sets, but dropping "the text that breaks the
+rule" cut clear messages on *place* from 2.00 to 1.50, with one pair 2 apart.
 
 ## Round 4, 25 December 2026
 
-At `9ff8383`. Expected: *place* gives the clear messages at least 1.90 again, stays above
-0.80 and has no pair 2 apart. The only change of the rubric: *place* counts the text that
-breaks the rule again, next to the text that has to change.
+At `9ff8383`. Expected: *place* >= 1.90 on clear messages, agreement > 0.80, and no
+pair 2 apart. Only change: *place* counts rule-breaking text alongside text to change.
+All held, ending the rubric loop. Remaining observations:
 
-All of this happened. The rubric is good enough by the rule of the guide, so the loop
-over the rubric stops here. What is left:
+- Main had moved: `unproved_index` changed from `Not checked yet` to
+  `Rejected by the effect check`. Four new repairers ran, giving two attempts per
+  message: 24/36 none, 15/36 wrong (4 detours), 29/35 compiler (3 detours), 36/36 clear.
+- One reversal: on `missing_semicolon`, the compiler scored below the wrong message but
+  had one detour vs all broken. Its three misleading findings justify the low score.
+- Judges still split on whether "to the letter" allows substituting `x` and `y` in
+  `write div x y`, and whether naming a similar identifier requests an edit.
+- *Focus* now isolates multi-finding diagnostics (here only the compiler).
+- The comment in `unproved_index` can be read as if the last index were 2 (no repair
+  failed; reword only when changing the case, since that voids repairs).
 
-- Main had moved, and the compiler now says `Rejected by the effect check` about
-  `unproved_index` instead of `Not checked yet`. So four new repairers ran, and all other
-  messages have two attempts since then. Together: 24 of 36 without a message, 15 with a
-  wrong one, 29 of 35 with the one of the compiler and 36 with the clear one.
-- The totals contradict the repairs in one pair. On `missing_semicolon` the compiler has
-  less than the wrong message, but one of its two repairs was a detour and all others of
-  the pair were broken. Its three findings are all misleading, so the low total is right,
-  and a single detour is no reason to change the rubric.
-- The judges still differ on whether "to the letter" allows to fill in x and y in
-  `write div x y`, and whether naming a similar name asks for the change.
-- *Focus* no longer tells good messages from wrong ones. It finds the messages with
-  several findings for one mistake, which on these cases only the compiler has.
-- The comment in `unproved_index` can be read as if the last place were 2. No repair failed
-  for that. Reword it when the case changes anyway, since that voids its repairs.
-
-The worst messages of the compiler, of 24 points:
-
-| Case | Total | What the compiler says |
-| --- | ---: | --- |
-| missing_semicolon | 3 | `Expected ) to close the group` a line too early and two findings after it |
-| missing_argument | 8 | `Not checked yet: unsupported expression`, as if the checker were to blame |
-| unproved_index | 8 | `Rejected by the effect check` at the index, with no word about a bound |
-
-In 13 of the 18 cases the compiler says `Rejected by the ... check` and no more. Eleven of
-them still get 14, since the place is right, nothing is false and it is one finding. None
-of the 18 messages has a line of help. So more than one message at a time can win from
-words that name the mistake: what each check already knows when it refuses.
+Worst compiler messages (of 24): `missing_semicolon` 3 (`Expected ) to close the group`
+a line early plus two later findings), `missing_argument` 8 (`Not checked yet:
+unsupported expression`), and `unproved_index` 8 (`Rejected by the effect check`, no
+mention of bounds). Thirteen of 18 cases say only `Rejected by the ... check` (11 still
+score 14 for right place, truth, and single finding), and none has a help line.
 
 ## Round 5, 25 December 2026
 
-The first round about the messages. The rubric, the cases and the two written messages of
-each stayed as they were. The compiler now writes the
-[reason](../../lyren/elaborate/README.md#reasons) that the checker noted behind the name of
-the check, and a missing `;` or a `=` in place of `:=` is one finding at its place.
+First message round (rubric, cases, and controls unchanged). The compiler now prints the
+checker's [reason](../../lyren/elaborate/README.md#reasons) behind the check name, and a
+missing `;` or `=` for `:=` produces one finding at its location.
 
-Expected, written down before the judges ran:
-
-| Expected of the messages of the compiler | What happened |
+| Expected (compiler messages) | Result |
 | --- | --- |
-| *Cause* is 1.80 or more on both sets | 1.79 and 1.83, so missed by one score on the tune cases |
-| *Words* is 1.50 or more | 1.08 on both sets, missed |
-| *Action* is 1.00 or more | 1.20 and 1.16 |
-| *Place*, *truth* and *focus* do not fall | *Truth* fell from 1.83 to 1.75 on the held cases, by one score. The others did not fall |
-| No case has less than in round 4 | None has |
-| Four named cases gain 8 or more | They gain 9 to 21 |
-| `unclosed_group` stays at 12, as its message did | It got 16 |
-| At least 32 of 36 repairs work | 34 did |
+| *Cause* >= 1.80 on both sets | 1.79, 1.83 (missed tune by 1 score) |
+| *Words* >= 1.50 | 1.08 on both sets (missed) |
+| *Action* >= 1.00 | 1.20, 1.16 |
+| *Place*, *truth*, *focus* do not fall | *Truth* 1.83 -> 1.75 on held (1 score); others held |
+| No case below round 4 | Met |
+| Four named cases gain >= 8 | Gained 9 to 21 |
+| `unclosed_group` stays 12 (unchanged) | 16 |
+| >= 32/36 repairs work | 34 |
 
-The totals of the compiler, of 24 points:
+Compiler totals (of 24), mean 12.6 -> 19.4 (clear 22.9):
 
-| Case | Round 4 | Round 5 | Case | Round 4 | Round 5 |
-| --- | ---: | ---: | --- | ---: | ---: |
-| missing_semicolon | 3 | 24 | missing_case | 14 | 20 |
-| equals_in_let | 12 | 24 | unopened_option | 14 | 20 |
-| missing_argument | 8 | 18 | escaped_task | 14 | 19 |
-| unproved_index | 8 | 17 | moved_value | 14 | 19 |
-| comma_arguments | 14 | 22 | wrong_argument | 14 | 19 |
-| capital_type | 14 | 21 | missing_field | 14 | 18 |
-| misspelled_name | 14 | 21 | mixed_widths | 14 | 18 |
-| hidden_effect | 13 | 20 | endless_recursion | 14 | 16 |
-| unclosed_group | 12 | 16 | division | 17 | 18 |
+| Case | R4 | R5 | Case | R4 | R5 | Case | R4 | R5 |
+| --- | ---: | ---: | --- | ---: | ---: | --- | ---: | ---: |
+| missing_semicolon | 3 | 24 | misspelled_name | 14 | 21 | missing_field | 14 | 18 |
+| equals_in_let | 12 | 24 | hidden_effect | 13 | 20 | mixed_widths | 14 | 18 |
+| missing_argument | 8 | 18 | unclosed_group | 12 | 16 | endless_recursion | 14 | 16 |
+| unproved_index | 8 | 17 | missing_case | 14 | 20 | division | 17 | 18 |
+| comma_arguments | 14 | 22 | unopened_option | 14 | 20 | moved_value | 14 | 19 |
+| capital_type | 14 | 21 | escaped_task | 14 | 19 | wrong_argument | 14 | 19 |
 
-The mean went from 12.6 to 19.4. The clear messages have 22.9. What the round shows:
+Findings:
 
-- Six new judges gave the same message of `unclosed_group` 4 points more than the six
-  before them. So a gain of 4 or less, as in `missing_field`, `mixed_widths`,
-  `endless_recursion` and `division`, is no evidence that a message became better.
-- *Words* gives 1 to every message that starts with `Rejected by the ... check`, and each
-  judge names that start as the reason, also where plain words follow. It is the largest
-  loss that is left, one point of each judge in 13 cases.
-- Two hints cost *truth*, since they are one way out and not the one that the program
-  needs: `or write / diverge` for a recursion that forgot to count down, and `or write /
-  fail bounds` where the comment asks for 0. In `mixed_widths` the words `expected u8` can
-  lead to a conversion that loses digits.
-- *Action*, *cause* and *truth* are now just below 0.80 on one set each. The messages say
-  more, so more depends on whether a fact such as `A similar name is height` asks for
-  something, and whether a cause without a name of the program is complete. That is for a
-  round about the rubric. *Focus* has -0.02 because 35 of 36 scores are the same.
+- Unchanged `unclosed_group` gained 4 across six new judges, so gains <= 4
+  (`missing_field`, `mixed_widths`, `endless_recursion`, `division`) are within noise.
+- *Words* gave 1 to every message prefixed with `Rejected by the ... check` (1 pt per
+  judge across 13 cases).
+- Two hints cost *truth*: `or write / diverge` (missing countdown) and `or write / fail
+  bounds` (comment asks for 0). In `mixed_widths`, `expected u8` risks a lossy cast.
+- *Action*, *cause*, and *truth* dipped just below 0.80 on one set each (whether facts
+  like `A similar name is height` ask for action, and whether unnamed causes are
+  complete). *Focus* was -0.02 (35/36 scores identical).
+- Repairs (8 new repairers, 2x each, of 36): none 27 (+1 detour) vs earlier 24; wrong 13
+  (+6 detours) vs 15 (+4); compiler 34 (0 detours) vs 29/35 (+3); clear 35 vs 36.
+  Previously failing `capital_type`, `hidden_effect`, `missing_semicolon`, and
+  `unproved_index` all repaired without detour. Failures: in `missing_semicolon`, one
+  compiler and one clear repairer inserted `;` and deleted the next `;`; in
+  `moved_value`, reading `A function that takes a ref borrows it` led to changing the
+  type and writing `number (ref mine)`.
 
-Eight new repairers tried every message twice, as in the rounds before:
-
-| Message | Earlier rounds, of 36 | Round 5, of 36 |
-| --- | --- | --- |
-| None | 24 repaired | 27 repaired, 1 detour |
-| Wrong | 15 repaired, 4 detours | 13 repaired, 6 detours |
-| Compiler | 29 of 35 repaired, 3 detours | 34 repaired, no detour |
-| Clear | 36 repaired | 35 repaired |
-
-The programs without a message went better too, so a part of the gain is the luck of the
-repairers. But each case that failed before, `capital_type`, `hidden_effect`,
-`missing_semicolon` and `unproved_index`, now has a repair without a detour. The two
-failures, and the one with a clear message:
-
-- In `missing_semicolon` one repairer of the compiler's message and one of the clear one
-  put the `;` where it is missing and took the next one away. So the total of the compiler
-  is higher and its repairs are worse, which is one attempt and no reason to change
-  anything.
-- In `moved_value` the repairer read `A function that takes a ref borrows it`, changed the
-  type and wrote `number (ref mine)` too. The message does not say that the call stays.
-
-Next: say only the reason where there is one, without the name of the check. Offer
-`/ diverge` and `/ fail bounds` behind the repair that most programs need, and say of a
-moved value that the call stays. `unclosed_group` needs a change of the
-[recovery](../../lyren/syntax/README.md), which closes the group at the end of the wrong
-line.
+Next: drop the check-name prefix, place `/ diverge` and `/ fail bounds` after primary
+fixes, note that the call stays in `moved_value`, and fix `unclosed_group` in
+[recovery](../../lyren/syntax/README.md).
 
 ## Round 6, 25 December 2026
 
-Again only the messages of the compiler changed. A message with a reason is the reason
-alone, without the name of the check in front. It names what the source has at the place,
-as in `Write div n 2 to round down` for `n / 2`, and `/ diverge` and `/ fail bounds` come
-last and say when they are right.
+Messages only. Diagnostics with a reason drop the check-name prefix and name source text
+(e.g., `Write div n 2 to round down` for `n / 2`); `/ diverge` and `/ fail bounds` come
+last with conditions.
 
-Expected, written down before the judges ran:
-
-| Expected of the messages of the compiler | What happened |
+| Expected (compiler messages) | Result |
 | --- | --- |
-| *Words* is 1.80 or more on both sets | 2.00 and 1.83 |
-| *Cause* is 1.90 or more on both sets | 2.00 and 1.83, missed on the held cases |
-| *Truth* is 1.85 or more on both sets | 1.95 and 1.75, missed on the held cases |
-| *Action* is 1.35 or more on both sets | 1.54 and 1.16, missed on the held cases |
-| The mean total is 21.5 or more | 22.3 |
-| No case has more than 2 points less than in round 5 | `unclosed_group` has 4 less |
-| Three named cases gain 3 or more and two gain 2 or more | They gain 5 to 8 |
-| The three cases with an old message move by 2 at most | `unclosed_group` fell by 4 |
-| At least 34 of 36 repairs work | All 36 did |
+| *Words* >= 1.80 on both sets | 2.00, 1.83 |
+| *Cause* >= 1.90 on both sets | 2.00, 1.83 (held miss) |
+| *Truth* >= 1.85 on both sets | 1.95, 1.75 (held miss) |
+| *Action* >= 1.35 on both sets | 1.54, 1.16 (held miss) |
+| Mean total >= 21.5 | 22.3 (clear 22.9) |
+| No case drops > 2 from R5 | `unclosed_group` -4 |
+| 3 named gain >= 3, 2 gain >= 2 | Gained 5 to 8 |
+| 3 unchanged cases move <= 2 | `unclosed_group` -4 |
+| >= 34/36 repairs work | 36 |
 
-The totals of the compiler, of 24 points:
+Compiler totals (of 24), mean 19.4 -> 22.3:
 
-| Case | Round 5 | Round 6 | Case | Round 5 | Round 6 |
-| --- | ---: | ---: | --- | ---: | ---: |
-| endless_recursion | 16 | 24 | comma_arguments | 22 | 24 |
-| division | 18 | 24 | missing_case | 20 | 22 |
-| mixed_widths | 18 | 24 | missing_field | 18 | 20 |
-| moved_value | 19 | 24 | unopened_option | 20 | 22 |
-| unproved_index | 17 | 22 | capital_type | 21 | 21 |
-| hidden_effect | 20 | 24 | equals_in_let | 24 | 24 |
-| missing_argument | 18 | 22 | missing_semicolon | 24 | 24 |
-| escaped_task | 19 | 22 | unclosed_group | 16 | 12 |
-| misspelled_name | 21 | 24 | wrong_argument | 19 | 22 |
+| Case | R5 | R6 | Case | R5 | R6 | Case | R5 | R6 |
+| --- | ---: | ---: | --- | ---: | ---: | --- | ---: | ---: |
+| endless_recursion | 16 | 24 | missing_argument | 18 | 22 | unopened_option | 20 | 22 |
+| division | 18 | 24 | escaped_task | 19 | 22 | capital_type | 21 | 21 |
+| mixed_widths | 18 | 24 | misspelled_name | 21 | 24 | equals_in_let | 24 | 24 |
+| moved_value | 19 | 24 | comma_arguments | 22 | 24 | missing_semicolon | 24 | 24 |
+| unproved_index | 17 | 22 | missing_case | 20 | 22 | unclosed_group | 16 | 12 |
+| hidden_effect | 20 | 24 | missing_field | 18 | 20 | wrong_argument | 19 | 22 |
 
-The mean went from 19.4 to 22.3. The clear messages have 22.9. What the round shows:
+Findings:
 
-- The message of `unclosed_group` is the same, byte for byte, as in rounds 4 and 5, where
-  it got 12 and 16. So its 4 points are the spread of the judges again, and all three
-  misses on the held cases go with it. Without it *cause* is 2.00, *truth* 1.90 and
-  *action* 1.40 there. No case with a new message has less than before.
-- *Words* gained most, 31 points over all cases. All 17 other cases have full marks now.
-  One or two points in one case are within the spread, but not 31 in all of them together.
-- Of the 31 points that are still missing, *action* has 21. The judges ask for the rest
-  of the repair: the bodies of new clauses in `unopened_option`, the clause for all other
-  numbers in `unproved_index`, the await that has to go in `escaped_task`. The rubric
-  gives 2 only if nothing is left to find, and a message cannot always know that.
-- `missing_field` has no step at all. Its message says that the type has no field `height`
-  and not which fields it has.
-- In three cases the compiler now has more than the clear message, by 1 or 2 points. A
-  clear message is only a control and need not be the best one.
+- Byte-identical `unclosed_group` (12, 16, 12 in R4–R6) caused all three held misses;
+  without it, held means were *cause* 2.00, *truth* 1.90, *action* 1.40. No changed
+  message dropped.
+- *Words* gained 31 points overall (full marks on all 17 other cases). Of 31 remaining
+  lost points, 21 are *action* where the compiler cannot know the exact edit (clause
+  bodies in `unopened_option`, fallback in `unproved_index`, await placement in
+  `escaped_task`). `missing_field` omits available field names for `height`. Compiler
+  beat clear by 1–2 points in three cases.
+- Repairs (of 36): none 27, wrong 14 (+5 detours), compiler 36, clear 35. Both
+  `moved_value` repairs succeeded with the call unchanged.
 
-Eight new repairers tried every message twice:
-
-| Message | Round 5, of 36 | Round 6, of 36 |
-| --- | --- | --- |
-| None | 27 repaired, 1 detour | 27 repaired |
-| Wrong | 13 repaired, 6 detours | 14 repaired, 5 detours |
-| Compiler | 34 repaired, no detour | 36 repaired |
-| Clear | 35 repaired | 35 repaired |
-
-The repairers without a message did as well as before, so the comparison is fair, but two
-more repairs of 36 can still be luck. The case that failed last time, `moved_value`, was
-repaired twice, and both left the call as it is.
-
-Next: `unclosed_group` is by far the worst case, and it needs a change of the
-[recovery](../../lyren/syntax/README.md), which closes the group at the end of the wrong
-line. `missing_field` could name the fields that the type has. The other cases are close
-to what this rubric can tell apart, so the next gain is more likely in new cases, best of
-all from real sessions, than in new words for these 18.
+Next: fix `unclosed_group` [recovery](../../lyren/syntax/README.md), list fields in
+`missing_field`, and add cases from real sessions.
 
 ## Round 7, 25 December 2026
 
-One message changed, that of `unclosed_group`. The parser used to end the open group at
-the end of the function and to report the block around it, a line too early. Now a line
-that leaves a group [ends it](../../lyren/syntax/unclosed.md), and the message stands at
-the sign that nothing closes:
+Only `unclosed_group` changed: a line leaving a group now
+[ends it](../../lyren/syntax/unclosed.md) with the caret at the unclosed `(` instead of
+reporting the enclosing block a line early:
 
 ```text
 main.lyr:4:20  error[N5] This ( has no ) that closes it. Write ) behind the last thing that it should hold
@@ -246,114 +172,65 @@ main.lyr:4:20  error[N5] This ( has no ) that closes it. Write ) behind the last
   |                    ^
 ```
 
-The other 17 messages are the same as in round 6, byte for byte, so this round also shows
-how far the judges move by themselves. Expected, written down before the judges ran:
-
-| Expected of the messages of the compiler | What happened |
+| Expected (compiler messages) | Result |
 | --- | --- |
-| `unclosed_group` has 20 or more, with 4 of 4 for *place* | 22, with 4 of 4 |
-| The other 17 keep their mean within 1.0, and none moves by more than 4 | 22.9 in both rounds. None moved by more than 2 |
-| The mean total is 22.5 or more | 22.9 |
-| On the held cases *cause* is 1.90, *truth* 1.85 and *action* 1.25 or more | 2.00, 2.00 and 1.41 |
-| At least 34 of 36 repairs work, both of `unclosed_group` among them | 34 do, but only one of the two |
+| `unclosed_group` >= 20, *place* 4/4 | 22 (4/4) |
+| Other 17 mean within 1.0, max move <= 4 | 22.9 in both rounds; max move 2 |
+| Mean total >= 22.5 | 22.9 (clear 23.0) |
+| Held *cause* >= 1.90, *truth* >= 1.85, *action* >= 1.25 | 2.00, 2.00, 1.41 |
+| >= 34/36 repairs, both `unclosed_group` | 34 (1/2 `unclosed_group`) |
 
-`unclosed_group` went from 12 to 22 and the mean from 22.3 to 22.9. The clear messages
-have 23.0. What the round shows:
+Findings:
 
-- The two points that `unclosed_group` still lacks are both of *action*, for one reason:
-  the reader has to find where the group should end. The failed repair shows that this
-  counts. It wrote `add (times 2 3 (times 4 5))`, which has a `)` for each `(` and is the
-  wrong program. A parser cannot know better, since both places give a tree. The checker
-  could: only one of them gives `add` two numbers.
-- The better means on the held cases come from this case. Only `capital_type` also gained
-  there, by two points.
-- The other failed repair is of `escaped_task`, whose message is the old one. It awaited
-  the task outside of the scope, although the message says inside.
+- `unclosed_group` rose from 12 to 22 (missing 2 *action* points because the reader must
+  choose where to close). The failed repair wrote `add (times 2 3 (times 4 5))` (valid
+  syntax, wrong arity for `add`). Only `capital_type` also gained on held (+2). The
+  other failure was unchanged `escaped_task` (awaited outside scope despite advice).
+- Repairs (of 36): none 25, wrong 11 (+4 detours), compiler 34, clear 36. Because
+  `unclosed_group` passed 2/2 without a message in R6 and R7, repairs cannot show a
+  gain; the caret location justifies the fix.
 
-Eight new repairers tried every message twice:
-
-| Message | Round 6, of 36 | Round 7, of 36 |
-| --- | --- | --- |
-| None | 27 repaired | 25 repaired |
-| Wrong | 14 repaired, 5 detours | 11 repaired, 4 detours |
-| Compiler | 36 repaired | 34 repaired |
-| Clear | 35 repaired | 36 repaired |
-
-All rows but the last fell by two or three, so these repairers were not better than the
-last ones, and 36 and 34 do not differ by more than luck. In both rounds
-`unclosed_group` was also repaired twice without any message. So its repairs cannot show
-a gain, and the reason to change it is what the judges and a reader see: the line.
-
-Next: no message is far behind the clear ones any more. `missing_field` is the lowest,
-with 20, and could name the fields that the type has. For more than that the 18 programs
-are used up. New ones should come from real sessions.
+Next: `missing_field` (lowest at 20), then real-session cases.
 
 ## Round 8, 25 December 2026
 
-One message changed, that of `missing_field`. It said only that the type has no field
-`height`. Now it goes on: `Its fields are width and depth. Use one of them or add height
-to the type`. A field with a similar name still comes alone, as in `misspelled_name`.
+Only `missing_field` changed, appending `Its fields are width and depth. Use one of them
+or add height to the type` (similar-name fields stay alone as in `misspelled_name`).
 
-The other 17 messages are the same as in round 7. Expected, written down before the
-judges ran:
-
-| Expected of the messages of the compiler | What happened |
+| Expected (compiler messages) | Result |
 | --- | --- |
-| `missing_field` has 22 or more | 22, after 20 in rounds 6 and 7 |
-| Its *action* is 2 or more of 4 | 2, after 0 |
-| The other 17 keep their mean within 1.0, and none moves by more than 4 | 22.9 after 23.1. None moved by more than 1 |
-| The mean total is 22.9 or more | 22.9 |
-| At least 34 of 36 repairs work, both of `missing_field` among them | Missed. 32 do, and both of `missing_field` |
+| `missing_field` >= 22, *action* >= 2/4 | 22 (was 20 in R6–R7), *action* 2 (was 0) |
+| Other 17 mean within 1.0, max move <= 4 | 22.9 vs 23.1; max move 1 |
+| Mean total >= 22.9 | 22.9 (clear 22.9) |
+| >= 34/36 repairs, both `missing_field` | Missed: 32 (both `missing_field` worked) |
 
-The clear messages have 22.9 too. What the round shows:
+Findings:
 
-- Both judges gave `missing_field` 1 for *action* because the reader still has to choose
-  the field. The clear message got 1 from both for the same reason. The checker cannot
-  know which field was meant, so this is what such a message can have.
-- *Action* fell to 0.78 on the tune cases. In four of its five splits a judge asks
-  whether a fact asks for something, as `A similar name is height` or `Expected u32, found
-  string` does. That was open in round 5 already, and it is for a round about the rubric.
-- The gain does not show in the repairs. All ten attempts without a message
-  repaired this program as well.
+- `missing_field` got 1/2 *action* per judge (same as clear) since the reader must pick
+  the field; all 10 no-message attempts also repaired it. *Action* agreement fell to
+  0.78 on tune (4/5 splits on whether facts like `A similar name is height` or
+  `Expected u32, found string` ask for action).
+- Repairs (of 36): none 26 (+1 detour), wrong 13 (+2 detours), compiler 32, clear 36.
+  All four compiler failures were two each on `unclosed_group` and `missing_semicolon`:
 
-Eight new repairers tried every message twice:
-
-| Message | Round 7, of 36 | Round 8, of 36 |
-| --- | --- | --- |
-| None | 25 repaired | 26 repaired, 1 detour |
-| Wrong | 11 repaired, 4 detours | 13 repaired, 2 detours |
-| Compiler | 34 repaired | 32 repaired |
-| Clear | 36 repaired | 36 repaired |
-
-The four failures are two each of two old messages, and all attempts so far say more
-than these two:
-
-| Case | Message of the compiler | Repaired with it | With none | With the clear one |
+| Case | Compiler message | Compiler | None | Clear |
 | --- | --- | ---: | ---: | ---: |
-| unclosed_group | Up to round 6: `Expected ) to close the group` | 6 of 6 | 9 of 10 | 9 of 10 |
-| unclosed_group | Since round 7: `Write ) behind the last thing that it should hold` | 1 of 4 | | |
-| missing_semicolon | Since round 5: `Expected ; before the next step` | 5 of 8 | 0 of 10 | 9 of 10 |
+| unclosed_group | R1–R6: `Expected ) to close the group` | 6/6 | 9/10 | 9/10 |
+| unclosed_group | R7–R8: `Write ) behind the last thing that it should hold` | 1/4 | | |
+| missing_semicolon | R5–R8: `Expected ; before the next step` | 5/8 | 0/10 | 9/10 |
 
-- The message that `unclosed_group` has since round 7 makes the repairs worse, although
-  the judges gave it 22 after 12. All three failures write `add (times 2 3 (times 4 5))`.
-  They follow the advice to the end of the line, and the old message gave none. So
-  round 7 was wrong to call its failed repair luck.
-- All three failures of `missing_semicolon` put the `;` where it is missing and take the
-  next one away, as if the message asked to move it.
+- All three R7–R8 `unclosed_group` failures wrote `add (times 2 3 (times 4 5))`, showing
+  the new advice misled readers toward line end (round 7 wrongly blamed luck). All three
+  `missing_semicolon` failures moved the next `;`.
+- Concurrent replays overwrote shared files and miscounted eight results; both R7 and R8
+  were replayed alone twice with identical outcomes.
 
-Two replays at the same time spoil each other, because both write to the same files. This
-happened here at first and counted eight results wrong. Each pass was replayed again
-alone, twice with the same result, and so was round 7.
-
-Next: change the advice of `unclosed_group`, since a parser that does not know where the
-group ends should not sound as if the end of the line will do. Then let the message of
-`missing_semicolon` say that a `;` is missing behind this step, and no more.
+Next: fix `unclosed_group` advice, then tighten `missing_semicolon`.
 
 ## Round 9, 25 December 2026
 
-One message changed, that of `unclosed_group`. Its advice was `Write ) behind the last
-thing that it should hold`, which most repairers read as the end of the line. Now it
-counts the inputs of the function and writes the call as it should read:
+Only `unclosed_group` changed: when arity is known in the unit, it writes the call
+directly (falling back to `Write ) where it should end`):
 
 ```text
 main.lyr:4:20  error[N5] This ( has no ) that closes it. Since times takes 2 inputs, write (times 2 3)
@@ -361,104 +238,68 @@ main.lyr:4:20  error[N5] This ( has no ) that closes it. Since times takes 2 inp
   |                    ^
 ```
 
-If the unit does not tell how many inputs there are, the row ends with `Write ) where it
-should end`. The other 17 messages are the same as in round 8. Expected, written down
-before the judges ran:
-
-| Expected of the messages of the compiler | What happened |
+| Expected (compiler messages) | Result |
 | --- | --- |
-| `unclosed_group` has 23 or more | 24, after 22 in rounds 7 and 8 |
-| Its *action* is 4 of 4 | 4 |
-| The other 17 keep their mean within 1.0, and none moves by more than 4 | 23.1 after 22.9. None moved by more than 1 |
-| The mean total is 22.9 or more | 23.1 |
-| Both repairs of `unclosed_group` work | Both do, after 1 of 4 |
-| At least 34 of 36 repairs work | 36 do |
+| `unclosed_group` >= 23, *action* 4/4 | 24 (was 22 in R7–R8), *action* 4 |
+| Other 17 mean within 1.0, max move <= 4 | 23.1 vs 22.9; max move 1 |
+| Mean total >= 22.9 | 23.1 (clear 23.0) |
+| Both `unclosed_group` repairs; >= 34/36 overall | 2/2 (was 1/4); 36/36 |
 
-The clear messages have 23.0. Eight new repairers tried every message twice:
+Repairs (of 36): none 25, wrong 13 (+3 detours), compiler 36, clear 35. Caveats:
 
-| Message | Round 8, of 36 | Round 9, of 36 |
-| --- | --- | --- |
-| None | 26 repaired, 1 detour | 25 repaired |
-| Wrong | 13 repaired, 2 detours | 13 repaired, 3 detours |
-| Compiler | 32 repaired | 36 repaired |
-| Clear | 36 repaired | 35 repaired |
-
-Do not take the 36 for more than it is:
-
-- Two of the four repairs gained are of `missing_semicolon`, whose message is the old one.
-  With it 7 of 10 attempts work by now, 0 of 12 without any and 10 of 12 with the clear
-  one.
-- Two repairs of `unclosed_group` are few. Without any message 11 of 12 work, so this
-  program can show that a message misleads but not that it helps.
-- A trial before the change tried to find the better words with 12 other programs, each
-  with one open group. Eight small models repaired them with four messages: the old
-  advice, none, `Write ) behind the last input of times` and `It may belong before the
-  end of the line`. All 96 attempts worked, 24 with each. So the trial could not tell
-  them apart, and the words were chosen because they state what is known and leave
-  nothing to find out. That form was not in the trial.
-
-Next: let the message of `missing_semicolon` say that a `;` is missing behind this step,
-and no more. A trial for it needs programs that small models fail without a message, or
-it will show as little as this one.
+- Two of the four gained repairs were unchanged `missing_semicolon` (now 7/10 compiler,
+  0/12 none, 10/12 clear). `unclosed_group` works 11/12 without a message, so it can
+  detect misleading advice but not helpfulness.
+- A pre-change trial on 12 other open-group programs (8 small models, 4 messages: old
+  advice, none, `Write ) behind the last input of times`, and `It may belong before the
+  end of the line`) got 96/96 (24 each). The chosen wording was selected for
+  completeness rather than that trial.
 
 ## After round 9, 25 December 2026
 
-No judge ran, because none of the 18 messages changed. Rounds 8 and 9 asked for other
-words for `missing_semicolon`. That was the wrong thing to change.
+No judges ran (the 18 messages did not change). Testing showed `missing_semicolon`
+needed a better parser location, not new wording.
 
 ### The words stay
 
-Small models repaired programs with one missing `;`, each with one of four messages. The
-first trial had 12 programs. Its packets held nothing but such programs, and even without
-a message all 12 attempts worked. The second one put 3 of them, each with exactly one
-other `;`, among 6 cases without any:
+Small models repaired missing-`;` programs across four messages. Trial 1 had 12
+missing-`;` programs alone; trial 2 mixed 3 programs (each with one other `;`) among 6
+cases without `;`:
 
-| Message | First trial | Second trial |
+| Message | Trial 1 | Trial 2 |
 | --- | ---: | ---: |
-| None | 12 of 12 | 0 of 6 |
-| `Expected ; before the next step`, as today | 24 of 24 | 12 of 12 |
-| `A ; is missing behind this step` | 24 of 24 | 12 of 12 |
-| The same and `Between ( and ) every step but the last ends with ;` | 24 of 24 | 12 of 12 |
+| None | 12/12 | 0/6 |
+| `Expected ; before the next step` (current) | 24/24 | 12/12 |
+| `A ; is missing behind this step` | 24/24 | 12/12 |
+| Above + `Between ( and ) every step but the last ends with ;` | 24/24 | 12/12 |
 
-Without a message all six took the other `;` away. That is also how the failed repairs of
-`missing_semicolon` in the rounds look, but no text here led to it. So nothing speaks for
-other words, and the 7 of 10 of this case are what small models make of a good message.
+Without a message, all six in trial 2 removed the other `;` (matching round failures).
+No wording performed better, so `Expected ; before the next step` stays.
 
 ### The place was wrong
 
-The case has a `let` behind the missing `;`, and for that the message was right. Each
-source of this repository that the checker accepts, up to 30,000 bytes, lost one `;` at
-the end of a line for a test. Most of them got another message:
+Deleting one line-ending `;` from every accepted repository source <= 30,000 bytes
+showed most non-`let` cases missed the right diagnostic:
 
-| What `lyr check` says of 1,386 sources | Before | Now |
+| `lyr check` output across 1,386 sources | Before | Now |
 | --- | ---: | ---: |
-| `Expected ; before the next step`, where it is missing | 383 | 979 |
-| `Expected ; and the expression that the binding scopes over`, mostly on another line | 470 | 2 |
-| `One input too many`, at the next step | 296 | 296 |
-| Only a warning that the checker does not know a form yet | 55 | 55 |
+| `Expected ; before the next step` at the missing place | 383 | 979 |
+| `Expected ; and the expression that the binding scopes over` (mostly wrong line) | 470 | 2 |
+| `One input too many` at the next step | 296 | 296 |
+| Only a warning about an unknown form | 55 | 55 |
 | Anything else | 182 | 54 |
 
-The parser now [reads such a step twice](../../lyren/syntax/steps.md). Two calls below each
-other are one complete call, so there the checker has to find the mistake. In 292 of those
-296 its message now ends with `If the next step starts here, write ; before it`.
+The parser now [reads such a step twice](../../lyren/syntax/steps.md). Two consecutive
+calls still parse as one call, so the checker reports them; in 292/296 of those cases
+its message now ends with `If the next step starts here, write ; before it`.
 
 ### Repairs do not show the gain
 
-Ten small models repaired six other programs whose next step is no `let`. Expected were 5
-of 12 with the old messages and 10 or more with the new ones:
+Ten small models repaired six non-`let` next-step programs (expected 5/12 old, >= 10
+new): parser-found got 3/3 none, 6/6 before, 6/6 now; checker-found got 0/3 none, 6/6
+before, 6/6 now. Two of six old-parser repairs added an unnecessary `u32` where the
+message said `Unexpected token` (0/6 new), too small to count, though the fixed location
+lets the editor offer `;` insertion.
 
-| Message | Parser finds it | Checker finds it |
-| --- | ---: | ---: |
-| None | 3 of 3 | 0 of 3 |
-| Before | 6 of 6 | 6 of 6 |
-| Now | 6 of 6 | 6 of 6 |
-
-The old messages did as well as the new ones, so this trial shows no gain. Two of the six
-repairs with an old message of the parser also wrote `u32` in front of a number that
-needed none, where the message had `Unexpected token` at it. None did so with the new ones. That was noticed
-afterwards and is too little to count. What is certain is the place, and that the editor
-can offer to insert the `;` there.
-
-Next: add cases from real sessions. All 18 programs were written for this evaluation, and
-this one hid that seven of ten such mistakes got another message. Before a message gets
-new words, look at what `lyr check` says about the same mistake in the sources here.
+Next: add cases from real sessions and inspect `lyr check` across repository sources
+before rewording messages.

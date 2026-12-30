@@ -1,665 +1,125 @@
 # Machine code of Coda
 
-[Suite 55](replay.lyr) checks the parts of the
-[path to aarch64](../../../../coda/arch/aarch64/README.md), and
-[suite 64](programs.lyr) starts whole [programs](#programs).
+[Suite 55](replay.lyr) tests the [AArch64 lowering path](../../../../coda/arch/aarch64/README.md); [suite 64](programs.lyr) runs full [programs](#programs).
 
 ## Spots
 
-The suite builds the allocator and looks at the spots that it chooses. The
-modules are those of the [graph](../graph/modules/), and `sum` is
-the [example](../../../../coda/examples/sum.coda). Two were written for this
-suite: [kept](../graph/modules/kept.coda) has a loop whose two ways back
-give different inputs, and [full](../graph/modules/full.coda) returns its
-27 inputs in the opposite order.
+The suite tests the register allocator on [graph modules](../graph/modules/), `sum` ([sum.coda](../../../../coda/examples/sum.coda)), [kept.coda](../graph/modules/kept.coda) (two back edges with different inputs), and [full.coda](../graph/modules/full.coda) (27 inputs reversed).
 
-For each module [revisited.lyr](revisited.lyr) saves the tables from a fresh
-check and inverts every bit in their cells before each of two walks.
-[WebAssembly](../../../../coda/graph/wasm.lyr) surveys the blocks directly.
-[Native lowering](../../../../coda/machine/revisit.lyr) records them while
-pricing the function. Both must find the same end and restore the homes and
-types of values, every block row and the order of the reachable blocks.
-In [joins](../graph/modules/joins.coda) only four of five blocks are reachable.
-The price must match a separate walk as well.
+For each module, [revisited.lyr](revisited.lyr) saves fresh check tables, inverts every cell bit before [WebAssembly](../../../../coda/graph/wasm.lyr) and [native lowering](../../../../coda/machine/revisit.lyr) walks, and verifies matching ends, restored value homes/types, block rows, reachable order (4 of 5 in [joins.coda](../graph/modules/joins.coda)), and price. [live_in.lyr](live_in.lyr) chains 224 calls with early exit on zero (`1` returns `1 + 224 + (1 + ... + 112) = 6553`; `-100` leaves on call 100 returning `-100`; [runs.txt](runs.txt)). Without sharing, 112 values across `≥ 112` edges (12,544 entries) overflow the list table (checked in [wrong.txt](wrong.txt)).
 
-[live_in.lyr](live_in.lyr) builds a chain of 224 calls, each with an early
-exit on zero. The first half keeps the inputs that the second half adds
-back one by one. Starting at 1 gives 1 + 224 + (1 + ... + 112) = 6553.
-Starting at -100 leaves on the hundredth call and returns the original
-input. See [runs.txt](runs.txt). Without sharing, the 112 values each live
-across at least 112 edges. The 12,544 entries alone exceed the list table.
-The edit in [wrong.txt](wrong.txt) disables sharing and checks the refusal.
+[spots.txt](spots.txt) (`NAME | MODULE | ANSWER`, `"; "` between lines) pins value locations; only `slots`, `lightest_stays`, `loops_weigh`, `exit_not_weighed`, `carried_weighs`, and `fresh_weights` use stack slots.
 
-[spots.txt](spots.txt) states the spots of every value.
-
-```text
-NAME | MODULE | ANSWER
-```
-
-"; " stands between the lines of the answer. When a line changes, check whether
-a value gets the register that it arrives in or goes to. Only `slots`,
-`lightest_stays`, `loops_weigh`, `exit_not_weighed`, `carried_weighs` and
-`fresh_weights` use slots.
-
-In [across_words](../graph/modules/across_words.coda), `after` reads its first
-input in a `wrap` and its second on the right of `mul_high_u`. Both have to
-survive the call to `split` in x19 and x20. Its two results can stay in x0
-and x1. The [wrong allocator](refused.txt) `lost_second` sees only the first
-operand and loses the right one at the call.
-
-In [weights_reset](../graph/modules/weights_reset.coda), eight words live across
-a call and seven registers can keep them. Each word has one definition and
-one use. Returning a word twice raises its weight from two to three. In `left`
-this saves value 0 and sends 1 to the stack. In `right` it saves 1 and sends 0
-to the stack. The intervening function `idle` needs no weights.
-
-In [carried_weight](../graph/modules/carried_weight.coda), a loop counts down
-in value 2, an input of its first block. A rare block keeps eight words across
-a call to `grow`, and the next block reads each of them three times. They all
-outlive their block, so only the weights decide. The counter keeps x19, and so
-does value 50 that it becomes, and words 20 and 22 go to the stack. If the
-inputs of the first block of a loop weighed as little as the other values of
-the loop, the counter would go to the stack and each turn would store and load
-it.
+- [across_words.coda](../graph/modules/across_words.coda): `after` uses arg 1 in `wrap` and arg 2 on the right of `mul_high_u`, surviving `split` in `x19`/`x20` while results stay in `x0`/`x1` (wrong allocator `lost_second` in [refused.txt](refused.txt)).
+- [weights_reset.coda](../graph/modules/weights_reset.coda): 8 words live across a call with 7 registers; returning a word twice raises weight from 2 to 3 (`left` keeps 0/spills 1; `right` keeps 1/spills 0; `idle` needs no weights).
+- [carried_weight.coda](../graph/modules/carried_weight.coda): loop counter (value 2) and its successor (value 50) keep `x19` while words 20 and 22 spill, outranking 8 words live across `grow` read 3× each in a rare block.
 
 ## Wrong allocators
 
-[refused.txt](refused.txt) shows that the witness notices a wrong choice. Each
-line builds the allocator with one mistake.
+[refused.txt](refused.txt) (`NAME | OLD => NEW | MODULE | ANSWER`, first `OLD` replaced in joined source) verifies the [witness refusal](../../../../coda/machine/README.md#witness) on single-bug allocators (`semantics_spill` comes from [semantics.jsonl](../../../../coda/.x/tests/semantics.jsonl)):
 
-```text
-NAME | OLD => NEW | MODULE | ANSWER
-```
+- [hash.coda](../graph/modules/hash.coda): in `rotate` (`x0`, `x1`, first const `x14`), `last_free_unmarked` triggers `W3`, `even_spots_unmarked` hides `x1` at spot 2, and `inputs_together` triggers `W2`; in `mix`, recording only the last call loses arg 1 between two `rotate` calls.
+- [sum.coda](../../../../coda/examples/sum.coda): `no_block_inputs` breaks block 0's jump; `no_results` breaks block 3's loop-back sums.
+- [calls.coda](../graph/modules/calls.coda): `no_second` loses `halves`'s second result; sum must survive `nothing`.
+- [kept.coda](../graph/modules/kept.coda): block 1 (starts at 3, uses 2) loops via block 3 (`too_early` and ignoring successor needs free value 2 early; last block starts at 6, uses 5). Single-use and single-predecessor bugs fail on [entries.coda](../graph/modules/entries.coda) and [repeated.coda](../graph/modules/repeated.coda).
+- [through.coda](../graph/modules/through.coda): starting the result range early in `ways` block 2 loses the pre-call product.
+- [referred_less.coda](../graph/modules/referred_less.coda): `words.leaves` tracks later calls so `shared`'s first indirect call result survives the second.
 
-The first OLD in the joined source becomes NEW. The answer ends with the
-[refusal](../../../../coda/machine/README.md#witness) of the witness. The mistakes
-leave a register free that a value still uses, forget a call, take a register of
-the system, hide one from the frame, and lose a need, a use or a wish.
-`semantics_spill` is a row of the
-[execution scenarios](../../../../coda/.x/tests/semantics.jsonl).
-
-In [hash](../graph/modules/hash.coda), the two inputs of `rotate` occupy
-`x0` and `x1`. The first constant takes `x14`, the last free register.
-`last_free_unmarked` records its use at index zero in the frame table. The
-witness must report W3 at that constant even though it defines just one
-value. The `even_spots_unmarked` case hides `x1` at spot 2, the last of
-the two inputs, while `x0` and `x14` still have their frame entries.
-The `inputs_together` case needs W2 for a collision between block inputs.
-
-The [sum example](../../../../coda/examples/sum.coda) has no pairs. If
-`no_block_inputs` skips the inputs, the jump at the end of block 0 cannot
-pass the argument on. If `no_results` skips the results of instructions,
-the jump at the end of block 3 cannot pass the two new sums back to the loop.
-
-In [calls](../graph/modules/calls.coda), `sum` calls `halves` for two
-results, adds them for one result and calls `nothing` for none. If
-`no_second` gives only the first half a spot, the addition cannot read the
-other one. The sum must also survive the call that returns nothing.
-
-In [kept](../graph/modules/kept.coda), block 1 starts at value 3 and uses
-value 2. It needs 2 again on the next turn. If `too_early` frees its spot
-at the addition, the edge to block 3 loses the value. The last block
-starts at 6 and uses 5. Losing either boundary
-breaks the first instruction that reads the value. Following just one use
-misses the return in [entries](../graph/modules/entries.coda). Following just
-one way into the join in [repeated](../graph/modules/repeated.coda) loses
-what the other way must bring.
-
-In block 1 of `kept`, the addition reads value 2 for the last time in
-the block. Block 3 can lead back to that addition. Ignoring the needs
-of successors frees its register too early, which the witness catches
-at the edge out of block 1.
-
-In [hash](../graph/modules/hash.coda), `mix` uses its first input between
-two calls to `rotate`. Recording only the last call loses that input. In
-block 2 of `ways` in [through](../graph/modules/through.coda), the product
-immediately before the call must survive it. Starting the result range one
-value too early loses the product.
-
-The first call is recorded by form. The search for later calls asks
-`words.leaves`. In [referred_less](../graph/modules/referred_less.coda),
-`shared` returns the result of its first indirect call after making another.
-Missing the second call loses that result.
-
-A mistake that no module of a line shows can still pass. So add a line with each
-new rule of the allocator, and see that it is refused.
+Add a refusal row for every new allocator rule.
 
 ## Instructions
 
-[words.txt](words.txt) states the words of the
-[encoder](../../../../coda/arch/aarch64/README.md#encoder) for aarch64,
-[words.riscv64.txt](words.riscv64.txt), [words.loongarch64.txt](words.loongarch64.txt) and
-[words.ppc64le.txt](words.ppc64le.txt) those for riscv64, loongarch64 and ppc64le.
-[bytes.txt](bytes.txt), [words.s390x.txt](words.s390x.txt) and
-[words.thumbv7m.txt](words.thumbv7m.txt) state the bytes for x86-64, s390x and the
-Cortex-M3, whose instructions have different lengths.
+Encoding tables (`REQUEST | ASSEMBLY | CODE`, answered by [encode.lyr](encode.lyr), covering min/max immediates, all register slots, and branch wait numbers): [words.txt](words.txt) (AArch64 [encoder](../../../../coda/arch/aarch64/README.md#encoder)), [words.riscv64.txt](words.riscv64.txt), [words.loongarch64.txt](words.loongarch64.txt), [words.ppc64le.txt](words.ppc64le.txt), [bytes.txt](bytes.txt) (x86-64, `@` = line label), [words.s390x.txt](words.s390x.txt), and [words.thumbv7m.txt](words.thumbv7m.txt) (Cortex-M3, `.n`/`.w` sizes).
 
-```text
-REQUEST | ASSEMBLY | CODE
-```
+On riscv64, ppc64le, and loongarch64, `repeat_if` ([repeat.lyr](repeat.lyr)) emits two conditionals and reports the second, reaching a prior jump up to 4, 32, or 128 KiB back (1 instruction further requires a fresh jump; inputs: distance back, second target distance, first target offset, mode `0` write / `1` measure / `2` fresh fn / `3` leave). On s390x, `short_if` takes condition, origin, destination, and link gap in halfwords and verifies the prior link before reporting patched bytes. Reference bytes come from LLVM 22.1.8 (`repeat_if` & s390x branch boundaries), Apple clang 17.0.0, GNU as 2.42 (non-Apple targets + floats/indirect calls), GNU as 2.38 (AArch64/x86-64 floats, indirect calls, 2-byte/register-indexed accesses, `rep movsb`/`rep stosb`), `llvm-mc` 18.1.3 (whole AArch64 `v` registers), and Apple clang 21.0.0 (writeback pairs).
 
-[encode.lyr](encode.lyr) answers the request. It names a function of the encoder
-and its numbers, and a variant of `requests` for each processor calls the
-function. The assembly was written from the meaning of the request.
-On riscv64, ppc64le and loongarch64, [repeat_if](repeat.lyr) emits two
-conditionals and reports just the second. Its branch can reach a jump up
-to 4, 32 or 128 KiB behind it respectively. One instruction further back
-requires a fresh jump.
-The inputs give the distance back to the first jump, the distance to the
-second destination, an offset for the first destination and a mode. Mode 0
-writes normally, 1 measures, 2 starts a fresh function and 3 leaves it.
-On s390x, `short_if` gives a condition, origin, destination and a link gap
-in halfwords. The last four bytes include the opcode for a short branch.
-The encoder checks the previous link before it reports the patched bytes.
-LLVM 22.1.8 assembled the expected instructions for these requests and
-the s390x branch boundaries.
-
-The code for the other requests comes from
-an assembler: Apple clang 17.0.0, and GNU as 2.42 for the five others. GNU as 2.38 gave the
-codes for floats and for calls through an address on aarch64 and x86-64, and GNU as 2.42 those of the others. It also gave
-those of the accesses of two bytes, of the loads and stores with an address in a register
-and of `rep movsb` and `rep stosb`. The codes for whole v registers of aarch64 are those of
-`llvm-mc` 18.1.3 and, for pairs with writeback, Apple clang 21.0.0. The suite needs no
-assembler. To compare the last two columns again on macOS, print both and look for a
-difference:
+Re-verify against system assemblers (`binutils-{riscv64,loongarch64,powerpc64le,s390x}-linux-gnu`, `binutils-arm-none-eabi` on Ubuntu; `work=$(mktemp -d); here=tests/compiler/coda/machine`):
 
 ```bash
-work=$(mktemp -d)
-here=tests/compiler/coda/machine
+# arm64 (macOS clang)
 cut -d'|' -f2 $here/words.txt | tr ';' '\n' > "$work/a.s"
 clang -c -arch arm64 "$work/a.s" -o "$work/a.o"
-otool -X -t "$work/a.o" | cut -d' ' -f2- | tr -s ' ' '\n' | grep . \
-  > "$work/clang"
-cut -d'|' -f3 $here/words.txt | tr -s ' ' '\n' | grep . > "$work/table"
-diff "$work/clang" "$work/table"
-```
+otool -X -t "$work/a.o" | cut -d' ' -f2- | tr -s ' ' '\n' | grep . > "$work/clang"
+cut -d'|' -f3 $here/words.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/clang" "$work/table"
 
-In the assembly of x86-64 an `@` is the place of the line itself:
-
-```bash
-{
-  echo .intel_syntax noprefix
-  awk -F'|' '{ gsub(/@/, "s" NR, $2); print "s" NR ":" $2 }' $here/bytes.txt
-} > "$work/b.s"
+# x86_64 (macOS clang)
+{ echo .intel_syntax noprefix; awk -F'|' '{ gsub(/@/, "s" NR, $2); print "s" NR ":" $2 }' $here/bytes.txt; } > "$work/b.s"
 clang -c -arch x86_64 "$work/b.s" -o "$work/b.o"
-otool -X -t "$work/b.o" | cut -d' ' -f2- | tr -s ' ' '\n' | grep . \
-  > "$work/clang"
-cut -d'|' -f3 $here/bytes.txt | tr -s ' ' '\n' | grep . > "$work/table"
-diff "$work/clang" "$work/table"
-```
+otool -X -t "$work/b.o" | cut -d' ' -f2- | tr -s ' ' '\n' | grep . > "$work/clang"
+cut -d'|' -f3 $here/bytes.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/clang" "$work/table"
 
-Apple clang does not know the next four. On Ubuntu the packages
-`binutils-riscv64-linux-gnu`, `binutils-loongarch64-linux-gnu`,
-`binutils-powerpc64le-linux-gnu` and `binutils-s390x-linux-gnu` have an assembler. For loongarch64 leave out the first line and
-the options of `as`:
-
-```bash
-p=riscv64
-{
-  echo .option norelax
-  cut -d'|' -f2 $here/words.$p.txt | tr ';' '\n'
-} > "$work/c.s"
+# riscv64 (for loongarch64 omit .option norelax and as flags)
+p=riscv64; { echo .option norelax; cut -d'|' -f2 $here/words.$p.txt | tr ';' '\n'; } > "$work/c.s"
 $p-linux-gnu-as -march=rv64im -mabi=lp64 "$work/c.s" -o "$work/c.o"
 $p-linux-gnu-objdump -d "$work/c.o" | awk '/^ *[0-9a-f]+:/ {print $2}' > "$work/gnu"
-cut -d'|' -f3 $here/words.$p.txt | tr -s ' ' '\n' | grep . > "$work/table"
-diff "$work/gnu" "$work/table"
-```
+cut -d'|' -f3 $here/words.$p.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/gnu" "$work/table"
 
-For ppc64le leave out the first line as well, take the option `-mpower8`, and join the
-four bytes of each word, which `objdump` shows apart:
-
-```bash
-p=ppc64le
-cut -d'|' -f2 $here/words.$p.txt | tr ';' '\n' > "$work/e.s"
-powerpc64le-linux-gnu-as -mpower8 "$work/e.s" -o "$work/e.o"
-powerpc64le-linux-gnu-objcopy -O binary -j .text "$work/e.o" "$work/e.bin"
+# ppc64le (od -tx4 --endian=little), s390x (-march=z13, od -tx1), thumbv7m (.syntax unified / .thumb, -mcpu=cortex-m3, od -tx1)
+cut -d'|' -f2 $here/words.ppc64le.txt | tr ';' '\n' > "$work/e.s"
+powerpc64le-linux-gnu-as -mpower8 "$work/e.s" -o "$work/e.o" && powerpc64le-linux-gnu-objcopy -O binary -j .text "$work/e.o" "$work/e.bin"
 od -An -v -tx4 --endian=little "$work/e.bin" | tr -s ' ' '\n' | grep . > "$work/gnu"
-cut -d'|' -f3 $here/words.$p.txt | tr -s ' ' '\n' | grep . > "$work/table"
-diff "$work/gnu" "$work/table"
-```
+cut -d'|' -f3 $here/words.ppc64le.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/gnu" "$work/table"
 
-For s390x take the option `-march=z13` and the bytes of a line:
-
-```bash
-p=s390x
-cut -d'|' -f2 $here/words.$p.txt | tr ';' '\n' > "$work/d.s"
-$p-linux-gnu-as -march=z13 "$work/d.s" -o "$work/d.o"
-$p-linux-gnu-objcopy -O binary -j .text "$work/d.o" "$work/d.bin"
+cut -d'|' -f2 $here/words.s390x.txt | tr ';' '\n' > "$work/d.s"
+s390x-linux-gnu-as -march=z13 "$work/d.s" -o "$work/d.o" && s390x-linux-gnu-objcopy -O binary -j .text "$work/d.o" "$work/d.bin"
 od -An -v -tx1 "$work/d.bin" | tr -s ' ' '\n' | grep . > "$work/gnu"
-cut -d'|' -f3 $here/words.$p.txt | tr -s ' ' '\n' | grep . > "$work/table"
-diff "$work/gnu" "$work/table"
-```
+cut -d'|' -f3 $here/words.s390x.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/gnu" "$work/table"
 
-For the Cortex-M3 the package is `binutils-arm-none-eabi`. The assembly has the syntax that
-is the same for all processors of Arm. It says with `.n` or `.w` how many bytes an
-instruction has where the assembler could choose:
-
-```bash
-p=thumbv7m
-{
-  printf '%s\n' '.syntax unified' .thumb
-  cut -d'|' -f2 $here/words.$p.txt | tr ';' '\n'
-} > "$work/f.s"
-arm-none-eabi-as -mcpu=cortex-m3 "$work/f.s" -o "$work/f.o"
-arm-none-eabi-objcopy -O binary -j .text "$work/f.o" "$work/f.bin"
+{ printf '%s\n' '.syntax unified' .thumb; cut -d'|' -f2 $here/words.thumbv7m.txt | tr ';' '\n'; } > "$work/f.s"
+arm-none-eabi-as -mcpu=cortex-m3 "$work/f.s" -o "$work/f.o" && arm-none-eabi-objcopy -O binary -j .text "$work/f.o" "$work/f.bin"
 od -An -v -tx1 "$work/f.bin" | tr -s ' ' '\n' | grep . > "$work/gnu"
-cut -d'|' -f3 $here/words.$p.txt | tr -s ' ' '\n' | grep . > "$work/table"
-diff "$work/gnu" "$work/table"
+cut -d'|' -f3 $here/words.thumbv7m.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/gnu" "$work/table"
 ```
-
-Each function has lines for its smallest and largest numbers and for different
-registers in every place. A branch also has to give back the number with which
-it waits.
 
 ## A model of the processor
 
-The suite runs on Linux and x86-64, so it cannot start the code.
-[processor.lyr](processor.lyr) is a model of aarch64 for the instructions that
-the lowerer writes. It takes a word apart as the manual of the processor does
-and shares nothing with the encoder. [state.lyr](state.lyr) has the registers
-and [memory.lyr](memory.lyr) the loads and stores. The arithmetic is that of the
-interpreter, whose results [suite 3](../graph/runs.md) compares with
-Python.
+Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AArch64 independently of the encoder using [state.lyr](state.lyr), [memory.lyr](memory.lyr), and interpreter arithmetic (verified vs. Python in [suite 3](../graph/runs.md)). It stops on unknown words or out-of-bounds memory accesses, initializes registers/stack to odd values, and enforces callee-saved registers and zeroed upper `i32` halves.
 
-[scalars.lyr](scalars.lyr) has the instructions for floats. The caller of the model rounds
-toward zero, loses subnormal numbers and has one NaN for all. The model stops if the code
-computes with a float before it has set its own way, and if it returns or calls a function of
-the system without giving that back. It hands on the bits of a NaN, as the processor does
-if the code has not asked for one NaN, and stops at a conversion to a word that does not have the number.
-It keeps all sixteen bytes of each v register for the single and paired loads
-and stores in [copy](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges).
-For copies of 33 to 64 bytes, both blocks are loaded before either is stored.
-The direction mutations use 65 bytes so that the first store can change the
-next load when the loop runs the wrong way. Each loop iteration moves
-two blocks. At 96 bytes the saved block exactly covers the rest. At 97
-the copy needs one more block or it misses a byte. Moving that extra
-block at 65 can run past the end of memory. Lengths 129 and 193 need
-two and three iterations, including with a one-byte gap between starts.
-Operations on [vector lanes](../../../../coda/graph/vectors.md) run in the
-[suite for Linux](../linux/README.md) on aarch64.
+[scalars.lyr](scalars.lyr) models scalar floats (caller rounds toward zero, flushes subnormals, one NaN; stops if code computes floats before setting `fpcr`, returns/calls out without restoring it, or converts out-of-range floats; preserves NaN bits unless canonical mode is set) and 16-byte `v` registers for [wide copies](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges): 33–64 bytes load both blocks before storing; direction mutations use 65 bytes; each loop iteration moves 2 blocks (96 exact, 97 needs an extra block, extra block at 65 risks OOB; 129 and 193 take 2 and 3 iterations including 1-byte gaps). [Vector lanes](../../../../coda/graph/vectors.md) run in [Linux suite](../linux/README.md) on AArch64. Single-threaded: fences are no-ops, [threads](../../../../coda/system/README.md#threads) run on [macOS](../../darwin/README.md#programs-with-threads), every other `stlxr` fails to test retries, and the max-memory line of [atomics.txt](../graph/atomics.txt) runs only on Linux.
 
-The model has one thread, so a fence does nothing, and programs that start
-[threads](../../../../coda/system/README.md#threads) run [on a Mac](../../darwin/README.md#programs-with-threads) only. Every other `stlxr` fails, as if somebody
-else had written to the word, and the code has to try again. The largest memory has no room
-here, so the line of [atomics.txt](../graph/atomics.txt) about its end runs only on Linux.
+[simulate.lyr](simulate.lyr) lowers modules to [C entries](../../../../coda/arch/aarch64/README.md#object-file) and runs [requests](../../../../coda/graph/README.md#run-a-module) without fuel (C entries lack a `check` budget; e.g., `checks_swap` in [longer.coda](../graph/modules/longer.coda) branches to `trap`):
 
-The model stops at any word that it does not know, and at a load or store
-outside of the inputs, the results, the stack in use and the memory that the
-program asked for. Registers and the stack start with odd numbers. At the end
-the caller's registers have to be as they were, and an i32 has to have zeros
-above it.
-
-[simulate.lyr](simulate.lyr) lowers a module and runs a
-[request](../../../../coda/graph/README.md#run-a-module) on the model. Its answer
-is that of the interpreter, but without fuel. The lowerer makes
-[entries for C](../../../../coda/arch/aarch64/README.md#object-file) for the
-whole module before the model runs one export. A `check` in any function
-requires a budget that these entries do not provide. For example,
-`checks_swap` in [longer](../graph/modules/longer.coda) branches to `trap`
-when either word is wrong.
-
-- All [pure runs of suite 51](../graph/runs.md) that end with a result or a
-  trap have to end the same way. One of them computes 532 rows of numbers.
-- [runs.txt](runs.txt) has runs that show other limits, such as the 256 KiB of
-  stack that the machine code may use. It also has calls with more than 16
-  inputs, which the engine of suite 51 does not take. [far.lyr](far.lyr) writes a
-  module of more than 65,536 instructions, with calls from both ends of it to one
-  function.
-- Modules of [grow.lyr](../graph/README.md#generated-modules) run in the
-  interpreter and on the model, 40 of each kind, also of the kind with floats. The crowded ones have more than
-  100 values in slots at once.
+- All pure [suite 51](../graph/runs.md) runs ending in a result or trap (including 532 numeric rows).
+- [runs.txt](runs.txt): 256 KiB stack limit, `> 16` inputs, and [far.lyr](far.lyr) (`> 65,536` instructions calling one function from both ends).
+- 40 modules per kind from [grow.lyr](../graph/README.md#generated-modules) (including floats and crowded functions with `> 100` live stack slots).
 
 ## Object files
 
-Each line of [objects.txt](objects.txt) lowers a module to an
-[object file](../../../../coda/arch/aarch64/README.md#object-file) and starts an export
-on the model.
-
-```text
-NAME | MODULE | EXPORT RESULTS HALF... | ANSWER
-```
-
-An answer that starts with `unsupported` is what the lowerer says in place of a file. The line
-`ref_called` calls through a [reference](../../../../coda/graph/references.md), so its address has to
-be right without a relocation.
-
-The file knows no types, so the request has the number of results and both
-halves of each input. ANSWER is what the entry returned, and after a 0 both
-halves of each result. [file.lyr](file.lyr) reads the file as its format says
-and refuses an unknown command and a wrong size. [start.lyr](start.lyr) calls
-the entry. It refuses a file that needs a function of the system.
+[objects.txt](objects.txt) (`NAME | MODULE | EXPORT RESULTS HALF... | ANSWER`, or `unsupported ...`) lowers modules to [object files](../../../../coda/arch/aarch64/README.md#object-file) and calls exports via [file.lyr](file.lyr) (refuses unknown commands/wrong sizes) and [start.lyr](start.lyr) (refuses system-call imports). `ref_called` calls through a [reference](../../../../coda/graph/references.md) without relocation.
 
 ### Direct entries
 
-[entry_words](../graph/modules/entry_words.coda) checks both the public
-object and the choice made by the [entry writer](../../../../coda/arch/aarch64/entry.lyr).
-For one integer result, the ordinary entry needs at least eleven
-instructions plus one load per argument. A direct entry uses four plus
-its loads and the copied [operations](../../../../coda/arch/aarch64/encoder.lyr).
-Require a frameless function taking only integers in registers. Save the
-result pointer in x16 and load from the last argument back to x0, keeping
-the input address until the last load. Pair adjacent i64 slots.
+[entry_words.coda](../graph/modules/entry_words.coda) checks [entry.lyr](../../../../coda/arch/aarch64/entry.lyr) and [encoder.lyr](../../../../coda/arch/aarch64/encoder.lyr). An ordinary integer entry needs `≥ 11` instructions + 1 load/arg; a direct entry uses `4` + loads + copied operations for frameless register-integer functions (saving result pointer in `x16`, loading last arg back to `x0`, pairing adjacent `i64` slots). [entries.txt](entries.txt) breaks inline copies for `echo`, `six`, `seven`, `scaled`, and `paired` (8 ops via paired load), while `eight`, `nine`, `far` (PC-relative literal), `checked` (trap branch), and `forward` (tail jump to `six`) keep ordinary entries; `woven` ([objects.txt](objects.txt)) pairs around an `i32` whose upper half must clear.
 
-In [entries.txt](entries.txt) break the copy for `echo`, `six`, `seven`
-and `scaled`. The eighth operation in `eight` would grow the entry.
-A paired load saves one instruction, so `paired` can copy eight but
-`nine` must call. In [objects.txt](objects.txt), `woven` needs two
-pairs around an i32 whose upper half must disappear before extension.
-
-In `far` a load refers to a literal by distance. In `checked` a branch
-can reach the trap handler. In `forward` the tail jump must still reach
-the internal entry of `six`. All three keep the ordinary entry.
-
-In [packed_entries](../graph/modules/packed_entries.coda) every export
-returns after at most 64 register operations. There are no relocations.
-The writer can build the entries behind the original code, then move
-them over it. Fall back to the mixed module rule if any export fails
-or if the buffer lacks space for the temporary copies. No register
-operation can branch to an internal function or a shared exit.
-
-The order of exports differs from the order of definitions. Check the
-first, middle and last symbols in the object, including the zero-argument
-entry. The eight operations of `pairs` must run in the public entry.
-Overwriting the first word before the move must break `pairs` and leave
-the mixed module above intact.
-
-[compared_entries](../graph/modules/compared_entries.coda) uses `cmp`
-with registers, a literal and a page count, and `cmn` with 4095.
-The flags survive until `cset` or `csel`. Check both halves of the
-selected word and the zero upper half of each predicate. Breaking the
-first word of the packed entries must break `clipped`.
-
-Four [edits](entries.txt) ask about `cmp sp, #0`, `cmp sp, x16`,
-`cset w16, lo` and `csel x2, x16, x3, lt`. Accepting one would end
-the copy before the first instruction of `below`, returning 5 instead
-of 1 for 5 < 9. The model never executes those probe words.
+[packed_entries.coda](../graph/modules/packed_entries.coda) tests modules where every export has `≤ 64` register operations and no relocations (built behind code and moved over it; falls back if any export fails or space lacks; tests reordered exports including 0-arg, `pairs` 8 ops, and word-0 corruption). [compared_entries.coda](../graph/modules/compared_entries.coda) tests `cmp` (reg/literal/page count), `cmn` 4095, `cset`/`csel` (`clipped`), and four [entries.txt](entries.txt) probes (`cmp sp, #0`, `cmp sp, x16`, `cset w16, lo`, `csel x2, x16, x3, lt` whose acceptance breaks `below`, returning `5` vs. `1` for `5 < 9`).
 
 ### Masked inputs
 
-[table_entries](../graph/modules/table_entries.coda) checks a
-[lookup](../../../../coda/arch/aarch64/lookups.lyr) in two registers.
-The graph must begin with a literal mask and an AND with its sole i32
-input. Evaluate all 4, 8 or 16 indices with the same word operations
-as the interpreter, before instruction selection rewrites operands.
-The answers have 32, 16 or 8 bits each. A single choice of zero or
-sign extension must reproduce all of them. A variable right shift
-uses the low six bits of the scaled index, and bit six selects the
-register. Emit only if the entry is smaller, counting literal moves.
-
-The shared scratch holds 128 word slots and a format and two constants
-per export. Only the first 127 exports fit. Later exports, larger
-functions, effects and uses of the original input keep the usual path.
-
-* `steps` returns C(n+4,5) for n = x & 7, from five nested sums.
-* Write P(n) = n + n² + … + n⁸. The word table holds 65537 P(x & 3).
-  The signed byte table holds (P(x & 15) mod 256) − 128.
-* `mixed` gives −1 at zero and 253 at two. Neither extension works
-  for both. In `raw`, 7 and −1 differ by the contribution of bit 31.
-
-The [entry edits](entries.txt) break ordinary inline copies. Only
-`mixed`, `raw` and `tie` should then fail. In `tie` both candidates
-need twelve instructions, so keep the copy. The [object calls](objects.txt)
-also check that negative i32 values have a zero upper word.
+[table_entries.coda](../graph/modules/table_entries.coda) checks two-register [lookups](../../../../coda/arch/aarch64/lookups.lyr) for sole-`i32`-input functions starting with literal mask + AND: 4, 8, or 16 indices evaluated before selection, 32/16/8-bit answers with one zero/sign extension, variable right shift (low 6 bits) + bit 6 selecting register, emitted only if smaller (128-word scratch; first 127 exports fit). `steps` computes `C(n+4, 5)` for `x & 7`; with `P(n) = n + n² + ... + n⁸`, word table holds `65537 P(x & 3)` and signed byte table holds `(P(x & 15) mod 256) - 128`; `mixed` (`-1` at 0, `253` at 2), `raw` (`7` vs. `-1`, bit 31), and `tie` (12 instructions each -> keep copy) fail when [entries.txt](entries.txt) breaks inline copies. [objects.txt](objects.txt) checks zeroed upper words for negative `i32`.
 
 ## Wrong lowerers
 
-Each line of [wrong.txt](wrong.txt) puts a mistake into the lowerer and runs a
-request.
+[wrong.txt](wrong.txt) (`NAME | OLD => NEW | MODULE | REQUEST | ANSWER`) injects lowerer bugs and checks wrong results, [witness](../../../../coda/machine/README.md#witness) refusals, or model stops:
 
-```text
-NAME | OLD => NEW | MODULE | REQUEST | ANSWER
-```
-
-ANSWER is a wrong result, a refusal of the
-[witness](../../../../coda/machine/README.md#witness), or the reason why the model
-stopped. It shows that a run notices the mistake.
-
-In [switch_bounds](../graph/modules/switch_bounds.coda) the last block
-defines values 3 and 4. The comparison meets both
-[bounds](../../../../coda/machine/README.md#where-values-live) exactly,
-so it can still move past the sum. On inputs 1 and 4
-the edge should pass 5. If `sum_keeps_number` leaves the edge reading
-value 4 after the move, that value is the comparison and the answer is 1.
-Skipping the move would hide this mistake.
-
-`words_refused` makes the [aarch64 lowerer](../../../../coda/arch/aarch64/lower.lyr)
-refuse a function when it skips the search for
-[words that hold floats](../../../../coda/machine/README.md#words-that-are-bits-of-floats).
-The first function of [calls](../graph/modules/calls.coda) has only words.
-With the usual lowerer, `pick -1` returns 11. The function `upper` in
-[bits_words](../graph/modules/bits_words.coda) has a single float input.
-`carried_upper` checks that the search runs even for that one float.
-
-The aarch64 lowerer [loads no slot again](../../../../coda/arch/aarch64/steps.lyr) right
-after it stored the same register there. In [reloads](../graph/modules/reloads.coda),
-`chain` computes words in x16 and stores them, and reads some of them back into x16 later
-in the same block. `rotate` moves twelve words through slots on each turn, and x17 takes
-one after the other. `reload_after_other_code` also skips a load after other instructions,
-and `reload_of_another_slot` one from another register or slot. Both answers are wrong.
-
-In [trap_calls](../graph/modules/trap_calls.coda) `guard` calls itself only in front of a
-`trap`, so it takes its [frame](../../../../coda/arch/aarch64/README.md#calls-and-frames)
-right before that call. Without the check there, `late_frame_unchecked` lets the stack stay
-where it is, and `guard 20000` traps instead of finding no room. `late_frame_after_a_call`
-does the same with the call in `twice`, which then returns to itself and never ends.
-`late_frame_half` puts the frame up at the start of `guard` but not down at its end, so the
-result of `twice` is wrong. In `pair`, the first call returns and the second recurses
-before a trap. At depth 10000 one 16-byte frame per level fits into 256 KiB.
-`late_frame_per_call` takes two per level and runs out of room.
-
-The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
-or sets `fpcr` one that the model does not know. A module that
-[cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives
-its results then, so its code has none of them. One that computes with floats stops.
-
-Those of [entries.txt](entries.txt) do the same to the instructions that keep a pair of x19 to
-x28. An entry has one for each pair that a function of the module
-[changes](../../../../coda/arch/aarch64/README.md#calls-and-frames) and for no other. The model
-looks at these registers after every run, also after a trap and without room.
+- [switch_bounds.coda](../graph/modules/switch_bounds.coda): comparison meets [bounds](../../../../coda/machine/README.md#where-values-live) and moves past sum (`1, 4` -> `5`; `sum_keeps_number` reads value 4 -> `1`).
+- `words_refused` ([lower.lyr](../../../../coda/arch/aarch64/lower.lyr)) & `carried_upper` ([bits_words.coda](../graph/modules/bits_words.coda)): verify [float-bit search](../../../../coda/machine/README.md#words-that-are-bits-of-floats) (`pick -1` -> `11` in [calls.coda](../graph/modules/calls.coda); single float input `upper`).
+- [reloads.coda](../graph/modules/reloads.coda): [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) skips redundant store-reload (`chain` `x16`, `rotate` 12 words/`x17`; `reload_after_other_code`, `reload_of_another_slot`).
+- [trap_calls.coda](../graph/modules/trap_calls.coda): [late frames](../../../../coda/arch/aarch64/README.md#calls-and-frames) before `trap` (`guard 20000` with `late_frame_unchecked`, `twice` with `late_frame_after_a_call`/`late_frame_half`, `pair` at depth 10,000 in 256 KiB / 16-byte frames with `late_frame_per_call`).
+- [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
 
 ## Programs
 
-The two sets of masked bytes in [crowded.lyr](../graph/crowded.lyr) must fit
-both before and after the passes. In `x93` the model and interpreter must
-agree even though [sharing all the masks](../../../../coda/graph/tails.md#values-kept-by-sharing)
-would run the lowerer out of slots.
+- **Limits & budgets**: [crowded.lyr](../graph/crowded.lyr) (`x93` fits without overflowing slots from [sharing](../../../../coda/graph/tails.md#values-kept-by-sharing)); [loop_budget.lyr](loop_budget.lyr) (61 back edges = 64 visits, +1 keeps check; switch 1 vs. 1,024 cases).
+- **Instruction selection**: [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) fuses `i64` carry (`adds`/`adc` with zero rhs; [carry_words.coda](../graph/modules/carry_words.coda) tests bit 63, bit 31, high wrap, dead low word, and control cases), shifted [register_literals.coda](../graph/modules/register_literals.coda) (add/bitwise/mul/udiv/rem `4097` & `4294967297`, `differences`, `wraps` via [operations.lyr](../../../../coda/arch/aarch64/operations.lyr) for `lsr ≥ 32` / low-32 mask vs. 31/95/variable/high/signed/`joined`, `pieces` shifts 16 & 8, `chains`), base-displacement runs in `x15` ([byte_runs.coda](../graph/modules/byte_runs.coda) `0x87654321` -> `21 62 f8` in `shift_bytes`, [word_runs.coda](../graph/modules/word_runs.coda) mult of 4 up to 252 vs. 256 / marker starts 3 / float reg, [wide_runs.coda](../graph/modules/wide_runs.coda) mult of 8 up to 248 vs. 256/12; remainder ends runs and dead end-of-memory loads still fault, [memory.lyr](memory.lyr)), [paged_places.coda](../graph/modules/paged_places.coda) (`≥ 65536` split into `x16` pages + offset), and [room_compared.coda](../graph/modules/room_compared.coda) ([room.lyr](../../../../coda/machine/room.lyr) direct `room_left` literal compare vs. reused/`enter`/sum).
+- **System model**: [system.lyr](system.lyr) simulates macOS [programs](../../../../coda/arch/aarch64/README.md#programs) (memory, guard page, 7-byte stdin / 5-byte stdout chunks, caller-clobbered regs, read-only code holding [start data](../../../../coda/system/README.md#start-data)); [signals.lyr](signals.lyr) dispatches reserved-range faults to handlers. Answers report output and end (`return`, `trap`, `exhausted`, `inconclusive room`).
 
-[loop_budget.lyr](loop_budget.lyr) inspects the mark on the first load after
-verification and address analysis. With 61 back edges, the input, its initial
-literal and the 62 incoming edges use all 64 visits. One more edge keeps the
-check. A second loop needs the result of a switch on the way back. A single
-case fits, while 1,024 cases keep the check.
-
-[system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)
-from its object file. It does what macOS does for the functions that a
-program calls: memory, guard page, input, output, the signals and the line for the
-user. Each call changes all registers that the system may change, and has to find
-room on the stack above the guard page. An access to the guard page stops the run.
-The input arrives in pieces of 7 bytes and the output leaves in pieces of 5, so a
-program that takes a part for the whole is noticed.
-
-An access behind the memory, where the program has reserved addresses, is a fault.
-[signals.lyr](signals.lyr) then does what the system does: it puts the registers on the
-stack, changes the others and starts the handler that the program has named. After the
-handler the program goes on with the registers that stand on the stack then. An access that
-is neither in the memory nor in what is reserved stops the run, and so does a fault without
-a handler.
-
-When an i64 sum is smaller in unsigned order than either addend, it
-carried. [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) looks
-for this comparison, a zero extension and an addition to the high word
-immediately after the low sum. If only the high addition needs the bit,
-`adds` sets C and `adc` adds C to the high word. Keeping the low sum
-live ensures that the flags are set. Slot accesses preserve them.
-
-[Register literals](../graph/modules/register_literals.coda) combine a
-shift with addition or a bitwise operation when the literal already needs
-a register. The examples put the literal on either side, use both word
-widths and include a product and an unsigned quotient. Other readers
-keep a shift separate. Small immediates, bit fields and a signed comparison
-still use their own forms. The remainders by 4097 and 4294967297 each need
-the shifted dividend. The second divisor exceeds 32 bits, so even a
-lowerer with reciprocal division by a 32-bit literal needs a register
-for it. Each shift has just one reader. A shift on the divisor side can
-make it zero and must still trap in that case.
-
-The `differences` case subtracts a shifted operand with a wrapped count,
-an unsigned quotient and a product from a literal. Subtraction keeps
-the operands in order, so a shift on the left stays separate. Another
-reader of a product also keeps it separate.
-
-The `wraps` case widens each wrapped word again. A logical right shift of
-an i64 by 32 or more (after reducing the count modulo 64) and a mask in
-the low 32 bits already leave the high bits clear. In a shared register
-[operations.lyr](../../../../coda/arch/aarch64/operations.lyr) can omit
-the move that would clear them. A count of 31 or 95, a variable count, a
-high mask and a signed shift all need the move.
-The `joined` case takes a block input from either the shift by 32 or
-the unmodified value. Only the former has its high bits clear.
-
-In the same module, `pieces` assembles three bytes. The first two shift
-left by 16 and 8. With the third already available, the
-[AArch64 lowerer](../../../../coda/arch/aarch64/scales.lyr) combines it
-with the second and then the first, using a shift in each instruction.
-The two operations must be neighbors in one block, have the same width
-and operation, and share no intermediate result with another reader.
-`chains` checks the other operand order, XOR, 64-bit AND, a shared OR
-and an OR followed by AND. The mutation loses the first byte.
-
-[Two-word sums](../graph/modules/carry_words.coda) check carry out of
-bit 63, a carry only out of bit 31, high-word wrap, and the case where
-the low word has no other reader. The model remembers only C from
-`adds` and accepts only `adc` with a zero second operand for that flag.
-The other cases keep a separate use of the bit or the extension, or
-compare with a third operand or in the opposite order.
-
-[Byte runs](../graph/modules/byte_runs.coda) exercise displacements from
-a shared base in x15. With `0x87654321`, the shifts and XOR between
-stores in `shift_bytes` give the bytes `21 62 f8` in hex. Folding the
-last displacement to zero overwrites the first one.
-
-The first access can fault too. A later load without
-a reader at the end of memory must still fault. A counted program needs
-a proof for each access before using this form. A remainder using x15 for
-its quotient ends a run, even for a divisor of one. See the selection in
-[scales.lyr](../../../../coda/arch/aarch64/scales.lyr) and the reserved
-pages in [memory.lyr](memory.lyr).
-
-[Word loads](../graph/modules/word_runs.coda) may share an unaligned
-base, but the distance must be a multiple of four. The marker starts at
-three to leave two for a fixed loop address. A sum of loaded words can
-stand between loads. A remainder still ends the run. The model checks
-all four bytes for an immediate load from x15, including when the bits
-go directly to a float register. A displacement of 252 reaches the last
-word or runs one byte past it in the two boundary cases. The next
-distance of 256 would wrap the marker to the one for the base, so
-that load keeps its addition.
-
-[Fixed addresses](../graph/modules/paged_places.coda) from 65536 put
-their pages into x16 and the rest into the displacement of the access.
-The module reads data on either side of a page, writes each width at the
-last place of a page and reads an unaligned word, which keeps the old
-form. The wrong lowerers leave out the pages, take one page too few or
-scale the uneven displacement.
-
-A comparison with a literal may read the room register itself when it
-stands right behind `room_left` and nothing else reads the value, see
-[room.lyr](../../../../coda/machine/room.lyr).
-[Room comparisons](../graph/modules/room_compared.coda) take the room
-either way round and before a switch. The controls read the value again
-in the block or in a later one, compare after an `enter`, or compare a
-sum. Each mistake drops one of these guards, and the run traps.
-
-[Wide accesses](../graph/modules/wide_runs.coda) of eight bytes form a
-run of their own, where loads and stores mix and the base may stand again
-after the first access. A float sum may stand between them, but a
-remainder still ends the run. It leaves its quotient in x15, so a later
-access would reach a wild address that the model reports as out of
-reach. The distance must be a multiple of eight
-up to 248. The next one of 256 and an uneven one of 12 keep their
-additions. The model checks all eight bytes for an immediate access from
-x15, so a later load without a reader at the end of memory still faults.
-
-The first line for the model names its way and the size of the file.
-
-| Way | What happens |
+| Model way | Behavior |
 | --- | --- |
-| `usual` | Every call succeeds, with four simulated process arguments |
-| `one_arg`, `no_args` | Every call succeeds, with one or zero simulated process arguments |
-| `preserved` | Every call succeeds, and the model prints the checked bytes of memory after exit |
-| `asking` | The model writes `<` when the program waits for input |
-| `telling` | The model writes what the line for a spent budget says |
-| `shallow` | The stack for functions of C ends 512 KiB below its start, and 8 MiB in any other way |
-| `full`, `unguarded`, `deaf`, `unwatched`, `torn`, `closed` | The call for memory, access, the signal, the handler, the input or the output fails |
+| `usual` / `one_arg` / `no_args` | Calls succeed with 4 / 1 / 0 simulated process arguments. |
+| `preserved` / `asking` / `telling` | Print checked memory bytes on exit / `<` on stdin wait / spent-budget line. |
+| `shallow` | C stack ends 512 KiB below start (8 MiB otherwise). |
+| `full`, `unguarded`, `deaf`, `unwatched`, `torn`, `closed` | Fail memory, guard, signal, handler, stdin, or stdout call. |
 
-The answer has the output and the end, in the words of the interpreter:
-`return`, `trap`, `exhausted` or `inconclusive room`. A status without the right
-line for the user is no answer.
+[Suite 64](programs.lyr) runs: (1) [suite 51](../graph/runs.md) runs wrapped by [wrap.lyr](wrap.lyr) (before/after passes), (2) [programs.txt](programs.txt) (`-` = interpreter answer), (3) [refused_programs.txt](refused_programs.txt), [unbounded.txt](../linux/unbounded.txt), and [unbounded_references.txt](../linux/unbounded_references.txt), and (4) [lifter programs](../lift/README.md). `counting NAME` adds a unit-counting function so every address is [compared](../../../../coda/arch/aarch64/outside.md). In [debts.coda](../graph/modules/debts.coda), `last` leaves 69 units for `many` (69th traps, 70th exhausts past 64 cached debts), `reuse` tests `> 512`-byte debt reuse under [reach.txt](reach.txt), and `spin` spends zero units.
 
-[Suite 64](programs.lyr) runs four kinds of programs:
-
-- The [runs of suite 51](../graph/runs.md) that end with a result or a
-  trap. [wrap.lyr](wrap.lyr) gives the module a `main` that calls the export of
-  the request and writes the results as bytes. The interpreter runs the same
-  module, before and after all passes.
-- [programs.txt](programs.txt) has runs that need another way, all units or much
-  of the stack. The interpreter's answer stands in place of a `-`.
-- [refused_programs.txt](refused_programs.txt) changes a module so that the
-  lowerer has to refuse it, and [unbounded.txt](../linux/unbounded.txt) and
-  [unbounded_references.txt](../linux/unbounded_references.txt) have modules with a
-  `room` whose stack has no bound.
-- The [programs of the lifter](../lift/README.md) go from C0 over the lifter and
-  the passes to the model.
-
-`counting NAME` in the tables of programs is the module `NAME` with one more function, which
-counts a unit. So the lowerer
-[compares each address](../../../../coda/arch/aarch64/outside.md).
-
-In [debts](../graph/modules/debts.coda), `last` leaves 69 units for `many`.
-The 69th check can trap, but the 70th must report exhaustion. Both lie
-beyond the 64 cached debts. In `reuse`, the first and last checks have
-the same debt and stand over 512 bytes apart. With the shortened reach
-in [reach.txt](reach.txt), a failing last check must still reach the
-earlier code. A successful one reaches a call that runs out of units.
-In `spin` nothing in the loop ever spends another unit.
-
-[callee.lyr](callee.lyr) stands for the [functions of C](../linked/callee.c) that the module
-[symbols](../graph/modules/symbols.coda) imports. It takes the inputs from the registers and
-the packed bytes of the stack where a compiler for macOS puts them, and leaves garbage above
-a narrow result. A call from the stack of the program instead of the first one stops the run.
-[depth.lyr](depth.lyr) remembers how far a program has tried the first stack. A step of more
-than a page stops the run, and so does a function that needs more than the program has tried.
-[Suite 69](../linux/README.md#functions-of-c) and the check
-[on a Mac](../../../../lyren/build/tests/README.md) run the same module with a C compiler.
-
-The model has the code in its memory as well, since a program reads its
-[start data](../../../../coda/system/README.md#start-data) there. It stops at a store to it.
-
-[turns.lyr](../turns.lyr) lowers each module once more with one function in
-[each run](../../../../coda/machine/README.md#several-runs). The last answer has to be
-the object file that a single run writes. [rests.txt](rests.txt) states what the lowerer
-says to a changed rest. It also has to refuse the rest of a module that differs in its start
-data alone.
-
-[sizes.txt](sizes.txt) asks for a [size of the stack](../../../../coda/machine/README.md#the-size-of-the-stack)
-behind the module. [sized.lyr](../sized.lyr) makes each program in one run and in many, which
-have to give the same one, and the program has to end as the line says. The lines of
-[sizes_refused.txt](sizes_refused.txt) have the answer of the lowerer to a size that it cannot
-give. The suites of the Linux targets have the same lines.
-
-```text
-NAME | MODULE | STACK | REQUEST | END
-```
-
-```text
-NAME | MODULE | REQUEST | ANSWER
-NAME | OLD => NEW | MODULE | REQUEST | ANSWER
-```
-
-The first form is that of programs.txt, where the request starts with the way.
-[wrong_programs.txt](wrong_programs.txt) has the second form and puts a mistake
-into the lowerer, as [above](#wrong-lowerers). Its answer can be `unsupported instruction`,
-which the wrong lowerer then says in place of a program. [program_modes.txt](program_modes.txt) is for
-programs what [modes.txt](#wrong-lowerers) is for exports. [reach.txt](reach.txt) has that form
-too, but its change is no mistake: branches with a condition reach only 512 bytes,
-so those to a trap take the long form that a module needs with 1 MiB of code.
+[callee.lyr](callee.lyr) models [callee.c](../linked/callee.c) for [symbols.coda](../graph/modules/symbols.coda) (macOS packed stack args, garbage upper narrow results; [depth.lyr](depth.lyr) enforces stack probing per page; C-compiled in [suite 69](../linux/README.md#functions-of-c) and [macOS build tests](../../../../lyren/build/tests/README.md)). [turns.lyr](../turns.lyr) tests [per-function lowering](../../../../coda/machine/README.md#several-runs) and [rests.txt](rests.txt) (refuses altered start data). [sized.lyr](../sized.lyr) tests [stack sizes](../../../../coda/machine/README.md#the-size-of-the-stack) via [sizes.txt](sizes.txt) (`NAME | MODULE | STACK | REQUEST | END`) and [sizes_refused.txt](sizes_refused.txt). [wrong_programs.txt](wrong_programs.txt) (`NAME | OLD => NEW | MODULE | REQUEST | ANSWER`), [program_modes.txt](program_modes.txt), and [reach.txt](reach.txt) (512-byte conditional branch reach forcing 1 MiB long traps) mirror [wrong lowerers](#wrong-lowerers).

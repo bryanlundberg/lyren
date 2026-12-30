@@ -1,557 +1,87 @@
 # Next-dialect syntax tests
 
-These programs test the [syntax library](../../../lyren/syntax/) against
-the [clause boundary rules](../../../lyren/.x/spec/05-bars.md). The
-[document runner](../document/runner.lyr) builds and runs them in the
-Linux bootstrap job. Each program starts with the fourteen library sources
-in their documented order, then [checks.lyr](checks.lyr).
+These programs test the [syntax library](../../../lyren/syntax/) against [clause boundary rules](../../../lyren/.x/spec/05-bars.md). The [document runner](../document/runner.lyr) builds and runs them in the Linux bootstrap job; each program starts with the 14 library sources in order followed by [checks.lyr](checks.lyr). [units.md](units.md) documents per-program sources, stdin, C0 size budgets, and Apple silicon instructions. The runner also builds [main.lyr](../../../lyren/syntax/main.lyr) to verify a tree, a layout, an unchanged recovered expression, and a depth failure.
 
-[units.md](units.md) lists the sources and standard input of every
-program, how its unit stays within C0's input limit and how to build and
-run it on Apple silicon.
+## Replay, layout, and broken declarations
 
-The runner also builds the [filter](../../../lyren/syntax/main.lyr) from
-the library. Through it, it checks a tree, a layout, a recovered expression
-that comes back unchanged and a depth failure.
+- **Bars replay** ([bars.lyr](bars.lyr) + [requests.lyr](requests.lyr)): replays all 21 [bars shards](../../../lyren/.x/tests/syntax/bars/) via [cases.lyr](../../../lyren/.x/runner/cases.lyr) without exposing IDs to the parser. Complete cases require complete trees; recovered cases require zero-width missing nodes at the finding end (e.g., `(missing body)` at 6 after `| x ->` in `SYN.BAR.020`). Five whitespace/name rewrites outside literals/comments must preserve the tree: (1) LF before every token, (2) space -> LF, (3) space -> CRLF, (4) space -> `// | x -> y\n`, (5) `_renamed` suffix on names (compared with `#`).
+- **Layout** ([layouts.lyr](layouts.lyr), [laid.lyr](laid.lyr), [relaid.lyr](relaid.lyr)): formats all 21 cases in separate processes. Recovered expressions stay unformatted; `SYN.BAR.021` formats complete `g` and keeps broken `f`. All 16 complete cases + `SYN.BAR.021` match hand-written layouts (e.g., `SYN.BAR.014`), re-parse to the same tree, and reach a fixed point (`layouts: 21 bars cases, 17 at a fixed point`). `relaid.lyr` verifies 4 rewrites (`relaid: 16 bars layouts under four rewrites`; ignoring CRLF fails `SYN.BAR.001`). Column-based sequences are in [blocks.md](blocks.md).
+- **Broken declarations** ([broken.lyr](broken.lyr)): formats 17 units around broken decls (unclosed group, junk, bodyless arm, broken 1st decl after BOM, comments, CRLF, adjacent broken decls, open multiline hole, quote-merging breaks, malformed-byte-cut comments). Surrounding decls lay out; 4 broken expressions never format. Fault controls: omitting `layout_apart` fails `quotes`; skipping cut-comment remainder or attaching error token to prior value fails `rest`.
 
-## Replay
+## Equality, handlers, sources, and tokens
 
-The cases of the [bars shards](../../../lyren/.x/tests/syntax/bars/) give each
-source with the tree written from the rules before the parser ran, and the
-parser never sees an ID. [bars.lyr](bars.lyr) reads the requests that the
-[case reader](../../../lyren/.x/runner/cases.lyr) writes for them, through
-[requests.lyr](requests.lyr). A complete case needs a complete tree. A
-recovered case needs a recovered tree whose missing nodes have no width and
-sit at the end of its finding, as `(missing body)` does at 6 after `| x ->`
-in SYN.BAR.020.
-
-Each source is then rewritten five ways outside its literals and
-comments. Every tree must stay the same.
-
-1. A line break before every token, using the token table of the parse.
-2. Every space becomes LF.
-3. Every space becomes CRLF.
-4. Every space becomes a line comment `// | x -> y` on its own line.
-5. Every name gains `_renamed`, compared by shape with names as `#`.
-
-All 21 cases must come. The case reader requires each ID once.
-
-## Layout
-
-[layouts.lyr](layouts.lyr) formats each case in a process of its own. A
-recovered source that is an expression must not be laid out. The source of
-SYN.BAR.021 is a unit, so its complete `g` is laid out and its broken `f`
-keeps its bytes. It and each of the 16 complete sources must match a layout
-written from the layout rules, as for SYN.BAR.014:
-
-```text
-match a with
-  | x -> (
-    match b with
-      | y -> 0
-  )
-  | z -> 1
-```
-
-The layout must parse to the tree of the case's source, which the replay
-pins, and format to itself, as [laid.lyr](laid.lyr) checks. It prints
-`layouts: 21 bars cases, 17 at a fixed point`.
-
-[relaid.lyr](relaid.lyr) rewrites each complete source in another process.
-The line break and LF rewrites must give the same bytes, and the CRLF
-rewrite the same layout with CRLF. The comment rewrite must keep the tree
-and reach a fixed point after one pass. It prints
-`relaid: 16 bars layouts under four rewrites`. A copy whose layout
-ignores CRLF fails on SYN.BAR.001. [blocks.md](blocks.md) describes the
-sources that spell a sequence by its columns.
-
-## Broken declarations
-
-[broken.lyr](broken.lyr) lays out 17 units around the declarations that did
-not parse: a group left open, junk, an arm without a body, a broken first
-declaration after a byte order mark, comments before, after and at the
-end, CRLF, two broken ones in a row, an open hole in a multiline string,
-quotes that a line break would turn into one, and a comment that a malformed
-byte cuts between two declarations, above the first one and behind a value.
-Its error token is junk of the unit, so the declarations around it lay out.
-Each layout is written out, keeps its source's nodes and formats to itself.
-A complete unit loses the spacing that a broken declaration keeps, and four
-broken expressions are never laid out. A copy without `layout_apart` fails
-the `quotes` row, one whose writer skips the rest of a cut comment fails the
-`rest` row, and the parser that gave the error token to the value before it
-fails `rest` too.
-
-## Equality
-
-The trees that [binding, update and equality](../../../lyren/.x/spec/10-elaboration.md#binding-update-and-equality)
-asks the lossless tree to keep are the
-[SYN.BIND cases](../../../lyren/.x/tests/syntax/bindings/), which the
-conformance runner compares: paths in values, signatures and results, a
-product of paths, a singleton field, updates, a simultaneous update, an
-argument by name and a rename in a selection. Three of them are syntax
-errors in that section and must stay recovered: `true = true = true`,
-`(x := 1)` and `(x := (1, 2))`. A case whose elaboration fails for another
-reason, such as an update without write permission, parses completely.
-
-The [identity cases](../../../lyren/.x/tests/types/identity/origins.lyr)
-keep the other rows. The checker decides four of them. The two of the draft
-dialect and the two that only state an identity stay pending. [corpora.lyr](corpora.lyr)
-lays out their next-dialect sources, each of which must parse completely
-and lay out at a fixed point with the same tree.
-It prints no tree: [laid.lyr](laid.lyr) compares the layout's parse with the
-source's as [kept.lyr](kept.lyr) does for the bars layouts, so a layout that
-glues a name to the token after it fails TYP.IDENT.003 with `tree
-changed`; one that writes `"a b"` for `"a  b"` fails with `a string changed`.
-[levels.lyr](levels.lyr) reads levels from the text alone, outside holes, as
-layout rules give them: one closing a group a level deeper fails `shared_cell`,
-now TYP.TERM.008, laid out by the corpora below, and one with bars beside their
-`with` fails usage `branches`.
-
-## Handlers
-
-[handlers.lyr](handlers.lyr) replays the
-[handler targets](../../../lyren/.x/tests/placement/handlers.jsonl) of
-[construction in place](../../../lyren/.x/spec/25-placement.md) against
-trees written from the
-[handler rules](../../../lyren/.x/spec/28-computation.md#handler-values).
-The only syntax error among them is `missing_body`, `with (alloc r)`,
-which must recover with `(missing body@14)`. The other nine rows must
-parse completely, including `not_handler` and `escape_handler`, which a
-checker rejects for their types. Each complete row must keep its tree
-when every space or token boundary becomes a line break, which
-[steady.lyr](steady.lyr) checks without the layout, and settled.lyr lays the
-rows out: `settled: 9 rows at a fixed point, 1 recovered and never laid
-out`. A row there keeps its source under `expr`. For example, `existing` reads
-`(let x := with (alloc s) (leaf 42); with (alloc r) (x))` as a binding
-that names a scope, then a second scope:
-
-```text
-(group (seq (let (x) (scope (group (app alloc s)) (group (app leaf 42))))
-  (scope (group (app alloc r)) (group x))))
-```
-
-The runner checks the summary line, `handlers: 10 rows, 1 recovered`.
-
-[scopes.lyr](scopes.lyr) reads 21 neighbors of the rows with the
-same check, without the layout, in a process of its own, and
-[aligned.lyr](aligned.lyr) pins the layouts of the complete ones: the
-chapter's `let x := with f a;` and
-`let x := with escape;` callbacks, `with f (a);`, which the grouped
-argument turns into a scope, a selected handler, a scope as an operand,
-a match subject and a clause body, then six broken scopes. Those keep a
-missing handler or body, or an error for an atom after the body, and a
-postfix `f with h (x)` still expects clauses. Six read a postfix `with`
-and the callback bindings: `each xs with` and two clauses, the
-constructors of `new u8 with | () -> 3 | (n : u8) -> n`, a match subject
-that `with` still ends, `(let _ := with alloc r; sample ())`, and
-`new u8 with` and `(let x := with; x)`, which keep a missing arms and a
-missing value. Three read the word `opaque` after `:=`: before clauses, before a
-number, and before a bar without an arrow, which is no operator there. The runner
-checks `scopes: 21 handler neighbors`.
-
-## Sources
-
-[sources.lyr](sources.lyr) pins 13 located trees for usage annotations and
-local bindings: a usage per name in a group, a usage name and a
-parenthesized one, a literal other than 0 or 1, a missing quantity, `@`
-after a number, one or two bindings, a product pattern and three broken
-bindings. `let f := (a;` followed by `let g := 0` must close the group
-before `let g` and keep `g` a declaration. Four more cases read leading
-bars in a group: two sums, a callback whose first header meets an arrow
-and `(| x | y -> 1)`, a sum that keeps `-> 1` as an error. Six cases read
-the reserved glyphs and names beyond ASCII: `→` and `∨` in sibling
-clauses, `∀` as `forall`, `¬`, `∧` and `≤` by precedence, a Greek
-signature, a malformed byte and a snowman, each one error token.
-[scopes.lyr](scopes.lyr) reads the postfix `with` cases. Two more read
-constructor results beside
-[constructors.lyr](#constructors), whose unit has little room left: the
-circle of [the higher inductive types](../../../lyren/.x/spec/09-types.md)
-and D53 with the path type `=` of
-[binding and equality](../../../lyren/.x/spec/10-elaboration.md#binding-update-and-equality),
-`( | base | loop : base = base )`, and a `cons` with an implicit
-`{n : nat}` before its payload. The parser before constructor results
-failed the circle. The last case, `let x "a := 1`, keeps
-`(missing define)`, since the text that never ends holds the `:=`.
-Every complete case also lays out at a fixed point. The runner checks
-the summary line, `sources: 26 cases`.
-
-[aligned.lyr](aligned.lyr) runs in a process of its own. Nine layouts pin
-clauses, sums and callbacks: three typed clauses, guarded arms, a
-single clause, a header broken by a comment and a header past 88
-columns, which the layout leaves on its line, the `option` declaration of the
-[language chapter](../../../lyren/.x/spec/02-language.md), one constructor
-per line, headers with `α` and `→` kept, the
-constructor clauses of a `new` declaration, one level below it, and a
-block that a `with` binding scopes over. One space stands before each arrow,
-since the [alignment](../../../lyren/fmt/README.md#alignment) runs after the
-layout. Seven more lay out the
-[brackets](#brackets) forms, one the bounds of a range, ten the
-[rows of effects](#effects), nine
-the complete handler neighbors of scopes.lyr, `new u8 with` among the
-first nine, and three the [constructor results](#constructors). The
-book's console record, a product, stays on its line, its `read_text` joins its
-signature on the line of its `let`, and a callback in a hole keeps its bytes,
-which levels.lyr skips. Two of the last six keep a callback of one clause on
-its line, nested and in a pipeline, and four break one: two clauses, a match
-in its body, a comment and braces. It prints no tree: each layout must also keep its
-source's tree, as [laid.lyr](laid.lyr) checks, and a copy of the layout that
-glues a name to the next token fails `table` with `tree changed`. The runner
-checks `aligned: 48 layouts at a fixed point`.
-
-[fixtures.lyr](fixtures.lyr) reads the 11 next-dialect fixtures at the top of
-[tests/dependent](../../dependent/) in a third process. Each must parse
-completely, lay out to the same tree and format to itself, and a broken
-source appended to them fails it. The runner checks the summary line,
-`fixtures: 11 files at a fixed point`.
-
-## Tokens
-
-[tokens.lyr](tokens.lyr) lists the token table of single sources and of long
-literals, edits one source and draws 2,000 random ones. Most of its cases
-stand in [token_cases.lyr](token_cases.lyr).
-[tokens.md](tokens.md) describes the cases.
-
-[contents.lyr](contents.lyr) and [fragments.lyr](fragments.lyr) check the
-contents of literals and the text between their holes,
-[origins.lyr](origins.lyr) the piece of source behind each byte of that text,
-and [chars.lyr](chars.lyr) the trees and scalars of character literals;
-[literals.md](literals.md) describes them.
-
-[bits.lyr](bits.lyr), [agree.lyr](agree.lyr) and [decimals.lyr](decimals.lyr)
-check the values of numerals; [numerals.md](numerals.md) describes them.
-
-[lexical.lyr](lexical.lyr) lays out those lexical forms in a process of its own.
-`let s := "${"a"}" // kept` must lay out to itself: a lexer that split the holes made
-the layout put spaces into the literal. A multiline string keeps its indentation when
-the layout joins it to its line, also in the header of a clause. A tab behind its
-closing quotes becomes the space before the next word. Two take CRLF from the line
-breaks between tokens alone: LF code around a raw string that holds CRLF stays LF, and
-CRLF code around a string of LF lines stays CRLF. Two keep a byte order mark first,
-before `let x := 1` and before a comment. Two keep `1.25e-2` and `2.5E+10` as spelled.
-Eleven place a dot or `?`: after a multiline string `?` and `. n` keep the space its
-closing quotes need, `x.0 . 1` lays out as `x.0 .1` and `0x1 . f` keeps both, as `.f`
-is a projection, while `x.0.size`, `1.f`, `m.1.1.0`, `1e5.0` and `"a"?` close up. A
-selection on the line after a comment is `. m` for the same reason, and `.(m, n)`
-stays together there. Five keep a string after the name `raw` on a line of its own, an
-argument as in `(app raw "x")`, also in a group and in a header, while `raw "x"` stays
-raw and `raw x` joins its line. Last, e and U+0301 make 3 bytes, 2 scalars and 1
-grapheme. The runner checks
-`lexical: 26 layouts at a fixed point, a grapheme of 2 scalars`.
-
-[lines.lyr](lines.lyr) lays out the lines that comments, groups, callbacks and pipes
-start, in another process. Before a line-starting close five comments stay one level
-in, in a sequence, a sum and brackets, and keep a bar's line or the margin at the end.
-Three break a group holding a comment, a call, a pair and the groups around a nested
-one, while `(y)` stays. Two give each projection element of a broken sequence or
-brackets its own line, and `map .name (.a)` stays. Nine count the levels of a group,
-a match or a callback's bars from a line that a comment or a string after `raw`
-continued, and an element after a comment or a callback on its own line keeps its
-level. Eight check a single pipe, aligned chains, projection stages, clauses, postfix
-grouping, comments and CRLF. The runner checks `lines: 28 layouts at a fixed point`.
+- **Equality**: lossless trees for [binding, update, and equality](../../../lyren/.x/spec/10-elaboration.md#binding-update-and-equality) are checked via [SYN.BIND](../../../lyren/.x/tests/syntax/bindings/) (3 syntax errors stay recovered: `true = true = true`, `(x := 1)`, `(x := (1, 2))`). [identity cases](../../../lyren/.x/tests/types/identity/origins.lyr) are checked by [corpora.lyr](corpora.lyr) + [laid.lyr](laid.lyr) + [kept.lyr](kept.lyr) + [levels.lyr](levels.lyr) (catches token gluing on `TYP.IDENT.003`, string collapse, wrong close indent on `TYP.TERM.008`, bars beside `with` on usage `branches`).
+- **Handlers** ([handlers.lyr](handlers.lyr), [steady.lyr](steady.lyr), `settled.lyr`, [scopes.lyr](scopes.lyr)): replays all 10 [handlers.jsonl](../../../lyren/.x/tests/placement/handlers.jsonl) rows of [construction in place](../../../lyren/.x/spec/25-placement.md) against [Ch. 28 handler rules](../../../lyren/.x/spec/28-computation.md#handler-values) (`missing_body` recovers `(missing body@14)`; other 9 parse completely, survive line-break rewrites, and settle: `handlers: 10 rows, 1 recovered`; `settled: 9 rows at a fixed point, 1 recovered and never laid out`). `scopes.lyr` checks 21 neighbors (`let x := with f a;`, `with escape`, `with f (a);`, postfix `with`, `new u8 with`, `opaque` after `:=`, 6 broken scopes: `scopes: 21 handler neighbors`).
+- **Sources, aligned layouts, and fixtures**:
+  - [sources.lyr](sources.lyr) pins 26 located trees (13 usage/binding cases incl. closing `(a;` before `let g := 0`, 4 leading-bar cases, 6 reserved Unicode glyphs/non-ASCII/malformed bytes/snowman, 2 constructor-result cases—circle HIT `( | base | loop : base = base )` [Ch. 9](../../../lyren/.x/spec/09-types.md)/D53 and implicit-binder `cons`, plus unterminated `let x "a := 1` -> `(missing define)`): `sources: 26 cases`.
+  - [aligned.lyr](aligned.lyr) pins 48 layouts (9 clauses/sums/callbacks/Ch. 2 `option`/`new` constructors/blocks, 7 [brackets](#brackets), 1 range, 10 [effect rows](#effects), 9 handler neighbors, 3 [constructor results](#constructors), book `console`/`read_text`/hole callback, 6 single/multi-clause callbacks; [alignment](../../../lyren/fmt/README.md#alignment) runs later): `aligned: 48 layouts at a fixed point`.
+  - [fixtures.lyr](fixtures.lyr) parses and formats the 11 top-level [tests/dependent](../../dependent/) fixtures (`fixtures: 11 files at a fixed point`).
+- **Tokens, literals, numerals, lexical, and lines**:
+  - [tokens.lyr](tokens.lyr) / [token_cases.lyr](token_cases.lyr) ([tokens.md](tokens.md)); [contents.lyr](contents.lyr), [fragments.lyr](fragments.lyr), [origins.lyr](origins.lyr), [chars.lyr](chars.lyr) ([literals.md](literals.md)); [bits.lyr](bits.lyr), [agree.lyr](agree.lyr), [decimals.lyr](decimals.lyr) ([numerals.md](numerals.md)).
+  - [lexical.lyr](lexical.lyr): `"${"a"}"`, multiline indent/tab, CRLF detection outside strings, BOM, scientific floats (`1.25e-2`, `2.5E+10`), `.`/`?` spacing (`x.0 .1`, `0x1 . f`, `x.0.size`, `1.f`, `m.1.1.0`, `1e5.0`, `"a"?`), `raw` followed by string on next line vs `raw "x"`, and `e`+U+0301 (3 bytes, 2 scalars, 1 grapheme): `lexical: 26 layouts at a fixed point, a grapheme of 2 scalars`.
+  - [lines.lyr](lines.lyr): comments before line-starting closers, broken groups/projections, continuation indentation, and pipes/chains/CRLF: `lines: 28 layouts at a fixed point`.
 
 ## Brackets
 
-[brackets.lyr](brackets.lyr) pins 18 located trees written from rule 14 of
-the [syntax library](../../../lyren/syntax/README.md). `xs[i]` indexes,
-while `xs [i]` and `xs // c` before `[i]` apply `xs` to brackets. The
-spellings come from the language chapters and the
-[rule corpus](../../cases/): `ref xs[0]`, `swap (mut xs[1]) ys`,
-`visit [7, 8] consume_once`, an empty `[]`, `utf8.decode [195]`, the pair
-`(3, [7, 5, 12])`, `m[i][j]`, `a.b[i].c`, a group and a name indexed
-under `+`, and the `xs[0]` reads of `frame_length` without its shift.
-Brackets in clause headers are atoms. Four broken inputs keep a missing
-close inside an index, an unclosed literal and a literal closed by `)`,
-and `let xs[0] := 1` misses its `:=`, since a declaration name takes no
-index. `u8 3` still applies `u8`, while the superseded `(0 x : nat)` of
-[TYP.USAGE.013](../../../lyren/.x/tests/types/usage/rejections.lyr) keeps
-`(error 0 x)`, since a number takes no arguments, and the whole
-`frame_length` declaration of the [design notes](../../../lyren/.x/spec/00-design.md),
-written with `:=`, parses completely. Eight read
-spreads from rule 16: `(..base, y := 2)` from [R169](../../../lyren/.x/tests/types/products/spreads.lyr#L10),
-`(..p, 0)` from [R171](../../../lyren/.x/tests/types/products/spreads.lyr#L37),
-`buf (..x, data := [1, 2, 3])` from [R178](../../../lyren/.x/tests/types/products/spreads.lyr#L137) and
-named arguments `f {..defaults, size := 4}` complete, while a lone
-`(..a)` misses its comma, `(..a; b)` and `[..xs, 1]` keep the dots as an
-error, and `(.., a)` misses the spread operand. Four read the ranges of
-rule 14: `xs[1..4]`, `mut xs[i..i + k]`, a cut `xs[1..]` and `[1..4]`, which
-is no index. Every complete case also lays out at a fixed point. The runner
-checks `brackets: 33 cases at a fixed point`.
+[brackets.lyr](brackets.lyr) pins 33 cases from rules 14 and 16 of [lyren/syntax/README.md](../../../lyren/syntax/README.md):
+- 18 indexing/bracket cases from the spec and [rule corpus](../../cases/) (`xs[i]` vs `xs [i]`, `ref xs[0]`, `swap (mut xs[1]) ys`, `visit [7, 8] consume_once`, `[]`, `utf8.decode [195]`, `(3, [7, 5, 12])`, `m[i][j]`, `a.b[i].c`, `frame_length` from [00-design.md](../../../lyren/.x/spec/00-design.md), superseded `(0 x : nat)` of [TYP.USAGE.013](../../../lyren/.x/tests/types/usage/rejections.lyr) -> `(error 0 x)`, 4 broken brackets, `let xs[0] := 1` missing `:=`).
+- 8 spread cases (`(..base, y := 2)` [R169](../../../lyren/.x/tests/types/products/spreads.lyr#L10), `(..p, 0)` [R171](../../../lyren/.x/tests/types/products/spreads.lyr#L37), `buf (..x, data := [1, 2, 3])` [R178](../../../lyren/.x/tests/types/products/spreads.lyr#L137), `f {..defaults, size := 4}`, and 4 broken spreads).
+- 4 range cases (`xs[1..4]`, `mut xs[i..i + k]`, `xs[1..]`, non-index `[1..4]`).
+- Summary: `brackets: 33 cases at a fixed point`.
 
-[operators.lyr](operators.lyr) pins 13 more in a process of its own. Three
-read rule 15: `(request ()?; finish x)` from
-[INF.USE.011](../../../lyren/.x/tests/inference/usage/contracts.lyr) tries `request ()`,
-`-f x?? + g y? * 2` puts each `?` inside the prefix and the operators,
-and a lone `?` is an error. Shifts bind between `&` and `+`, and a
-spaced `a < < b` is a chain whose middle operand is missing. Four read
-comparison chains: `0 < mark 3 < mark 5`
-from [R229](../../../lyren/.x/tests/syntax/operators/precedence.lyr#L12) shares `mark 3` between two links, a
-chain of `<`, `<=` and `==` sits under `&&`, `(a < b) < c` stays one
-comparison of a group, and `a < b <` keeps a missing operand in its last
-link. Three read `**`: `a ** b ** c` from [R232](../../../lyren/.x/tests/syntax/operators/precedence.lyr#L56)
-nests to the right, `2 * x ** 2 + y * z` binds it tightest, and a spaced
-`a * * b` stays two multiplications with a missing operand. The runner
-checks `operators: 14 cases at a fixed point`.
+[operators.lyr](operators.lyr) pins 14 cases (`operators: 14 cases at a fixed point`): rule 15 `?` (`(request ()?; finish x)` [INF.USE.011](../../../lyren/.x/tests/inference/usage/contracts.lyr), `-f x?? + g y? * 2`, lone `?`), shifts between `&` and `+` (`a < < b` missing middle), comparison chains (`0 < mark 3 < mark 5` [R229](../../../lyren/.x/tests/syntax/operators/precedence.lyr#L12), chained under `&&`, `(a < b) < c`, trailing `<`), and right-associative `**` (`a ** b ** c` [R232](../../../lyren/.x/tests/syntax/operators/precedence.lyr#L56), `2 * x ** 2 + y * z`, spaced `a * * b`). [aligned.lyr](aligned.lyr) pins 7 layouts of these forms.
 
-[aligned.lyr](aligned.lyr) pins seven layouts of these forms in its own
-process: `visit [7,8] f` keeps the space before its
-argument, `ref xs[ 0 ]` keeps the index against `xs`, a sequence of a
-literal binding and an index breaks like any sequence,
-`request () ?` loses the space before its `?`, `frame_length` puts its two
-clauses on lines of their own, the guard `0<x<10` spaces its chain, and
-`( .. base ,y:=2 )` keeps the dots against `base`.
+## Holes, edits, and rereads
 
-## Holes
-
-[holes.lyr](holes.lyr) pins 34 located trees written from rule 17 of the
-[syntax library](../../../lyren/syntax/README.md), in a process of its
-own. The rule cases come from [lyren/.x/tests](../../../lyren/.x/tests/): R220 renders
-`(+ 1 2)` in a hole, R212 a pipeline, R221 nests a literal with a hole of
-its own, as `syntax_nested` of the
-[source profile](#scenarios-of-the-source-profile) asks, R224 has two
-holes, R265 applies `inner` in one and R269 keeps text around it. The raw
-string of R214 and a string without holes stay leaves. `\${` stays text,
-and a hole can hold braces, a match with literals and holes of its own, a
-clause list and a multiline string's line. Eight broken holes must
-recover: a missing operand after `+`, a lone `)`, an empty hole, `let`,
-junk after an application, a clause whose arrow is missing, an empty hole
-in a multiline string and a hole the lexer cannot close, which stays one
-error token. Four more leave a hole of a multiline string open at its
-line break: `x` before the break keeps `(missing close@20)` and the
-declaration after the literal keeps `(let g 2)`, an empty hole keeps a
-missing operand and a missing close, junk after an application stays
-before the missing close, and an open hole in the multiline string of a
-closed hole recovers inside it. Two more leave an ordinary string open
-at the line break in such a hole, after LF and after CRLF: the string is
-an error in the hole, `(app f (error "b))` before `(missing close@23)`.
-Two more hide the closing brace behind a line comment, after `x` and
-right after `${`, and recover the same way with the comment as trivia.
-One puts `ff` in a string in such a hole: the literal is two error
-tokens that end at its closing line, and `(let g 2)` follows. The last four
-put a literal that fails into a hole: a multiline string short of its
-closing indentation, also after `raw` and in a hole of an ordinary string,
-and a run of three quotes on one line. Each ends an error token right
-after it, the hole reads on, and `(let g 2)` follows.
-The lexer before these rules made each literal an error token up to its
-open hole or string, the comment's end or the `ff`, and its closing run
-opened a string that swallowed `let g := 2`. None of them may be laid
-out. Every complete case lays out at a fixed point, and two layouts keep
-the bytes of a hole and keep a match in a hole from breaking the group
-around it.
-
-Copies of the library that read strings as leaves, laid out a clause list in a hole
-or let a match in a hole break its group each failed one of these checks. The
-runner compares the summary line with [holes.out](holes.out),
-`holes: 34 cases, 2 layouts at a fixed point`. The step budget and
-the token limit of holes run with the other [limits](#limits) in their own process.
-
-[nested.lyr](nested.lyr) pins the place of every node of six literals, as its kind,
-its first byte and the byte after its last, written from rule 17 before the parser ran:
-a multiline string whose hole holds a string whose hole holds a multiline string with
-escapes around it, the same nesting over CRLF, `\${` beside a hole, and three broken
-ones, where `ff` and U+202E each end an error token right after them and a hole open at
-its line break keeps a missing close there, while the declaration after each keeps its
-place. A lexer that ended the error token after the first byte of U+202E fails
-`reordering`. The runner checks `nested: 6 literals, every node at its place`.
-
-[edits.lyr](edits.lyr) follows `syntax_edit` at the tree level, without the
-layout. It deletes the inner closing brace of `let s := "${f {x}}"`,
-which leaves the hole open, so the literal is one error token while
-`let g := 2` on the next line keeps its declaration. It deletes the inner
-brace of `f {a := g {b := 1}}`, whose braces keep `(missing close@27)`,
-and the parenthesis of `"${f (x)}"`, which recovers inside the hole. It
-deletes the closing quote of `'('`, which leaves an error token up to the
-line break, and of `'}'` in a hole, which leaves the hole open and the
-string one error token. Restored on the same arena, each source must give
-the node table of its clean parse byte for byte, spans included. A copy
-of tokens.lyr whose reset kept the repair count failed the restored parse,
-and one that kept the node cursor failed the parse. The runner checks
-`edits: 5 inner closers deleted, recovered and restored`.
-
-## Rereads
-
-[rereads.lyr](rereads.lyr) edits [a unit](rereads.txt) with three groups of operators 300
-times and reads it [with the tree from before at hand](../../../lyren/syntax/reread.md),
-then goes back from the edited source to the unit in the same way. Each tree must have
-the nodes of a reading from scratch, links and spans included. The drawn edits take bytes
-out, put pieces in, change a byte, give a group of operators another place or
-associativity or take a declaration out. A second run has
-[broken declarations](rereads_broken.txt) behind the unit.
-
-The runner also pins how many declarations were kept,
-`rereads: 300 edits, 2908 declarations kept, and 2896 on the way back`. These copies of
-reread.lyr fail: one that compares no grammar, one that keeps a declaration with an error
-or with two operators without an order, one that compares no kinds or no ends of tokens,
-one that keeps a declaration whose text changed and one that starts a line anywhere.
-
-Before the edits, 600 uses of one operator have to parse. A reading of the unit without
-its operators took each of them for two errors, and the parser stops behind 1,024.
+- **Holes** ([holes.lyr](holes.lyr), [holes.out](holes.out)): pins 34 located trees from rule 17 and [lyren/.x/tests](../../../lyren/.x/tests/) (`R220`, `R212`, `R221`/`syntax_nested` of the [source profile](#scenarios-of-the-source-profile), `R224`, `R265`, `R269`, `R214`, `\${`, nested braces/match/clauses/multiline, 8 broken holes, 4 unclosed multiline holes preserving following `(let g 2)`, 2 unclosed inner strings, 2 comment-hidden `}`, `ff` in inner string, 4 failing inner literals). Fault controls catch leaf-only string lexers and hole-formatting/group-breaking layouts; step/token limits run under [Limits](#limits). Summary: `holes: 34 cases, 2 layouts at a fixed point`.
+- **Nested spans** ([nested.lyr](nested.lyr)): pins every node kind/span for 6 deeply nested/CRLF/broken (`ff`, U+202E) literals (`nested: 6 literals, every node at its place`).
+- **Incremental edits** ([edits.lyr](edits.lyr)): follows `syntax_edit` across 5 deleted inner closers (`let s := "${f {x}}"`, `f {a := g {b := 1}}`, `"${f (x)}"`, `'('`, `'}'` in hole), verifying recovery and byte-identical node-table restoration on the same arena (`edits: 5 inner closers deleted, recovered and restored`).
+- **Rereads** ([rereads.lyr](rereads.lyr)): applies 300 random edits (and reverse edits) to [rereads.txt](rereads.txt) (and with [rereads_broken.txt](rereads_broken.txt)) via [reread.md](../../../lyren/syntax/reread.md), requiring exact equality with fresh parses plus 600 pre-edit operator uses (`rereads: 300 edits, 2908 declarations kept, and 2896 on the way back`).
 
 ## Constructors
 
-[constructors.lyr](constructors.lyr) pins 18 located trees written from
-rules 3 and 9 of the [syntax library](../../../lyren/syntax/README.md), in
-a process of its own. The indexed family of
-[the language chapter](../../../lyren/.x/spec/02-language.md) and D04
-states `nil : ilist a 0` and `cons (a, ilist a n) : ilist a (succ n)`:
-on one line, as the whole declaration from the book with its signature,
-with a result on only some constructors and split on its indices. A
-union result must be grouped, a guard keeps its infix bar, an arrow ends
-a result, and a match arm with a result and no arrow leaves the next bar
-a sibling. Six cases must recover: a result after a bare bar, a later
-one, a bare arrow, a stray arrow before another constructor, a missing
-result type and a trailing bar. Every complete case lays out at a fixed
-point. In [aligned.lyr](aligned.lyr) two written layouts keep each result
-on the line of its constructor, and a third holds the family split on its
-indices. The same file built from the parser before
-this rule fails the indexed case, and a copy of clauses.lyr that counted
-no repair for a missing name fails the first unnamed case.
-[Limits](#limits) checks the repair limit of unnamed constructors. The
-runner checks `constructors: 18 cases at a fixed point`.
+[constructors.lyr](constructors.lyr) pins 18 located trees from rules 3 and 9 (`constructors: 18 cases at a fixed point`): indexed `ilist` ([02-language.md](../../../lyren/.x/spec/02-language.md), D04: `nil : ilist a 0`, `cons (a, ilist a n) : ilist a (succ n)`), grouped union results, guarded arms, arrow termination, and 6 recovery cases (result after bare bar, later result, bare/stray arrow, missing result type, trailing bar). [aligned.lyr](aligned.lyr) pins 3 layouts.
 
 ## Effects
 
-[effects.lyr](effects.lyr) pins 22 located trees from rules 18 and 19 of the
-[syntax library](../../../lyren/syntax/README.md): the row of
-[21-resources](../../../lyren/.x/spec/21-resources.md), one effect, rows in
-a clause, a local binding, a callback and a constructor, a row ended by
-an arrow, and the console record and a pair, whose commas separate
-components. The book's `read_text` with a body, its row on a line of its
-own, is one declaration. A value, a guard, a trailing comma, a bar, a
-row without its first effect and one whose arrow lacks its type recover,
-and 32,764 effects stay one node at the token limit. A `let` that ends after
-a function type with a row is an operation. Without the row, without the
-arrow, with a row on its input alone and in a sequence it misses its value.
-The program prints
-trees without the layout: [aligned.lyr](aligned.lyr) pins layouts of the
-complete forms, the declaration's on several lines. Rows are parsed
-only, and the checker reports them unsupported. The parser before this
-rule fails `spec`, a copy that reads rows in every mode fails `console`
-and one without rows in results fails `result`. The runner checks
-`effects: 22 cases, 32764 effects in one row`.
+[effects.lyr](effects.lyr) pins 22 located trees from rules 18–19 (`effects: 22 cases, 32764 effects in one row`): [21-resources](../../../lyren/.x/spec/21-resources.md) rows, single effects, rows in clauses/locals/callbacks/constructors, `console` record/pair commas, `read_text`, 6 recovery cases, operation decls (`let` ending after function type with row vs missing value), and 32,764 effects in one row. [aligned.lyr](aligned.lyr) pins complete layouts. Rows are parsed only (checker marks them unsupported).
 
 ## Corpora
 
-[corpora.lyr](corpora.lyr) reads the [case reader](../../../lyren/.x/runner/cases.lyr)'s requests for the [usage](../../../lyren/.x/tests/types/usage/), [erasure](../../../lyren/.x/tests/types/erasure/),
-[rank](../../../lyren/.x/tests/inference/rank/), [runtime index](../../../lyren/.x/tests/types/indices/), [binding](../../../lyren/.x/tests/syntax/bindings/), [relation](../../../lyren/.x/tests/evidence/relations/),
-[name](../../../lyren/.x/tests/inference/names/), [term](../../../lyren/.x/tests/types/terms/), [identity](../../../lyren/.x/tests/types/identity/), [usage inference](../../../lyren/.x/tests/inference/usage/)
-and [view](../../../lyren/.x/tests/inference/views/) shards, one run per process to stay within a native program's memory.
-Their outcomes belong to elaboration, so the program claims only the
-syntax. A source rejected at parse must recover, as TYP.USAGE.012 to 014
-do, and a unit then keeps its tree when it is laid out. Every other one must parse completely and lay
-out at a fixed point with the same tree, whatever its elaboration
-outcome, including the brackets of `bound`, `once` and `many`, the `?` of
-`failed` and `cleanup`, and the `α` and `→` of INF.NAME.002. Like
-settled.lyr it compares trees with [laid.lyr](laid.lyr) and prints none,
-and the same faulty layout fails TYP.USAGE.007, once `binder_ordinary`.
-Erasure adds three client modules, the rank and runtime index shards share
-an input, and so do the binding, relation, name and term shards. The program
-prints one line per input, such as
-`corpora: 19 next rows, 3 of them rejected at parse`. The runner counts the
-lines that begin a case in the text of the shards and requires the same number
-of rows, so a new case needs no change here.
+[corpora.lyr](corpora.lyr) replays [usage](../../../lyren/.x/tests/types/usage/), [erasure](../../../lyren/.x/tests/types/erasure/), [rank](../../../lyren/.x/tests/inference/rank/), [runtime index](../../../lyren/.x/tests/types/indices/), [binding](../../../lyren/.x/tests/syntax/bindings/), [relation](../../../lyren/.x/tests/evidence/relations/), [name](../../../lyren/.x/tests/inference/names/), [term](../../../lyren/.x/tests/types/terms/), [identity](../../../lyren/.x/tests/types/identity/), [usage inference](../../../lyren/.x/tests/inference/usage/), and [view](../../../lyren/.x/tests/inference/views/) shards (one run per process). Parse-rejected cases (`TYP.USAGE.012`–`014`) must recover; all others must parse completely and settle to the same tree via [laid.lyr](laid.lyr) (including brackets, `?`, `α`, `→`). The runner verifies shard row counts dynamically (e.g. `corpora: 19 next rows, 3 of them rejected at parse`).
 
 ## Limits
 
-Each limit accepts its last valid input, then fails one step past it with
-its own reason and no tree or text. The same arena then parses `x | y`
-again, and the same buffer lays it out. Every accepted tree is printed
-and laid out, so the deepest inputs exercise the recursion of both passes.
+Each mode accepts its boundary input, rejects one step past with its specific reason and no output, then reuses the arena/buffer to parse and format `x | y`.
 
 | Mode | Case | Last accepted | Reason past it |
 | --- | --- | --- | --- |
-| `n` | Nested parentheses | 15 | Depth |
-| `n` | Nested callbacks `(\| x -> ...)` | 10 | Depth |
-| `n` | Nested matches | 20 | Height, and depth at 64 |
-| `n` | Blocks `(let y := x + 1; match y with \| 0 -> 1 \| _ -> ...)` | 10 | Depth |
-| `n` | All nine operator levels in parentheses | 10 | Depth |
-| `n` | Function type arrows | 30 | Depth |
-| `n` | Powers `x ** x ** ...`, which nest to the right | 30 | Depth |
-| `n` | Nested holes `"${"${x}"}"`, each read as an expression | 15 | Depth |
-| `n` | Nested holes in multiline strings | 15 | Depth |
-| `n` | `x + x + ...` | 62 operators | Height |
-| `n` | Nested scopes `with h (...)` | 15 | Depth |
-| `n` | Nested brackets | 15 | Depth |
-| `n` | Nested spreads `(..(..x,),)` | 15 | Depth |
-| `n` | Indices `x[0][0]...` | 61 | Height |
-| `n` | Handlers `(let x := with ...; x)` | 20 | Height, and depth at 64 |
-| `s` | Source bytes | 262,143 | Source |
-| `s` | `f $ $ ...` | 1,024 error tokens | Repairs |
-| `s` | `( \| : t \| : t ... )` | 1,024 missing constructor names | Repairs |
-| `s` | Layout of `(x; ...; yz)` in a 1,032-byte buffer | 1,024 bytes of text | Layout |
-| `t` | `(x, x, ...)` | 65,536 tokens | Tokens |
-| `h` | `"${(x, x, ...)}"`, whose hole's tokens count while it is read | 32,764 commas | Tokens |
+| `n` | Nested parens, holes, multiline holes, `with h (...)`, brackets, spreads | 15 | Depth |
+| `n` | Nested callbacks `(\| x -> ...)`, blocks, 9 operator levels in parens | 10 | Depth |
+| `n` | Function type arrows, right-assoc powers `x ** x ** ...` | 30 | Depth |
+| `n` | Nested matches, handlers `(let x := with ...; x)` | 20 | Height (depth at 64) |
+| `n` | `x + x + ...` / indices `x[0][0]...` | 62 ops / 61 indices | Height |
+| `s` | Source bytes / `f $ $ ...` / `( \| : t ... )` / layout in 1,032B buf | 262,143B / 1,024 errors / 1,024 missing names / 1,024B | Source / Repairs / Repairs / Layout |
+| `t` / `h` | `(x, x, ...)` / `"${(x, x, ...)}"` | 65,536 tokens / 32,764 commas | Tokens |
 
-In `h`, four holes of 30 additions between two names also take more steps
-than the 80 that the four tokens of the main table allow, so the parse
-completes only while the tokens of each hole stay in the step budget. A
-copy of groups.lyr whose step left the hole tokens out of the budget
-rejects that source. Each mode runs in its own process, within the roughly 1.1 s that
-a native program may run: on Apple silicon `h` takes 0.54 s.
+Mode `h` also verifies 4 holes × 30 additions stay in the step budget (runs in 0.54 s on Apple silicon, within the ~1.1 s native budget).
 
 ## Drawn sources
 
-[drawn.lyr](drawn.lyr) parses 1,000 sources that no case lists. In
-[pieces.lyr](pieces.lyr) a fixed ZX81 generator alternates operands with
-operators, postfixes, openers, closers and separators, joins pieces with
-or without a space, makes one in sixteen noise, such as `let` or a stray
-`)`, and has the prefixes `|x->`, `|->` and `x//c` with its line break,
-the operator `with|x->` and the opener `with(h)(`; every
-twentieth round nests 12 to 19 groups around `x`. Each parse keeps:
-
-- it ends without a step failure, and a failure is a nesting limit that
-  leaves no tree, after which the same arena parses `x`;
-- the repair count equals the missing and error nodes;
-- a recovered expression is never laid out;
-- a complete tree lays out to text that changes only whitespace, so the
-  other bytes, comments among them, come back in order;
-- that text parses to the same nodes in the same order, apart from their
-  spans, lays out to itself and keeps the levels that levels.lyr reads.
-
-The noise holds `//c` and `///d`, each with its line break. A multiline
-string, `.0` and `raw` with its line break meet what the layout keeps
-apart: a layout without those rules fails the last rule on `""".0`, `0 .0`
-or `raw` before `"""`, and one spacing an index on `__ [0]`. A copy whose
-missing nodes count no repair fails the second on `9<(..with(h)( "s")`,
-one dropping every comment the fourth on `[! _ ]<=x//c`, one closing a
-group a level deeper the last on `[ | x -> (`, and the layouts before
-#1319 and #1336 the last on `x //c` before `xs && [` and on `raw` before
-`"s" with`. The loop allocates nothing, since the arena fills most of the
-native heap, and 1,000 rounds leave room in the native fuel: 1,500 finish.
-A digit joined to a name, as `0x` or `9xs`, is one error token. The runner checks
-`drawn: 1000 sources, 379 complete and laid out, 591 recovered, 30 at the depth limit`.
-A process of its own draws the same rounds from the operands of literals: `"${` and `}"`,
-which open and close a hole around whatever pieces fall between them, the opening and the
-closing line of a multiline string, `"a${x}"`, and the character literals `'}'` and `'\''`.
-Most of them recover, and each complete one has to settle as above:
-`drawn: 1000 sources of literals, 134 complete and laid out, 836 recovered`. A parser that
-kept the tokens of a hole in the table fails it, on `"a${x}" "a${x}".x == ¬ "a${x}"`, while
-the expression pieces, which hold no hole, let that pass.
-A second process puts 300 of the sources between `let a:=0` and
-`let c:=|x->x`, where each must settle too, though a broken one is read for
-no levels: `drawn: 300 units, 184 laid out around a broken declaration`.
-It prints no tree, so its unit leaves out observe.lyr.
+[drawn.lyr](drawn.lyr) + [pieces.lyr](pieces.lyr) (ZX81 PRNG) fuzz 1,000 expression sources, 1,000 literal/hole sources, and 300 wrapped units (`let a:=0` ... `let c:=|x->x`):
+- Invariants: no step failure (only depth limits, after which arena parses `x`); repair count = missing + error nodes; recovered expressions never format; complete trees format preserving non-whitespace bytes, re-parse identically, reach a fixed point, and pass `levels.lyr`.
+- Exact pinned tallies: `drawn: 1000 sources, 379 complete and laid out, 591 recovered, 30 at the depth limit`; `drawn: 1000 sources of literals, 134 complete and laid out, 836 recovered`; `drawn: 300 units, 184 laid out around a broken declaration`.
+- Caught regressions: `""".0`, `0 .0`, `raw` before `"""`, `__ [0]`, missing-node repair count on `9<(..with(h)( "s")`, dropped comments on `[! _ ]<=x//c`, bad close level on `[ | x -> (`, #1319/`x //c`, #1336/`raw` before `"s" with`, and hole tokens kept in main table on `"a${x}" "a${x}".x == ¬ "a${x}"`.
 
 ## Scenarios of the source profile
 
-The [profile](../../../lyren/.x/spec/01-profile.md) of chapter 3 kept sixteen scenarios in
-lyren/.x/tests/syntax.jsonl. A case that holds one now names it as its `legacy`, and this
-table names the case, the test that holds it or what is missing.
+Status of the 16 [profile](../../../lyren/.x/spec/01-profile.md) scenarios from `lyren/.x/tests/syntax.jsonl` (`legacy` field):
 
-| Scenario | What it asks | Where it stands |
+| Scenario | Requirement | Status |
 | --- | --- | --- |
-| `syntax_nfc` | `let é := 17`, then use the decomposed `é` | SYN.OP.036, one binder, 17 in both runs |
-| `syntax_dup` | declare the composed and the decomposed `é` | SYN.OP.037, rejected `duplicate_name` |
-| `syntax_text` | compare both spellings of `é` as texts | SYN.LIT.731, two texts, 2 in both runs |
-| `syntax_bidi` | a name that holds U+202E | SYN.OP.032, an error token, the value stays |
-| `syntax_invalid` | the bytes 61 ff 62 | SYN.OP.046, a name, an error token and a name |
-| `syntax_grapheme` | e and U+0301: 3 bytes, 2 scalars, 1 grapheme | SYN.OP.047, one name; [lexical.lyr](lexical.lyr) counts |
-| `syntax_arrow` | `x → y` and `x -> y` | SYN.OP.039, one tree |
-| `syntax_raw` | a raw string that holds `\n` and `${` | SYN.LIT.390, one token with both |
-| `syntax_quotes` | four quotes around a run of three | SYN.LIT.389, the run is text |
-| `syntax_indent` | a line short of the closing indentation | SYN.LIT.419, one error token |
-| `syntax_nested` | a string with a hole in a hole | SYN.LIT.387, each string with its holes |
-| `syntax_edit` | delete an inner closing brace, then restore it | [edits.lyr](edits.lyr), as no case holds an edit |
-| `syntax_syntax` | two visible competing complete parses | SYN.GRAMMAR.013 of R248, rejected in the draft |
-| `syntax_escape` | an extension reads past its closing delimiter | SYN.GRAMMAR.018 of R258, rejected in the draft |
-| `syntax_fuel` | 1,000,001 reductions in one expansion | none: no adapter computes an expansion |
-| `syntax_limit` | 65,537 tokens across the children of one expansion | none, for the same reason |
+| `syntax_nfc`, `syntax_dup`, `syntax_text` | Composed/decomposed `é` binder, duplicate decl, text compare | `SYN.OP.036` (`17`), `SYN.OP.037` (`duplicate_name`), `SYN.LIT.731` (`2`) |
+| `syntax_bidi`, `syntax_invalid`, `syntax_grapheme` | U+202E in name, bytes `61 ff 62`, `e`+U+0301 (3B/2S/1G) | `SYN.OP.032`, `SYN.OP.046`, `SYN.OP.047` + [lexical.lyr](lexical.lyr) |
+| `syntax_arrow`, `syntax_raw`, `syntax_quotes`, `syntax_indent`, `syntax_nested` | `→`/`->`, raw `\n`/`${`, 4 quotes around 3, short indent, nested hole | `SYN.OP.039`, `SYN.LIT.390`, `SYN.LIT.389`, `SYN.LIT.419`, `SYN.LIT.387` |
+| `syntax_edit` | Delete and restore inner closing brace | [edits.lyr](edits.lyr) (no case holds an edit) |
+| `syntax_syntax`, `syntax_escape` | Competing parses; extension past closer | `SYN.GRAMMAR.013` (`R248`), `SYN.GRAMMAR.018` (`R258`) (draft) |
+| `syntax_fuel`, `syntax_limit` | 1,000,001 expansion reductions; 65,537 tokens | None (no adapter computes an expansion) |

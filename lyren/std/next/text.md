@@ -1,347 +1,117 @@
 # Texts
 
-This page documents the current implementation. For the target names, types and
-[remaining checks](../../.x/tests/operations/README.md#text-operations), see
-[text operations](../../.x/spec/14-data.md#text-operations).
+Documents the current implementation. For target names, types, and [remaining checks](../../.x/tests/operations/README.md#text-operations), see [text operations](../../.x/spec/14-data.md#text-operations). For templates, see [template.md](template.md).
 
-`env.std.text` finds, cuts and changes a text. The text comes last, so a pipeline
-reads in order. For named holes and repeating rows, see
-[text templates](template.md). The [laws](#signatures-and-laws) say what each function gives.
+`env.std.text` places the input text last for pipelines. See [laws](#signatures-and-laws) for contracts.
 
 ```text
 $ cat settings.lyr
 let env.std.text
-
 let source : string := """
   # The window
   width = 88
 
   title = 1 + 1 = 2
   """
-
-let main :=
-  | () -> text.lines setting "" (string.view source)
-
-let setting : string -> str -> string :=
-  | shown line -> match text.cut "=" line with
-    | none               -> shown
-    | some (name, value) -> "${shown}[${text.trim name}: ${text.trim value}]"
+let main := | () -> text.lines setting "" (string.view source)
+let setting : string -> str -> string := | shown line -> match text.cut "=" line with
+  | none               -> shown
+  | some (name, value) -> "${shown}[${text.trim name}: ${text.trim value}]"
 $ lyr exec settings.lyr
 value "[width: 88][title: 1 + 1 = 2]"
 ```
 
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `byte_len` | How many bytes the text has, as `str.len` says |
-| `equal x` | Whether the text has the same bytes as `x` |
-| `canonical_equal x` | Whether a reader sees the same letters as in `x`, however they are [spelled](#canonical-equivalence) |
-| `is_nfc` | Whether each letter has its accents in one character where there is one |
-| `nfc` | The text [in that spelling](#one-spelling-for-each-text), as a `normalized` |
-| `as_str` | The text of a `normalized` |
-| `is_nfd` | Whether the text is already canonically decomposed |
-| `nfd` | The [decomposed spelling](#canonical-decomposition), as a `decomposed` |
-| `nfd_view` | The text of a `decomposed` |
-| `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
-| `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
-| `find x`, `find_last x` | The first or the last offset of `x`, or `none` |
-| `count x` | How often `x` stands in the text, without overlap |
-| `cut x`, `cut_last x` | What stands before and after the first or the last `x`, or `none` |
-| `drop_start x`, `drop_end x` | The text without the `x` at that end, or `none` if it has none there |
-| `trim`, `trim_start`, `trim_end` | The text without the blanks at both ends or at one |
-| `split x step made` | What `step` makes of the parts between the `x`, one after another |
-| `lines step made` | The same for the lines, without their ends |
-| `words step made` | The same for the words, which are the runs without a blank |
-| `parts x` | The parts between the `x` as a [list](list.md) of texts |
-| `join x` | The texts of a list with `x` between each two |
-| `repeat n` | The text `n` times |
-| `replace x y` | The text with `y` in the place of each `x` |
+| `byte_len` / `equal x` | Byte length (`str.len`) / bytewise equality |
+| `canonical_equal x` | [Canonical equivalence](#canonical-equivalence) under Unicode 17.0.0 |
+| `is_nfc`, `nfc`, `as_str` | Check NFC, produce [`normalized`](#one-spelling-for-each-text), borrow `str` |
+| `is_nfd`, `nfd`, `nfd_view` | Check NFD, produce [`decomposed`](#canonical-decomposition), borrow `str` |
+| `starts x`, `ends x`, `has x`, `matches pattern` | Prefix/suffix/substring test, or `*`-only wildcard match |
+| `find x`, `find_last x`, `count x` | First/last byte offset (`option u32`), or non-overlapping count |
+| `cut x`, `cut_last x`, `drop_start x`, `drop_end x` | Split around first/last `x`, or strip prefix/suffix (`option`) |
+| `trim`, `trim_start`, `trim_end` | Strip ASCII whitespace (space and bytes 9–13; U+2003 stays; see [spec](../../.x/spec/49-unicode.md#scalar-separators)) |
+| `split x`, `lines`, `words` (`step made`) | Zero-allocation folds over parts, lines (sans endings), or non-empty whitespace-delimited words |
+| `parts x`, `join x`, `repeat n`, `replace x y` | Allocating list split, join, repeat, and replace |
 
-- All but `nfc` and the last four copy nothing. What they give is a part of the text that they
-  read, so it may not outlive that text. A function that makes a text and gives
-  `text.trim` of it is an ownership error.
-- `equal` compares bytes and nothing else. A zero and a U+FEFF count, `が` differs from
-  `か` with the mark U+3099, and `Ａ` and `a` differ from `A`. `ascii.same` leaves out the
-  case of the ASCII letters. `canonical_equal` does not
-  tell apart what a [reader](#canonical-equivalence) cannot.
-- `*` is the only sign in `text.matches`. It stands for any text, also for an empty one and
-  for a `/`. Every other character stands for itself, so no pattern is wrong, and there
-  is none for a real `*`. Use [a glob](#globs) to quote one.
-- `drop_end ".lyr"` gives `none` for a name without that ending, so a program cannot
-  take the wrong bytes off. `text.trim` always has an answer.
-- The empty text stands at every offset. So `find ""` gives 0 and `cut ""` gives the
-  empty text and the whole one. As a gap it would never end, so `split ""` gives the
-  whole text as one part, and `replace ""` changes nothing.
-- A blank is a space or one of the ASCII bytes 9 to 13. U+2003 stays. See the
-  [full field and trim rules](../../.x/spec/49-unicode.md#scalar-separators).
-- A native program has [room](../../generate/program.md) for 262,144 texts at once for each
-  16 MiB, and a text ends [with its owner](../../generate/runtime.md#room-of-texts), except
-  those in an array. A search takes none, and neither does a part, a line or a word that a
-  fold gives. `repeat` doubles short pieces until they reach 128 bytes or there
-  are fewer than four copies left to make. It can then grow one large result
-  without holding half of it in another text. `replace` passes the growing text
-  by value so the native program can extend it in place. A [builder](builder.md)
-  takes one for the whole text.
-- `split`, `lines` and `words` are folds, so they need no storage. `step` takes what the
-  parts before made, and then a part. `text.parts "," line |> text.join "; "` goes the
-  way over a list instead.
-  [`words`](../../../tests/next/text/words.lyr) visits non-empty words from left to
-  right. Each word is a view of the input. If the step fails, no later word is visited.
-
-The [programs](../../../tests/next/text/) try chosen texts and the laws. Python's
-bytes give the lines of their [transcript](../../../tests/next/text/transcript.txt).
-[equal.lyr](../../../tests/next/text/equal.lyr) runs the comparisons of
-[INF.TEXT.025 to 030](../../.x/tests/operations/unicode/comparison.lyr) and more beside
-them, also as a native program. [byte_len.lyr](../../../tests/next/text/byte_len.lyr) does
-so for [INF.TEXT.013 to 018](../../.x/tests/operations/unicode/units.lyr). These cases stay
-pending, since they expect the type `index` where the checker says `u32`, as for `str.len`.
+- **Zero-copy borrowing:** All operations except `nfc`, `nfd` (when rewritten), `parts`, `join`, `repeat`, and `replace` return views tied to the input's lifetime.
+- **Comparison semantics:** `equal` compares raw bytes (NUL, U+FEFF, `が` vs `か\u{3099}`, `Ａ`/`a` vs `A` all differ); `ascii.same` ignores ASCII case; `canonical_equal` ignores canonical spelling differences.
+- **Wildcards and empty needles:** `text.matches` treats only `*` as wildcard (matching anything including empty and `/`; use [globs](#globs) for escaping). Empty needle `""` matches at offset 0 (`find "" = some 0`, `cut "" = some ("", t)`), while `split ""` yields one whole part and `replace ""` is a no-op.
+- **Native string slots:** Native binaries hold 262,144 concurrent texts per 16 MiB ([program.md](../../generate/program.md)), freed [with their owner](../../generate/runtime.md#room-of-texts) except in arrays. Folds (`split`/`lines`/`words`, with [words.lyr](../../../tests/next/text/words.lyr) short-circuiting on step failure) allocate none; `repeat` doubles pieces up to 128 bytes (or `< 4` copies left) before growing one result; `replace` passes the accumulator by value to grow in place; [builder.md](builder.md) uses one slot.
+- **Tests:** [tests/next/text/](../../../tests/next/text/) and [transcript.txt](../../../tests/next/text/transcript.txt) check laws against Python bytes. [equal.lyr](../../../tests/next/text/equal.lyr) and [byte_len.lyr](../../../tests/next/text/byte_len.lyr) run [INF.TEXT.025–030](../../.x/tests/operations/unicode/comparison.lyr) and [INF.TEXT.013–018](../../.x/tests/operations/unicode/units.lyr) (pending because spec expects `index` while checker returns `u32`).
 
 ## Signatures and laws
 
-For the full profile see [exact search](../../.x/spec/49-unicode.md#searching-the-original-text).
-The stage has callback `split` and `u32` counts. The target uses pulls and exact counts.
+Target profile uses pulls and exact counts ([exact search](../../.x/spec/49-unicode.md#searching-the-original-text)); this stage uses callback `split` and `u32` byte offsets. `cut_ascii` and `split_ascii` take a single ASCII `u8` (bytes `> 127` never match).
 
-Here x and t are texts, "" is empty and + joins texts. Offsets count bytes.
-Blanks are 32 and 9 through 13. `cut_ascii` and `split_ascii` take a single
-ASCII delimiter. A byte above 127 never matches, even inside a character.
+| Path | Inputs -> Result |
+| --- | --- |
+| `byte_len` / `equal`, `canonical_equal`, `starts`, `ends`, `has`, `matches` | `str -> u32` / `str, str -> bool` |
+| `is_nfc`, `is_nfd` / `nfc`, `as_str` / `nfd`, `nfd_view` | `str -> bool` / `str -> normalized`, `ref normalized -> str` / `str -> decomposed`, `ref decomposed -> str` |
+| `find`, `find_last` / `count` / `cut`, `cut_last` / `cut_ascii` | `str, str -> option u32` / `u32` / `option (str, str)` / `u8, str -> option (str, str)` |
+| `drop_start`, `drop_end` / `trim`, `trim_start`, `trim_end` | `str, str -> option str` / `str -> str` |
+| `split`, `split_ascii`, `lines`, `words` | `[delim,] (b -> str -> b / e), b, str -> b / e` (`u8` for `split_ascii`) |
+| `parts` / `join` / `repeat` / `replace` | `str, str -> list string` / `str, ref (list string) -> string` / `u32, str -> string` / `str, str, str -> string` |
 
-| Path | Inputs | Result |
-| --- | --- | --- |
-| text.byte_len | str | u32 |
-| text.equal, canonical_equal, starts, ends, has, matches | str, str | bool |
-| text.is_nfc, is_nfd | str | bool |
-| text.nfc | str | normalized |
-| text.as_str | ref normalized | str |
-| text.nfd | str | decomposed |
-| text.nfd_view | ref decomposed | str |
-| text.find, find_last | str, str | option u32 |
-| text.count | str, str | u32 |
-| text.cut, cut_last | str, str | option (str, str) |
-| text.cut_ascii | u8, str | option (str, str) |
-| text.drop_start, drop_end | str, str | option str |
-| text.trim, trim_start, trim_end | str | str |
-| text.split | str, b -> str -> b / e, b, str | b / e |
-| text.split_ascii | u8, b -> str -> b / e, b, str | b / e |
-| text.lines, words | b -> str -> b / e, b, str | b / e |
-| text.parts | str, str | list string |
-| text.join | str, ref (list string) | string |
-| text.repeat | u32, str | string |
-| text.replace | str, str, str | string |
-
-A str in a result is a part of the last input, and that of as_str ends with its
-normalized. Find gives the least offset at which its first input stands in the last
-one, and find_last the greatest. Trim_start leaves
-out the longest prefix of blanks and trim_end the longest suffix. Split calls its step
-once per part from left to right. Lines visits each LF-ended body and any nonempty
-tail. This stage strips one CR before LF or EOF. See the [full rule](../../.x/spec/49-unicode.md#lines-and-their-endings).
+`lines` visits each LF-ended body and any nonempty tail, stripping one CR before LF or EOF (see [full rule](../../.x/spec/49-unicode.md#lines-and-their-endings)). Laws (tested in [text_laws.lyr](../../../tests/next/text/text_laws.lyr) on 9 gaps x 14 texts, and [join.lyr](../../../tests/next/text/join.lyr)):
 
 ```text
 byte_len (x + t) = byte_len x + byte_len t
-equal x t if and only if x and t have the same length and the same byte at each offset
-starts x t if and only if find x t = some 0
-ends x (t + x) and starts x (x + t)
-is_nfc (as_str (nfc t)), and as_str (nfc t) = t if and only if is_nfc t
-canonical_equal x y if and only if as_str (nfc x) = as_str (nfc y)
-matches p t if and only if p = t, if p has no *
-matches (p + "*" + q) t if and only if t = a + b, matches p a and ends q b,
-  if q has no *
-cut x t = some (a, b) where t = a + x + b and a is the shortest such part
-cut_last x t = some (a, b) where t = a + x + b and b is the shortest such part
-drop_start x (x + t) = some t
-drop_end x (t + x) = some t
-trim t = trim_end (trim_start t)
-trim of blanks alone is the empty view at the end of t
-split "" step made t = step made t
-split x step made t = step made t, if x is not in t
-count x t + 1 = the number of parts of split x
-split x step made (a + x + t) = split x step (step made a) t, if cut x gives a
-join x (parts x t) = t
-join y (parts x t) = replace x y t, if x is not ""
-replace "" y t = t
-replace x x t = t
-repeat 0 t = ""
-repeat (n + 1) t = t + repeat n t
+equal x t <=> same length and bytes; starts x t <=> find x t = some 0
+ends x (t + x); starts x (x + t); drop_start x (x + t) = some t; drop_end x (t + x) = some t
+is_nfc (as_str (nfc t)); as_str (nfc t) = t <=> is_nfc t; canonical_equal x y <=> as_str (nfc x) = as_str (nfc y)
+matches p t <=> p = t (no *); matches (p + "*" + q) t <=> t = a + b, matches p a, ends q b (q has no *)
+cut x t = some (a, b) with t = a + x + b (shortest a); cut_last shortest b
+trim t = trim_end (trim_start t); trim of blanks is empty view at end of t
+split "" step made t = step made t; split x step made t = step made t if x not in t
+count x t + 1 = parts count of split x; split x step made (a + x + t) = split x step (step made a) t
+join x (parts x t) = t; join y (parts x t) = replace x y t (x != ""); replace "" y t = t; replace x x t = t
+repeat 0 t = ""; repeat (n + 1) t = t + repeat n t
 ```
-
-A [program](../../../tests/next/text/text_laws.lyr) tries the laws on nine gaps and
-fourteen texts, and [another](../../../tests/next/text/join.lyr) those of `join` and
-`parts`. Those of `nfc` have [programs](#one-spelling-for-each-text) of their own.
 
 ## Globs
 
-[env.std.text.pattern](text/pattern.lyr) reads a glob once. The
-[ignore example](../examples/ignored.lyr) reads each rule with `for_path` and tries
-the rules in reverse order, so the last matching rule decides.
+[env.std.text.pattern](text/pattern.lyr) compiles a glob once (see [ignored.lyr](../examples/ignored.lyr) for reverse-order `for_path` matching). Syntax matches [S0 patterns](../text/README.md#patterns).
 
-| Operation | Inputs | Result and effects |
-| --- | --- | --- |
-| `for_text`, `for_path` | str | reading / alloc, fail oom, diverge |
-| `text_bytes`, `path_bytes` | bytes | reading / alloc, fail oom, diverge |
-| `explain` | flaw | str |
-| `matches` | ref glob, str | bool / diverge |
-| `matches_bytes` | ref glob, bytes | bool / diverge |
-| `chosen` | ref glob, list string | list string / alloc, fail oom, diverge |
-| `escape` | str | string / alloc, fail oom |
-| `escape_in` | provider, bytes | vec u8 / alloc, fail oom |
+| Operation | Signature |
+| --- | --- |
+| `for_text`, `for_path` / `text_bytes`, `path_bytes` | `str` or `bytes -> reading / alloc, fail oom, diverge` |
+| `explain` / `matches`, `matches_bytes` | `flaw -> str` / `ref glob, (str \| bytes) -> bool / diverge` |
+| `chosen` / `escape` / `escape_in` | `ref glob, list string -> list string` / `str -> string` / `provider, bytes -> vec u8` (`/ alloc, fail oom` + `diverge` for `chosen`) |
 
-Reading gives `parsed glob` or `wrong problem`. The latter has the byte offset
-`at` of the opening bracket, unknown class name's opening bracket, descending
-range's first endpoint or lone backslash, and a `flaw` that `explain` describes.
-Both readers use the [same signs as S0](../text/README.md#patterns).
-
-- A match covers the entire input. A `whole` glob takes one character for each
-  `one` whose set contains it. A `run` takes zero or more characters.
-  `before_run s` means `one s` followed by `run`.
-- A `path` glob splits both inputs at every slash, retaining empty names.
-  A `single` matches one name as a whole. Only a name spelled exactly `**`
-  gives `several`. It takes zero or more names, at least one in final position.
-  So `src/**/x` matches `src/x` and `src/a/x`, and `src/**` matches `src/` but
-  misses `src`.
-- [env.std.text.characters](text/characters.lyr) decodes one scalar at a byte
-  offset or returns `none` past the input. A byte that begins no valid scalar
-  counts as one character with number 0x110000 plus the byte. `any` takes every
-  character, `only` takes one, `among` takes the union of inclusive ranges and
-  `except` its complement. Named classes use ASCII in the C locale.
-- `chosen` keeps exactly the matches in order. Reading `escape t` with `for_text`
-  gives a glob matching only `t`. The same holds for `escape_in` and `text_bytes`
-  on arbitrary bytes. The caller supplies the storage provider for the vec.
-
-Matching allocates nothing. A final star takes the rest of the text or the
-current name without decoding it. In a path it stops at the next slash.
-For `before_run`, the set must first accept one character. At each level
-only the latest star needs a retry.
-Each retry advances by a character or a name, bounding the work by the product
-of the pattern and input lengths, counting their ends. The checker still needs
-`diverge` for the loops. The [glob cases](../../../tests/next/text/globs.lyr)
-include forty stars against 2,000 letters. The
-[byte cases](../../../tests/next/text/glob_bytes.lyr) count every single byte.
-Run both with `lyr exec --interpret` and `lyr exec --native`. The
-[S0 suite](../text/pattern_spec.lyr) stays for comparison during
-[#4409](https://github.com/ubugeeei-prod/lyren/issues/4409).
-
-Unicode operations include [case mappings and caseless lookup](case.md)
-and [character properties and identifier prefixes](unicode.md). Use ASCII
-for protocol fields.
+- `reading` is `parsed glob` or `wrong problem` (`at` byte offset of `[`, unknown class `[`, descending range start, or lone `\`, plus `flaw`).
+- Full-input match: `whole` globs match via `one` (char set), `run` (`*`), and `before_run s` (`one s` + `run`). `path` globs split on `/` keeping empty segments; `single` matches one segment, and only exact `**` produces `several` (0+ segments, >= 1 when final: `src/**/x` matches `src/x` and `src/a/x`; `src/**` matches `src/` but not `src`).
+- [env.std.text.characters](text/characters.lyr) decodes scalars (invalid leading bytes map to `0x110000 + byte`) with sets `any`, `only`, `among` (inclusive ranges), `except`, and C-locale ASCII classes.
+- `chosen` preserves matching order; `escape`/`escape_in` round-trip literally via `for_text`/`text_bytes`. Matching allocates nothing and bounds backtracking to `O(|pattern| * |input|)` by retrying only the latest star per level (loops still carry `diverge`).
+- Tests: [globs.lyr](../../../tests/next/text/globs.lyr) (includes 40 stars vs 2,000 letters) and [glob_bytes.lyr](../../../tests/next/text/glob_bytes.lyr) (`lyr exec --interpret` and `--native`); [S0 suite](../text/pattern_spec.lyr) stays for [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409). For Unicode case/properties see [case.md](case.md) and [unicode.md](unicode.md) (use ASCII for protocol fields).
 
 ## ASCII
 
-`env.std.text.ascii` tells the bytes of a text apart by their class, and works on
-texts whose case does not matter, such as the names in a header or in a host.
+`env.std.text.ascii` classifies bytes and performs locale-independent ASCII case folding.
 
-```text
-$ cat header.lyr
-let env.std.(text, text.ascii)
-
-let main :=
-  | () -> match text.cut ":" "Content-Type: text/html; charset=utf-8" with
-    | none -> "no header"
-    | some (name, value) -> match ascii.same name "content-type" with
-      | true  -> kind (text.trim value)
-      | false -> "another header, ${ascii.lower name}"
-
-let kind : str -> string :=
-  | value -> match ascii.span in_kind value with
-    | (family, _) -> "a file of ${ascii.upper family}"
-
-let in_kind : ascii.class -> bool :=
-  | ascii.lower_letter -> true
-  | ascii.upper_letter -> true
-  | _                  -> false
-$ lyr exec header.lyr
-value "a file of TEXT"
-```
-
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `class_of byte` | `control`, `blank`, `digit`, `upper_letter`, `lower_letter`, `mark` or `beyond` |
-| `span keep` | The longest start whose bytes have a class that `keep` admits, and the rest |
-| `same a b` | Whether two texts are equal without regard to case |
-| `lower`, `upper` | The text with each of the 26 letters small, or as a capital |
+| `class_of byte` | Partition of all 256 bytes into `control`, `blank`, `digit`, `upper_letter`, `lower_letter`, `mark`, `beyond` (`>= 128`) |
+| `span keep` | `(prefix, rest)` splitting at first byte rejected by `keep` (`prefix + rest = t`) |
+| `same a b` / `lower`, `upper` | Zero-alloc ASCII case-insensitive equality / 26-letter ASCII case conversion (non-ASCII unchanged, e.g., `é` stays `é`) |
 
-- The seven classes hold each of the 256 bytes once. `beyond` is a byte from 128 on,
-  which is a piece of a longer character. A `keep` that names all classes but one is
-  refused until it says what that one does.
-- `lower` and `upper` leave every other letter as it is, so é stays é. For ASCII
-  names that is what the formats ask for, and it does not depend on a language.
-- The two parts of a `span` make the text again, so a reader goes on with the rest.
-- `same` builds nothing. `lower` and `upper` build one text.
-
-```text
-class_of c for c in 0 to 127 is what Python's string module says:
-  blank = whitespace, digit = digits, mark = punctuation
-span keep t = (a, b) where t = a + b, and no byte of a has another class
-same x y if and only if lower x = lower y
-lower (upper t) = lower t
-lower (lower t) = lower t and upper (upper t) = upper t
-```
-
-The [programs](../../../tests/next/text/ascii/) print the class of each byte of ASCII
-and try these laws on sixteen texts. Python gives the lines of their
-[transcript](../../../tests/next/text/ascii/transcript.txt).
+Laws (matched against Python `string` on 0–127 and 16 texts in [tests/next/text/ascii/](../../../tests/next/text/ascii/), [transcript.txt](../../../tests/next/text/ascii/transcript.txt)): `same x y <=> lower x = lower y`, `lower (upper t) = lower t`, idempotence of `lower`/`upper`.
 
 ## Characters
 
-`env.std.text.utf8` reads a text by its characters, where the other modules count
-bytes. A character is one scalar value of Unicode, given as its number.
+`env.std.text.utf8` processes valid UTF-8 `str` values by Unicode scalar value (bytes slices are rejected at compile time; build from scalars with [builder.md](builder.md) `add_char`).
 
-```text
-$ cat column.lyr
-let env.std.(text, text.utf8)
-
-let main :=
-  | () -> mark "naïve" "ein naïve Idee, très naïve"
-
-let mark : str -> str -> () / log :=
-  | word line -> match text.cut_last word line with
-    | none -> log "no ${word}"
-    | some (front, _) -> (
-      log "${line}";
-      log "${text.repeat (utf8.count front) " "}${text.repeat (utf8.count word) "^"}"
-    )
-$ lyr exec column.lyr
-ein naïve Idee, très naïve
-                     ^^^^^
-value ()
-```
-
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `count` | How many characters the text has |
-| `next` | The number of the first character and the text behind it, or `none` |
-| `fold step made` | What `step` makes of the numbers, one after another |
-| `cut n` | The first `n` characters, and the rest |
-| `within n` | The longest start of whole characters in at most `n` bytes, and the rest |
+| `count` / `next` | Scalar count / `option (scalar, rest)` (zero-copy) |
+| `fold step made` | Single-pass fold over scalar numbers |
+| `cut n` / `within n` | Split after `<= n` scalars / longest whole-scalar prefix in `<= n` bytes (`a + b = t`, zero-copy) |
 
-- A `str` is always valid UTF-8, so no answer is an error. The bytes of a file may be no
-  text, and a `bytes` is refused where a text is asked for.
-- `cut` and `within` never take more than there is: `cut 9 "abc"` is `("abc", "")`. Their
-  two parts make the text again.
-- `within` is for a field with a limit in bytes. It leaves room rather than half a
-  character.
-- What a reader sees as one letter can be several characters. An e and the accent U+0301
-  count as two, and é as one.
-- `cut`, `next` and `within` copy nothing. A `fold` reads each character once.
-- A [builder](builder.md) goes the other way. Its `add_char` puts the character with a
-  number behind a text.
-
-```text
-count (x + y) = count x + count y
-cut n t = (a, b) where t = a + b, and a has n characters or b is empty
-within n t = (a, b) where t = a + b, a has at most n bytes, and
-  b is empty or its first character does not fit any more
-next t = none if t is empty, else some (c, b) where cut 1 t = (a, b) and a is c
-```
-
-The [programs](../../../tests/next/text/utf8/) read both ends of each length in UTF-8 and
-try the laws on twelve texts and all pairs of them. Python's `ord` and `encode` give the
-lines of their [transcript](../../../tests/next/text/utf8/transcript.txt).
-[One](../../../tests/next/text/utf8/every.lyr) asks for each count of characters and bytes.
+Note that combining sequences count per scalar (`e` + U+0301 is 2; `é` is 1). Laws (`count (x + y) = count x + count y`, `cut`/`within`/`next` identities) are checked against Python `ord`/`encode` in [tests/next/text/utf8/](../../../tests/next/text/utf8/), [every.lyr](../../../tests/next/text/utf8/every.lyr), and [transcript.txt](../../../tests/next/text/utf8/transcript.txt).
 
 ## Pulling scalars and clusters
 
-[`env.std.str`](str.lyr) gives two sources for [pull iterators](iter.md).
-`chars` emits scalar numbers. `graphemes` emits nonempty views of the original
-text, one extended grapheme cluster at a time. Neither source reads ahead at
-construction or builds a collection. The empty text gives no items.
+[`env.std.str`](str.lyr) provides lazy, zero-allocation [pull iterators](iter.md): `chars` (scalars) and `graphemes` (nonempty extended grapheme cluster views; empty text emits nothing).
 
 ```lyren full
 let env.core.text.(str, string)
@@ -358,309 +128,62 @@ let append : string -> str -> string :=
   | made part -> "${made}${part}"
 ```
 
-The result keeps the e and the accent in their original three bytes. The
-[example with a trace](../../../tests/next/text/utf8/traversal.lyr) also takes
-zero clusters and reads the same label by scalar. The generic fold carries
-`diverge`. For a message delivered in multiple packets, use the
-[streaming reader](stream.md) to recover scalar values or absolute
-cluster ranges. The [target count](../../.x/spec/14-data.md#traversal-and-chunking)
-still uses `nat`.
-
-[`text.grapheme.next`](text/grapheme.lyr) gives `none` or `some (first, rest)`.
-The two views together cover the input. They can coexist, and neither can
-[outlive its owner](../../../tests/next/text/utf8/expired_cluster.lyr).
-Each new traversal starts at a fresh boundary. There is no normalization.
-
-The [native cases](../../../tests/next/text/utf8/graphemes.lyr) cover all 764
-rows of Unicode 17.0.0 GraphemeBreakTest, both contiguous and split at
-every byte. They follow the order of the
-[S0 tests](../text/unicode/README.md#tests), plus empty input and a cluster
-with 4,096 marks. The full matrix exceeds the reference evaluator's step limit.
-
-The [sorted runs](text/grapheme/breaks.lyr) keep the break classes and widths of the
-[pinned table](../text/unicode/tables/clusters.lyr) under the same
-[Unicode license](../text/unicode/tables/LICENSE.txt). To check them from the
-repository root, run the full dialect generator and compare its output.
-
-```bash
-lyr exec --native tests/next/text/utf8/make_breaks.lyr |
-  cmp - lyren/std/next/text/grapheme/breaks.lyr
-```
+- Keeps `e` + U+0301 in its original 3 bytes (generic `fold` carries `diverge`; see [traversal.lyr](../../../tests/next/text/utf8/traversal.lyr)). For multi-packet input use [stream.md](stream.md). Target [counts](../../.x/spec/14-data.md#traversal-and-chunking) still use `nat`.
+- [`text.grapheme.next`](text/grapheme.lyr) returns `option (first, rest)` covering the input; views coexist without normalization and cannot [outlive their owner](../../../tests/next/text/utf8/expired_cluster.lyr).
+- [graphemes.lyr](../../../tests/next/text/utf8/graphemes.lyr) (native; exceeds evaluator step limit) runs all 764 rows of Unicode 17.0.0 `GraphemeBreakTest` contiguous and split at every byte (matching [S0 tests](../text/unicode/README.md#tests)) plus empty input and a 4,096-mark cluster.
+- [breaks.lyr](text/grapheme/breaks.lyr) mirrors the [pinned S0 table](../text/unicode/tables/clusters.lyr) under [LICENSE.txt](../text/unicode/tables/LICENSE.txt). Verify regeneration with: `lyr exec --native tests/next/text/utf8/make_breaks.lyr | cmp - lyren/std/next/text/grapheme/breaks.lyr`.
 
 ## Terminal columns
 
-`env.std.text.grapheme.columns` counts the cells of a `str` using the same
-[width rules](../text/unicode/README.md#columns) as S0. `width` gives the
-cell count for one code point alone. These functions follow one terminal
-convention. They do not expand tabs, interpret escape sequences or predict
-the behavior of every font.
-
-- A combining accent adds no cell to its letter. `日` occupies two cells.
-- A joiner sequence such as 👩‍🍳 can have several pictographs in two cells.
-  U+FE0F can widen a narrow emoji, including a digit in a keycap.
-- Controls and CR LF contribute zero. A fresh view is measured on its own.
-
-Use [fmt.left_cells and fmt.right_cells](fmt.md) to align text. The
-[examples](../../../tests/next/text/utf8/columns.lyr) cover Hangul,
-combining marks, pictographs, flags, controls and wide characters.
-The [scalar check](../../../tests/next/text/utf8/every_width.lyr) compares
-all 17 planes with the aggregate of the S0 suite.
-For rows of strings, [text.table](table.md) uses these widths for plain
-and Markdown tables, including cells that span several lines.
+`env.std.text.grapheme.columns` (for `str`) and `width` (for one code point) follow the [S0 width rules](../text/unicode/README.md#columns) (one terminal convention; no tab expansion, escape sequences, or font-specific overrides): combining marks, controls, and CRLF add 0; `日` adds 2; ZWJ sequences (e.g., 👩‍🍳) take 2 cells; U+FE0F widens narrow emoji/keycaps. Align with [fmt.left_cells/right_cells](fmt.md) or [text.table](table.md). Tested in [columns.lyr](../../../tests/next/text/utf8/columns.lyr) and [every_width.lyr](../../../tests/next/text/utf8/every_width.lyr) (all 17 planes vs S0).
 
 ## Canonical equivalence
 
-The letter が is one character, or か and the mark U+3099. Both look the same, and two
-marks of a letter can come in two orders. Unicode calls such texts canonically
-equivalent, and NFC is the spelling with one character where there is one.
+`equal "が" "か\u{3099}"` is `false`, while `canonical_equal` is `true` and `is_nfc` is `true`/`false`.
 
-```text
-$ cat names.lyr
-let env.std.text.(canonical_equal, equal, is_nfc)
-
-let main :=
-  | () -> (
-    let typed := "が";
-    let named := "か\u{3099}";
-    log "${equal typed named} ${canonical_equal typed named}";
-    log "${is_nfc typed} ${is_nfc named}"
-  )
-$ lyr exec names.lyr
-false true
-true false
-value ()
-```
-
-- The answers are those of [UAX 15](https://www.unicode.org/reports/tr15/) for Unicode
-  17.0.0, which the [profile](../../.x/spec/03-syntax.md) pins. Neither function makes a
-  text or asks for memory, however many marks a letter has.
-- Width, case and compatibility count: `Ａ` is not `A`, `ß` is not `ss` and `ﬁ` is not
-  `fi`. `ascii.same` leaves out the case of ASCII.
-- Two texts in NFC need not make one: か and U+3099 are in NFC, and `"か\u{3099}"` is not.
-- A text of ASCII is decided without a look at a table, in one pass over its bytes. A
-  character of Japanese or Korean takes about 50 ns in a native program on an Apple M5.
-  `canonical_equal` looks only at the letters around a difference.
-- The [tables](text/normal/forms.lyr) have 20,858 bytes. On Linux x86-64 a native program
-  with both functions grows by 93 KB, and by 10 KB more with `nfc`. One that uses none of
-  the three has nothing of them.
-
-The tables come from those of the [S0 package](../text/unicode/README.md#make-a-table-again),
-which uses the same canonical decompositions. The
-[programs](../../../tests/next/text/normal/) try rows of the official test, every scalar
-and every pair that can join. For these two functions, the numbers in their
-[transcript](../../../tests/next/text/normal/transcript.txt) are what that package gives.
+- Follows [UAX 15](https://www.unicode.org/reports/tr15/) for Unicode 17.0.0 ([pinned profile](../../.x/spec/03-syntax.md)), allocating nothing regardless of mark count. Compatibility differences (`Ａ`/`A`, `ß`/`ss`, `ﬁ`/`fi`) are preserved. Concatenating two NFC strings need not stay NFC.
+- Fast paths: pure ASCII skips tables in one pass; Japanese/Korean scalars take ~50 ns natively on Apple M5; `canonical_equal` inspects only around differences.
+- Size: [forms.lyr](text/normal/forms.lyr) tables occupy 20,858 bytes (derived from [S0 unicode tables](../text/unicode/README.md#make-a-table-again)); Linux x86-64 binaries grow by 93 KB with `canonical_equal`/`is_nfc` and +10 KB with `nfc` (0 KB if unused). Tested in [tests/next/text/normal/](../../../tests/next/text/normal/) and [transcript.txt](../../../tests/next/text/normal/transcript.txt).
 
 ### Canonical decomposition
 
-`text.nfd "é"` gives the two scalars U+0065 and U+0301. `nfd` recursively
-expands canonical mappings and Hangul syllables. Combining marks follow
-their canonical order, retaining the original order at equal combining
-classes. Compatibility characters such as ﬁ keep their spelling.
-
-`is_nfd` checks the original text without allocating. An input in NFD
-gives `kept_nfd` with the original view. A changed spelling gives
-`made_nfd` with an owned string and can fail with `oom`. Use `nfd_view`
-to borrow either spelling. The loan ends with the result. The distinct
-`decomposed` type keeps the [NFC evidence](../../.x/spec/49-unicode.md#normalized-views)
-of `normalized` separate.
-
-The [short examples](../../../tests/next/text/normal/nfd.lyr) check both
-representations and ordering across earlier marks. The
-[reference rows](../../../tests/next/text/normal/rows.lyr) compare the
-NFD of each input, its NFC and its NFD with the same expected bytes.
+`text.nfd` recursively expands canonical mappings and Hangul syllables, sorting combining marks stably by canonical combining class (preserving compatibility chars like `ﬁ`). `is_nfd` checks without allocating; `nfd` returns `kept_nfd` (zero-copy view) or `made_nfd` (owned string, may `fail oom`); `nfd_view` borrows either. Distinct type `decomposed` keeps [NFC evidence](../../.x/spec/49-unicode.md#normalized-views) separate. Tested in [nfd.lyr](../../../tests/next/text/normal/nfd.lyr) and [rows.lyr](../../../tests/next/text/normal/rows.lyr).
 
 ### One spelling for each text
 
-`nfc` gives the spelling with one character where there is one. A program that keeps its
-names in NFC can compare them as bytes, so they fit as the keys of a [map](map.md).
-
-```text
-$ cat keys.lyr
-let env.core.effect.(log)
-let env.std.text.(as_str, equal, nfc)
-
-let main :=
-  | () -> (
-    let typed := nfc "が";
-    let named := nfc "か\u{3099}";
-    log "${as_str named} ${equal (as_str typed) (as_str named)}"
-  )
-$ lyr exec keys.lyr
-が true
-value ()
-```
-
-- A text that is in NFC comes back as it is. `nfc` then reads it once, asks for no memory
-  and gives a loan of it. Any other text becomes a new one, and `nfc` fails with `oom` if
-  there is no room for it.
-- `as_str` lends the text of either. That loan ends with the `normalized`, so a function
-  that makes one and gives `as_str` of it is an ownership error.
-- `nfc` copies what stands in front of the first change and takes the rest apart. Its time
-  grows with the length of the text, also for a letter with many thousands of marks. On
-  Linux x86-64 a native program needs 100 to 200 ns for each character of a text in NFD.
-- The new text can be longer. U+0958 has no place in NFC, so two characters stand for it.
-- `text.normal` has the two constructors. `unchanged text` says that the text was in NFC and
-  `rewritten text` has the new one. The checker does not hide the constructors of a public
-  type yet, so a program can write `unchanged` around any text. Take a `normalized` from `nfc`
-  alone, or ask `is_nfc` again where a wrong one would do harm.
-  The [full profile](../../.x/spec/49-unicode.md#normalized-views) makes construction
-  private and ties the evidence to the bytes and the Unicode profile.
+`text.nfc` produces a `normalized` value usable for bytewise map keys ([map.md](map.md)): already-NFC inputs return `unchanged` (zero-copy loan); others copy the unchanged prefix and normalize linearly (100–200 ns/char on Linux x86-64 NFD, even with thousands of marks; may grow length, e.g., U+0958 -> 2 chars; fails with `oom` if out of space). `as_str` lends a view tied to `normalized`. Because the checker does not yet hide public constructors (`unchanged`, `rewritten`), construct `normalized` only via `nfc` (or recheck `is_nfc`); the [full profile](../../.x/spec/49-unicode.md#normalized-views) makes constructors private.
 
 ### Choosing storage for NFC
 
-Import `nfc_in`, `nfc`, `normalized` and `as_str` together from
-[`env.std.str`](str/normal.lyr). The [identifier example](../../../tests/next/text/normal/keys.lyr)
-compares two keys while retaining their original source positions.
+[`env.std.str`](str/normal.lyr) exports `nfc_in room source` (explicit provider for scratch and output) alongside `nfc`, `normalized`, and `as_str` ([keys.lyr](../../../tests/next/text/normal/keys.lyr)). Already-NFC inputs allocate nothing; rewrites own a `vec` bounded by the provider's lifetime (`as_str` validates UTF-8 on rewritten vectors and cannot [outlive the result](../../../tests/next/text/normal/expired_provider.lyr)). On `fail oom` ([provider.lyr](../../../tests/next/text/normal/provider.lyr)), scratch and partial output drop cleanly while source remains intact (a bump arena may keep spent slots).
 
-`nfc_in room source` uses the given provider for both scratch and output.
-`nfc source` uses the current allocation provider. Both return a borrowed
-view without requesting slots when the spelling is already NFC. A rewrite
-owns a vector until the result is dropped. The result must stay within
-the provider's lifetime. `as_str` lends its bytes, checking UTF-8 on a
-rewritten vector. Its [loan](../../../tests/next/text/normal/expired_provider.lyr)
-ends with the result. As with the older string-backed `text.normalized`,
-only use values produced by the normalizer.
-
-On [failure](../../../tests/next/text/normal/provider.lyr), `fail oom`
-reports insufficient storage. The operation drops scratch and partial output
-and leaves the source intact. A bump arena can still have spent slots.
-
-The [code points of short texts](../../../tests/next/text/normal/nfc.lyr) and the
-[NFC of every scalar](../../../tests/next/text/normal/made.lyr), alone and between two
-characters, come from UAX 15 and the data files of Unicode 17.0.0, not from this module.
-[rows.lyr](../../../tests/next/text/normal/rows.lyr) tries the laws above on each pair of
-its rows. nfc.lyr also has the texts of [INF.TEXT.049 to
-054](../../.x/tests/operations/unicode/domains.lyr). These cases stay pending. They
-compare the type that the checker infers, and its [verdict](../../.x/tests/README.md) does
-not spell a type that another module declares, such as `normalized`.
+Tests: [nfc.lyr](../../../tests/next/text/normal/nfc.lyr) (also covers [INF.TEXT.049–054](../../.x/tests/operations/unicode/domains.lyr), pending because checker [verdicts](../../.x/tests/README.md) do not yet spell imported types like `normalized`), [made.lyr](../../../tests/next/text/normal/made.lyr) (every Unicode 17.0.0 scalar alone and flanked), and [rows.lyr](../../../tests/next/text/normal/rows.lyr).
 
 ## Places
 
-`env.std.text.place` turns an offset into what a reader looks for: a line, a column and
-a mark below the line. The offset comes from `text.find` or from the problem `stray` of
-[env.std.parse](parse.md).
+`env.std.text.place` maps a byte offset (from `text.find` or [env.std.parse](parse.md)) to 1-based line/column info by scanning from the start (no line table here):
 
-```text
-$ cat todo.lyr
-let env.std.(text, text.place)
-
-let source : string := """
-  Read the names.
-  Sort them by é, TODO: ask how
-  """
-
-let main :=
-  | () -> match text.find "TODO" (string.view source) with
-    | none -> log "nothing left"
-    | some offset -> (
-      let spot := place.at offset (string.view source);
-      log "notes.txt:${spot.line}:${spot.column}";
-      log "${place.line offset (string.view source)}";
-      log (place.mark offset (string.view source))
-    )
-$ lyr exec todo.lyr
-notes.txt:2:17
-Sort them by é, TODO: ask how
-                ^
-value ()
-```
-
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `at offset` | The `line` and the `column` of an offset, both counted from 1 |
-| `line offset` | The surrounding body with the same CR handling as `text.lines` |
-| `mark offset` | Blanks and a `^` that stand below the offset |
+| `at offset` | 1-based `(line, column)` counting scalars (wide terminal chars still count as 1) |
+| `line offset` | Surrounding line body (same CR handling as `text.lines`) |
+| `mark offset` | Indentation (preserving tabs) + `^` under `offset` |
 
-- A column counts characters, so the é above counts once. A letter that a terminal draws
-  two columns wide counts once too, and the mark is then too far left.
-- `mark` keeps the tabs before the offset, so it is right at every width of a tab.
-- Each number is an offset. One inside of a character stands for its start, and one
-  behind the end for the end. The place of a line feed is the end of its line.
-- Each call reads the text from its start. A program that asks for many places of a long
-  text is better off with a table of its lines, which is not here.
-
-The [programs](../../../tests/next/text/place/) ask for each offset of ten texts,
-including [edge cases](../../../tests/next/text/place/edges.lyr) with `u32::MAX`
-offsets and marks of 31 to 1,602 blanks. Python's `count`, `rfind` and `decode` give
-the lines of their [transcript](../../../tests/next/text/place/transcript.txt).
+Mid-character offsets snap to character start; past-end offsets map to end; LF maps to end of its line. Tested in [tests/next/text/place/](../../../tests/next/text/place/) ([edges.lyr](../../../tests/next/text/place/edges.lyr) covers `u32::MAX` and 31–1,602 blank marks; [transcript.txt](../../../tests/next/text/place/transcript.txt) matches Python).
 
 ## Units of UTF-16
 
-`env.std.text.utf16` counts as JavaScript, Windows and a language server do. Their
-texts are rows of units of 16 bits, and a character from 65536 on takes two of them.
-An editor names a column in units, and a text here is UTF-8.
+`env.std.text.utf16` converts between UTF-8 `str` byte offsets and UTF-16 code units (scalars `>= 65536` take 2 units; no UTF-16-to-`str` constructor since raw units may contain lone surrogates).
 
-```text
-$ cat page.lyr
-let env.std.text.utf16
-
-let main :=
-  | () -> (
-    log "${utf16.units "aé😀b"}";
-    log (shown (utf16.place_of 2 "aé😀b"));
-    log (shown (utf16.place_of 3 "aé😀b"));
-    log (shown (utf16.place_of 9 "aé😀b"))
-  )
-
-let shown : utf16.place -> string :=
-  | utf16.at_offset at -> "at byte ${at}"
-  | utf16.inside    at -> "inside the character at byte ${at}"
-  | utf16.past_end     -> "past the end"
-$ lyr exec page.lyr
-5
-at byte 3
-inside the character at byte 3
-past the end
-value ()
-```
-
-| Function | Answer |
+| Function | Behavior |
 | --- | --- |
-| `encode code` | `unit u` for a character below 65536, `pair (high, low)` for one above, and `no_scalar` for a half of a pair or a number from 1114112 on |
-| `decode high low` | The number of the character that the two halves make, or `none` |
-| `units text` | How many units the text takes |
-| `place_of count text` | `at_offset n` for the byte where so many units end, `inside n` if they end between the halves of the character at byte `n`, or `past_end` |
+| `encode code` | `unit u` (`< 65536`), `pair (high, low)`, or `no_scalar` (surrogate or `>= 1114112`) |
+| `decode high low` | `option scalar` for a surrogate pair |
+| `units text` | Total UTF-16 unit count (reads only UTF-8 lead bytes) |
+| `place_of count text` | `at_offset n`, `inside n` (mid-surrogate-pair), or `past_end` (scans from start; slice lines first for repeated queries) |
 
-- A text is valid UTF-8, so `units` reads only the first byte of each character.
-- `place_of` reads the text from its start. For many columns of one line, cut the line
-  out first.
-- Nothing here makes a text from units. Units can hold a half alone, which no text has.
-
-```text
-decode high low = some code, if encode code = pair (high, low)
-place_of (units text) text = at_offset (str.len text)
-```
-
-A [program](../../../tests/next/text/utf16/utf16_laws.lyr) tries six laws on 10 texts
-and on 16 numbers at the borders. It takes the characters of a text from `utf8`, so
-`units` is not checked with itself. [Another](../../../tests/next/text/utf16/every.lyr) asks
-for the place of each count of units.
-
-The [cases](../../../tests/next/text/utf16/cases.lyr) have the units that Python's
-`encode` with `utf-16-be` gives. The
-[transcript](../../../tests/next/text/utf16/transcript.txt) runs them with the evaluator
-and as a native program, and ends with the error for bytes in the place of a text.
+Laws (`decode high low = some code` when `encode code = pair (high, low)`; `place_of (units text) text = at_offset (str.len text)`) and Python `utf-16-be` vectors are tested in [utf16_laws.lyr](../../../tests/next/text/utf16/utf16_laws.lyr) (10 texts + 16 boundary codes via `utf8`), [every.lyr](../../../tests/next/text/utf16/every.lyr), [cases.lyr](../../../tests/next/text/utf16/cases.lyr), and [transcript.txt](../../../tests/next/text/utf16/transcript.txt).
 
 ## Texts for C
 
-A function of C reads a text up to the first zero. `env.std.text.terminated` makes such
-a text and refuses one that has a zero inside, since C would lose the rest.
-
-```text
-$ cat name.lyr
-let env.std.text.terminated
-
-let bytes_for_c : str -> result u32 u32 / alloc, fail oom :=
-  | text -> match terminated.of text with
-    | ok t     -> ok (vec.len t.octets)
-    | err zero -> err zero
-
-let main :=
-  | () -> with attempt
-    (bytes_for_c "tea", bytes_for_c "a\u{0}b")
-$ lyr exec name.lyr
-value ok (ok 4, err 1)
-```
-
-`of text` is `ok t`, where `t.octets` has the bytes and one zero behind them, or `err n`
-for the first zero at byte `n`. An empty text has the zero alone.
+`env.std.text.terminated.of text` returns `ok t` (with `t.octets` holding UTF-8 bytes plus a trailing NUL; empty string has NUL alone) or `err n` at the byte offset of the first interior NUL (`/ alloc, fail oom`; e.g., `"tea"` -> `ok` len 4, `"a\u{0}b"` -> `err 1`).

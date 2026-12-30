@@ -489,26 +489,7 @@ Open in Playground
 
 ## Run it {#run}
 
-Run the example as it stands. The multiline string named `input` contains
-this JavaScript. To try another program, edit the lines inside its quotes.
-
-```text
-let rate = 3;
-let total = 0;
-let day = 1;
-while (day < 5) {
-  let cost = 2 + day * rate;
-  if (day < 3) {
-    total = total + cost;
-  } else {
-    let rate = 2;
-    total = total + cost * rate;
-  }
-  console.log(total);
-  day = day + 1;
-}
-console.log(rate);
-```
+Edit the multiline string `input` above to try another program. Running the default bill prints:
 
 ```text
 5
@@ -518,101 +499,50 @@ console.log(rate);
 3
 ```
 
-The last line shows the outer rate. On day three, `cost` is already `2 + 3 * 3`, or 11, when the program
-enters the `else` block. The local rate doubles that charge. Adding 22 to
-yesterday's 13 gives 35.
+The first four lines are daily running totals and the last is the outer `rate`. On day three, `cost` is already `2 + 3 * 3 = 11` before entering `else`, where the local `rate = 2` doubles it (`13 + 22 = 35`).
 
 ## Read one token at a time {#tokens}
 
-`advance` skips spaces, tabs and line breaks. It takes the longest run of
-digits for a decimal integer. A name starts with an ASCII letter or underscore
-and may also contain digits after the first character. `keyword` checks the
-whole name, so `let` starts a declaration and `letter` is one identifier.
-
-The lexer keeps one token ready. For `day < 5`, `advance` finds a name,
-the byte 60 for `<` and an integer in turn. The parser calls `spelling`
-to read the slice between `start` and `at` before advancing.
+`advance` skips spaces, tabs, and line breaks, reads runs of digits as decimal integers, and reads identifiers starting with an ASCII letter or `_` followed by letters, `_`, or digits. `keyword` checks the whole name (`let` starts a declaration; `letter` is an identifier). The lexer keeps one token ready (e.g., `day < 5` yields identifier, byte 60 for `<`, integer), and the parser calls `spelling` for the slice `start..at` before advancing.
 
 ## Turn expressions into postfix terms {#grammar}
 
-Here is the grammar. Braces in quotes belong to the input. A trailing star
-means zero or more repetitions, and a question mark makes a part optional.
+Quoted braces belong to the input; `*` means zero or more repetitions, `?` means optional:
 
 ```text
 program   = statement*
 block     = "{" statement* "}"
-statement = "let" name "=" expr ";"
-          | name "=" expr ";"
+statement = "let" name "=" expr ";" | name "=" expr ";"
           | "console" "." "log" "(" expr ")" ";"
           | "if" "(" expr ")" block ("else" block)?
-          | "while" "(" expr ")" block
-          | block
+          | "while" "(" expr ")" block | block
 expr      = sum ("<" sum)*
 sum       = product (("+" | "-") product)*
 product   = atom ("*" atom)*
 atom      = integer | name | "(" expr ")"
 ```
 
-Trace `2 + day * rate`. The parser writes each operand to `terms` as it
-arrives and holds operators on `ops`. Since `*` outranks `+`, it stays on
-top. At the semicolon, `drain` emits the operators in reverse order. The
-result is `2 day rate * +`. Follow `compute` with two columns, `values` and
-`top`. The first operand sets `top`. Each later operand saves the previous
-top in `values`. Just before `*`, the stack holds 2 and `day`, with `rate`
-in `top`. The operator pops `day` as its left operand and keeps the product
-in `top`. Then `+` pops 2 and returns the sum in `top`. The stack is empty
-again when the next expression starts.
+For `2 + day * rate`, operands go straight to `terms` while operators wait on `ops`; `*` outranks `+`, so `;` drains `ops` in reverse to emit `2 day rate * +`. `compute` holds the current operand in `top` and pushes earlier tops onto `values`: before `*`, `values` is `[2, day]` and `top` is `rate`; `*` pops `day` as left operand, then `+` pops `2`, leaving the sum in `top` with an empty stack.
 
-An incoming operator first drains operators of equal or higher precedence.
-That makes subtraction group to the left. Try `console.log(20 - 5 - 2);`
-to get 13. An opening parenthesis keeps earlier operators on the stack
-until the matching parenthesis closes.
-
-The parser reads both arms of an `if` before execution. Try
-`if (0) { console.log(2 + ); }` to see a syntax error even in a skipped arm.
-The reported byte offset starts at zero.
+Each incoming operator drains operators of equal or higher precedence first, making subtraction left-associative (`console.log(20 - 5 - 2);` prints `13`), while `(` holds earlier operators until `)`. Both `if` arms parse before execution: `if (0) { console.log(2 + ); }` reports a 0-based byte-offset syntax error even in a skipped arm.
 
 ## Follow a binding {#scope}
 
-Each declaration gets a cell when `reserve` scans its block. The scan
-jumps over nested blocks using the `after` field of each opening row.
-At runtime, `enter` pushes a marker and reserves cells for the new block.
-`lookup` searches backwards. Assignment to `total` reaches the same outer
-cell on every iteration. When `leave` pops the cells through the marker,
-the inner `rate` disappears from view.
+`reserve` pre-allocates a `none` cell for every `let` in the current block, skipping nested blocks via `after`. `enter` pushes a marker and reserves cells; `lookup` searches backwards (so `total` hits the outer cell); `leave` pops through the marker, hiding inner `rate`. Executing `let` stores `some value`, so `let x = 7; { console.log(x); let x = 9; }` fails with `Uninitialized name` because the inner cell already shadows the outer one.
 
-A cell starts with `none`. Executing its declaration stores `some value`.
-Try `let x = 7; { console.log(x); let x = 9; }`. The inner cell already
-hides the outer one, but it still holds `none`. You get `Uninitialized name`.
-
-A loop closes with a jump back to its test, which reads the updated
-`day`. Other blocks continue at the following row. If that row opens an
-`else` arm, `resume` skips it. A false test jumps straight past the
-closing brace, so the `else` arm runs when present.
+A loop closes by jumping back to its test (reading the updated `day`); other blocks continue to the next row, with `resume` skipping any trailing `else`. A false condition jumps past the closing brace directly to `else` when present.
 
 ## Change the bill {#experiment}
 
-In `input`, change only `let rate = 2;` to `rate = 2;`. Predict the
-first line that changes and the rate after the loop.
+In `input`, change only `let rate = 2;` to `rate = 2;`. Predict the first changed line and the final `rate`.
 
 :::answer Check your answer
-The fourth line changes to `55` and the last to `2`. Day three still adds
-22 because its cost was computed before the assignment. The assignment now
-updates the outer rate. Day four starts with `2 + 4 * 2`, so it adds 20 to 35.
+The fourth line becomes `55` and the last `2`. Day three still adds 22 (its `cost` was computed before the assignment), while the assignment updates the outer `rate`, so day four computes `2 + 4 * 2 = 10` and adds 20 to 35.
 :::
 
 ## Know the limits {#limits}
 
-This subset uses unsigned 32-bit integers. Decimal input and arithmetic wrap
-modulo 2^32. The comparison `<` yields 1 or 0, and only zero is false.
-The reserved names are `let`, `if`, `else`, `while` and `console`.
-You can call only the built-in `console.log`, with one argument. There are
-no strings, objects, function definitions, comments or automatic semicolons.
-
-An unknown name stops execution. A duplicate declaration fails when the
-second declaration runs. The engine accepts up to 2048 input bytes and
-192 tokens. A run can take up to 512 statement steps and print up to
-100 values. Each loop test costs a step, even with an empty body.
+Numbers are unsigned 32-bit integers wrapping modulo 2^32; `<` yields `1` or `0` (only `0` is false). Reserved words are `let`, `if`, `else`, `while`, and `console`; only built-in one-argument `console.log` is callable (no strings, objects, functions, comments, or automatic semicolons). Unknown names fail, duplicate declarations fail when the second executes, and hard caps apply: 2048 input bytes, 192 tokens, 512 statement steps (each loop test costs one step, even with an empty body), and 100 output lines.
 
 ## Sources {#sources}
 

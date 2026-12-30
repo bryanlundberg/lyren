@@ -1,79 +1,21 @@
 # Tono
 
-**Pre-alpha.** A standalone, proof-producing solver for the
-[solver contract](../lyren/.x/spec/13-solver.md). It imports no Lyren syntax,
-compiler, kernel or backend and needs no external solver, process,
-network, libc or global allocator. One small module of the standard library,
-[num.bits](../lyren/std/num/README.md#bits-of-a-word), is all that it takes
-from outside. Every word of state lives in regions the caller owns: an arena of
-at least 156,032 bytes, the command stream and the output region. Exhaustion is
-reported as a failure code. The library itself never allocates.
+**Pre-alpha.** Standalone, proof-producing solver for the [solver contract](../lyren/.x/spec/13-solver.md). Imports no Lyren syntax, compiler, kernel, backend, libc, external solver, process, network, or global allocator—only [num.bits](../lyren/std/num/README.md#bits-of-a-word). All state lives in caller-owned regions (arena >= 156,032 bytes, command stream, output region); exhaustion returns a failure code and Tono never allocates.
 
-Tono is four packages. What decides about a proof is [replay](replay/.config.lyr), and
-its configuration shows that it does not depend on a search.
+Tono comprises four packages; [replay](replay/.config.lyr) has no dependency on `search`. Each module imports only modules above it in its own or earlier tables (no repeated module prefixes, e.g. `terms.kind`, `words.fail`).
 
-**[problem](problem/.config.lyr)** says what a goal means. Both others read it.
+| Package | Modules | Responsibility |
+| --- | --- | --- |
+| [problem](problem/.config.lyr) | [words.lyr](problem/words.lyr), [terms.lyr](problem/terms.lyr), [forms.lyr](problem/forms.lyr), [linear.lyr](problem/linear.lyr), [numbers.lyr](problem/numbers.lyr), [bounds.lyr](problem/bounds.lyr) | Little-endian words/arena, signature/sorts/DAG/facts/scopes, prefix forms/laws/constructors/paths, natural rows/eval, exact ints `< 2^240`, [rules 2/11/13](bounds.md) |
+| [replay](replay/.config.lyr) | [rules.lyr](replay/rules.lyr), [replay.lyr](replay/replay.lyr) | Variable rules (laws, hypotheses, induction) and independent certificate replay |
+| [search](search/.config.lyr) | [certificates.lyr](search/certificates.lyr), [search.lyr](search/search.lyr), [models.lyr](search/models.lyr), [countermodels.lyr](search/countermodels.lyr), [wrapping.lyr](search/wrapping.lyr), [differences.lyr](search/differences.lyr), [pivots.lyr](search/pivots.lyr), [simplex.lyr](search/simplex.lyr), [cases.lyr](search/cases.lyr), [paths.lyr](search/paths.lyr), [logic.lyr](search/logic.lyr) | Goal keys/cert writer, <=2-fact search/budgets, polynomial models/countermodels, 8-bit wrapping, difference chains, exact simplex/bounds/products, case splits, congruence closure/paths, Kripke countermodels |
+| [tono](.config.lyr) | [solve.lyr](solve.lyr), [session.lyr](session.lyr), [main.lyr](main.lyr) | Law/induction/goal dispatch + cache, session wire format, batch process interface |
 
-| File | Responsibility |
-| --- | --- |
-| [words.lyr](problem/words.lyr) | Little-endian words, exact signed arithmetic, arena layout |
-| [terms.lyr](problem/terms.lyr) | Signature, sorts, typed term graph, facts, scopes |
-| [forms.lyr](problem/forms.lyr) | Prefix forms, laws and constructors |
-| [linear.lyr](problem/linear.lyr) | Natural rows, evaluation and the variables of a term |
-| [numbers.lyr](problem/numbers.lyr) | Exact integers below 2^240 and their divisions |
-| [bounds.lyr](problem/bounds.lyr) | Comparisons as rows of such numbers, replay of rule 2 and of the [rules 11 and 13](bounds.md) |
+Replay shares only `problem` with `search`. Search replays each proof before returning, and clients should replay in a fresh session; to guard against shared-code bugs, the next-dialect checker also requires confirmation by an independent [second replay](../lyren/audit/README.md) written from this page alone (update it whenever [certificates](#certificates) or rules change).
 
-**[replay](replay/.config.lyr)** decides whether a certificate is a proof.
+## Build and packaging
 
-| File | Responsibility |
-| --- | --- |
-| [rules.lyr](replay/rules.lyr) | Certificate rules with variables: laws, hypotheses, induction |
-| [replay.lyr](replay/replay.lyr) | Independent certificate replay |
-
-**[search](search/.config.lyr)** looks for a proof or a countermodel.
-
-| File | Responsibility |
-| --- | --- |
-| [certificates.lyr](search/certificates.lyr) | Key of a goal with its facts, and the writer of certificates |
-| [search.lyr](search/search.lyr) | Candidates of at most two facts, budgets and the truth of a goal at an assignment |
-| [models.lyr](search/models.lyr) | A goal as a polynomial in the variable that changes |
-| [countermodels.lyr](search/countermodels.lyr) | The assignments that a search for a countermodel tries |
-| [wrapping.lyr](search/wrapping.lyr) | Eight-bit words, whose sums and products wrap |
-| [differences.lyr](search/differences.lyr) | Chains of any number of natural facts |
-| [pivots.lyr](search/pivots.lyr) | The simplex method on rows of exact integers |
-| [simplex.lyr](search/simplex.lyr) | Bounds with division, contradictory facts and products |
-| [cases.lyr](search/cases.lyr) | Proofs by cases on a disjunction among the facts |
-| [paths.lyr](search/paths.lyr) | Points, congruence closure and the proofs of paths |
-| [logic.lyr](search/logic.lyr) | Constructive propositions and Kripke countermodels |
-
-**[tono](.config.lyr)** itself chooses a search and speaks with a client.
-
-| File | Responsibility |
-| --- | --- |
-| [solve.lyr](solve.lyr) | Laws, induction, goal dispatch and the result cache |
-| [session.lyr](session.lyr) | Session wire format |
-| [main.lyr](main.lyr) | Batch process interface |
-
-Each file is a module. Its imports at the top name what it takes from other
-files. A name does not repeat its module, so a caller writes `terms.kind` and
-`words.fail`. Each file reads only files above it, in its own table or an earlier
-one. forms.lyr checks path forms with the other term kinds, without reaching path
-search, and solve.lyr follows every search that it chooses between.
-
-Replay shares only the problem interpretation with search: typed forms,
-rows and evaluation. Search re-checks each proof with replay before it
-reports it, and a client should replay it again in its own session. That does not
-help against a mistake in the shared code. So the next-dialect checker takes a proof
-only if a [second replay](../lyren/audit/README.md) confirms it. That one was written
-from this page alone and has its own numbers, reader and table of terms. A change to the
-[certificates](#certificates) or to the rules has to change it, too.
-
-## Build
-
-On Apple silicon, join the library and the process entry, then compile, lower
-and link them. The unit is too large for the plain C0, so use the
-[wide compiler](../lyren/bootstrap/c0/core/README.md#units-with-more-tokens). M
-names the directory that holds it as `c0_wide`, next to the native lowerer.
+On Apple silicon, compile with [c0_wide](../lyren/bootstrap/c0/core/README.md#units-with-more-tokens) (`M` holds `c0_wide` and `lower`):
 
 ```sh
 bash .x/join.sh tono/main.lyr > .work/solver.lyr
@@ -84,563 +26,126 @@ bash .x/join.sh tono/main.lyr > .work/solver.lyr
     -lSystem -o .work/solver .work/solver.o
 ```
 
-On Linux x86-64 the [native replay](../tests/compiler/solver/) builds the same
-unit and drives it through the [second client](../tests/solver/). It also builds
-the three programs in [tests](tests/), which check names that the package keeps to
-itself.
+On Linux x86-64, [native replay](../tests/compiler/solver/) builds the same unit, drives it via the [second client](../tests/solver/), and builds the 3 internal tests in [tests/](tests/). With workspace members `tono` and `std`, `lyr build //tono:solver` builds the solver (`--profile release` uses [Coda](../coda/arch/x64/README.md#measurements)) and `lyr build //tono:session` builds the B0 library used by the [Lyren prover](../lyren/prove/README.md).
 
-## Package
-
-Each package declares its files as libraries, and [tono](.config.lyr) main.lyr as the
-binary `solver`. A library lists only the libraries of Tono it reads that none of its
-other dependencies reach, so certificates lists replay alone. Those dependencies and
-theirs hold every file that the library reads, so each library compiles with them
-alone. A library of std stands in the list of each one that imports it. In a workspace
-with the members `tono` and `std`, `lyr build //tono:solver` writes the image that the
-recipe above lowers. On Linux `--profile release` makes the fastest solver,
-[with Coda](../coda/arch/x64/README.md#measurements). `lyr build //tono:session` writes
-a B0 library whose header names `run_session` and `run_words`. The
-[prover](../lyren/prove/README.md) of the checker for the full dialect is such a client.
-
-Another package reaches Tono only through `run_session` and `run_words` in session.lyr
-and `word_at` and `set_word` in words.lyr, the four functions marked
-`{pub}`. It needs direct dependencies on the library `session` of `tono` and on
-`words` of `tono/problem`. Any other name of the library, such as
-`open_arena`, fails that package's build with E26.
+External packages may access only the four `{pub}` functions (`run_session`, `run_words` in `session.lyr`; `word_at`, `set_word` in `words.lyr`) via direct dependencies on `tono:session` and `tono/problem:words`; referencing internal names like `open_arena` fails with `E26`.
 
 ## Calling Tono from a checker
 
-A checker sends one obligation as one session, reads the answer and
-replays it in a second session. [Goals of a program](goals.md) lists what gets an
-answer and how long it takes. The checker needs the public functions and no
-other knowledge of the solver:
+[Goals of a program](goals.md) documents supported goals and timings. Public API:
+- `set_word region i n` / `word_at region i`: write command word `i` / read output word `i`.
+- `run_session arena input output` / `run_words arena input output n`: execute commands (all or first `n` words), returning output word count or `0` if `output` is too small.
 
-| Function | Use |
-| --- | --- |
-| `set_word region i n` | Write command word i |
-| `run_session arena input output` | Run the commands, return the number of output words or 0 when the output region is too small |
-| `run_words arena input output n` | The same for the first n words of `input`, so that one region serves many sessions |
-| `word_at region i` | Read output word i |
+Regions must not overlap (`arena` >= 156,032 bytes, larger holds more cache; `output` needs <= 2,052 words/solve, 2/replay, 3 trailing). Prior contents are ignored and nothing persists across calls; malformed inputs return failure codes. Calling `run_session` below >~40 host frames can exhaust runtime stack frames.
 
-`arena` has at least 156,032 bytes, and more room keeps more proofs in the
-cache. `input` holds exactly the command words. `output` takes at most
-2,052 words per solve, 2 per replay and 3 at the end. The regions must not
-overlap. Their old contents do not matter, and nothing is kept between
-calls. Input that is malformed in any way gives a failure code. Only a
-host that calls `run_session` below more than about 40 frames of its own
-can exhaust the frames of the runtime.
+1. **Translate**: send [signature](#signature-1-version-1), sorts, variables (one per name and opaque subterm; share only if checker conversion equates them), terms, `assume` per local proof with stable ID, and goal last. Omitting inexpressible facts is sound. Declare [laws](#laws-and-constructors) for universally valid equations and declare constructors only when exhaustive.
+2. **Solve** (command 11): status `1` = proved pending step 3 (word 2 = cert length, cert starts at word 4); `2`/`4`/`5` = open with candidate countermodel (never a negation proof); `3` = open (reason `1` = budget exhausted).
+3. **Replay**: open a fresh session through the facts, send command 12 (`goal, len, cert`), accept only `12, 0`, then reconstruct the proof term for kernel checking (slots = declaration-order vars, 16–31 = induction vars; rule 8 = law application, 9 = bound hypothesis, 10 = eliminator, 11/13 = arithmetic/comparison lemmas, 12 = disjunction elimination).
+4. **Undo**: keep one session across a scope using commands 9 (`push`) and 10 (`pop`).
 
-1. **Translate.** Send the [signature](#signature-1-version-1), then each
-   type the obligation needs as a sort, then a variable for every name and
-   for every subterm that the theory does not read, such as a call in a
-   bound. Two subterms may share a variable only if the checker's own
-   conversion says they are equal. Then send the terms, one `assume` per
-   local proof with a stable identity, and the goal last. Leave out a fact
-   the theory cannot state. That can lose a proof but never prove more.
-   An equation that holds for all values is a [law](#laws-and-constructors).
-   Declare a type's constructors only when they are all of them: Tono
-   cannot check this, and a missing one would prove too much.
-2. **Solve** with command 11 and read the record.
+Example for `i + 1 < n` ⊢ `i < n`: `[1,1,1]` (sig 1 v1), `[2,1]` (`i`=0), `[2,1]` (`n`=1), `[3,1,1]` (`1`=2), `[4,1,0,2]` (`i+1`=3), `[6,3,1]` (`i+1<n`=4), `[8,7,4]` (assume ID 7), `[6,0,1]` (`i<n`=5), `[11,5,14,4096,0]` (solve, rules 1–3, budget 4,096) -> `11, 1` with a 2-node cert citing fact 7 with weight 1.
 
-   | Status | Meaning for the obligation |
-   | --- | --- |
-   | 1 | Proved, if step 3 succeeds. Word 2 of the record is the length of the certificate, which starts at word 4. |
-   | 2, 4, 5 | Open. The payload is a candidate countermodel to show, never a proof of the negation. |
-   | 3 | Open. Reason 1 means that the budget ran out, so a larger one may answer. |
-
-3. **Replay.** Open a new session with the same words up to the facts,
-   then send command 12 with the goal, the length and the certificate.
-   Accept only the output 12, 0 for this command. Rebuild the proof term
-   from the nodes in order: every node names earlier premises, and node
-   conclusions use slots, which are the variables in declaration order.
-   Slots 16 to 31 are the variables of induction cases. Rule 8 becomes a
-   law applied to elements, rule 9 a bound hypothesis and rule 10 the
-   eliminator of the carrier. Rule 11 needs lemmas about sums and products of
-   naturals or integers and that a comparison holds or fails. Rule 13 needs the
-   same. Rule 12 eliminates a disjunction, whose two sides are the hypotheses of its
-   proofs.
-   The kernel must then check the term against the original goal.
-4. **Undo.** Between obligations of one scope the checker can keep a
-   session's words and append to them. Commands 9 and 10 bracket the facts
-   of an inner scope.
-
-For `i + 1 < n` with the goal `i < n` the first session is
-
-| Words | Command | Term |
-| --- | --- | --- |
-| 1, 1, 1 | signature 1 version 1 | |
-| 2, 1 | variable i | 0 |
-| 2, 1 | variable n | 1 |
-| 3, 1, 1 | constant 1 | 2 |
-| 4, 1, 0, 2 | i + 1 | 3 |
-| 6, 3, 1 | i + 1 < n | 4 |
-| 8, 7, 4 | assume it with identity 7 | |
-| 6, 0, 1 | i < n | 5 |
-| 11, 5, 14, 4096, 0 | solve with rules 1 to 3 and 4,096 steps | |
-
-and it answers 11, 1 with a certificate of two nodes, which cite fact 7
-and combine it with weight one.
-
-## Batch process
-
-Standard input holds frames. Each frame is a word count followed by that
-many command words. Each frame runs as a fresh session and writes its
-output words, whose first word is their own count. A truncated frame or
-one above 16,384 words traps.
+Batch process (`main.lyr`): stdin frames are `<word_count> <words...>` (<= 16,384 words; truncated/oversized traps); each runs in a fresh session and outputs `<word_count> <output_words...>`.
 
 ## Session wire format
 
-All values are little-endian u32 words. Terms are numbered from zero in
-declaration order and may only refer to earlier terms, so every graph is
-acyclic.
+All values are little-endian `u32` words. Terms number from `0` and reference only earlier terms (acyclic DAG).
 
 | Opcode | Command | Operands |
 | --- | --- | --- |
-| 1 | signature | id, version |
-| 2 | variable | sort |
-| 3 | constant | sort, value |
-| 4, 5 | add, multiply | sort, left term, right term |
-| 6, 7 | less, at most | left term, right term |
-| 8 | assume | stable identity, proposition term |
-| 9, 10 | push, pop | none |
-| 11 | solve | goal, rules, budget, completion order |
-| 12 | replay | goal, length, certificate words |
-| 13 | connective | kind, left term, right term |
-| 14 | element | path term the proof inhabits |
-| 15 | apply | function term, input term |
-| 16 | sort | domain and codomain, or two zeros |
-| 17 | law | variable term, path or law term |
-| 18 | constructor | variable term |
+| 1 / 2 / 3 | `signature` / `variable` / `constant` | `id, version` / `sort` / `sort, value` |
+| 4, 5 / 6, 7 | `add`, `multiply` / `less`, `at most` | `sort, left, right` / `left, right` |
+| 8 / 9, 10 | `assume` / `push`, `pop` | `stable_id, prop` / none |
+| 11 / 12 | `solve` / `replay` | `goal, rules, budget, order` / `goal, len, cert_words` |
+| 13 / 14 / 15 | `connective` / `element` / `apply` | `kind, left, right` / `path_term` / `fn_term, arg_term` |
+| 16 / 17 / 18 | `sort` / `law` / `constructor` | `dom, cod` (or `0, 0`) / `var, path_or_law` / `var` |
 
-Output word 0 holds the number of output words. A solve appends 11,
-status, detail, cost and a payload. Status 1 is a proof whose detail is
-the certificate length. Status 2 is a candidate countermodel: the number
-of slots, then each slot with its value. A value has one word, and from version 9
-on two, the low one first, with an integer in two's complement. Status 4 is a
-Kripke countermodel: the frame, the number of slots, then slot and world-set pairs.
-Status 5 is a [model of paths](#paths). Status 3
-is unknown with reason 1 budget, 2 unsupported, 3 no derivation within
-the bounded search, 4 capacity, 5 a certificate that failed its own
-replay, 6 no countermodel in a theory that proves nothing yet or
-7 a conversion goal, which only the host decides. A replay appends 12
-and its verdict. A rejected command appends 13, a failure code and its
-index, then the session stops. A complete stream ends with 14 and the
-command count.
+Output word 0 = word count. `solve` appends `11, status, detail, cost, payload`:
+- `1`: proof (`detail` = cert length).
+- `2`: countermodel (`n_slots`, then `slot, value`; 1 word, or 2 words lo-first two's complement from v9).
+- `4`: Kripke countermodel (`frame, n_slots, (slot, world_set)...`).
+- `5`: [path model](#paths).
+- `3`: unknown (`detail`: `1` budget, `2` unsupported, `3` no derivation in bounded search, `4` capacity, `5` cert failed self-replay, `6` no countermodel in proof-less theory, `7` conversion goal).
 
-Command failures: 1 malformed, 2 ill-typed or unknown term, 4 capacity,
-5 unsupported or repeated signature, 6 duplicate stable identity in
-scope, 7 pop without push.
+`replay` appends `12, verdict`. Rejected commands append `13, failure_code, cmd_index` and stop (`1` malformed, `2` ill-typed/unknown term, `4` capacity, `5` unsupported/repeated signature, `6` duplicate stable ID in scope, `7` pop without push). Complete streams end with `14, cmd_count`.
 
 ## Signature 1 version 1
 
-Sort 1 holds exact naturals below 2^28. Sort 2 holds eight-bit words with
-wrapping addition and multiplication. Sort 3 holds propositions. A
-comparison takes two operands of one numeric sort. The theory follows
-the sort of the compared terms, so a natural bound never applies to
-wrapping addition.
-
-The rule mask has bit 2^r for rule r. Rule 1 cites an assumption, rule 2
-is a natural linear combination and rule 3 checks every eight-bit
-assignment. Mask 14 permits all three. Mask 0 disables search.
-
-Version 2 adds propositional atoms, which are variables of sort 3, and
-command 13 with kind 9 falsity, 10 not, 11 and, 12 or and 13 implies.
-Their operands are propositions; falsity ignores them and not reads only
-the left term.
-
-Version 3 adds abstract elements, which are variables of sort 4, and
-proofs of sort 5 declared by command 14 with the path they inhabit.
-Command 13 kind 14 states `path a b` and kind 15 the conversion
-judgement; both take two elements of one sort, and two proofs must
-inhabit structurally equal paths. Rules 4 to 7 are reflexivity, symmetry,
-transitivity and congruence of paths. A path proof needs rule 1 and all
-four, mask 242. With another mask search still closes the facts but
-answers 3 with reason 3 instead of a proof. Version 5 adds rules 8 to 10:
-an instance of a law, a hypothesis and induction. Bit 256 lets search use
-laws and bits 512 and 1,024 let it use induction, so mask 2,046 permits
-every rule.
-
-Version 6 adds no command, sort or rule. With it a natural goal is also
-searched by [differences](#differences), if the mask permits rules 1 and 2.
-Versions 1 to 5 keep their answers and costs, so a host moves to version 6
-when it is ready for other costs.
-
-Version 7 takes natural constants up to 4,294,967,295. A larger number is a
-product or a sum of them, and wide [numbers](bounds.md#numbers) hold its value.
-The version also adds [rule 11](bounds.md#rule-11) with bit 2,048 of the
-mask, so mask 4,094 permits every rule. Versions 7 and 8 only replay such a
-certificate. Their search does not find one and reads no constant of 2^28 or more.
-
-Version 8 adds rule 12 with bit 4,096, so mask 8,190 permits every rule. A fact
-of a natural goal can then be a disjunction of comparisons, which search
-[splits](#cases) if the mask permits rules 1, 2, 9 and 12, mask 4,614. In
-earlier versions search makes no use of such a fact.
-
-Version 9 adds sort 7, exact [integers](bounds.md#naturals-and-integers). With it
-search finds [bounds](#bounds) of rule 11, if the mask permits rules 1 and 11, mask
-2,050, reads every constant and gives the values of a countermodel two words. The
-version also adds [rule 13](bounds.md#rule-13) with bit 8,192, so mask 16,382 permits
-every rule. The Lyren prover sends version 9.
-
-Version 10 also searches for a proof by [rule 13](bounds.md#rule-13) when the
-goal is a disjunction of two natural comparisons. With bit 8,192 set, allow
-one step for the original rule and a second for a linear combination with
-one weight. Version 9 keeps its original search order and costs.
-
-## Sorts and functions
-
-Version 4 adds declared sorts and application. Command 16 declares sort
-16, 17 and so on: a carrier from two zeros, or an arrow from an element
-sort to an element sort. Sort 4 and every declared sort are element sorts,
-and command 2 declares a variable of any of them. An arrow whose codomain
-is an arrow takes several inputs. Command 15 applies a function to one
-input of its domain and gives a term of the codomain. Two sorts are equal
-only when they are the same declaration. A host declares an arrow once
-and reuses its number.
-
-`path f g` between two functions is a proposition like any other path.
-Popping a scope also removes the sorts declared since the push.
+Sorts: `1` exact naturals `< 2^28`, `2` wrapping 8-bit words, `3` propositions (comparisons require matching numeric sorts). Rule mask bit `2^r` enables rule `r` (`0` disables search):
+- **v1**: rules 1 (assumption), 2 (natural linear combination), 3 (8-bit exhaustive) — mask `14`.
+- **v2**: prop atoms (sort 3 vars) and cmd 13 (`9` falsity, `10` not, `11` and, `12` or, `13` implies).
+- **v3**: abstract elements (sort 4), path proofs (sort 5 via cmd 14), cmd 13 (`14` `path a b`, `15` conversion), rules 4–7 (refl/sym/trans/cong; path proof needs mask `242`).
+- **v4**: declared carrier/arrow sorts (cmd 16, sort `16+`) and application (cmd 15). Sorts are nominal (reuse arrow IDs); `pop` removes sorts declared since `push`; `path f g` works on functions.
+- **v5**: laws (cmd 17), constructors (cmd 18), rules 8–10 (instance bit 256, hypothesis 512, induction 1,024; all rules mask `2,046`).
+- **v6**: enables [differences](#differences) for natural goals (rules 1+2) while preserving v1–v5 costs.
+- **v7**: natural constants up to `4,294,967,295` ([wide numbers](bounds.md#numbers)) and [rule 11](bounds.md#rule-11) (bit 2,048, mask `4,094`; v7–v8 replay only).
+- **v8**: rule 12 (bit 4,096, mask `8,190`), enabling [case splits](#cases) on disjunction facts (rules 1, 2, 9, 12 = mask `4,614`).
+- **v9**: sort 7 exact [integers](bounds.md#naturals-and-integers), [bounds](#bounds) search for rule 11 (mask `2,050`), 2-word countermodels, and [rule 13](bounds.md#rule-13) (bit 8,192, mask `16,382`). Used by the Lyren prover.
+- **v10**: rule-13 search on natural comparison disjunctions (1 step for base rule, 2nd for 1-weight linear combination; v9 search order unchanged).
 
 ## Laws and constructors
 
-Version 5 adds laws and constructors. Command 17 puts a variable in front
-of a path between elements, or in front of another law, and gives a term
-that only `assume` accepts. The law `∀ (m : nat) -> f (suc m) = suc (f m)`
-is the path, then command 17 with m. A law lists a variable once. The
-variable is an ordinary one of the session, and its other uses mean what
-they meant before. The law alone gives it no value, because its sort may be
-empty. So a proof can take it for an element only if the goal, a fact or a
-constructor uses it outside the laws that list it.
+Command 17 quantifies a variable once over a path or law (usable only in `assume`; uninhabited-sort guard requires the variable to appear outside laws in goal, fact, or constructor to be instantiated as an element). Command 18 declares constructors of a carrier (inputs: carrier or earlier sorts; declare all before induction; `pop` removes them).
 
-Command 18 declares a variable as the next constructor of the carrier that
-its sort leads to. Each input of a constructor is the carrier or a sort
-declared before it. Declare every constructor before the first goal that
-needs induction: a proof has one case for each constructor in scope.
-Popping a scope removes the constructors declared since the push.
+[solve.lyr](solve.lyr) runs: (1) [path congruence closure](#paths), (2) left-to-right law matching in scope order (each attempt costs 1 step; repeats closure while joins occur), (3) single-level induction over goal variables in slot order (1 step/case, re-running step 2 with inductive hypotheses). Deliberate bounds: no nested induction (`m + n = n + m` needs `0 + n = n` and `suc m + n = suc (m + n)` sent as laws), left-hand patterns <= 16 levels mentioning all law vars, <= 256 applications compared per attempt, <= 64 instances/hypotheses per search. Unproved goals return status 3 (`3`/`4`/`1`), never a model.
 
-[solve.lyr](solve.lyr) searches in this order:
-
-1. It closes the path facts as [paths](#paths) describes.
-2. Then it tries each law, in scope order, on each application among the
-   points. The law's left side is a pattern. A match joins the instance's
-   two sides, and new subterms become new points. If a round joined
-   anything, search closes the points again and starts another round.
-3. If no more follows, or a table is full, it tries induction on each
-   variable of the goal, in slot order. Each case starts again from the
-   facts. The claim about each input of the same carrier is a hypothesis,
-   so step 2 runs in every case too.
-
-Closing costs what it costs without laws. Each attempt of a law at a point
-costs one step, whether it matches or not, and so does each case of an
-induction. All of them share the one budget.
-
-This search is shallow on purpose:
-
-- An induction never starts another induction inside a case. `m + n = n + m`
-  from the two equations of `+` alone stays unknown. With `0 + n = n` and
-  `suc m + n = suc (m + n)` as further laws it is proved, and each of these
-  two laws is proved from the equations. A host proves lemmas first and
-  sends them as laws.
-- A law is used from left to right. Its left side must be an application of
-  at most 16 levels that mentions every variable of the law.
-- One attempt compares at most 256 applications, and one search uses at
-  most 64 instances and hypotheses.
-
-A goal without a derivation answers 3 with reason 3, 4 or 1 and claims no
-model, because nothing has checked the classes against the laws and the
-constructors.
-
-| Goal, from the two equations of `+` | Cost | Nodes |
+| Goal (from `+` equations) | Cost | Nodes |
 | --- | --- | --- |
-| `0 + n = n` | 47 | 9 |
-| `suc m + n = suc (m + n)` | 92 | 17 |
-| `m + n = n + m`, with both goals above as laws | 108 | 17 |
-| `(m + n) + k = m + (n + k)` | 185 | 22 |
+| `0 + n = n` / `suc m + n = suc (m + n)` | 47 / 92 | 9 / 17 |
+| `m + n = n + m` (with both above as laws) / `(m + n) + k = m + (n + k)` | 108 / 185 | 17 / 22 |
 
 ## Paths
 
-A path goal goes to [paths.lyr](search/paths.lyr), which closes the path facts
-under congruence. Its points are the distinct subterms of the goal and
-the facts, at most 126 of them, numbered in reading order. Search first
-joins the sides of each fact in scope order. Then it visits the points in
-order and joins each application with the earliest one before it that has
-an equal function and an equal input, until a whole pass joins nothing.
-Each fact and each visited application costs one step, and search stops
-once the sides of the goal are joined.
+[paths.lyr](search/paths.lyr) closes path facts under congruence over <= 126 distinct subterms (1 step per fact or visited application). Joins form a reason tree; certificates split walks in half for logarithmic depth and prove each path once. No rule equates distinct proofs of `path x y`, and conversion goals fail immediately with reason `7`. Closed unproved path goals return status `5` (point count + 4 words/point: `1, slot, 0, class` or `5, fn_pt, arg_pt, class`) unless a non-path fact is in scope (status 3, reason 3).
 
-Every join is a link in a tree with its fact or with congruence as its
-reason. The certificate walks the tree from one side of the goal to the
-other and proves the links of a congruence the same way. It proves a walk
-of n links in two halves, so its nodes nest as deep as the logarithm of n
-and not as deep as n. A path is proved once per certificate. Nothing else
-holds: no rule identifies two proofs of the same path, so `path p q` for
-two proofs of `path x y` stays underivable, and no path becomes a
-conversion. A conversion goal is refused with reason 7 without any search.
-
-A closed search without a proof returns status 5, its classes as a model.
-The payload is the number of points, then four words per point: 1, the
-slot, 0 and the class of a variable, or 5, the number of the function's
-point, the number of the input's point and the class of an application.
-A client reads the value of an application off any point whose parts have
-the same classes. If a fact in scope is not a path, search claims no model
-and answers 3 with reason 3.
-
-## Constructive propositions
-
-A goal that is not a comparison goes to [logic.lyr](search/logic.lyr). Truth
-tables are never used, because they accept `not (not p)` as proof of p.
-Instead the theory searches Kripke models: frame 0 has one world, frame 1
-a chain of two, frame 2 a chain of three and frame 3 a root below two
-incomparable worlds. Each atom holds on an upward-closed set of worlds.
-A model whose root forces every fact but not the goal shows that no
-intuitionistic derivation exists. Each candidate model costs one step;
-sets that are not upward closed are skipped free. The theory does not
-prove anything yet, so exhausting the frames gives reason 6 rather than
-an open verdict.
+Non-comparison goals go to [logic.lyr](search/logic.lyr), which searches upward-closed valuations on 4 Kripke frames (1-world, 2-chain, 3-chain, root + 2 incomparable worlds; 1 step/model) for intuitionistic countermodels (exhaustion returns reason `6`, never truth tables).
 
 ## Search
 
-Each attempt costs one step, including a failed one, and attempts have a
-stable order. A budget of zero allows no attempt. For a natural goal,
-candidate 0 uses no premise and candidate j + 1 uses fact j. Each proves
-the goal row E from premise row P with the least multiplier w >= 1 such
-that E - wP has no negative entry. Natural variables are nonnegative, so
-P >= 0 implies E >= 0. After the single facts, each pair of facts j < k
-is one candidate, in the order (0, 1), (0, 2), ..., (1, 2). Its first
-multiplier runs from 1 to 8 and its second is the least that leaves
-E - w1 P1 - w2 P2 without a negative entry. With n facts a natural goal
-has n + 1 + n (n - 1) / 2 candidates, so from `i < j` and `j <= n` the
-proof of `i < n` costs four steps. A pair that leaves some entry negative for
-all multipliers is refused before any of them is tried, at the same cost.
-
-The completion order only changes the order in which allowed attempts
-are evaluated. Order 1 evaluates them last first. Both report the
-earliest success in stable order and charge every attempt up to it.
+Every attempt costs 1 step in stable order (budget `0` allows none; completion order `1` evaluates reverse while still reporting earliest success and charging up to it). Natural candidates: no premise (`0`), each single fact (`j + 1`), then pairs `j < k` (`w1` in `1..8`, minimal `w2` leaving `E - w1*P1 - w2*P2 >= 0`; total `n + 1 + n(n-1)/2`, so `i < j, j <= n ⊢ i < n` costs 4 steps).
 
 ### Differences
 
-Under version 6 a natural goal that no candidate proves goes to
-[differences.lyr](search/differences.lyr), the first step of the planned
-[linear arithmetic](../lyren/.x/spec/13-solver.md#search). It serves a goal
-whose row has at most one coefficient 1, at most one -1 and no other, such as
-`i + 2 < n`, and reads the facts of that shape. Each fact bounds one variable
-by another one or by a constant. Search follows these bounds from the left side
-of the goal and proves it as soon as the right side is close enough. A visit of
-one fact, or of `0 <= v` for one variable, costs one step.
-
-| Goal | Facts | Cost | Nodes |
-| --- | --- | --- | --- |
-| `i < n` | `i < j`, `j <= k`, `k <= n` | 10 | 5 |
-| `a <= p` | 15 facts from `a <= b` to `o <= p` | 136 | 29 |
-
-If the goal does not follow, the search repeats its passes with the negated
-goal. They end with values for every variable, which refute the goal unless a
-fact of another shape fails or a value reaches 2^28. Then the search for
-[bounds](#bounds) goes on, or before version 9 the assignments below.
-Contradictory facts have no countermodel. Before version 9 search stops there with
-reason 3, because no rule of these versions proves every goal from them.
+Under v6+, open unit-difference natural goals (`<=1` coeff `+1`, `<=1` coeff `-1`) go to [differences.lyr](search/differences.lyr) (step 1 of [Ch. 13 search](../lyren/.x/spec/13-solver.md#search); 1 step/fact or `0 <= v`). Examples: `i < n` from 3 facts (cost 10, 5 nodes); `a <= p` from 15 facts (cost 136, 29 nodes). If unproved, negating the goal produces a countermodel (unless non-difference facts fail or values hit `2^28`, falling through to [bounds](#bounds) or assignments; contradictory facts stop with reason `3` before v9).
 
 ### Bounds
 
-Under version 9 a natural goal that neither the candidates nor the chains prove
-goes to the [search for bounds](bounds.md#search), and so does every goal about
-integers. This search divides, proves goals from contradictory facts and multiplies
-facts. The goal and the facts can have any shape and any constant.
+Under v9+, open natural goals and all integer goals go to [bounds search](bounds.md#search) (exact simplex with division, contradictions, products, and arbitrary shapes/constants).
 
 ### Cases
 
-From version 8 on a natural goal that is still open goes to
-[cases.lyr](search/cases.lyr), step 4 of the linear arithmetic. From version 9 on a goal
-about integers does too. The first fact that is a disjunction of comparisons of the
-same sort is replaced by its left side and the goal is searched again, then the same
-with its right side. A case costs one step for the new side alone, one for each pair
-of it with another fact, and then the steps of the differences and of the bounds.
-With these a side that contradicts the facts proves its case. The
-[contract](../lyren/.x/spec/13-solver.md#cases) says when the right case is left out
-and which answer counts.
-
-| Goal | Facts | Cost | Nodes |
-| --- | --- | --- | --- |
-| `m < n` | `m <= a or m <= b`, `a < n`, `b < n` | 27 | 8 |
-| `i < n` | `i < n or n < i`, `i <= n` | 18 | 7 |
-
-A search assumes at most 64 sides at the same time. A case that needs more stays
-open with reason 4, and the search goes on with the next case. The certificate is a
-tighter limit for most proofs. The side of a disjunction can be a disjunction again.
-A case without a proof and without a further disjunction goes on to the assignments
-below. The first countermodel is the answer. Without one it is the reason of the last
-case that stayed open.
-
-A fact with any other part than such comparisons, such as `x < 3 or p` with an atom p,
-is not split and stays in every case. So the first case that has no proof and no other
-disjunction ends the search with reason 2.
+Under v8+ (naturals) and v9+ (integers), [cases.lyr](search/cases.lyr) splits the first disjunction-of-comparisons fact recursively (up to 64 active sides; deeper -> reason `4`; mixed non-comparison disjunctions stay unsplit -> reason `2`). Each case pays 1 step + pairs + differences/bounds ([Ch. 13 cases](../lyren/.x/spec/13-solver.md#cases)). Examples: `m < n` from `m <= a ∨ m <= b, a < n, b < n` (cost 27, 8 nodes); `i < n` from `i < n ∨ n < i, i <= n` (cost 18, 7 nodes).
 
 ### Assignments
 
-Without a proof, search first tries values that refute most false
-goals: 0, 1, the last value of the range and each constant of the goal and
-the facts with its two neighbours. It takes at most 16 values, and for
-several variables only as many as give at most 256 assignments. Each
-assignment costs one step, so a later answer costs at most 256 steps more
-than it would without this pass. For integers -1 and the last value below zero
-come next to the first three.
+Without a proof, search tries <= 16 key values (`0, 1`, range max, constants ± 1; plus `-1`, min for ints) up to 256 assignments (1 step each), then enumerates naturals `0..max_const+1` (capped at 256 from v9+). For <= 2 eight-bit variables (256 or 65,536 assignments), search writes a rule-3 cert directly if budget permits and enumerates only if replay rejects. Sweeps of 256 use finite second differences for degree-<=2 polynomials ([linear.lyr](problem/linear.lyr); [models.lyr](search/models.lyr) for v9+ naturals/ints).
 
-Then natural search assigns each variable from 0 up to the largest constant plus
-one, in stable order. From version 9 on it stops after at most 256 assignments,
-because the search for bounds has tried better values before. Half of the values of
-an integer are below zero. That enumeration can only find a countermodel. A goal about
-at most two eight-bit variables has 256 or 65,536 assignments, and each one costs a
-step. If the budget covers them all, search writes the rule 3 certificate at once,
-because its replay tries every assignment anyway. Only when the replay refuses it does
-search go through the assignments itself, to name the first one that refutes the goal.
-Neither verdict ever proves a negation.
-
-Both go through the assignments in sweeps of 256, in which one variable takes all of
-its values. A term is a polynomial in that variable. If its degree is at most two, its
-second difference is the same everywhere, also modulo 256. So
-[linear.lyr](problem/linear.lyr) evaluates the term for the first three values, and each
-further one takes two sums. Mostly one side of a comparison is constant and the other
-one takes each value once. Then the values that fail are a run, which goes at once. A
-term of a higher degree is evaluated for each value.
-
-From version 9 on, the goals about naturals and integers profit in the same way. Most
-assignments change only the first variable x. So [models.lyr](search/models.lyr) turns the goal
-into a row of [bounds](bounds.md), which is a + b * x + c * x * x with a, b and c from
-the other variables. A goal with terms of a higher degree, or with numbers that may have
-no room, is evaluated at each assignment.
-
-### Cached proofs
-
-A proof is cached under its rules, goal form and every fact in scope with
-its stable identity. A hit replays the stored certificate and charges its
-stored cost. A smaller budget searches afresh and stops exactly where a
-cold search stops. Popping a scope truncates variables, terms, facts and
-cached results made since the push.
+Cached proofs key on `(rules, goal_form, in-scope facts + stable IDs)`; hits replay and charge stored cost (smaller budgets search cold); `pop` truncates entries since `push`.
 
 ## Certificates
 
-A certificate holds version 1, the signature id and version, the node
-count and the nodes. Each node lists its rule, premise count, premise
-indices, parameter count, parameters, conclusion length and conclusion.
-Conclusions are prefix forms with variable slots. Premises must refer to
-earlier nodes. The last node must conclude the goal.
+Format: `version 1, sig_id, sig_ver, node_count, nodes...`. Each node has `rule, n_premises, premises, n_params, params, concl_len, conclusion` (prefix forms with var slots; premises strictly earlier; last node = goal). Verdicts: `0` valid, `1` malformed, `2` premise not earlier, `3` unknown rule, `4` foreign assumption, `5` failed rule check, `6` other goal, `7` other signature, `8` leaked open hypothesis/free variable. Invalid certificates never fall back to search.
 
-| Rule | Parameters | Replay check |
-| --- | --- | --- |
-| 1 assumption | stable identity | A fact in scope has that identity and the same form |
-| 2 natural linear | one multiplier per premise | Conclusion row minus weighted premise rows has no negative entry |
-| 3 eight-bit cases | none | Every assignment that satisfies the premises satisfies the conclusion |
-| 4 path reflexivity | none | Both sides of the concluded path are the same element |
-| 5 path symmetry | none | The conclusion swaps the sides of its one premise |
-| 6 path transitivity | none | The right side of the first premise is the left of the second |
-| 7 path congruence | none | Both sides are applications, the first premise joins their functions and the second their inputs |
-| 8 instance | none | The conclusion is the path of the law in the premise with one form for each listed variable |
-| 9 hypothesis | none | The conclusion is a path, or from version 8 on a comparison or a disjunction. It stays open |
-| 10 induction | slot of the variable, then a slot for each input of each constructor | Each premise proves the case of one constructor, in the order of their declaration |
-| 11 [bounds](bounds.md#rule-11) | terms of four words | -1 minus the sum of the terms is never negative |
-| 12 cases | none | The first premise is a disjunction, and the second and the third have the same conclusion as the node |
-| 13 [one of two](bounds.md#rule-13) | none | The conclusion is a disjunction of two comparisons, and the second one holds wherever the first one fails |
+Pre-rule checks (protecting against stale node rows from prior replays): version 1, matching sig/ver, 1–64 nodes, <= 64 premises/node, in-bounds lists, well-typed proposition/law filling `concl_len`, earlier premises, clean node row.
 
-Rules 8 to 10 need version 5, rule 11 needs version 7, rule 12 version 8 and rule 13
-version 9.
-Rule 12 closes the hypothesis with the form of the left side in the second
-premise only and the one of the right side in the third only. Every other
-hypothesis stays open and every variable stays free, also those of the
-disjunction. Slots 16 to 31 are variables of the certificate. The first use of
-such a slot fixes its sort. In rule 10 the inputs of a case are such variables.
-They are distinct, and neither the conclusion nor a hypothesis that stays open
-may use them. An instance needs a form for every listed variable, so a law that
-lists a variable without using it has none.
+| Rule | Min ver | Premises | Params | Replay check |
+| --- | --- | --- | --- | --- |
+| 1 assumption | v1 | 0 | 1 (`id`) | In-scope fact with `id` matches conclusion word-for-word |
+| 2 natural linear | v1 | Natural cmps | 1/premise | `concl - Σ wᵢ·Pᵢ` has no negative entry |
+| 3 8-bit cases | v1 | 8-bit cmps | 0 | All assignments (<=2 vars) satisfying premises satisfy conclusion |
+| 4–7 path refl/sym/trans/cong | v3 | 0 / 1 / 2 / 2 paths | 0 | Equal sides / swapped / chained / congruent applications |
+| 8 instance | v5 | 1 law | 0 | Consistent sort-checked substitution for every listed law var |
+| 9 hypothesis | v5 | 0 | 0 | Path (v8+: or cmp/disjunction); leaves node open |
+| 10 induction | v5 | 1/constructor (>=1) | Var slot + case input slots | Distinct cert vars (16–31) unused in claim; open hyps match case inputs; induction var stays free |
+| 11 [bounds](bounds.md#rule-11) | v7 | Nat (v9+: int) cmps | 4 words/term | `-1 - Σ terms >= 0` (no slot factors for ints) |
+| 12 cases | v8 | 3 (disj + 2 goals) | 0 | Left/right side hyps close only in their respective premise |
+| 13 [one of two](bounds.md#rule-13) | v9 | 0 | 0 (v10: 0–1 nat weight) | Disjunction of 2 nat or 2 int cmps; 2nd holds when 1st fails |
 
-Replay verdicts: 0 valid, 1 malformed, 2 premise not earlier, 3 unknown
-rule, 4 foreign assumption, 5 failed rule check, 6 other goal,
-7 other signature and 8 an open hypothesis or a free variable that the problem
-does not have. An invalid certificate never falls back to search.
-
-### Table of nodes
-
-Replay keeps a row for each node: the place of its conclusion, the hypotheses
-that it leaves open and the variables that it leaves free. The rows of earlier
-replays are still there. So replay trusts no count, index or slot of a
-certificate. It compares each one with the present certificate and session
-before a rule reads with it. Rule 8 once cited a premise without counting its
-premises, and a node of an earlier certificate served as its law.
-
-These checks come before every rule:
-
-- The certificate has version 1, names the signature and the version of the
-  session and holds 1 to 64 nodes. None of its variables has a sort yet.
-- A node has at most 64 premises, and all its lists end inside the certificate.
-- The conclusion is a typed proposition or a law and fills the length that the
-  node states.
-- Every premise is an earlier node.
-- The row of the node is empty.
-
-A rule adds its own:
-
-| Rule | Premises | Parameters | What else |
-| --- | --- | --- | --- |
-| 1 | None | One | The identity is searched among the facts in scope. The conclusion is that fact, word by word |
-| 2 | Compare naturals | One for each premise | The conclusion compares naturals |
-| 3 | Compare words of eight bits | None | The conclusion compares such words too. Two variables at most |
-| 4 to 7 | None for 4, one for 5 and two for 6 and 7. All are paths | None | The conclusion is a path |
-| 8 | One, which is a law | None | No variable has a form yet. In the end each listed one has a form of its sort |
-| 9 | None | None | The conclusion is a path, from version 8 on also a comparison or a disjunction. The node leaves itself open |
-| 10 | One for each constructor that the session has for the carrier, and at least one | The slot of the variable, one slot for each input of each constructor and no more | The inputs of a case are variables of the certificate that the claim does not use, each a different one. An open hypothesis states the claim about an input, or it mentions no input and stays open. The variable of the induction stays free, because its carrier may be empty |
-| 11 | Compare naturals, or integers from version 9 on | Four words for each term | Version 7. The conclusion compares terms of the same sort. A factor is a slot or one of the listed premises, and for integers no slot. A slot that no form uses stands for any natural |
-| 12 | Three: a disjunction and two that state the goal of the node | None | Version 8. The hypothesis of a side closes only in the proof of its own case |
-| 13 | None | None, or one weight from version 10 on for naturals | Version 9. Both sides of the disjunction compare naturals or both compare integers |
-
-At the end the last node states the goal, word by word. It leaves no hypothesis
-open, and it leaves only [variables of the problem](#laws-and-constructors) free.
-Leave out one of these checks, and a [session](../tests/solver/README.md#wire-checks)
-or a [changed certificate](../tests/solver/README.md#changed-certificates) of the
-tests ends with another verdict. A few further checks only keep an address inside
-the arena or end early. Without them a later check gives the same verdict.
-
-## Lyren kernel
-
-The [kernel adapter](../lyren/compiler/dependent/solver/solver.lyr) reads the same
-frames and rebuilds a certificate as a term, which the kernel checks against the
-original goal. It accepts fewer certificates than replay does.
-[Tono and the Lyren kernel](kernel.md) explains its answers, induction and
-[what the kernel lacks](kernel.md#what-the-kernel-lacks). It takes no verdict of a
-replay, so it needs no [second one](../lyren/audit/README.md).
+Final node must equal goal word-for-word with no open hypotheses and only [problem variables](#laws-and-constructors) free (tested by [wire checks](../tests/solver/README.md#wire-checks) and [changed certificates](../tests/solver/README.md#changed-certificates)). The [Lyren kernel adapter](../lyren/compiler/dependent/solver/solver.lyr) rebuilds certificates into kernel-checked terms ([kernel.md](kernel.md), [what the kernel lacks](kernel.md#what-the-kernel-lacks)) and needs no [second replay](../lyren/audit/README.md).
 
 ## Limits
 
-The arena holds 16 variable slots, 256 terms, 64 facts, 16 scopes and 64
-certificate nodes. The cache key with the goal and every fact in scope fits in
-1,536 words. A combination of more than two facts needs version 6. The first
-multiplier of a pair stays below 9. In the worst case 64 facts and 16 variables
-take 2,081 steps for the candidates, 1,360 for the differences and 1,377 for their
-countermodel, so a proof by differences fits in 4,096 steps. A search for bounds
-has at most 96 rows and 32 columns, one for the constant, each variable and each
-product of two. Rows and products beyond that are left out. A countermodel has
-values below 2^64, or from -2^63 to 2^63 - 1.
-
-[main.lyr](main.lyr) asks for 6 MiB, which gives the process 30 billion fuel units
-for all of its frames. The costliest of 1,904 random problems with up to 60 facts
-took 6.4 of them within 4,096 steps, about 0.16 s. Within 16,384 steps the
-costliest of 947 took 19.6. A process that runs out of them exits with 1 and does not
-answer the frame. A goal with 60 levels of products and constants of 32 bits takes
-about 10 million units for each assignment, so with two disjunctions of 32 sides it
-can use up a process within 4,096 steps. The eight-bit enumeration stops at two
-variables, which take 0.02 to 0.3 billion, or 1.2 with a product of three.
-
-Propositions have countermodels of at most three worlds and no proofs. Functions
-take and return elements, not naturals, words or proofs, so a path and a
-comparison share no term. A term has at most 64 levels, and a certificate form
-with more is malformed. A session has 16 constructors and a certificate 16
-variables of its own. Tono takes every
-[step](../lyren/.x/spec/13-solver.md#steps-of-linear-arithmetic) of the contract's
-linear arithmetic. Fractions, words that wrap at more than eight bits and products of
-three variables are not implemented. The
-[kernel adapter](kernel.md#what-the-kernel-lacks) rebuilds fewer certificates
-than replay accepts.
-
-The solver is about 260 KB of source with 45,900 tokens. The wide compiler
-reads 2,359,295 bytes and 425,982 tokens, so a further theory fits in the same
-unit. [lyr build](../lyren/build/README.md#limits-of-a-target) has the same
-limits. The image of the solver has about 49,700 instructions, of which there
-may be 555,000, and 65,536 for WebAssembly.
+- **Arena & search**: 16 var slots, 256 terms, 64 facts, 16 scopes, 64 cert nodes, 16 constructors, 16 cert vars (slots 16–31), 64 term levels, 1,536-word cache key. Combinations of >2 facts need v6; pair `w1 < 9`. Worst-case 64 facts × 16 vars = 2,081 candidate + 1,360 difference + 1,377 countermodel steps (fits in 4,096). Bounds search caps at 96 rows × 32 columns; countermodels fit `u64` / `i64`.
+- **Fuel**: [main.lyr](main.lyr) requests 6 MiB (30B fuel units). Worst of 1,904 random problems (<=60 facts, 4,096 steps) took 6.4B (~0.16 s); worst of 947 at 16,384 steps took 19.6B. Exhaustion exits 1 without answering. 60-level 32-bit products take ~10M units/assignment; 2-var 8-bit takes 0.02–0.3B (1.2B for 3-way product).
+- **Theory scope**: Kripke countermodels <=3 worlds (no prop proofs); functions operate on abstract elements only; no fractions, >8-bit wrapping words, or 3-var products (all [Ch. 13 linear arithmetic steps](../lyren/.x/spec/13-solver.md#steps-of-linear-arithmetic) implemented).
+- **Footprint**: ~260 KB source / 45,900 tokens (wide compiler / [lyr build](../lyren/build/README.md#limits-of-a-target) cap: 2,359,295 bytes / 425,982 tokens); ~49,700 instructions (caps: 555,000 native, 65,536 Wasm).

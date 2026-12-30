@@ -1,8 +1,6 @@
 # Operations and handlers of a program
 
-What the [checker](README.md) and the [evaluator](../interpret/) support of
-[operations of a program](../.x/spec/28-computation.md#operations-of-a-program) and
-[handlers by clauses](../.x/spec/28-computation.md#handlers-by-clauses).
+Support in the [checker](README.md), [evaluator](../interpret/), and generator for [program operations](../.x/spec/28-computation.md#operations-of-a-program) and [handlers by clauses](../.x/spec/28-computation.md#handlers-by-clauses).
 
 ```lyren
 let env.core.num.(u32)
@@ -20,448 +18,80 @@ let main : () -> u32 :=
     ask () + ask ()
 ```
 
-`main` is 42. The [requests](../.x/tests/effects/handlers/requests.lyr) run more
-programs, and the [promises](../.x/tests/effects/handlers/promises.lyr) show what a
-unit gets wrong.
+`main` evaluates to `42`. See [requests.lyr](../.x/tests/effects/handlers/requests.lyr) and [promises.lyr](../.x/tests/effects/handlers/promises.lyr).
 
-| Form | Checker and evaluator | Generator |
+| Form | Checker & evaluator | Generator |
 | --- | --- | --- |
-| `with h (body)` for a function `h` | Yes | Yes |
-| An operation that comes back, `ask : () -> u32 / ask` | Yes | Yes |
-| A clause that ends with `k`, with inputs of the handler as its state | Yes | Yes |
-| A clause that works on after `k`, as `k n + 1` | Yes | Yes |
-| An operation that never comes back, `stop : u32 -> a / stop` | Yes | Yes |
-| An [operation of the host](host.md), `(give_text _ _ k)`, but `give_turn` and `pass_time` | Yes | Yes |
-| A clause that stores `k` or hands it on | No | No |
-| An [entry with parameters](#entries-with-parameters), `get s` | Yes | Yes |
-| An operation with `async` | No | No |
-| `let _ := with h;` for any other handler | Yes | Yes |
-| `let _ := with defer e;`, see [delayed cleanup](results.md#delayed-cleanup) | Yes | Yes |
+| `with h (body)` for function `h` | Yes | Yes |
+| Returning op (`ask : () -> u32 / ask`), tail `k` with handler-input state, or work after `k` (`k n + 1`) | Yes | Yes |
+| Non-returning op (`stop : u32 -> a / stop`) | Yes | Yes |
+| [Host operation](host.md) (`(give_text _ _ k)`), except `give_turn` and `pass_time` | Yes | Yes |
+| [Entry with parameters](#entries-with-parameters) (`get s`) | Yes | Yes |
+| `let _ := with h;` (any other handler) and `let _ := with defer e;` ([delayed cleanup](results.md#delayed-cleanup)) | Yes | Yes |
+| Storing or passing `k`, or an operation with `async` | No (`unsupported`) | No |
 
-*No* means a verdict `unsupported` at the place. Some more limits hold:
+## Limits and borrow rules
 
-- The inputs and the answer of an operation are plain data: numbers, truth values,
-  texts, bytes, and products, options, results, records and sums of them. No loan, no
-  function, no box, no sum that holds itself and no type parameter crosses to a handler
-  yet, except for a parameter of the entry. The vec of `pour_input`, `pour_file`,
-  `pour_open` and `pour_random` does cross, on loan: a clause may add bytes to it before `k`.
-- A `str` or `bytes` is a loan that no table shows once it is an input. An operation
-  that never comes back takes one that nobody owns, as a literal. Its handler gets it
-  after the function or clause value of the request has ended, so lending a local of
-  that is rejected `region`, see `lost_request` in [requests.lyr](requests.lyr). It may
-  lend a place from around the computation of `with h (body)` where the request stands
-  right in `body`, outside of a clause value or a future, and `h` is a function of the
-  unit, maybe given its first inputs as in `caught 10`, that takes the computation next
-  and answers the operation. No given input keeps a loan, the answer shows no function,
-  and `h` raises no failure that may hold a loan, since a clause could fail with what
-  the request lent, see
-  [EFF.HANDLE.297–298](../.x/tests/effects/handlers/failing.lyr). `h` may also be a
-  local whose plain binding gives it such a value, as in `let h := caught 10;`, if
-  each clause of the function has an input left after the given ones: then the local
-  holds the arguments and nothing that a call made, so it can outlast the scope. So
-  may a local whose binding names such a local, and a `match` whose arms each give
-  such a value. A name there means what it meant where it was
-  checked, so a later local of the same name changes nothing, and a name that a pattern
-  of the arm binds is no function. A local may also hold clauses, as `let caught := |
-  (stop cause _) -> ... | x -> x;`, also with locals of their own, if nothing that they
-  capture could keep what a request lends or the computation: a copy of a number or a
-  view of a text may stay in them, but no place that takes a loan, as a cell, and no
-  function. The local may keep only shared loans of places that take none, as of the
-  text of a captured view. Then the type of the use stands for the declared one, see
-  `lasting_clauses` and `clauses_run_within` in [handler_heads.lyr](handler_heads.lyr).
-  The scope may give such a local its first inputs, as in `with (caught 10)`, if each
-  clause has an input left after them and none of them keeps a loan, see
-  `clauses_given`. An arm of the `match` may name such a local too. The check judges
-  the local that the name meant in the arm, also where a later local of the same name
-  hides it at the scope. The answer then holds the loan in any part, as
-  [EFF.HANDLE.192–194, 198–200 and 272–277](../.x/tests/effects/handlers/lent.lyr),
-  [282–291](../.x/tests/effects/handlers/locals.lyr) and
-  [292–296](../.x/tests/effects/handlers/local_clauses.lyr) show. Any other loan there,
-  as under a handler that is an input, or such an operation as a value, is unsupported.
-- In the body of a function of the unit, outside of a clause value and a future, such a
-  request may also lend what came in with an input, as `missing key` does in
-  `lookup : str -> u32 / missing`: the caller holds that place. The checker notes which
-  inputs the requests of a function lend, also through the functions that it calls. A
-  call lends what goes into these inputs as a request at the call would, so a call that
-  lends one of them a text of the computation is rejected `region`, and one right in the
-  computation of a handler that answers each such operation of the row passes. An input
-  that no request takes may hold any text. A function that lends an input is no value:
-  `apply lookup t` is unsupported.
-- That holds for a function that calls itself, too, and for a group of functions. While
-  the check of a callee has not ended, what a call would lend waits until a request of
-  the group takes that input, see `if_lent` in [lent_requests.lyr](lent_requests.lyr) and
-  [EFF.HANDLE.278–281 and 853–858](../.x/tests/effects/handlers/callers.lyr). If a
-  request takes a local that holds a loan, as `same` after `let same := key;`, nothing
-  tells whose loan that is. It counts as one of every input, and a call that lends a
-  local to such a function is unsupported. So is a group where more than 256 different
-  calls wait.
-- A call without its last inputs, as `lookup key` for `lookup : str -> u32 -> u32 / missing`,
-  requests nothing yet. The function that it gives holds the loan and may leave in a tuple
-  or an answer, whose type shows no request. So it is unsupported if it lends what came
-  in or a place from around, as in
-  [lost_request_partly_given](../../tests/soundness/effects/lost_request_partly_given.lyr).
-  `lookup "kept"` passes, and so does `(stop text) 1` right in the computation of a
-  handler that answers it, since the last input comes at once.
-- What a request that comes back lends may have ended after `k`, so to name it there is
-  rejected `region`. The work after `k` names nothing else of its clause whose type has
-  room for a loan. See [settled.lyr](settled.lyr).
-- A clause can return the loan from a request directly, even when the request
-  input shadows an outer loan. If it returns a captured `str` or `bytes` input
-  directly and the computation returns a type parameter, the checker rejects
-  `region` at the answer. Other possible captures in borrowed answers are
-  unsupported. See the [loan cases](../.x/tests/effects/handlers/lent.lyr).
-- The inputs that a handler keeps hold no loan and no function. One may have the type of
-  a parameter, as `s` in `keep : s -> (() -> a / (get s, put s, e)) -> (a, s) / e`. Then
-  each use of `keep` puts a type there that holds none, or it is unsupported `region` at
-  its place. [loanless.lyr](loanless.lyr) notes that as the checker notes
-  [copies](declarations.md#copies-of-a-type-parameter), which `k s s` asks for, too.
-- A value that must be consumed is no input of a handler by clauses.
-- When a clause for a plain operation ends in a `match`, each path through
-  its arms must call the rest exactly once. Two calls in one arm would take
-  the same suspended values twice. The checker reports the second use there, as in
-  [EFF.HANDLE.195–196](../.x/tests/effects/handlers/after.lyr).
-  A call before the match or in its subject counts in every arm. As with
-  [other moves](rules.md), a call in even one arm prevents a later call
-  after the match. The checker points to that later call, as in
-  [EFF.HANDLE.205–209](../.x/tests/effects/handlers/promises.lyr).
-  In a [pipeline](images.md), the input runs before the stage. If an arm
-  in the input resumes, a second call in the stage is the one at fault.
-  The right operand of `∧` or `∨` counts as one such arm. It may run,
-  so it may not resume twice or take the rest from a later call. It may
-  also be skipped, so a call there alone cannot promise an answer. See
-  [EFF.HANDLE.210–212](../.x/tests/effects/handlers/promises.lyr).
-- The rest is a name like any other. A pattern inside the clause that binds it hides it
-  there, so a call of that name is no call of the rest, as in
-  [inner_names.lyr](../../tests/next/handlers/inner_names.lyr).
-- A [guard](../.x/spec/06-guards.md) must leave the rest for the next clause
-  or arm if it fails. The checker rejects a use of the rest in the guard
-  even if a pure function outside the handler has the same name. A pattern
-  inside the guard can still bind that name. See
-  [EFF.HANDLE.201–203](../.x/tests/effects/handlers/promises.lyr).
-- A rest that shares its name with a constructor of the unit is unsupported where a
-  pattern in the clause writes the name alone and the declaration around the clause has a
-  `let` or a typed input of that name, since the pattern may bind it then.
-- Whether `ok x` in a clause is two inputs or one pattern, the written type tells, see
-  [outcome_inputs.lyr](../../tests/next/handlers/outcome_inputs.lyr). A function that a
-  call passes without one is read as a pattern. Where neither gives a reading, a rest
-  named `ok`, `err` or `box` is unsupported where it is the first of several atoms.
-- What a clause requests is known. A callback that may do anything, as one with the row
-  `e2`, could fail there.
-- Before `k` in the expression that goes on after it stand only names, their members and
-  numbers, so `n + k n` works and `f n + k n` does not. Write `let m := f n;` first.
-  Nor does work follow a `k` below another handler, in a function or in an arm of a
-  `match` whose value goes on.
-- The work after `k` cannot fail and lends no local of its clause. In native code it
-  holds no owner that a provider serves, and the handler gives plain data.
-- A handler by clauses has a signature, which says what the last column is. A
-  [local function](declarations.md#local-functions) with one may read what is around it.
-- In native code the inputs that a handler keeps are plain data or
-  [own something](../generate/owners.md), alone or in a tuple or a record. `keep a b`
-  without its computation is a function value, which holds them until the computation
-  comes. A generic handler has all of its arguments where it is written, as in
-  `with (give 21) (e)`, but not in `let h := give 21;`.
-- With an operation that never comes back, the inputs and what the computation gives are
-  plain data in native code. They take at most 14 words with the request. Such
-  an operation has all inputs where it is used, so it is no function value. A generic
-  handler needs a computation that can come to an end: in
-  `with caught (put 1; stop 9)` nothing tells the generator what `a` is.
-- The evaluator nests 120 evaluations, see its
-  [limits](../interpret/README.md#limits-and-cost), and a handler by clauses takes six of
-  them, or eight with work after `k`. So 19 functions that each put a handler around the
-  next one stand around a request, and below one handler a function that adds up what it
-  requests calls itself 37 times instead of 39. A deeper run ends with `limit 7`.
-  Requests one after another take no room.
+- **Plain data crossing**: operation inputs and answers must be plain data (numbers, bools, texts, bytes, and products/options/results/records/sums of them). No loans, functions, boxes, recursive sums, or type parameters cross to a handler except entry parameters and borrowed vecs of `pour_input`, `pour_file`, `pour_open`, `pour_random` (a clause may append bytes before `k`).
+- **Non-returning requests lending `str`/`bytes`**: lending a local of the requesting function/clause rejects `region` (`lost_request` in [requests.lyr](requests.lyr)). Directly inside `with h (body)` (outside closures/futures), a request may lend an outer place when `h` is a unit function (optionally partially applied), a plain/aliased local holding one with a remaining input, a `match` whose arms give such values, or a local clause value (with optional leading inputs) capturing only copies/shared views of non-loan-taking places (`lasting_clauses`, `clauses_run_within`, `clauses_given` in [handler_heads.lyr](handler_heads.lyr)) — provided no given input keeps a loan, the answer contains no function, and `h` raises no loan-holding failure ([EFF.HANDLE.192–194, 198–200, 272–277](../.x/tests/effects/handlers/lent.lyr), [282–291](../.x/tests/effects/handlers/locals.lyr), [292–296](../.x/tests/effects/handlers/local_clauses.lyr), [297–298](../.x/tests/effects/handlers/failing.lyr)). Other lent handler inputs or non-returning ops as values are unsupported.
+- **Forwarding through callers**: inside a unit function (outside closures/futures), a non-returning request may lend an input (`lookup : str -> u32 / missing`); the checker propagates lent inputs across calls and recursive groups (`if_lent` in [lent_requests.lyr](lent_requests.lyr), [EFF.HANDLE.278–281, 853–858](../.x/tests/effects/handlers/callers.lyr), up to 256 waiting calls). Lending a local aliased to a loan marks all inputs (`unsupported` for local-lending callers); partial calls lending inputs or outer places (`lookup key`) are unsupported ([lost_request_partly_given](../../tests/soundness/effects/lost_request_partly_given.lyr)); `(stop text) 1` directly under its handler passes. Functions lending inputs cannot be used as values (`apply lookup t`).
+- **Returning requests & post-`k` work**: naming a request's lent input after `k` rejects `region`; post-`k` work cannot name any clause binding with room for a loan ([settled.lyr](settled.lyr)), cannot fail, and in native code holds no provider-owned value and returns plain data. Only names, members, and numbers may precede `k` in post-`k` expressions (`n + k n`, not `f n + k n`; bind `let m := f n;` first); post-`k` work cannot appear under another handler, inside a function, or in a non-tail `match` arm. Returning a request's loan directly works (even shadowing an outer loan); returning a captured `str`/`bytes` when the computation returns a type parameter rejects `region`; other captured borrowed answers are unsupported ([lent.lyr](../.x/tests/effects/handlers/lent.lyr)).
+- **Handler state & continuation linearity**: handler inputs hold no loans, functions, or linear duties; parameterized inputs like `s` in `keep` are marked via [loanless.lyr](loanless.lyr) (and [copied.lyr](declarations.md#copies-of-a-type-parameter) if reused in `k s s`), rejecting loan instantiations as `unsupported region`. Every path through a returning clause's `match`/`∧`/`∨`/[pipeline](images.md) must call `k` exactly once, as with [other moves](rules.md) ([EFF.HANDLE.195–196](../.x/tests/effects/handlers/after.lyr), [205–212](../.x/tests/effects/handlers/promises.lyr)); inner patterns shadowing `k` hide it ([inner_names.lyr](../../tests/next/handlers/inner_names.lyr)); [guards](../.x/spec/06-guards.md) cannot use `k` ([EFF.HANDLE.201–203](../.x/tests/effects/handlers/promises.lyr)). Rests colliding with constructors/shadowing or unannotated `ok`/`err`/`box` atoms follow [outcome_inputs.lyr](../../tests/next/handlers/outcome_inputs.lyr). Clause effects must be known (open-row callbacks disallowed).
+- **Signatures, native code & evaluator depth**: handlers by clauses require signatures (a [local function](declarations.md#local-functions) may capture locals). Native handler state supports plain data or [owners](../generate/owners.md) in tuples/records; generic handlers need all arguments at the `with` site; non-returning ops require plain data (<= 14 words total), full application, and a determined computation result type. Each handler uses 6 evaluator nesting frames (8 with post-`k` work) out of [120](../interpret/README.md#limits-and-cost): max 19 nested handlers, or 37 recursive calls under one handler (vs 39), else `limit 7`; sequential requests use no extra depth.
 
 ## How it works
 
-The parse filter leaves words that no source can spell, so every filter behind it knows
-two primitives and no handler:
+The parse filter rewrites operations and handlers into internal unspellable forms:
 
 ```text
-let ask : () -> u32 / ask :=
-  | () -> REQUEST ()
-
-let stop : u32 -> a / stop :=
-  | cause -> LOST cause
-
+let ask : () -> u32 / ask := | () -> REQUEST ()
+let stop : u32 -> a / stop := | cause -> LOST cause
 let keep : u32 -> (() -> a / (get, put, e)) -> (a, u32) / e :=
   | s c -> match ANSWERS (c ()) s (| s () -> (s, s)) (| _ t -> (t, ())) with
     | (s, x) -> (x, s)
-
 let caught : (() -> a / (stop, e)) -> result a u32 / e :=
-  | c -> match ANSWERS (c ()) with
-    | err cause -> err cause
-    | ok x      -> ok x
-```
-
-Work after `k` becomes a function of the value that the rest gives. `LATER` sets it aside
-and gives the answer, and `SETTLED` takes the value of the handler through all of them,
-the newest first:
-
-```text
+  | c -> match ANSWERS (c ()) with | err cause -> err cause | ok x -> ok x
 let give : (() -> u32 / (ask, e)) -> u32 / e :=
   | c -> SETTLED (match ANSWERS (c ()) (| n -> LATER n (| r -> r + 1)) with | x -> x)
 ```
 
-With an operation that never comes back, `ANSWERS` gives a result: `err` of what the
-handler held and what was requested, or `ok` of what it gives without one. With several
-such operations the error is a result again, whose `ok` stands for the first of them.
+Multiple non-returning ops nest `err` results (`ok` for first). [Host ops](host.md#how-it-works) become `REQUEST[TAKE_TIME] ()` when handled anywhere; `left_open` ([requests.lyr](requests.lyr)) removes `clock` only when all `clock` ops have clauses.
 
-An operation of the host asks the host at once, as `TAKE_TIME ()` does, see
-[host.md](host.md#how-it-works). If a clause of the program names it, each declaration
-of it becomes a request with the word below, and the host answers where no handler
-does:
-
-```text
-let take_time : () -> (u32, u32) / clock :=
-  | () -> REQUEST[TAKE_TIME] ()
-```
-
-`left_open` of [requests.lyr](requests.lyr) takes `clock` out of a row only if the
-handler has a clause for each operation whose type names `clock`.
-
-| Part | Where |
+| Responsibility | Module(s) |
 | --- | --- |
-| `REQUEST` or `LOST` in a declaration without a value, or a mark for one whose row does not name it | [operations.lyr](operations.lyr) |
-| `let _ := with h; rest` as `with h (rest)`, and `with h (body)` as `h (\| () -> body)`, but for `attempt`, `unsafe`, `scope` and `alloc p` | [bodies.lyr](bodies.lyr) |
-| `ANSWERS` and one function for each operation | [handlers.lyr](handlers.lyr) |
-| `k s v` as the end of a function becomes `(s, v)`. A `k` that is lost, stored or used twice leaves a mark | [rests.lyr](rests.lyr) |
-| `LATER` and `SETTLED` for the work after `k` | [afters.lyr](afters.lyr) |
-| A request in an arm of `match` or in an earlier column | [misplaced.lyr](misplaced.lyr) |
-| The entry of an operation in a row, and the letters beside it | [requests.lyr](requests.lyr) |
-| Calls of a function whose requests that never come back lend what its inputs bring | [lent_requests.lyr](lent_requests.lyr) |
-| The types and the row of `ANSWERS` and of `with h (body)` | [scoped.lyr](scoped.lyr) |
-| What a local or a `match` at the head of `with h (body)` stands for | [handler_heads.lyr](handler_heads.lyr) |
-| Those of `LATER` and `SETTLED` | [settled.lyr](settled.lyr) |
-| `\| n -> (\| c -> e)` as `\| n c -> e` for a handler that a clause gives | `join_answers` in [handlers.lyr](handlers.lyr) |
-| The words at run time | [requests.lyr](../interpret/requests.lyr) and [settled.lyr](../interpret/settled.lyr) of the evaluator, [requests.lyr](../generate/requests.lyr), [leaving.lyr](../generate/leaving.lyr) and [settled.lyr](../generate/settled.lyr) of the generator |
+| `REQUEST`/`LOST` emission, `with` desugaring (excl. `attempt`/`unsafe`/`scope`/`alloc p`) | [operations.lyr](operations.lyr), [bodies.lyr](bodies.lyr) |
+| `ANSWERS`, `join_answers`, `k` linearity/marks, `LATER`/`SETTLED`, misplaced requests | [handlers.lyr](handlers.lyr), [rests.lyr](rests.lyr), [afters.lyr](afters.lyr), [misplaced.lyr](misplaced.lyr) |
+| Row entries, exclusion pairs, lent inputs, handler typing/heads/post-`k` | [requests.lyr](requests.lyr), [lent_requests.lyr](lent_requests.lyr), [scoped.lyr](scoped.lyr), [handler_heads.lyr](handler_heads.lyr), [settled.lyr](settled.lyr) |
+| Runtime execution & codegen | Evaluator [requests.lyr](../interpret/requests.lyr), [settled.lyr](../interpret/settled.lyr); generator [requests.lyr](../generate/requests.lyr), [leaving.lyr](../generate/leaving.lyr), [settled.lyr](../generate/settled.lyr) |
 
-An entry of a row is the number of the declaration, see `first_operation` in
-[masks.lyr](masks.lyr). `ANSWERS` checks `c ()` as a computation of its own, takes the
-answered entries out of its row and adds what the functions request. An entry that is
-left in the row of `main` is an error there.
-
-**Leaving.** A request that never comes back leaves the way of a failure, so
-[duties.lyr](duties.lyr) lets no value wait there that must be consumed. No `attempt`
-catches it, see `gather_effect_word` in [effects.lyr](effects.lyr). The evaluator raises a
-value of its own kind, `value_left`, which names the handler that takes it.
-
-**Letters.** For `give`, the row `(ask, e)` of an input says that `e` holds no `ask`.
-`requests.lyr` keeps such pairs when it reads a signature. Whenever a call finds the
-effects that a letter stands for, none of them may be such an entry, and neither may a
-letter that could hide one, as in
-[EFF.HANDLE.030](../.x/tests/effects/handlers/promises.lyr). The same holds for each row
-within an input, so a function that takes a handler and a computation cannot hide from
-its caller that the one answers the other, as in
-[handler_input_hides_request](../../tests/soundness/effects/handler_input_hides_request.lyr).
-The row `(fail u8, e)` keeps `fail u8` out of `e` in the same way, for
-[`attempt u8`](results.md#one-failure-of-several).
+Operations are numbered from `first_operation` ([masks.lyr](masks.lyr)). `ANSWERS` checks `c ()`, removes handled entries, and adds clause effects; unhandled entries in `main` fail. **Leaving**: non-returning ops unwind like failures (no outstanding linear [duties](duties.lyr), ignored by `attempt` via `gather_effect_word` in [effects.lyr](effects.lyr); evaluator raises `value_left`). **Row exclusion**: `(ask, e)` and `(fail u8, e)` ([results.md](results.md#one-failure-of-several)) forbid `e` from holding or hiding the named entry ([EFF.HANDLE.030](../.x/tests/effects/handlers/promises.lyr), [handler_input_hides_request](../../tests/soundness/effects/handler_input_hides_request.lyr)).
 
 ## Entries with parameters
 
-A row names `get u32` by a record of the types: the operation and its parameters, see
-`type_entry` in [types.lyr](types.lyr) and `new_entry` in [masks.lyr](masks.lyr). A use
-of `get` has an unknown there, as for any type parameter, and `meet_around` of
-[entries.lyr](entries.lyr) gives it the parameter from the row around the call as soon
-as the call adds its effects. Where two rows meet, `meet_entries` does the same.
+Parameterized entries like `get u32` use `type_entry` ([types.lyr](types.lyr)) / `new_entry` ([masks.lyr](masks.lyr)). `meet_around` and `meet_entries` ([entries.lyr](entries.lyr)) unify call unknowns with enclosing rows (including handler result rows for outward clause requests, enabling `c + c` in [entry_double.lyr](../../tests/next/handlers/entry_double.lyr); inner functions keep their own row, [entry_inner.lyr](../../tests/next/handlers/entry_inner.lyr)). Because the evaluator dispatches by operation name alone, two instantiations (`get u32`, `get string`) in one row or hidden by a letter are `unsupported` (allowed in separate rows, [EFF.HANDLE.127](../.x/tests/effects/handlers/entries.lyr)).
 
-The functions for the operation clauses of `ANSWERS` represent the handler's
-own clauses. Their requests go outward. Keep the entries of the handler's
-result row for those clauses, even though each internal function has no
-written row. With one `get u32`, the [doubling
-clause](../../tests/next/handlers/entry_double.lyr) can add `c + c` after
-`let c := get ()`. Neither operand tells the type. A [function inside that
-clause](../../tests/next/handlers/entry_inner.lyr) has its own row. The
-rule for [operations](../.x/spec/28-computation.md#operations-of-a-program)
-still needs a unique entry when no argument or expected type fixes it.
-
-The evaluator finds the handler of a request by the operation alone. So `get u32` and
-`get string` never stand in one row that somebody answers, and no letter hides one of
-them beside the other. Both are `unsupported`. They may stand in rows that are apart, as
-in [EFF.HANDLE.127](../.x/tests/effects/handlers/entries.lyr).
-
-What a parameter becomes has to cross to a handler. So the parameter `s` of a signature
-that writes `get s` gets a note, and each use hands it to what stands for `s`, as with
-[copies](declarations.md#copies-of-a-type-parameter). A generic function may answer the
-entry itself then, although its type does not show it:
-
-```lyren
-let both : t -> (t, t) :=
-  | v ->
-    let (r, _) := with keep v
-      (get (), get ())
-    r
-```
-
-`both` takes a number or a text of its own. A box is unsupported `effects` where somebody
-gives it to `both`, see [sent.lyr](sent.lyr). If the operation never comes back, the type
-holds no loan either. No use sees the note of a parameter that belongs to a local
-function, so an entry with one is unsupported. `check_parameters` looks at each record
-once more at the end of the unit, when all types are known.
-
-A native program has a function for each type that an operation is used at, as for any
-generic function. The `()` of `get ()` does not tell the type, so the checker does: `E`
-of the [settling filter](README.md) hands over what each use gave the parameters that an
-entry names, and [told.lyr](../generate/told.lyr) makes the instances from it. A clause
-of a handler has no written type for the inputs of such an operation, see `type_open` in
-[arena.lyr](../syntax/arena.lyr). Its handler tells the generator what they are. A use of
-any other function hands over the parameters that none of its inputs names, as the `a`
-of `empty : () -> tree a`, see `ask_untold` in [indices.lyr](indices.lyr). A call with
-a `none` argument hands over what that option may hold, see `ask_empty_inputs` there.
+Entry type parameters get a crossing note ([sent.lyr](sent.lyr), checked again in `check_parameters` at unit end): generic wrappers like `both : t -> (t, t)` using `with keep v (get (), get ())` accept plain data and reject boxes (`unsupported effects`, or loans for non-returning ops; local-function params -> `unsupported`). For native monomorphization, settling `E` supplies entry type args (and unmentioned return params via `ask_untold` / `none` args via `ask_empty_inputs` in [indices.lyr](indices.lyr)) to [told.lyr](../generate/told.lyr); handler clause inputs use `type_open` ([arena.lyr](../syntax/arena.lyr)).
 
 ## In native code
 
-The functions behind `ANSWERS` are known where the handler is written, but which handler
-answers a request is not known before the program runs. S0 calls a function by its name.
-So the handler opens a link, a block of the machine that names the one around it, and
-each operation gets a function that looks for the innermost link which answers it:
+Handlers push a dynamic link chain rooted at word `36` (`link_call` dispatches handler ID; word `0` chains to enclosing link; state words follow):
 
 ```text
 let lr_ask := | (m : bytes) : (u32, u32, u32) -> (request_0 m (word_at m 36) (word_at m 36))
-
 let request_0 :=
   | (m : bytes) (top link : u32) : (u32, u32, u32) -> match link_call m link with
-    | 1 -> (
-      let _ := set_word m 36 (block_word m link 0);
-      let (status, value, second) := lr3_give m (block_word m link 3);
-      let _ := set_word m 36 top;
-      (status, value, second)
-    )
+    | 1 -> (let _ := set_word m 36 (block_word m link 0);
+            let (status, value, second) := lr3_give m (block_word m link 3);
+            let _ := set_word m 36 top; (status, value, second))
     | _ -> request_0 m top (block_word m link 0)
 ```
 
-Word 36 names the innermost link. Here 1 is the number of the only handler, and the
-link holds the `n` of `give` as its first own word. The inputs of a handler stand in the
-link, too, and what a clause gives for the rest replaces them. A clause takes memory from
-the provider around its handler, which the link names. A synchronous request with
-no work after `k` walks the links and calls the clause without allocating a frame.
-The handler gives its block back at the end, also after a failure.
-
-The link owns the inputs while the body runs. For a private handler a clause takes
-them and returns their replacements. A [pause](../generate/resumes.lyr)
-keeps the link with the clause's frame. On cancellation the clause drops
-its inputs and clears the call number. A helper such as `close_u4` then
-closes the empty link without dropping its owners again.
-
-The function of a request to the host has one more arm, for `0` in the place of the
-link: no handler is left, so it calls `host_time`. A program whose `main` may not ask
-the host has no such arm, since a handler answers there in any case.
-
-A request that never comes back leaves as a failure does, with the status 1:
-
-```text
-let request_0 :=
-  | (m : bytes) (top link v1 : u32) : (u32, u32, u32) -> match link_call m link with
-    | 1 -> request_left m link (0 + keep m 0 v1)
-    | _ -> request_0 m top (block_word m link 0) v1
-```
-
-So each step on the way drops what the computation holds, the newest first, and closes
-the links and arenas inside. `request_left` keeps the operation's inputs and
-names the link of the handler. Behind the computation of a handler, `left_past`
-compares that link with its own and goes on to leave if it is another one.
-Only then does it take the handler's inputs from the matching link. A
-[close on the way out](../.x/tests/effects/host/cleanup.lyr) may have changed them,
-as in EFF.HOST.078.
-An `attempt` passes requests on with `left_on` only where the generator
-knows that a request may come by. It keeps these operations in the set of
-[what a function may fail with](../generate/raised.lyr).
-
-`SETTLED` opens a link that answers nothing, around that of the handler. So a clause runs
-with word 36 at this link, and `LATER` puts a block on its list: the function by its
-number and the words that it holds. Each type of a handler with such work has a function
-`settle_N` that takes a value through a list, a block after the other. If the rest
-leaves, the list is dropped with its link. Such a request costs one block more until the
-handler ends, so a handler that only counts does better with an input as its state.
+Synchronous requests with no post-`k` work allocate no frame; clauses allocate from the handler's enclosing provider; links free on exit or failure. Private handlers move inputs into the clause (kept across [pauses](../generate/resumes.lyr); on cancellation the clause drops inputs and clears the call ID so helpers like `close_u4` skip double-drop). Host requests add a `0` arm calling e.g. `host_time` (omitted when `main` forbids the host). Non-returning requests unwind with status `1` via `request_left`, running cleanups/arenas until `left_past` matches its link and reads handler inputs (which [cleanup](../.x/tests/effects/host/cleanup.lyr) may have updated, EFF.HOST.078); `attempt` forwards them via `left_on` using [raised.lyr](../generate/raised.lyr). `SETTLED` installs an outer dummy link where `LATER` pushes continuation blocks run in LIFO order by `settle_N` (dropped on unwind; costs 1 block per request).
 
 ### Turns of a clause
 
-When a function on the list pauses, the frame retains the unstarted tail.
-The point number is 65542 plus the answer row index for either kind of pause.
-The row identifies the clause or the type of the work to resume.
-See [EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr).
+Pausing post-`k` functions retain their unstarted tail; pause point = `65542 + answer_row` ([EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr)).
 
-Each child can install a handler of its own. For a handler around several
-children, stateless answers can pause independently. With copyable inputs,
-one clause at a time takes the inputs. Other requests evaluate their
-arguments once and wait in arrival order, even across different operations.
-When the clause gives the next inputs to `k`, the oldest waiter can use
-them on its next turn. For example, in [EFF.HANDLE.877](../.x/tests/effects/handlers/requests.lyr)
-the two requests take 3 and 4 in turn, answer 4 and 6, and leave 5.
-
-Cancelling a clause before `k` leaves the previous inputs available.
-Effects that the clause has performed still stand. Cancelling a waiting
-request removes it and drops its arguments. See [EFF.HANDLE.884–885](../.x/tests/effects/handlers/meetings.lyr)
-for string cleanup and the order of evaluation.
-
-Children can also share a handler with a single box if every operation
-passes it on unchanged. In `| s (ask n k) -> (give_turn (); k s n)`,
-the only use of `s` is as the first argument to `k`. The
-[tree check](retained_inputs.lyr) looks for this direct return in each
-operation and rules out another binding of the same name. The handler
-keeps the box even if the answer itself pauses. The clause receives
-an empty slot, so its cleanup cannot destroy the box.
-
-When the whole group is cancelled, the body drops before the shared
-box. A handler private to a child can instead have its box in the
-active clause. Compare [EFF.HANDLE.890 and 891](../.x/tests/effects/handlers/owned.lyr).
-
-An operation can also replace the box after its last suspension:
-
-```text
-let replace : box u32 -> u32 -> box u32 / alloc :=
-  | old n -> match (with attempt (box n)) with
-    | ok fresh -> fresh
-    | err _    -> old
-
-let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
-  | s (ask n k) -> (give_turn (); k (replace s n) n)
-  | s x -> (x, s)
-```
-
-The clause has the real box. While it waits, cancellation takes back
-the box that entered this request. After `replace` takes it, the helper
-either drops the old box and returns a new one or returns the old box
-if allocation fails. The next request starts with what reached `k`.
-See [EFF.HANDLE.895–906](../.x/tests/effects/handlers/replacements.lyr).
-
-The input must be the first argument to a named helper in this position,
-with no other use of the name. The helper itself may pause before it
-consumes the box. In that case cancellation takes the input back from
-the helper. Its other locals drop before those of the clause. In
-[EFF.HANDLE.912](../.x/tests/effects/handlers/handoffs.lyr) the sibling
-fails and cleanup drops the helper's scratch box, the clause's guard
-and finally the handler's box.
-
-The helper can pass its first parameter on to another helper in the
-same position. In [EFF.HANDLE.917–918](../.x/tests/effects/handlers/chains.lyr),
-both calls have a suspended child. Only the first child takes the box.
-Cancellation must stop at the caller if its child is doing other work.
-
-The [generator](../generate/answer_boxes.lyr) checks one path of moves
-per clause, with at most one forwarding call per function and no cycle.
-Each suspension must either keep the first parameter live or pass it
-on at the recorded call. Cancellation follows those points, skipping
-tail calls that save no frame.
-
-A helper can produce a replacement before its caller pauses again.
-The answer can also pause, as in `k (replace s n) (give_turn (); n)`.
-For a box with a copyable payload the handler then keeps its last
-committed slot live until both arguments are ready. A successful call
-releases the old box only if it returns a different one. Cancellation
-unwinds the provisional value with the other locals and restores the
-previous input. In [EFF.HANDLE.927](../.x/tests/effects/handlers/pending.lyr)
-the loser computes 7, but the next request still starts with 3 and
-adds 5. This does not make the moved input available to the clause
-again. See EFF.HANDLE.938 and the
-[placement traces](../../tests/compiler/placement/futures.md).
-For a payload with owners, recovery still requires the original box
-in a saved binding. Its contents could otherwise have moved out.
-
-In generated code the link keeps its last inputs, a busy flag and both
-ends of the queue. A waiter uses the point of its answer row plus
-`generate_answer_limit`, separately from a pause inside the clause.
-The [queue analysis](../generate/queues.lyr) follows calls through helpers.
-Other owning inputs and non-returning operations on a shared pausing
-handler remain `unsupported`. A moved input may already have been
-destroyed, and a non-returning request cannot wait while it unwinds.
+- **Shared handlers across children**: stateless answers pause independently. Copyable-input handlers serialize clauses (waiters evaluate args once, queue in FIFO order across ops, and wake on `k`; [EFF.HANDLE.877](../.x/tests/effects/handlers/requests.lyr)). Cancelling a clause before `k` restores prior inputs (keeping performed effects); cancelling a waiter drops its args ([EFF.HANDLE.884–885](../.x/tests/effects/handlers/meetings.lyr)).
+- **Shared single-box handlers**: allowed if every op either passes the box directly unchanged as `k`'s first arg ([retained_inputs.lyr](retained_inputs.lyr); handler retains box across pauses, clause gets empty slot; whole-group cancel drops body before box vs private handler in [EFF.HANDLE.890–891](../.x/tests/effects/handlers/owned.lyr)) or replaces it via a named helper taking it as sole first arg (`k (replace s n) n`; [EFF.HANDLE.895–906](../.x/tests/effects/handlers/replacements.lyr)). Helpers may pause before consuming or chain to another helper in position 1; cancellation reclaims the box and drops helper scratch locals before clause locals ([EFF.HANDLE.912](../.x/tests/effects/handlers/handoffs.lyr), [917–918](../.x/tests/effects/handlers/chains.lyr)).
+- **Codegen & limits**: [answer_boxes.lyr](../generate/answer_boxes.lyr) allows one acyclic forwarding path per clause (skipping tail calls with no saved frame on cancellation). A helper may produce a replacement before its caller pauses again, and the answer may also pause (`k (replace s n) (give_turn (); n)`): for a copyable payload the handler keeps its last committed slot live until both arguments are ready, releasing the old box on success only if replaced, and unwinding the provisional value with other locals while restoring the prior input on cancellation ([EFF.HANDLE.927](../.x/tests/effects/handlers/pending.lyr): loser computes 7, next request still starts with 3 and adds 5). The moved input stays unavailable to the clause (`EFF.HANDLE.938`, [placement traces](../../tests/compiler/placement/futures.md)). For a payload with owners, recovery still requires the original box in a saved binding so its contents cannot have moved out. Links store last inputs, busy flag, and queue ends; waiter point = `answer_row + generate_answer_limit` ([queues.lyr](../generate/queues.lyr)). Other owning inputs and non-returning ops on shared pausing handlers remain `unsupported`.

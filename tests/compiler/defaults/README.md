@@ -1,664 +1,131 @@
 # Construction scenario replay
 
-Suite 39 checks the [construction scenarios](../../../lyren/.x/tests/defaults.jsonl)
-with the [next-dialect checker](../../../lyren/elaborate/) and runs them
-in the [reference evaluator](../../../lyren/interpret/), in the shape of
-the [guard replay](../guards/README.md). [replay.lyr](replay.lyr) builds the
-parse filter, the checker's two filters and the evaluator's two. All
-but the first load the parse filter's tree image instead of parsing. For every
-[scenario program](../../../lyren/.x/tests/defaults/) and every
-[adjacent program](cases/) the [request filter](request.lyr) writes `I`
-and copies the fixture bytes to the parser in chunks of up to 65536 bytes.
-The checker reads the image with request `C`. For each accepted scenario program,
-request `E` of the settling filter then writes the resolutions of its `default`
-calls. The [full observation program](observe.lyr) runs the evaluator
-on request `L` with that image and those resolutions, piping its binary
-trace to the observer through [`process.pipe`](../../../lyren/std/next/process.md).
-A separate comparator reads those verdicts and runs, the rows, the adjacent
-[cases.jsonl](cases.jsonl) and the programs. Its listing must
-match [rows.txt](rows.txt). The [pinned programs](#pinned-cases) are
-listed the same way and must match [pins.txt](pins.txt).
+Suite 39 replays [defaults.jsonl](../../../lyren/.x/tests/defaults.jsonl) through the [next-dialect checker](../../../lyren/elaborate/) and [reference evaluator](../../../lyren/interpret/) (modeled on [guards replay](../guards/README.md)). [replay.lyr](replay.lyr) builds the parse filter, two checker filters, and two evaluator filters (all but the first read the parse tree image). For every [scenario](../../../lyren/.x/tests/defaults/) and [adjacent](cases/) program, [request.lyr](request.lyr) prefixes `I` and copies bytes in `≤ 65536`-byte chunks to the parser; the checker reads `C`; accepted scenarios run settling `E` for `default` resolutions; [observe.lyr](observe.lyr) runs evaluator `L` and pipes its binary trace via [`process.pipe`](../../../lyren/std/next/process.md) to the observer. A comparator matches verdicts, runs, JSONL rows ([cases.jsonl](cases.jsonl)), and programs against [rows.txt](rows.txt), and [pinned programs](#pinned-cases) against [pins.txt](pins.txt).
 
-For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), the entire
-[comparator](check.lyr) runs as a full Lyren program. It reads from
-[standard input](../../../lyren/std/next/host.md) up to 196608 bytes,
-probing for one more byte at the limit. It prints the listing as it goes,
-including the id before a failing verdict, and exits with status 1 on a
-comparison failure. The S0 suite driver builds it from the same parser and
-checker as the fixtures, [generator request P](../../../lyren/generate/program.md),
-the host runtime, a wide binder and the process linker. The comparator no
-longer links the parser or the shared guard reader.
+## Full-Lyren pipeline and drivers
 
-The driver builds the request filter first. Its `--unit NAME` writes
-`I`, the comparison, list and host modules, then the rest of each program.
-`check` adds the [row reader](fields/fields.lyr). The other three use
-time and process. The observer and controls import the observation plan
-and [settling helper](stages/stages.lyr). Both `controls` and `groups`
-import the [binary request checks](probes/probes.lyr) and the
-[seed controls](seed.lyr). Only `groups` imports the
-[destruction table](traces/traces.lyr).
-The filter closes each package source with its module header. An unknown
-name fails before the first byte. A failed read stops the build before
-the parser can consume a partial unit.
+For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), [check.lyr](check.lyr) runs as a standalone full-Lyren program reading [standard input](../../../lyren/std/next/host.md) up to `196608` bytes (probing 1 byte past the limit), printing the listing incrementally (including the id before a failing verdict), and exiting `1` on mismatch. S0 builds it via [generator request P](../../../lyren/generate/program.md), host runtime, wide binder, and process linker.
 
-The request filter and observer share the [build pipeline](pipeline.lyr).
-The driver uses `request --generate DIR/ observe` for the observer, then
-`observe --generate DIR/ NAME` for `check`, `controls` and `groups`. The
-pipeline stages the complete parser input and pipes the tree to the checker.
-It stages both settling requests in `defaults-settle.in` before starting
-the consumer. A failed tree read can leave the header and checked image
-in the file. Check the writer's status before using it, even if the settler
-would accept just that prefix. Only the request filter itself needs the
-native writer for these inputs.
+- **Unit assembly (`request.lyr`)**: `--unit NAME` writes `I`, `cmp`/`list`/`host`, then program-specific modules (`check` adds [fields.lyr](fields/fields.lyr); the others use `time` and `process`; `observe`/`controls` import `plan` and [stages.lyr](stages/stages.lyr); `controls`/`groups` import [probes.lyr](probes/probes.lyr) and [seed.lyr](seed.lyr); `groups` imports [traces.lyr](traces/traces.lyr)). Each source closes with its module header; unknown names or read errors fail before partial output.
+- **Generation & binding ([pipeline.lyr](pipeline.lyr))**: `request --generate DIR/ observe` builds `observe`; `observe --generate DIR/ NAME` builds `check`, `controls`, and `groups`. Both stage `defaults-settle.in` (checking writer exit status before starting settler), require exact `accepted\n`, stage `request P TABLE SOLUTIONS` (`P`, `0x18` = 16 MiB, tree, table, solutions; only `request` itself uses the seed writer in [replay.lyr](replay.lyr) and must [replay all five inputs](listings.md#seed-inputs)), and bind only on zero exit with empty stderr. `--bind DIR/` pipes `request --runtime PATH` (runtime + `\n` + source, even if runtime ends in `\n`) into the wide binder. [probes.lyr](probes/probes.lyr) verifies copy controls on a `65538`-byte tree ending in `NUL` + `LF` and missing/directory read errors.
+- **Fixture observation ([groups.lyr](groups.lyr), [observe.lyr](observe.lyr))**: `observe --scenario DIR/ ID` and `--adjacent DIR/ ID` save `defaults-image` and `next-checked`, stage `C` (checked image + tree via [`env.std.fs`](../../../lyren/std/fs/README.md)) in `defaults-settle.in` (avoiding broken pipes when [settle.lyr](../../../lyren/elaborate/settle.lyr) exits early with no deferred checks; tested with exit `37` producer and exit `41` settler after [other_path](cases/other_path.lyr)), and for accepted scenarios run `E` -> `defaults-solved` and `L` -> observer. [plan.lyr](plan/plan.lyr) (`env.plan`) enforces nonempty `≤ 256`-byte verdicts ending in a single `LF` and runs only on exact `accepted\n` (rejecting `accepted!`, extended lines, or two lines). `--check` prints verdict, `--run` runs `L`, `--destroy` runs [`D`](../../../lyren/interpret/README.md), and `--trace` checks then runs `D` on exact acceptance (see [checking destruction](pins.md#checking-destruction)).
+- **Batching & pins**: `compare rows|cases|pins` prints ids in replay order; `groups DIR/ --input` collects verdicts/runs, both JSONL files, and sources via `request --copy` (up to 16 paths/batch reusing one buffer; stops on unreadable path). `groups DIR/` checks `pins` (`1..65536` bytes, whitespace-separated; fails at `0` or `65537` bytes, preserving child statuses like `37` or `143` sequentially due to shared image files). [`controls --pins DIR/`](listings.md#pin-collection) stages `DIR/defaults-pins.out` and verifies against [pins.txt](pins.txt).
 
-The [copy controls](probes/probes.lyr) exercise each form with a
-65538-byte tree ending in NUL and LF. They check the exact bytes after
-the first full chunk on both stdin and the file, and check the partial
-output and nonzero status for a missing tree or a read from the suite
-directory. A read error must not act as an empty tree.
+## Replay and comparison rules
 
-The same four builds use `request P TABLE SOLUTIONS` with the tree on
-stdin. The filter writes `P`, the byte 0x18 (16 MiB), the tree, its
-declaration table and the checker's solutions. Only the request filter
-itself uses the seed writer in [replay.lyr](replay.lyr). The driver
-checks the exit status and stderr before passing the bytes to the generator.
-Once linked, the filter must [replay all five inputs](listings.md#seed-inputs)
-before the observer build can reuse the generator and binder files.
+For each row, the comparator matches `expect` against the program whose first line names that id:
 
-All four builds require exactly `accepted` followed by LF. The pipeline
-collects declarations and stages request `P` before starting the generator.
-The driver binds the generated source only on a zero exit with empty
-stderr. A failed generator can still have written a partial source.
-
-For the observer, the driver runs `request --bind DIR/`. For the other
-three programs it runs `observe --bind DIR/`. Both take the generated
-source on stdin. They pipe `request --runtime PATH` into the wide binder.
-The filter writes the runtime, one LF and the source, even when the
-runtime ends in LF. A failed copy or binder prevents linking, even if
-the other stage succeeds. Only the initial build needs the native
-`append_files` to join the runtime and generated source.
-
-The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
-`observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
-The program writes the tree to `defaults-image` and the checked
-image to `next-checked` under that directory. The first `C` request carries
-the tree. The second carries the checked image followed by the same tree,
-read in chunks through [`env.std.fs`](../../../lyren/std/fs/README.md).
-The observer writes the second request to `defaults-settle.in` and
-waits for the writer to succeed before starting the settling filter.
-Both images remain available for request `E`, which reuses that file.
-
-With no deferred checks, [the settler](../../../lyren/elaborate/settle.lyr)
-can exit after the checked image. On a pipe, the writer can then get a
-broken pipe when it sends the tree. The pin controls check both staged
-requests byte for byte. They compare `E` after the last destruction
-trace, then `C` after [other_path](cases/other_path.lyr), whose verdict
-needs no tree. A failed writer always stops the request. Two fixed shell
-commands simulate a producer that writes a usable line before exiting 37
-and a settler that prints a partial verdict before exiting 41. Neither
-output may pass as a verdict. The second request must leave exactly
-one byte, even after the longer first request.
-
-For an accepted scenario or pin, the same program runs the evaluator.
-Request `E` takes the checked
-image and tree, in that order. The settling filter writes its solutions
-to `defaults-solved`. Request `L` takes the tree and those solutions. The
-request filter, evaluator and observer form one pipeline. Failure of
-any stage fails the fixture.
-
-The full program imports the [observation plan](plan/plan.lyr) as
-`env.plan`. It captures the verdict and rejects an empty reply or one
-longer than 256 bytes. The plan requires exactly one LF at the end of
-a nonempty verdict. An LF alone reports an empty verdict. A single
-byte other than LF reports a malformed reply, even if the next byte
-outside the given length is LF. Only the complete line `accepted` followed
-by LF permits a run. Previously a reply of `accepted!` without LF lost
-the last byte and ran the fixture. The controls check this reply, an
-extended acceptance with LF and a reply containing two lines. The
-driver appends the whole line only after success. `observe --check DIR/`
-prints the verdict. On the saved image, `observe --run DIR/` uses request
-L and `observe --destroy DIR/` uses [D](../../../lyren/interpret/README.md).
-After the pin listing matches, `observe --trace DIR/` checks the source,
-prints the verdict and runs D only after exact acceptance. The group
-checks both lines including declaration names in destruction order.
-See the [standalone and refusal controls](pins.md#checking-destruction).
-
-With one argument, `rows`, `cases` or `pins`, the comparator writes that
-group's fixture ids in replay order. With no argument the comparator
-reads the stream produced by `groups DIR/ --input`. The group program
-asks for `rows` and `cases` once each. It writes the verdicts and runs,
-then both JSONL files, then the sources in the original group order.
-The request filter's `--copy` mode reads stdin or copies the paths in its
-arguments in order, without a prefix or an extra newline. The group
-program passes up to 16 source paths at once. The filter reuses one
-buffer across files so the arena need only hold one chunk at a time.
-An unreadable path stops the batch before any later file is read.
-The comparator looks up sources by id, so it cannot detect reordering.
-The copy control checks the bytes from a full batch of 16 paths and the
-next single path separately, with spaces and line breaks between ids.
-
-`groups DIR/` reads `pins` and checks the pinned fixtures in order.
-Spaces and line breaks separate names. An empty list or one longer
-than 65536 bytes fails. The group controls pass completed process
-results to the same reader at 0, 65536 and 65537 bytes. A failed child
-must keep its status even with a usable list (37) or no output (143).
-The program waits for each child before starting
-the next one because the filters share image files.
-[`controls --pins DIR/`](listings.md#pin-collection) stages the result in
-`DIR/defaults-pins.out` and verifies it against `pins.txt`. The driver checks
-the status, stderr and both listings. A pin list containing only
-separators produces no lines and fails the comparison with `pins.txt`.
-
-For each row the replay reads `expect`, finds the program whose first
-line names that id and lists the verdict. The fixture lists supply no
-expected answers.
-
-- The verdict's word must equal the status. A recovered tree, a missing
-  feature and an exhausted limit never pass as a rejection.
-- An accepted scenario row must also complete its run. The
-  [observer](../../../lyren/interpret/observe.lyr) prints `entries` and a
-  decimal guard count. The comparator requires at least one digit and
-  checks the whole count up to a space or the end of the line. It shows
-  the run whole, as in `direct accepted entries 0 body - drops end value
-  retry_count 3`: `main` returned a `retry_count` that holds 3, and it was
-  dropped once after `main` ended. A run that logged lists its entries
-  after `logs`, as row order's `logs a,c,b,d`.
-- A scenario row states its observation in words, which the replay does
-  not parse. The listing keeps the rule of each verdict and each run, so
-  rows.txt pins them, and each rejected row has an accepted neighbor below
-  that differs in one place.
-- An adjacent case names the rule of its rejection in `rule` and the
-  missing feature of an unsupported program in `feature`. Supply exactly
-  one nonempty detail for these cases. Swapping keys used to leave the
-  entire listing unchanged, even for `byte` and `generalized`. Adjacent cases
-  are only checked. An accepted adjacent verdict ends at `accepted`.
-  A rejection or unsupported verdict uses a space before the detail.
-  The standalone comparator used to accept `rejected@type@39` and
-  `accepted type@39` even though both changed the final listing.
-- A scenario can leave the rule unspecified. The checker still has to
-  name it. For example, the row for `apply_scalar` requires a rejection,
-  and the listing records `rejected type`. A bare `rejected` or
-  `rejected @39` has no rule to record and fails the comparison.
-- The listing omits offsets. If a rule or feature ends in `@`, the
-  [checker](../../../lyren/elaborate/report.lyr) supplies a decimal
-  offset after it. The comparator accepts a bare rule, `type@0` and
-  `type@39` followed by a space and a reason. It rejects `type@`,
-  `type@x` and `type@4x` before printing the rule. A bare rule or
-  feature must end the line. A space in `type 39`, `type @39` or
-  `type scope@39` used to hide the rest of the verdict.
-- A row without a program is listed as pending, and a program without
-  a row fails the replay. The full module counts lines beginning with
-  `// row ` followed by at least one byte. It looks for the whole id up to
-  a colon, space or line end, independently of fixture order. A marker in
-  the middle of a line does not open a fixture.
-  Each matched id can claim a fixture only once. Comparing totals alone
-  let a second row for `x` mask an unclaimed fixture for `xy`, or even
-  a second header for `x`. Both inputs must fail after the second verdict,
-  including when a pending row separates the two claims.
-  Each fixture also requires exactly one verdict. A second line for
-  the same id fails even if both agree. Taking only the first line
-  previously let a later acceptance of `byte` go unnoticed after its
-  expected rejection. A longer id with the same prefix stays distinct.
-  Every nonempty verdict line must belong to a fixture. The comparator
-  indexes [line spans](listings.md#indexing-the-input) before matching
-  the fixtures, then checks the count. A pending row cannot consume a verdict.
-  Blank lines before the rows do not count. The [observer](observe.lyr)
-  separates the id from the verdict with a space. A colon can follow the
-  id on a source header such as `// row x: example`, but `x:accepted`
-  cannot supply the verdict for `x`.
-
-In `controls --suite` the comparator receives [`--catalog`](listings.md#fixture-groups)
-for the collected input. Each nonblank row must supply exactly one nonempty
-`scenario` or `neighbor`. Without this check, deleting `neighbor` from `byte`
-still prints `byte rejected type` and skips the link to `scalar`.
-Before printing the listing the comparator checks each `neighbor`
-against a whole scenario id. The scenario can be pending. For instance,
-`logged_entry` points to `effects`. Another adjacent id cannot serve as
-the target. Run the comparator without arguments for a subset that can
-omit the referenced scenario.
+- **Statuses & runs**: verdict word must equal status (recovered trees, missing features, and limits never match `rejected`). Accepted scenario runs must complete with `entries <digits>` from [observe.lyr](../../../lyren/interpret/observe.lyr) (e.g., `direct accepted entries 0 body - drops end value retry_count 3`, plus `logs a,c,b,d` when logging). Scenario text stays unparsed; [rows.txt](rows.txt) pins rule and run.
+- **Rules, features & offsets**: adjacent cases supply exactly one nonempty `rule` (rejected) or `feature` (unsupported) and are check-only (`accepted` ends the line; `rejected`/`unsupported` take space + detail, rejecting `rejected@type@39` or `accepted type@39`). Scenarios without a rule still require the checker to name one (e.g., `apply_scalar` -> `rejected type`, rejecting bare `rejected` or `rejected @39`). Offsets from [report.lyr](../../../lyren/elaborate/report.lyr) (`type@0`, `type@39` + space + reason) are stripped; bare rules must end the line (rejecting `type@`, `type@x`, `type@4x`, `type 39`, `type @39`, `type scope@39`).
+- **Headers, uniqueness & catalog**: `// row <id>` starts a fixture only at line start (up to `:`, space, or EOL; empty ids and `x:accepted` verdicts fail). Each fixture claims one row and one verdict (duplicates fail even if matching or separated by a pending row; prefixes stay distinct; [line spans](listings.md#indexing-the-input) ensure no stray verdicts or unclaimed programs). Pending rows have no program and consume no verdict. Under `controls --suite`, [`--catalog`](listings.md#fixture-groups) requires every nonblank row to have exactly one nonempty `scenario` or `neighbor`, and every `neighbor` must name a whole scenario id (possibly pending, e.g., `logged_entry` -> `effects`, never another adjacent id).
 
 ## Adjacent cases
 
-| Case | Next to | Shows |
-| --- | --- | --- |
-| [config_value](cases/config_value.lyr) | order | Forward a bound record by position. |
-| [config_inline](cases/config_inline.lyr) | order | Pass the same constructor directly. |
-| [ordered](cases/ordered.lyr) | order | Same-name fields require explicit labels. |
-| [reversed](cases/reversed.lyr) | order | Swapping two u32 fields fails. |
-| [bare_names](cases/bare_names.lyr) | order | Positional names cannot fill labeled fields. |
-| [compact](cases/compact.lyr) | direct | Both constructor clauses work on one line. |
-| [edge](cases/edge.lyr) | range | 255 still fits the u8 constructor. |
-| [byte](cases/byte.lyr) | scalar | `u8 256` is rejected as a type. |
-| [kept](cases/kept.lyr) | apply_scalar | The u8 value itself can be used. |
-| [representation](cases/representation.lyr) | plain | A plain `new u8` still takes a u8. |
-| [unit_entry](cases/unit_entry.lyr) | bypass | A unit-only type still takes `()`. |
-| [distinct](cases/distinct.lyr) | duplicate | A unit entry and a bool entry coexist. |
-| [identity](cases/identity.lyr) | alias | Another `new u8` with the same clauses is another type. |
-| [twin](cases/twin.lyr) | literal | A bare numeral cannot choose between u8 and u32 inputs. |
-| [marked](cases/marked.lyr) | literal | `u8 7` names its type and selects the u8 input. |
-| [body](cases/body.lyr) | direct | A constructor body of 300 does not fit u8. |
-| [widen](cases/widen.lyr) | scalar | The u8 that `u8 3` gives is not returned as a u32. |
-| [unimported](cases/unimported.lyr) | generic | Without its import `default` is an unknown name. |
-| [no_entry](cases/no_entry.lyr) | generic | A plain `new u8` has no unit entry, so no default. |
-| [no_zero](cases/no_zero.lyr) | unknown | `u32` has no implicit zero. |
-| [optional](cases/optional.lyr) | generic | `some (default ())` at `option retry_count` resolves after the call. |
-| [through_alias](cases/through_alias.lyr) | generic | An alias leads `default ()` to the same unit entry. |
-| [argument](cases/argument.lyr) | generic | `default 5` is rejected, since default takes unit. |
-| [generalized](cases/generalized.lyr) | unknown | A function that leaves the target open needs generalization: unsupported. |
-| [logged_entry](cases/logged_entry.lyr) | effects | A result annotation fixes the target before the body, so the call resolves where it stands and the entry's log falls within `main`'s `/ log`. |
-| [logged_signature](cases/logged_signature.lyr) | effects | The signature of `main` fixes the target before the body too, and its `/ log` admits the entry's log. |
-| [logged_later](cases/logged_later.lyr) | effects | A logging entry whose target only a later argument fixes, after the call: unsupported. |
-| [other_path](cases/other_path.lyr) | generic | The unit has no module `env.std.random`: an unsupported import. |
-| [awaited](cases/awaited.lyr) | generic | A value read with `.await` is checked, not imported: a top-level await is an effect. |
-| [calm](cases/calm.lyr) | guard | A pure unit entry may run in a guard. |
-| [reused](cases/reused.lyr) | owned | One default value passed twice is a second use of a moved value. |
-| [logged_argument](cases/logged_argument.lyr) | effects | An argument fixes the target at the call, so the entry's log belongs to `main`. |
-| [silent_bound](cases/silent_bound.lyr) | effects | A bound without `log` rejects that log. |
-| [filled](cases/filled.lyr) | missing | `coord ()` with an initializer for every field. |
-| [supplied](cases/supplied.lyr) | missing | Giving the required field explicitly. |
-| [earlier](cases/earlier.lyr) | cycle | An initializer reads the field before it. |
-| [unknown_label](cases/unknown_label.lyr) | missing | A label the record does not declare. |
-| [twice_given](cases/twice_given.lyr) | missing | One field given twice. |
-| [wrong_field](cases/wrong_field.lyr) | missing | A `bool` for a `u32` field. |
-| [self_read](cases/self_read.lyr) | cycle | An initializer that reads its own field. |
-| [untyped_field](cases/untyped_field.lyr) | cycle | Fields whose initializers give their types. |
-| [moved_field](cases/moved_field.lyr) | cycle | An initializer that moves an earlier `handle` field away. |
-| [suppressed](cases/suppressed.lyr) | override | An explicit field skips its logging initializer under `/ fail`. |
-| [initialized](cases/initialized.lyr) | override | An omitted field runs it, so `/ fail` rejects the log. |
-| [rolled](cases/rolled.lyr) | override | An omitted seed runs the random initializer, outside `/ log`. |
-| [record_required](cases/record_required.lyr) | derive | A record with a required field has no default. |
-| [record_logged](cases/record_logged.lyr) | derive | A default record's logging initializer runs at the call, outside `/ fail`. |
-| [record_target](cases/record_target.lyr) | derive | A record whose fields all have initializers is a default target. |
+| Next to | Cases and behavior |
+| --- | --- |
+| `order` | [config_value](cases/config_value.lyr) (forward bound record by position), [config_inline](cases/config_inline.lyr) (direct constructor), [ordered](cases/ordered.lyr) (same-name fields need explicit labels), [reversed](cases/reversed.lyr) (swapping `u32` fields fails), [bare_names](cases/bare_names.lyr) (positional names fail labeled fields). |
+| `direct` / `range` / `plain` | [compact](cases/compact.lyr) (both clauses on one line), [body](cases/body.lyr) (`300` fails `u8`); [edge](cases/edge.lyr) (`255` fits `u8`); [representation](cases/representation.lyr) (plain `new u8` takes `u8`). |
+| `scalar` / `apply_scalar` | [byte](cases/byte.lyr) (`u8 256` rejected as type), [widen](cases/widen.lyr) (`u8 3` not returned as `u32`); [kept](cases/kept.lyr) (`u8` value usable). |
+| `bypass` / `duplicate` / `alias` | [unit_entry](cases/unit_entry.lyr) (unit-only takes `()`); [distinct](cases/distinct.lyr) (unit + `bool` entries coexist); [identity](cases/identity.lyr) (second `new u8` is distinct type). |
+| `literal` / `guard` / `owned` | [twin](cases/twin.lyr) (bare numeral ambiguous between `u8`/`u32`), [marked](cases/marked.lyr) (`u8 7` selects `u8`); [calm](cases/calm.lyr) (pure unit entry allowed in guard); [reused](cases/reused.lyr) (default value moved twice). |
+| `generic` / `unknown` | [unimported](cases/unimported.lyr) (unimported `default` unknown), [no_entry](cases/no_entry.lyr) (plain `new u8` has no default), [optional](cases/optional.lyr) (`some (default ())` resolves at `option retry_count`), [through_alias](cases/through_alias.lyr) (alias reaches unit entry), [argument](cases/argument.lyr) (`default 5` rejected), [other_path](cases/other_path.lyr) (`env.std.random` unsupported import), [awaited](cases/awaited.lyr) (top-level `.await` effect); [no_zero](cases/no_zero.lyr) (`u32` has no zero), [generalized](cases/generalized.lyr) (open target needs generalization: unsupported). |
+| `effects` | [logged_entry](cases/logged_entry.lyr) (result annotation fixes target under `/ log`), [logged_signature](cases/logged_signature.lyr) (`main` signature fixes target), [logged_later](cases/logged_later.lyr) (later-fixed logging entry: unsupported), [logged_argument](cases/logged_argument.lyr) (argument fixes target), [silent_bound](cases/silent_bound.lyr) (bound without `log` rejects log). |
+| `missing` / `cycle` | [filled](cases/filled.lyr) (`coord ()` all defaulted), [supplied](cases/supplied.lyr) (explicit required field), [unknown_label](cases/unknown_label.lyr), [twice_given](cases/twice_given.lyr), [wrong_field](cases/wrong_field.lyr) (`bool` for `u32`); [earlier](cases/earlier.lyr) (reads earlier field), [self_read](cases/self_read.lyr) (reads own field), [untyped_field](cases/untyped_field.lyr) (initializer types fields), [moved_field](cases/moved_field.lyr) (moves earlier `handle`). |
+| `override` / `derive` | [suppressed](cases/suppressed.lyr) (explicit skips logging initializer under `/ fail`), [initialized](cases/initialized.lyr) (omitted runs log, rejected by `/ fail`), [rolled](cases/rolled.lyr) (omitted seed runs random outside `/ log`); [record_required](cases/record_required.lyr) (required field has no default), [record_logged](cases/record_logged.lyr) (default log runs at call outside `/ fail`), [record_target](cases/record_target.lyr) (all-defaulted record is default target). |
 
 ## Pinned cases
 
-See the [pinned construction cases](pins.md) for the behavior of each
-program and its neighboring scenario.
-
-cases.jsonl takes no new rows, since new test data stays out of JSONL.
-A pinned program in [pins/](pins/) has no expect field. Its line in
-pins.txt states the whole observation instead: the checker's verdict
-with its offset and, once the checker accepts the program, the
-evaluator's run, as a scenario row shows it.
-[Suite 70](../soundness/corpora.lyr) also compares the native log and
-result with the evaluator for programs in this directory. Check both
-suites when adding a pin.
+See [pins.md](pins.md) for per-pin behavior. [cases.jsonl](cases.jsonl) takes no new rows; pins in [pins/](pins/) omit `expect` and pin full verdicts with offsets and runs in [pins.txt](pins.txt). [Suite 70](../soundness/corpora.lyr) also compares native logs/results with the evaluator for [pins/](pins/).
 
 ## Controls
 
-[controls.lyr](controls.lyr) runs the comparator as a child through
-[`env.std.process`](../../../lyren/std/next/process.md). The suite builds
-the programs with the same tools. Each control checks the exit status
-and the entire output, and the driver requires empty error output on success.
-With just the comparator path, the program stops after the controls.
-An input path adds the real replay. A third path selects the request filter.
-Suite 39 uses `controls --suite DIR/` to find these tools in the build
-directory. It runs `groups DIR/ --input` into `DIR/defaults-input` first.
-If the group fails, the program returns its status without comparing
-the incomplete file. A signal that terminates the group becomes 128
-plus the signal number. The group passes through the status of each
-fixture and copy command, including signals. A host error without a
-child status gives 1 and names the command that could not run.
-The driver reports this status under
-`defaults replay failed`. It also rejects unexpected stderr when the
-program exits successfully, even if every row matches.
+[controls.lyr](controls.lyr) runs the comparator via [`env.std.process`](../../../lyren/std/next/process.md), checking exit status, exact output, and empty stderr on success (standalone controls need no writable directory). Args: comparator only -> controls only; + input -> replay; + request filter -> binary checks; `--suite DIR/` runs `groups DIR/ --input` -> `DIR/defaults-input`, `groups DIR/ --controls` (`--copies` and [duplicate field controls](listings.md#duplicate-fields)), verifies `rows.txt` via [listing verifier](listings.md), runs `groups DIR/ --destruction`, and checks bind/settling/link refusals (looped to stay under [arena.lyr](../../../lyren/generate/arena.lyr)). Signal exits become `128 + sig`; host errors exit `1` naming the command; `defaults replay failed` reports failure.
 
-For `E`, `L` and `D`, omitting the second file must fail with no output.
-An empty second file must preserve the first part, including a NUL byte.
-For `C`, `E`, `L` and `D`, an unreadable second file fails after the
-request byte and the entire first part. Callers must check the status.
-For `P`, a missing or extra argument fails before the first byte.
-The same holds for `--unit request`, which cannot assemble itself.
-Two empty files leave the two header bytes and the entire tree.
-The controls also check the single-input parser and checker requests
-`I` and `C` with a NUL inside the input.
-
-After collecting the input, `--suite` runs `groups DIR/ --controls` and
-requires a quiet zero exit before checking the rows. This runs the
-`--copies` checks and the [duplicate field controls](listings.md#duplicate-fields).
-After verifying the pin listing, the controls run `groups DIR/ --destruction`.
-The group checks the final solve request and the early settler request.
-After a quiet success the controls check both bind pipelines and failed
-settling stages. Running the scenario link refusals in a loop keeps the
-controls below the [generator limit](../../../lyren/generate/arena.lyr).
-The group runner stages a sample through
-`request --copy` in `DIR/defaults-sample`. A NUL and LF follow the
-first 65536 bytes. Copying this file twice with an empty file between
-must return two complete copies. Joining it to a program containing a
-NUL with `--runtime` must preserve the final LF and add one more LF.
-With an empty runtime and the long sample as the generated program,
-the separator must come first and both chunks of the program must follow.
-The controls stage a second, shorter sample containing a different NUL
-sequence. Paired `C`, `E`, `L` and `D` requests must place it after the
-input. For `P` the long table goes between the input and the shorter
-solutions. Exchanging the files keeps the total byte count unchanged.
-A path below the regular sample file cannot open. The controls require
-exit 1 and the exact file diagnostic on stderr. A failed table read
-leaves only the generator header and tree. A failed solutions read also
-leaves the table. A failed batch copy stops before its last file, and a
-missing runtime leaves no output at all. The [stream checks](listings.md)
-keep stderr separate from these binary prefixes.
-
-The standalone controls need no writable directory.
-
-Once the controls pass, the program feeds the input file to the comparator.
-In suite mode the [listing verifier](listings.md) compares the result
-with rows.txt before the controls print it. The native driver still checks
-both captured listings independently.
-The program writes the listing to stdout
-on success or sends the partial listing to stderr on failure, so the log
-includes the failing row and reason. The final replay preserves the
-comparator's nonzero exit status, including 128 plus the signal number.
-A host error without a status still gives 1. The controls exercise
-status 37 and signal status 143 separately from ordinary mismatches.
-The inputs distinguish a pending row from a missing verdict and a
-checked neighbor from a scenario with a missing or completed run.
-The adjacent controls change the observed rule of `byte` or omit it.
-For `generalized` they substitute another feature or report a rejection
-in place of an unsupported feature. Each must fail on the named row
-with the expected reason.
-They also check ids with a shared prefix, repeated headers and reordered
-fixtures with a marker in the middle of a line. In the input of exactly
-196608 bytes, the last byte completes the fixture id. Dropping it would
-leave the row pending. Adding a newline must fail before any row prints.
-
-A quoted word such as `"status"` used as a value before the key does not
-select the field. A key needs a following colon. Spaces, tabs and CR
-can surround that colon. LF still ends the row.
-A missing key gives the empty span. An empty verdict word cannot match
-a missing or empty status, even if the rule agrees. An empty header id
-also cannot claim a row with a missing or empty id.
-A number in place of the string,
-a backslash or a missing closing quote fails the replay on that row.
-The escape controls put a pending row first. An escaped id leaves only
-that row before the diagnostic. An escaped status or rule also leaves
-the current id and its following space.
-
-Each of these changes made the comparison fail.
-
-- Leaving only the id on a verdict line, even when the next line spells
-  the expected verdict: `verdict: differs from the status`. The full program repeats
-  the [native bare id input](../native/checker.lyr) and requires both
-  exit status 1 and that exact diagnostic after the id.
-
-- Expecting `rejected` for case edge: `verdict: differs from the status`.
-- Expecting rule `ownership` for case byte: `verdict: names another rule`.
-- The checker from before constructor clauses: row direct is
-  `unsupported type`, rows scalar and plain are `rejected scope` at
-  `u8`, and row range is `unsupported type`.
-- A run of row direct that stops at `unsupported 4@0`: `run: did not
-  complete`.
-- The evaluator from before constructor clauses: row direct reports
-  `value other` and row scalar `unsupported 1@63`.
-- The checker from before the generic default: rows generic and unknown
-  are `unsupported expression` at the import, `verdict: differs from the
-  status`.
-- Row generic run without its resolutions stops at `unsupported 1@238`,
-  the name `default`: `run: did not complete`.
-- Expecting feature `import` for case generalized: `verdict: names
-  another rule`.
-- The checker that resolves every default call at the end of its
-  declaration: row guard is `unsupported effects`, `verdict: differs from
-  the status`.
-- The checker from before records: rows missing and cycle are
-  `unsupported expression` at the record, `verdict: differs from the
-  status`.
-- The evaluator from before records: row depend stops at
-  `unsupported 1@73`, `run: did not complete`. Row order run with
-  request `R` lacks `logs a,c,b,d` and differs from rows.txt.
-- The checker whose default needs a unit entry: row derive is
-  `rejected type`, `verdict: differs from the status`.
-- The checker whose selected constructor clause adds no effects to the
-  call: every row and case still passes, while pin concealed is accepted
-  and its run logs `made`, so the listing differs from pins.txt.
-- The checker without the recursion test of a default call: pin
-  self_looped is `accepted`, and its run stops at `limit 7@305`.
-- The one that leaves every default unsupported whose entry may diverge,
-  and the one that never lowers the count of recursive uses when a check
-  ends: pin diverged is `unsupported recursion@479`.
-- The checker that never rejects a default taken while the clauses of its
-  type are checked: row self and pins self_direct, self_optional and
-  self_guard are `unsupported recursion`.
-- The checker that resolves such a call only at the end of the type's
-  declaration: pin self_optional is accepted.
-- The one that always rejects it: pins self_clause, self_mutual,
-  self_mention and self_field are `rejected type`. Keeping the clause
-  while a record's initializers are checked rejects self_field alone.
+- **Binary request & sample checks**: `E`/`L`/`D` without arg 2 fail with no output; empty arg 2 preserves arg 1 (incl. `NUL`); unreadable arg 2 fails after prefix; `P` with wrong arg count or `--unit request` fails before byte 0; `I`/`C` preserve inner `NUL`. Samples (`65536` bytes + `NUL` + `LF` in `DIR/defaults-sample`, plus shorter `NUL` sample) verify `--copy` batching, `--runtime` `LF` separation, paired `C`/`E`/`L`/`D`/`P` ordering, and exact stderr/prefix behavior on missing/unreadable files ([stream checks](listings.md)).
+- **Comparator edge cases**: status `37` and signal `143`; pending vs. missing verdict; adjacent rule/feature swaps (`byte`, `generalized`); shared-prefix ids, duplicate headers, mid-line markers; exact `196608`-byte boundary (+1 newline fails before output); JSONL parsing (quoted `"status"` value without colon ignored; whitespace around `:`; missing/empty keys/verdicts; numbers, backslashes, or unclosed quotes fail on that row).
+- **Regression controls that fail comparison**: bare id (`verdict: differs from the status`, repeating [checker.lyr](../native/checker.lyr)); `edge` expecting `rejected` (`differs from the status`); `byte` expecting `ownership` or `generalized` expecting `import` (`names another rule`); pre-constructor-clause checker (`direct`/`range` `unsupported type`, `scalar`/`plain` `rejected scope`) and evaluator (`direct` `value other`, `scalar` `unsupported 1@63`); truncated `direct` (`unsupported 4@0`, `run: did not complete`); pre-generic-default checker (`generic`/`unknown` `unsupported expression`) and unresolved `generic` (`unsupported 1@238`); end-of-declaration default resolution (`guard` `unsupported effects`); pre-record checker (`missing`/`cycle` `unsupported expression`) and evaluator (`depend` `unsupported 1@73`, `order` under `R` missing `logs a,c,b,d`); unit-entry-only default (`derive` `rejected type`); effectless constructor clauses (`concealed` accepted, logs `made`); missing default-recursion check (`self_looped` accepted -> `limit 7@305`); over-rejecting/uncleaned recursion counter (`diverged` `unsupported recursion@479`); unrejected type-clause defaults (`self`, `self_direct`, `self_optional`, `self_guard` `unsupported recursion`); end-of-type resolution (`self_optional` accepted); always-rejecting (`self_clause`, `self_mutual`, `self_mention`, `self_field` `rejected type`, or `self_field` alone during record initializers).
 
 ## Run on Apple silicon
 
-Take the parse filter, the checker and the evaluator from the
-[last boot](../../../lyren/elaborate/README.md#run-the-filters-by-hand). Write each
-program's image with request `I` of the parse filter, run the checker's
-filters on it with request `C` and prefix each verdict with the program's
-id. For an accepted scenario program, write its resolutions with request
-`E` of the settling filter, run the evaluator's run filter on request
-`L`, the same image and the resolutions, and put the line that its
-observer prints of the run after `accepted`.
-The comparator reads those lines, `defaults.jsonl`, `cases.jsonl` and
-the programs, in the order printed by `compare rows` and `compare cases`.
-List the pinned programs of `compare pins` the same way, each
-accepted one with its run, and compare those lines with pins.txt.
-
-Set `w` to the private directory under `.work` holding the comparator
-input as `input` and the pin listing as `pins`. Run from the repository
-root using the packed driver and its adjacent tools.
+Use the filters from the [last boot](../../../lyren/elaborate/README.md#run-the-filters-by-hand) (`I` -> `lsp_parse`, `C` -> `lsp_check`/`lsp_settle`, `E` -> `lsp_settle`, `L` -> `next_run` | `next_observe`). With `w` under `.work` holding `input` and `pins`, run from repo root:
 
 ```bash
 set -eo pipefail
-lyr=${LYREN:-$(cat .work/boot-path)}
-d=tests/compiler/defaults
+lyr=${LYREN:-$(cat .work/boot-path)}; d=tests/compiler/defaults; tools=$(dirname "$lyr")/workspace-tools
 "$lyr" check --dialect full "$d/check.lyr"
-"$lyr" build --dialect full "$d/check.lyr" --out "$w/compare"
-"$w/compare" < "$w/input" > "$w/rows"
-cmp "$d/rows.txt" "$w/rows"
-cmp "$d/pins.txt" "$w/pins"
-"$lyr" build --dialect full "$d/controls.lyr" --out "$w/controls"
+for n in check controls observe request groups; do
+  out=$n; [ "$n" = check ] && out=compare
+  "$lyr" build --dialect full "$d/$n.lyr" --out "$w/$out"
+done
+"$w/compare" < "$w/input" > "$w/rows" && cmp "$d/rows.txt" "$w/rows" && cmp "$d/pins.txt" "$w/pins"
 "$w/controls" "$w/compare"
-"$w/controls" "$w/compare" "$w/input" > "$w/listing"
-cmp "$d/rows.txt" "$w/listing"
-```
+"$w/controls" "$w/compare" "$w/input" > "$w/listing" && cmp "$d/rows.txt" "$w/listing"
+"$w/controls" "$w/compare" "$w/input" "$w/request" > "$w/listing" && cmp "$d/rows.txt" "$w/listing"
 
-Use the same filters for a direct comparison of one observation. With
-a solved request on stdin, the full program takes the two filter paths
-and pipes the evaluator's binary output into the observer. Either
-filter failing makes the program fail.
-
-```bash
-set -eo pipefail
-lyr=${LYREN:-$(cat .work/boot-path)}
-"$lyr" build --dialect full tests/compiler/defaults/observe.lyr --out "$w/observe"
-"$lyr" build --dialect full tests/compiler/defaults/request.lyr --out "$w/request"
-{
-  printf I
-  cat lyren/std/next/{cmp,list,host}.lyr
-  cat tests/compiler/defaults/fields/fields.lyr
-  printf '\nlet env.module := env.fields\n\n'
-  cat tests/compiler/defaults/check.lyr
-} > "$w/check-source"
+# Unit assembly, runtime/P framing, and direct single-fixture observation
+{ printf I; cat lyren/std/next/{cmp,list,host}.lyr "$d/fields/fields.lyr"; printf '\nlet env.module := env.fields\n\n'; cat "$d/check.lyr"; } > "$w/check-source"
 "$w/request" --unit check | cmp - "$w/check-source"
-status=0
-"$w/request" --unit request > "$w/unit" 2> "$w/error" || status=$?
-test "$status" = 1
-test ! -s "$w/unit"
-printf 'cannot assemble unknown defaults program\n' | cmp - "$w/error"
-"$w/controls" "$w/compare" "$w/input" "$w/request" > "$w/listing"
-cmp tests/compiler/defaults/rows.txt "$w/listing"
-tools=$(dirname "$lyr")/workspace-tools
+status=0; "$w/request" --unit request > "$w/unit" 2> "$w/error" || status=$?
+test "$status" = 1 && test ! -s "$w/unit" && printf 'cannot assemble unknown defaults program\n' | cmp - "$w/error"
+
+printf 'runtime\n' > "$w/runtime"; printf 'a\000b' | "$w/request" --runtime "$w/runtime" | cmp - <(printf 'runtime\n\na\000b')
+printf 't\000b' > "$w/table"; printf 's\000d' > "$w/solved"
+printf 'i\000m' | "$w/request" P "$w/table" "$w/solved" | cmp - <(printf 'P\030i\000mt\000bs\000d')
+status=0; printf 'i\000m' | "$w/request" P "$w/table" "$w/absent" > "$w/partial" 2> "$w/error" || status=$?
+test "$status" = 1 && printf 'P\030i\000mt\000b' | cmp - "$w/partial" && printf 'cannot copy %s\n' "$w/absent" | cmp - "$w/error"
+
 fixture=lyren/.x/tests/defaults/direct.lyr
-printf 'runtime\n' > "$w/runtime"
-printf 'a\000b' | "$w/request" --runtime "$w/runtime" > "$w/joined"
-printf 'runtime\n\na\000b' | cmp - "$w/joined"
-printf 't\000b' > "$w/table"
-printf 's\000d' > "$w/solved"
-printf 'i\000m' | "$w/request" P "$w/table" "$w/solved" > "$w/generator-input"
-printf 'P\030i\000mt\000bs\000d' | cmp - "$w/generator-input"
-status=0
-printf 'i\000m' | "$w/request" P "$w/table" "$w/absent" \
-  > "$w/partial" 2> "$w/error" || status=$?
-test "$status" = 1
-printf 'P\030i\000mt\000b' | cmp - "$w/partial"
-printf 'cannot copy %s\n' "$w/absent" | cmp - "$w/error"
-printf I | cat - "$fixture" | "$tools/lsp_parse" > "$w/expected-tree"
 "$w/observe" "$w/request" "$tools/lsp_parse" < "$fixture" > "$w/tree"
-cmp "$w/expected-tree" "$w/tree"
-printf C | cat - "$w/tree" | "$tools/lsp_check" > "$w/known"
+printf I | cat - "$fixture" | "$tools/lsp_parse" | cmp - "$w/tree"
 "$w/request" C < "$w/tree" | "$tools/lsp_check" > "$w/checked"
-cmp "$w/known" "$w/checked"
-printf C | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/expected-verdict"
-"$w/request" C "$w/tree" < "$w/known" | "$tools/lsp_settle" > "$w/verdict"
-cmp "$w/expected-verdict" "$w/verdict"
-printf E | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/resolutions"
-"$w/request" E "$w/tree" < "$w/known" | "$tools/lsp_settle" > "$w/solutions"
-cmp "$w/resolutions" "$w/solutions"
-printf L | cat - "$w/tree" "$w/resolutions" > "$w/run-input"
+printf C | cat - "$w/tree" | "$tools/lsp_check" | cmp - "$w/checked"
+"$w/request" C "$w/tree" < "$w/checked" | "$tools/lsp_settle" | cmp - <(printf C | cat - "$w/checked" "$w/tree" | "$tools/lsp_settle")
+"$w/request" E "$w/tree" < "$w/checked" | "$tools/lsp_settle" > "$w/solutions"
+printf E | cat - "$w/checked" "$w/tree" | "$tools/lsp_settle" | cmp - "$w/solutions"
 "$w/request" L "$w/solutions" < "$w/tree" > "$w/evaluation"
-cmp "$w/run-input" "$w/evaluation"
-"$tools/next_run" < "$w/run-input" | "$tools/next_observe" > "$w/reference"
-"$w/observe" "$tools/next_run" "$tools/next_observe" < "$w/run-input" > "$w/actual"
-cmp "$w/reference" "$w/actual"
+printf L | cat - "$w/tree" "$w/solutions" | cmp - "$w/evaluation"
+"$w/observe" "$tools/next_run" "$tools/next_observe" < "$w/evaluation" | cmp - <("$tools/next_run" < "$w/evaluation" | "$tools/next_observe")
 ```
 
-Run the group commands with the same tools in a fresh directory. The
-trailing slash separates the directory from each tool name.
+Run group, suite, pin, copy-batch, and failure-propagation checks (trailing `/` separates tool directory):
 
 ```bash
 set -eo pipefail
-"$lyr" build --dialect full tests/compiler/defaults/groups.lyr --out "$w/groups"
 dir=$(mktemp -d "$w/group.XXXXXXXX")
-for pair in compare:compare request:prefix observe:run; do
-  ln -s "$(cd "$w" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"
-done
-for pair in lsp_parse:parse lsp_check:check lsp_settle:settle \
-            next_run:evaluate next_observe:observe; do
-  ln -s "$(cd "$tools" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"
-done
-"$w/groups" "$dir/" --copies
-"$w/groups" "$dir/" --input > "$dir/input"
-cmp "$w/input" "$dir/input"
-ln -s "$(cd "$w" && pwd)/groups" "$dir/defaults-groups"
-"$w/controls" --suite "$dir/" > "$dir/listing"
-cmp "$dir/input" "$dir/defaults-input"
-cmp tests/compiler/defaults/rows.txt "$dir/listing"
-"$w/groups" "$dir/" > "$dir/pins"
-cmp tests/compiler/defaults/pins.txt "$dir/pins"
-"$w/controls" --pins "$dir/"
-cmp "$dir/pins" "$dir/defaults-pins.out"
-printf 'a\000b' > "$dir/binary"
-: > "$dir/empty"
-"$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" > "$dir/joined"
-cat "$dir/binary" "$dir/binary" | cmp - "$dir/joined"
-```
+for pair in compare:compare request:prefix observe:run groups:groups; do ln -s "$(cd "$w" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"; done
+for pair in lsp_parse:parse lsp_check:check lsp_settle:settle next_run:evaluate next_observe:observe; do ln -s "$(cd "$tools" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"; done
+"$w/groups" "$dir/" --copies && "$w/groups" "$dir/" --input > "$dir/input" && cmp "$w/input" "$dir/input"
+"$w/controls" --suite "$dir/" > "$dir/listing" && cmp "$dir/input" "$dir/defaults-input" && cmp "$d/rows.txt" "$dir/listing"
+"$w/groups" "$dir/" > "$dir/pins" && cmp "$d/pins.txt" "$dir/pins" && "$w/controls" --pins "$dir/" && cmp "$dir/pins" "$dir/defaults-pins.out"
 
-A failed collector must stop generation. Use a separate directory so
-the fixture tools remain available. The generator here would leave a
-marker even if it received empty input.
+# Copy batch boundary (15 & 16 files + missing path stops before last file)
+printf 'a\000b' > "$dir/binary"; : > "$dir/empty"
+"$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" | cmp - <(cat "$dir/binary" "$dir/binary")
+( set --; : > "$dir/before"; for ((i=1; i<=16; i++)); do set -- "$@" "$dir/binary"; cat "$dir/binary" >> "$dir/before"
+  ((i < 15)) && continue; status=0; "$w/request" --copy "$@" "$dir/absent" "$dir/binary" > "$dir/partial" 2> "$dir/error" || status=$?
+  test "$status" = 1 && cmp "$dir/before" "$dir/partial" && printf 'cannot copy %s\n' "$dir/absent" | cmp - "$dir/error"; done )
 
-```bash
-set -eo pipefail
-build=$(mktemp -d "$w/generation.XXXXXXXX")
-for tool in prefix parse check settle; do
-  ln -s "$(cd "$dir" && pwd)/defaults-$tool" "$build/defaults-$tool"
-done
+# Failed collector (37), failed group (37), failed fixture (37), early-exit settler (37)
+build=$(mktemp -d "$w/gen.XXXXXXXX"); for t in prefix parse check settle; do ln -s "$dir/defaults-$t" "$build/defaults-$t"; done
 printf '%s\n' '#!/bin/sh' 'printf partial' 'exit 37' > "$build/defaults-collect"
-printf '%s\n' '#!/bin/sh' 'echo reached' > "$build/defaults-generate"
-chmod 700 "$build/defaults-collect" "$build/defaults-generate"
-for pair in request:observe observe:check; do
-  status=0
-  "$w/${pair%:*}" --generate "$build/" "${pair#*:}" > "$build/out" 2> "$build/err" \
-    || status=$?
-  test "$status" = 37
-  printf partial | cmp - "$build/defaults-table"
-  test ! -s "$build/out"
-  test ! -s "$build/err"
-done
-```
+printf '%s\n' '#!/bin/sh' 'echo reached' > "$build/defaults-generate"; chmod 700 "$build"/defaults-{collect,generate}
+for p in request:observe observe:check; do status=0; "$w/${p%:*}" --generate "$build/" "${p#*:}" > "$build/out" 2> "$build/err" || status=$?
+  test "$status" = 37 && printf partial | cmp - "$build/defaults-table" && test ! -s "$build/out" && test ! -s "$build/err"; done
 
-A failed collection must stop the suite even if it wrote a complete
-input. Give the group a distinct exit status and check both streams.
+mkdir "$dir/failed"; ln -s ../defaults-compare ../defaults-prefix "$dir/failed/"
+printf '%s\n' '#!/bin/sh' 'cat "$1/../input" || exit 1' 'exit 37' > "$dir/failed/defaults-groups"; chmod 700 "$dir/failed/defaults-groups"
+status=0; "$w/controls" --suite "$dir/failed/" > "$dir/out" 2> "$dir/err" || status=$?
+test "$status" = 37 && cmp "$dir/input" "$dir/failed/defaults-input" && test ! -s "$dir/out" && test ! -s "$dir/err"
 
-```bash
-set -eo pipefail
-mkdir "$dir/failed"
-for tool in compare prefix; do
-  ln -s "../defaults-$tool" "$dir/failed/defaults-$tool"
-done
-printf '%s\n' '#!/bin/sh' 'cat "$1/../input" || exit 1' 'exit 37' \
-  > "$dir/failed/defaults-groups"
-chmod 700 "$dir/failed/defaults-groups"
-status=0
-"$w/controls" --suite "$dir/failed/" > "$dir/out" 2> "$dir/err" || status=$?
-test "$status" = 37
-cmp "$dir/input" "$dir/failed/defaults-input"
-test ! -s "$dir/out"
-test ! -s "$dir/err"
-```
-
-Check the status of a fixture through both the group and controls.
-The second fixture must never start.
-
-```bash
-set -eo pipefail
-trial=$(mktemp -d "$w/fixture.XXXXXXXX")
-ln -s "$(cd "$w" && pwd)/groups" "$trial/defaults-groups"
+trial=$(mktemp -d "$w/fix.XXXXXXXX"); ln -s "$dir/defaults-groups" "$trial/defaults-groups"
 printf '%s\n' '#!/bin/sh' 'echo direct literal' > "$trial/defaults-compare"
-printf '%s\n' '#!/bin/sh' 'echo "$3" >> "$2/calls"' 'exit 37' > "$trial/defaults-run"
-chmod 700 "$trial/defaults-compare" "$trial/defaults-run"
-status=0
-"$w/controls" --suite "$trial/" > "$trial/out" 2> "$trial/err" || status=$?
-test "$status" = 37
-test ! -s "$trial/out"
-echo direct | cmp - "$trial/calls"
-echo 'defaults fixture failed: direct' | cmp - "$trial/err"
-```
+printf '%s\n' '#!/bin/sh' 'echo "$3" >> "$2/calls"' 'exit 37' > "$trial/defaults-run"; chmod 700 "$trial"/defaults-{compare,run}
+status=0; "$w/controls" --suite "$trial/" > "$trial/out" 2> "$trial/err" || status=$?
+test "$status" = 37 && test ! -s "$trial/out" && echo direct | cmp - "$trial/calls" && echo 'defaults fixture failed: direct' | cmp - "$trial/err"
 
-The observer names the pipeline that failed. The `settle` pipeline checks
-a verdict and `solve` collects solutions. The `evaluate` pipeline includes
-the trace observer. The evaluate status belongs to the last failing
-command in that pipeline. For `settle` and `solve`, the first failure
-stops the sequence. To check an early exit, leave the parser and checker
-in place and substitute a settler that exits with 37 without reading.
-Its stdin must already contain the complete request.
-
-```bash
-set -eo pipefail
-trial=$(mktemp -d "$w/settle.XXXXXXXX")
-for tool in prefix parse check; do
-  ln -s "$(cd "$dir" && pwd)/defaults-$tool" "$trial/defaults-$tool"
-done
-printf '%s\n' '#!/bin/sh' 'test -f /dev/stdin || exit 38' 'exit 37' \
-  > "$trial/defaults-settle"
-chmod 700 "$trial/defaults-settle"
-status=0
-"$w/observe" --adjacent "$trial/" other_path \
-  < tests/compiler/defaults/cases/other_path.lyr \
-  > "$trial/out" 2> "$trial/err" || status=$?
-test "$status" = 37
-test ! -s "$trial/out"
-echo 'defaults settle pipeline failed' | cmp - "$trial/err"
-{ printf C; cat "$trial/next-checked" "$trial/defaults-image"; } |
-  cmp - "$trial/defaults-settle.in"
-```
-
-Check the copy filter at the last path of a full batch and the first
-path beyond it. Each preceding file contributes three bytes, including
-a NUL. The missing path must stop the copy before the final file.
-
-```bash
-set -eo pipefail
-(
-  set --
-  : > "$dir/before"
-  for ((i = 1; i <= 16; i++)); do
-    set -- "$@" "$dir/binary"
-    cat "$dir/binary" >> "$dir/before"
-    if ((i < 15)); then continue; fi
-    status=0
-    "$w/request" --copy "$@" "$dir/absent" "$dir/binary" \
-      > "$dir/partial" 2> "$dir/error" || status=$?
-    test "$status" = 1
-    cmp "$dir/before" "$dir/partial"
-    printf 'cannot copy %s\n' "$dir/absent" | cmp - "$dir/error"
-  done
-)
+st=$(mktemp -d "$w/settle.XXXXXXXX"); for t in prefix parse check; do ln -s "$dir/defaults-$t" "$st/defaults-$t"; done
+printf '%s\n' '#!/bin/sh' 'test -f /dev/stdin || exit 38' 'exit 37' > "$st/defaults-settle"; chmod 700 "$st/defaults-settle"
+status=0; "$w/observe" --adjacent "$st/" other_path < "$d/cases/other_path.lyr" > "$st/out" 2> "$st/err" || status=$?
+test "$status" = 37 && test ! -s "$st/out" && echo 'defaults settle pipeline failed' | cmp - "$st/err"
+{ printf C; cat "$st/next-checked" "$st/defaults-image"; } | cmp - "$st/defaults-settle.in"
 ```

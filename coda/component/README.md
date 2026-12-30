@@ -2,10 +2,7 @@
 
 [Coda](../README.md) · [Coda graphs](../graph/README.md) · [WebAssembly](../graph/README.md#compile-a-module)
 
-`//coda/component:compile_component` reads a world of
-[WIT](https://component-model.bytecodealliance.org/design/wit.html) and a [module](../graph/README.md)
-and writes a component of the Component Model. It needs no adapter and no other tool. The
-world says what the host may call, so only that and what it reaches stays in the output.
+`//coda/component:compile_component` compiles a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world and a [Coda module](../graph/README.md) directly into a Component Model binary with no external adapter. Only functions reachable from the world's exports remain.
 
 ```sh
 lyr build //coda/component:compile_component --profile release
@@ -17,12 +14,11 @@ wasm-tools component wit .work/parts.wasm
 wasmtime run --invoke 'chosen(1, 5)' .work/parts.wasm
 ```
 
-The last command prints 10. The module has seven exports, four imports and a function that
-only one of these exports calls. The component has three exports and no import.
+The last command prints `10` (reducing 7 module exports and 4 imports to 3 component exports and 0 imports).
 
 ## The world
 
-A world stands in front of the module and names the package with its version first.
+A WIT world precedes the module and declares a versioned package:
 
 ```wit
 package test:sums@1.0.0;
@@ -33,61 +29,40 @@ world sums {
 }
 ```
 
-| Part | Meaning |
+| World item | Mapping |
 | --- | --- |
-| `export NAME: func(...)` | The function `NAME` of the module, with `_` for each `-`. The module has to export it |
-| `import NAME: func(...)` | The import `wasm "$root" "NAME"` of the module, with the `-` |
-| `export NAME: async func(...)` | The same, and a call may [wait](#streams-of-wasi-03). A function that reaches a stream of WASI 0.3 needs it |
-| `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use. `send` uses the second one for the stream 1 |
-| `import wasi:cli/stderr@0.2.N` | What `send` uses for the stream 2 |
-| `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
-| `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
-| `import wasi:filesystem/types@0.2.N`, `import wasi:filesystem/preopens@0.2.N` | What the module takes from `wasi_filesystem` for its [files](#files-of-wasi-03) |
-| `import wasi:sockets/ip-name-lookup@0.2.N` | Name lookups, with the clock and the socket types of that version |
-| `import wasi:sockets/network@0.2.N` and `instance-network` | Network types and access for [Preview 2](#connections-of-wasi-02) |
-| `import wasi:sockets/tcp@0.2.N` and `tcp-create-socket` | Preview 2 TCP, with the network and clock |
-| `import wasi:sockets/types@0.3.N` | What the module takes from `wasi_sockets` for its [connections](#connections-of-wasi-03). They need the clock as well |
-| `import wasi:clocks/monotonic-clock@0.2.N` | What the module takes from `wasi_clocks`, see [time and random bits](#time-and-random-bits) |
-| `import wasi:random/random@0.2.N` | What it takes from `wasi_random` |
-| `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
+| `export NAME: func(...)` | Module export `NAME` (`_` for `-`) |
+| `import NAME: func(...)` | Module import `wasm "$root" "NAME"` (keeps `-`) |
+| `export NAME: async func(...)` | Same, permitted to [wait](#streams-of-wasi-03) on WASI 0.3 streams |
+| `import wasi:cli/stdin@0.2.N`, `stdout@0.2.N` | `read`, `write`, and `send` stream 1 |
+| `import wasi:cli/stderr@0.2.N` | `send` stream 2 |
+| `import wasi:cli/exit@0.2.N` | `stop` and `start exit` |
+| `import wasi:cli/environment@0.2.N` | Other [start services](#arguments) |
+| `import wasi:filesystem/types@0.2.N`, `preopens@0.2.N` | `wasi_filesystem` [file calls](#files-of-wasi-03) |
+| `import wasi:sockets/ip-name-lookup@0.2.N` | DNS lookups (with matching clock and socket types) |
+| `import wasi:sockets/network@0.2.N`, `instance-network` | [WASI 0.2](#connections-of-wasi-02) network types/access |
+| `import wasi:sockets/tcp@0.2.N`, `tcp-create-socket` | WASI 0.2 TCP (with network and clock) |
+| `import wasi:sockets/types@0.3.N` | `wasi_sockets` [WASI 0.3 connections](#connections-of-wasi-03) (needs clock) |
+| `import wasi:clocks/monotonic-clock@0.2.N` | `wasi_clocks` ([time and random bits](#time-and-random-bits)) |
+| `import wasi:random/random@0.2.N` | `wasi_random` |
+| `export wasi:cli/run@0.2.N` | Module `main : () -> ()`; succeeds unless trapped/stopped |
 
-Use the same version throughout the world. Both accept the CLI, filesystem,
-clock, random and name lookup interfaces. Use `network` and `instance-network`
-for 0.2 sockets, `types` for 0.3.
+All WASI interfaces in a world must share one version (`0.2.N` or `0.3.N`); CLI, filesystem, clock, random, and `ip-name-lookup` work in both, while `network`/`instance-network` apply to 0.2 and `types` to 0.3.
 
-A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
-has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
-[string](#strings), or an `i32` for each other one. A result is taken modulo the width of its
-type, and one that is no character traps. The inputs of a function take up to 16 words, and
-it has one result at most. A world has up to 512 imported and 512 exported functions, and its
-names take up to 64 KiB.
-
-The word `front` in front of the world says that the program leaves the first 12 bytes of its
-memory [to the host](#a-memory-for-both).
-
-Everything else of WIT is refused, so no world says more than its component does: lists,
-records, resources, `use`, interfaces of your own and comments that start with `/*`.
+Supported types: `bool`, `char`, `string`, `f32`, `f64`, `s8`–`u64`, lowered per [Canonical ABI][abi] (`i64`, `f32`, `f64`, two words for [`string`](#strings), `i32` for others; results wrap modulo width; invalid `char` traps). Limits: ≤ 16 input words, ≤ 1 result, ≤ 512 imports, ≤ 512 exports, ≤ 64 KiB of names. Prefixing the world with `front` reserves the first 12 bytes of memory [for the host](#a-memory-for-both). Other WIT constructs (lists, records, resources, `use`, custom interfaces, `/*` comments) are refused.
 
 ## Strings
 
-An exported function takes and gives strings. An imported one cannot yet. A string is the
-address of its bytes in the memory of the module and their number, in UTF-8.
+Exported functions support strings (imports do not yet), represented as `(addr, len)` UTF-8 bytes in module memory:
+- For string inputs, the host allocates via module export `cabi_realloc : (i32, i32, i32, i32) -> i32` (required when any world input is a string).
+- String results return the address of a `(addr, len)` pair; the host validates UTF-8.
+- If present, the host calls `cabi_post_NAME` with the return pointer to reclaim call memory.
 
-- For each input the host asks for room with the export `cabi_realloc` of the module and
-  writes the bytes there. Its type is `(i32, i32, i32, i32) -> i32`. The module has to have
-  it if an input of the world is a string.
-- A function gives the address of two words, which are the address and the length of its
-  result. The host checks that the bytes are UTF-8.
-- After that the host calls the export `cabi_post_NAME` with what `NAME` gave, if the module
-  has one. That can give back the room of the whole call.
-
-These exports are for the host alone and stay only while the world needs them, so it can
-export no function whose name starts with `cabi-`.
+`cabi_*` exports are host-only and omitted unless needed; world exports cannot begin with `cabi-`.
 
 ## The world of the source
 
-Another world can stand in front of all, with `source` as its package and nothing but
-exports in it:
+An optional leading `world source` (exports only) records source-level types (distinguishing `u32`, `s32`, `bool`, etc. behind `i32`):
 
 ```wit
 world source {
@@ -95,359 +70,156 @@ world source {
 }
 ```
 
-It says which types the functions of the module have in the source. An `i32` alone could be
-a `u32`, an `s32` or a `bool`. The world behind it exports only such functions, with the same
-types. Its names of the inputs may be others.
-[`next_coda`](../../lyren/coda/README.md#world-mode) writes this world for
-[`lyr build --world`](../../lyren/build/next.md#components). If the two do not fit, the tool
-says so before it reads a module.
+The following world may only export matching functions with identical types (parameter names may differ). [`next_coda`](../../lyren/coda/README.md#world-mode) generates this for [`lyr build --world`](../../lyren/build/next.md#components); mismatches fail before reading the module.
 
 ## What stays
 
-A module as such has to keep a lot, since its host can call each export and finds each
-import before the start. In a component these are the rules of [live.lyr](live.lyr):
+[live.lyr](live.lyr) prunes unreachable code and unused host interfaces:
 
-| Part | Stays if |
+| Component part | Retained if |
 | --- | --- |
-| A function | An export of the world reaches it by a call or a reference |
-| `cabi_realloc` | A function of the world has a string as an input |
-| `cabi_post_NAME` | The world exports `NAME`, and a function that stays uses the memory |
-| An import | A function that stays calls it. The world may offer more |
-| The memory and all [start data](../graph/data.md) | A function that stays loads, stores, copies or fills, also by an atomic form |
-| The table and the signatures of [references](../graph/references.md) | A function that stays makes or calls one |
-| The [rules of a library](../graph/imports.md#in-webassembly) | A function that stays asks for room |
-| `wasi:io/streams`, `wasi:io/error`, or `wasi:cli/types` with WASI 0.3 | The program reads or writes |
-| `wasi:cli/stdin` and the input stream | The program reads |
-| `wasi:cli/stdout` and the output stream | The program writes, or sends to a stream that is 1 or not known, or only to some that nobody has |
-| `wasi:cli/stderr` and the output stream | It sends to a stream that is 2 or not known |
-| `wasi:cli/exit` | It stops |
-| `wasi:cli/environment` and the memory for the arguments | It calls a service for its arguments |
-| `wasi:filesystem/types`, with the functions and types that it needs of it | It calls one of `wasi_filesystem` |
-| `wasi:filesystem/preopens` | It asks for the folders of the host |
-| `wasi:clocks/monotonic-clock` | It asks for the time or waits for one |
-| `wasi:io/poll` with WASI 0.2 | It waits for a time |
-| `wasi:random/random` | It asks for random bits |
+| Function | Reachable from a world export via call or reference |
+| `cabi_realloc` / `cabi_post_NAME` | World input is `string` / world exports `NAME` and retained code uses memory |
+| Import | Called by a retained function (world may offer extras) |
+| Memory and all [start data](../graph/data.md) | Retained code loads, stores, copies, fills, or runs atomics (all-or-nothing) |
+| [Reference](../graph/references.md) table/signatures | Retained code forms or calls a reference |
+| [Library room rules](../graph/imports.md#in-webassembly) | Retained code reads `room` |
+| `wasi:io/streams`, `error` (or `wasi:cli/types` in 0.3) | Program reads or writes |
+| `wasi:cli/stdin` / `stdout` / `stderr` | Reads / writes or sends to 1, unknown, or unowned stream / sends to 2 or unknown |
+| `wasi:cli/exit` / `environment` | Stops / calls argument or env services |
+| `wasi:filesystem/types` / `preopens` | Calls `wasi_filesystem` (only called methods/types kept) / queries preopens |
+| `wasi:clocks/monotonic-clock` / `wasi:io/poll` (0.2) / `wasi:random/random` | Queries time or sleeps / sleeps in 0.2 / queries random bits |
 
-Nobody outside of a component sees the names between its parts, so they are short. Each
-export of the module has its number as its name, the memory stands behind them, and the
-module takes `read` and `write` as `r` and `w` from `e`, the two halves of `send` as `p` and
-`f`, `stop` as `x`, and what it needs for its arguments as `n`, `s` and `b`. The export of the
-component has the
-name that the world gives it. `write` in the [glue](#streams) stores one byte, so the module
-leaves the bits above the lowest eight in the word.
+Internal module exports use numeric names; memory follows; internal glue imports use `r`/`w` (`read`/`write` from `e`), `p`/`f` (`send` halves), `x` (`stop`), and `n`/`s`/`b` (arguments). Glue `write` stores a single byte so upper bits are ignored. Unreachable functions never change output bytes ([component test suite](../../tests/compiler/coda/component/README.md)); they are still verified, but only retained functions require compiler support (e.g., `spawn`/`join`/`wait`/`wake` in retained code yield `unsupported instruction`).
 
-So a component with functions that nobody reaches has the same bytes as one of a module
-without them. The [suite](../../tests/compiler/coda/component/README.md) holds the tool to
-that. The parts that stay do so as a whole: one load keeps all start data.
+Whole-program sizes on 2026-12-28 (`wasm-tools 1.264.0`, Wasmtime 52 adapter requesting 8 interfaces):
 
-The verifier checks every function, even one that nobody calls. Only functions
-that stay need compiler support. For example, a discarded function can use
-a Linux import or [threads](../graph/threads.md). A `spawn`, `join`, `wait` or `wake`
-in any block of a retained function gives `unsupported instruction`.
+| Program | `wasi` + adapter | `compile_wasi` + adapter | `compile_component` | Interfaces |
+| --- | ---: | ---: | ---: | ---: |
+| [example.lyr](../../lyren/compiler/examples/example.lyr) (prints a line) | 26,450 | 18,501 | 837 | 3 |
+| `Hello, sample!` (`lyr new --template s0`) | 27,246 | 18,613 | 908 | 3 |
+| `//coda/graph:verify` | – | 170,313 | 122,136 | 4 |
 
-These are the bytes of whole programs, on 2026-12-28 with wasm-tools 1.264.0 and the
-adapter of Wasmtime 52. The adapter always asks for eight interfaces.
-
-| Program | `wasi` and adapter | `compile_wasi` and adapter | `compile_component` | Interfaces |
-| --- | --- | --- | --- | --- |
-| [example](../../lyren/compiler/examples/example.lyr), which writes a line | 26,450 | 18,501 | 837 | 3 |
-| `Hello, sample!` of `lyr new --template s0` | 27,246 | 18,613 | 908 | 3 |
-| `//coda/graph:verify` | | 170,313 | 122,136 | 4 |
-
-Without the names of functions, which `wasm-tools strip -a` takes away, the first row has
-16,708, 10,061 and 837 bytes. The plain lowerer does not take the last program. Without the
-passes that [keep it short](../graph/webassembly.md#a-program-that-stays-short) and the
-[shorter instructions](../graph/webassembly.md#shorter-instructions) that one has 220,508
-bytes. With an adapter each access compares its address, see
-[webassembly.md](../graph/webassembly.md#what-a-host-needs-in-the-memory).
+Stripping names (`wasm-tools strip -a`) yields 16,708 / 10,061 / 837 bytes for row 1. Without [short-program passes](../graph/webassembly.md#a-program-that-stays-short) and [shorter instructions](../graph/webassembly.md#shorter-instructions), `verify` is 220,508 bytes (adapter bounds-checks accesses: [webassembly.md](../graph/webassembly.md#what-a-host-needs-in-the-memory)).
 
 ## Streams
 
-The modules in [glue](glue) stand between the program and the streams of the host. Their
-text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
-[WASI checks](../../.x/wasi_tests.lyr) assemble the text and compare it with a
-complete core module section, including the section kind and length. When the
-body fits in one literal, [the writer](part.lyr) knows the length up front
-and writes the header and body directly. It still buffers modules built in
-pieces or specialized to the program.
-With WASI 0.2 they do this:
-
-- `read` asks the host for up to 4,096 bytes and gives them one by one. The end is -1, and
-  the host is not asked again. An error of the stream traps.
-- `write` gives each byte to the host at once, so a trap loses nothing. A program that
-  writes a lot is slower for it.
-- `send` copies up to 4,096 bytes from the memory of the program to the exchange, gives them to
-  the host at once and has them flushed. Whoever calls it goes on with the rest. A stream other
-  than 1 and 2 gives -9, and one that the host closed or that fails gives -32 or -5.
-- `stop` tells the host only whether the status is 0. WASI 0.2 has no other word for it in the
-  version that every host has.
-- The exchange has a page of its own. The program cannot reach it.
+Core glue modules live as WAT in [glue](glue) and bytes in [glue.lyr](glue.lyr), verified against assembled sections by [wasi_tests.lyr](../../.x/wasi_tests.lyr). Single-literal modules stream directly via [part.lyr](part.lyr); composite/specialized ones buffer. In WASI 0.2:
+- `read` fetches up to 4,096 bytes and serves them one-by-one (sticky EOF `-1`; stream error traps).
+- `write` flushes each byte immediately so traps lose no output.
+- `send` copies up to 4,096 bytes through a private 1-page exchange and flushes (`-9` for streams other than 1/2; `-32`/`-5` on closed/failed).
+- `stop` reports only zero vs non-zero status.
 
 ### Streams of WASI 0.3
 
-There a stream is a type of the Component Model, and a future says how it ended. The program
-sees the same `read`, `write` and `send` as above, with the same answers. Behind them is this:
-
-- The host answers an operation on a stream at once or with an event later, and
-  [settle.wat](glue/settle.wat) waits for that. The component does nothing else in the
-  meantime, so no host has to keep more than one call of it.
-- The input is one stream from the first `read` to the end.
-  [pour.wat](glue/pour.wat) asks its future only then, so a failure comes behind the bytes
-  that were there before it, and traps in `read`.
-- Each `send` has a stream of its own, see [sink.wat](glue/sink.wat). Only the future says
-  that the bytes have arrived and why they have not, and it comes when the stream has ended.
-- `stop` has `exit-with-code`, so the host gets the lowest eight bits of the status.
-- `run` is `async` in WASI. A function of a world without that word may not wait, so
-  [waits.lyr](waits.lyr) refuses one that reaches `read`, `write` or `send`. The other
-  functions of the same world do not need the word.
-
-A function is lifted without a callback. With one the host could run two calls of an
-instance at a time, but the memory of a program is made for one.
+Program-facing `read`/`write`/`send` keep identical semantics over Component Model streams and futures:
+- [settle.wat](glue/settle.wat) blocks synchronously on pending stream events (no callback lifting, preventing concurrent re-entry into single-threaded module memory).
+- [pour.wat](glue/pour.wat) keeps one input stream until EOF, then checks its future (trapping after prior bytes).
+- [sink.wat](glue/sink.wat) opens one stream per `send`, reading its future on close.
+- `stop` uses `exit-with-code` (lowest 8 status bits).
+- `run` is `async`; [waits.lyr](waits.lyr) rejects non-`async` world exports that reach `read`, `write`, or `send`.
 
 ## A memory for both
 
-A program behind the word `front` keeps nothing of its own in its first 12 bytes, and
-`next_coda` gives it buffers of its own. So the host can write and read there at once, and no
-byte has to go through an exchange. If the program has `run` as its only export and neither
-`read` nor `write`, [inner.lyr](inner.lyr) makes one module of it and what stands between it
-and the host. With WASI 0.2 that has these functions:
-
-- `run` asks for each output that a `send` names, and for the input if the program reads. A
-  stream that no literal names can be both outputs. Then it calls `main`.
-- `send` gives up to 4,096 bytes from where they lie to the host and has them flushed. A
-  failure of any kind is -1.
-- `fd_read` of WASI Preview 1 is the only import that the module can have beside the
-  [services of the start](#arguments), the [time and random bits](#time-and-random-bits),
-  its [files](#files-of-wasi-02) and [connections](#connections-of-wasi-03). It
-  gives the number of bytes that the host has put into the first range of its list. The end of
-  the input is 0 bytes, and a failure is 1.
-
-The memory is a small module of its own, since the host has to know it before the program
-can take `send` from it. Any other module goes through the exchange even with that word.
-The six bytes of [front.coda](../../tests/compiler/coda/graph/modules/front.coda) take a
-component of 734 bytes this way and one of 1,028 without the word.
-
-With WASI 0.3 the module takes `send` and `fd_read` from the modules of
-[above](#streams-of-wasi-03), which use the same first 12 bytes. Then these six bytes take a
-component of 938 bytes.
+With `front`, the program leaves bytes `0..11` to the host (`next_coda` manages its own buffers), avoiding the exchange page. When `run` is the sole export and neither `read` nor `write` is used, [inner.lyr](inner.lyr) merges glue and module (keeping memory in a tiny separate module so the host sees it first):
+- **WASI 0.2:** `run` acquires needed stdout/stderr/stdin handles and calls `main`; `send` flushes up to 4,096 bytes directly (`-1` on failure); `fd_read` (WASI Preview 1) is the sole extra import besides [arguments](#arguments), [time/random](#time-and-random-bits), [files](#files-of-wasi-02), and [connections](#connections-of-wasi-03) (`0` = EOF, `1` = failure).
+- **WASI 0.3:** Uses [WASI 0.3 stream glue](#streams-of-wasi-03) over the same 12 bytes.
+- Size of [front.coda](../../tests/compiler/coda/graph/modules/front.coda) (6 bytes output): 734 bytes (`front`, 0.2), 1,028 bytes (no `front`), 938 bytes (`front`, 0.3).
 
 ## Files of WASI 0.2
 
-[The synchronous interfaces](sync_files.lyr) use the same
-[`wasi_filesystem` calls](file_calls.lyr) and first page as [0.3](#files-of-wasi-03).
-The world needs the file types and, for preopened directories, the preopens
-interface. A command that only creates a directory imports no streams.
-
-- [Path methods](sync_glue.lyr) translate the error enum and file kinds. The
-  [stat adapter](glue/sync_stat.wat) moves the link count, size and timestamps
-  to account for the smaller type field. An unknown type becomes `other`.
-- [Reads](glue/sync_fetch.wat) give the host the destination at byte 4, as
-  standard input does. A short final read still gives its bytes.
-- [Writes](glue/sync_store.wat) open a stream for the offset or for append.
-  Each call flushes up to 4,096 bytes and releases the stream. A stream
-  failure releases any error resource and reports an I/O error.
-- [Listing](glue/sync_list.wat) keeps an iterator until `descriptor_end`.
-  An error at open travels in the second word. A later error waits by
-  iterator in bytes 1,152 to 2,047. More than 112 such failures waiting for
-  `descriptor_end` at once trap.
-
-The [files](../../tests/compiler/coda/graph/modules/files.coda) and
-[folders](../../tests/compiler/coda/graph/modules/folders.coda) examples take
-4,054 and 1,280 bytes in the [0.2 world](../../tests/compiler/coda/component/worlds/files_2.wit).
+[sync_files.lyr](sync_files.lyr) shares the [`wasi_filesystem` API](file_calls.lyr) and first page with [0.3](#files-of-wasi-03) (requires `types` and, for preopens, `preopens`; mkdir-only commands import no streams):
+- [sync_glue.lyr](sync_glue.lyr) translates errors/file kinds; [sync_stat.wat](glue/sync_stat.wat) adjusts field offsets for the smaller type tag (unknown → `other`).
+- [sync_fetch.wat](glue/sync_fetch.wat) reads into destination via byte 4 (preserving short final reads); [sync_store.wat](glue/sync_store.wat) flushes up to 4,096 bytes per stream and drops error resources on failure.
+- [sync_list.wat](glue/sync_list.wat) holds iterators until `descriptor_end`: open errors return in word 2; later errors queue per iterator in bytes `1,152..2,047` (> 112 pending traps).
+- Sizes in [files_2.wit](../../tests/compiler/coda/component/worlds/files_2.wit): [files.coda](../../tests/compiler/coda/graph/modules/files.coda) 4,054 bytes; [folders.coda](../../tests/compiler/coda/graph/modules/folders.coda) 1,280 bytes.
 
 ## Files of WASI 0.3
 
-A program behind the word `front` can use files. It imports functions of the module
-`wasi_filesystem`, which stands for both interfaces, and [file_calls.lyr](file_calls.lyr) has
-their names and inputs. No other tool knows them, so a module with files runs only in a
-component.
-
-- `get_directories`, `descriptor_open_at`, `descriptor_stat_at` and eight more are those of WASI
-  as the Canonical ABI lowers them. A path is an address and a length in the memory of the
-  program, and the last input is the address for the answer. The program stops until the host
-  is done.
-- `descriptor_read` and `descriptor_write` take a handle, a place in the file as an `i64`, an
-  address and a length, and give how many bytes went. A write below 0 goes behind the end of
-  the file. If the number is 0, the byte at 1,024 says whether that was a failure, and the word
-  at 1,028 which one. Each call has a stream of its own, see
-  [fetch.wat](glue/fetch.wat) and [store.wat](glue/store.wat).
-- `descriptor_next` puts one more entry of a folder at 1,024, and `descriptor_end` says how that
-  stream ended, see [list.wat](glue/list.wat).
-- `descriptor_drop` gives a handle back.
-- The names that the host gives go around in the bytes from 2,048 to 65,535, see
-  [rooms.wat](glue/rooms.wat), and one that is longer is a trap. Those of the open folders stay
-  there. So a program with files leaves the first page from 1,024 on to the host, beside the
-  first 12 bytes.
-
-The component names only the functions that the module calls and the types that these need.
-[files.coda](../../tests/compiler/coda/graph/modules/files.coda), which writes, appends, reads
-and lists, takes 3,751 bytes, and
-[folders.coda](../../tests/compiler/coda/graph/modules/folders.coda), which only makes a folder,
-takes 1,384.
+`front` programs import `wasi_filesystem` ([file_calls.lyr](file_calls.lyr), component-only):
+- `get_directories`, `descriptor_open_at`, `descriptor_stat_at`, and 8 other Canonical ABI calls take `(addr, len)` paths and an out-pointer, blocking until done.
+- `descriptor_read`/`descriptor_write` take `(handle, i64 offset, addr, len)` (`offset < 0` appends) via per-call streams ([fetch.wat](glue/fetch.wat), [store.wat](glue/store.wat)); on `0`, byte `1,024` flags error and word `1,028` gives the code.
+- `descriptor_next` writes an entry at `1,024`; `descriptor_end` reports stream end ([list.wat](glue/list.wat)); `descriptor_drop` frees handles.
+- Returned names ring-buffer in bytes `2,048..65,535` ([rooms.wat](glue/rooms.wat); longer traps; preopen names stay pinned), reserving `1,024..65,535` plus `0..11`.
+- Sizes: [files.coda](../../tests/compiler/coda/graph/modules/files.coda) 3,751 bytes; [folders.coda](../../tests/compiler/coda/graph/modules/folders.coda) 1,384 bytes.
 
 ## Connections of WASI 0.2
 
-[Preview 2](sync_net.lyr) uses the same [core calls](#connections-of-wasi-03)
-as 0.3. [sync_tcp.wat](glue/sync_tcp.wat) finishes binding and listening
-before giving the caller a port. Connecting, accepting, reading and writing
-can return -11. A write takes only what `check-write` permits. The byte
-[transfers](glue/sync_bytes.wat) use the first twelve bytes of program memory
-and read into the caller's destination.
+[sync_net.lyr](sync_net.lyr) shares the [0.3 core API](#connections-of-wasi-03). [sync_tcp.wat](glue/sync_tcp.wat) completes bind+listen before returning a port; connect/accept/read/write may return `-11`; writes respect `check-write`; [sync_bytes.wat](glue/sync_bytes.wat) uses bytes `0..11` and reads into caller memory.
 
-[Polling](glue/sync_poll.wat) keeps one subscription per waiting end of a
-socket or [lookup](glue/sync_lookup.wat). A finite deadline adds a timer to
-the list. A ready event takes precedence over a simultaneous timeout.
-A lookup collects up to 32 addresses in host order, subscribing again if
-it must wait between addresses. Cancellation returns the pollable before
-the stream. Both use [private storage](glue/lookup_room.wat), one 1 KiB block
-per socket or lookup. A single poll list fits 16,384 entries including
-the timer. See the worlds for [TCP](../../tests/compiler/coda/component/worlds/talks_2.wit)
-and [lookup](../../tests/compiler/coda/component/worlds/lookup_2.wit).
+[sync_poll.wat](glue/sync_poll.wat) keeps one pollable per waiting socket end or [lookup](glue/sync_lookup.wat) plus an optional timer (ready events beat simultaneous timeouts; cancellation drops pollable before stream; ≤ 16,384 entries/poll). Lookups collect up to 32 host-order addresses. Both use [private storage](glue/lookup_room.wat) (1 KiB per socket/lookup). Worlds: [talks_2.wit](../../tests/compiler/coda/component/worlds/talks_2.wit), [lookup_2.wit](../../tests/compiler/coda/component/worlds/lookup_2.wit).
 
 ## Connections of WASI 0.3
 
-A program behind the word `front` can have connections over TCP. WASI has a stream for the
-callers of a port and two more for the bytes of a connection, and a call that is not done yet
-tells later that it is. The program sees nothing of that. It imports functions of the module
-`wasi_sockets` that take numbers and say at once what there is, and one that waits:
+`front` programs import non-blocking `wasi_sockets` calls returning negative Linux errnos (`-11` = `EAGAIN`, `-13` without `-S inherit-network` in Wasmtime):
 
-| Import | Type | What it does |
+| Import | Type | Action |
 | --- | --- | --- |
-| `tcp_listen` | `(PORT, HOST) -> N` | Open a port. HOST is an address of IPv4 with its first number in the lowest byte, and the port 0 is one that is free |
-| `tcp_ipv6` | `(KIND, PORT, A, B, C, D) -> N` | Listen (0) or connect (1). Each word A to D holds two successive groups of IPv6, the earlier group in its low 16 bits. Flow and scope are zero |
-| `tcp_port` | `(N) -> i32` | The number of the port |
-| `tcp_accept` | `(N) -> i32` | The next connection of the port |
-| `tcp_connect` | `(PORT, HOST) -> N` | A connection that the host makes from now on |
-| `tcp_connected` | `(N) -> i32` | N again once it stands. An error closes it |
-| `tcp_receive`, `tcp_send` | `(N, PLACE, COUNT) -> i32` | How many bytes came or went, and 0 for the end of what the other side sends |
-| `tcp_close` | `(N) -> ()` | The host forgets the port or the connection |
-| `tcp_wait` | `(N, WHICH) -> i32` | The number of an event, or 0 if it is worth to ask again at once. WHICH is 0 for a caller or for bytes that come, 1 for room to send and 2 for the connection itself |
-| `tcp_forget` | `(N, WHICH) -> ()` | Nobody waits for that any more. A connection that does not stand yet is gone with it |
-| `tcp_next` | `(i64) -> i32` | Wait for the next of these events, or 0 when the [clock](#time-and-random-bits) shows this time. The time 0 only looks |
+| `tcp_listen` / `tcp_connect` | `(PORT, HOST) -> N` | Bind/listen (port `0` = ephemeral) or start connect; IPv4 `HOST` has octet 0 in low byte |
+| `tcp_ipv6` | `(KIND, PORT, A, B, C, D) -> N` | Listen (`0`) or connect (`1`); `A`–`D` each pack two IPv6 groups (earlier in low 16 bits); flow/scope 0 |
+| `tcp_port` / `tcp_accept` / `tcp_connected` | `(N) -> i32` | Bound port / accept next connection / return `N` once connected (errors close) |
+| `tcp_receive`, `tcp_send` | `(N, PLACE, COUNT) -> i32` | Bytes transferred (`0` = peer EOF) |
+| `tcp_close` | `(N) -> ()` | Close listener or connection |
+| `tcp_wait` / `tcp_forget` | `(N, WHICH) -> i32` / `()` | Register (`0` = retry now) or cancel event (`WHICH`: `0` read/accept, `1` write, `2` connect; forgetting drops pending connect) |
+| `tcp_next` | `(i64) -> i32` | Wait for next event or [clock](#time-and-random-bits) deadline (`0` = poll only) |
 
-A result below 0 is the number of Linux for the reason, and -11 says that there is nothing yet.
-So one program can wait for many connections and for a time together, as with `poll`. After an
-event it asks for the same thing again, and there may still be nothing.
+With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0, 0)` allocates `N`; `OP` feeds ≤ 254 name bytes; `256` starts lookup (returns `tcp_next` event or `0` if done); `257` returns count or negative error; `260+` reads 18 bytes/address (tag `0`=IPv4/`1`=IPv6, octets or LE pairs from byte 2); `258` cancels; `259` finishes ([lookup.wat](glue/lookup.wat), [resolve.coda](../../tests/compiler/coda/graph/modules/resolve.coda)).
 
-With the additional `ip-name-lookup` interface, `resolve(N, OP) -> i32` takes two i32s.
-Start with `resolve(0, 0)` to get N. Send up to 254 bytes of a name, one per call as OP.
-256 starts the lookup and gives an event for `tcp_next`, or 0 when already done.
-Then 257 gives the count or a negative error. Read bytes from 260 on, 18 per address.
-A tag of 0 means IPv4, 1 IPv6. The octets or little endian pairs start at byte two.
-Finish with 259, or cancel an outstanding event with 258. See
-[lookup.wat](glue/lookup.wat) and the [example](../../tests/compiler/coda/graph/modules/resolve.coda).
-
-[talk.wat](glue/talk.wat) makes all of this from the calls of WASI, and
-[sockets.lyr](sockets.lyr) puts it between the module and the host. It keeps what it knows of a
-connection in a memory of its own, see [notes.wat](glue/notes.wat), so the program gives
-nothing of its memory for that. The bytes themselves go from the program to the host without a
-stop there. A component has all of it as soon as the module calls one of these functions:
-[talk.coda](../../tests/compiler/coda/graph/modules/talk.coda), which talks to itself
-over IPv4, and [ipv6.lyr](../../tests/next/commands/ipv6.lyr) both use that glue.
-
-The host has to give the program a network. In Wasmtime `-S inherit-network` does, and without
-that `tcp_listen` and `tcp_connected` give -13.
+[talk.wat](glue/talk.wat), [sockets.lyr](sockets.lyr), and [notes.wat](glue/notes.wat) keep connection state in private glue memory while streaming payloads directly from/to program memory (included as a whole once any socket function is called; used by [talk.coda](../../tests/compiler/coda/graph/modules/talk.coda) and [ipv6.lyr](../../tests/next/commands/ipv6.lyr)).
 
 ## Time and random bits
 
-A program behind the word `front` can import three more functions. No other tool knows their
-modules.
+`front` programs can import three scalar host calls ([figures.lyr](figures.lyr), component-only):
 
-| Import | Type | Function of the host |
+| Import | Type | Host function |
 | --- | --- | --- |
-| `wasi_clocks`, `monotonic_clock_now` | `() -> i64` | `now` of `wasi:clocks/monotonic-clock`, the nanoseconds of a clock that never goes back |
-| `wasi_random`, `get_random_u64` | `() -> i64` | `get-random-u64` of `wasi:random/random`, 64 bits that nobody can guess |
-| `wasi_clocks`, `monotonic_clock_wait_until` | `(i64) -> ()` | Sleep until that clock shows so many nanoseconds. A time that is over does not wait |
+| `wasi_clocks`, `monotonic_clock_now` | `() -> i64` | `wasi:clocks/monotonic-clock.now` (monotonic ns) |
+| `wasi_random`, `get_random_u64` | `() -> i64` | `wasi:random/random.get-random-u64` |
+| `wasi_clocks`, `monotonic_clock_wait_until` | `(i64) -> ()` | Sleep until deadline ns (past deadlines return immediately) |
 
-A number needs no memory, so [figures.lyr](figures.lyr) is nearly all that they take. Both
-versions of WASI have the first two with the same types, and the module gets them as the host
-has them. The wait is not the same:
-
-- WASI 0.3 has `wait-until` in the same interface. It is an `async func`, and the component
-  calls it as one that returns when it is done.
-- WASI 0.2 gives a `pollable` for the time with `subscribe-instant`, and `wasi:io/poll` waits
-  for that. [rest.wat](glue/rest.wat) calls both and gives the `pollable` back.
-
-[figures.coda](../../tests/compiler/coda/graph/modules/figures.coda), which calls all three
-and copies its input, takes 1,743 bytes with WASI 0.2 and 1,679 with 0.3.
-[wait.coda](../../tests/compiler/coda/graph/modules/wait.coda) has no stream and takes 697 and
-568.
+The first two bind directly in both WASI versions; `wait_until` calls `async` `wait-until` in 0.3 and wraps `subscribe-instant` + `wasi:io/poll` via [rest.wat](glue/rest.wat) in 0.2. Sizes: [figures.coda](../../tests/compiler/coda/graph/modules/figures.coda) 1,743 B (0.2) / 1,679 B (0.3); [wait.coda](../../tests/compiler/coda/graph/modules/wait.coda) 697 B / 568 B.
 
 ## Arguments
 
-A module asks for its arguments with the [services of the
-start](../graph/imports.md#services-of-the-process) `argc`, `arg_size` and `arg_copy`, as it
-does on every other system, and with the same traps. The host has them as a list of texts:
-
-- At the first question the host puts all of them into a memory of their own, the
-  [shelf](glue/shelf.wat). It grows as far as they need, up to 64 MiB, and more than that is
-  a trap. The program cannot reach it, and its own memory stays as large as it says.
-- [arguments.wat](glue/arguments.wat) says how many there are, how long one is and which byte
-  stands at a place of it. `arg_copy` is a loop in the module over these bytes, see
-  [services.lyr](../graph/services.lyr). It asks for the length first, so it traps before it
-  writes.
-- `start exit` takes the lowest eight bits of its input and ends as `stop` does. With WASI 0.3
-  the host gets all eight.
-
-A command can also read the environment. It imports
-`wasi_environment variable (i32, i32) -> i32` in its core module.
-[variables.wat](glue/variables.wat) asks the same interface for
-`get-environment` once and keeps its list of name and value pairs on a
-separate shelf with the same limit. A first input of -1 gives the pair
-count. Otherwise the first input names a string, twice the pair index
-for a name and one more for its value. The second input is -1 for the
-byte length or an offset for a single byte. An index outside the list or
-the string traps. A command that asks only for arguments imports no
-`get-environment` and needs no second shelf.
+Modules read CLI arguments via [start services](../graph/imports.md#services-of-the-process) (`argc`, `arg_size`, `arg_copy`) with standard traps:
+- First query loads arguments into a private [shelf](glue/shelf.wat) (grows up to 64 MiB; larger traps). [arguments.wat](glue/arguments.wat) serves counts, lengths, and bytes; `arg_copy` checks length before copying ([services.lyr](../graph/services.lyr)). `start exit` passes lowest 8 bits via `stop` (full 8 bits preserved in 0.3).
+- Environment variables import `wasi_environment variable (i32, i32) -> i32` ([variables.wat](glue/variables.wat)) backed by a separate 64 MiB shelf loaded lazily from `get-environment`: `(-1, _)` returns pair count; `(2*i, -1/off)` reads name length/byte and `(2*i+1, -1/off)` reads value length/byte (out-of-bounds traps; omitted if unused).
 
 ## Calls
 
-The host keeps an instance between two calls. Each call starts with all of the `room`, and
-no host goes on after a trap. The memory keeps its bytes, and the budget of `spend` is one for
-all calls. `lyr build` lifts its programs without `spend`, since a host has a limit of its
-own. `next_coda` gives all memory of a call back in the `cabi_post_NAME` of its worlds.
+Instances persist across host calls: each call resets `room`, traps end the instance, memory persists, and `spend` shares one budget across calls (`lyr build` omits `spend` so hosts enforce limits; `next_coda` frees per-call memory in `cabi_post_NAME`).
 
 ## Refusals
 
-The tool prints one line and ends with status 1. N counts the bytes from the start of the
-world.
+Prints one line and exits with status `1` (`N` = byte offset from start of world):
 
 | Line | Reason |
 | --- | --- |
-| `W1@N` | Another word or sign belongs there |
-| `W2@N` | A name is no list of words with `-` between them, each with a small letter in front, or has more than 96 letters |
-| `W3@N` | The type is none of those above |
-| `W4@N` | The name or the interface is there already, or an export starts with `cabi-` |
-| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3 |
-| `W6@N` | There are too many functions, inputs or letters |
-| `W7@NAME` | The module or the world of the source does not export the function |
-| `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem`, `wasi_sockets`, `wasi_clocks`, `wasi_environment` or `wasi_random` has its own name, also if that module has none like it |
-| `W10@NAME` | The function has a string, and the module has no memory |
-| `W11@NAME` | The function reaches a stream of WASI 0.3, and the world does not say `async func` |
-| `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
-| `unsupported size` | The [work](../graph/README.md#refusals) for the whole module and one unit for every 200 bytes of start data are more than 780,000, or what stays is too large for [`compile`](../graph/README.md#compile-a-module) in another way |
-| Other `unsupported ...` | As for [`compile`](../graph/README.md#compile-a-module), for what stays |
+| `W1@N` | Unexpected token or syntax |
+| `W2@N` | Invalid kebab-case lowercase-leading name or length > 96 |
+| `W3@N` | Unsupported WIT type |
+| `W4@N` | Duplicate name/interface, or export starting with `cabi-` |
+| `W5@N` | Unversioned package, unknown interface/version, or mixed WASI 0.2/0.3 versions |
+| `W6@N` | Too many functions, inputs, or name bytes |
+| `W7@NAME` | Export missing from module or `world source` |
+| `W8@NAME` | Signature mismatch, or import takes range/hidden length |
+| `W9@NAME` | Module imports function absent from world (`read`/`write`/`send`/`stop`/`arguments`, or specific `wasi_*` name) |
+| `W10@NAME` | String signature on module without memory |
+| `W11@NAME` | Export reaches WASI 0.3 stream without `async func` |
+| `P...`, `G...` | Invalid [module](../graph/README.md) (`N` counts from start of world) |
+| `unsupported size` | [Module work](../graph/README.md#refusals) + 1 per 200 start-data bytes > 780,000, or retained size exceeds [`compile`](../graph/README.md#compile-a-module) |
+| Other `unsupported ...` | Same as [`compile`](../graph/README.md#compile-a-module) on retained code |
 
 ## Files
 
-| File | Contents |
+| File(s) | Contents |
 | --- | --- |
-| [component_main.lyr](component_main.lyr) | The program |
-| [room.lyr](room.lyr) | Where it keeps the world |
-| [world.lyr](world.lyr), [scan.lyr](scan.lyr) | The world, read from its text, and the bytes and words of that |
-| [live.lyr](live.lyr) | What stays, and whether the world has what that asks for |
-| [waits.lyr](waits.lyr) | Whether a function that reaches a stream of WASI 0.3 may wait |
-| [outer.lyr](outer.lyr) | The sections around the module |
-| [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
-| [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
-| [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr) | The files of WASI 0.3: what stands between the module and the host, and the functions that a module can import |
-| [sockets.lyr](sockets.lyr) | Connections of both versions, with [sync_net.lyr](sync_net.lyr) for 0.2 |
-| [sync_files.lyr](sync_files.lyr), [sync_glue.lyr](sync_glue.lyr) | Synchronous file methods and result adapters for WASI 0.2 |
-| [interface_types.lyr](interface_types.lyr) | The types of the interfaces for files and for connections |
-| [figures.lyr](figures.lyr) | The interfaces of the time, of a wait and of random bits |
-| [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
-| [environment.lyr](environment.lyr) | The arguments and environment variables, and the modules that keep and find them |
-| [part.lyr](part.lyr) | One section, and the numbers of its things |
+| [component_main.lyr](component_main.lyr), [room.lyr](room.lyr), [world.lyr](world.lyr), [scan.lyr](scan.lyr) | CLI entry, world storage, WIT lexer/parser |
+| [live.lyr](live.lyr), [waits.lyr](waits.lyr) | Reachability/world checks and WASI 0.3 `async` validation |
+| [outer.lyr](outer.lyr), [part.lyr](part.lyr), [inner.lyr](inner.lyr) | Component wrapper sections, section writer, `front` shared-memory module |
+| [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr), [flows.lyr](flows.lyr) | WASI 0.2/0.3 stream/exit interfaces and glue modules |
+| [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [sync_files.lyr](sync_files.lyr), [sync_glue.lyr](sync_glue.lyr) | WASI 0.3/0.2 filesystem bindings and adapters |
+| [sockets.lyr](sockets.lyr), [sync_net.lyr](sync_net.lyr), [interface_types.lyr](interface_types.lyr) | WASI 0.3/0.2 TCP/lookup glue and shared interface types |
+| [figures.lyr](figures.lyr), [environment.lyr](environment.lyr) | Clocks/random and argument/environment glue |
 
 [abi]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md

@@ -1,307 +1,28 @@
 # Rules of declarations in the next-dialect checker
 
-What the [checker](README.md) asks of signatures, the inputs of clauses,
-type parameters, also of a [higher kind](#higher-kinds), inputs that take
-[type parameters of their own](#polymorphic-inputs), sums, records and
-overload sets. The [other rules](rules.md) hold inside them.
+Rules enforced by the [checker](README.md) on signatures, clause inputs, type parameters (including [higher kinds](#higher-kinds) and [polymorphic inputs](#polymorphic-inputs)), sums, records, and overload sets. [Core expression rules](rules.md) apply inside declarations.
 
-- **Signatures.** A written signature is the type every use sees. The
-  declaration's effects must fit within the written ones, so a pure
-  signature cannot hide a `log` of its body: a mismatch only in the
-  effects of its clauses is an effect error. A function that is a value, as
-  an argument, a local or what a clause returns, has to have the type that
-  is expected of it, so one with other effects is a type error. Function
-  types compare their domains the other way round: where a caller of a
-  logging test is expected, a function that needs a pure test does not fit.
-- **Inputs without a type.** Under a signature an input may be a name alone, as in `let
-  add : u32 -> u32 -> u32 := | x y -> x + y`, and has the type that the signature gives
-  there. `_` and `(x)` are such names too. The body is checked against what the
-  signature gives after the inputs, so 200 is an octet in `let small : u32 -> u8 := | n
-  -> 200`. A clause value has the same rules wherever a signature gives it a type: as
-  the body of a clause, of an arm or of a sequence, and as a local. A written type that
-  the signature does not accept is a type error at that input, and so is an input more
-  than the signature has. Of several clauses the signature chooses those whose first
-  input has the head that it accepts, as of an overload set, and says nothing about the
-  others. For a name without a signature, see [polymorphic inputs](#polymorphic-inputs)
-  and [what the uses and the other clauses tell](awaited.md).
-  In declarations and locals, `none` and `some _` give `option a`. Each call chooses `a`,
-  even for [grouped clauses](../.x/tests/types/clauses/shared.lyr). Other inputs can
-  share a type across names. See [070](../.x/tests/types/clauses/values.lyr), 147 and
-  [180–189 and 192–195](../.x/tests/types/clauses/inputs.lyr).
-- **Clause values without a type.** A name alone also takes its type from a function type
-  that the checker knows and no signature writes beside it, as in `twice (| x -> x + 1)`
-  for `twice : (u32 -> u32) -> u32`, in a field of a record or under a signature that is
-  an [alias](fragment.md). If letters of that type stand for something that the last
-  argument tells, as in `option.map (| x -> x + 1) (some (u32 3))`, that argument, or [its
-  type](awaited.md), is [checked first](../.x/spec/42-inference.md#inference-across-an-application),
-  though it still runs last. `some 3` tells nothing, since its number may have any type,
-  and neither does an argument between the two, such as the 0 of a `list.fold`. A loan is
-  such a type too, as `ref rule` for `| r -> 2 < r.level` where `kept : (ref a -> bool) ->
-  list a -> list a` lends each rule, and request `E` names the input for the later stages
-  ([INF.DOMAIN.029–035](../.x/tests/inference/domains/loans.lyr)). A letter or an unknown,
-  which may still be a loan, needs a written type: unsupported `binder`, as is a pattern
-  that is no name and no product of names, unless a call passes the clauses, as below.
-- **Clauses by pattern.** Clauses with a common input type form
-  [one function](../.x/spec/04-typed-clauses.md#one-lexical-overload-set). Any arm
-  pattern can take an input. For example, `| 0 -> 1 | n -> n * 2` means
-  `| m -> match m with | 0 -> 1 | n -> n * 2` with a fresh `m`. The match governs
-  guards, coverage, recursion and moves. A common name or `_` stays an input.
-  In `| f none -> none | f (some x) -> some (f x)` only the second input takes
-  part in the match. The arm drops its bindings before `f`. Different names, as
-  in `| true x -> x | _ y -> y + 1`, put that input in the subject. So does a
-  product of names typed as a loan such as `ref (box u32, u32)`. Only a
-  [pattern](../.x/spec/26-destruction.md#patterns-through-a-loan) sees through it.
-  The match tries a [product](products.md) of inputs left to right in each clause.
-  A pattern type like `(0 : u32)` must agree with the signature. At the top level,
-  constructors of [different families](../.x/tests/types/clauses/overloads.lyr) at
-  the sole input give separate matches. Only the selected one takes the signature.
-  A [positional pattern](../.x/tests/types/clauses/matches.lyr) can give an
-  untyped input its product shape. In `| (some x, true) -> some x | _ -> none`,
-  the second position takes a boolean and the first an option. Each position
-  has one type across the arms. The payload can still vary from call to call.
-  A clause hidden by [earlier arms](guards.md#coverage) is a coverage
-  error at its bar, including one hidden by their union. Clauses of a local
-  and of what a clause returns have the same rules where a signature gives them a type,
-  and so do those that a call passes. Without a signature a lone clause is such a match
-  too where each pattern writes a type that is no product, so `| ((x := n, y := m) :
-  point) -> n` is `| m : point -> match m with | (x := n, y := m) -> n`, the
-  [cases](../.x/tests/types/products/patterns.lyr) observe it, and `| ((some x) : option
-  u32) -> x` takes no `none`. An input takes a product apart itself, see
-  [products](products.md), so its clause stays as it is.
-- **Names in one group.** `| (x y : u32) -> x - y` has two inputs, as
-  [chapter 4](../.x/spec/04-typed-clauses.md#one-application-rule) says: each
-  name of the group, `_` included, is an input of the written type. The
-  parse filter splits the group, so every clause that may write a type may
-  group names, also under a signature, where the type has to fit what the
-  signature gives each of them. A letter in the type, as in `(x y : a)`, is
-  one parameter for all of them. A group that holds anything but names, as
-  `(some x : option u32)`, is one pattern with its type.
-- **Recursion.** A recursive use sees the written signature. The checker
-  certifies no termination itself. The
-  [group filter](README.md#recursive-groups), which runs first, has
-  already certified each group whose signature does not admit `diverge` on the
-  arrow that its clause saturates. It reads no types, so one thing is left to the
-  checker: a function of such a group that lends a number exclusively is
-  unsupported `recursion`, as a write through the loan could undo a step that
-  the filter counted. A recursion without a signature is
-  unsupported, since it would need monomorphic inference of the group.
-- **Sums.** `let shape := | a -> ( | leaf a | empty )` declares a sum with a type
-  parameter and its constructors, which are names of the unit like any other
-  declaration, so a second `leaf` is a scope error. A sum may have several parameters,
-  as `| k v -> ( | leaf | node (k, v) )`. A type gives one argument for each, in their
-  order, as in `tree string u32`. With fewer or more it is a type error, and one name
-  for two parameters is a scope error. Where a constructor of one argument is wanted, as
-  for the `f` of [higher kinds](#higher-kinds), such a type stands for that of its last
-  one. A constructor has no payload or one, and a payload of several parts, as `(a,
-  shape a)`, is a [product](products.md). Of a labeled part, a stated result, a `lazy`
-  part and a payload that holds a loan or a cell, none is read, and neither is a
-  parameter spelled as a word of the prelude, as `option`, unless that word is `ieee` or
-  `bits`, which name no type. Each use of a constructor instantiates the parameters
-  afresh, and its arguments, the expected type and a match subject unify with it, so
-  `leaf true` is no `shape u32`. No chapter gives the variance of a parameter, so two
-  instances must agree both ways: where only one direction holds, as with a pure and a
-  logging function, the unit is unsupported `effects`.
+## Signatures, clauses, and recursion
 
-  A pattern `leaf p` matches the payload against `p`, so `node (l, r)`
-  binds both parts and `node p` the pair. A constructor of another sum is
-  a type error. A payload that the pattern leaves out or adds and one name
-  bound twice in a pattern have no meaning in a chapter yet, so they are
-  unsupported `pattern`.
+- **Signatures**: a written signature is the type every caller sees. Body effects must fit the written row (effect-only mismatch is an effect error). Function values (arguments, locals, returns) check against expected types (effect mismatch is a type error); function domains compare contravariantly.
+- **Inputs without a type**: under a signature, bare names (`x`, `_`, `(x)`) take the signature's input type and bodies check against its result type (e.g. `200` as `u8`). Same rules apply to clause values under a signature (clause/arm/sequence bodies, locals). Mismatched written input types or extra inputs are type errors; multi-clause declarations select clauses matching the signature's first-input head. Without a signature, see [polymorphic inputs](#polymorphic-inputs) and [awaited.md](awaited.md). In declarations and locals, `none` and `some _` give `option a` with `a` chosen per call (even for [grouped clauses](../.x/tests/types/clauses/shared.lyr); see [070](../.x/tests/types/clauses/values.lyr), 147, [180–189, 192–195](../.x/tests/types/clauses/inputs.lyr)).
+- **Clause values without a type**: bare names also take types from known function types (e.g. `twice (| x -> x + 1)`, record fields, [alias](fragment.md) signatures). If type letters are determined by the last argument (`option.map (| x -> x + 1) (some (u32 3))`), that argument (or [its type](awaited.md)) is [checked first](../.x/spec/42-inference.md#inference-across-an-application) while still evaluating last; open numerals (`some 3`) and middle arguments (`list.fold`'s `0`) do not tell; loans (`ref rule`) do, and request `E` records the input ([INF.DOMAIN.029–035](../.x/tests/inference/domains/loans.lyr)). Open letters/unknowns (which might be loans) and non-name/non-product patterns give `unsupported binder` unless passed as clauses below.
+- **Clauses by pattern**: clauses with a common input type form [one function](../.x/spec/04-typed-clauses.md#one-lexical-overload-set), desugaring arm patterns into a `match` governing guards, coverage, recursion, and moves. Common names/`_` stay inputs (arms drop bindings before them); differing names or loaned products (`ref (box u32, u32)`, needing a [pattern through a loan](../.x/spec/26-destruction.md#patterns-through-a-loan)) enter the match subject. Multiple inputs match left-to-right as a [product](products.md). Written pattern types must match the signature; top-level constructors of [different families](../.x/tests/types/clauses/overloads.lyr) at input 1 form separate matches. [Positional patterns](../.x/tests/types/clauses/matches.lyr) fix per-position product shapes across arms while payloads may vary per call. Shadowed clauses (including by union of [earlier arms](guards.md#coverage)) are coverage errors at their bar. Same rules apply to typed locals, returned clauses, passed clauses, and signature-free single clauses with non-product typed patterns ([patterns.lyr](../.x/tests/types/products/patterns.lyr)).
+- **Grouped names**: `| (x y : u32) -> x - y` splits into per-name inputs (`_` included) sharing any type letter (`(x y : a)`) per [chapter 4](../.x/spec/04-typed-clauses.md#one-application-rule); non-name groups (`(some x : option u32)`) remain typed patterns.
+- **Recursion**: recursive uses see the written signature. The [group filter](README.md#recursive-groups) certifies termination unless the saturated arrow permits `diverge`. Because it ignores types, the checker marks functions in such a group that lend a number exclusively as `unsupported recursion`. Recursion without a signature is unsupported.
 
-  A sum on a cycle of inline fields holds a
-  [unique handle](../.x/spec/25-placement.md#finite-representation-and-costs).
-  Constructing a payload requests storage and may fail. The checker infers
-  `alloc, fail oom`. A written function type or a row behind a result must
-  [name both](../.x/spec/25-placement.md#storage-in-contracts). Where nothing else is
-  missing, the unit is rejected `storage` at the first such constructor of the
-  declaration, and the editor says what to write. A missing `log` beside them is an
-  effect error at the signature as always, and so is a call of a function that says
-  `/ alloc, fail oom`. In a guard the request is an effect error too. A value of the
-  top level has no row to write, so it is unsupported `effects`.
+## Data types, records, and overloads
 
-  The cycle can pass through several sums. Both `tree` and `forest` are handles
-  when `tree` has `node forest` and `forest` has `more (tree, forest)`. The outermost
-  check of the group finds its sums once it has read all payloads.
-
-  A box, a vec or a function breaks the cycle. If the only path back goes through
-  one, as in `cons (u32, box list)`, the sum stays inline. Only the box requests storage.
-  Constructing a payload is `unsupported recursion` if the sum recurs through a record
-  with type parameters or a function [takes it](sum_inputs.lyr).
-
-  A sum represented by a handle moves. An inline sum
-  [copies](../.x/spec/21-resources.md#copying) if all its payloads copy.
-  [TYP.INDIRECT.008–015](../.x/tests/types/layout/functions.lyr) cover both rules, and
-  [016–032](../.x/tests/types/layout/mutual.lyr) sums that lead to each other.
-  See [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588).
-  A match moves the payloads that its arm binds out of the subject and drops
-  the rest.
-- **Results.** `result t e` has the constructors `ok` and `err` and matches
-  as an option does. [Results](results.md) gives its rules.
-- **Products.** `(a, b)` has the type `(t, u)`, `(a,)` the type `(t,)`, and a
-  pattern `(p, q)` takes one apart. [Products](products.md) gives their rules.
-- **Generalization.** A written type can give a reusable top-level value parameters.
-  In `let empty : option a := none` the initialiser must work for every `a`. Each
-  use, also `empty {a := box u32}`, chooses its own type and must be able to copy the
-  value if it takes it. Initialisation runs once. A mutable place, shared cell, live
-  loan or linear duty cannot acquire fresh types at each use.
-  The [cases](../.x/tests/inference/names/schemes.lyr) include inferred
-  `let v := none` and `let copy := id`. A use of `let f := | (x : u32) -> none`
-  still gives unsupported `generic`. A result annotation settles it here.
-- **Type parameters.** An unbound letter from `a` to `z` or from `α` to `ω` introduces a
-  type parameter where it first occurs in the written signature of a function, as in
-  `let same : a -> a := ...`, or, without a signature, in the typed inputs and the
-  result of its one clause, as in `let same := | (x : a) : a -> x`. Its scope is the
-  declaration, as chapter 10 says, so the later ones share it, and under a signature an
-  `a` in the clause is the `a` of the signature. The clause must fit the signature for
-  every choice, so `| (x : u32) : u32 -> x` is no `a -> a`. The body cannot choose a
-  parameter: it agrees only with itself, so `| (x : a) : u32 -> x` is a type error at
-  `x`, and a value of its type never copies, since it may stand for a nominal value.
-  Each use instantiates every parameter with an unknown of its own, a recursive use
-  under a signature included, so `(same true; same 3)` checks `same` at `bool` and at
-  `u32`, and `map double (some 21)` checks both parameters of `map : (a -> b) -> option
-  a -> option b` at `u32`. No unknown takes a type that contains it, as `self none some`
-  would ask for under `self : option a -> (option a -> a) -> a`: a type error. A call
-  checked against a type meets it first, so `same 255` in the body of `| () : u8 -> same
-  255` is an octet and `same 256` a type error there. Using a moved value of a
-  parameter's type again asks that the [parameter copies](#copies-of-a-type-parameter).
-  A clause may rename signature parameters one to one. Under `a -> a`,
-  `| (x : b) : b -> x` gives `b` the meaning of `a` before checking the body. No
-  other clause sees that `b`, so each can choose its own names.
-  New letters in overloads, a body, a clause value, a record field or a nominal
-  representation stay unsupported `generic`. See [local functions](#local-functions).
-  Chapter 10 reserves later names, so the first `a` in `(x : a) (a : u32)` is a scope error.
-  Hiding a signature parameter in a typed clause stays unsupported `generic`. An untyped
-  clause can hide it, as in `| a -> a` for `a -> a`. A local names a value, which no
-  type of this fragment reads: unsupported `type`. A parameter named as a value is
-  unsupported `expression`, and several clauses under a generic signature or inside a
-  generic function are unsupported `generic`, since a use would have to instantiate
-  every candidate, unless they are clauses by pattern.
-- **Effect parameters.** An unbound letter after a slash in a function signature
-  introduces an effect parameter. In `map : (a -> b / e) -> option a -> option b / e`,
-  `e` stands for the effects of the function passed there. The body may do what the
-  signature writes and what the functions with that letter do, so it may call `f`, and a
-  `log` of its own is an effect error. Each use has a row of its own, so `map` with a
-  pure function is pure and `map log` logs. So has a recursive use under a signature.
-  Two functions with one letter share the row, which holds the effects of both. A
-  parameter that only the result names holds for every row. The body has to give a
-  function without other effects there, and the effects of a call of it stay open, which
-  no guard admits. A letter has one role in a signature: one that is a type and an
-  effect, or a region and either, is a type error at its second role, and so is one that
-  names a declaration, an input or a local of the body. A longer name, as in `/ noise`,
-  is a scope error, unless a [declaration](effects.md) names a row. Unsupported
-  `effects` is what a new letter gives in any place where a type parameter is
-  unsupported. Several clauses may stand under a signature whose parameters are all
-  effects.
-- **Binders.** Braces name type parameters at the start of a signature, as
-  in `{a : type} -> a -> a`, or before the inputs of a clause without one,
-  as in `| {a : type} (x : a) : a -> x`. A name may be longer than a letter,
-  and `{a b : type}` binds two. It holds in the rest of the signature and in
-  the clause, and after a slash there it is a type error, since it stands for
-  no effect. The sort is `type`, whose level is open, `type 0` or `type u`,
-  whose level is a parameter that `{u : level}` may name first. A level is
-  no type, so `{a : type u} -> u -> a` is a type error, and a longer level
-  without a binder is a scope error. A signature like `type u -> bool` shares
-  those levels. The second role in `(u, type u)` or `(type u, u)` is a
-  [type error](../.x/tests/inference/names/shorthand.lyr). Passing a type
-  as a value or using an input as a type, as in `(item : type 0) -> item`,
-  is unsupported `type`.
-  Both `type 1` and `type (u + 1)` are unsupported `binder`.
-
-  A use finds a parameter by its arguments or by the type expected of it.
-  One that the type does not name, as `a` in `{a : type} -> u32 -> u32`,
-  stays open, so the use is unsupported `generic`. So are a name that the
-  signature has already used, a clause that binds parameters under a
-  signature and binders in the signature of a value. So is the name of a
-  declaration or of a prelude type, as `u32`, since the stages after this one
-  read the names in types without their scope. A prelude word that is no type
-  alone, as `result`, may name a type but no constructor. Braces after an
-  explicit input or inside a type are unsupported `type`, and a clause whose
-  last input is such a binder is unsupported `pattern`.
-- **Construction.** Constructor clauses after `with` take one input
-  each, and each body checks against the representation. They replace
-  the representation constructor, so a type with only a unit entry
-  rejects `only 5`. No two take an input of the same head, so a second
-  unit entry is a coverage error. Applying the type selects a clause as
-  an application selects a candidate of an overload set, below, and gives
-  the nominal type: `retry_count 256` fails at `u8` without trying the
-  unit clause. A nominal identity belongs to its declaration: an alias
-  keeps it, and a second `new` with the same clauses is another type.
-- **Overload sets.** Clauses whose first inputs have several heads are a set of
-  candidates, one per head, each checked as a function of its own. Chapter 42 splits a
-  set at its leftmost input that tells the candidates apart. This fragment splits at the
-  first, so a candidate may take more inputs and `combine true` is the bool candidate's
-  function of the rest; a clause of several inputs that repeats a first head would split
-  later: unsupported. A clause of one input with the head of an earlier unguarded clause
-  could never be selected, a coverage error, also when an alias names the same nominal
-  or scalar type. An application selects by its first argument. A numeral takes the one
-  candidate whose input is a number and checks there, so `widen (u8 256)` fails at the
-  numeral. Any other argument is synthesized once and takes the candidate whose input
-  has its head, and the call adds that candidate's effects. A numeral that two
-  candidates take is ambiguous, even 256 or `(256)` between `u8` and `u32`, and so is an
-  argument whose type is still unknown or that is itself a set: neither range nor a
-  result annotation chooses. A set has no type of its own, so naming one without
-  applying it is ambiguous unless a function type is expected of it, as a written type,
-  a function input or a result annotation is. The domain of that type chooses the
-  candidate whose input has its head, and the candidate's arrow, effects included, must
-  then fit it, so `let chosen : meters -> u32 := describe` takes the meters clause. In
-  `apply pick x` with `apply : (a -> b) -> a -> b`, the last argument can tell `a`
-  before the name `pick` has to choose. Checking `x` first supplies the head of the
-  first input of `pick` through the same `a`. An expected `b` alone cannot supply it, so
-  `apply pick 7` is ambiguous at `pick`, see [a blocked
-  choice](awaited.md#a-blocked-choice). The order of evaluation stays the same. As for a clause value, a call with locals on
-  both sides cannot change the order of checking their uses this way. A known domain
-  that no candidate takes, and a known type that is no function, leave no candidate: a
-  type error. Any other unknown domain, or an unknown in place of the function, as the
-  argument of `some` is, blocks the choice: unsupported. So is a clause that binds `{e : effect}`
-  alone, here or after `with`, since it has no input to split at.
-- **Groups.** A clause may have a guard, checked as in a match arm before its body. A
-  guard covers nothing, so chapter 42 checks the group of each head apart: a later
-  clause of a head that only guarded clauses have reached joins that group, in source
-  order, as one function whose clauses' arrows must agree, and an unguarded one
-  completes it, as `| (x : u8) when small x -> 1 | (y : u8) -> 2` does. A group that no
-  unguarded clause completes, a lone guarded clause included, is a coverage error at its
-  last guard, and a clause after an unguarded one of its head is unreachable. A call may
-  run any clause of the group, so the group's effects join theirs: a fallback that logs
-  after a pure guarded clause makes the group log, and its pure callers are effect
-  errors. Functions in the clauses' results must still agree with their effects, or the
-  check is unsupported. Clauses that all share one head are one ordinary function, as
-  chapter 04 prefers, not a set.
-- **Records.** A field is `name : type`, `name : type := value` or
-  `name := value`, whose initializer then fixes the type. Each
-  initializer is checked once, in declaration order, with the earlier
-  fields in scope, so reading a later field or its own is a scope error,
-  and it may not move an earlier field away. A record is constructed by
-  label, as in `size (width := 512,)`, or from `()`. An unknown label, a
-  label given twice, a value of another type and a required field left
-  out are type errors. A field left out runs its initializer, whose
-  effects join the call, and a given field suppresses it.
-- **Records with type parameters.** One clause may bind type parameters for the
-  fields, as in `| a -> (compare : a -> a -> u32, name : string)`. The rules for
-  the parameters are those of a sum. Each label is a name of its own. So where a
-  label is an input of the clause, as in `| x y -> (x : u32, y : u32)`, the body
-  is a product of values. `order u32` is a type and `order` alone is none. A
-  construction finds the arguments from the values and from the type expected of
-  it, and a projection or a pattern has them in the place of the parameters. A
-  pattern may name the record that it opens, as `order (compare := f, name := _)`
-  does. The name of another record is a type error, even if the labels agree. A
-  field that holds a loan or a cell by its declaration is unsupported `type`, as
-  in the payload of a sum, while an argument may be one, as in
-  `held (ref string)`. A field that holds the record itself is unsupported
-  `recursion`. [TYP.MATCH](../.x/tests/types/matches/families.lyr) shows each.
-- **Record patterns.** A record pattern follows the declaration order as construction
-  does, as [chapter 02](../.x/spec/02-language.md#labels-spread-and-assignment) asks of
-  both: `(width := w, height := h)` gives every field of the subject's record, each
-  label with a pattern for that field, as in `(title := _, limit := some n)`. The match
-  owns the subject, so the names own what they match, and a later use of a subject that
-  does not copy is an ownership error. Behind a loan nothing moves out: a name binds a
-  part that copies by value and any other as a loan. Coverage reads the arms field by
-  field, as it reads the components of a product, so an arm that no value reaches is
-  unsupported. One name for two fields is too. An unknown or repeated label and a
-  positional element are type errors, as in construction. A field left out, also by a
-  label out of order, is unsupported for now: chapter 02 rejects a missing required
-  field but does not say what a pattern without a field that has an initializer means,
-  and the checker does not tell the two apart yet. So is a subject that is no record or
-  still unknown. [TYP.MATCH](../.x/tests/types/matches/records.lyr) shows them.
+- **Sums**: `let shape := | a -> ( | leaf a | empty )` declares a parameterized sum and top-level constructors (duplicate names or duplicate params are scope errors; wrong arg count is a type error). Constructors of one argument (`f` in [higher kinds](#higher-kinds)) apply to the last parameter. Payloads have 0 or 1 component (products for multiple); labeled/stated-result/`lazy` payloads, loan/cell payloads, and prelude-word parameters (except non-type `ieee`/`bits`) are unsupported. Each constructor use instantiates afresh; parameters are invariant (one-way effect subtyping gives `unsupported effects`). Patterns match payloads (`leaf p`); wrong-sum constructors are type errors; missing/extra payloads or duplicate pattern names are `unsupported pattern`.
+  - **Handles & cycles**: sums on an inline-field cycle (including mutual cycles, checked at group end) use a [unique handle](../.x/spec/25-placement.md#finite-representation-and-costs); payload construction infers `alloc, fail oom`, which written rows must [name](../.x/spec/25-placement.md#storage-in-contracts) (missing both alone rejects `storage` at the first constructor; other missing effects/guards reject `effect`; top-level values give `unsupported effects`). Boxes, vecs, and functions break cycles; recursion through parameterized records or function inputs ([sum_inputs.lyr](sum_inputs.lyr)) gives `unsupported recursion`. Handle sums move; inline sums [copy](../.x/spec/21-resources.md#copying) iff all payloads copy ([TYP.INDIRECT.008–015](../.x/tests/types/layout/functions.lyr), [016–032](../.x/tests/types/layout/mutual.lyr), [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588)). Matches move bound payloads and drop the rest.
+- **Results & products**: see [results.md](results.md) (`result t e`, `ok`, `err`) and [products.md](products.md).
+- **Generalization**: written types parameterize reusable top-level values (`let empty : option a := none`, instantiated per use including `empty {a := box u32}`, copied when taken; initialized once; mutable places, cells, loans, and linear duties do not generalize). [schemes.lyr](../.x/tests/inference/names/schemes.lyr) covers inferred `let v := none` and `let copy := id`; `let f := | (x : u32) -> none` stays `unsupported generic` without a result annotation.
+- **Type parameters**: unbound single letters `a`–`z` or `α`–`ω` introduce declaration-scoped type parameters in function signatures or single-clause typed headers (body cannot specialize them; non-copyable unless [marked](#copies-of-a-type-parameter); instantiated afresh per use including recursion; occurs check rejects self-containment; expected types unify before arguments). Clauses may rename signature parameters 1-to-1. New letters in overloads/bodies/clause values/record fields/nominal representations, hiding signature parameters in typed clauses (untyped `| a -> a` is allowed), or non-pattern multi-clause generics give `unsupported generic`; value locals as types give `unsupported type`; type params as values give `unsupported expression`; reserved later names like `(x : a) (a : u32)` reject `scope`.
+- **Effect parameters**: unbound single letters after `/` introduce effect row parameters (fresh per use; shared letters union effects; result-only parameters hold for any row and stay open, disallowed in guards). Each letter has one role (type/effect/region conflict or name collision is a type error; longer unbound names are scope errors unless a [declared row](effects.md)). New letters in unsupported positions give `unsupported effects`; multi-clause functions may have effect-only parameters.
+- **Binders**: leading `{a : type}`, `{a b : type}`, `{a : type 0}`, `{u : level} -> {a : type u}` bind named parameters across signature and clause (as effects -> type error; levels as types -> type error; unbound longer levels -> scope error; `type u -> bool` shares levels; dual role in `(u, type u)` is a [type error](../.x/tests/inference/names/shorthand.lyr); type values or dependent inputs -> `unsupported type`; `type 1` / `type (u + 1)` -> `unsupported binder`). Unmentioned params, duplicate names, clause binders under signatures, value binders, and shadowing declarations/prelude types (except non-standalone words like `result` for types only) give `unsupported generic`; mid-type braces give `unsupported type`; trailing binder clauses give `unsupported pattern`.
+- **Construction**: `with` constructor clauses take one input each, check against the representation, replace the default constructor, reject duplicate heads (`coverage`), dispatch by head like overloads, and keep declaration-tied nominal identity (preserved by aliases, distinct per `new`).
+- **Overload sets & groups**: clauses with differing first-input heads form an overload set (splitting at input 1 only; later splits are `unsupported`; duplicate unguarded single-input heads including aliases reject `coverage`). Calls dispatch by first argument (sole numeric candidate wins numerals; two numeric candidates, unknown types, or nested sets are `ambiguous` — neither range nor result disambiguates). Bare set names are `ambiguous` unless an expected function domain selects a head (or last argument tells `a` in `apply pick x` without shared locals; `apply pick 7` is [ambiguous](awaited.md#a-blocked-choice)). Guarded clauses group per head in source order, require a completing unguarded clause (`coverage` at last guard), union effects across the group, and require matching result function effects. Clauses sharing one head form an ordinary function. Solo `{e : effect}` clauses are `unsupported`.
+- **Records, parameterized records & patterns**: fields (`name : type`, `name : type := value`, `name := value`) check initializers once in declaration order (earlier fields in scope, non-moving). Construct by label or `()`; omitted fields run initializers (joining effects), provided fields suppress them; unknown/duplicate/missing-required/mistyped labels are type errors. Parameterized records (`| a -> (compare : ..., name : string)`) follow sum parameter rules (labels stay distinct from binders; optional record name in patterns rejects mismatched records; loan/cell field declarations -> `unsupported type`, self-recursive fields -> `unsupported recursion`; [families.lyr](../.x/tests/types/matches/families.lyr)). [Record patterns](../.x/spec/02-language.md#labels-spread-and-assignment) match all fields in declaration order (owning subject moves non-copyable bindings; behind loans, copyable parts copy and others borrow; unknown/duplicate/positional labels are type errors; unreachable arms, duplicate names, omitted/reordered fields, and non-record/unknown subjects are `unsupported`; [records.lyr](../.x/tests/types/matches/records.lyr)).
 
 ## Copies of a type parameter
 
@@ -310,45 +31,18 @@ let twice : a -> (a, a) :=
   | x -> (x, x)
 ```
 
-By [chapter 21](../.x/spec/21-resources.md#copying) `twice 3` is fine and
-`twice (box 3)` is not. [copied.lyr](copied.lyr) keeps a note about that:
+Per [chapter 21](../.x/spec/21-resources.md#copying), `twice 3` passes and `twice (box 3)` fails (`rejected copy`). [copied.lyr](copied.lyr) propagates copy requirements:
 
-| Step | What happens |
+| Event | Effect |
 | --- | --- |
-| The body uses `x` again after its move. | The parameter `a` gets the note. So does each parameter in the type of `x`, if the type copies once they do. |
-| Somebody uses the name `twice`, with or without a call. | The unknown for `a` gets the note. |
-| The unknown stands for a type, at once or later. | The type has to copy. If it is a parameter of the function around the use, that one gets the note. |
-| The use comes before the note, as in a group of functions. | The use leaves a link, and the note follows it. |
+| Body reuses `x` after move | Marks `a` (and each parameter of `x`'s type if the type copies once they do). |
+| Use of `twice` (called or not) | Marks the instantiation unknown for `a`. |
+| Unknown resolves (now or later) | Resolved type must copy (if enclosing param, propagates mark to it). |
+| Use precedes body check (mutual group) | Leaves a link that propagates once marked. |
 
-So the note reaches a use through other functions, arguments, fields, payloads, partial
-applications, closures and [entries](handlers.md). MEM.OWN.117–126 and
-the programs `copied_*` in [tests/soundness](../../tests/soundness/README.md) go these
-ways. A refused use is `rejected copy` at its place, and the editor says that
-the function copies a value that moves.
-
-- A mutable place, an exclusive use and an input with `@ 1` get no note.
-- What a use puts there may be a shared loan or a text. The type of the function tells
-  what its result lends, so the loan is followed as in `pair s s`. In the body
-  itself a second use of a value whose type holds a parameter and a loan is unsupported
-  `generic`.
-- Where a note asks for a copy, a function that runs at most once and a `string` move. Any
-  other one has to [show that it copies](pointers.md#reading-a-function), or is `generic`.
-- A parameter of a [local function](#local-functions) or of an input
-  `{a : type} -> a -> a` gets no note, since no use would see it: unsupported `generic`.
-- A function that uses itself and has no signature gets no note either: unsupported
-  `recursion`.
-- Reading a cell `cell a` with `cell.get` still needs a type that copies by itself, as
-  EFF.STATE.042 says.
-- Nothing of this is left in the program that runs. An instance copies the words of a
-  type that is known, and needs no flag and no clone.
-- Nobody sees the note in the type of a function yet, since hover shows no types
-  of this dialect and nothing compares the interfaces of two versions. Until then an
-  exported function that starts to copy breaks its users without a warning.
+Propagates through functions, arguments, fields, payloads, partial applications, closures, and [entries](handlers.md) (MEM.OWN.117–126, `copied_*` in [tests/soundness](../../tests/soundness/README.md)). Mutable places, exclusive uses, and `@ 1` inputs never mark; shared loans/texts pass through (`pair s s`), while reusing a parameter+loan type in the body is `unsupported generic`. Once-functions and `string` move; other functions must [prove copyability](pointers.md#reading-a-function) or give `generic`. Parameters of [local functions](#local-functions), `{a : type} -> a -> a` inputs (`generic`), and signature-free self-recursion (`recursion`) get no mark; `cell.get` still requires an inherently copyable type (EFF.STATE.042). Zero runtime cost (monomorphized word copies); interface diffs do not yet expose copy marks.
 
 ## Higher kinds
-
-A type parameter may stand for a constructor such as `option`, which takes a
-type and gives one:
 
 ```lyren
 let env.core.universe.(type)
@@ -357,100 +51,16 @@ let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> 
   | map g x -> map g x
 ```
 
-- **Sorts.** The [binder](#rules-of-declarations-in-the-next-dialect-checker)
-  `{f : type -> type}` names one, where both levels are open or `0`. A letter
-  needs no binder when its kind can only be this one, as
-  [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) asks:
-  in `(a -> b) -> f a -> f b` the arrow says that `a` is a type. In
-  `f a -> f a` nothing says so, and `f` is unsupported `generic`. `f` alone is
-  no type, `a` takes no argument and `f a a` is one too many: each is a type
-  error.
-- **Inference.** Each use gives `f` and `a` unknowns of their own and finds them by the
-  rule of [chapter 42](../.x/spec/42-inference.md#recovering-omitted-constructors). `f
-  a` against `option u8` makes `f` the constructor `option` and equates `a` with `u8`,
-  and against `result t e` it makes `f` the constructor `result t`. Every other
-  occurrence of `f` then has to agree, so two arguments that propose different
-  constructors are a type error in either order. The constructor is an `option`, `result
-  t`, `cell`, `box`, `vec`, `ptr`, `ptr_mut` or a sum with a parameter. A `bool`, a
-  nominal type, a function or an array, which ends with its length, has no last argument
-  of that kind, so such an argument is a type error: the checker never invents a
-  constant function. It says unsupported `generic` where the chapter leaves the answer
-  open: for a `ref`, a `mut`, a `slice`, a future and an explicit layout, and for `g b`
-  where `g` is a parameter of the function around the use. Write `{f := g}` there. Only
-  a [polymorphic input](#polymorphic-inputs) that is handed on tells `f` by such a type.
-- **Written arguments.** Braces right after the name of a function write its
-  type parameters, as in `keep {f := option} {a := u8} none`, or `{u := 0}` for
-  a level. They come in the order of the binders, and the call tells those
-  that they leave out. With braces alone, as in `keep {f := option}`, the use
-  is the function at these types. An argument of `f` is a constructor: its
-  name, `result t`, a parameter of the function around the use, as in
-  `{f := g}`, or a clause from a type to a type, as `(| x -> option x)`. Only a
-  clause can drop its input. After `{f := (| _ -> option u8)}` the type `f a`
-  says nothing about `a`, so `a` then needs an argument too. A type of another
-  kind, as in `{f := bool}` or `{f := option u8}`, a name that the function
-  does not bind and a second argument for one parameter are type errors.
-  Unsupported are another order, a name that stands for effects, a level above
-  zero, a constructor that inference leaves open as well, and braces after
-  anything but the name of such a function.
-- **Aliases.** A declaration whose value names a constructor is an alias of
-  it: `let maybe := option`, `let parsed := result u32`, or the name of a sum
-  with a parameter or of another alias. `maybe u8` is `option u8` and
-  `{f := maybe}` is `{f := option}`. Alone it is no type, so `(x : maybe)` is a
-  type error, and as a value it is unsupported. `cell` and `box` alone are the
-  functions that make a cell and a box, so `let kept := cell` is no alias.
-  Unsupported are `ref`, `mut`, `future`, `fin` and `result` alone, a clause
-  such as `| a -> option a` and a whole type such as `option u32`, unless it is
-  a word such as `u32`.
-- **Order.** The type expected of a call and its arguments are read from left
-  to right, and a later one may tell `f`, as in
-  `choose (keep (fail 3)) (some 3)`. Two uses that both leave their
-  constructor open are not kept for later: where they meet, or where the
-  unit ends without an answer, the use is unsupported `generic`.
-- **Regions.** The type of a box names the [region](regions.md) that served it,
-  so a box that tells `f` gives its region to every `f a` of that use. The
-  result of the call may lie in any arena that its arguments bring, and the one
-  that ends first counts, as for a parameter `a` that stands for a box. What a
-  value of type `f a` keeps beside that is noted as for a sum. Before a use has
-  told `f`, nothing can note it, so a call that is given an arena there is
-  unsupported `region`. A task may not leave its scope, so as an argument for
-  `f a` it is unsupported `region` too.
-- **Inside the body** `f` is a constructor that nobody knows, so `f a` agrees
-  only with `f b` where `a` and `b` agree both ways, as the arguments of a sum
-  do. A pattern such as `some y` does not match it, and like a value of type
-  `a` its value never copies.
-- **Representation.** The record of a parameter, kind 42, keeps its sort in
-  its second byte. Kind 48 is an applied parameter and kind 49 a type
-  function: a parameter of its own and the body around it, so `option` is the
-  body `option x` for the parameter `x`. An application whose head is unknown
-  is an unknown too, which keeps the application as its second word and waits
-  in a list at the head. Solving the head gives each of them its type at once,
-  so the [settling filter](README.md) reads no open application.
-- **Levels.** A universe (kind 84) holds zero or a rigid level parameter. Two
-  universes agree only at the same level. Instantiating a function whose type contains
-  a named universe is unsupported `generic`. A named level beside a constructor, as in
-  `{f : type u -> type u}` or `{a : type u}` with an `f` in scope, is unsupported
-  `binder`. What stands for `a` or below `f` keeps to `type 0` like
-  [any other type](#polymorphic-inputs).
-- **Other stages.** The [group filter](README.md#recursive-groups) reads a
-  name in braces as a binder, and the name before `:=` as that of a parameter,
-  so neither is a reference to a declaration. The
-  [reference evaluator](../interpret/) runs such a function as any other,
-  since it reads no type, and passes over the arguments in braces. The
-  [generator](../generate/) makes instances only for letters that stand for
-  types. A unit may declare a function with a constructor or with names in
-  braces, and only a use of it is unsupported there.
-- **Unsupported.** Other sorts, as `type -> type -> type` and
-  `(type -> type) -> type`, and a sum or a record with such a parameter. A
-  dictionary holds its operations at the types where the
-  function uses them, each as an input of its own, as `map` in `lift`, in a
-  product or in a record, which [a call may leave out](dictionaries.md), see
-  [INF.KIND.034 and 035](../.x/tests/inference/constructors/functions.lyr).
+- **Sorts**: the [binder](#rules-of-declarations-in-the-next-dialect-checker) `{f : type -> type}` (levels open or `0`); unannotated letters work when forced by context per [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) (`(a -> b) -> f a -> f b` works, `f a -> f a` is `unsupported generic`). Bare `f`, applied `a`, or `f a a` are type errors.
+- **Inference** ([chapter 42](../.x/spec/42-inference.md#recovering-omitted-constructors)): `f a` against `option u8` -> `f = option, a = u8`; against `result t e` -> `f = result t`. Supported constructors: `option`, `result t`, `cell`, `box`, `vec`, `ptr`, `ptr_mut`, parameterized sums. Non-constructor types (`bool`, nominal, arrow, array) are type errors (no constant functions invented). `ref`, `mut`, `slice`, futures, explicit layouts, and outer param `g b` give `unsupported generic` (write `{f := g}`, except forwarded [polymorphic inputs](#polymorphic-inputs)).
+- **Written arguments**: braces immediately after function name in binder order (`keep {f := option} {a := u8} none`, `{u := 0}`). Constructor args accept names, `result t`, outer params (`{f := g}`), or type clauses (`(| x -> option x)`; dropping `x` requires explicit `a`). Wrong kind, unknown name, or duplicate arg -> type error; reordered args, effect names, level > 0, open constructors, or non-function targets -> `unsupported`.
+- **Aliases**: `let maybe := option`, `let parsed := result u32`, sums, or other aliases (bare type -> type error, bare value -> unsupported; `cell`/`box` stay value constructors; `ref`/`mut`/`future`/`fin`/`result`, clauses, and applied types -> `unsupported`).
+- **Order, regions & body**: expected type and args resolve left-to-right (unresolved or paired open constructors -> `unsupported generic`). Boxes propagate their [region](regions.md) into `f a` (earliest-ending arena wins; arena before `f` resolves or tasks in `f a` -> `unsupported region`). Inside the body `f` is opaque, invariant, unmatchable, and non-copyable.
+- **Representation, levels & stages**: param = kind 42 (sort in byte 2), applied param = kind 48, type function = kind 49, open app waits on head unknown so settling reads none. Universes (kind 84) hold `0` or rigid level (instantiating named universes -> `generic`; named levels beside constructors -> `binder`; args stay in `type 0`). [Group filter](README.md#recursive-groups) skips brace binders/args; [evaluator](../interpret/) ignores them; [generator](../generate/) only instantiates type params. Other sorts (`type -> type -> type`, `(type -> type) -> type`) and constructor-parameterized sums/records are unsupported; pass operations in records/[dictionaries](dictionaries.md) ([INF.KIND.034–035](../.x/tests/inference/constructors/functions.lyr)).
 
 ## Destructors
 
-By [chapter 26](../.x/spec/26-destruction.md#declaring-a-destructor) a `drop` beside a
-type of its module is the destructor of that type. A `drop` that breaks the contract of
-one is `rejected destructor` at its name:
+Per [chapter 26](../.x/spec/26-destruction.md#declaring-a-destructor), a `drop` beside a module's type is its destructor; violating the contract gives `rejected destructor` at `drop` (checked last so other errors win; [destructors.lyr](destructors.lyr), `destructor_*` in [tests/soundness/ownership](../../tests/soundness/ownership)):
 
 ```lyren full
 let env.core.(mem.(ref), num.(u32))
@@ -461,51 +71,13 @@ let drop : ref file -> () :=
   | _ -> ()
 ```
 
-- **The contract.** One input: a value of a type that the module declares with `new`, as
-  a record or as a sum, also through an alias. The type moves, and each of its arguments
-  is a parameter of its own. The result is `()`, and the row has no `fail`, `async` or
-  `diverge`. Each clause of an overload set is held to it.
-- **Where it holds.** In each module that declares a type, and for a type of another
-  module everywhere. In a module without one a `drop` is an ordinary function, as in
-  MEM.OWN.092. So is a local function, and an import such as `env.files.(drop := close)`
-  declares nothing.
-- **Local owners.** For a direct `new` or record constructor and a `drop` with a
-  written receiver, [owned_locals.lyr](owned_locals.lyr) puts a call at the end of
-  the owning `let`. An immediate move to the next local transfers that call. A
-  discarded construction ends at once. An explicit `drop f` can end the local
-  early, also after a sequence of expressions that binds no names. A written
-  `let _ := with defer (drop f)` immediately after the binding keeps the call
-  for the end of the scope.
-- **Owned inputs.** [owned_inputs.lyr](owned_inputs.lyr) transfers the call from
-  a local or a temporary to a direct function in the module with one typed input,
-  one unguarded clause and a name or `_`. A loan leaves it with the caller.
-  If a preceding call fails, the caller closes the owner and re-raises the
-  failure. Calls before a deferred transfer must reach its registration.
-- **Counted owners.** A direct constructor in `rc.new` or `arc.new` transfers
-  cleanup to the [block](sharing.md#payload-destruction).
-- **Order and effects.** The call uses the same [scopes as defer](results.md).
-  Both stages use [reverse acquisition order](../../tests/next/exits/cleanup.lyr)
-  on return, handled failure and cancellation, before dropping the remaining fields.
-  A preceding failure still runs the call even when it skips an explicit `drop f`.
-  A row that omits the effect of an implicit call fails at the end of the scope.
-- **Other paths.** [Patterns, returns, branches, field moves and collections](owned_paths.md)
-  require checked cleanup. Hidden owners, constructor values, aliases, sums and
-  generic destructors remain unsupported. The restrictions of `defer` apply.
-- **Not decided.** The chapter refuses a second input too, but `drop n xs` of
-  [list.lyr](../std/next/list.lyr) has one beside the type `list`. A `drop` with two
-  inputs stays an ordinary function
-  ([#3114](https://github.com/ubugeeei-prod/lyren/issues/3114)).
-- **Which verdict wins.** This check comes last, so a program with another error is
-  rejected for that error.
-
-[destructors.lyr](destructors.lyr) decides this. The attacks named `destructor_` in
-[tests/soundness/ownership](../../tests/soundness/ownership) try to pass it.
+- **Contract & scope**: one input taking a moving type declared by the module (`new`, record, sum, or alias; each type arg a distinct parameter), returning `()`, with no `fail`, `async`, or `diverge` (every overload clause checked). Applies in modules declaring a type and for foreign types anywhere; ordinary functions in typeless modules (MEM.OWN.092), locals, and renamed imports (`env.files.(drop := close)`). Two-input `drop n xs` ([list.lyr](../std/next/list.lyr)) stays ordinary ([#3114](https://github.com/ubugeeei-prod/lyren/issues/3114)).
+- **Local, input & counted owners**: [owned_locals.lyr](owned_locals.lyr) inserts cleanup at `let` end for direct `new`/record constructors with written-receiver `drop` (immediate move transfers; discard drops at once; explicit `drop f` ends early; immediate `let _ := with defer (drop f)` keeps scope-end cleanup). [owned_inputs.lyr](owned_inputs.lyr) transfers cleanup to direct single-clause typed unary module functions (loans stay with caller; earlier failure closes owner and re-raises). Direct constructors in `rc.new`/`arc.new` transfer to the [counted block](sharing.md#payload-destruction).
+- **Order, effects & limits**: shares [defer scopes](results.md) in [reverse acquisition order](../../tests/next/exits/cleanup.lyr) on return, handled failure, and cancellation before remaining fields (omitting implicit cleanup's effect fails at scope end). [Patterns, returns, branches, field moves, collections](owned_paths.md) require checked cleanup; hidden owners, constructor values, aliases, sums, and generic destructors stay unsupported.
 
 ## Local functions
 
-The type of a local function introduces parameters as that of a declaration does, and
-they belong to the local. The function may read what is around it, so this is how a
-handler comes to know a local:
+A local function's signature (or untyped-header clause inputs) introduces its own type/effect parameters while capturing surrounding locals ([local_types.lyr](local_types.lyr), `local_*` in [tests/soundness/types](../../tests/soundness/types)):
 
 ```lyren full
 let env.core.(bool.(bool), num.(u32))
@@ -525,46 +97,11 @@ let main : () -> (u32, bool) :=
     (sum, less)
 ```
 
-- **Own letters.** A letter that nothing around the local has bound is a type or an
-  effect parameter of the local. Each use gives it an unknown of its own that keeps to
-  what the value asks of it, so `| x -> (x, x)` takes no box. A letter of the function
-  around is the parameter of that function, so it is one type for all uses.
-- **Exclusive results.** Where the written result is a parameter of the local itself,
-  its use can choose an exclusive loan for that parameter. The third word of the
-  polymorphic type records that parameter. An inferred local or a polymorphic input
-  has no such record. See the [call results](../.x/tests/ownership/places/call_results.lyr).
-- **Clauses alone.** The value has to be clauses that stand right there. Whatever runs
-  gives one value with one type: a call, one with too few arguments, a cell, a box, a
-  block or a name. `let c : cell (option a) := cell none;` would take a number and give
-  a box. A new letter in the type of such a local is unsupported `generic`. To assign to
-  a local with letters is an ownership error.
-- **Inputs alone.** Without a signature the inputs of the clause introduce the letters, as
-  in `let run := | (f : u32 -> u32 / e) (n : u32) -> f n;`. Each use of `run` has the
-  effects of its own argument. The generator takes such a local with letters for
-  effects and for types, as INF.NAME.048 shows.
-- **The surroundings.** They hold one type each, so nothing of them may depend on a
-  letter of the local. `| x -> cell.set c x` with a cell from outside is a type error,
-  or unsupported `generic` where the type of the cell is still open. An effect of a
-  function from outside is not one that `e` stands for. A clause has to say it.
-- **Regions.** A local may name the region of a loan around it, and takes no loan of
-  another region. A region of its own beside a letter of its own is unsupported
-  `region`.
-- **One use.** `let g := same;` is one use of `same`, so `g` has one type. As an
-  argument `same` fits an input that takes one type and a polymorphic one.
-- **Once.** A function that ends an owner from outside runs once and has no letters:
-  unsupported `generic`. One that keeps something of a local arena is unsupported
-  `region`. One that only lends a place from outside stays beside that place.
-- Binders in braces, as `let f : {a : type} -> a -> a := ...`, are unsupported `type`
-  for a local, and a letter for a constructor, as `g` in `g a`, is unsupported
-  `generic`.
-
-[local_types.lyr](local_types.lyr) decides this. The attacks named `local_` in
-[tests/soundness/types](../../tests/soundness/types) try to pass it.
+- **Own vs outer letters**: unbound letters generalize per use (preserving body constraints like `| x -> (x, x)`); outer letters stay fixed. Written result parameters record their index in word 3 so uses may choose exclusive loans ([call_results.lyr](../.x/tests/ownership/places/call_results.lyr); not for inferred locals or polymorphic inputs).
+- **Value restriction & scope**: only syntactic clause values generalize (calls, partials, cells, boxes, blocks, aliases like `let g := same;` stay monomorphic or give `unsupported generic`; assigning to a polymorphic local is an ownership error). Untyped headers like `let run := | (f : u32 -> u32 / e) (n : u32) -> f n;` generalize and codegen (INF.NAME.048). Surrounding bindings cannot depend on local letters (`cell.set c x` -> type error or `generic`); outer effects must be named.
+- **Regions, once & limits**: may name an outer region (own region beside own letter -> `unsupported region`; capturing a local arena -> `unsupported region`). Consuming outer owners (once-functions) cannot generalize (`generic`). Brace binders (`unsupported type`) and constructor letters (`unsupported generic`) are unsupported on locals.
 
 ## Polymorphic inputs
-
-An input may be a function that works for every type, so the body can use it at
-several. Its type has binders in parentheses, or a name that stands for it:
 
 ```lyren
 let env.core.bool.(bool, true)
@@ -580,87 +117,8 @@ let main :=
   | () -> use (| x -> x)
 ```
 
-- **The type.** Binders in braces before a function type make a polymorphic one.
-  It is the type of an input, also in a product of inputs, as
-  `(({a : type} -> a -> a) -> b) -> b` nests them, or of an alias such as
-  `poly`. As any other type, such as a result, a part of an `option` or the type
-  of a declaration, it is unsupported `type`, or `generic` where an alias names
-  it. The function type has to name each parameter, since a use could not tell
-  it otherwise. It may name letters of the signature around it too, as `b` in
-  `({a : type} -> a -> b) -> b`, and those are one type for all uses.
-- **A use** of the input gives each parameter an unknown of its own, as a use of
-  a declared function does. Two uses are apart, but a local such as `let g := f`
-  is one use.
-- **An argument** has to work for a type that nothing is known of, as
-  [chapter 10](../.x/spec/10-elaboration.md#check-a-known-domain) asks. That is a
-  clause value, a declared function with type parameters, or another polymorphic
-  input, where the names of the parameters do not count. A function on `u32`
-  alone is a type error. So is one that lets the unknown type out, into the
-  result of the call, the payload of a failure or a cell around the argument.
-- **An input without a type** takes the one that declared functions state where
-  the clause hands them the input itself, as `use` does in
-  `| f -> (f true, use f)`. All calls in the clause count, so earlier uses of the
-  input meet that type too. Two functions that state different types are a type
-  error at the input, whichever comes first. A type that names a parameter of its
-  function tells nothing, and neither does a function that a name in the clause
-  hides. With no demand the checker [tests for incompatible calls](awaited.md)
-  before reporting unsupported `binder`, even for a use at `u32 -> u32`.
-- **Clause values** write no type for such an input, since no name stands for
-  it. `| x -> x` takes its argument. An input of a type such as `ref a`, which
-  lends, needs a declared function that says so.
-- **Constructors.** In the type of an argument `a` stands for every type, so
-  `g a` against any type tells the whole of `g`: with
-  `use : ({a : type} -> a -> g a) -> g u32` the call `use (| x -> (x, 7))` has the
-  result `(u32, u32)`. This is a scoped pattern of
-  [chapter 42](../.x/spec/42-inference.md#recovering-omitted-constructors). So a
-  `result` maps by its value as well, where its last argument is the cause. A
-  constructor that would name another such type is a type error.
-- **Open parts.** A part of that type may still be open, as the value in
-  `err "gone"`. It may name `a` too, so it is a function of `a` that the rest of
-  the argument tells: after `| none -> err "gone"` the arm `| some x -> ok x`
-  makes `g a` the type `result a string`. A part that is the same for two
-  types does not read `a`. If the whole argument leaves a part open, then the
-  last argument of the type is `a`, as for any other constructor, and any
-  other part is one type for every `a`.
-- **Order.** A clause value such as `| x -> x` does not tell the `f` of an input
-  `{a : type} -> f a -> g a`. So a call of a declared function that gives it one
-  and then further arguments checks the last of them first, as in
-  `both (| x -> x) (some 3, some true)`, and the input of a pipeline comes
-  first there too. Where a local stands on both sides the order stays, since
-  one of them may move it. The type of that argument only proposes `f`. If the
-  rest of the call does not fit it, the call is unsupported `generic`. The type
-  expected of the call comes after all arguments.
-- **Handed on.** An input that is the argument itself keeps its binders. So with
-  a `t` of type `{a : type} -> f a -> g a` the call `use t` tells the
-  constructors that `use` leaves open. The same holds for a parameter such as
-  `{f : type -> type}` in the type of the input.
-- **Loans in options.** In `{a : type} -> option a -> option a`, a call can choose a
-  loan or a slice for `a`. The clause takes the whole option in either case. The [result](../../tests/soundness/ownership/polymorphic_option_written.lyr)
-  or a [failure](../../tests/soundness/effects/polymorphic_option_raised.lyr)
-  that carries the loan keeps it live. The checker allows this for each
-  parameter that occurs in at least one input and only as the direct element
-  of an option in every input that mentions it. With
-  [`option a -> a -> option a`](../../tests/soundness/types/polymorphic_option_bare.lyr)
-  a loan for `a` is still unsupported `region`. Later stages need a written
-  type to tell that the second input lends, and a clause value can omit it.
-- **Two levels.** A type that binds a type, as `({a : type 0} -> a -> a) -> u32`, lives
-  above the types that `{b : type 0}` ranges over, and so does a record or a sum that
-  holds one. In the place of such a `b` it is a type error with the reason `high`,
-  [whether it is written or inferred](universes.lyr). Where the checker does not know the
-  level the answer is unsupported `generic`. The level of `{a : type}` is open. If the
-  body puts `a` in the place of a `{b : type 0}`, it is zero for each use of that
-  function, also for a use above it. `option t` takes any `t`.
-- **Representation.** The record of a polymorphic type, kind 57, holds the function type
-  and the newest of its parameters. To open one, each parameter gets an unknown or, for
-  an argument, a parameter that no signature has, and the function type is copied around
-  it. After an argument the checker looks through all records and payloads from before
-  it for such a parameter, which costs a step for each 1,024 records.
-- **Other stages.** The [reference evaluator](../interpret/) and
-  [generator](../generate/) both run the [identity
-  callback](../../tests/soundness/ownership/polymorphic_option_written_twin.lyr) at a
-  truth value and a shared loan in the same clause. The evaluator still reports
-  `unsupported 3` for a slice kept in an option, as in `f (some xs[0..2])`.
-- **Unsupported.** A level or an effect as a parameter, more than 16 parameters, a name
-  that the signature has already and a named region. So is a function that takes a
-  polymorphic input over `type` where one over `type 0` is asked for, or the other way
-  round, since nothing compares the levels of two parameters.
+- **Placement & uses**: brace binders before a function type form a polymorphic type allowed in inputs, input products, or aliases (elsewhere -> `unsupported type` or `generic` via alias). Every parameter must appear in the function type; outer signature letters stay fixed. Each use instantiates afresh (`let g := f` is one use).
+- **Arguments & inference**: arguments must be polymorphic (clause value, generic declaration, or polymorphic input; monomorphic functions or escaping rigid params into results/failures/cells are type errors; [chapter 10](../.x/spec/10-elaboration.md#check-a-known-domain)). Untyped inputs infer polymorphic types from all whole-argument calls to unit declarations (conflicting demands -> type error; otherwise checks [incompatible calls](awaited.md) before `unsupported binder`). Clause values omit the input type (`ref a` requires a declared function).
+- **Constructors & order**: rigid `a` determines `g` in `g a` ([chapter 42](../.x/spec/42-inference.md#recovering-omitted-constructors), incl. `result`'s value side and open parts refined across arms like `none -> err "gone"` / `some x -> ok x`). When a clause value leaves `f` open in `{a : type} -> f a -> g a`, later args or pipeline inputs check first (unless locals appear on both sides); mismatches give `unsupported generic`. Forwarding a polymorphic input preserves its binders (including `{f : type -> type}`).
+- **Loans in options & levels**: `{a : type} -> option a -> option a` allows loans/slices for `a` when `a` appears only directly inside `option` across all inputs ([written](../../tests/soundness/ownership/polymorphic_option_written.lyr), [raised](../../tests/soundness/effects/polymorphic_option_raised.lyr); bare `a` like [`option a -> a -> option a`](../../tests/soundness/types/polymorphic_option_bare.lyr) -> `unsupported region`). Higher-rank types (and records/sums holding them) live above `type 0`: passing one to `{b : type 0}` rejects `type` with reason `high` ([universes.lyr](universes.lyr)); `{a : type}` specializes to `0` if used where `type 0` is needed; `option t` takes any `t`.
+- **Representation, stages & limits**: kind 57 holds function type + newest param; escape scan charges 1 step per 1,024 records. [Evaluator](../interpret/) and [generator](../generate/) run the [identity callback](../../tests/soundness/ownership/polymorphic_option_written_twin.lyr) on `bool` and `ref`; evaluator still gives `unsupported 3` for a slice in `option`. Unsupported: level/effect params, > 16 params, shadowed signature names, named regions, and `type` vs `type 0` polymorphic-input mismatches.

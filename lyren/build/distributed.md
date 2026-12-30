@@ -1,26 +1,20 @@
 # Distributed builds and resuming a build
 
-This proposal extends [shared B0 reuse](shared_cache.md) for
-[#3948](https://github.com/ubugeeei-prod/lyren/issues/3948). A second machine
-can finish a build from any set of complete, independently checked outputs.
-A worker can produce one missing output. A trace can explain why it ran.
-All three operations refer to the same action graph.
-
-Try the [B0 handoff](#save-and-resume-b0), [local worker](#delegate-a-b0-compilation),
-[local trace](#trace-a-local-build) and [Lyren model](#check-the-model).
-The coordinator, network transport, distributed checkpoints and trace
-exporter are proposals. The directory handoff preserves existing cache protocols.
+Extends [shared B0 reuse](shared_cache.md) for
+[#3948](https://github.com/ubugeeei-prod/lyren/issues/3948): a second machine finishes a
+build from verified outputs, a worker compiles one missing output, and traces explain
+decisions over the same action graph. Implemented today: [B0 handoff](#save-and-resume-b0),
+[local worker](#delegate-a-b0-compilation), [local trace](#trace-a-local-build), and
+[Lyren model](#check-the-model). Coordinator, network transport, distributed checkpoints,
+and trace exporter remain proposals; existing cache protocols stay unchanged.
 
 ## Save and resume B0
 
-One job can now build a binary and another can run a task that needs it.
-Use the same packed tools, stable inputs and a **trusted producer**. A digest
-detects damage. Anyone who can replace the manifest and files can supply
-executable code. Keep both private, including every parent directory, and
-give consumers read-only access. Use a fresh absolute directory name
-outside the workspace inputs and outputs, with an existing parent.
-
-After `./x boot`, run this example in Bash at the repository root.
+One job builds a binary and another runs a dependent task using identical packed tools,
+stable inputs, and a **trusted producer** (digests detect corruption, not malicious
+producers; keep manifests/files and parent directories private, read-only to consumers, in
+a fresh absolute path outside workspace inputs/outputs with an existing parent). After
+`./x boot`:
 
 ```bash
 lyr=$(cat .work/boot-path)
@@ -35,78 +29,46 @@ cmp "$trial"/{producer,consumer}/.work/dev/app/run.b0
 cat "$trial/resume.jsonl"
 ```
 
-Expect `Built`, then `Restored` and the program's `A`. The trace shows
-`checkpoint.hit`, `action.restored` and `step.passed`. Repeat the consumer
-command with a fresh trace path. Expect `action.exact` and no checkpoint
-object read. To pass a checkpoint between jobs, transfer the entire sealed
-directory through a trusted channel after the producer exits successfully.
-Each job keeps its own checkout and `.work`.
+Expect `Built`, then `Restored` + `A` (trace: `checkpoint.hit`, `action.restored`,
+`step.passed`). Repeating the consumer yields `action.exact` with no checkpoint read.
+Transfer the sealed directory through a trusted channel after producer success; each job
+keeps its own checkout and `.work`.
 
-The [driver](checkpoint.lyr) accepts ordinary cache options first, then
-optional `--b0-worker FILE` and `--build-trace FILE`, then one checkpoint option.
-
-- `--save-checkpoint DIR build` can select a label or build the workspace
-  in parallel. It exports only complete S0 binary and suite images (B and T).
-  It bypasses local product reuse for these actions to capture their full
-  inputs. A separately enabled trusted shared cache can still supply an
-  exact match. A local comparison that ignored unused bodies cannot issue
-  a result for the new key. An existing destination, no eligible images
-  or an export error fails the command. Local outputs can survive a failed
-  export. Retry with a fresh directory.
-- `--resume-checkpoint DIR` accepts `build`, `test`, `task` and `ci`. It
-  checks the inventory once, then follows the ordinary local checks. Only
-  an unresolved B0 action can read a checkpoint object. A valid hit follows
-  the normal locked product installation path. A miss keeps the ordinary
-  shared lookup, if enabled, and local compilation. A resumed build does
-  not populate the shared cache from a checkpoint hit. A test still runs
-  under the ordinary [report policy](shared_results.md).
+[checkpoint.lyr](checkpoint.lyr) accepts cache options, then optional `--b0-worker FILE`
+and `--build-trace FILE`, then one checkpoint flag:
+- `--save-checkpoint DIR build`: exports complete S0 binary/suite images (`B`, `T`),
+  bypassing local reuse to capture full inputs (trusted shared cache exact hits still
+  apply; unused-body local reuse cannot populate a new key). Fails if `DIR` exists, no
+  eligible images exist, or export fails (local outputs may survive; retry with fresh dir).
+- `--resume-checkpoint DIR` (`build`, `test`, `task`, `ci`): validates inventory once,
+  checks local cache first, and consults checkpoint only on unresolved B0 actions (valid
+  hits use locked installation and do not populate shared cache; misses fall through to
+  shared cache/local build; tests follow [report policy](shared_results.md)).
 
 ### Local directory format
 
-The writer creates a new directory with mode 0700. For each eligible action,
-it writes the raw image to a new 0600 file named by the [B0 action digest](shared_cache.md#action-key-and-directory-format).
-After closing the file the worker opens the checkpoint directory separately
-and holds an exclusive lock on it for one fixed-size write to the parent's
-private descriptor. This serializes updates to the shared file position while
-leaving object creation parallel. The parent waits for a successful build,
-writes `pending` and renames it to `manifest` on the same filesystem.
-Partial directories without a valid manifest supply no results.
+Writer creates `DIR` (`0700`), writes raw images to `0600` files named by
+[B0 action digest](shared_cache.md#action-key-and-directory-format), and locks `DIR`
+exclusively per fixed-size row write to the parent descriptor (keeping object writes
+parallel). On build success, parent writes `pending` and atomically renames it to
+`manifest`: (1) `lyren-b0-checkpoint-v1\n`; (2) SHA-256 of header + all rows; (3) `1`–`4,096`
+concatenated rows in completion order (`action_digest || SHA-256(action_digest_ascii || raw_image)`,
+64 lowercase hex chars each, no separators).
 
-The manifest has three consecutive parts.
-
-1. The ASCII bytes `lyren-b0-checkpoint-v1` followed by LF.
-2. SHA-256 of that header including LF followed by all rows.
-3. From 1 to 4,096 rows in completion order. A row is the action digest
-   followed by SHA-256 of that action digest's ASCII bytes and the raw image.
-   Every digest uses 64 lowercase hexadecimal bytes. Rows have no separators.
-
-The reader bounds the length and checks the version, framing and checksum.
-It indexes the checked rows once before starting workers. Each bucket
-links every row assigned to it, including duplicates. A lookup compares
-the complete 64-byte action in each candidate. For each unresolved
-action, it requires exactly one matching row, derives
-the path from its own computed key, and checks the captured image against
-the row before installation. A missing, empty, oversized (over 16 MiB) or
-damaged image affects only that action. The [native test](tests/checkpoints.lyr)
-damages one object and removes another, then checks the two keys actually
-sent to a recording index and compares all three outputs with clean builds.
-A full manifest with one duplicated action and thousands of rows sharing
-a prefix must miss only on the duplicate.
-
-This version assumes a stable local filesystem with atomic rename. It
-does not promise persistence across power loss or implement remote leases,
-retention, task completion records or a full graph checkpoint. Replan in
-the consumer and satisfy all ordering dependencies again.
-
-The [native test](tests/handoff.lyr) stops a private driver before the object
-write, after the close, after the row, before the rename and after the rename.
-Only the last case restores the image. The other four consumers rebuild it.
+Reader verifies version/framing/checksum, indexes rows (retaining duplicates), requires a
+unique 64-byte match per unresolved action, and verifies the object (`<= 16` MiB, nonempty,
+undamaged) before installation; per-object corruption affects only that action.
+[tests/checkpoints.lyr](tests/checkpoints.lyr) verifies corruption, missing files, and
+duplicate-action misses; [tests/handoff.lyr](tests/handoff.lyr) kills the writer at five
+points and confirms only post-rename directories restore. Assumes atomic local rename (no
+power-loss durability, remote leases, retention, or graph checkpoints; consumer replans).
 
 ## Delegate a B0 compilation
 
-Use `--b0-worker FILE` with the absolute path to a **trusted executable**.
-The [driver](worker.lyr) can call another copy of itself. After boot, run
-this example in Bash from the repository root.
+`--b0-worker FILE` delegates missing S0 binary/suite C0 compilations (after reuse checks)
+to a **trusted executable** ([worker.lyr](worker.lyr)) across `build`, `test`, `task`, `ci`
+(linking, specialization, suite expansion, diagnostics, publication, and test execution
+stay local). After boot:
 
 ```bash
 lyr=$(cat .work/boot-path)
@@ -119,58 +81,32 @@ for run in cold warm; do
 done
 ```
 
-Expect `worker.accepted` then `action.built` on the first run. The second
-has `action.exact` and no worker event. The option applies to `build`, `test`,
-`task` and `ci`. Add [`--lease-ms N`](leases.md) immediately after the worker
-path to reject replies at or after the client's monotonic deadline.
-The controller first runs [`lyr --init-leases DIR KEYFILE`](leases.md#control-access).
-Clients can then add [`--lease-store DIR`](leases.md#recover-a-local-decision)
-to serialize identical requests and recover committed results on one host.
-Only the controller needs the file for [`--stop-leases DIR cancel KEYFILE` or
-`--stop-leases DIR policy-change KEYFILE`](leases.md#stop-a-generation).
-Only a binary or suite that still needs C0 after the enabled
-reuse checks can start a worker. Linking, specialization, suite expansion,
-diagnostics, publication and execution of tests stay with the client.
+First run logs `worker.accepted` then `action.built`; second logs `action.exact`. Optional
+lease flags immediately after `FILE`: [`--lease-ms N`](leases.md) (monotonic deadline),
+[`--lease-store DIR`](leases.md#recover-a-local-decision) initialized via
+[`lyr --init-leases DIR KEYFILE`](leases.md#control-access) and stoppable via
+[`--stop-leases DIR cancel|policy-change KEYFILE`](leases.md#stop-a-generation). For
+filesystem isolation, use [`--b0-wasi WASMTIME MODULE`](wasi_worker.md) (no preopened
+dirs, bounded output, default `120` s lease timer via [runtime limits](wasi_worker.md#runtime-limits),
+[interrupt guard](wasi_worker.md#interrupt-a-running-guest) on stop; failed dispatch stops
+the build).
 
-For filesystem isolation, replace `--b0-worker FILE` with
-[`--b0-wasi WASMTIME MODULE`](wasi_worker.md). The WASI guest has no
-preopened directory. The [runtime limits](wasi_worker.md#runtime-limits)
-bound output and arm a timer for the remaining lease (default 120 s).
-With a lease store, a [guard](wasi_worker.md#interrupt-a-running-guest)
-also interrupts its runtime child when the controller stops the generation.
-A failed dispatch stops the build.
-
-With `--b0-worker`, the client invokes `FILE --b0-stdio` once per attempt. Both sides use the
-same packed C0 compiler. The worker needs no checkout. It inherits the
-current directory and process permissions, with an empty environment.
-The protocol discloses the complete prepared S0 unit. There is no sandbox,
-authentication, forced timeout or network transport. A stalled child can block a
-lane. A dishonest child can supply arbitrary code. Use only tools you would
-trust to build the program directly.
-
-1. Standard input contains ASCII `lyren-b0-worker-v1`, LF, the 64-byte
-   `c0_wide` identity and the exact nonempty C0 input through EOF (at most
-   16 MiB of source). The worker checks the version and compiler identity.
-2. On success standard output contains SHA-256 of the request digest
-   followed by the image, then the raw [B0 image](../bootstrap/b0/README.md).
-   Both digests are 64 lowercase hex bytes. The inner digest covers all
-   input bytes, including the header. There are no separators in the reply.
-3. With a lease, [prefix both frames with the dispatch tag](leases.md#identify-one-dispatch)
-   and include it before the request digest when computing the reply digest.
-   The request key still covers precisely the bytes in step 1.
-4. The client requires a zero exit status, recomputes the binding and checks
-   B0 framing. A missing executable, failed child, stale or malformed reply
-   or oversized input sends the same captured unit to local C0. Only the
-   local diagnostic reaches the user on failure. The worker path and trace
-   never enter an action key.
+`--b0-worker` runs `FILE --b0-stdio` with empty env, inherited cwd/permissions, and no
+sandbox/timeout/auth (discloses full prepared S0 unit; trust as local compiler):
+1. Stdin: `lyren-b0-worker-v1\n` + 64-byte `c0_wide` ID + nonempty C0 input (`<= 16` MiB).
+2. Stdout: 64-byte lowercase hex `SHA-256(SHA-256(stdin) || B0_image)` + raw
+   [B0 image](../bootstrap/b0/README.md) (no separators).
+3. With a lease: [prefix both frames with the dispatch tag](leases.md#identify-one-dispatch)
+   and include it before the request digest in the reply digest (request key stays step 1).
+4. Client requires exit `0`, valid binding, and B0 framing; missing executable, failures,
+   stale/malformed replies, or oversized inputs fall back to local C0 (only local
+   diagnostics shown; worker path/trace never enter action keys).
 
 ## One build across two jobs
 
-The [workspace tasks](../../.config.lyr) put `stage` before both `smoke`
-and `bootstrap`. Run `./x check --explain` after boot to see these edges.
-An ordering dependency need not be a byte dependency. Record both kinds.
-A job must satisfy the ordering edge even if it never reads the compiler
-image. Only observed inputs enter a consumer's action key.
+[Workspace tasks](../../.config.lyr) order `stage` before `smoke` and `bootstrap`
+(`./x check --explain`). Record both byte and ordering dependencies: a consumer action key
+includes only observed inputs, yet jobs must still satisfy ordering edges.
 
 ```mermaid
 flowchart LR
@@ -185,247 +121,95 @@ flowchart LR
   U --> J
 ```
 
-Job A can leave after committing `stage`. Job B checks that the compiler
-was produced for its own request. If so, it satisfies that edge and can
-build the example and the suite in parallel. If only the example changes,
-the compiler and the suite can still match. A suite image establishes
-only that compilation succeeded.
-Run the example locally. Run the suite unless an independently eligible
-report passes validation.
+Job B verifies Job A's `stage` matches its request, then builds `smoke` and `bootstrap` in
+parallel. A suite image proves only compilation; run examples locally and suites unless a
+validated report qualifies. Preserve [task driver](README.md#native-workspace-driver)
+barriers/ordering and [CI](../ci/README.md) failure/cancellation rules; never treat
+interrupted tests, failures, or arbitrary `run` steps as completed prerequisites.
 
-Keep the [task driver's](README.md#native-workspace-driver) barriers,
-ordered reporting and first failure. Keep [CI's](../ci/README.md) distinct
-failure and cancellation rules. Do not turn an interrupted test, a failed
-step or an arbitrary `run` into a completed prerequisite.
+## Ownership, identity, and cut boundaries
 
-## Ownership and identity
+The driver evaluates [plans](plan.md#plan-a-build), owns diagnostics and local locks; a
+single coordinator per run owns dependency counters, leases, and durable commits (transactional
+journal); workers read immutable inputs and stage candidate outputs; cache stores committed
+results; optional collector receives traces. Keep run/generation/attempt/worker/path/trace
+IDs out of semantic keys; separate planning host, worker platform, and product target.
 
-The driver evaluates and validates the [plan](plan.md#plan-a-build) locally.
-It owns diagnostics, local product locks and installation. A coordinator
-owns one run's dependency counters, leases and durable decisions. Initially
-run it in the driver with a transactional journal. Workers see only their
-assigned immutable inputs and upload candidate outputs to a staging area.
-The cache stores committed action results and content objects. An optional
-collector receives traces separately.
-
-Use these logical records. A digest denotes canonical bytes in a specified
-domain. A reference conveys no permission.
-
-| Record | Fields and purpose |
+| Record | Purpose and contents |
 | --- | --- |
-| Plan | Version, requested roots, pinned configuration and lock observations, ordered nodes, data and ordering edges, declared outputs. Bind a checkpoint to this graph. |
-| Node | Stable logical target, stage and output role, prerequisites and execution requirements. A plan row number is local to one plan. |
-| Action | Stage schema, ordered observed inputs, tool identities, options, relevant platforms and output contract. Its digest selects reusable work. |
-| Object | Kind, codec version, byte length and digest. Check all four before decoding. |
-| Assignment | Run, node, generation, attempt, action key, input root, execution class, limits and expiry. Authorizes one attempt. |
-| Result | Exact action key, ordered named objects and trusted production evidence for the captured inputs. Only successful complete results qualify. |
-| Checkpoint | Immutable manifest of plan identity, producing policy, and committed node-to-result references. Its content digest is the handoff handle. |
-| Trace context | Optional causal metadata carried beside a request. Has no role in validation or publication. |
+| Plan / Node | Version, roots, pinned config/lock, ordered nodes (logical target, stage, output role, prereqs, exec reqs), data + ordering edges, outputs |
+| Action / Object | Action: stage schema, ordered observed inputs, tool IDs, options, platforms, output contract; Object: kind, codec version, byte length, digest |
+| Assignment / Result | Assignment: run, node, generation, attempt, action key, input root, exec class, limits, expiry; Result: exact action key, named objects, trusted evidence |
+| Checkpoint / Trace | Checkpoint: immutable manifest of plan ID, policy, node->result refs; Trace context: causal metadata only, never used for validation |
 
-Keep the run, generation, attempt, worker, checkout path, checkpoint ID
-and trace IDs out of semantic keys. Replanning after an unrelated edit
-can reuse an unchanged action. Separate the planning host, the worker
-platform and the product target. Match pinned tool bytes and platform
-requirements before dispatch. A Mac worker running an emitter for Linux
-does not thereby qualify to execute the Linux product.
-
-## Where a build can stop
-
-Start with complete B0 outputs. Then permit the following cuts separately.
-Each row describes a product and what a new driver must establish.
+Permitted handoff cuts (never checkpoint [optimizer](optimize.lyr) continuations, fallbacks,
+arenas, handles, partial files, credentials, or `.work`; keep HTTP v1 B0-only and separate
+new services; never let PRs write to main's [Blacksmith disk](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith)):
 
 | Boundary | Handoff rule |
 | --- | --- |
-| Configuration and discovery | Re-evaluate locally. An old graph can suggest nodes to inspect. It cannot establish that a newly added file is irrelevant. |
-| S0 program or suite image | Use the full [B0 action](shared_cache.md#action-key-and-directory-format) for modes B and T. Check the exact toolchain and all framed inputs. |
-| B0 to optimized Coda | Preserve the [lift request, passes and tool identities](shared_results.md). Require a complete checked module. Pass it to the requested writer with its own options. |
-| Full dialect to optimized Coda | Use the complete input module with the separate optimizer key. Never substitute a lift result based on its filename. |
-| Suite to report | Apply the existing [S0 report rules](shared_results.md#when-to-save-a-test-report), including the actual image, filter, runner, purity and complete test coverage. Replay only validated success. |
-| Lowering and native linking | Initially execute locally. A missing SDK, invalid module or unsupported target cannot license another target's binary. |
+| Config / discovery | Always re-evaluate locally (old graph cannot prove no new file exists) |
+| S0 binary / suite | Full [B0 action](shared_cache.md#action-key-and-directory-format) (`B`, `T`): exact toolchain + framed inputs |
+| B0 / full -> Coda | Preserve [lift request, passes, tool IDs](shared_results.md); require complete checked module; distinct key for full-dialect optimizer |
+| Suite -> report | [S0 report rules](shared_results.md#when-to-save-a-test-report): actual image, filter, runner, purity, full coverage |
+| Lowering / linking | Initially local (missing SDK/invalid module/unsupported target cannot substitute) |
 
-The [optimizer](optimize.lyr) can return a continuation or take a fallback.
-Neither satisfies a module checkpoint. Restart an interrupted optimization
-at its nearest complete input. A later protocol could expose a continuation
-only after specifying its complete state, compatibility and replay law.
-Keep compiler arenas, process handles, partial files, credentials and the
-entire mutable `.work` tree outside checkpoints.
+## Scheduling, dispatch, and commit
 
-The current directory also holds Coda modules and reports. HTTP v1 serves
-only B0. Keep those formats and trust boundaries intact. Put new control
-messages and other result domains in a separate versioned service. An
-existing read-only cache URL never opts a caller into uploading inputs.
+Execution flow: (1) Validate reachable graph and freeze observed bytes (including directory
+membership, negative lookups, variants, tool closure, relevant env, dep outputs; follow
+[query identity](../.x/spec/34-artifacts.md#query-identity) for new domains) so workers
+reconstruct inputs without a checkout. (2) Check local exact key then permitted
+[unused-body check](tests/cache_inline.md#reuse-after-an-unused-body-edit) (local hit emits
+no remote request; old-key hits cannot mint new-key entries). (3) Check revalidated
+checkpoints, then [batch exact keys](shared_cache.md#batch-reads). (4) Enqueue misses when
+predecessors succeed (identical upstream output bytes keep downstream keys intact; cache
+hits never waive ordering edges). (5) Coalesce in-flight work within a trust domain
+(per-waiter generation check; cancel only when all leave) and schedule by longest critical
+path (plan-order ties), keeping small/unfavorable actions local (timing chooses placement
+only, never passes/budgets/verdicts).
 
-Keep the [Blacksmith disk](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith)
-as a cache of public results seeded by trusted main builds. Pull requests
-can read their disposable clones. Two jobs cannot coordinate through writes
-to separate clones. Use a run-scoped artifact or an authorized object store
-for the handoff. A pull request must never publish into main's namespace.
+Coordinator operations (pull-based workers; single-node [checked lease machine](leases.md#checked-transitions)):
+`Submit` (validate graph, allocate run/generation, reject cycles/undeclared inputs/duplicate
+owners), `Claim` (atomically lease ready node with unique attempt), `Renew` (extend active
+lease on coordinator clock up to run deadline), `Finish` (authenticate worker/assignment,
+verify action/evidence/sizes/kinds/bytes), `Commit` (atomically consume active lease +
+generation, record immutable result + pending cache publish, release dependents once),
+`Cancel`/`Expire` (revoke attempt before retry/local fallback/infra error).
 
-## Build just the missing work
-
-1. Validate the reachable graph before issuing work. Freeze the exact
-   captured bytes used by the action. Include ordered directory membership,
-   negative lookups, selected variants, tool closure, relevant environment
-   and all observed dependency outputs. Keep planning and execution keys
-   separate. Follow [query identity](../.x/spec/34-artifacts.md#query-identity)
-   for new domains. Retain the existing encoding for existing domains.
-   A worker must be able to reconstruct the same input from its input
-   root, including empty files and absences, without rereading a checkout.
-2. Try the exact local key and then, only where permitted, the
-   [unused-body check](tests/cache_inline.md#reuse-after-an-unused-body-edit).
-   A local hit issues no remote request for that action. A hit under a
-   different old key cannot create an entry or checkpoint for the new key.
-3. For unresolved nodes with known keys, try revalidated checkpoint entries
-   and then batch the remaining exact keys using the
-   [lookup rules](shared_cache.md#batch-reads). Preserve the mapping from
-   every claimant to its own action. Several keys can share one downloaded
-   blob, but each needs its own authorization and validation.
-4. On a miss, enqueue a node once its required predecessors have succeeded.
-   If a key depends on an unknown predecessor digest, resolve that predecessor
-   first. Compare the resulting digest before invalidating consumers. A
-   changed upstream action with identical observed bytes can leave a
-   downstream key intact. A cache hit never waives an ordering edge.
-5. Coalesce identical in-flight work only within a trust domain. Give each
-   waiter its own generation check. Cancel a shared attempt only when all
-   waiters have left. Transfer only missing objects. Materialize final
-   deliverables and inputs of local actions. Let remote consumers fetch
-   other verified objects directly from the store.
-
-Estimate the critical path from declared dependencies. Among ready actions
-prefer the longest remaining path, using stable plan order to break ties.
-Check worker capabilities, memory, CPU slots and per-run limits. Compare
-queue, missing input upload, execution, output transfer and verification
-cost with local execution. Keep small actions local when the estimate is
-unfavorable or unknown. Timing can choose placement only. It cannot choose
-compiler passes, semantic budgets or whether a test passed.
-
-## Dispatch and commit
-
-Use a single coordinator per run before attempting failover. A worker
-pulls work. Only the coordinator can change a node's state. The following
-operations describe the proposed protocol, independent of transport.
-The [checked lease machine](leases.md#checked-transitions) covers one node
-of one generation with serialized coordinator decisions.
-
-| Operation | Decision |
-| --- | --- |
-| Submit | Validate the graph and pin the capture. Allocate a fresh run and generation. Reject cycles, undeclared inputs and duplicate output owners. |
-| Claim | Atomically move a ready node to leased. Allocate a never-reused attempt number. Return its exact action, read-only input references and resource limits. |
-| Renew | Extend only the current unexpired lease, up to the run deadline. Use the coordinator's clock. |
-| Finish | Authenticate the worker and assignment. Check the full action, evidence, sizes, kinds, names and bytes before accepting staged outputs. |
-| Commit | Atomically require the current unexpired lease and generation, consume it, and record one immutable result. Release dependent nodes once. |
-| Cancel or expire | Revoke the attempt first. Retry with a fresh attempt, run locally under the same contract, or report an infrastructure failure. |
-
-A node can execute more than once. Only one attempt can commit. For
-example, worker A loses attempt 3. Worker B receives attempt 4 for the
-same node. Accept B only while its lease is live. A later message from A
-cannot change the result, even if it carries the same bytes. Repeating B's
-identical commit returns the original acknowledgment without another
-publication. Reject conflicting repeats. Quarantine differing successful
-bytes for one semantic key and compare with a trusted clean build.
-
-Do expensive work outside output locks. Upload immutable objects first
-and verify them in private storage. In the commit transaction recheck run,
-node, generation, attempt, cancellation and current policy. Record the
-result and any pending cache publication in the same durable transaction.
-Retry the publication idempotently. A crash after upload leaves at most
-unreferenced objects. A crash after commit can recover the decision.
-A cache publication failure cannot invalidate a successful local build.
-
-For installation, hold the normal [product lock](workspace.lyr), recheck
-the current request, policy and generation, then install only the verified
-bytes. A changed workspace requires replanning. The current
-[per-action capture](shared_cache.md#one-source-capture-per-action) and
-product lock alone do not give this guarantee. Start with immutable CI
-inputs and exclusive output ownership. Disable remote execution if those
-conditions cannot be established.
-
-### Worker permissions and failures
-
-Require separate opt-ins for remote execution, input disclosure, trusted
-publication and telemetry export. Scope reads to authorized input objects
-and writes to one staging area. Workers cannot edit the shared index or
-the checkout. Keep untrusted jobs in separate pools and storage namespaces.
-Enforce the [build isolation rules](../.x/spec/33-build.md#planning-and-execution)
-including tool allowlists, no ambient network or secrets and bounded outputs.
-A digest binds bytes. Require a trusted producer for the action or independent
-local verification before reuse. A valid B0 header alone proves neither.
-
-Treat a lost worker, malformed response or missing object as unavailable.
-Bound retries and fall back locally when policy allows. A trusted compiler
-rejection is a semantic failure. Preserve its diagnostics and block dependent
-steps. Confirm untrusted rejections locally. Never cache a timeout, failed
-test or unsupported request as success. Do not run arbitrary scripts,
-deployments or external writes speculatively.
+Only one attempt commits (late replies rejected even with matching bytes; identical retries
+are idempotent; conflicting differing bytes are quarantined against a clean build). Upload
+objects outside locks; install under [product lock](workspace.lyr) after rechecking
+request/policy/generation (start with immutable CI inputs and exclusive output ownership).
+Require separate opt-ins for remote execution, input disclosure, publication, and telemetry;
+enforce [build isolation](../.x/spec/33-build.md#planning-and-execution) (scoped reads/staging,
+tool allowlists, no ambient network/secrets, bounded outputs, trusted producer or local
+reverification). Lost workers/malformed replies retry/fall back; trusted compiler errors
+fail semantically; never cache timeouts, failed tests, or unsupported requests.
 
 ## Resume after interruption
 
-Seal only complete results. Save immutable objects before a complete
-manifest, then atomically advance the current checkpoint reference with a
-generation check. Follow [storage pressure](../.x/spec/34-artifacts.md#storage-pressure)
-for flushing, pinning and recovery. Treat a shared cache as evictable.
-For a promised handoff, pin the manifest and its referenced objects through
-an agreed retention deadline, or export a verified bundle with the same
-manifest. Report a failed export separately from a successful build.
+Seal only complete results (write immutable objects before manifest, advance checkpoint ref
+atomically with generation check; follow [storage pressure](../.x/spec/34-artifacts.md#storage-pressure);
+pin or export bundles for promised handoffs). Next CI job starts a **new run** with its own
+checkout and pinned tools, validates candidates against current inputs/policy/contracts,
+acquires read leases atomically, resumes from deepest valid products per branch (recomputing
+missing/rejected nodes and checking joins by declared name + digest), or for **same-run**
+recovery replays only durable commits under exclusive coordinator ownership and revokes all
+old leases. Never execute manifest strings or accept unknown required fields; offline
+handoff returns missing prerequisites rather than weakening checks.
 
-The next CI step receives only the checkpoint handle and the requested
-roots through an authorized channel. It supplies its own checkout and
-pinned tools, or an equivalent verified input snapshot. The handle does
-not replace either. It starts a **new run** with new
-leases. It reconstructs the current graph and validates each candidate
-against current inputs, producer policy and the complete output contract.
-Acquire read leases atomically with selection. A saved plan digest helps
-locate work. It cannot authorize a result or require all nodes to match.
-
-- Resume from the deepest valid products along each path. Join inputs by
-  declared name and digest. Reject missing, extra or duplicate roles. Check
-  the whole set before releasing a join. Different branches may restart
-  at different stages.
-- Recompute a missing or rejected node. Keep valid siblings. Recheck its
-  consumers against the new outputs. Reuse a later result only when its
-  full key and evidence still match. Rebuild from scratch if no usable
-  checkpoint remains.
-- For recovery of the **same run**, replay only durable commits, revoke
-  outstanding leases and rebuild dependency counters from the graph.
-  Require exclusive coordinator ownership. If ownership is uncertain,
-  start a new run. Never revive an old worker's authority from a checkpoint.
-
-For example, if a worker dies after B0 publication during Coda optimization,
-keep the B0 and restart optimization. If a complete Coda module survives
-but the writer changes, reuse the module only if its complete key still
-matches. A new writer option that changes the lift request invalidates
-the lift as well. If another job needs only a verified final B0, no
-intermediate download is needed.
-
-### Choosing a starting step
-
-The caller names what to produce. A preferred starting step is a hint.
-Build a fresh plan for the requested roots, then walk backward along each
-data edge until a verified result covers it. Always check ordering edges.
-For a request that requires offline handoff, return the list of missing
-prerequisites instead of silently weakening validation.
-
-| Request in the next job | Available evidence | First work to do |
+| Next-job request | Available evidence | First work |
 | --- | --- | --- |
-| Finish the compiler build | A matching B0 result | Verify and install B0 |
-| Emit optimized code | B0 only | Lift and optimize |
-| Emit optimized code | Matching complete optimized module | Run the selected writer, then the local linker if needed |
-| Test a suite | Matching suite image, changed case filter | Run the selected cases unless a report for that filter matches |
-| Resume a join | Left output matches, right was evicted | Recover the right output and revalidate the join |
-
-Keep an explicit handoff operation separate from opportunistic caching.
-An export names the outputs it promises to retain, including the input
-observations needed to validate them. An import validates the manifest
-version and digest, authorized producer, unique roles and bounded object
-counts and lengths before any download. Refuse unknown required fields
-and never interpret a manifest string as a command or destination path.
+| Finish compiler build | Matching B0 result | Verify and install B0 |
+| Emit optimized code | B0 only / matching optimized module | Lift & optimize / run selected writer + local linker |
+| Test a suite | Matching suite image, changed filter | Run selected cases unless filter report matches |
+| Resume a join | Left matches, right evicted | Recover right output and revalidate join |
 
 ## Trace a local build
 
-Place `--build-trace FILE` after the cache and worker options and before any checkpoint
-option and `build`, `test`, `task` or `ci`. Pick a fresh absolute path in a private
-local directory outside the inputs and outputs of the build. For example,
-after boot, from the repository root in Bash, run
+Pass `--build-trace FILE` after cache/worker options and before checkpoint flags and
+`build`/`test`/`task`/`ci` (fresh absolute path in private local dir outside inputs/outputs):
 
 ```bash
 lyr=$(cat .work/boot-path)
@@ -434,122 +218,44 @@ trial=$(mktemp -d "$PWD/.work/trace.XXXXXXXX")
 cat "$trial/steps.jsonl"
 ```
 
-Look for the compiler action in step 1 and the example in step 2. The
-[driver](trace.lyr) creates a new file with mode 0600. If it cannot create
-the file, the command proceeds silently. It never appends to or truncates
-an existing file. Processes inherit the same open file description and
-write one JSON line per call. A short write stops that process from
-recording. Writes are synchronous and may affect timing. Discard incomplete
-lines and treat gaps as unknown. No event authorizes reuse or completes a
-prerequisite. Use the command's exit status for the verdict.
+[trace.lyr](trace.lyr) creates `0600` files (never appends/truncates; creation failure is
+silent). Child processes share the open file description and write one synchronous JSONL
+line per call (short write stops recording; discard incomplete lines; exit status remains
+authoritative). Example:
+`{"v":1,"event":"action.restored","step":0,"node":1,"lane":1,"start_ms":8,"duration_ms":13,"bytes":1394}`.
+`step`/`node` are 1-based (`0` = absent scheduler); `lane` is slot ID; `start_ms`/`duration_ms`
+are u32 monotonic ms (overlapping; avoid summing nested `bytes`). Contains no paths, names,
+keys, source, or diagnostics, but keep private (timing/size fingerprints).
 
-Each version 1 line has the following shape, with illustrative numbers.
-
-```json
-{"v":1,"event":"action.restored","step":0,"node":1,"lane":1,"start_ms":8,"duration_ms":13,"bytes":1394}
-```
-
-Step and target numbers are one-based positions within this invocation's
-task plan and target list. Lane numbers identify reusable slots. Zero means
-the corresponding scheduler is absent. Direct builds can have three zeros.
-Times use the same monotonic clock as CI, relative to the start of the run,
-in unsigned 32-bit milliseconds. Durations overlap. A supervisor includes
-the wait for its turn. Bytes count the payload at that decision or zero
-when none is reported. Avoid summing nested events as network transfers.
-
-| Event | Meaning |
+| Events | Meaning |
 | --- | --- |
-| `run.start`, `run.end` | The driver opened the file or returned normally. An early exit can leave the run open. |
-| `step.start`, `step.passed`, `step.failed` | A task or CI step began or ended. A serial abort may have only a start. |
-| `lane.passed`, `lane.failed` | A supervisor observed a build or test lane exit. |
-| `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
-| `action.built`, `action.restored` | The driver used the local or worker build path (including replay), or installed a checkpoint or shared image. |
-| `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
-| `worker.wasi` | Started a WASI dispatch. The byte count is the prepared unit size. |
-| `worker.expired` | The dispatch exceeded its budget or the coordinator clock regressed. |
-| `worker.interrupted` | The guard requested termination and reaped the WASI runtime after a stop marker or a lookup error. |
-| `worker.oversize` | WASI stdout or stderr exceeded the allowed file size, or the runtime received SIGXFSZ. |
-| `worker.mismatch` | The reply failed the dispatch tag or WASI request key check. |
-| `worker.refused` | An isolated dispatch failed. The driver stops without a native retry. |
-| `lease.revoked`, `lease.claimed` | A new owner revoked an unfinished attempt or recorded a new claim before dispatch. |
-| `lease.committed`, `lease.replayed` | The coordinator published an image or reused a verified winner without dispatch. Durations include lock wait. |
-| `lease.cancelled`, `lease.policy_changed` | The driver observed a closed lease store and stopped the request. |
-| `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
-| `checkpoint.saved`, `checkpoint.sealed` | One object was written or the manifest was published. |
-| `checkpoint.opened`, `checkpoint.invalid` | The reader accepted the inventory or ignored it. Inventory events count row bytes. |
-| `checkpoint.hit`, `checkpoint.miss` | A local miss found a verified checkpoint image or continued to the normal lookup. |
-| `module.hit`, `module.miss` | A directory lookup for a complete optimized Coda module. |
-| `suite.compiled`, `report.hit`, `report.miss` | The driver compiled a label suite or checked for a saved report. An audit can still execute a suite after a hit. |
-
-The file contains no paths, names, action keys, source text, command output
-or diagnostics. It stays local. Keep it private because the times, sizes
-and pattern of work can still identify a build. The file covers the
-instrumented decisions above. It cannot reconstruct the dependency graph.
+| `run.start`, `run.end`; `step.start`/`passed`/`failed`; `lane.passed`/`failed` | Run lifecycle, task/CI step status, supervisor lane exit |
+| `action.exact`, `action.consumer`, `action.built`, `action.restored` | Local exact/unused-body hit, local/worker build, checkpoint/shared restore |
+| `worker.accepted`, `worker.fallback`, `worker.wasi`, `worker.expired`, `worker.interrupted`, `worker.oversize`, `worker.mismatch`, `worker.refused` | Worker B0 accept/fallback, WASI launch (`bytes` = unit size), deadline/clock, guard interrupt, output/`SIGXFSZ` limit, tag/key mismatch, isolated failure |
+| `lease.revoked`, `lease.claimed`, `lease.committed`, `lease.replayed`, `lease.cancelled`, `lease.policy_changed` | Lease lifecycle, winner publish/replay (includes lock wait), closed store |
+| `cache.hit`, `cache.miss`; `module.hit`, `module.miss` | Shared B0 lookup (batched); directory Coda module lookup |
+| `checkpoint.saved`/`sealed`/`opened`/`invalid`/`hit`/`miss` | Checkpoint object/manifest publish, inventory check (`bytes` = row bytes), lookup |
+| `suite.compiled`, `report.hit`, `report.miss` | Label suite compile and saved-report check (audit may still execute) |
 
 ## Distributed tracing
 
-Create one trace per invocation. Use a parent for ownership and
-[OpenTelemetry span links](https://opentelemetry.io/docs/specs/otel/trace/api/#link)
-for other causes. A new job starts its own trace. Link its resume span to
-the producing checkpoint span through a separate, optional correlation
-record with the same access policy and a short lifetime. The checkpoint
-works without this record.
-
-| Span | Parent and links | Observation |
-| --- | --- | --- |
-| `build.run` | Root of this invocation | Requested mode, result and wall time |
-| `build.plan`, `build.resume` | Run, link to previous checkpoint on resume | Nodes required, accepted and invalidated |
-| `build.action` | Run, links to observed producer spans | Stage, local decision, miss reason and final source |
-| `cache.lookup`, `cache.transfer` | Run for a batch, links to requesting actions | Key count, unique objects, direction, bytes and duration |
-| `build.attempt` | Action, link to the prior attempt on retry | Queue delay, execution class, attempt number and terminal reason |
-| `worker.execute` | Remote child of the attempt | Input fetch, execution and upload durations |
-| `build.verify`, `build.commit` | Action, link to the winning attempt or transfer | Validation result, generation check and lock wait |
-| `build.checkpoint` | Run, links to committed actions | Object count, retained bytes and publication result |
-
-Propagate [W3C Trace Context](https://www.w3.org/TR/trace-context/) in the
-transport envelope across trusted worker calls. Carry it out of band
-between the parent and local lanes. Strip untrusted context at ingress.
-Never put it in compiler inputs, action bytes, manifests, test output or
-cache keys. Do not forward baggage, raw paths, keys, credentials, source
-text or diagnostics. Use an opaque per-run node reference for an authorized
-local lookup. A trace ID cannot authenticate an assignment.
-
-For example, a run may show the following events. The names A and B
-denote run-local nodes. This is a proposed trace, with no measured times.
-
-```text
-build.resume   linked to earlier build.checkpoint
-  A   verified B0, no lookup or dispatch
-  B   optimizer changed, B0 accepted, module rejected
-B build.attempt 3   lease expired
-B build.attempt 4   worker.execute completed
-B build.commit      accepted attempt 4
-B late_reply        rejected attempt 3
-```
-
-Use monotonic durations within each process. Measure queue time and
-end-to-end latency at the coordinator. Do not subtract two machines'
-timestamps. Count a batch or transfer once, even with many links.
-Compute the dependency critical path from recorded edges and durations,
-including waits, without adding nested worker time to its parent again.
-Record a missing span as unknown.
-
-Keep metrics bounded by stage, execution class, source and reason such
-as `input_changed`, `policy_changed`, `object_missing`, `corrupt` or
-`lease_expired`. Count local hits, shared hits, checkpoint hits, remote
-attempts, discarded work, uploads, downloads and dropped telemetry.
-Use a bounded nonblocking buffer and an optional local exporter. Sample
-whole traces, favoring failures and retries where possible. Test with
-export disabled, full buffers and a disconnected collector. With fixed
-inputs and scheduler decisions the requests, verdicts and products must
-agree. Trace loss must never suppress a validation step.
+One trace per invocation using parent-child for ownership and
+[OpenTelemetry span links](https://opentelemetry.io/docs/specs/otel/trace/api/#link) for
+cross-job/batch/retry causality (`build.run`, `build.plan`, `build.resume`, `build.action`,
+`cache.lookup`, `cache.transfer`, `build.attempt`, `worker.execute`, `build.verify`,
+`build.commit`, `build.checkpoint`). Propagate [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+out-of-band across trusted calls; strip untrusted ingress; never put trace IDs in keys,
+inputs, manifests, or outputs; never forward baggage, paths, keys, secrets, or source.
+Measure monotonic durations locally (never subtract cross-machine clocks), count batches
+once, bound metric labels (`input_changed`, `policy_changed`, `object_missing`, `corrupt`,
+`lease_expired`), use nonblocking bounded buffers, and ensure trace loss never alters
+validation or outputs.
 
 ## Check the model
 
-After `./x boot`, run the following in Bash at the repository root on
-Apple silicon or Linux x86-64. The [model](../../tests/dependent/cache_resume.lyr)
-uses the [shared proof](../../tests/dependent/shared_cache.lyr) through
-its common prefix to stay within the dependent checker's arena.
+Run after `./x boot` on Apple silicon or Linux x86-64 (joins
+[shared_cache.lyr](../../tests/dependent/shared_cache.lyr) prefix with
+[cache_resume.lyr](../../tests/dependent/cache_resume.lyr)):
 
 ```bash
 unit=$(mktemp -d "$PWD/.work/resume.XXXXXXXX")/resume.lyr
@@ -558,96 +264,38 @@ cat tests/dependent/cache_resume.lyr >> "$unit"
 "$(cat .work/boot-path)" check --dependent "$unit"
 ```
 
-Expect exit zero. For a negative control, replace `built 5` with `built 4`
-in `restarted` in the temporary file. Checking it again must report E38.
-Regenerate the unit to retry. A capacity error does not reject the claim.
-The [native cache tests](tests/shared.lyr) check this mutation and also
-require E37 if the generation and attempt are compared to themselves.
+Expect exit `0`. Negative control: changing `built 5` to `built 4` in `restarted` must
+report `E38` ([tests/shared.lyr](tests/shared.lyr) also checks `E37` when comparing
+generation/attempt to themselves). Key theorems: `checked_stage` & `resume` (sound stage
+composition preserving failure; input `4` with evidence only for `3` computes `5`); `admit`
+& `trace_irrelevant` (independent assignment/payload checks; trace field cannot alter
+`answer`). Substituting [cache_checkpoint.lyr](../../tests/dependent/cache_checkpoint.lyr)
+checks `handoff_exact` (local or checkpoint hit suppresses shared request; double miss
+requests exact key; damaged-object claim gives `E38`), `failed_process`, and
+`process_exact`. Separate [lease model](leases.md#replay-the-checks) checks expiry and
+at-most-one commit. Assumptions: sound payload/stage checks, valid caller lease, no proof
+here of durable-transaction refinement, input completeness, worker honesty, concurrent
+joins, progress, or native implementation.
 
-- `checked_stage` instantiates `transparent` on an arbitrary finite history
-  for the actual input. `resume` composes two such implementations across
-  different types and preserves failure. The example passes 4 to a stage
-  that has evidence for input 3 only. It must compute 5.
-- `admit` requires both a matching assignment and a valid result token.
-  The examples change the run, node, generation, attempt and payload
-  independently. `trace_irrelevant` proves that changing only the trace
-  field of a packet cannot change `answer`.
-- Check [cache_checkpoint.lyr](../../tests/dependent/cache_checkpoint.lyr)
-  separately by substituting its filename for `cache_resume.lyr` above.
-  `handoff_exact` proves the output and logical shared request together.
-  Given checked evidence for this action, either a local or checkpoint
-  hit suppresses the request. Two misses request exactly that key. The
-  native test also requires E38 when a damaged object is said to skip it.
-  `failed_process` rules out a hit after any nonzero exit. `process_exact`
-  shows that choosing between a checked reply and local compilation keeps
-  the generation and outcome. Request identities are abstract naturals.
-  The proof assumes the check on the payload is sound.
+## Two workspaces and rollout
 
-These laws assume sound stage checks and a current lease supplied by the
-caller. The [lease model](leases.md#replay-the-checks) separately checks
-expiry and at most one commit across finite histories. Connecting the
-models to a durable transaction still requires a refinement proof. No proof
-here establishes input completeness, worker honesty, concurrent joins,
-eventual progress or the full native implementation.
+Single-host directory cache baseline (trusted checkout, private local FS, same user): run
+`--write-shared-cache "$trial/store" --build-trace "$trial/first.jsonl" build //app:run`
+in `producer` (`Built`, `cache.miss`, `action.built`), then `--shared-cache` in `consumer`
+(`Restored`, `cache.hit`, `action.restored`, `cmp` silent), then repeat `consumer`
+(`Reused`, `action.exact`, no lookup).
 
-## Two workspaces
-
-This baseline exercises today's directory cache on a single host. Use the
-same prerequisites as the proof, with a trusted checkout, a private local
-filesystem and the same user for both builds.
-
-```bash
-lyr=$(cat .work/boot-path)
-trial=$(mktemp -d "$PWD/.work/stages.XXXXXXXX")
-mkdir "$trial/store"
-for step in producer consumer; do
-  cp -R lyren/build/tests/packages "$trial/$step"
-done
-(cd "$trial/producer" && "$lyr" --write-shared-cache "$trial/store" \
-  --build-trace "$trial/first.jsonl" build //app:run)
-(cd "$trial/consumer" && "$lyr" --shared-cache "$trial/store" \
-  --build-trace "$trial/second.jsonl" build //app:run)
-cmp "$trial"/{producer,consumer}/.work/dev/app/run.b0
-(cd "$trial/consumer" && "$lyr" --shared-cache "$trial/store" \
-  --build-trace "$trial/warm.jsonl" build //app:run)
-cat "$trial"/{first,second,warm}.jsonl
-```
-
-Expect `Built`, `Restored`, a silent successful comparison and `Reused`.
-The first trace should show `cache.miss` and `action.built`, the second
-`cache.hit` and `action.restored`. The warm build should show `action.exact`
-without another lookup. On a miss, confirm identical tools and source copies, then
-repeat in a new trial directory. This measures neither remote execution
-nor a speedup.
-
-## Implementation order and acceptance
-
-1. The [local trace](#trace-a-local-build) covers [lanes](../cli/lanes.lyr)
-   and [product decisions](workspace.lyr). Keep checking requested keys
-   and committed bytes independently as coverage grows. Use those observations
-   as the oracle when tracing is sampled or unavailable.
-2. The [local B0 checkpoint](#save-and-resume-b0) works across workspaces.
-   Test interrupted publication and compare with clean successes and failures.
-3. The [trusted process](#delegate-a-b0-compilation) handles a single request.
-   The [local coordinator](leases.md#recover-a-local-decision) exercises
-   expiry, lost acknowledgments and restart. The [dispatch tag](leases.md#identify-one-dispatch)
-   rejects old replies even when the input is unchanged. The [stop command](leases.md#stop-a-generation)
-   requires a generation key and can close the store while a worker runs.
-   Before adding a network worker, authenticate both ends of the transport
-   and bind assignments to worker identities. Require at most
-   one commit per node and no installation after revocation. Deny unapproved
-   reads, writes and platform mismatches. Keep remote execution opt-in.
-4. Add parallel workers, then complete Coda checkpoints, then eligible suite
-   reports. For each new boundary compare clean, warm, one changed leaf,
-   shared dependency, unused body, revert, changed tool, invalid input and
-   evicted object. Compare outputs, diagnostics, requested keys, consumed
-   reports and traces with independent builds.
-
-For performance, compare local-only, cache-only and distributed execution
-at one, two and four workers. Pin the same revision, toolchain, total CPU
-and memory budgets, output requirements and cache state. Measure completion
-through usable local outputs. Record repeated median and tail latency,
-overlapping execution, queue delay, unique transferred bytes, peak memory,
-worker time including retries and storage cost. Compare equal resources
-before measuring scale-out. Require no new lookups on a local hit and a
-repeatable end-to-end benefit over cache-only before changing defaults.
+Implementation order and acceptance:
+1. Expand [local trace](#trace-a-local-build) over [lanes](../cli/lanes.lyr) and
+   [workspace.lyr](workspace.lyr); keep independent key/byte oracles.
+2. [Local B0 checkpoint](#save-and-resume-b0) across workspaces with interrupted-write tests.
+3. [Trusted worker](#delegate-a-b0-compilation) +
+   [local coordinator](leases.md#recover-a-local-decision) +
+   [dispatch tags](leases.md#identify-one-dispatch) +
+   [generation stops](leases.md#stop-a-generation). Before network workers: mutual auth,
+   worker-bound assignments, <= 1 commit/node, no post-revocation install, opt-in only.
+4. Parallel workers, Coda checkpoints, eligible suite reports (matrix: clean, warm, leaf
+   edit, shared dep, unused body, revert, tool change, invalid input, evicted object).
+   Benchmark local-only vs. cache-only vs. 1/2/4 workers under equal CPU/memory budgets
+   (median/tail latency, queue delay, unique bytes, peak RSS, retries) requiring zero new
+   lookups on local hits and repeatable end-to-end gain over cache-only before default changes.

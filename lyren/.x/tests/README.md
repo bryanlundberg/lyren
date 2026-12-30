@@ -1,24 +1,22 @@
 # Conformance by behavior
 
-Follow the [task loop](../../../.agents/skills/lyren-conformance/SKILL.md).
-The [specification](../spec/README.md) owns rules. Cases own observations.
-Replay must reproduce every pass. Pending and absent phases earn no credit.
+Follow the [task loop](../../../.agents/skills/lyren-conformance/SKILL.md). The
+[specification](../spec/README.md) owns rules; cases own observations. Replay must
+reproduce every pass. Pending and absent phases earn no credit.
 
 ## Where to add a case
 
-Keep one numbered product per behavior in `<domain>/<family>/`. Register
-each shard below and in alphabetical order in the runner. Use
-[shards.txt](../runner/shards.txt) for paths before `ownership/` and
-[shards_2.txt](../runner/shards_2.txt) for `ownership/` and later paths.
-Keep adapters in [the runner directory](../runner/). Totals are computed.
+Keep one numbered product per behavior in `<domain>/<family>/`. Register each shard below
+and alphabetically in the runner: [shards.txt](../runner/shards.txt) for paths before
+`ownership/`, and [shards_2.txt](../runner/shards_2.txt) for `ownership/` and later. Keep
+adapters in [the runner directory](../runner/). Totals are computed.
 
-This index covers selected syntax, inference, checking, effect and resource rules.
-Older fixtures and JSONL manifests still feed other suites. Before retiring one,
-compare its source, context, phase and expected observations. Keep distinct
-obligations for shared programs and each old ID as its case's `legacy`.
-Resolve conflicting expectations against the rule before counting either
-as covered. Cases from tests/cases keep their IDs and observations as
-[legacy cases](../runner/legacy/README.md), read by their own reader.
+This index covers selected syntax, inference, checking, effect, and resource rules. Older
+fixtures and JSONL manifests still feed other suites; before retiring one, compare source,
+context, phase, and observations, keep distinct obligations for shared programs, record
+each old ID as `legacy`, and resolve conflicts against the rule before counting coverage.
+Cases from `tests/cases` retain their IDs and observations as
+[legacy cases](../runner/legacy/README.md) read by their own reader.
 
 ## Finding work
 
@@ -133,16 +131,13 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | LIB.LEN | [One operation, one name](../spec/18-interfaces.md#one-operation-one-name), [storage operations](../spec/43-operations.md#storage-text-and-services) | [General `len`](library/len.lyr) |
 | LIB.MOD | [Discovery and scope](../spec/17-library.md#discovery-and-scope), [binding visibility](../spec/18-interfaces.md#binding-visibility) | [Imports](library/modules/imports.lyr), [order](library/modules/order.lyr), [packages](library/modules/package.lyr), [patterns](library/modules/patterns.lyr), [renames](library/modules/renames.lyr), [scopes](library/modules/scopes.lyr), [words of the prelude](library/modules/prelude_words.lyr), [their declarations](library/modules/core_words.lyr), [inferred interfaces](library/modules/interfaces.lyr) |
 
-Start with the first pending observation you can independently check.
-For new families, search the [older corpus](../../../tests/README.md), the
-[elaboration cases](../../../tests/elaboration/README.md) and compiler suites first.
-Link or migrate a matching case. Never count both versions. The new index
-is partial. An unindexed section has unknown coverage.
+Start with the first pending observation you can verify independently. Before adding a new
+family, search the [older corpus](../../../tests/README.md),
+[elaboration cases](../../../tests/elaboration/README.md), and compiler suites; link or
+migrate matches without double-counting. An unindexed section has unknown coverage.
 
-Generate the review inventory from the checkout. It includes the standard
-library crosswalk even though it has no subheadings. Inspect unheaded
-rules, lists, tables and exceptions under each heading. Review decisions
-against the current chapter, including any later overrides.
+Generate the review inventory from the checkout (including unheaded rules, lists, tables,
+exceptions, the standard library crosswalk, and overrides in `37-decisions.md`):
 
 ```bash
 git grep -n -E '^#{1,3} ' -- 'lyren/.x/spec/[0-9]*.md'
@@ -151,73 +146,43 @@ git grep -n 'pending' -- 'lyren/.x/tests/inference/*/*.lyr' 'lyren/.x/tests/owne
   'lyren/.x/tests/effects/*/*.lyr' 'lyren/.x/tests/types/*/*.lyr' 'tests/compiler/*/rows.txt'
 ```
 
-The chapter number is a reading order. D numbers identify historical
-decisions, R numbers identify existing laws and P identifies legacy pairs.
-Keep all of them stable. New IDs are DOMAIN.FAMILY.NNN. Use SYN for syntax,
-INF inference, TYP checking, PRF evidence, MEM ownership and memory, EFF
-effects, RUN evaluation, LIB library, ABI linkage, PKG packages, BLD builds,
-OPT optimization and IDE tooling. Use the primary observable to choose one
-owner. Cross-link interactions. Allocate the next unused serial in the
-family, never recycle or renumber. Do not encode a verdict, stage, order
-or file position. For a matrix, append the axis values to reproduce one
-point. Count its obligations separately from the number of samples.
-
-Keep a family's shards in `<domain>/<family>/`, where the domain is the
-word after its code above, such as `inference/application/` for INF.APP.
-Name shards for shared behavior, as in [boundaries.lyr](inference/application/boundaries.lyr)
-or [selections.lyr](inference/application/selections.lyr) for calls through fields
-and array elements. Keep IDs, verdicts and serials out of file names.
-Moving a case between shards preserves its ID.
+Chapter numbers are reading order; keep `D` (historical decisions), `R` (laws), and `P`
+(legacy pairs) stable. New IDs use `DOMAIN.FAMILY.NNN` (`SYN` syntax, `INF` inference,
+`TYP` checking, `PRF` evidence, `MEM` ownership/memory, `EFF` effects, `RUN` evaluation,
+`LIB` library, `ABI` linkage, `PKG` packages, `BLD` builds, `OPT` optimization, `IDE`
+tooling). Choose one owner by primary observable, cross-link interactions, allocate the
+next unused serial without recycling or renumbering, and keep verdicts/stages/order out of
+IDs. For matrices, append axis values to identify one point and count obligations
+separately from samples. Place shards under `<domain>/<family>/` named for shared behavior
+(e.g. [boundaries.lyr](inference/application/boundaries.lyr),
+[selections.lyr](inference/application/selections.lyr)), omitting IDs, verdicts, and
+serials; moving a case preserves its ID.
 
 ## Authoring
 
-Use the products in [constraints.lyr](inference/application/constraints.lyr).
-For a prefix, compare both groupings as in
-[domains.lyr](inference/application/domains.lyr). A function
-has a signature and names its inputs in the clause. A type stays there, as in `(x : u8)`,
-only if the case is about that or about an inferred result. Each source is self-contained
-but for the modules of the [library](../../std/next/README.md) that it imports, and
-[`lyr fmt`](../../fmt/README.md#programs-in-raw-texts) lays it out unless `// verbatim` stands above it.
-The [reader](../runner/ir.lyr) parses [phase claims](../runner/claims.lyr) without running its declarations. Raw multiline strings
-preserve embedded escapes. Use a longer delimiter around an embedded triple quote. A
-character that no raw string holds, such as U+202E, stands in a text that is not raw and
-writes it with an escape, which the reader decodes, as in
-[reorders.lyr](syntax/literals/reorders.lyr). A byte outside UTF-8 stands in a byte
-literal, `bytes "..."`, whose `\xHH` the reader decodes, as in
-[malformed.lyr](syntax/literals/malformed.lyr).
+Model products on [constraints.lyr](inference/application/constraints.lyr) (compare prefix
+groupings as in [domains.lyr](inference/application/domains.lyr)). Functions declare a
+signature and name inputs in the clause; keep input types in the clause only when testing
+them or inferred results. Sources are self-contained except for imported
+[library](../../std/next/README.md) modules; [`lyr fmt`](../../fmt/README.md#programs-in-raw-texts)
+formats them unless preceded by `// verbatim`. The [reader](../runner/ir.lyr) parses
+[phase claims](../runner/claims.lyr) without executing declarations. Raw multiline strings
+preserve escapes (use longer delimiters around triple quotes); non-raw text decodes
+escapes such as `U+202E` ([reorders.lyr](syntax/literals/reorders.lyr)); non-UTF-8 bytes
+use `bytes "..."` with `\xHH` ([malformed.lyr](syntax/literals/malformed.lyr)). When a
+single token exceeds line width, write `source` as a product of quoted string literals
+([literal vectors](syntax/literals/vectors.lyr)) concatenated without separators under the
+same output limit.
 
-If a token itself would cross the width limit, write `source` as a product of
-two or more ordinary quoted strings, as in the
-[literal vectors](syntax/literals/vectors.lyr).
-The reader decodes escapes in each part and joins the bytes in order with no
-separator. The same output limit applies to the whole source. Only string
-literals are allowed in this product.
-
-A case is an ID, a source and one product for each phase it observes,
-in this order. A phase without a product does not apply. A case that
-replaces a row of an older suite names that row's ID as `legacy`, after
-its own. A source in the earlier full language of
-[02-language](../spec/02-language.md) says `dialect := draft` before it,
-as in TYP.IDENT.002. No adapter reads that dialect, so such a case claims
-no tree, no checker sees its source and its check stays pending. An
-expression checked in a context that has no syntax yet, such as a callback
-that promises one call, names it as `environment := callback` before its
-source, and the shard's comments define it, as for INF.USE. No adapter
-supplies an environment, so no checker sees that source either, but the
-replay still parses it. With `environment := syntax_scope` the parser reports
-complete or recovered for a pending unit with scoped declarations. Neither earns
-credit. Remove the environment once the declaration grammar is available.
-
-A case that shows a [rule](../spec/38-rules.md) of the specification names it
-after its ID and `legacy`, as `law := "R131"` in RUN.NUM.711 and 721. An
-accepted case names the rule without which its source would be refused or
-give another result. If the rule only forbids something, that is the nearest
-source that it still allows. A rejected case names the rule that it breaks.
-Read the text of the rule first. Leave the field out where the rule is in
-doubt, or where only a pending claim would show it. A case names one rule.
-[The report](../../../.x/coverage.md#rules-and-their-evidence) lists both
-cases of every rule. It also reads the rows of six older suites, which name
-their rule as `"law": "R146"`.
+A case lists `id`, optional `legacy` (for replaced rows), optional `law := "R131"` (one
+rule from [38-rules.md](../spec/38-rules.md): for accepted cases, the rule enabling the
+source or nearest allowed boundary; for rejected cases, the broken rule; omitted if
+uncertain or only pending — [the report](../../../.x/coverage.md#rules-and-their-evidence)
+also reads `"law": "R146"` from six older suites), optional `dialect := draft` (earlier
+[02-language](../spec/02-language.md) dialect, e.g. `TYP.IDENT.002`; no adapter reads it),
+optional `environment` (`callback` for INF.USE, parsed but unchecked; `syntax_scope` for
+scoped-declaration parse recovery; neither earns credit), `source`, and applicable phase
+products in order:
 
 ```lyren
 let output := (
@@ -243,386 +208,164 @@ let output := (
 )
 ```
 
-- `syntax := (status, tree)` compares the entire spelled tree. A
-  recovered source adds the `rule`, `at` and `message` of the missing
-  node it stands for, before the tree. Recovery must preserve siblings.
-  If the dependent lexer stops at a different reordering control, give
-  its location as `dependent_at := (line, text)` after the message.
-  The text must be one whole control. See [the dependent checker](#the-dependent-checker).
-- `check := (status, context, verdict, ...)` gives the type `target` is
-  declared with as `context`, empty when it has none. A check that
-  leaves `context` out covers its entire unit, which then needs no
-  `target`, as for the module fragments of TYP.INDEX. Accept adds the
-  exact `inferred` type of `target`, compared by conversion, unless the
-  rules leave that type open. It may add `zero := ("n", "h")`, the inputs
-  of target's own telescope that are erased, written or inferred, or
-  `zero := ()` for none. A check of a unit adds neither. An accept may
-  also give the `identity` of a declaration, as `identity := (name :=
-  "user_id", origin := fresh)` for a new nominal origin or `origin :=
-  "u64"` for that of u64, compared by origin, not by name. No adapter
-  observes an identity yet, so such a check stays pending. An accept may
-  also say in prose what elaboration must show, as `observation := "one
-  consumption per path"`, until an adapter compares it. Reject adds the
-  failed obligation as `rule`, where it fails as `at` and an
-  illustrative `message`. A parser error, crash, timeout, unsupported
-  feature or unrelated error never satisfies a negative case. A check
-  that says `pass` names the checker that observes it right after its
-  status, as `checker := next` or `checker := dependent`. A pending check
-  names none.
-- `execute := (status, value)` and `editor := (status, at, preview,
-  message)` follow only an accepted check. Run compares the resulting
-  value, spelled as Lyren writes it, as `"3"` or `"\"hello Lyren\""`.
-  Keep effects, drops and allocation traces separate when observable: a
-  run that records events gives them in order as `trace := ("g",)`
-  instead of a value, as INF.USE.021 does, then its drops, see below, and
-  `native := pass` or `pending` claims the same of compiled code, as
-  RUN.UNIT.001 and 012 do. A unit that asks the host has its
-  [recorded run](../../interpret/record.md) before the value, as `host := raw """`,
-  as EFF.HOST.001 does. Preview checks the original type, then the
-  specified edits in order against clean sessions. Check surviving
-  candidates after evidence disappears.
-- `at := (line, text)` counts lines from 1 in the decoded source and
-  names the first occurrence of `text` on that line.
+- `syntax := (status, tree)`: compares the full spelled tree (pass via parser adapter).
+  Recovered sources add `rule`, `at`, `message` before `tree` (preserving siblings), and
+  optional `dependent_at := (line, text)` when the dependent lexer stops at a different
+  whole reordering control.
+- `check := (status, context, verdict, ...)`: `context` is `target`'s declared type (empty
+  if none; omitted for whole-unit checks without `target`, e.g. `TYP.INDEX`). `accept`
+  adds exact `inferred` type (by conversion unless open), optional `zero := ("n", "h")` or
+  `()` (erased outer-telescope inputs of `target`; omitted for unit checks), optional
+  `identity := (name, origin := fresh | "u64")` (pending, no adapter yet), or prose
+  `observation`. `reject` adds `rule`, `at`, and illustrative `message`; parser errors,
+  crashes, timeouts, unsupported features, or unrelated errors never satisfy a negative
+  case. A `pass` check names `checker := next` or `checker := dependent` right after
+  `status`.
+- `execute := (status, value)` and `editor := (status, at, preview, message)`: follow only
+  accepted checks. `value` uses Lyren spelling (`"3"`, `"\"hello Lyren\""`); observable
+  event logs use `trace := ("g",)` (`INF.USE.021`), followed by `drops`/`destroys` and
+  `native := pass | pending` (`RUN.UNIT.001`, `012`). Host-calling units include
+  `host := raw """` ([recorded run](../../interpret/record.md), `EFF.HOST.001`). `editor`
+  previews (`pass` via [editor](editor.md)) check original type and ordered edits on clean
+  sessions.
+- `at := (line, text)`: 1-based line in decoded source, first occurrence of `text`.
 
-Shards are Lyren sources under the repository lint. Keep code, the lines
-of a source among them, within 88 columns. Put a longer string value on
-the line after its `:=`. The lint reads a multiline string as text. A
-tree comes last in its product, so one that ends past the width can
-leave out its comma.
+Shards obey the 88-column lint (put long strings on the next line after `:=`; multiline
+strings count as text; trailing `tree` may omit its final comma). Cases observe a tree,
+check, or [reference model](models.md); phases without an adapter stay `pending`.
 
-A case observes a tree, a check or a [reference model](models.md). A complete tree may
-also come with the check of its unit, as in SYN.BIND, since the replay of
-the tree parses the unit completely. The parser has an adapter, so a
-syntax claim says `pass`. A check says `pass` only where the checker that
-it names observes it: [the next-dialect checker](#the-next-dialect-checker)
-or [the dependent checker](#the-dependent-checker). A run says `pass`
-only where [the reference evaluator](#the-reference-evaluator) observes
-it, and a native run only where [compiled code](#compiled-code) does.
-A preview says `pass` only where [the editor](editor.md) shows it. Others stay `pending`
-until an adapter observes them. Neither a pending nor a missing phase earns a pass.
-
-[cases.lyr](../runner/cases.lyr) is the only reader of case data,
-[lists.lyr](../runner/lists.lyr) adds request `U`, whose counts
-[summary.lyr](../runner/summary.lyr) prints,
-[runs.lyr](../runner/runs.lyr) the claims of a run,
-[aliases.lyr](../runner/aliases.lyr) writes out a type that a claim names,
-[previews.lyr](../runner/previews.lyr) asks the editor, and [pairs.lyr](../runner/pairs.lyr)
-completes it with the requests that pair cases with observations. It reads
-each shard with the lexer alone and checks every case before any replay:
-the ID is DOMAIN.FAMILY.NNN in the family of the shard's first case, each
-`at` lies on its line, and each claim fits its phase. Request `T` lists
-one shard, request `U` reads the lists of all shards, requires each ID
-once and counts the claims of each phase, pending ones included, and
-request `R` writes what an adapter must observe. A second program,
-[tally.lyr](../runner/tally.lyr), counts the same over the text of the
-shards, by the lines that begin a case and its phases. So `check := (` ends its line,
-which `lyr fmt` undoes for a short one, and the suite fails if the counts differ. The
-[replay](../runner/replay.lyr) reads those requests with the parser,
-compares trees and checks models. A recovered source's first missing node
-must lie just after the text of its finding, past spaces and tabs at most.
-If there is no missing node and a malformed byte or reordering control ends
-the first error token, that token must end exactly where the finding ends.
-This includes a token that starts at a literal's opening quote. Other recoveries
-report their location unchecked. Outside syntax_scope each check input must
-parse completely, with `target` declared once at its `context` unless the check covers the unit, or stop at
-the [rule of operators](../../elaborate/notation.md#what-the-errors-say) that its check names. Each request
-runs once per shard in a fresh process. A shard holds at most 65,535 bytes and each decoded string 8,184. A
-longer one stops the reader, never a truncated copy. Never trim an input to evade a resource limit. A pairing
-request reads its shard twice in one arena of about 1 MB that nothing frees, and each string literal that runs
-allocates there, as suite_input explains.
-Keep a shard to about a dozen cases.
+[cases.lyr](../runner/cases.lyr) (extended by [lists.lyr](../runner/lists.lyr),
+[summary.lyr](../runner/summary.lyr), [runs.lyr](../runner/runs.lyr),
+[aliases.lyr](../runner/aliases.lyr), [previews.lyr](../runner/previews.lyr),
+[pairs.lyr](../runner/pairs.lyr)) lexes each shard and validates IDs, `at` locations, and
+phase shapes before replay: `T` lists one shard, `U` aggregates all shards with unique IDs
+and phase counts, `R` emits adapter obligations. [tally.lyr](../runner/tally.lyr) recounts
+by line prefixes (keep `check := (` ending its line; mismatch fails the suite).
+[replay.lyr](../runner/replay.lyr) compares trees and models: recovered missing nodes must
+follow the finding text past spaces/tabs at most, and malformed-byte/reordering error
+tokens must end exactly at the finding end. Outside `syntax_scope`, check inputs must
+parse completely with one `target` matching `context` (unless unit check) or stop at the
+checked [operator rule](../../elaborate/notation.md#what-the-errors-say). Limits per
+fresh-process shard request: `65,535` bytes/shard, `8,184` bytes/decoded string (never
+truncate to evade limits; pairing reads a shard twice in ~1 MB arena; keep ~12 cases/shard).
 
 ## The next-dialect checker
 
-Every check source also goes to the next-dialect checkers of
-[lyren/elaborate](../../elaborate/README.md). Request `S` with a number
-writes the source of that check case. The parse filter turns it into a
-tree image, and the group filter and the checker each print one line for
-it. A third line follows from [the reference evaluator](#the-reference-evaluator)
-and a fourth from [compiled code](#compiled-code). Request `O` takes
-those four lines for every check case and pairs them, as in
-`INF.APP.014 observed groups accepted, check unsupported type at 2:10`,
-where a trailing source offset reads as a line and column. A filter that
-fails shows its exit status, never a verdict.
+Every check source runs through [lyren/elaborate](../../elaborate/README.md): request `S`
+emits source -> parse filter -> group filter + checker (1 line each), followed by
+[reference evaluator](#the-reference-evaluator) (line 3) and [compiled code](#compiled-code)
+(line 4). Request `O` pairs them (e.g. `INF.APP.014 observed groups accepted, check
+unsupported type at 2:10`). Failing filters print exit status, never a verdict.
 
-- A check that names `checker := next` must hold of the checker's line
-  before the line is shown, and the line then ends in `, check pass`. An
-  accept must print `accepted`, which the type of `target` follows where
-  the checker [can spell it](../../elaborate/spelling.lyr), as in
-  `accepted : u8 -> u8` for INF.OP.014. An `inferred` type must then be
-  that text, so a type that converts to it and is written otherwise fails.
-  Only `unit` may stand for the `()` that the checker writes, as in
-  TYP.IDENT.029. Where no type follows, as for the two failures of
-  EFF.FAIL.020, only the `context` may stand as `inferred`: the checker
-  gives a declaration with a signature exactly that type, and the replay
-  requires the signature of `target` to parse as the `context`. Request `Z`
-  prints `, zero (...)` for a single-clause `target`, which `zero` compares.
-- A rejection must print the word of its rule at an offset within the text
-  of its `at`, as in `rejected scope@13`. The checker's
-  [report.lyr](../../elaborate/report.lyr) names the words. At a call that needs
-  a proof, `missing_evidence` and `refuted_precondition` give `evidence` at the
-  call (MEM.FACT.002 and 005). An index known to equal the length gives
-  `out_of_range`, reported as `type` at the index (MEM.FACT.028). `scope` covers
-  `unbound_name`, `unbound_index` and `forward_reference` at the earlier use
-  (INF.NAME.004, 008 and 021), as well as `private_name`, `duplicate_name` and
-  `misplaced_import` (LIB.MOD.004, 007 and 006), and `unsolved_hole` at a lone `_`
-  (TYP.TERM.009). What a public name shows without writing it is `scope` there, so
-  `private_failure` is scope, as EFF.FAIL.057 observes. A value where a type or an
-  effect belongs is `type` at that name, so `kind_mismatch` is type, as INF.NAME.006 and
-  EFF.ROW.061 observe. A letter that stands for both in one signature is `type` at the
-  second one, so `conflicting_roles` is type, as EFF.ROW.059 and 060 observe. A value of
-  one type where another belongs is `type` at that value, so `type_mismatch` is type, as
-  RUN.UNIT.017 observes, and so are `result_mismatch` and `input_mismatch`, as
-  INF.NAME.018 and 019 observe. A prohibited bare numeric conversion is `type` at
-  the destination, as `unsupported_conversion` in TYP.ARITH.019 and 021 observes.
-  An input that does not fit the written signature is
-  `type` at that input, as INF.NAME.031 and INF.PAT.028 observe, and `missing_awaitable`
-  is type at the `.await` of a value that is no future, as INF.PROJ.011 observes. A race
-  without a child is `type` at the call and one whose children give different types at
-  the child that differs, so `empty_race` and `race_domain` are type, as EFF.BATCH.252
-  and 256 observe. A postfix `?` after a value that is no result is `type` at the
-  operand, so `expected_result` is type, as EFF.FAIL.015 and INF.PIPE.015 observe. A
-  function without the inputs or the result that another function asks of it is `type`
-  at it, so `expected_product`, `expected_arrow` and `expected_pair` are type, as
-  INF.OP.009, 010 and 012 observe. A
-  label that a record does not declare, in a projection or a pattern, and a field of a
-  scalar are `type` at the label, so `missing_field` is type, as INF.PROJ.017, 018 and
-  TYP.MATCH.017 observe, and a record pattern by position is `type` at it, so
-  `pattern_labels` is type, as TYP.MATCH.018 observes. A pattern
-  that has another shape than what it matches, or states another type, is
-  `type` at the pattern, so `pattern_shape` and `pattern_domain` are type,
-  as INF.PAT.005 and 007 observe. A pipeline whose stage does not take its
-  input, or takes no input at all, is `type` at the stage, so
-  `domain_mismatch` and `not_callable` are type, as INF.PIPE.004, 005 and
-  021 observe. An operand or an argument of another type is `type` there, so
-  `operand_type` and `argument_type` are type (INF.OP.018, MEM.TEXT.004), and
-  `operator_domain` is type at an operator that takes no such input, as
-  INF.OP.019 observes. An input that two functions take as different
-  polymorphic types is `type` at its name, so `conflicting_domains` is type, as
-  INF.RANK.010 observes. An input whose type would contain itself is `type`
-  at that input, so `occurs_check` is type, as TYP.TERM.014 observes. A
-  universe where braces take a type of level zero is `type` at it, so
-  `level_mismatch` is type, as INF.KIND.008 observes, and an argument whose
-  type disagrees with what braces gave a constructor is `type` within it, so
-  `constructor_argument` is type, as INF.KIND.024 observes. An array of another
-  length than an earlier argument has and a numeral from the bound of its `fin` on
-  are `type` at it, so `endpoint_mismatch` and `out_of_range` are type, as
-  RUN.PROG.210 and 212 observe; `inconsistent_index`, `blocked_index`, `index_mismatch`
-  and `unstable_index` are type (INF.INDEX.006/031, TYP.INDEX.002/003). An argument that
-  proposes another constructor than an earlier one, or none at all, is `type` at it, so
-  `constructor_conflict` and `missing_constructor` are type, as INF.KIND.021 and 017
-  observe, and a name in braces that the function does not bind is an `input_mismatch`
-  at that name, as INF.KIND.031 observes. A use of a place that an earlier use moved is
-  `ownership` at that use, so `use_after_move` is ownership (INF.PROJ.020,
-  TYP.MATCH.019), and so are `moved_field` and `moved_receiver` (MEM.PROJ.019, 020),
-  `moved_input`, where the pipeline moved it (INF.PIPE.011), and `moved_future`, where a
-  scope took the future (EFF.BATCH.263, 264), and a loan that overlaps an exclusive loan
-  of the same call, `overlapping_loans` (INF.PROJ.025). A linear
-  value that a path leaves is `ownership` where it is left, so `unused_linear`,
-  `linear_discard`, `linear_exit` and `linear_loser` are ownership, as MEM.OWN.095,
-  EFF.FAIL.062, EFF.FAIL.063 and EFF.BATCH.265 observe. A failure payload that keeps
-  a loan of the frame it leaves is `ownership` at the payload, so `escaping_loan` is
-  ownership, as EFF.FAIL.073 observes. A write to a place that `mut` did not bind is `ownership` there, as is a new value for a `mut` input, so
-  `immutable_place` and `exclusive_place` are ownership (TYP.ARRAY.092, MEM.PLACE.007). Places of one write that overlap are too, as `overlapping_places` (SYN.BIND.018). A write through a shared
-  loan is `type` there, so `shared_place` and `shared_to_exclusive` are type
-  (RUN.PROG.131, MEM.PROJ.012), and so is `permission`, a pointer that lacks one, at the
-  pointer (MEM.ADDR.004, 011). For [vec storage](operations/storage/access.lyr),
-  `missing_growth` and `element_type` are type errors. A `loan_conflict` or
-  use of a `moved_guard` is ownership. A `put` with `missing_room` needs
-  evidence (INF.VEC.027). An owner that would leave a loan or an element is
-  `ownership` at that part, so `move_from_borrow` is ownership (MEM.PROJ.010). So are a
-  use of a place that nothing has filled for sure, `uninitialized` (MEM.PLACE.014), and
-  `mem.uninit` anywhere but in a typed local of `mut`, `initializer_only`
-  (MEM.PLACE.018). A read of
-  a cell whose contents do not copy is `ownership` at the call, so `missing_copy` is
-  ownership, as RUN.PROG.113 observes. An owner that a function would copy is `copy` at
-  the argument, so `copied_owner` is copy (MEM.OWN.118), and `invalid_destructor` is
-  destructor (MEM.PLACE.019). A cell that a task would share is `ownership` at its name
-  in the future, so `missing_sync`, `thread_transfer` and `guard_suspension` are ownership. A box that
-  leaves the scope of its arena and a task that leaves its scope are `region` there, as
-  MEM.ALLOC.025 and EFF.TASK.011 observe. A field of an external binding that chapter 35
-  does not admit is `type` at its value, so `abi_symbol`, `abi_direction`, `abi_target`, `target_binding` (ABI.EDGE.006),
-  `abi_convention`, `abi_failure`, `abi_subject` and `abi_signature` are type, and
-  `abi_duplicate` is type at the second symbol, as ABI.LINK.006 and 015 to 021 observe. A
-  use that leaves more than one candidate of an overload set is `ambiguous`, so
-  `ambiguous_input` is ambiguous, as TYP.TERM.007 observes, and so are `ambiguous_index`
-  (INF.INDEX.017) and `ambiguous_evidence` at the call (INF.DICT.007). A call that leaves
-  out a dictionary which no binding gives is `evidence` there, so `missing_evidence` is
-  evidence (INF.DICT.002), and so are `duplicate_evidence` and `foreign_evidence` at the
-  name of the binding (INF.DICT.005, 011). A public one whose type fewer modules see is
-  `scope` at the hidden name in its signature, so `invalid_scope` is scope
-  (INF.DICT.010, 050). A match whose arms
-  leave a value of its subject uncovered is `coverage` at the match, so `missing_case` is
-  coverage, as RUN.UNIT.009 observes. A
-  clause or arm hidden by earlier rows is `coverage` at its bar, so
-  `unreached_clause` is coverage, as TYP.CLAUSE.022 and TYP.MATCH.379 observe. Uses at run time of
-  `x @ 0`, a second use of `x @ 1`, a missing use and a computed retained index are
-  `usage`: `erased_use`, `repeated_linear`, `missing_use` and `retained_index`, as
-  TYP.ERASE.026, TYP.USAGE.021, 023 and INF.INDEX.034 observe. An effect not in a signature
-  is `effect` there (EFF.STATE.002), as are `effect_mismatch` (EFF.JOIN.003), `unhandled_failure` (EFF.FAIL.132), `missing_unsafe` (MEM.ADDR.008),
-  `unstable_failure_set` (EFF.FAIL.054) and `callback` (ABI.EDGE.004). A guard stating an equality with no decision
-  procedure is `decision` at the equality, so `undecidable_guard` is decision, as PRF.REL.028 observes. An
-  operator that the dialect does not have is `operator` at the operator, so `unbound_operator` is operator, as
-  PRF.REL.031 observes, and so are `precedence_cycle`, `unrelated_groups`, `reserved_token` and
-  `non_associative` (INF.GROUP.009, 006, 010, 011). An escape that an ordinary string does not know, or that
-  names no scalar, is `literal` at its backslash, so `invalid_escape` is literal (SYN.LIT.413). A rule without a
-  word stays `pending`.
-- The group filter runs first, so its line must hold instead when it does not accept the
-  unit. A value of the running program where `comptime` needs a known one is `stage`, so
-  `runtime_value` is stage (EFF.STAGE.018). A call that nothing shows to end is
-  `termination` (RUN.PROG.208), and a `negative_occurrence` is `positivity` (TYP.INDIRECT.004).
-- Any other line is evidence, not a claim. An unsupported feature, an
-  exhausted limit or a false rejection never earns a pass.
+For `checker := next`:
+- **Accept**: prints `accepted` plus [spelled type](../../elaborate/spelling.lyr) if
+  available (e.g. `accepted : u8 -> u8` in `INF.OP.014`); `inferred` must match verbatim
+  (`unit` may stand for `()`, `TYP.IDENT.029`). If no type follows (`EFF.FAIL.020`), only
+  `context` may stand as `inferred` and `target`'s signature must parse as `context`.
+  Request `Z` prints `, zero (...)` for single-clause `target`.
+- **Group filter**: runs first; if it rejects, its line holds instead: `stage`
+  (`runtime_value`, `EFF.STAGE.018`), `termination` (`RUN.PROG.208`), `positivity`
+  (`negative_occurrence`, `TYP.INDIRECT.004`).
+- **Reject**: must report the [report.lyr](../../elaborate/report.lyr) word at an offset
+  within `at` (e.g. `rejected scope@13`); unmapped rules stay `pending`:
+
+| Checker word | Mapped rules (examples) |
+| --- | --- |
+| `scope` | `unbound_name`, `unbound_index`, `forward_reference` (`INF.NAME.004`, `008`, `021`), `private_name`, `duplicate_name`, `misplaced_import` (`LIB.MOD.004`, `007`, `006`), `unsolved_hole` (`TYP.TERM.009`), `private_failure` (`EFF.FAIL.057`), `invalid_scope` (`INF.DICT.010`, `050`) |
+| `type` | `kind_mismatch` (`INF.NAME.006`, `EFF.ROW.061`), `conflicting_roles` (`EFF.ROW.059`, `060`), `type_mismatch` (`RUN.UNIT.017`), `result_mismatch`/`input_mismatch` (`INF.NAME.018`, `019`, `031`, `INF.PAT.028`, `INF.KIND.031`), `unsupported_conversion` (`TYP.ARITH.019`, `021`), `missing_awaitable` (`INF.PROJ.011`), `empty_race`/`race_domain` (`EFF.BATCH.252`, `256`), `expected_result` (`EFF.FAIL.015`, `INF.PIPE.015`), `expected_product`/`expected_arrow`/`expected_pair` (`INF.OP.009`, `010`, `012`), `missing_field` (`INF.PROJ.017`, `018`, `TYP.MATCH.017`), `pattern_labels` (`TYP.MATCH.018`), `pattern_shape`/`pattern_domain` (`INF.PAT.005`, `007`), `domain_mismatch`/`not_callable` (`INF.PIPE.004`, `005`, `021`), `operand_type`/`argument_type`/`operator_domain` (`INF.OP.018`, `019`, `MEM.TEXT.004`), `conflicting_domains` (`INF.RANK.010`), `occurs_check` (`TYP.TERM.014`), `level_mismatch` (`INF.KIND.008`), `constructor_argument`/`constructor_conflict`/`missing_constructor` (`INF.KIND.024`, `021`, `017`), `endpoint_mismatch`/`out_of_range` (`RUN.PROG.210`, `212`, `MEM.FACT.028`), `inconsistent_index`/`blocked_index`/`index_mismatch`/`unstable_index` (`INF.INDEX.006`, `031`, `TYP.INDEX.002`, `003`), `shared_place`/`shared_to_exclusive` (`RUN.PROG.131`, `MEM.PROJ.012`), `permission` (`MEM.ADDR.004`, `011`), `missing_growth`/`element_type` ([vec storage](operations/storage/access.lyr)), `abi_symbol`/`abi_direction`/`abi_target`/`target_binding`/`abi_convention`/`abi_failure`/`abi_subject`/`abi_signature`/`abi_duplicate` (`ABI.EDGE.006`, `ABI.LINK.006`, `015`–`021`) |
+| `ownership` | `use_after_move` (`INF.PROJ.020`, `TYP.MATCH.019`), `moved_field`/`moved_receiver` (`MEM.PROJ.019`, `020`), `moved_input` (`INF.PIPE.011`), `moved_future` (`EFF.BATCH.263`, `264`), `overlapping_loans` (`INF.PROJ.025`), `unused_linear`/`linear_discard`/`linear_exit`/`linear_loser` (`MEM.OWN.095`, `EFF.FAIL.062`, `063`, `EFF.BATCH.265`), `escaping_loan` (`EFF.FAIL.073`), `immutable_place`/`exclusive_place` (`TYP.ARRAY.092`, `MEM.PLACE.007`), `overlapping_places` (`SYN.BIND.018`), `loan_conflict`/`moved_guard`, `move_from_borrow` (`MEM.PROJ.010`), `uninitialized`/`initializer_only` (`MEM.PLACE.014`, `018`), `missing_copy` (`RUN.PROG.113`), `missing_sync`/`thread_transfer`/`guard_suspension` |
+| `copy` / `destructor` / `region` | `copied_owner` -> `copy` (`MEM.OWN.118`); `invalid_destructor` -> `destructor` (`MEM.PLACE.019`); escaping arena box or task -> `region` (`MEM.ALLOC.025`, `EFF.TASK.011`) |
+| `ambiguous` | `ambiguous_input` (`TYP.TERM.007`), `ambiguous_index` (`INF.INDEX.017`), `ambiguous_evidence` (`INF.DICT.007`) |
+| `evidence` | `missing_evidence` (`MEM.FACT.002`, `INF.DICT.002`), `refuted_precondition` (`MEM.FACT.005`), `missing_room` (`INF.VEC.027`), `duplicate_evidence`/`foreign_evidence` (`INF.DICT.005`, `011`) |
+| `coverage` | `missing_case` (`RUN.UNIT.009`), `unreached_clause` (`TYP.CLAUSE.022`, `TYP.MATCH.379`) |
+| `usage` | `erased_use` (`TYP.ERASE.026`), `repeated_linear`/`missing_use` (`TYP.USAGE.021`, `023`), `retained_index` (`INF.INDEX.034`) |
+| `effect` | Unlisted effect (`EFF.STATE.002`), `effect_mismatch` (`EFF.JOIN.003`), `unhandled_failure` (`EFF.FAIL.132`), `missing_unsafe` (`MEM.ADDR.008`), `unstable_failure_set` (`EFF.FAIL.054`), `callback` (`ABI.EDGE.004`) |
+| `decision` / `operator` / `literal` | `undecidable_guard` -> `decision` (`PRF.REL.028`); `unbound_operator`/`precedence_cycle`/`unrelated_groups`/`reserved_token`/`non_associative` -> `operator` (`PRF.REL.031`, `INF.GROUP.009`, `006`, `010`, `011`); `invalid_escape` -> `literal` (`SYN.LIT.413`) |
+
+Unsupported features, exhausted limits, or false rejections never earn a pass.
 
 ## The reference evaluator
 
-The [reference evaluator](../../interpret/README.md) runs `main` of a
-unit with request `D` on the same image and on what the checker's request `E`
-solved for it, but only once the checker prints `accepted`. Nothing runs a unit that the checker refused, and its third
-line reads `unchecked`, which the pairing requires. After an acceptance
-the line shows the run, as in
-`RUN.UNIT.001 observed groups accepted, check accepted, check pass, run
-entries 0 body - drops - value 3, execute pass`, what each drop
-destroyed after `destroys`, and the log entries of a run that logged, in
-order, after `logs`, as in `logs start,note value 5` for RUN.UNIT.012. A
-unit without `main` shows `run unsupported 4`, the evaluator's missing
-entry. The observer spells a line break in a text as `\n`, and any line
-breaks in its output would become spaces, so each run stays one line.
+The [reference evaluator](../../interpret/README.md) runs `main` (or top-level `target`)
+with request `D` on the image and checker request `E` results only after `accepted`
+(rejected units print `unchecked`). Output is one line (newlines escaped as `\n`), e.g.
+`RUN.UNIT.001 observed groups accepted, check accepted, check pass, run entries 0 body - drops - value 3, execute pass`,
+with `destroys` and `logs` when present (`logs start,note value 5`, `RUN.UNIT.012`; missing
+entry prints `run unsupported 4`).
 
-- A run says `pass` only after a check that passes by `next` and accepts,
-  for a unit with `main` or a top-level value `target`. The run must complete, so its line starts with
-  `entries`. A `value` must end it after ` value `, and a `trace` must
-  give exactly its events as the log entries, so `trace := ("start",
-  "note")` holds of `logs start,note value 5` and `trace := ()` of a run
-  that logged nothing. `drops := ("close", "main")` names the frame that
-  dropped each value, in order, `drops := ()` none, and `destroys` the
-  declaration of each value destroyed, or `box` or `vec`, each list whole,
-  as RUN.UNIT.036 to 038, RUN.STORE.001 and 023 claim, and the line ends in
-  `, execute pass`. A failed, invalid, unsupported or exhausted run,
-  another value or other entries never earn a pass. A log text with a
-  comma or ` value ` in it is ambiguous.
-- The evaluator prints a text value as a literal of its decoded bytes
-  spells them, with each hole rendered, so a claim of a text value spells
-  that value, whatever its literal's spelling. RUN.UNIT.006 decodes
-  `\u{4c}` to L and shows `"hello Lyren"`, RUN.UNIT.003 and 004 show each
-  input in the hole, and the raw literal of RUN.UNIT.023 keeps the
-  backslash that RUN.UNIT.021 decodes. A text nested more than 16 deep
-  prints `other`, so the run of RUN.UNIT.025 stays `pending` and only its
-  native run passes.
-- No adapter observes events besides drops and logs, so those stay `pending`.
+- `execute := (status := pass, ...)` requires a passing `next` acceptance, a line starting
+  with `entries`, and exact match on `value` (after ` value `), `trace` (exact `logs` list
+  or `()`), `drops` (frame names or `()`), and `destroys` (declaration names, `box`, or
+  `vec`, `RUN.UNIT.036`–`038`, `RUN.STORE.001`, `023`). Log text containing `,` or
+  ` value ` is ambiguous. Failed/unsupported/exhausted runs never pass.
+- Text values print decoded and interpolated (`RUN.UNIT.006` decodes `\u{4c}` to
+  `"hello Lyren"`; `RUN.UNIT.003`, `004` interpolate; raw `RUN.UNIT.023` keeps `\` that
+  `RUN.UNIT.021` decodes). Text nested > 16 deep prints `other` (`RUN.UNIT.025` stays
+  `pending`, passing only natively). Events besides drops and logs stay `pending`.
 
 ## Compiled code
 
-The [generator](../../generate/README.md) writes an S0 program for the
-same image, the table of its declarations, which the generator's
-collect filter writes, and what request `E` solved, with request `V`,
-again only once the checker accepts the unit. C0 compiles it after the
-generator's runtime, [with room for more tokens](../../bootstrap/c0/core/README.md#units-with-more-tokens).
-The native lowerer links it, and it runs on the recorded run of the case, or on no input.
-Its lines, joined by spaces, are the fourth line, as in
-`native heap 0 success value 3, native pass` for RUN.UNIT.001. As in the evaluator,
-[a value `target`](../../generate/README.md#values) runs in a unit without `main`, as
-in INF.APP.017. A unit
-that the collect filter or the generator refuses shows its verdict, as
-`native unsupported expression at 8:12` at the `fail` of EFF.FAIL.151. A
-program that C0 rejects shows `compile`, the code and the byte of the
-runtime and program where C0 stopped, as in `compile E17 at byte 15873`,
-so the remaining units still run. A program that fails shows its exit status.
+The [generator](../../generate/README.md) emits S0 (request `V`) from the image, collect
+filter table, and request `E` output only after `accepted`. C0 compiles it with the
+runtime ([with room for more tokens](../../bootstrap/c0/core/README.md#units-with-more-tokens)),
+the native lowerer links it, and it runs on the case's recorded host input (or empty
+input), yielding line 4 (e.g. `native heap 0 success value 3, native pass` for
+`RUN.UNIT.001`). Top-level [value `target`](../../generate/README.md#values) runs without
+`main` (`INF.APP.017`). Refusals report verdicts (`native unsupported expression at 8:12`,
+`EFF.FAIL.151`); C0 errors report `compile E17 at byte 15873`; runtime failures report exit
+status.
 
-Only the [replay of the corpus](../../../.x/checks.md) tells whether a native run passes.
-It runs on Linux. A program with `main` can be tried by hand before that:
-`lyr exec --dialect full --native --memory 64 FILE` asks this generator, too. Without a
-memory size `lyr` first asks `next_coda`, which also compiles programs that this
-generator refuses. The command does not take a `target` without `main`, as in
-INF.APP.017, and shows the value and the log but not the line that a claim has to match.
+Only the Linux [corpus replay](../../../.x/checks.md) verifies `native := pass`. For manual
+runs of programs with `main`, `lyr exec --dialect full --native --memory 64 FILE` invokes
+this generator (omitting `--memory` tries `next_coda` first); it does not accept `target`
+without `main`.
 
-- A native run says `pass` under the same conditions as a run. For a value its line
-  must end in `success`, then ` value ` and the claimed value. For a trace its `log`
-  entries before `heap` must match the claimed events in order, allowing heap slots
-  (`heap+...`, `heap-...`) and no other event. After `native`, `buffers` may require
-  each buffer event of a trace in order, as `buffers := "r+[1] r![2] r-[1]"` of
-  RUN.UNIT.352. There `heap := "0"` may require the number of
-  [requests to the heap](ownership/allocation/requests.lyr), as MEM.ALLOC.415 does. A
-  refusal, trap, failure or a missing `success` never earns a pass.
-- The generator reports a number in decimal, unit as `()`, an option and a
-  result as their constructor applies, text between quotes, and a tuple and an
-  array of these as they are written, and refuses any other value. It runs a text
-  literal, decoded, rendered and spelled as the evaluator decodes, renders and
-  spells it, with holes of an integer or a text, as in
-  `native heap 0 success value "hello Lyren", native pass` for
-  RUN.UNIT.002. Integers of 1 to 128 bits run, as the `u8` hole of RUN.UNIT.020, the
-  `i33` of TYP.ARITH.081 and the `u128` of RUN.NUM.549, and so does a `nat` or an `int`
-  whose [range is known](../../generate/exact.md), as in TYP.ARITH.009. Wider ones
-  stay `pending`.
+- `native := pass` follows the same prerequisites: line ends in `success value <val>`, or
+  `log` entries before `heap` match `trace` in order (allowing `heap+...`/`heap-...` only).
+  Optional `buffers := "r+[1] r![2] r-[1]"` (`RUN.UNIT.352`) and `heap := "0"`
+  ([requests to the heap](ownership/allocation/requests.lyr), `MEM.ALLOC.415`) constrain
+  buffer events and heap requests. Refusals, traps, failures, or missing `success` never
+  pass.
+- Supported outputs: decimal integers (`1`–`128` bits: `RUN.UNIT.020` `u8`, `TYP.ARITH.081`
+  `i33`, `RUN.NUM.549` `u128`; plus bounded `nat`/`int` with [known range](../../generate/exact.md),
+  `TYP.ARITH.009`; wider stays `pending`), `()`, options, results, decoded/interpolated
+  quoted text (`RUN.UNIT.002`), and tuples/arrays thereof.
 
 ## The dependent checker
 
-Every check source and every recovered source also goes to the CLI
-filter of the [dependent checker](../../compiler/dependent/README.md).
-Request `W` with a number writes the source of that case. The filter's
-request X checks it in the dependent grammar and prints the expanded type
-of each name, inferred quantities included, or one rejection such as
-`E49@17`, which a message may follow after a space, as in
-`E38@20 Expected type 0, found type 1.` Request `D` takes the number,
-the exit status, the reply and an empty line, as in
-`TYP.USAGE.015 dependent E32 at 1:22, check pass`.
+Every check and recovered source runs through the [dependent checker](../../compiler/dependent/README.md)
+CLI filter: request `W` emits source, filter request `X` outputs expanded types (with
+inferred quantities) or `E49@17` (+ optional message), and request `D` pairs status and
+reply (e.g. `TYP.USAGE.015 dependent E32 at 1:22, check pass`).
 
-- A recovered source must be a syntax error there, E31. The line says
-  whether it lies at the finding, in its text or past it after spaces
-  and tabs, or elsewhere. The filter checks modules, so a fragment such
-  as INF.APP.003 fails at its first byte. The filter knows no texts, so it
-  stops at their quotes with E30, and the line says `not read there`, as
-  for SYN.LIT.419. It stops with E30 at a byte that no source holds, outside
-  UTF-8 or a character that reorders text, even inside a text, which has to
-  be in the finding then, and the line says the same, as for SYN.LIT.707.
-  With `dependent_at`, only E30 at the first byte of that control passes.
-  In [SYN.OP.074 and 075](syntax/operators/comments.lyr) the parser must
-  still find the missing operand at `+`. The dependent lexer rejects
-  U+202E in the trailing comment before it can parse that expression.
-- A check that names `checker := dependent` must accept, and its
-  `inferred` type must be the type of the first fact named `target`,
-  without the `∀` that the filter writes before each binder. Text
-  equality is stricter than conversion, so a renamed binder fails. Its
-  `zero` list must name the binders of that type's outer telescope that
-  print `@ 0`, in order. A quantity inside a domain belongs to a nested
-  function.
-- A rejection that names it must report the code of its rule at an
-  offset within the text of its `at`. Its README gives the codes:
-  `unbound_quantity` is E32, `quantity_kind` E48, and `erased_use`,
-  `unused_linear` and `repeated_linear` E49. A name that no scope resolves is E32 at that name,
-  so `unbound_name` and `forward_reference`, a later binder's name, are
-  E32 too, as INF.NAME.007 and 012 observe. The second declaration of a
-  name is E33 at it, so `duplicate_name` is E33, as PRF.UNIT.008 observes. An
-  argument that leaves an implicit input open is E36 at it and so is the name of
-  an input that no expected type determines, so `undetermined_input` is E36, as
-  PRF.SUM.034 and INF.DOMAIN.007 observe. An argument outside its domain is E37
-  at it, so `input_mismatch` is E37, as PRF.REL.012 observes. A value whose type or universe is not the declared one is
-  E38, so `result_mismatch` and `level_mismatch` are E38, as PRF.REL.013
-  and TYP.TERM.003 observe. `refl` for a path whose endpoints do not
-  convert is E38 at it, so `endpoint_mismatch` is E38, as TYP.TERM.010
-  observes. `type_mismatch`, a type where a value belongs, is E38 too, as
-  SYN.BIND.004 observes. A payload that breaks strict positivity is E58
-  at it, so `positivity` is E58, as PRF.SUM.004 observes. A body that cannot be
-  opaque is E31 at it, so `opaque_body` is E31, as the PRF.OPAQUE cases observe.
-  A rule without a code stays `pending`.
-- A pending check shows the reply and claims nothing, and so does a check
-  that names the next-dialect checker.
+- **Recovered sources**: must yield `E31` (at finding, after spaces/tabs, or elsewhere).
+  Fragments (`INF.APP.003`) fail at byte 1; string quotes stop with `E30` (`not read
+  there`, `SYN.LIT.419`); non-UTF-8 or reordering controls stop with `E30` (`SYN.LIT.707`;
+  with `dependent_at`, must be `E30` at the control's first byte, e.g.
+  [SYN.OP.074 and 075](syntax/operators/comments.lyr)).
+- **Accept (`checker := dependent`)**: `inferred` must text-equal the first `target` fact
+  without leading `∀` (stricter than conversion; renamed binders fail). `zero` lists
+  outer-telescope binders printed with `@ 0` in order.
+- **Reject (`checker := dependent`)**: code at an offset inside `at` (unmapped rules stay
+  `pending`): `E31` `opaque_body` (`PRF.OPAQUE`); `E32` `unbound_quantity`, `unbound_name`,
+  `forward_reference` (`INF.NAME.007`, `012`); `E33` `duplicate_name` (`PRF.UNIT.008`);
+  `E36` `undetermined_input` (`PRF.SUM.034`, `INF.DOMAIN.007`); `E37` `input_mismatch`
+  (`PRF.REL.012`); `E38` `result_mismatch`, `level_mismatch`, `endpoint_mismatch`,
+  `type_mismatch` (`PRF.REL.013`, `TYP.TERM.003`, `010`, `SYN.BIND.004`); `E48`
+  `quantity_kind`; `E49` `erased_use`, `unused_linear`, `repeated_linear`; `E58`
+  `positivity` (`PRF.SUM.004`). Pending and `next` checks show the reply without claiming.
 
-The fragment has no shorthand type binders or literal patterns, and a
-numeral is a `u32` unless a `nat` is expected or it does not fit a `u32`.
-A case whose rules leave a type open, as for the numeral in TYP.USAGE.003,
-claims acceptance alone, or only its zero list as TYP.ERASE.012 does.
+This fragment lacks shorthand type binders and literal patterns; numerals default to `u32`
+unless `nat` is expected or they overflow `u32`. Cases with open types (`TYP.USAGE.003`,
+`TYP.ERASE.012`) claim acceptance alone or only `zero`.
 
 ## Reproduce
 
-[Replay the cases by hand](reproduce.md) has the commands for focused runs.
-
-Count unique obligations by phase, including pending ones. The last request there
-prints them, as in `phases: syntax 82 pass and 0 pending, check 1321 pass and 538
-pending, ...`.
-The document runner checks the count against [tally.lyr](../runner/tally.lyr) without
-recording the total. It pins how many [rules have
-evidence](../../../.x/coverage.md#rules-and-their-evidence). Report failed, unsupported,
-missing and interrupted observations separately. Passing examples divided by selected
-examples do not measure language coverage. Keep the [historical report](../../../.x/coverage.md)
-apart until adapter identities and denominators match.
+See [reproduce.md](reproduce.md) for focused replay commands. Count unique obligations per
+phase including pending ones (`phases: syntax 82 pass and 0 pending, check 1321 pass and
+538 pending, ...`). The runner verifies counts against [tally.lyr](../runner/tally.lyr)
+without storing totals, and pins [rules with evidence](../../../.x/coverage.md#rules-and-their-evidence).
+Report failed, unsupported, missing, and interrupted observations separately. Passing
+examples divided by selected examples do not measure language coverage; keep the
+[historical report](../../../.x/coverage.md) separate until adapter identities and
+denominators match.

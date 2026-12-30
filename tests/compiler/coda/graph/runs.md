@@ -1,470 +1,64 @@
 # Runs of a module
 
-[Suite 51](runs.lyr) reads [runs.txt](runs.txt) and [arithmetic.txt](arithmetic.txt)
-with [pure_runs](requests.lyr). Each line is `NAME | MODULE | REQUEST |
-ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter
-and the whole answer. The answers were worked out from the rules by hand, including the
-fuel: `sum 5` takes two transitions before its loop, five a round and two after it.
+[Suite 51](runs.lyr) reads [runs.txt](runs.txt) and [arithmetic.txt](arithmetic.txt) via `pure_runs` in [requests.lyr](requests.lyr). Each line is `NAME | MODULE | REQUEST | ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter with hand-computed answers including fuel (`sum 5`: 2 transitions before loop, 5 per round, 2 after).
 
-The [runner](beside.lyr) prepares the tools once. A private copy runs the
-pure, short, action and send tables and checks scenario coverage using
-the same action rows. The original directory runs the memory and host
-checks, including the eight altered compilers. It reads the flat table
-once and checks that both passes see the same number of rows. Each row
-still runs in its own child. The parent waits for both groups and prints
-the private copy's reports together at the end.
+[beside.lyr](beside.lyr) prepares tools once: a private copy runs pure, short, action, and send tables plus scenario coverage on the same action rows; the original directory runs memory/host checks and eight altered compilers, reading the flat table once and verifying equal row counts across passes. Each row runs in its own child, and the parent prints the private copy's reports together at the end. Compare two runs by counts in both groups, the scenario coverage line, and the eight wrong compilers; compare fresh runs only (reused passes have zero runtime).
 
-To compare two runs of suite 51, check the counts in both groups, the
-scenario coverage line and the eight wrong compilers. Compare the time
-of a fresh run with other fresh runs. A reused pass has no execution time.
+For fixed fixtures, `compiled_fixture` in [modules.lyr](modules.lyr) caches the compiled WebAssembly module beside `of.NAME.cw` in the private run directory and starts the engine fresh per request; generated modules, refusals, WASI programs, and altered compilers recompile per case. Put new pure arithmetic cases in [arithmetic.txt](arithmetic.txt) (both pure tables share passes, word splitting, machine model, and program suites, with separate row counts; C entries in the machine model provide no `chk` budget—use `loop` in [packed_fields.coda](modules/packed_fields.coda) for a trapping-edge control). Keep action tables ordered for [replay](modules.lyr) and scenario audit (exact name match; prefixes do not count).
 
-The WebAssembly compiler takes a module without the request. For a fixed
-fixture, [compiled_fixture](modules.lyr) leaves its output beside
-`of.NAME.cw` in the private directory of this run. Each request starts the
-engine anew with its own input and checks the full answer. Generated modules,
-expected refusals, WASI programs and altered compilers still run the compiler
-for each case.
+## Run tables and fixtures
 
-Put new pure arithmetic cases in the second table. Both tables go through
-the same passes, word splitting, machine model and program suites. Each
-starts its own row count, preserving the lanes of the first table.
-The C entries used by the machine model cannot supply a budget for
-`chk` in any function. For an equivalent control with a trapping edge
-see `loop` in [packed_fields](modules/packed_fields.coda).
+- **Actions**: [actions.txt](actions.txt), [remaining_actions.txt](remaining_actions.txt), [access_actions.txt](access_actions.txt), [loop_actions.txt](loop_actions.txt), [slot_actions.txt](slot_actions.txt), and [field_actions.txt](field_actions.txt) run [action modules](../../../../coda/graph/README.md#actions) in the interpreter, Wasm engine (except custom-budget rows), and [suite 64](../machine/README.md#programs). Requests may end with `< TEXT` (stdin) and `> TEXT` (stdout); spent units follow `; `:
+  `pay_exact | effects | 100/40 pay 3 > ABC | return 3; spent 40`
+- **Sends**: [sends.txt](sends.txt) ([sends.coda](modules/sends.coda), using `send`/`stop`) runs only in the interpreter (also after passes and `halves`) and [suite 69](../linux/README.md).
+- **Flat memory & rewrites**: [flat.txt](flat.txt) ([flat.coda](modules/flat.coda) with `load16`/`load64`/`store16`/`store64`/`copy`/`fill`, plus pure exports of [use_counts.coda](modules/use_counts.coda)) and [rewrites.txt](rewrites.txt) run in interpreter, Wasm engine, and WASI wrapper (machine-model C entries cannot supply memory to sibling exports). `adapter` allows memory growth with self-checked range ends; altered compilers add 1 byte past a grown page or forget to [return lent bytes](../../../../coda/graph/wasi_streams.lyr). [flat.lyr](flat.lyr) checks byte-level write rules (all 65,536 bytes unchanged after trap) and catches an overlapping-copy mutation.
+- **Start data & limits**: [data.txt](data.txt) ([data.coda](modules/data.coda), [scattered.coda](modules/scattered.coda), [byte_sum.coda](modules/byte_sum.coda)) tests [start data](../../../../coda/graph/data.md) including max segment length and `+1` byte (runs on [Linux](../linux/README.md) and [macOS](../machine/README.md); refused on [board](../board/README.md), which seeds bytes via stores as in [guarded_window.coda](modules/guarded_window.coda)). [limits.lyr](limits.lyr) tests 4-block modules: `Q4992` (2 bytes in row 1) and `Q44987` (4 rows left) return, `Q44988` (3 rows left) gives `inconclusive room`; `S1248`/`S1249` (750,166 code bytes; 436 states × (4 + 128×24) starting at 1,153,072; segment bytes at 1,151,824 after 2 header words + addr/len) return `7` vs. `inconclusive room`.
+- **Floats & NaN repair**: [floats.txt](floats.txt) ([floats.md](../../../../coda/graph/floats.md), bits from exact integer/fraction Python arithmetic like [floats.json](floats.json)) runs like `flat.txt` plus passes, with an altered compiler preserving raw engine NaN signs. `not_fused` catches FMA, `ruled` catches reassociation, and `repair_*` ([repairs.coda](modules/repairs.coda)) checks [NaN canonicalization](../../../../coda/graph/vectors.md#one-nan) across blocks, loops, and swaps. Refusal tables cover compilers, `narrow`, [board](../board/README.md), and floatless [Linux](../linux/README.md) targets.
+- **References**: [references.txt](references.txt) ([references.md](../../../../coda/graph/references.md)) runs like `floats.txt` (`ref_identity_fuel`/`ref_identity_less_fuel` show call cost; `ref_tail_in_table` exceeds engine frames, catching a non-tail-call compiler mutation; refusal tables cover `narrow` and lowerers).
+- **Atomics & threads**: [atomics.txt](atomics.txt) ([atomics.md](../../../../coda/graph/atomics.md), single-threaded Python byte oracle; [atomics.lyr](atomics.lyr) checks byte rules and unaligned traps) and [atomic_cases.txt](atomic_cases.txt) (all orderings/pairs). Suite 51 also tests all five narrow `cmpxchg` instructions (four `ff` bytes -> `0`, expected `-1` hits, `-2` misses, checking zero-extended old word, all 4 bytes, and a byte-mask mutation changing flag `1` to `0`). [threads.txt](threads.txt) ([threads.md](../../../../coda/graph/threads.md)) runs like `sends.txt` plus passes and [macOS programs](../../darwin/README.md#programs-with-threads) (16 pages and `+1`); [races.lyr](races.lyr) tests 6,000 random rounds (≤ 60 ops) against a happens-before table and catches three order-bug mutations (relaxed load acquiring, relaxed store releasing, release chain propagation).
+- **Vectors & features**: [vectors.txt](vectors.txt) ([vectors](../../../../coda/graph/vectors.md): [vectors.coda](modules/vectors.coda), [vector_masks.coda](modules/vector_masks.coda), [vector_lanes.coda](modules/vector_lanes.coda); Python lane/struct oracle) runs in interpreter before/after passes; [vector_rows.coda](modules/vector_rows.coda) and [repaired_lanes.coda](modules/repaired_lanes.coda) run `every_row` via [lane_tests.lyr](../../../../.x/lane_tests.lyr) in Wasmtime. Put new vector loops in [vector_loops.txt](vector_loops.txt) (read via `vector_runs` in [requests.lyr](requests.lyr), separate row counts); `abreast_*`/`across_*` test [loop vectorization](../../../../coda/graph/vectors.md#loops-in-lanes). [lane_traps.coda](modules/lane_traps.coda) keeps unused div/rem-by-zero loops unvectorized ([passes.txt](passes.txt)); on 65,536 pages, `clear(-4, 8, 1)` folds 640 bytes with multiplier 31 to `2021960035`. [features.txt](features.txt) ([features.md](../../../../coda/graph/features.md)) sends `+x86_64.avx2` to capable targets and others like `floats.txt`.
+- **Imports, host & WASI**: Interpreter refuses [imports](../../../../coda/graph/imports.md) before writing (`import_unresolved`, `import_uncalled`, `import_service` in [runs.txt](runs.txt); lowerer refusal tables). [host.txt](host.txt) (format of [wasi.txt](wasi.txt), `*` runs twice in one instance) uses [`host`](../../wasm/README.md#execution-in-the-reference-engine) ([library.coda](modules/library.coda), [host.coda](modules/host.coda), [host_floats.coda](modules/host_floats.coda), [spans.coda](modules/spans.coda); engine stops on export trap). [wasi.txt](wasi.txt) tests [wasi_main.lyr](../../../../coda/graph/wasi_main.lyr) (`//coda/graph:compile_wasi`) for `read`/`write`/`send`/`stop`/`memory` (traps at `M * 65536`), `room`/`spend`/loops/exports, refusals (missing/bad `main`, `"memory"` collision, no arg page), `wasi_host` (`fd_write`/`proc_exit`), and `wasi_send` (end/borrowed/wrapping addresses; engine has stream 1 only; Wasmtime runs the rest in [command_tests.lyr](../../../../.x/command_tests.lyr)).
 
-Keep the action tables in the same order for [replay](modules.lyr)
-and the scenario audit. The audit inherits the rows that the parent
-read. Search those rows and the pass requests separately so the child
-needs no copy of either. A longer name sharing a prefix does not count.
+## Numeric oracles and WebAssembly checks
 
-The lines of [actions.txt](actions.txt), [remaining_actions.txt](remaining_actions.txt),
-[access_actions.txt](access_actions.txt), [loop_actions.txt](loop_actions.txt),
-[slot_actions.txt](slot_actions.txt) and [field_actions.txt](field_actions.txt)
-have the same form. Their modules have
-[actions](../../../../coda/graph/README.md#actions) and run in both the interpreter and
-the WebAssembly engine, except requests with a budget of their own (whose compiled
-modules use the default budget). [Suite 64](../machine/README.md#programs) starts them
-as programs. A request there can end with `< TEXT` for what the module reads, and then
-with `> TEXT` for what it writes. An answer has a second line behind `; ` if the module
-spent units:
-
-```text
-pay_exact | effects | 100/40 pay 3 > ABC | return 3; spent 40
-```
-
-The lines of [sends.txt](sends.txt) have this form as well. Their module
-[sends](modules/sends.coda) uses `send` and `stop`, which the engine and the model of
-aarch64 do not have. So suite 51 asks only the interpreter, also after the passes and
-with halves, and [suite 69](../linux/README.md) starts them as programs.
-
-Use [flat.txt](flat.txt) for runs with flat memory, including [flat](modules/flat.coda)
-with `load16`, `load64`, `store16`, `store64`, `copy` and `fill`. Even a pure export
-of [use_counts](modules/use_counts.coda) belongs here. A module for one pass that writes
-its accesses in another form has its runs in [rewrites.txt](rewrites.txt), and they go the same
-ways. For both pure tables the
-[machine model](../machine/README.md) lowers every export as an entry for C,
-which cannot provide memory for a sibling export. The interpreter and the engine
-run them. Each run is also wrapped as a program for WASI. With the line `adapter` the memory of such a program can grow, so the program checks the ends of its ranges itself, and also each address that can lie behind the memory. The suite adds a page to one and builds that compiler with a limit one byte too far, and the engine has to notice it. Another compiler forgets to [give back](../../../../coda/graph/wasi_streams.lyr) the bytes that a program lends to its host. [flat.lyr](flat.lyr) holds each write to
-a rule for the single byte: it is the new one where the action writes, and else the old one.
-After a trap all 65,536 are the old ones. Its addresses and counts are drawn, and most lie at
-an end of the memory. The suite also builds it with a copy that overwrites bytes before it
-reads them, and it has to notice that.
-
-Those of [data.txt](data.txt) read the [start data](../../../../coda/graph/data.md) of
-[data](modules/data.coda), [scattered](modules/scattered.coda) and
-[byte_sum](modules/byte_sum.coda) and go all of these ways, too. The suite also gives
-the interpreter the longest segment that it can keep and one with a byte more. The
-programs for [Linux](../linux/README.md) and [macOS](../machine/README.md) have start
-data as well, and the one for a [board](../board/README.md) is refused.
-The board runs the action tables, so initialise bytes there with stores,
-as in [guarded_window](modules/guarded_window.coda).
-
-The interpreter also runs three modules from [limits.lyr](limits.lyr). Each has
-four blocks. With `Q4992` the code takes two bytes of the first block row.
-With `Q44987` just four whole rows remain. With `Q44988` there are only
-three, so the answer is `inconclusive room`. The other two return.
-
-With `S1248` and `S1249` the code takes 750,166 bytes. Each of 436 distinct
-states needs four bytes and 128 grants of 24 bytes each. Their records start at
-1,153,072. The segment bytes start at 1,151,824, behind two header words and
-one address and length. The first module reads the last byte that fits and
-returns 7. The second needs one byte more and gives `inconclusive room`.
-
-Those of [floats.txt](floats.txt) compute with [floats](../../../../coda/graph/floats.md). They
-go the ways of flat.txt, also after the passes. The engine sets the sign of each NaN that it
-makes, as the standard permits, and the suite builds a compiler that keeps that NaN and has
-to notice it. The results come from the same exact arithmetic
-as those of floats.json below. Requests and answers give a float as its bits. `not_fused`
-rounds a product to the number that the sum behind it takes away, so a fused operation would
-leave a rest there. In `ruled` another order of the sums rounds elsewhere. The tables of
-refusals for the compilers, for `narrow`, for a [board](../board/README.md) and for the
-processors of [Linux](../linux/README.md) that know no floats have a line for a type and
-one for an operation.
-
-Those of [references.txt](references.txt) call through
-[references](../../../../coda/graph/references.md) and go the ways of floats.txt. The answers
-were worked out by hand, and `ref_identity_fuel` and `ref_identity_less_fuel` show what such a
-call costs. `ref_tail_in_table` makes more tail calls than the engine has frames. The suite
-also builds a compiler that makes ordinary calls of them, and the engine has to run out of
-frames. The tables of refusals for `narrow` and the lowerers have a line for a type and one for
-an operation here, too.
-
-Those of [atomics.txt](atomics.txt) run the
-[atomic forms](../../../../coda/graph/atomics.md) and go the ways of flat.txt. The numbers
-come from a program in Python that keeps the memory as bytes. A run has one thread, so no
-line shows a weak outcome. [atomics.lyr](atomics.lyr) holds each write to the rule for the
-single byte as flat.lyr does, also behind a trap at an address that is no multiple of the
-width.
-
-The lines of [threads.txt](threads.txt) start [threads](../../../../coda/graph/threads.md). They go
-the way of sends.txt, also after the passes, and run [on a
-Mac](../../darwin/README.md#programs-with-threads) as programs. The answers were worked out by hand
-from the rules of the page. The module gets 16 pages once and then one more than the interpreter has
-for it. [races.lyr](races.lyr) draws 6,000 rounds of up to 60 accesses, fences, starts and joins. It
-keeps all of them and builds the table of what happens before what from the definition. The
-interpreter's code has to find the first race of each round at the same byte, and no other. The
-suite builds it with three mistakes, a relaxed load that acquires, a relaxed store that releases and
-a store that hands on what the one before it released, and has to notice each.
-
-[Suite 51](runs.lyr) also gives the engine all five narrow `cmpxchg` instructions
-directly. Each starts with four bytes of `ff` and tries to write zero. An expected
-word of -1 matches at the access width and -2 misses. The answers check both the
-zero-extended old word and all four bytes after the exchange. A separate compiler
-mutation removes the mask only from the success test for a byte. The exchange still
-writes the byte, but the flag changes from 1 to 0.
-
-[atomic_cases.txt](atomic_cases.txt) has the form of cases.txt and goes through every
-order and every pair of them. The tables of refusals have lines for these forms as well.
-
-Those of [vectors.txt](vectors.txt) compute with
-[vectors](../../../../coda/graph/vectors.md), each operation in each shape that it has:
-the [arithmetic](modules/vectors.coda), what gives or takes a [mask](modules/vector_masks.coda)
-and what works on [single lanes](modules/vector_lanes.coda). The modules and the results
-come from a program in Python that computes lane by lane with integers and with `struct`
-for the floats. They run in the interpreter, before and after the passes. The engine does
-not know the instructions, so the last module and [vector_rows](modules/vector_rows.coda)
-have an export `every_row` that compares these results itself, and
-[lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime. The same goes for
-[repaired_lanes](modules/repaired_lanes.coda).
-
-Put new vector loops in [vector_loops.txt](vector_loops.txt). The interpreter,
-the pass suite and Linux targets with vector registers read both tables
-through [vector_runs](requests.lyr). Row numbers start over at each table.
-
-The lines `abreast_*` and `across_*` run loops before and after they
-[become vectors](../../../../coda/graph/vectors.md#loops-in-lanes). The old loops are here as well,
-since data.txt also goes to processors that have no floats.
-
-In [lane_traps](modules/lane_traps.coda) the first round divides by zero in the
-body or takes a remainder by zero in the header. Neither result has a user.
-[passes.txt](passes.txt) requires `abreast` to keep both loops unchanged. For a
-memory of 65,536 pages, [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs
-`clear(-4, 8, 1)` in Wasmtime before and after the pass. The first store writes
-the last word. The other seven replace the first seven words of the 640 bytes
-that `clear` folds with multiplier 31, giving 2021960035.
-
-Those of [features.txt](features.txt) call functions that
-[need a feature](../../../../coda/graph/features.md). A request with `+x86_64.avx2` takes the
-way for a processor that has it. The other ones go the ways of floats.txt too, since no engine
-has a feature.
-
-The lines `repair_*` of floats.txt show where a [NaN](../../../../coda/graph/vectors.md#one-nan)
-is put right. The module [repairs](modules/repairs.coda) sends the NaN of an operation and one
-with other bits to each kind of use, through blocks, a loop and a swap. The engine sets the
-sign of each NaN that it makes, so a missing repair changes the answer.
-
-The interpreter cannot call an [import](../../../../coda/graph/imports.md). The lines
-`import_unresolved`, `import_uncalled` and `import_service` of runs.txt show that it says so before the module
-writes anything. All lowerers have a line in their tables of refusals.
-
-[host.txt](host.txt) has the runs with imports, in the form of [wasi.txt](wasi.txt). The
-engine gives them the [module `host`](../../wasm/README.md#execution-in-the-reference-engine),
-whose functions give an input back or call the export `back`. A `*` in front of an export
-runs it twice in one instance, and the answer is that of the second run. The module
-[library](modules/library.coda) holds the rules of an instance, [host](modules/host.coda) the
-types of words, [host_floats](modules/host_floats.coda) those of floats and
-[spans](modules/spans.coda) both sides of the end of a range. The engine has no
-host that goes on after a trap of an export, so no line shows that the call around it ends.
-
-[numbers.json](numbers.json) has 532 results of the operations. They come from Python,
-whose integers have no width, and cover the smallest and the largest numbers, shifts by
-the width and halves with a carry. [numbers.lyr](numbers.lyr) computes each row with the
-code that the interpreter uses. Suite 3 starts it, and once more with one changed
-result, a row that the program has to name.
-
-[floats.json](floats.json) has 464 results of the arithmetic on
-[binary32 and binary64](../../../../coda/graph/floats.lyr), and
-[conversions.json](conversions.json) has 336 between those and words. The
-results come from a program in Python that computes with integers and
-fractions only, so no float of a processor has a part in them. They cover ties, the
-subnormal numbers, both ends of each exponent, signed zeros, NaNs with other bits, and the
-last number on each side that a word can hold. [floats.lyr](floats.lyr) computes each row,
-and suite 3 starts it as it does for the numbers.
-
-For each `run` line of [kernels.txt](kernels.txt), [shader_math.lyr](shader_math.lyr)
-also executes the compiled scalar function for each matching 32-bit row of
-the three tables. The line name selects the operation. The table, the interpreter
-and the [SPIR-V shader](../../../../coda/spirv/README.md#binary32-arithmetic)
-must agree on every defined result bit. The selection cannot be empty.
-For a trapping row [the guarded kernels](modules/gpu_facts.coda) must instead
-return 0 for a zero divisor or 42 for an invalid float conversion. The model
-also rejects an executed signed divide of the smallest word by −1, even
-though Coda defines the result of that pair.
-
-An answer that is a result or a trap also has to come from WebAssembly. The suite
-compiles the module and runs it in the [engine of the Wasm
-suite](../../wasm/README.md#execution-in-the-reference-engine), which shares no code
-with Coda. A line may have a fifth part for what this way answers instead:
-
-| Fifth part | Meaning |
-| --- | --- |
-| `limit` | The run is too long, too deep or asks for more memory than the engine allows |
-| `trap` | Exhaustion of the default budget stops with `unreachable` in WebAssembly |
-| `unsupported ...` | The compiler prints this line |
-
-[rows.lyr](rows.lyr) turns the table of numbers into a module, with
-[rows.txt](rows.txt) as its form. Its function `main` computes every row and
-compares the results itself. So the interpreter and the compiled code are
-held to the results of Python too. The module `numbers` has the table, and
-`wrong` has the table with one wrong result, which `main` has to name.
-
-The suite also builds a compiler that writes an addition for each subtraction, to show that the engine notices it. Another one lets [two values share a local](../../../../coda/graph/webassembly.md#values-with-one-local) where an instruction reads one behind the place of the other, and a third takes every value for one that is [0 or 1](../../../../coda/graph/webassembly.md#shorter-instructions).
-
-The lines of [brief.txt](brief.txt), `placed_*` of data.txt, `pooled_*` of floats.txt and `awaited_*` of atomics.txt show what makes a module for WebAssembly short, both in the code of the module itself and behind the passes. The makers of their answers are formulas in Python and an interpreter of its own.
-
-In [brief](modules/brief.coda), `operands` takes both differences from
-one call. It zero extends the first and sign extends the second. For
-9 and 4 the high half of `5 × (2^64 − 5)` is 4. The function uses that
-word twice, multiplies the sum by 64 and adds the first difference,
-giving 517. Reversing the inputs makes the high half zero. For
-2,147,483,647 and −1 both differences wrap to the same 32 bits.
-The [use counts](../../../../coda/graph/webassembly.md#where-a-value-waits)
-must include both operands even when they name the same value.
-
-[The length check](literal_lengths.lyr) compares the
-[predicted byte count](../../../../coda/graph/wire.md#constants-in-webassembly)
-with the end of the actual encoding. For each power of two through
-`2^63` it tries that value, its predecessor and their bitwise complements
-as both an `i64` and a low word. It also tries both floats and a vector.
-
-The same results are possible without [sharing a constant across
-functions](../../../../coda/graph/webassembly.md#one-place-for-many-functions).
-So [suite 51](runs.lyr) also checks the immutable globals for the `i64`
-and `f32` in [pooled](modules/pooled.coda) and the vector with lanes
-0, 1, 2 and 3 in [packed_lanes](modules/packed_lanes.coda).
-The five-byte literal `0.7:f32` has four copies across three functions.
-Replacing the first operand of the sum in `halved_plus` by another
-`0.7:f32` gives it a local there. Only three copies remain, so a global
-would save one byte and the writer omits it.
-
-[wasi.txt](wasi.txt) tests [wasi_main.lyr](../../../../coda/graph/wasi_main.lyr)
-(`//coda/graph:compile_wasi`) in the same engine: standalone WASI Preview 1 modules
-with `read`, `write`, `send`, `stop`, `memory` (including out-of-bounds traps at its end
-`M * 65536`), `room`, `spend`, loops and preserved exports, as well as refusals for missing or
-ill-typed `main`, for `"memory"` export collisions and for a memory that leaves no page for
-the arguments of the process. The lines `wasi_host` call `fd_write` and `proc_exit` as imports
-of the module. The lines `wasi_send` send bytes from the end of the memory, from the bytes
-that the call borrows itself, and from places behind the end, where a sum of 32 bits would
-wrap. The engine has only the stream 1 and ends a run at `proc_exit` whatever the status is.
-Wasmtime has the rest in the [checks of the full dialect](../../../../.x/command_tests.lyr).
+- **Tables**: [numbers.json](numbers.json) (532 unbounded Python integer rows; [numbers.lyr](numbers.lyr)), [floats.json](floats.json) (464 exact integer/fraction rows on [floats.lyr](../../../../coda/graph/floats.lyr)), and [conversions.json](conversions.json) (336 rows; [floats.lyr](floats.lyr)) run in suite 3 plus a single-row corruption check. For each `run` in [kernels.txt](kernels.txt), [shader_math.lyr](shader_math.lyr) checks matching 32-bit rows across table, interpreter, and [SPIR-V shader](../../../../coda/spirv/README.md#binary32-arithmetic); [gpu_facts.coda](modules/gpu_facts.coda) returns `0` (div-by-zero) or `42` (invalid float conversion) and rejects executed signed `INT_MIN / -1` even though Coda defines it.
+- **Reference Wasm engine**: Results/traps must match the independent [Wasm engine](../../wasm/README.md#execution-in-the-reference-engine); an optional fifth column gives `limit` (engine run/depth/memory cap), `trap` (default budget -> `unreachable`), or `unsupported ...`. [rows.lyr](rows.lyr) ([rows.txt](rows.txt)) compiles `numbers` and corrupted `wrong` modules. Three mutated compilers swap sub for add, [alias live locals](../../../../coda/graph/webassembly.md#values-with-one-local), and treat every value as [0 or 1](../../../../coda/graph/webassembly.md#shorter-instructions).
+- **Code compactness & pooling**: [brief.txt](brief.txt), `placed_*` ([data.txt](data.txt)), `pooled_*` ([floats.txt](floats.txt)), and `awaited_*` ([atomics.txt](atomics.txt)) check compact Wasm output. In [brief.coda](modules/brief.coda), `operands` uses both differences (`9, 4` -> high half `4`, `4*2*64 + 5 = 517`; reversed -> `0`; `2,147,483,647, -1` wrap to equal 32 bits, testing duplicate-operand [use counts](../../../../coda/graph/webassembly.md#where-a-value-waits)). [literal_lengths.lyr](literal_lengths.lyr) verifies [predicted byte counts](../../../../coda/graph/wire.md#constants-in-webassembly) for `2^k`, `2^k - 1`, and complements (`k ≤ 63`, `i64`/low word), floats, and vectors. Suite 51 checks [immutable globals](../../../../coda/graph/webassembly.md#one-place-for-many-functions) in [pooled.coda](modules/pooled.coda) (`i64`, `f32`; `0.7:f32` appears 4× across 3 functions, omitted when a local reduces copies to 3) and [packed_lanes.coda](modules/packed_lanes.coda) (vector `0, 1, 2, 3`).
 
 ## Covered bytes
 
-In [covered_bytes](modules/covered_bytes.coda), a successful check of
-`4*x < 65536` implies that the last possible address of the first byte
-is 65532. Checking `4*x + 3` also covers the four bytes. Checking
-`4*x + 4` can let the sum wrap to zero when the first byte is at
-0xfffffffc. The [gather pass](../../../../coda/graph/gather.lyr) uses
-the [same implication](../../../../coda/graph/affine_gaps.lyr) as
-the pass that removes [checks](../../../../coda/graph/checks.md#scaled-fields).
-The check still has to dominate the access.
-
-For `triple`, the checked word `6*x` can be any even number below
-21846. Tripling the largest, 21844, leaves room for four bytes. In
-`further`, the limit admits 21846 as well, so the first store can
-already trap. In `half`, changing x by 2^30 leaves `4*x` unchanged
-but can move `2*x` by half a word's range.
-
-In `read` the four loads can go even across a charge. In `before`
-the first can trap before that charge. With only one unit left, the
-run must trap on input -1 and exhaust its budget on input zero. See
-the [result](modules/covered_bytes_less.coda), [calls](data.txt),
-[edits](remaining.txt) and [instruction counts](steps.txt).
+In [covered_bytes.coda](modules/covered_bytes.coda), a dominating `4*x < 65536` implies max start `65532` (and `4*x + 3` covers all 4 bytes, whereas `4*x + 4` wraps at `0xfffffffc`); [`gather`](../../../../coda/graph/gather.lyr) reuses [affine_gaps.lyr](../../../../coda/graph/affine_gaps.lyr) from [check removal](../../../../coda/graph/checks.md#scaled-fields). `triple` (`6*x < 21846`, max even `21844`, leaves 4 bytes; `further` admits `21846` and traps); `half` (`x + 2^30` fixes `4*x` while shifting `2*x`); `read` moves 4 loads across a charge while `before` traps before it (with 1 unit left, `-1` traps and `0` exhausts budget). See [result](modules/covered_bytes_less.coda), [calls](data.txt), [edits](remaining.txt), and [steps](steps.txt).
 
 ## Tagged products
 
-In [tagged_products](modules/tagged_products.coda) the two factors of
-`odd` are `4*(x | 0x40000000) + 1` and `4*x + 3`. The tag vanishes
-when multiplied by four. The product is `16*x*(x+1) + 3` modulo 2^32.
-One of x and x+1 is even, so the low five bits give 3. The sixth
-bit differs at zero and one in `more`. In `joined` both inputs give
-2 modulo four and those six bits give 35.
-
-[Align](../../../../coda/graph/affine.lyr) the forms before looking up
-the [fixed bits](../../../../coda/graph/bounds.md#products-of-affine-forms)
-of the common base. In `pair` both bases need projection. In `low`
-the mask also clears the bottom bit, and in `distinct` the two inputs
-are independent. Either change lets the product end in 4. In `divide`
-the result is always zero on return but the division can still trap.
-See the [result](modules/tagged_products_less.coda), [calls](arithmetic.txt),
-[edits](remaining.txt) and [instruction counts](steps.txt).
+In [tagged_products.coda](modules/tagged_products.coda), `odd` multiplies `4*(x | 0x40000000) + 1` and `4*x + 3` (`16*x*(x+1) + 3 mod 2^32`, low 5 bits `3`; `more` varies bit 5 at `0, 1`; `joined` gives `2 mod 4` -> low 6 bits `35`). [affine.lyr](../../../../coda/graph/affine.lyr) aligns forms before checking [fixed product bits](../../../../coda/graph/bounds.md#products-of-affine-forms): `pair` projects both bases, `low` clears bit 0 and `distinct` uses independent inputs (both admit ending `4`), and `divide` keeps its trapping division. See [result](modules/tagged_products_less.coda), [calls](arithmetic.txt), [edits](remaining.txt), and [steps](steps.txt).
 
 ## Covering masks
 
-The [range pass](../../../../coda/graph/ranges.lyr) can replace an AND or
-OR even if both operands vary. If every bit that y may set is one that
-x must set, then x AND y gives y and x OR y gives x. The minimum x
-and maximum y allowed by the masks witness any missing bit.
-[Suite 52](bounds.lyr) checks both identities on samples and that
-counterexample on a miss.
-
-In [covering_masks](modules/covering_masks.coda), `joined` selects
-85 or 127. Both include every bit in 85. With 126 instead of 127
-in `missing`, bit 0 can disappear. In `sides`, either 130 or 40
-can be ORed into a word that already contains every bit in 170.
-Changing 40 to 41 in `outside` can set another bit. In `larger`,
-128 exceeds 85 but the two values have no set bit in common.
-Equal masks do not make two independent values equal.
-
-In `sides` the left operand covers the right. In `merge` the right
-operand covers the left. With inputs 170 and 3 the values are 0 and
-87, so returning the wrong operand changes the answer.
-
-Compare the [result](modules/covering_masks_less.coda), [calls](arithmetic.txt),
-[edits](forwarding.txt) and [counts](steps.txt).
+[`ranges`](../../../../coda/graph/ranges.lyr) folds `x & y -> y` and `x | y -> x` when every bit `y` may set is one `x` must set (witnessed by min `x`, max `y`; verified in [bounds.lyr](bounds.lyr)). In [covering_masks.coda](modules/covering_masks.coda), `joined` (`85` or `127` covers `85`; `missing` uses `126`, losing bit 0); `sides` (`130`/`40` ORed into `170`, left covers right; `outside` uses `41`); `larger` (`128 > 85`, disjoint bits); `merge` (right covers left; `170, 3` gives `0` vs. `87`). See [result](modules/covering_masks_less.coda), [calls](arithmetic.txt), [edits](forwarding.txt), and [steps](steps.txt).
 
 ## Guarded parts
 
-On a path where x < n holds for unsigned words, n cannot be zero.
-The unsigned quotient of x by n is zero and the remainder is x.
-[Ranges](../../../../coda/graph/ranges.lyr) asks the same question for
-these two operations as for a later comparison. In particular it can
-use a [window](../../../../coda/graph/bounds.md#items-of-a-window)
-or a pair of comparisons on the way to the current block.
-
-In [guarded_parts](modules/guarded_parts.coda), `again` runs both
-operations inside a loop. A zero limit skips the loop. In `via`,
-x < m and m < n imply x + 1 < n. In `near`, x + 2 can equal n.
-In `start`, n fits in a halfword, so x + 3 < n + 3. In `short`,
-x + 4 can equal n + 3. In `wrap`, n + 3 can be zero.
-
-In `loose` the comparison failed. In `merge` one edge bypasses it.
-Keep both possible traps. A signed comparison in `order` admits
-−1 < 0. Conversely the unsigned test in `signed` admits 9 and −1,
-whose signed quotient is −9.
-
-Compare the [result](modules/guarded_parts_less.coda), [edits](forwarding.txt),
-[calls](arithmetic.txt) and [counts](steps.txt).
+When unsigned `x < n` holds, `n != 0`, `x /u n == 0`, and `x %u n == x`; [`ranges`](../../../../coda/graph/ranges.lyr) uses [windows](../../../../coda/graph/bounds.md#items-of-a-window) or comparison chains. In [guarded_parts.coda](modules/guarded_parts.coda), `again` (loop skipped at 0), `via` (`x < m < n` -> `x + 1 < n`; `near` allows `x + 2 == n`), `start` (halfword `n` -> `x + 3 < n + 3`; `short` allows `x + 4 == n + 3`; `wrap` allows `n + 3 == 0`), `loose` (failed cmp), `merge` (bypassed edge), `order` (signed `-1 < 0`), and `signed` (unsigned test allows `9 /s -1 = -9`). See [result](modules/guarded_parts_less.coda), [edits](forwarding.txt), [calls](arithmetic.txt), and [steps](steps.txt).
 
 ## Checked orders
 
-The [notes](../../../../coda/graph/notes.lyr) for a successful `chk` start with
-the condition, followed by what it implies about the operands. Use two bytes
-in each note to remember the last checked unsigned comparison. Copy the link
-when adding a note. After learning the whole group, point its last note at
-the condition. The link just before the group gives the previous comparison.
-When the budget admits no new note, keep the earlier links.
-
-The [window](../../../../coda/graph/window.lyr) can try both comparisons
-even after looking at 32 blocks. In [checked_orders](modules/checked_orders.coda)
-`inside` needs one check, `via` needs two and `branch` uses a switch and a
-check together. In `again` the check precedes the loop. A halfword in `safe`
-leaves room for both additions. In `near`, 8 + 2 reaches 10. In `wrap`,
-adding 3 to the divisor can give zero.
-
-A comparison alone in `unchecked` gives no order. Neither does the signed
-test in `signed`. In `late` the division can trap before the check. On
-leaving a block, undo its notes and links together. In `sibling` this keeps
-the outer check alone. In `merge`, the path that skips the check can
-return 7 modulo 4 or trap on division by zero.
-
-Both modules contain `chk`, so the [calls](field_actions.txt) run as actions.
-Compare the [result](modules/checked_orders_less.coda), [edits](forwarding.txt)
-and [counts](remaining_steps.txt).
+[notes.lyr](../../../../coda/graph/notes.lyr) records the condition and implied facts for a successful `chk`, linking the last checked unsigned comparison in 2 bytes per note (copied on add, pointed to the condition after the group, preserving earlier links when out of budget) so [window.lyr](../../../../coda/graph/window.lyr) tries both comparisons even past 32 blocks. In [checked_orders.coda](modules/checked_orders.coda), `inside` (1 check), `via` (2 checks), `branch` (switch + check), `again` (pre-loop check), `safe` (halfword), `near` (`8 + 2 = 10`), `wrap` (`+3` gives 0), `unchecked`, `signed`, `late` (div before check), `sibling` (undoes notes/links on block exit), and `merge` (bypass returns `7 % 4` or traps on `/ 0`). Runs as actions in [field_actions.txt](field_actions.txt); see [result](modules/checked_orders_less.coda), [edits](forwarding.txt), and [counts](remaining_steps.txt).
 
 ## Earlier items
 
-In [earlier](modules/earlier.coda), a checked comparison `a < c` can
-prove `x < y` for a preceding item. Let `x = a + step` and `y = c + back`
-modulo 2^32. A lower bound of at least `back` on y proves `c ≤ y`.
-When `step > back`, either `x < step` or `a > 2^32 - 1 - step` suffices.
-Each proves the first addition wrapped, so `x < a < c ≤ y`.
-
-In `prefix` the addition precedes the guard on its input. In `prior` the
-subtraction precedes the guard on the later index. Only one endpoint needs
-a useful bound. The [edits](forwarding.txt) relax each guard by one.
-With `wrap -3 1` the later index is zero but the earlier one fails its
-check. In `both 8 -1` the upper bound wraps to zero. In `later 8 12`
-the tested index is one item too far ahead. All three must still trap.
-
-Compare the [result](modules/earlier_less.coda), [calls](field_actions.txt)
-and [instruction counts](remaining_steps.txt).
+In [earlier.coda](modules/earlier.coda), checked `a < c` with `x = a + step`, `y = c + back` (mod `2^32`), `y ≥ back` (so `c ≤ y`), and `step > back` proves `x < y` if `x < step` or `a > 2^32 - 1 - step` (proving `x` wrapped, so `x < a < c ≤ y`). `prefix` adds before guarding input; `prior` subtracts before guarding later index. [Edits](forwarding.txt) relax each guard by 1; `wrap -3 1`, `both 8 -1`, and `later 8 12` must trap. See [result](modules/earlier_less.coda), [calls](field_actions.txt), and [counts](remaining_steps.txt).
 
 ## Mixed orders
 
-In [mixed_order](modules/mixed_order.coda) the three arguments are an
-index, an intermediate limit and the length. A scan such as
-[skipped](../../../../lyren/std/next/vec/stable.lyr) visits an item only
-when the index is below the limit and the limit fits in the vector.
-In `upper 4 5 5` the item at 4 is safe but the next one falls outside.
-`lower` allows a tie at the other end. `first` and `last` reverse the
-order of the guards. `checked` gets the strict comparison from a check.
+In [mixed_order.coda](modules/mixed_order.coda) (index, limit, length, like [`skipped`](../../../../lyren/std/next/vec/stable.lyr)), `upper 4 5 5` allows 4 and rejects 5; `lower` allows a tie at the other end; `first`/`last` reverse guard order; `checked` uses a check for strict order. Keep the final check if both allow ties, the second is signed (`signed 0 -1 0` passes guards then traps), or a path bypasses it. See [result](modules/mixed_order_less.coda), [edits](forwarding.txt), [calls](field_actions.txt), and [counts](remaining_steps.txt).
 
-Keep the final check when both comparisons allow ties, when the second
-uses signed order or when a path bypasses it. For example, `signed 0 -1 0`
-passes both guards and then traps. Compare the
-[result](modules/mixed_order_less.coda), [edits](forwarding.txt),
-[calls](field_actions.txt) and [instruction counts](remaining_steps.txt).
-
-In [inclusive_span](modules/inclusive_span.coda), `four 7 11` tests the
-last position for a four-byte read, as in
-[u32_at](../../../../lyren/std/next/encoding/binary.lyr). The length guard
-excludes wrap in the subtraction. Both the first and last byte fit, but
-the next index equals the length. Keep its comparison. Without that guard
-`short 0 3` traps and `short -1 3` wraps the index to 2 and returns it.
+In [inclusive_span.coda](modules/inclusive_span.coda), `four 7 11` checks the last 4-byte read position (like [`u32_at`](../../../../lyren/std/next/encoding/binary.lyr)); the length guard prevents wrap so first and last byte fit while the next index stays checked (without it, `short 0 3` traps and `short -1 3` wraps to `2`).
 
 ## Remaining length
 
-In [guarded_window](modules/guarded_window.coda), `pair` reads bytes 14 and 15
-of a window starting at x. Both guards dominate the reads. With unsigned
-`x < n`, the difference `n - x` is exact. If `15 < n - x`, then adding any
-offset through 15 to x stays below n without wrapping. The same facts hold
-after the two checks in `reverse`, where the subtraction comes first.
-
-The [result](modules/guarded_window_less.coda) still checks both guards.
-After `ranges` decides the two inner switches, `line` puts the reads in one
-block. [Gather](../../../../coda/graph/checks.md#bytes-that-make-a-word) can
-now let a single `ld16` trap for either byte. The index proof says nothing
-about the base address. In `pair 0 16 65521` the second byte is at 65536,
-so the load still traps. With length 15 the function skips both reads.
-
-In `used` the low byte has another reader. In `short 0 15` the last index
-equals the length. The store and output of A precede the failing check.
-The [edits](forwarding.txt) change each guard and the starting index.
-The [runs](field_actions.txt) also cover a wrapped subtraction, a wrapped
-sum, a signed start test and a different end.
-
-In [window_edges](modules/window_edges.coda), one path to the join in
-`bypass` skips the remaining-length check. In `dynamic` the checked offset
-can be 14 even when the requested offset is 15. Both comparisons must stay.
-In `observed` the index fits, but the address includes a base. At base 65520
-both bytes fit. At 65521 only the second load traps, after writing A. At
-65522 the first load traps before any output.
+In [guarded_window.coda](modules/guarded_window.coda), dominating `x <u n` and `15 <u n - x` prove `x + 0..15 < n` without wrap (`pair`, and `reverse` with subtraction first). [guarded_window_less.coda](modules/guarded_window_less.coda) keeps both guards; after `ranges` and `line`, [`gather`](../../../../coda/graph/checks.md#bytes-that-make-a-word) merges reads into one `ld16` (still trapping on base: `pair 0 16 65521` traps at 65536; length 15 skips). `used` keeps another low-byte reader; `short 0 15` stores and outputs `A` before trapping. [Edits](forwarding.txt) and [runs](field_actions.txt) test guard/start changes, wrapped sub/sum, signed start, and different end. In [window_edges.coda](modules/window_edges.coda), `bypass` skips the length check, `dynamic` checks 14 for offset 15, and `observed` fits at base `65520`, traps on load 2 after `A` at `65521`, and traps on load 1 before output at `65522`.
 
 ## Shortened length
 
-In [shortened_window](modules/shortened_window.coda), `last` and `reverse`
-check `15 < n` and `x < n - 15` in either order. See the [runs](access_actions.txt).
-The subtraction is exact on every path reaching the return, so `x + 15 < n`.
-A signed comparison of x or a different end for the subtraction breaks the proof.
-
-In `outer` both subtractions precede the guards. The earlier bound on
-`n - 15` need not say anything useful. At the reads of that value the
-current lower bound on n is 113, so the difference is at least 98.
-Since `x < n - 112`, each offset from 0 through 97 gives a sum below
-`n - 15`. The seven comparisons at offsets 0, 16, …, 96 and the six
-checks go. The [edit](forwarding.txt) with 98 keeps the final comparison.
-
-In `short` the lower bound on n is only 1. Subtracting 15 from that
-bound would wrap. For `short 0 16` the outer limit wraps but the inner
-one is 1, so the final comparison must return 0.
+In [shortened_window.coda](modules/shortened_window.coda) ([runs](access_actions.txt)), `last` and `reverse` check `15 < n` and `x < n - 15` in either order so `x + 15 < n` (signed `x` or mismatched end breaks proof). In `outer`, both subtractions precede guards; at reads, `n ≥ 113` gives `n - 15 ≥ 98`, and `x < n - 112` drops the seven comparisons at `0, 16, ..., 96` and six checks ([edit](forwarding.txt) at `98` keeps the last comparison). In `short`, `n ≥ 1` cannot prevent `n - 15` wrap (`short 0 16` returns `0`).

@@ -2,76 +2,26 @@
 
 [25 · Construction in place](25-placement.md) · [Contents](README.md) · [27 · Checked transport of owned values](27-transport.md)
 
-**Next dialect.** Infer the fields required by custom destruction inside
-the defining module. Outside it, allow only explicitly published partial
-moves. Ordinary aggregates without a custom destructor retain structural
-field moves subject to visibility, loans and linear obligations.
-
-## A file and its buffer
-
-Consider a file_stream with two owned fields. Its destructor closes file and
-the compiler separately drops buffer if still live. The following
-examples assume a visible, noncopyable buffer and a move permission for it.
-
-```lyren
-let detach :=
-  | (stream : file_stream) -> stream.buffer
-```
-
-This transfers buffer to the caller. Destruction of the remaining stream
-closes file once. It never constructs a reference to the incomplete stream.
-Moving file out would leave the destructor unable to close it.
+**Next dialect.** Custom destructor field requirements are inferred inside the defining module; external partial moves require explicit published grants. Ordinary aggregates without custom destructors allow structural field moves subject to visibility, loans and linear obligations. For example, if a `file_stream` custom destructor closes `file` while `buffer` is visible, noncopyable and move-granted, `let detach := | (stream : file_stream) -> stream.buffer` moves `buffer` out and closes `file` once on drop without constructing a reference to an incomplete stream (moving `file` out is rejected).
 
 ## Declaring a destructor
 
-A module-level `let drop : file -> () / log := | f -> ...` with one owned nominal
-input defines cleanup for that head in its defining module. Resolve by head identity,
-once per type, independently of import order. Reject duplicates, foreign heads,
-copying types, bare type variables, borrowed receivers, additional inputs and non-unit
-results. A generic head must cover all its instances uniformly. Local names do not
-register cleanup. A custom destructor cannot make an otherwise copying type move.
+A module-level `let drop : file -> () / log := | f -> ...` taking one owned nominal input defines cleanup for that head in its defining module, resolved by head identity once per type regardless of import order. Reject duplicates, foreign heads, copying types, bare type variables, borrowed receivers, extra inputs and non-unit results. Generic heads must cover all instances uniformly. Local bindings do not register cleanup, and a custom destructor never makes a copying type move.
 
-Check the body under the ordinary cleanup restrictions, including all transitive
-calls. No escaping failure, divergence or suspension. Charge allowed effects on every
-exit that runs cleanup. Consume the cleanup duty before entering the body, then
-destroy remaining live fields once. Do not recursively schedule the same receiver's
-destructor. A backend without this support must stop at the declaration.
+Check the body and transitive calls under cleanup restrictions: no escaping failure, divergence or suspension. Charge allowed effects at every exit running cleanup. Consume the cleanup duty on entry, then drop remaining live fields once without recursively scheduling the receiver's destructor. Backends lacking this support must stop at the declaration.
 
 ## The checked interface
 
-1. Compute the set of projections that must be live at custom destructor entry. Include
-   reads, borrows, writes requiring an old value, moves, deferred work, all possible
-   branches and transitive callee requirements. Iterate mutually dependent summaries to
-   a fixed point. Widen an unknown access to its containing place. Passing the whole
-   receiver to an opaque helper requires the whole receiver. A destructor that can
-   observe the receiver as a complete value also requires all fields.
-2. Before taking a field, check its path against every enclosing custom
-   destructor. Reject overlap in either prefix direction or any unresolved
-   overlap. A sibling is independent only if its storage and invariants
-   are disjoint. Also reject a move that invalidates a surviving dependent
-   field, pin, loan, discriminant or representation invariant. Check the
-   selected variant before moving a payload. Copy reads leave it live.
-3. At an export boundary record an explicit set of movable projections, checked against
-   the inferred requirements. For custom destruction an omitted set grants no external
-   partial moves. A grant for a field permits taking that complete field. Deeper moves
-   must independently satisfy every enclosing boundary. Never expose private field names
-   through a public summary. Clients conservatively retain all ungranted fields. Publish
-   the required public complement and an opaque obligation for hidden state. A grant
-   does not change ordinary visibility.
-4. Check this promise when compiling the provider, including under generic
-   substitutions. A new use of a granted field in Drop fails there even
-   if no current client moves it. Changes within the promise do not
-   invalidate clients solely for inference. Include the normalized public
-   contract in interface identity and track inlined code separately.
-   Neither specialization nor LTO grants additional client rights.
+1. Compute the projections required live at custom destructor entry—including reads, borrows, writes needing an old value, moves, deferred work, all branches and transitive callee needs—iterating mutually dependent summaries to a fixed point. Widen unknown accesses to their containing place; passing the whole receiver to an opaque helper or observing it whole requires all fields.
+2. Check every field move against all enclosing custom destructors, rejecting overlap in either prefix direction or unresolved overlap (siblings are independent only with disjoint storage and invariants). Also reject moves that break surviving dependent fields, pins, loans, discriminants or representation invariants; check the active variant before moving a payload. Copy reads leave places live.
+3. Export boundaries record an explicit set of movable projections checked against inferred requirements (omitted = no external partial moves for custom destructors). Granting a field allows moving that complete field; deeper moves must satisfy every enclosing boundary. Never leak private field names in public summaries: publish the required public complement plus an opaque obligation for hidden state. Grants do not alter visibility.
+4. Check grants while compiling the provider (including generic substitutions): a new `drop` use of a granted field fails there even without clients. Internal changes within the promise do not invalidate clients for inference. Include the normalized public contract in interface identity, track inlined code separately, and never let specialization or LTO grant extra client rights.
 
-The contract is part of the module interface. No runtime permission table
-or new keyword is required. Use the [interface contract](18-interfaces.md) for public grants.
+This contract lives in the [module interface](18-interfaces.md) with no runtime table or new keyword.
 
 ## Field projection functions
 
-Check [a named path](02-language.md#projections-and-pipelines) and its fresh clause by
-the same place judgment. For example, given a noncopyable name and a copyable flag,
+Check [named paths](02-language.md#projections-and-pipelines) and their fresh clauses by the same place judgment:
 
 ```lyren
 let env.core.(
@@ -93,57 +43,19 @@ let view : ref person -> ref (box u8) :=
 let edit : mut person -> mut (box u8) := .name
 ```
 
-1. Determine the input from the application or signature. Walk the path once, retaining
-   each field identity, substituted type, initialization fact and source origin. Do not
-   materialize intermediate products. Intersect permissions at every step. Visibility,
-   dependent siblings, pinned storage and [destructor
-   requirements](#the-checked-interface) apply to the complete path. An unresolved input
-   stays postponed until the [inference boundary](42-inference.md).
-2. In a value context read a copyable field or move an owned field. A shared or
-   exclusive loan never permits moving a noncopyable field out. When the result type is
-   fixed, first try the stored value itself. A stored reference keeps its own origin and
-   bounds. Returning it differs from borrowing the slot containing it.
-3. A required shared or exclusive reference to the field requests an ordinary loan of
-   its addressable place. Check access and outlives constraints before accepting. An
-   exclusive input may yield a shared reborrow. The converse fails. A reference into a
-   consumed parameter's local storage cannot escape. Never introduce a temporary to
-   extend storage, duplicate an owner or search for a conversion to rescue a rejected
-   result.
-4. With no result demand after ordinary constraint solving, an owned input yields the
-   field value. Through a borrow read a copyable field by value, otherwise yield a
-   shared reborrow. Require a known copy decision for this choice. For an abstract
-   capability with both outcomes possible require a result type, never decide per
-   instantiation. Exclusive output requires an exclusive demand. Check the chosen mode
-   once, without retrying a failed move as a loan or vice versa.
-5. Propagate a returned loan through the function signature. Maintain the
-   input loan until the last use of the result. An opaque call can claim
-   only the disjointness exposed by its checked interface. Inlining must
-   not make a previously conflicting pair of calls legal.
+1. Resolve the input from application or signature and walk the path once, keeping field identity, substituted type, initialization state and origin without materializing intermediate products. Intersect permissions at each step; visibility, dependent siblings, pins and [destructor requirements](#the-checked-interface) apply to the full path. Unresolved inputs wait until the [inference boundary](42-inference.md).
+2. Value contexts read copyable fields or move owned ones; shared/exclusive loans never move noncopyable fields out. With a fixed result type, try the stored value first (a stored reference keeps its own origin/bounds, distinct from borrowing its slot).
+3. A required `ref`/`mut` requests an ordinary loan of the addressable place after access and outlives checks. Exclusive inputs can yield shared reborrows, not vice versa. References into consumed parameter locals cannot escape. Never synthesize temporaries to extend storage, clone owners or search for rescue conversions.
+4. With no result demand after constraint solving, owned inputs yield the field value; borrowed inputs yield copyable fields by value and others as shared reborrows. Copyability must be known (require an explicit result type for abstract capabilities rather than deciding per instantiation). Exclusive output requires exclusive demand. Check the chosen mode once without retrying move as loan or vice versa.
+5. Propagate returned loans through signatures and hold input loans until last result use. Opaque calls expose only published disjointness; inlining cannot legalize conflicting calls.
 
-Direct selection `p.name` can move just that field and leave `p.active` live. Calling
-`take p` transfers the whole noncopyable p. Inside take, move name to the result and
-clean up the remaining fields exactly once. The caller cannot use p again. This holds
-even for `p |> take`. Passing p to view borrows it instead. A successful return retains
-the loan, while a failure without a surviving reference releases it after cleanup.
+Direct `p.name` moves only `name` leaving `p.active` live, whereas `take p` (and `p |> take`) transfers all of `p`, returning `name` and dropping remaining fields once. `view p` borrows `p`, keeping the loan on success and releasing it after cleanup on failure without a surviving reference.
 
-In `users |> from |> filter .active |> map .name`, the [iterator
-contracts](19-services.md) supply the callback domains. For owned people the predicate
-reads the flag under a shared loan. End that loan before dropping a rejected person or
-transferring an accepted one to map. A shared traversal yields borrowed people instead.
-The predicate can read through the shared references and map can return a shared view of
-each name within its source lifetime. A loan valid only for one step cannot be collected
-past that step. Never clone a name, extend a loan or change traversal mode to satisfy a
-sink. Fusion preserves pull order, early stop, remaining drops and all observable
-effects. The projection itself requires no heap storage or dynamic dispatch.
-
-See [equivalent clauses](../tests/ownership/projections/receivers.lyr),
-[place and call boundaries](../tests/ownership/projections/places.lyr),
-and [inferred results](../tests/ownership/projections/defaults.lyr).
+In `users |> from |> filter .active |> map .name`, [iterator contracts](19-services.md) set callback domains: owned traversals borrow `active` briefly before dropping/forwarding each `person`, while shared traversals yield borrowed people whose `name` views stay within source lifetime. Step-scoped loans cannot be collected past the step; never clone, extend loans or switch traversal modes to fit a sink. Fusion preserves pull order, early stop, remaining drops and effects, with no heap or dynamic dispatch. See [equivalent clauses](../tests/ownership/projections/receivers.lyr), [place and call boundaries](../tests/ownership/projections/places.lyr) and [inferred results](../tests/ownership/projections/defaults.lyr).
 
 ### Patterns through a loan
 
-A match or a clause may look at a value through a loan. Its subject has the
-type `ref {r} t` or `mut {r} t`, and its patterns are those of `t`:
+A match or clause may inspect `ref {r} t` or `mut {r} t` using patterns of `t`:
 
 ```lyren
 let env.core.(mem.(ref), num.(u32))
@@ -158,294 +70,87 @@ let sum : ref list -> u32 :=
   | cons (x, xs) -> x + sum xs
 ```
 
-1. A name, alone or with a type, binds the loan itself, and `_` binds
-   nothing. Every other pattern looks through the loan and moves nothing out
-   of the value. It looks through a loan that is stored there in the same way.
-2. A name below such a pattern binds its component as a projection without a
-   result demand reads a field. A copyable component is read by value, and any
-   other becomes a shared reborrow. So `x` is a `u32` and `xs` a
-   `ref {r} list` here. Under an exclusive loan a written type, as in
-   `cons (x, (xs : mut list))`, asks for an exclusive reborrow.
-3. The names of one pattern stand for disjoint places, so several exclusive
-   reborrows may live at once. While one lives, the loan that it came from
-   and the owner are out of use, and so nobody replaces the alternative.
-4. A [guard](06-guards.md) reads all of them through shared loans. The
-   patterns have to cover `t`.
-5. What a shared loan shows does not change while it lives. So a component
-   below it is a [strict subterm](08-recursion.md#inductive-computation),
-   and sum ends. For exclusive loans check [stability](08-recursion.md#stable-projections).
+1. A bare/typed name binds the loan itself and `_` binds nothing; all other patterns look through the loan (including stored loans) without moving out.
+2. Sub-pattern names bind like an undemanded field projection: copyable components bind by value (`x : u32`), others as shared reborrows (`xs : ref {r} list`). Under `mut`, a written type like `cons (x, (xs : mut list))` requests an exclusive reborrow.
+3. Names in one pattern denote disjoint places, allowing simultaneous exclusive reborrows while suspending the parent loan and owner (preventing variant replacement).
+4. [Guards](06-guards.md) read bindings through shared loans; patterns must cover `t`.
+5. Components under a shared loan are immutable during the loan and thus [strict subterms](08-recursion.md#inductive-computation) (`sum` terminates); exclusive loans require [stability](08-recursion.md#stable-projections).
 
-The cases stand with [everyday programs](../tests/evaluation/programs/loans.lyr) and
-[what a pattern lends](../tests/ownership/borrows/shown.lyr), also of a
-[record](../tests/ownership/borrows/opened.lyr) and a
-[field](../tests/ownership/borrows/lent_fields.lyr).
+See [everyday programs](../tests/evaluation/programs/loans.lyr), [what a pattern lends](../tests/ownership/borrows/shown.lyr), [records](../tests/ownership/borrows/opened.lyr) and [fields](../tests/ownership/borrows/lent_fields.lyr).
 
 ### Values behind a loan
 
-The following built-in operations read a value or its shared loan. Evaluate
-each demanded operand once. A read lasts through its last use in the operation
-and leaves no loan in the result. Never move the owner or allocate a copy.
-Resolve ordinary calls and user overloads by their declared inputs. No argument
-or return of type `t` gains an implicit conversion from `ref t`.
+These built-ins read a value or its shared loan once per demanded operand, lasting only through last use in the operation, with no loan in the result, no move and no allocation. Ordinary calls and user overloads still match declared inputs (no implicit `ref t` -> `t` conversion):
 
-- Read a `bool` for `¬`, `∧`, `∨`, strict `^^` and a [guard](06-guards.md).
-  Skip the right operand of `∧` on false and `∨` on true, including any loan,
-  suspension or effect there. In a guard both operands must still be pure.
-- In a guard or `decide_bool`, equality compares the values shown, never
-  addresses. Keep the ordinary equality and order domains. A `char` compares by
-  scalar and [text](14-data.md#text-representations) by exact bytes, including
-  between an owner and a view. These reads grant no new arithmetic or Path rule.
-- An ordinary [interpolation](14-data.md#literal-ownership) reads numbers,
-  truth values, characters and text. Render a Boolean as `true` or `false`,
-  a character as its UTF-8 scalar and a text as its bytes, without quotes.
-  The result is owned. A template hole follows its declared type.
+- `bool` for `¬`, `∧`, `∨`, strict `^^` and [guards](06-guards.md); `∧` on `false` and `∨` on `true` skip the right operand (including its loans, suspensions and effects; guard operands must still be pure).
+- Guard/`decide_bool` equality compares values (never addresses) in ordinary domains: `char` by scalar, [text](14-data.md#text-representations) by exact bytes (including owner vs view), granting no new arithmetic or Path rules.
+- Ordinary [interpolation](14-data.md#literal-ownership) reads numbers, Booleans (`true`/`false`), `char` (UTF-8 scalar) and text (exact bytes, unquoted) into an owned result; template holes follow declared types.
 
-See [the cases](../tests/inference/operators/shown.lyr) for
-[#3650](https://github.com/ubugeeei-prod/lyren/issues/3650).
+See [shown cases](../tests/inference/operators/shown.lyr) ([#3650](https://github.com/ubugeeei-prod/lyren/issues/3650)).
 
 ### Numbers behind a loan
 
-Read a number in [arithmetic](14-data.md#arithmetic), bit operations, order,
-`div`, `mod`, `quot`, `rem` and the checked, overflowing and saturating forms.
-Keep operand widths. A `ref u32` and a `u64` cannot be added. A conversion
-such as `u32 n` reads `n : ref u32` too. A guard can establish a narrower
-bound while the loan stays stable. See [numeric cases](../tests/inference/operators/loans.lyr).
-
-For example, `compare : ref u32 -> ref u32 -> bool` can return `x < y`
-without taking either number. Returning `x` at type `u32` needs `u32 x`.
+[Arithmetic](14-data.md#arithmetic), bit operations, order, `div`, `mod`, `quot`, `rem` and checked/overflowing/saturating forms read numbers behind a loan while keeping operand widths (`ref u32` + `u64` is rejected). Conversions like `u32 n` also read `n : ref u32` (so `compare : ref u32 -> ref u32 -> bool` can write `x < y`, and returning `u32` uses `u32 x`). Guards can establish narrower bounds while the loan stays stable. See [numeric loan cases](../tests/inference/operators/loans.lyr).
 
 ## Initially empty places
 
-`let slot : u32 := mut mem.uninit` reserves a typed local with all initialization bits
-clear. Require an independently known layout. This is the sole initializer context for
-mem.uninit. It provides no value to return, pass, capture or store. No unsafe effect is
-needed. Use the regular moved-out state for every projection. A first write initializes
-without dropping old bytes. A replacement observes ordinary drop rules. Read or lend
-only initialized projections. A whole-place access requires all required parts on every
-incoming path. On early exit clean up exactly the parts live on that path. An empty
-place has no destructor. Use slots or spare for variable-length construction.
+`let slot : u32 := mut mem.uninit` reserves a typed local (requiring an independently known layout) with all initialization bits clear, without `unsafe`. This is the sole initializer context for `mem.uninit` (not returnable, passable, capturable or storable). Projections follow normal moved-out rules: first writes initialize without dropping; replacements drop old values; reads/loans require initialization; whole-place uses require all parts on every incoming path; early exits drop only live parts; an empty place has no destructor. Use `slots` or `spare` for variable-length construction.
 
 ## Initialization and loans
 
-For each owned projection distinguish definitely live, definitely absent and
-path-dependent. Reads and moves require definite liveness. A whole use requires every
-required component. Reinitialization of an absent field restores its liveness only
-after the initializer succeeds. Check write permission and the resulting aggregate
-invariants. At a join, retain live facts common to all predecessors and conditional
-cleanup for the rest. A loop must hold at its back edge as well as its entry.
+Each owned projection is definitely live, definitely absent, or path-dependent. Reads/moves need definite liveness; whole uses need all required parts. Reinitializing an absent field restores liveness after the initializer succeeds (checking write authority and aggregate invariants). Joins keep common liveness and conditional cleanup for the rest; loops must hold at entry and back edge.
 
-Shared loans can overlap. A reserved exclusive loan allows temporary shared readers only
-until activation. Reject overlapping moves, writes and competing exclusive reservations.
-Activation requires all conflicting readers to have ended. During a reborrow suspend the
-parent's conflicting permissions. Last use includes deferred cleanup and suspended
-continuations. For indexed places require checked disjointness or use an explicit split
-that checks bounds at runtime. Distinct syntax alone proves nothing.
+Shared loans overlap; reserved exclusive loans permit temporary shared reads until activation, rejecting overlapping moves, writes and competing exclusive reservations. Activation requires all conflicting readers to have ended. Reborrows suspend conflicting parent permissions; last use includes deferred cleanup and suspended continuations. Indexed places need checked disjointness or runtime-checked splits (distinct syntax proves nothing).
 
 ## Borrow checking
 
-**Full-language contract.** Keep the [existing syntax](21-resources.md#usage-and-lifetime).
-For overlapping ordinary storage, permit any number of shared loans or one active
-exclusive loan. Two independently usable exclusive loans are forbidden even when
-neither callee writes. A shared loan also excludes an active exclusive loan. Ownership
-alone never overrides a live conflict. Check every access through its authorizing
-path, including implicit calls. Interior mutation requires its own checked protocol.
-It cannot issue two overlapping exclusive references.
+**Full-language contract.** Keeping [existing syntax](21-resources.md#usage-and-lifetime), overlapping ordinary storage allows any number of shared loans or one active exclusive loan (two exclusive loans conflict even without writes; shared conflicts with active exclusive). Ownership never overrides live conflicts; check every access through its authorizing path (including implicit calls). Interior mutability uses its own checked protocol and never yields overlapping exclusive references.
 
-| Operation through an independent path | Shared loan | Exclusive reservation | Active exclusive loan |
+| Operation via independent path | Shared loan | Exclusive reservation | Active exclusive loan |
 | --- | --- | --- | --- |
 | Read or borrow shared | Allow | Allow until activation | Reject |
-| Reserve an eligible exclusive call input | Check again at activation | Reject | Reject |
-| Activate or immediately borrow exclusively | Reject | Reject another loan | Reject |
+| Reserve eligible exclusive call input | Recheck at activation | Reject | Reject |
+| Activate or immediate exclusive borrow | Reject | Reject another loan | Reject |
 | Write, move out, destroy or release | Reject | Reject | Reject |
 
-The table assumes overlap and otherwise valid operations. A reborrow derives a child
-from the authorizing loan. Suspend conflicting parent rights throughout the child use,
-including uses through aliases. Restore only still-valid rights after the child ends.
-Independent sibling fields may be borrowed exclusively together. A whole object
-overlaps every field. Unknown indices overlap unless a checked split or valid proof
-establishes disjoint ranges. Preserve dependent and representation invariants even for
-physically disjoint bytes.
+Reborrows derive children that suspend conflicting parent rights (including aliases) until child expiry, then restore still-valid rights. Independent sibling fields allow simultaneous exclusive loans; whole objects overlap all fields; unknown indices overlap absent a checked split or proof; dependent and representation invariants hold even across physically disjoint bytes.
 
 ### Location-sensitive loans and non-lexical regions
 
-Use the [rustc MIR pipeline](https://rustc-dev-guide.rust-lang.org/borrow-check.html)
-for moves and constraint generation. Use the location-sensitive [Polonius loan
-rules](https://rust-lang.github.io/polonius/rules/loans.html) as the semantic baseline
-for loan flow. An origin here is a set of possible loans at a program point, distinct
-from the allocation origin in the [pointer contract](23-provenance.md). Use Lyren's
-typed control-flow graph before optimization. No external solver or runtime loan table
-is required.
+Moves and constraints follow the [rustc MIR pipeline](https://rustc-dev-guide.rust-lang.org/borrow-check.html); loan flow follows [Polonius loan rules](https://rust-lang.github.io/polonius/rules/loans.html) on Lyren's typed CFG before optimization (here an *origin* is a set of loans at a point, distinct from allocation origin in [pointer provenance](23-provenance.md); no external solver or runtime table is required):
 
-1. Lower each body to ordered operations on places. Identify storage roots,
-   field, variant, dereference and index projections, loan issuance, uses,
-   moves, writes, storage death and implicit drops. Include failure,
-   deferred work, suspension, resumption and cancellation successors.
-2. Build move paths. Propagate possible initialization and possible
-   absence forward to a fixed point. Require definite initialization
-   for reads. An assignment restores only the initialized subtree.
-   Keep conditional cleanup obligations separate from loan liveness.
-3. Compute use and drop liveness backwards, including all values retained by closures,
-   handlers and pending cleanup. Keep signature regions universal. Generate fresh local
-   origins and point-specific subset constraints from assignments, calls and reborrows,
-   respecting variance. Track distinct entry and operation points so issuance, access
-   and invalidation remain ordered. An outlives bound allowing a reference from a to be
-   used at b carries its possible loans from a into b.
-4. At each point seed the issued loans, close the local subset edges transitively and
-   propagate membership along those edges. Carry a subset relation to a successor only
-   when both endpoints remain live there. Carry a loan in an origin to a successor only
-   if that origin stays live and the loan was not killed. Keep universal placeholders
-   live and validate their flows against declared or implied bounds. Reject escaping
-   locals and unproved universal relations. Iterate to the least fixed point, taking
-   unions at joins and revisiting loop back edges.
-5. A loan is live at a point when a live origin there contains it. Check invalidations
-   against incoming live loans before stopping propagation. Killing a fact cannot excuse
-   the conflicting operation. Overwriting a reference variable alone cannot kill a loan
-   held by another live origin. Check each access against initialization, authority, the
-   conflict table and cleanup obligations.
-6. A returned loan on a lookup hit can flow into the return origin only
-   on that path. On a miss with no retained loan, allow insertion and a
-   fresh borrow, including on a retry loop. Reject the write when an alias
-   survives on that edge. A function returning a reference derived from
-   either input may retain both at a join. Use published access summaries,
-   never a guess from the current callee body, to split a receiver.
-7. A fast conservative pass may prove acceptance. Resolve possible
-   conflicts with point-sensitive facts before reporting a loan error.
-   Sparse or incremental solvers must agree with full recomputation.
-   Check every exit. Early loan expiry cannot move observable destruction.
-   Keep [raw access validity](18-interfaces.md#raw-access-model) separate.
+1. Lower bodies to ordered place operations (storage roots, projections, loan issuance, uses, moves, writes, storage death, implicit drops) with failure, defer, suspension, resumption and cancellation edges.
+2. Build move paths and propagate possible initialization/absence forward to a fixed point. Reads need definite initialization; assignments restore only the written subtree; keep conditional cleanup separate from loan liveness.
+3. Compute use and drop liveness backward (including closures, handlers, pending cleanup). Keep signature regions universal; emit fresh local origins and point-specific variance-respecting subset constraints at distinct entry/operation points so outlives flows carry loans from `a` into `b`.
+4. Seed issued loans, close local subset edges transitively and propagate loans to successors while origins remain live and loans are unkilled (carrying subset edges only while both endpoints stay live). Validate universal placeholders against declared/implied bounds; reject escaping locals and unproved universal flows; iterate to least fixed point (unions at joins, revisiting loop back edges).
+5. A loan is live when contained in any live origin there. Check invalidations against incoming live loans before killing; overwriting a reference variable never kills loans held by other live origins. Validate each access against initialization, authority, the conflict table and cleanup.
+6. On lookup hit/miss, a returned loan enters the return origin only on the hit edge, allowing insertion and a fresh borrow on a miss (including retry loops) unless an alias survives. Functions returning references from either input retain both at joins. Split receivers only via published access summaries, never callee bodies.
+7. Fast conservative passes may accept, but resolve conflicts point-sensitively before reporting errors; sparse/incremental solvers must match full recomputation. Check all exits; early loan expiry never shifts observable destruction; keep [raw access validity](18-interfaces.md#raw-access-model) separate.
 
 ### Loans of results, callbacks and failures
 
-The steps above settle these cases. Each follows from a published type or
-from an edge of the control flow, never from the body of a callee.
+Each rule follows solely from published types and CFG edges, never callee bodies:
 
-- **Results.** The declared type of a function tells which loans its result may hold,
-  before a call solves its parameters. No body can look into a value of a type
-  parameter. A result of type `a` therefore holds only loans that came in as an `a`,
-  itself or from a function input that gives one. A result of type `ref {r} t` holds
-  only loans of the region r. A loan type without a region in the result may hold every
-  loan that came in, so name the region to keep the others free. For `first : a -> b ->
-  a`, the result of `first (view x) (view y)` keeps the loan of x alone.
-- **Functions as values.** Where a function meets a type that names regions, as in
-  a field, an element, an arm or an argument, some choice of its own regions has to
-  give that type. One that lends its second argument is no value of
-  `ref {a} t -> ref {b} t -> ref {a} t`.
-- **Partial applications.** The function value retains each argument it was
-  given. What its calls give follows the declared type like any other
-  result, also through a name bound to the function value. With
-  `later : ref t -> ref {r} t -> ref {r} t` and `let q := later y`, y stays
-  borrowed while q is used, and the result of `q x` holds no loan of y.
-- **Functions and futures.** A clause value retains the loans that its body takes of the
-  places around it for as long as it is used, and a future until it ends or is dropped.
-  What a call of the one or an await of the other gives holds only the loans of the
-  body's value. For `after : u32 -> ref {r} t -> ref {r} t` and `let f := | () -> after
-  (size x) y;` x and y stay borrowed while f is used, and the result of `f ()` holds no
-  loan of x. The value holds all that it retains at once, and it may be called again, so
-  a name that its body uses has to keep its loans through the whole body. With `let v :=
-  view x;` neither `| () -> size v + edit x` nor `future (size v + shut x)` is accepted.
-  `join` gives the result of each future with its own loans, and `race` gives one that
-  may hold the loans of either result. A task of a
-  [scope](29-concurrency.md#scope-arbitration) keeps the loans of its future until it
-  has run, which is at the end of the scope if nothing awaits it.
-- **Stores.** A callee that changes `state` may put a loan into storage that another
-  argument lends: into a cell behind any loan, or into what a `mut` input lends. The
-  loan then lasts as long as that storage. The declared types tell which loans go there,
-  as they do for a result: what came in as the same type parameter or with the same
-  named region. After `cell.set c (view x)` c keeps the loan of x, since `cell.set`
-  takes a `ref (cell a)` and an `a`. A loan type without a region has one of its own in
-  each input. So a function of the type `ref {r} (cell (ref t)) -> ref t -> () / state
-  r` stores no loan of its second argument, and a body that does is rejected. A place of
-  the function goes into no storage that a caller lends.
-- **Environments.** A call that may write a captured place needs the
-  [environment](28-computation.md#functions) of the function alone. If its
-  result keeps an exclusive loan of that place, the environment stays lent as
-  long as the result is used. With `let f := edit x`, the results of `f 1` and
-  `f 2` are never usable at once. What holds such a function holds it alone too:
-  another name, the argument of a call, another function and a future until it ends
-  or is dropped. After `let a := future (f 1);` a second `future (f 2)` waits until
-  nobody uses a again. A function that only reads has as many users as one likes.
-- **Callbacks.** A loan type without a region in the input of a function input, as `f :
-  ref t -> b`, has a region that ends with each call of f. The type b cannot name that
-  region, so it may not stand for a type that holds such a loan. Write `f : ref {r} t ->
-  b` for a callback that passes on a loan of the region r.
-- **Parts of a value.** The components of a product, the fields of a record and what
-  `ok` and `err` carry keep their loans apart. A pattern, a selection or `x?` that takes
-  one part out takes the loans of that part alone. After `match (view x, view y) with |
-  (v, w) -> …` v holds no loan of y. The elements of an array are one part, since an
-  index may select any of them, so `[view x, view y][0]` holds both loans. In the result
-  of a call each part holds what its own type leaves room for. A use of the whole value
-  uses the loans of each part, and a read of `p.left` is a use of p.
-- **Temporaries.** A value that may be copied and has no name, as `n + 1` in `same (n +
-  1)` or the numeral in `same 1`, is a shared-loan temporary of the body or the attempt
-  scope that computes it. A name may keep a loan of it until that body or scope ends.
-  Neither the value of the body nor a failure that leaves it may, since no storage is
-  extended for a loan. The initializer of a top-level value is such a body too. The
-  value itself and a [text literal](14-data.md#text-representations) live as long as the
-  program.
-- **Owners without a name.** A value that owns something and has no name, as `open 1` in
-  `size (open 1)`, ends with the call that borrows it. If the type of the result may keep
-  a loan of it, as in `view (open 1)`, it lives to the end of the expression around the
-  call instead: the initializer of a `let`, the value of a write, a part of a sequence, a
-  guard, the right side of `∧` or `∨`, or the last expression of a body or an arm. The
-  innermost of these counts, so `log (name (open 1))` may show the name of that file.
-  Only the types decide this, not how the result is used. A constructor is such a call
-  too, as in `held (some (open 1))`. The subject of a match and the first state of a loop
-  are part of the expression, so the owner lasts through all arms and turns. An error is
-  what keeps the loan for longer: a name that is used later, as v after `let v := view
-  (open 1);`, the value of a body or an arm, and what `next` sends to another turn. A name
-  for the owner repairs that. Several such owners end in reverse order, and a failure in
-  the rest of the expression drops them on its way. See the
-  [cases](../tests/ownership/borrows/unnamed.lyr).
-- **Captures.** A function value [owns a place](28-computation.md) that its
-  body consumes. What the body lends of that place before is then its own, so
-  the value may leave the scope of the place. If the body only reads a part
-  that may be copied, as in `| () -> v.count` or `| () -> v[0]`, the value
-  lends v in the scope of v and leaves it with a copy of the part. An index
-  that is no numeral may select any element, so it reads all of v. A copy is a
-  new place, so a value whose calls give a loan of the part may not leave.
-- **Parts that a pattern leaves.** `_` leaves a part in the subject of a match, which
-  drops it after the arm. The drop of a pending future uses its loans, so they last
-  through the arm. A mere loan has no later use. The drop of a function that owns a
-  pending future drops that future too, whether its body consumes it, as in `| () ->
-  pending.await`, or it was the argument of a call that waits for more.
-- **Guards.** A guard is on the path to each later arm, so a loan that it ends
-  stays ended there. The body of an arm is on no path to another arm.
-- **Failures.** Each call that may fail, and each `x?` whose `x` may hold an error, has
-  an edge to the end of the attempt scope that handles the failure, or out of the
-  function. The edge carries the moves and the ended loans of that point, and it drops
-  what was bound or computed since the scope began. An arm that always fails has no edge
-  to the code after its match, so it neither moves a place nor ends a loan there. After
-  `with attempt (shut x; fail e)` x is gone. The same holds for the right operand of `∧`
-  and `∨`, which one of two paths runs.
-- **Raised values.** What `fail` or `x?` raises keeps its loans whatever its type is,
-  also as a text, a function, a future or a record. The edge drops every owner and every
-  temporary on its way, so the raised value holds no loan of one. What a call or an
-  await raises holds the loans that a result of the type of the payload would hold. So
-  for `stop : ref t -> u32 / fail (ref t)` a function that owns x may write `with
-  attempt (stop x)`, and `stop x` alone is rejected there. A failure that leaves a task
-  ends its [scope](29-concurrency.md#scope-arbitration), whatever attempt inside it
-  stands around.
+- **Results**: A result of type parameter `a` holds only loans arriving as `a` (directly or via a function input returning `a`); `ref {r} t` holds only loans of `r`; unnamed-region result loans may hold any incoming loan. Thus for `first : a -> b -> a`, `first (view x) (view y)` keeps only `x`'s loan.
+- **Functions as values**: Meeting a region-named function type (field, element, arm, argument) requires some instantiation of its regions to match (a function returning its second input cannot inhabit `ref {a} t -> ref {b} t -> ref {a} t`).
+- **Partial applications**: Retain each supplied argument while the function value is used; calls return loans per declared type (for `later : ref t -> ref {r} t -> ref {r} t` and `let q := later y`, `y` stays lent while `q` is used, and `q x` holds no loan of `y`).
+- **Functions and futures**: Closures retain body loans while used; futures until completion or drop. Call/await results hold only the body result's loans (e.g., `let f := | () -> after (size x) y;` borrows `x` and `y` while `f` is used, while `f ()` drops `x`'s loan). Reusable closures/futures keep all captured loans throughout the body (`let v := view x;` rejects `| () -> size v + edit x` and `future (size v + shut x)`). `join` keeps each future's loans separate; `race` may hold either; [scoped tasks](29-concurrency.md#scope-arbitration) hold future loans until completion (scope end if unawaited).
+- **Stores**: A `state`-changing callee may store loans into a borrowed `cell` or `mut` argument matching by type parameter or named region (`cell.set c (view x)` stores `x`'s loan in `c`; an unnamed-region input has its own fresh region, so `ref {r} (cell (ref t)) -> ref t -> () / state r` rejects storing the second argument). Local places never escape into caller storage.
+- **Environments**: Calling a closure that mutates captures requires exclusive [environment](28-computation.md#functions) access, held while any returned exclusive loan lives (`let f := edit x` prevents simultaneous `f 1` and `f 2`, and `let a := future (f 1)` blocks `future (f 2)` while `a` is used). Read-only closures share freely.
+- **Callbacks**: An unnamed-region loan in a callback input (`f : ref t -> b`) ends per call and cannot appear in `b`; write `f : ref {r} t -> b` to forward loans of `r`.
+- **Parts of a value**: Product components, record fields and `ok`/`err` payloads keep separate loans (extracted individually by patterns, projections or `?`); array elements merge loans (`[view x, view y][0]` holds both). Whole uses use all part loans; reading `p.left` uses `p`.
+- **Temporaries**: Unnamed copyable values (`n + 1`, `1`) are shared-loan temporaries scoped to the enclosing body or `attempt` scope (never escaping via return or failure). Top-level initializers follow the same rule; top-level values and [text literals](14-data.md#text-representations) live for the whole program.
+- **Owners without a name**: Unnamed owners (`open 1` in `size (open 1)`) end with the borrowing call, unless the result type may hold a loan of it (`view (open 1)`, constructors like `held (some (open 1))`), in which case it lives to the end of the innermost enclosing expression (`let` initializer, write RHS, sequence step, guard, RHS of `∧`/`∨`, body/arm tail; match subjects and loop initial states last through all arms/turns). Longer-lived loans (later-used `let v := view (open 1);`, body/arm result, `next` state) are errors—name the owner. Multiple unnamed owners drop in reverse order and on failure ([unnamed cases](../tests/ownership/borrows/unnamed.lyr)).
+- **Captures**: A closure [owns places](28-computation.md) its body consumes (so prior loans of them belong to the closure and may escape). Reading only a copyable part (`| () -> v.count`, `| () -> v[0]`; non-numeral index reads all of `v`) lends `v` within `v`'s scope and copies the part when escaping (forbidding returning a loan of that copy).
+- **Parts left by patterns**: `_` leaves the part in the match subject to drop after the arm; dropping a pending future (or a closure owning one, via `pending.await` or partial application) uses its loans through the arm, while a bare loan has no later use.
+- **Guards and failures**: Guards lie on the path to later arms (so ended loans stay ended there); arm bodies do not. Fallible calls and `x?` have an edge to the enclosing `attempt` end or function exit carrying moves, ended loans and drops since scope start; always-failing arms have no edge past their `match` (after `with attempt (shut x; fail e)`, `x` is moved; likewise the conditional RHS of `∧`/`∨`).
+- **Raised values**: `fail`/`x?` payloads retain their loans regardless of type and cannot borrow owners/temporaries dropped along the failure edge. Callee/await failures retain loans matching a result of the payload type (`stop : ref t -> u32 / fail (ref t)` allows `with attempt (stop x)` on owned `x`, rejecting bare `stop x`). Task-escaping failures end the [scope](29-concurrency.md#scope-arbitration).
 
-[Paths](../tests/ownership/borrows/paths.lyr),
-[results](../tests/ownership/borrows/results.lyr),
-[functions and futures](../tests/ownership/borrows/given.lyr),
-[what a body holds](../tests/ownership/borrows/held.lyr),
-[tasks](../tests/ownership/borrows/tasks.lyr),
-[parts](../tests/ownership/borrows/parts.lyr),
-[elements](../tests/ownership/borrows/elements.lyr),
-[parts of results](../tests/ownership/borrows/passed.lyr),
-[stores](../tests/ownership/borrows/stores.lyr),
-[bodies](../tests/ownership/borrows/bodies.lyr),
-[raised values](../tests/effects/failure/payloads.lyr),
-[those of a callee](../tests/effects/failure/raised.lyr) and
-[captures](../tests/effects/failure/captures.lyr) show each case.
+See [paths](../tests/ownership/borrows/paths.lyr), [results](../tests/ownership/borrows/results.lyr), [given](../tests/ownership/borrows/given.lyr), [held](../tests/ownership/borrows/held.lyr), [tasks](../tests/ownership/borrows/tasks.lyr), [parts](../tests/ownership/borrows/parts.lyr), [elements](../tests/ownership/borrows/elements.lyr), [passed](../tests/ownership/borrows/passed.lyr), [stores](../tests/ownership/borrows/stores.lyr), [bodies](../tests/ownership/borrows/bodies.lyr), [payloads](../tests/effects/failure/payloads.lyr), [raised](../tests/effects/failure/raised.lyr) and [captures](../tests/effects/failure/captures.lyr).
 
 ### Evidence across mutation
 
-A proof about an [immutable observation](10-elaboration.md#runtime-indices) keeps its
-meaning for the lifetime of its context. A separate judgment connects a place at a
-program point to the value a legal load would return. Track that connection only while
-justified. A mutable place cannot occur as a live index in a type.
+Proofs about [immutable observations](10-elaboration.md#runtime-indices) persist for their context; a separate static judgment links a place at a program point to the value a legal load would return (mutable places never appear as live type indices).
 
 ```lyren
 let env.core.(
@@ -472,192 +177,45 @@ let select :=
   )
 ```
 
-Both predecessors establish the required bound. Neither constant is the
-value of every incoming edge. The load needs no bounds guard. Replacing
-one constant by an unconstrained natural adds `fail bounds`. Reading a
-copy saved before the match still gives two.
+Both arms prove the bound, so `xs[now]` needs no `fail bounds` (an unconstrained branch adds `fail bounds`; a pre-match copy still equals `2`).
 
-**Evidence at a point.** For a demanded predicate P, record that a load
-of place p satisfies P, together with the observations on which that derivation
-depends. This is a static judgment. It performs no load. For example, a bound on an
-index into a slice depends on the index and initialized extent. Writing an initialized
-element leaves that extent alone but can invalidate a predicate about the element. A
-static array extent follows from its type. A right to read still requires live,
-initialized storage and a compatible loan.
+**Evidence at a point.** Record statically (performing no load) that loading `p` satisfies `P`, with its dependencies (e.g., index + slice initialized extent; element writes preserve extent but may invalidate element predicates; array extent comes from its type; reads still need live initialized storage and a compatible loan):
 
-1. Identify storage by allocation and incarnation. Track projected fields,
-   discriminants, ranges, metadata and any relevant invariant separately. Use the loan
-   analysis above for possible aliases. Preserve a dependency across a write only with
-   prior evidence of disjointness or a checked preservation rule. Unknown overlap counts
-   as overlap. Never justify a split using the result of the very write being checked.
-2. Bind each successful load once to a fresh rigid observation. Instantiate
-   available predicates on that value. A known stored value can supply a
-   checked equation for an ordinary stable load. Use congruence or checked
-   transport to reuse evidence. Keep conversion unchanged. Two independent
-   effectful reads remain independent, even with identical syntax.
-3. Process effects in evaluation order, including address evaluation, right sides and
-   old-value drops. Remove affected connections at each possible modification. A
-   successful store establishes facts about the evaluated new value. For simultaneous
-   assignment use the saved right sides. A failing right side establishes no destination
-   store. Its own effects reach the failure edge. Apply the same rule to cleanup.
-4. Moving a value carries its value predicates. Moving out ends the source connection.
-   Reinitialization, restoring bytes or reuse of an address never restores an old loan
-   or provenance. Reestablish a bound from a saved value or a checked relation, for
-   example an unchanged index below an old length and a certified nondecreasing new
-   length. Independently check [dependent field invariants](#field-updates).
-5. Reservation, issuance and expiry of a reborrow alone change access. They perform no
-   store. A child write affects the parent projection immediately. Ending the child
-   never undoes that write. At a call use published access and effect contracts
-   including callbacks, interior mutation and reachable raw aliases. Without a narrower
-   guarantee invalidate every dependency the call can modify, even on failure. Apply
-   postconditions only on the exits they cover. Inlining cannot strengthen source
-   acceptance.
+1. Identify storage by allocation and incarnation; track fields, discriminants, ranges, metadata and invariants separately using loan aliasing. Preserve dependencies across writes only with prior disjointness or checked preservation (unknown overlap = overlap; never justify a split from the write being checked).
+2. Bind each load to a fresh rigid observation, instantiate predicates and reuse known-store equations via congruence or checked transport (conversion unchanged; distinct effectful reads stay independent).
+3. Process effects in evaluation order (addresses, RHS, old-value drops), invalidating affected connections on any possible write. Stores establish facts on the evaluated RHS; simultaneous assignments use saved RHS values; failing RHSs establish no store while their effects reach the failure edge (likewise cleanup).
+4. Moves carry value predicates and end source connections; reinitialization, byte restores or address reuse never revive old loans/provenance. Reestablish bounds from saved values or checked relations (e.g., monotone length); check [dependent field invariants](#field-updates) independently.
+5. Reborrow reservation/issuance/expiry perform no stores, while child writes immediately update the parent (ending the child never undoes them). Calls use published contracts (including callbacks, interior mutation and raw aliases), invalidating any potentially modified dependency even on failure; postconditions apply only on covered exits; inlining cannot strengthen acceptance.
 
-**Control flow.** Compute possible writers by union. Require a derivation on every
-reachable incoming edge for a predicate on a joined value. Substitute each edge's actual
-argument for the join parameter and check the same goal separately. Combine the
-witnesses by elimination of the branch in erased code. A local hypothesis may discharge
-its edge but cannot escape in the result. Exclude an edge only by checked impossibility.
-No selection by source order, optimization or profile is permitted.
+**Control flow & interference.** Union possible writers; joined predicates require a derivation on every reachable incoming edge (substituting edge arguments and combining erased witnesses; exclude edges only by checked impossibility, never source order or optimization). Solve finite goal sets at CFG points; prove loop invariants by induction (independent entry + every back edge including retry, starting from entry candidates to fixed point, including zero iterations; no loop unfolding; timed-out searches give no proof). Shared mutable handles grant no stability; each atomic/volatile load is a fresh observation; release ends guard-protected connections (even on immediate reacquisition); suspensions account for child tasks, external writers and cancellation cleanup (preserving non-interfered private fields; pinning/sendability do not imply stability; cancelled edges get no ready postcondition).
 
-Use a finite set of goals from uses, contracts and declared invariants at the typed
-graph's program points. Propagate store equations and projections with shared value
-names at joins. Check loop candidates by induction with an independent entry proof and
-preservation on every back edge, including retry. Start with entry-supported
-candidates and remove unsupported ones to a fixed point. Include zero iterations where
-possible. Never unfold a loop to guess a bound. Recheck final witnesses with their
-surviving premises. A cycle without a base or a timed-out search supplies no proof.
-
-**Interference.** A shared handle to mutable contents supplies no stability by itself.
-Each atomic or volatile load has its own observation. End a guard's protected
-connections when exclusion ends, even on release and immediate reacquisition. At
-suspension account for child execution, external writers allowed by outstanding
-capabilities, and cleanup on cancellation. Preserve private fields with no possible
-interfering writer. Pinning controls location and sendability controls migration.
-Neither establishes content stability. A cancelled edge gets no ready postcondition.
-
-**Use.** Missing mandatory evidence is an error. For an ordinary
-[checked operation](30-execution.md), use its existing refutation and typed failure
-rules. Losing a connection alone proves no violation. Emit no version counters, locks,
-compensating rereads or equality tests. Eliminate a guard only for the exact evaluated
-operands covered by the witness. Keep operand effects and all independent access
-checks. Invalidate cached derivations when any contributing edge, alias, contract,
-cleanup or suspension dependency changes. Require agreement with a clean check.
-
-[Conformance cases](../tests/README.md#finding-work) use MEM.FACT for
-stores, projections, joins and the inferred bounds effect.
+**Use.** Missing mandatory evidence is an error; [checked operations](30-execution.md) fall back to typed failure (lost connection != violation). Emit no version counters, locks, rereads or equality checks; eliminate guards only for exact covered operands while keeping effects and other checks. Invalidate cached derivations on any edge/alias/contract/cleanup/suspension change, matching a clean check. See `MEM.FACT` in [conformance cases](../tests/README.md#finding-work).
 
 ### Reservation and activation
 
-Follow [two-phase borrowing](https://rustc-dev-guide.rust-lang.org/borrow-check/two-phase-borrows.html)
-for eligible compiler-inserted exclusive borrows and reborrows passed
-directly to a single call. Lyren uses positional application, so eligibility
-is independent of argument position. Require one activation use dominated
-by the reservation. Explicit loans, stored references and escaping partial
-applications take effect immediately.
-
-Reserve while evaluating the argument. Check all live overlapping loans
-again immediately before entering the call. Activate only on success.
-Discard unactivated reservations on failure. Use the inferred lifetime
-after activation, including any loan carried by the result. A call returning
-a reference does not automatically end its input loan.
-
-For a writable stream, `reserve stream (size stream)` permits a temporary
-reader that ends before entry. `append stream stream` with exclusive and
-shared inputs fails at activation. `swap stream stream` with two exclusive
-inputs already fails at the second reservation. See the [loan matrix](../../../tests/compiler/destruction/README.md#loan-matrix)
-and [region inference reference](https://rustc-dev-guide.rust-lang.org/borrow-check/region-inference.html).
+Compiler-inserted exclusive borrows/reborrows passed directly to a single call use [two-phase borrowing](https://rustc-dev-guide.rust-lang.org/borrow-check/two-phase-borrows.html) at any argument position, requiring one activation dominated by the reservation (explicit loans, stored references and escaping partial applications activate immediately). Reserve during argument evaluation, recheck overlapping loans immediately before call entry, activate on success (keeping inferred lifetime including returned loans), and discard on failure. Thus `reserve stream (size stream)` succeeds, `append stream stream` (exclusive + shared) fails at activation, and `swap stream stream` (two exclusive) fails at the second reservation. See the [loan matrix](../../../tests/compiler/destruction/README.md#loan-matrix) and [region inference](https://rustc-dev-guide.rust-lang.org/borrow-check/region-inference.html).
 
 ## Storage obligations
 
-Track the right to release storage separately from the live payload.
-This is a static obligation unless a provider requires runtime tracking.
+Track storage release separately from payload liveness (static unless a provider needs runtime tracking):
 
-1. A successful reservation establishes an origin, layout, provider and
-   release policy. No payload is live yet. Register each initialized
-   projection after success. On failure use the construction cleanup
-   below. A failed reservation creates no release duty.
-2. A move transfers the relevant obligation once. No copy of an address transfers it.
-   Moving a handle need not move the payload. Reject a relocation of pinned storage or
-   invalidation of a live loan, including vec growth that may relocate and arena
-   reset. End every affected safe loan before invalidating storage. Stale raw pointers
-   stay invalid even when a later allocation reuses the numeric address.
-3. On ordinary cleanup destroy live payloads before returning storage through the
-   matching provider with its required layout. Reject duplicate release and mismatched
-   providers. Stack slots end with their storage scope. A bump provider can reclaim in
-   bulk after outstanding payload duties are discharged and dependent loans have ended.
-   The last strong owner of an explicitly counted value destroys its payload.
-   Outstanding weak handles can postpone control storage reclamation.
-4. Preserve explicit [manual destruction and linear duties](21-resources.md#usage-and-lifetime).
-   Suppressing automatic destruction cannot justify reading dead bytes or
-   reclaiming storage beneath a safe reference. Require [evidence for guaranteed reclamation](31-cost.md#proving-reclamation)
-   of cycles. No tracing collector or implicit counting is
-   required.
+1. Reservation establishes origin, layout, provider and release policy with no live payload; failed reservations create no duty; initialized projections register on success.
+2. Moves transfer obligations once (address copies never do; moving handles need not move payloads). Reject relocating pinned storage or invalidating live loans (including `vec` growth and arena reset); stale raw pointers stay invalid after address reuse.
+3. Ordinary cleanup drops live payloads before returning storage to the matching provider with required layout (reject double release and mismatched providers). Stack slots end with scope; bump providers bulk-reclaim after payload duties and dependent loans end; last strong owner drops payload while weak handles may keep control storage.
+4. Preserve [manual destruction and linear duties](21-resources.md#usage-and-lifetime). Suppressing drop never allows reading dead bytes or freeing under safe loans. Cycles need [reclamation evidence](31-cost.md#proving-reclamation); no tracing GC or implicit counting is required.
 
-The [destruction suite](../../../tests/compiler/destruction/README.md) replays
-the [scenario ledger](../tests/destruction.jsonl). Its
-[listing](../../../tests/compiler/destruction/rows.txt) marks the rows without
-a program as pending, most `nll_` and `storage_` rows among them.
+The [destruction suite](../../../tests/compiler/destruction/README.md) replays [destruction.jsonl](../tests/destruction.jsonl) ([rows.txt](../../../tests/compiler/destruction/rows.txt) marks rows without programs as pending, including most `nll_` and `storage_` rows).
 
 ## Field updates
 
-Given a writable point declared with independent fields x then y, both
-statements below are legal. Either statement can also stand alone.
-
-```lyren
-p.y := 42;
-p.x := p.y + 1;
-```
-
-A field projection selects a place. [Product order](02-language.md#labels-spread-and-assignment)
-governs construction and matching. It does not impose a write order on
-existing storage. Check access and write authority along the path, including
-nested projections. A shared reference alone grants no direct write.
-A live borrow of x may survive a write to y when their storage and
-invariants are disjoint. A live shared borrow of p or y blocks that write.
-
-Evaluate the replacement once before overwriting the field. If evaluation fails, the
-assignment has performed no store or implicit drop. Effects of the right side still
-stand. On replacement, drop the old live field once under its normal cleanup rules. An
-absent field has no old value to drop. Do not run the enclosing destructor, repeat
-initializers, copy sibling owners or invalidate loans to independent fields. To keep
-the old value use [mem.replace](21-resources.md).
-
-Require the resulting value to satisfy its invariants. For a length n and a live field
-of type `array u8 n`, changing n alone to an incompatible length fails. Construct and
-assign a valid whole replacement when the fields must change together. Check the same
-conditions across module boundaries and after optimization.
-
-[Target observations](../tests/defaults/products.jsonl) distinguish these
-writes from constructing a new product.
+Given a writable `point` with independent fields `x`, `y`, `p.y := 42; p.x := p.y + 1;` (or either alone) is legal: [product order](02-language.md#labels-spread-and-assignment) governs construction/matching, not writes. Check path write authority (`ref` grants none); a live borrow of `x` survives writing `y` when storage and invariants are disjoint, while borrowing `p` or `y` blocks it. Evaluate RHS once before storing (failing RHS leaves storage untouched while keeping RHS effects); replace drops only a live old field without running the enclosing destructor, repeating initializers, copying siblings or invalidating disjoint loans (use [mem.replace](21-resources.md) to keep the old value). Resulting invariants must hold (e.g., changing length `n` alone invalidates a live `array u8 n` field; assign a valid whole replacement instead), checked across modules and after optimization. See [products.jsonl](../tests/defaults/products.jsonl).
 
 ## Exit paths
 
-Construction failure follows [partial initialization](25-placement.md). Before
-publication there is no complete-object destructor. Once published, retain its cleanup
-obligation through partial moves, even if it requires no fields. A whole move transfers
-that obligation. Explicit whole-value drop requires a whole value. Automatic residual
-cleanup uses a restricted receiver with only the checked projections. Never fabricate a
-full reference, inspect a hole or pass incomplete storage across a whole-value ABI.
+Construction failure follows [partial initialization](25-placement.md) (no whole-object destructor before publication). Once published, retain the cleanup duty across partial moves even if no fields are required; whole moves transfer it; explicit whole `drop` needs a whole value. Residual cleanup uses a restricted receiver with only checked projections, never fabricating a full reference, reading holes or passing incomplete storage across a whole-value ABI.
 
-On normal exit, failure, early escape, cancellation or supported unwinding, run
-applicable cleanups once in reverse acquisition order. At an owner's cleanup run its
-custom destructor first, then remaining live fields in reverse declaration order,
-recursively. A field consumed during custom destruction is no longer live. A moved field
-belongs to its new owner. Reinitializing a field never registers a second whole-object
-destructor. An unhandled linear duty rejects the program. Ordinary destruction cannot
-fail or suspend. Explicit resource scopes handle those cases separately.
+On normal exit, failure, early escape, cancellation or supported unwinding, run cleanups once in reverse acquisition order: custom destructor first, then remaining live fields in reverse declaration order recursively (fields consumed by `drop` or moved out are not live; reinitializing a field never registers a second destructor). Unhandled linear duties reject the program; ordinary drop cannot fail or suspend (use explicit resource scopes).
 
-Remove statically known drop tests. For a path-dependent cleanup, specialize control
-flow or retain only the necessary state. No fixed runtime mask belongs to the value
-layout. Check externally observable order at every optimization level. Never promise
-free conditional cleanup.
+Eliminate statically known drop tests; specialize control flow or retain minimal state for path-dependent cleanup with no fixed runtime drop mask in value layout, preserving observable order across optimization levels (never promise free conditional cleanup).
 
-[Scenarios](../tests/destruction.jsonl) start from the file example unless
-specified. Each is independent. Check semantic observations and rejection reasons,
-not diagnostic strings. The [finite model](../tests/drop_model.lyr) checks the core
-two-field permission rule. It does not check the compiler.
-
-Run `lyr exec lyren/.x/tests/drop_model.lyr` from the repository root. The S0 model
-writes 1 if all sixteen combinations agree with the oracle and 0 on the first
-mismatch. Check both the exit status and the output.
+[Scenarios](../tests/destruction.jsonl) start from the file example unless specified and check semantic observations/rejection reasons, not diagnostic text. The [finite model](../tests/drop_model.lyr) verifies the core two-field permission rule independently of the compiler: run `lyr exec lyren/.x/tests/drop_model.lyr` from repo root (S0 prints `1` if all 16 combinations match the oracle, `0` on first mismatch; check exit status and output).

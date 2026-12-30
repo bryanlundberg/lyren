@@ -1,18 +1,16 @@
 # Rounds
 
-Each round scores three messages for each program: that of the compiler, a clear one and
-a wrong one. Up to round 9 there were 18 programs, 28 up to round 13 and 30 in rounds
-14 to 16. [Rounds 17 and 18](#rounds-17-and-18-30-december-2026) cover three new
-programs separately. [Round 19](#round-19-30-december-2026) covers all 33.
-[Round 20](#round-20-30-december-2026) compares the three review cases before and
-after the change to guard diagnostics. [Round 21](#round-21-30-december-2026)
-checks the same cases with a single diagnostic for a possible bitwise OR.
-The rubric changed up to round 4 and the messages of the compiler since then.
-Six judges give two independent scores to each message.
-[README.md](README.md#read-the-report) explains the numbers, and
-[early_rounds.md](early_rounds.md) tells of the rounds 1 to 9.
+Each round scores three messages per program: compiler, clear, and wrong. Program
+counts: 18 in rounds 1–9, 28 in rounds 10–13, and 30 in rounds 14–16.
+[Rounds 17 and 18](#rounds-17-and-18-30-december-2026) cover three review cases;
+[Round 19](#round-19-30-december-2026) covers all 33;
+[Round 20](#round-20-30-december-2026) compares those three before/after guard
+diagnostics; [Round 21](#round-21-30-december-2026) tests a single bitwise-OR
+diagnostic. The rubric changed through round 4 and compiler messages since then. Six
+judges give two independent scores per message. See
+[README.md](README.md#read-the-report) and [early_rounds.md](early_rounds.md).
 
-Agreement beyond chance, on the tune cases and then on the held cases:
+Agreement beyond chance (tune, then held):
 
 | Round | cause | place | action | truth | words | focus | 2 apart |
 | --- | --- | --- | --- | --- | --- | --- | ---: |
@@ -34,7 +32,7 @@ Agreement beyond chance, on the tune cases and then on the held cases:
 | 16 | 0.96, 0.92 | 0.85, 0.87 | 0.94, 0.94 | 0.89, 0.87 | 1.00, 1.00 | 1.00, 1.00 | 1 |
 | 19 | 1.00, 1.00 | 0.88, 1.00 | 0.92, 1.00 | 0.97, 0.94 | 1.00, 1.00 | 1.00, - | 0 |
 
-Mean score of the messages on the tune cases, in the order compiler, clear and wrong:
+Mean score on tune cases (compiler, clear, wrong):
 
 | Round | cause | place | action | truth | words | focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,453 +54,286 @@ Mean score of the messages on the tune cases, in the order compiler, clear and w
 | 16 | 1.92, 2.00, 0.00 | 1.95, 1.97, 1.62 | 1.52, 1.72, 0.00 | 1.87, 1.97, 0.00 | 2.00, 2.00, 0.00 | 2.00, 1.95, 2.00 |
 | 19 | 2.00, 2.00, 0.00 | 1.93, 1.90, 1.65 | 1.59, 1.79, 0.00 | 1.72, 1.93, 0.00 | 2.00, 2.00, 0.00 | 1.90, 2.00, 2.00 |
 
-The clear message had more than the wrong one in every case of every round.
+Every clear message beat the wrong one in every case of every round.
 
 ## Programs from recorded sessions, 26 December 2026
 
-Eight agents who had not seen Lyren before, four with a middle model and four with a
-small one, wrote four [small programs](prompts/write.md) each. They had the repository
-to read and the compiler to ask, and [each call](README.md#record-real-mistakes) was
-kept. In the end all 32 programs ran. Of 140 calls 78 failed. The first message of each:
+Eight agents new to Lyren (four middle models, four small) wrote four
+[small programs](prompts/write.md) each with [every compiler call](README.md#record-real-mistakes)
+recorded. All 32 ran eventually; 78 of 140 calls failed:
 
-| First message of a call that failed | Calls | Writers | Among the 18 old cases |
+| First message of failed call | Calls | Writers | In old 18 cases |
 | --- | ---: | ---: | --- |
-| `Not checked yet: unsupported`, then `expression`, `type`, `region`, `binder` or `import` | 25 | 7 | No |
-| `Nothing shows that the calls of F end` | 14 | 6 | Yes, with recursion that goes nowhere |
-| `Expected str, found string`, also inside another type | 7 | 6 | No |
-| `The body has an effect that its type does not name`, or several | 7 | 4 | Only `log`, which has advice |
-| A sum, a match or some steps without their parentheses, or `(text := t)` | 8 | 5 | No |
+| `Not checked yet: unsupported` (`expression`, `type`, `region`, `binder`, `import`) | 25 | 7 | No |
+| `Nothing shows that the calls of F end` | 14 | 6 | Yes (non-terminating recursion) |
+| `Expected str, found string` (also nested) | 7 | 6 | No |
+| `The body has an effect that its type does not name` (or several) | 7 | 4 | Only `log` (has advice) |
+| Unparenthesized sum, match, or steps, or `(text := t)` | 8 | 5 | No |
 | `This needs memory` | 3 | 2 | No |
 | `Integers have no /` | 3 | 2 | Yes |
-| Anything else | 11 | 5 | Three of them: two unknown names and an index |
+| Anything else | 11 | 5 | 3 (2 unknown names, 1 index) |
 
-So a third of the failed calls got a message that says what the compiler lacks and not
-what the program does, and no case had one. Asked for the least helpful messages, the
-writers named these, then `The body has an effect that its type does not name`,
-`Expected -> after the clause header` and `Expected str, found string`.
-
-Ten mistakes became cases. Each is a program of a writer that runs, with one recorded
-mistake put back. Three of them are held, chosen by a digest of the names before any
-score: `compared_match`, `unimported_type` and `unseen_end`.
+Writers rated `unsupported`, `The body has an effect that its type does not name`,
+`Expected -> after the clause header`, and `Expected str, found string` least helpful.
+Ten recorded mistakes became new cases (working writer programs with one mistake
+restored); three were held by name digest before scoring: `compared_match`,
+`unimported_type`, and `unseen_end`.
 
 ## Round 10, 26 December 2026
 
-The ten new cases joined, and neither the rubric nor a message changed. Expected, written
-down before the judges ran:
+Added the 10 session cases; rubric and messages unchanged.
 
-| Expected | What happened |
+| Expected | Result |
 | --- | --- |
-| The messages of the compiler have 16 or less on the new cases and 22.6 to 23.6 on the old | 13.8 and 23.3 |
-| The five worst are `untyped_input`, `compared_match`, `unimported_type`, `unlisted_effect` and `ungrouped_steps` | Four are. `ungrouped_sum` has 4, and `unlisted_effect` 20 |
-| The clear message has more than the wrong one in every new case | It has, 23.9 and 8.0 |
-| With the message of the compiler at most 13 of 20 repairs of new cases work, with the clear one 18 or more | 16 and 20 |
-| *Action* or *cause* may fall below 0.80, since the rubric never met `unsupported` | Neither did. The lowest is 0.97 |
+| Compiler <= 16 on new cases, 22.6–23.6 on old | 13.8 and 23.3 |
+| 5 worst: `untyped_input`, `compared_match`, `unimported_type`, `unlisted_effect`, `ungrouped_steps` | 4 matched; `ungrouped_sum` got 4, `unlisted_effect` got 20 |
+| Clear > wrong on every new case | Met (23.9 vs 8.0) |
+| New-case repairs (of 20): compiler <= 13, clear >= 18 | 16 and 20 |
+| *Action* or *cause* may drop < 0.80 on `unsupported` | Neither did (min 0.97) |
 
-- The old cases made the compiler look better than it is: 23.3 of 24 there, 13.8 on
-  mistakes that somebody made.
-- The rubric holds. It agrees as well on programs of up to 46 lines and on messages of a
-  kind that it had not met.
-- Both repairs of `compared_match` failed, where the message is `unsupported expression`.
-  All of `ungrouped_sum` worked, but so did those without any message, so this program
-  can show that a message misleads but not that it helps.
-- In `ungrouped_steps` and `ungrouped_sum` the wrong message has a higher total than that
-  of the compiler and leads to worse repairs. This contradicts the totals for a reason: a
-  false cause in good form still gets points for its place and its focus.
+The rubric held on programs up to 46 lines and unfamiliar diagnostics. Both
+`compared_match` repairs failed (`unsupported expression`). All `ungrouped_sum` repairs
+worked even without a message. On `ungrouped_steps` and `ungrouped_sum`, the wrong
+message outscored the compiler (via *place* and *focus*) despite worse repairs.
 
 ## Round 11, 26 December 2026
 
-Two messages changed, both of which said that something is not checked yet:
+Replaced two `unsupported` diagnostics:
+- `compared_match`: `Not checked yet: unsupported expression` -> `This = is a condition
+  for a guard and gives no bool. Write decide_bool (first = last)` (equality is a
+  proposition, not a `bool`).
+- `unimported_type`: `Not checked yet: unsupported type` -> `Nothing here has the name
+  list. Import it with let env.std.list.(list)`.
 
-| Case | Before | Now |
-| --- | --- | --- |
-| compared_match | `Not checked yet: unsupported expression` | `This = is a condition for a guard and gives no bool. Write decide_bool (first = last)` |
-| unimported_type | `Not checked yet: unsupported type` | `Nothing here has the name list. Import it with let env.std.list.(list)` |
-
-Neither is a gap of the checker. An equality is a proposition, so it is no bool, and the
-type `list` needs an import like any name. Expected, written down before:
-
-| Expected of the messages of the compiler | What happened |
+| Expected (compiler messages) | Result |
 | --- | --- |
-| `compared_match` and `unimported_type` have 22 or more | 24 after 10, but 20 after 8 |
-| The other 26 keep their mean within 1.0, and none moves by more than 4 | 20.3 after 20.7. None moved by more than 3 |
-| The ten new cases have 16 or more, the old ones 22.6 to 23.6 | Missed with 15.8. The old ones have 23.0 |
-| Both repairs of each of the two work | They do, after 0 of 2 for `compared_match` |
-| At least 18 of 20 repairs of the new cases work | Missed: 16, and 2 more as detours. The other two are of `ungrouped_steps` |
+| `compared_match` and `unimported_type` >= 22 | 24 (was 10) and 20 (was 8) |
+| Other 26 mean within 1.0, max move <= 4 | 20.3 vs 20.7; max move 3 |
+| New cases >= 16, old 22.6–23.6 | Missed: 15.8; old 23.0 |
+| Both repairs of each work | Met (`compared_match` was 0/2) |
+| >= 18/20 new-case repairs work | Missed: 16 (+2 detours; 2 fails on `ungrouped_steps`) |
 
-`unimported_type` lost its points for *truth*. The program imports the module `list`, so
-a file with `let env.std.list` has that name, and the judges called `Nothing here has the
-name list` false. They are right, and the same sentence stood at every such name before.
-
-*Place* fell to 0.71 on the tune cases and was 1.00 again in round 12 with the same rubric.
-Two of the four splits are about messages on an effect. They stand at the `:` before the
-type and not at the type, so the judges read `start of the type` in both ways.
+`unimported_type` lost *truth* points because the file imports module `list`
+(`let env.std.list`), making `Nothing here has the name list` false. *Place* dipped to
+0.71 on tune (returning to 1.00 in round 12): two of four splits came from effect
+diagnostics pointing at `:` before the type.
 
 ## Round 12, 26 December 2026
 
-One message changed. A name that an imported module has gets another sentence:
+Changed only the module-name-only diagnostic:
+`main.lyr:7:43  error[N30] Here list names the module alone. Import the list in it with let env.std.list.(list)`
 
-```text
-main.lyr:7:43  error[N30] Here list names the module alone. Import the list in it with let env.std.list.(list)
-```
+Expected vs result: `unimported_type` >= 22 with 4/4 *truth* -> 24; other 27 mean within
+1.0 and max move <= 4 -> 20.5 vs 20.4 (max move 1); both `unimported_type` repairs ->
+worked. Only the packet with the changed message ran repairers (twice); one clear-message
+repair of `untyped_input` failed (creating a total/repair contradiction).
 
-Expected, written down before:
-
-| Expected of the messages of the compiler | What happened |
-| --- | --- |
-| `unimported_type` has 22 or more, with 4 of 4 for *truth* | 24 |
-| The other 27 keep their mean within 1.0, and none moves by more than 4 | 20.5 after 20.4. None moved by more than 1 |
-| Both repairs of `unimported_type` work | They do |
-
-Only the packet with the new message went to repairers, twice. One of its two repairs with
-the clear message of `untyped_input` failed, so that pair contradicts the totals, too.
-
-| Message, repairs of the new cases | Round 10, of 20 | Round 11, of 20 |
-| --- | --- | --- |
-| None | 7 repaired | 5 repaired |
-| Wrong | 3 repaired | 1 repaired, 1 detour |
-| Compiler | 16 repaired, 1 detour | 16 repaired, 2 detours |
-| Clear | 20 repaired | 20 repaired |
-
-Now the messages of the compiler have 16.3 on the new cases and 23.1 on the old ones. The
-clear ones have 23.8 and 22.9.
-
-Next, by their totals: `ungrouped_steps` and `ungrouped_sum` with 4, where the parser says
-what it expected at a place that is not the mistake, and `untyped_input` with 10, the last
-`unsupported` here. Then `unlisted_effect` and `outer_clause` with 17. The message of the
-first one does not say which effect is missing.
+New-case repairs (of 20), R10 -> R11: none 7 -> 5; wrong 3 -> 1 (+1 detour); compiler
+16 (+1 detour) -> 16 (+2 detours); clear 20 -> 20. Compiler means reached 16.3 (new)
+and 23.1 (old) vs clear 23.8 and 22.9. Next worst: `ungrouped_steps` (4),
+`ungrouped_sum` (4), `untyped_input` (10), `unlisted_effect` (17, omits missing effect),
+`outer_clause` (17).
 
 ## Round 13, 26 December 2026
 
-The messages of the two worst cases changed. Now the parser
-[reads on](../../lyren/syntax/ungrouped.md) as if the parentheses were there:
+Parser now [reads on](../../lyren/syntax/ungrouped.md) as if parentheses were present,
+replacing multi-finding cascades (2 and 4 findings) on the two worst cases:
 
 ```text
 main.lyr:20:23  error[N14] A ; separates steps only in parentheses. Here the line break does, so remove the ;
 main.lyr:2:12  error[N18] The constructors of a type stand in parentheses. Write ( here and ) behind the last one, node (tree, u32, tree)
 ```
 
-They had two and four messages before, all about something else. Expected, written down
-before:
-
-| Expected of the messages of the compiler | What happened |
-| --- | --- |
-| Both cases have 22 or more | 24 and 24, after 4 and 4 |
-| The other 26 keep their mean within 1.0, and none moves by more than 4 | 21.9 after 21.9. None moved by more than 3 |
-| The ten session cases have 19.5 or more, the old ones 22.6 to 23.6 | 20.3 and 23.0 |
-| Each has at least the total of the clear message, less 1.5 | Both have the same |
-| Both repairs of both cases work | They do |
-
-`ungrouped_steps` was repaired once in four tries with the old message, and in this round
-never without one. For `ungrouped_sum` the repairs worked before, too, so only the scores
-tell that its message is better. Two judges doubted that removing the `;` is enough, since
-the clear message asks for parentheses. Both repairs removed it, and the programs ran.
-
-These are two programs. A wider test took one pair of parentheses off
-[1,010 places](../../lyren/syntax/ungrouped.md) in this repository: 113 of them gave a
-single error before, and 1,000 do now.
-
-Next: `untyped_input` with 10, then `outer_clause` with 14 and `unlisted_effect` with 19.
+Expected vs result: both >= 22 -> 24 and 24 (were 4 and 4); other 26 mean within 1.0,
+max move <= 4 -> 21.9 vs 21.9 (max move 3); session cases >= 19.5 and old 22.6–23.6 ->
+20.3 and 23.0; within 1.5 of clear -> tied; both repairs of each -> worked.
+`ungrouped_steps` had worked 1/4 with the old message and 0 with none; `ungrouped_sum`
+already passed repairs. Two judges doubted removing `;` alone sufficed, but both repairs
+ran. Removing one pair of parentheses at
+[1,010 places](../../lyren/syntax/ungrouped.md) in the repo gave a single error in 1,000
+places (was 113). Next: `untyped_input` (10), `outer_clause` (14), `unlisted_effect` (19).
 
 ## Round 14, 26 December 2026
 
-Two cases are new. An arm of several steps needs
-[parentheses of its own](../../lyren/syntax/ungrouped.md#arms-of-several-steps). Without
-them its first `;` ends a `match` that stands in others. So the program has another
-meaning, and the checker told what was wrong with that one:
+Added two cases for multi-step match arms needing
+[parentheses](../../lyren/syntax/ungrouped.md#arms-of-several-steps) (without them `;`
+ends the `match`):
 
 | Case | Before | Now |
 | --- | --- | --- |
 | ungrouped_arm | `Nothing shows that the calls of serve end. Pass an input that gets smaller, as n - 1 does. If it may run forever, write / diverge behind the result type` | `An arm with several steps needs parentheses, since a ; ends the match. Write (log name; log "${list.size rest} left"; serve rest)` |
 | ended_arm | `Some values match nothing here, such as water. Add \| water -> and its result` | `This ; ends the match. An arm ends without one, so remove each ; in front of a \|` |
 
-Four more judges scored the old messages of the two. Expected, written down before:
-
-| Expected of the messages of the compiler | What happened |
-| --- | --- |
-| Both cases have 22 or more, and with the old messages 10 or less | 24 and 24, after 6 and 10 |
-| The other 28 keep their mean within 1.0, and none moves by more than 4 | 21.9 after 22.0. None moved by more than 3 |
-| All four repairs of the two work, and at most two with the old messages | 4 of 4, and 2 of 4 before |
-| Each has at least the total of the clear message, less 1.5 | Both have the same |
-
-Both repairs of `ended_arm` worked with its old message too, and even without one. That of
-`ungrouped_arm` made both repairers write `/ diverge`, which leaves the arm for `nil`
-outside of the `match` as before.
-
-The two programs are small ones of the same author as the change. A wider test took the
-parentheses off [383 generated programs](../../lyren/syntax/ungrouped.md#arms-of-several-steps)
-and 74 places in this repository.
-
-Next: `untyped_input` with 10, then `outer_clause` with 15 and `unlisted_effect` with 16.
+Four more judges scored the old messages. Expected vs result: both >= 22 and old <= 10
+-> 24 and 24 (were 6 and 10); other 28 mean within 1.0, max move <= 4 -> 21.9 vs 22.0
+(max move 3); 4/4 repairs new and <= 2/4 old -> 4/4 and 2/4; within 1.5 of clear ->
+tied. `ended_arm` also repaired with the old message and with none; old `ungrouped_arm`
+led both repairers to add `/ diverge`, leaving `nil` outside `match`. A wider test
+stripped parentheses across [383 generated programs](../../lyren/syntax/ungrouped.md#arms-of-several-steps)
+and 74 repo sites. Next: `untyped_input` (10), `outer_clause` (15), `unlisted_effect` (16).
 
 ## Round 15, 26 December 2026
 
-`untyped_input` is gone. Its mistake was the `n` in `numbers |> option.map (| n -> n + 1)`,
-and the compiler accepts that now, since the last argument of a call may
-[tell the type](../../lyren/elaborate/declarations.md) of such an input. An input that
-nothing tells still needs a type, and what the compiler says about one is new.
-`untyped_function` stands for it, with `| o -> o.price * o.count` in a function without a
-type. No session recorded this one, so nine cases come from sessions now.
+Removed `untyped_input` because `numbers |> option.map (| n -> n + 1)` is now accepted
+([last argument supplies type](../../lyren/elaborate/declarations.md)). Added synthetic
+`untyped_function` (`| o -> o.price * o.count` in an untyped function; 9 session cases
+remain): `Not checked yet: unsupported binder` -> `Nothing before o tells its type.
+Write (o : ref order)`.
 
-| Case | Before | Now |
-| --- | --- | --- |
-| untyped_function | `Not checked yet: unsupported binder` | `Nothing before o tells its type. Write (o : ref order)` |
+Two extra judges scored the old message and four repairers tried it. Expected vs result:
+>= 22 new and <= 12 old -> 22 vs 10; other 29 mean within 1.0, max move <= 4 -> 22.1 vs
+22.4 (max move 3); 2/2 new and <= 2/4 old repairs -> 2/2 new, 4/4 old (caret at `o`
+sufficed using neighbor types; 0/2 without message); within 1.5 of clear -> missed (22
+vs 24; both judges deducted 1 *truth* because `lyr check` labels uncheckable programs
+`warning` yet rejects them).
 
-Two more judges scored the old message, and four more repairers tried it. Expected,
-written down before:
-
-| Expected of the messages of the compiler | What happened |
-| --- | --- |
-| The case has 22 or more, and with the old message 12 or less | 22, after 10 |
-| The other 29 keep their mean within 1.0, and none moves by more than 4 | 22.1 after 22.4. None moved by more than 3 |
-| Both repairs work, and at most two of four with the old message | 2 of 2, but the old message had 4 of 4 |
-| It has at least the total of the clear message, less 1.5 | No, 22 of 24. Both judges took a point off *truth* |
-
-So here only the scores tell that the new message is better. All four repairers of the old
-one wrote the type of the function, which its two neighbors have too. The caret at `o`
-was enough for that. Without a message neither repair worked.
-
-Both judges gave the same reason for the lost point: the message is a `warning`, and yet
-the program is not accepted. `lyr check` calls everything that it cannot decide so.
-
-A wider test took the type off one input at a time in this repository. The compiler had
-answered 110 of them with `unsupported binder`. Now it accepts 14 as they are, and for 92
-the program is accepted once the message is followed. Three messages name another type
-than the program needs, and one shows no type to write. Without the whole type of a
-function there were 951: following the message leads to an accepted program for 679. Most
-of the others only get an example, as in `(n : u32)`, since nothing tells the type.
-
-Next: `outer_clause` with 14, then `unlisted_effect` with 17.
+Repo sweep dropping one parameter type: of 110 former `unsupported binder` cases, 14 now
+pass as-is, 92 pass after following the message, 3 name the wrong type, and 1 gives no
+type. Dropping full function types (951 cases): 679 pass by following the message (most
+others get an example like `(n : u32)`). Next: `outer_clause` (14), `unlisted_effect` (17).
 
 ## Round 16, 26 December 2026
 
-In `outer_clause` the last clause of a function stands behind a `match` without
-parentheses, so it is one more of its arms. The message says so now, and
-[which match](../../lyren/syntax/ungrouped.md#clauses-behind-a-match) needs them:
+In `outer_clause`, a function clause after an unparenthesized `match` parses as a match
+arm. Diagnostic now identifies [which match](../../lyren/syntax/ungrouped.md#clauses-behind-a-match):
 
-| | Message |
-| --- | --- |
-| Before | `Start this arm at column 5 or put the match above in parentheses` |
-| Judged in this round | `Only parentheses end a match, so this clause of sink reads as an arm of match xs[j - 1] > xs[j]. Write ( in front of that match and ) above this line` |
-| Now | `This clause of sink reads as an arm of match xs[j - 1] > xs[j], since no parentheses end it. Write ( in front of that match and ) above this line` |
+- Before: `Start this arm at column 5 or put the match above in parentheses`
+- Judged: `Only parentheses end a match, so this clause of sink reads as an arm of match xs[j - 1] > xs[j]. Write ( in front of that match and ) above this line`
+- Final: `This clause of sink reads as an arm of match xs[j - 1] > xs[j], since no parentheses end it. Write ( in front of that match and ) above this line`
 
-Two more judges scored the old message. Expected, written down before:
+Two extra judges scored the old message. Expected vs result: >= 22 new and <= 16 old ->
+22 new, 18 old (was 14 in R15); other 29 mean within 1.0, max move <= 4 -> 22.7 vs 22.4
+(max move 3); 4/4 repairs -> 4/4 (old had 6/6); within 1.5 of clear -> missed (22/24).
+One judge gave 0 *truth* (the other 2) because `;` also ends a `match`; after narrowing
+the wording to this `match`, two new judges gave 24/24 (>= 23 expected) and 4/4 repairs
+worked (tables above reflect the first six judges). Stripping parentheses at
+[41 repo places](../../lyren/syntax/ungrouped.md#clauses-behind-a-match): old column
+advice fixed 0/41, new message fixed 41/41.
 
-| Expected of the messages of the compiler | What happened |
-| --- | --- |
-| The case has 22 or more, and with the old message 16 or less | 22, but the old one had 18 from these two, after 14 in round 15 |
-| The other 29 keep their mean within 1.0, and none moves by more than 4 | 22.7 after 22.4. None moved by more than 3 |
-| All four repairs work | 4 of 4. The old message had 6 of 6 before, so the repairs show no gain |
-| It has at least the total of the clear message, less 1.5 | No, 22 of 24 |
-
-One judge gave the message a 0 for *truth*, the other one a 2: a `;` ends a `match` too,
-as the messages of two other cases say. That judge was right, so the message now tells of
-this `match` alone. Two new judges gave the last wording 24 of 24, with at least
-23 expected, and all four new repairs work. The tables above have the first six judges.
-
-A wider test took the parentheses off [41 places](../../lyren/syntax/ungrouped.md#clauses-behind-a-match)
-in this repository. The old advice about the column repaired none of them, and following
-the new message repairs all.
-
-Next: `unlisted_effect` with 17, then `owned_text`, `unseen_end` and `wrong_argument`
-with 20. It says `The body has an effect that its type does not name` and leaves out
-which one. The judges took a point each off *cause*, *place* and *action*, and one took
-both off *action*. The words for such an effect are there: `row_text` in
-[reasons.lyr](../../lyren/lsp/reasons.lyr) writes `Write / log behind the result type` if
-the checker also notes the type of the body. Here it only notes the written one,
-`slice u32 -> u32 -> () / log`, so the way to start is the
-[reason](../../lyren/elaborate/README.md#reasons) `row`.
+Next: `unlisted_effect` (17; `owned_text`, `unseen_end`, `wrong_argument` at 20). It
+says `The body has an effect that its type does not name` without naming which effect
+(-1 *cause*, -1 *place*, -3 *action*). `row_text` in
+[reasons.lyr](../../lyren/lsp/reasons.lyr) prints `Write / log behind the result type`
+when the checker also records body type; currently `row`
+([reason](../../lyren/elaborate/README.md#reasons)) records only the written
+`slice u32 -> u32 -> () / log`.
 
 ## Rounds 17 and 18, 30 December 2026
 
-These [three cases](README.md#run-just-the-review-cases) come from a
-[language review](https://gist.github.com/mizchi/f1089293fbd5214f082986dd8b902556).
-Round 17 used `afd0e3d731` on macOS arm64. Collection of the older cases stopped at
-`capital_type/repaired.lyr` with N42 for the missing import of `log`. Running
-`lyr exec --dialect full --interpret repaired.lyr` in each case on `da92338deb`
-gave N42 for all 30 older repairs. All three new repairs ran, with the same output
-under native execution. The tables above omit these two focused rounds.
+Three cases from a
+[language review](https://gist.github.com/mizchi/f1089293fbd5214f082986dd8b902556)
+([run instructions](README.md#run-just-the-review-cases)). Round 17 ran on `afd0e3d731`
+(macOS arm64). Older cases stopped at `capital_type/repaired.lyr` (N42, missing `log`
+import); on `da92338deb`, `lyr exec --dialect full --interpret repaired.lyr` gave N42
+for all 30 older repairs while all 3 new repairs matched native output. Summary tables
+above omit rounds 17 and 18.
 
-Each round used six new judges and four new repairers in separate contexts, at most
-three at a time. Each message got two scores and one repair attempt. A fourth attempt
-per program had no message. We held out `callback_effect` before scoring and kept the
-rubric fixed.
+Each round used 6 new judges and 4 new repairers (<= 3 at once; 2 scores and 1 repair
+per message, plus 1 no-message repair), holding out `callback_effect` with fixed rubric:
 
-| Case | Issue | Actual out of 24, 17 → 18 | Clear | Wrong | Repair with actual, 17 → 18 |
+| Case | Issue | Compiler (of 24), 17 -> 18 | Clear | Wrong | Compiler repair, 17 -> 18 |
 | --- | --- | ---: | ---: | ---: | --- |
-| [guarded_slice](cases/guarded_slice/) | [#8031](https://github.com/ubugeeei-prod/lyren/issues/8031) | 20 → 20 | 24 | 8 | repaired → detour |
-| [bitwise_or](cases/bitwise_or/) | [#8032](https://github.com/ubugeeei-prod/lyren/issues/8032) | 7 → 24 | 24 | 6 | broken → repaired |
-| [callback_effect](cases/callback_effect/) | [#8033](https://github.com/ubugeeei-prod/lyren/issues/8033) | 22 → 22 | 24 | 6 | repaired → repaired |
+| [guarded_slice](cases/guarded_slice/) | [#8031](https://github.com/ubugeeei-prod/lyren/issues/8031) | 20 -> 20 | 24 | 8 | repaired -> detour |
+| [bitwise_or](cases/bitwise_or/) | [#8032](https://github.com/ubugeeei-prod/lyren/issues/8032) | 7 -> 24 | 24 | 6 | broken -> repaired |
+| [callback_effect](cases/callback_effect/) | [#8033](https://github.com/ubugeeei-prod/lyren/issues/8033) | 22 -> 22 | 24 | 6 | repaired -> repaired |
 
-In round 17 we expected the two findings about a missing arrow and body to cost
-`bitwise_or` points for *focus*. Both judges gave it zero there. They differed on
-*cause* and *words* (Scott's pi 0.70 and 0.65 on the tune cases, one two-point
-difference). As expected, telling the reader to test a bound in a guard when one
-already exists lost points for *action*. The effect message fell two points short
-of the clear control even though it led to a repair.
+In round 17, two missing-arrow/body findings gave `bitwise_or` 0 *focus* and split
+*cause*/*words* (Scott's pi 0.70, 0.65 on tune; one 2-pt split). Asking for a guard when
+one existed cost `guarded_slice` *action*. `callback_effect` trailed clear by 2 despite
+working.
 
-Round 18 changed only the rendering of a final inline bar followed by a numeric
-pattern missing both arrow and body, in a separate compiler build. Both holes stayed
-in the tree. A single N2 pointed at the second bar in `| n -> n | 1`.
+Round 18 tested a separate prototype build emitting a single N2 at the second `|` of
+`| n -> n | 1` (keeping both tree holes, numeric operands only):
 
 > This | starts another clause. For bitwise OR, put the whole expression in
 > parentheses, as in (a | b)
 
-We expected at least 22, no two-point difference and a successful repair. All three
-held. The other two messages were byte-identical. The second repair of `guarded_slice`
-also printed the right output but removed the helper, so the tool counted a detour.
-In round 18 all pairs agreed on both sets. Scott's pi was 1.00 wherever defined.
-Each clear control beat its wrong control in both rounds. All six repairs with clear
-advice worked. With wrong advice four failed and two took a detour. No pair ranked
-a worse repair higher. This meets the stopping rule on just these three programs.
-
-[Round 17](repairs/17.tsv) and [round 18](repairs/18.tsv) each record 12 attempts.
-The table shows fresh attempts only. Replaying the same submissions on `da92338deb`
-with and without the prototype reproduced both reports. The prototype covers numeric
-operands only and is separate from the compiler in this checkout.
+Expected >= 22, no 2-pt split, and successful repair: all met. Other two messages were
+byte-identical (`guarded_slice` repair printed right output by removing the helper ->
+detour). Round 18 had 100% agreement (Scott's pi 1.00), every clear beat wrong, 6/6
+clear repaired, wrong had 4 broken + 2 detours, and no score/repair reversal (meeting
+the stopping rule on these three cases). [Round 17](repairs/17.tsv) and
+[round 18](repairs/18.tsv) log 12 fresh attempts each; replaying on `da92338deb` with
+and without the prototype reproduced both reports.
 
 ## Round 19, 30 December 2026
 
-At `5768e0636d` all 30 older reference programs stopped at N42. We added the core
-imports that `lyr fix` found in each repair to both files of the pair. That also
-works for a broken program the fixer cannot parse. All 60 written messages still
-point to the same source text and columns after adjusting the line numbers. The
-first diagnostic kept its wording on 29 of these cases.
+At `5768e0636d`, all 30 older reference programs hit N42; adding core imports from
+`lyr fix` to both files of each pair preserved all 60 written message targets/columns
+(after line adjustments) and 29/30 first diagnostics. In [owned_text](cases/owned_text/),
+unannotated text is now accepted, so we added `source : string` to keep the N30
+mismatch at `number` (`str` expected); both inferred and `source : str` print
+`area 1920` and `title untitled`, so scores are not directly comparable.
 
-In [owned_text](cases/owned_text/) the compiler now accepts the unannotated text.
-We kept the recorded mismatch by spelling out `source : string`. It gives N30
-at the call of `number`, which expects `str`. Both the inferred binding and the
-repair with `source : str` print `area 1920` and `title untitled`. This changes
-what the case tests about inference, so its scores are not directly comparable.
-
-Of the 33 broken programs, 31 were rejected and two were unsupported
-(`missing_argument` and `untyped_function`, N31). The interpreter ran all 33 repairs.
-Native runs matched 31 outputs. The native compiler stopped at N38 for
-`single_field` and `untyped_function`.
+Of 33 broken programs, 31 were rejected and 2 unsupported (`missing_argument`,
+`untyped_function`, N31). All 33 repairs ran in the interpreter; native matched 31
+(stopping at N38 on `single_field` and `untyped_function`).
 
 The [merged diagnostic](https://github.com/ubugeeei-prod/lyren/pull/8047) names
-`(n | 1)` in N2 but keeps N3. Before scoring, we expected at least 16 and less
-than 24 for `bitwise_or`, a successful repair, and totals within two points of
-20 for `guarded_slice` and 22 for `callback_effect`. We expected every clear
-message to beat its wrong control. The rubric and the split stayed fixed at
-22 tune cases and 11 held cases.
+`(n | 1)` in N2 while keeping N3. Expected: `bitwise_or` 16–23 and repaired,
+`guarded_slice` within 2 of 20, `callback_effect` within 2 of 22, all clear > wrong
+(22 tune, 11 held, fixed rubric):
 
-| Case | Round 17 | Round 18, prototype | Round 19, `5768e0636d` |
+| Case | Round 17 | Round 18 (prototype) | Round 19 (`5768e0636d`) |
 | --- | ---: | ---: | ---: |
 | `bitwise_or` | 7 | 24 | 18 |
 | `guarded_slice` | 20 | 20 | 20 |
 | `callback_effect` | 22 | 22 | 24 |
 
-Both judges gave full credit for the cause, place, action and words of `bitwise_or`.
-Both gave zero for *focus* because two findings remain. Both gave one for *truth*
-because the second asks for a body after an arrow that is absent. The other two
-messages were byte-identical across these rounds, so the change of two points for
-`callback_effect` shows how much the judges can differ. The 20 for `guarded_slice`
-predates [the new advice about boolean guards](https://github.com/ubugeeei-prod/lyren/pull/8069).
+For `bitwise_or`, both judges gave full marks on *cause*, *place*, *action*, *words*, 0
+on *focus* (two findings), and 1 on *truth* (N3 asks for a body after an absent arrow).
+Byte-identical `callback_effect` moved +2 (judge variance); `guarded_slice` (20) predates
+[#8069](https://github.com/ubugeeei-prod/lyren/pull/8069). Six judges agreed on 587/594
+pairs (agreement >= 0.88, no 2-pt split, every clear > wrong; compiler mean 22.6/24 with
+17 perfect scores). In `division`, `div n 2` works as written while `quot n 2` requires
+importing `quot` (otherwise N42; compiler offers both).
 
-The six new judges agreed on 587 of 594 pairs. Every clear message beat the
-wrong one. The compiler averaged 22.6 of 24, with 17 perfect scores. In `division`
-one judge flagged the second suggestion in the clear message. We checked both.
-`div n 2` works as written. `quot n 2` needs `quot` added to the arithmetic
-import or it gives N42. The compiler offers the same two alternatives.
-
-Four new repairers each saw every program once. The [132 fresh attempts](repairs/19.tsv)
-gave the following outcomes. A detour prints the right output with at least two
-more lines changed than the reference repair.
-
-| Message | Repaired | Detour | Broken |
-| --- | ---: | ---: | ---: |
-| None | 29 | 2 | 2 |
-| Wrong | 28 | 3 | 2 |
-| Compiler | 33 | 0 | 0 |
-| Clear | 33 | 0 | 0 |
-
-The repair of `bitwise_or` worked with the compiler message as expected. It also
-worked without a message. With only one attempt per condition and 31 correct
-outputs even without advice, the repairs alone tell little about the size of the
-improvement. In all ten pairs of scored messages where repair quality differed,
-the better repair had the higher score.
-
-The standard report includes 22 earlier attempts with matching digests from rounds
-17 and 18. It shows 13 such pairs, again with no reversal. Agreement reached at
-least 0.88 wherever defined, and no two scores were two points apart. This meets
-the [stopping rule](README.md#read-the-report) without changing the rubric.
+Four new repairers produced [132 fresh attempts](repairs/19.tsv) (detour = right output
+with >= 2 extra changed lines): none 29 repaired / 2 detour / 2 broken; wrong 28 / 3 /
+2; compiler 33 / 0 / 0; clear 33 / 0 / 0. `bitwise_or` repaired with compiler and with
+none. Better repairs scored higher in all 10 differing pairs (13 with 22 matching-digest
+R17–R18 attempts), meeting the [stopping rule](README.md#read-the-report).
 
 ## Round 20, 30 December 2026
 
-We collected all 33 round 19 cases with compilers built from `16f77e11a2` and
-`b6ab5b573a`, before and after [#8069](https://github.com/ubugeeei-prod/lyren/pull/8069).
-The 33 reference outputs matched. Only the message for
-[guarded_slice](cases/guarded_slice/) changed. At the same index, N30 replaced
-`Test it in a guard` with `A call returning bool gives no length bound. Write when
-1 < slice.len xs`.
+Collected all 33 round 19 cases on `16f77e11a2` and `b6ab5b573a` (before/after
+[#8069](https://github.com/ubugeeei-prod/lyren/pull/8069)). All 33 reference outputs
+matched; only [guarded_slice](cases/guarded_slice/) changed (N30 replaced
+`Test it in a guard` with `A call returning bool gives no length bound. Write when 1 <
+slice.len xs`).
 
-We scored the [three review cases](README.md#run-just-the-review-cases) twice.
-Each side had six new judges and four new repairers. The programs, packet order,
-rubric and held case (`callback_effect`) stayed fixed. We expected at least 22
-for the new message, a successful repair and no other changed diagnostic.
-
-| Compiler message out of 24 | Before | After |
-| --- | ---: | ---: |
-| `guarded_slice` | 20 | 24 |
-| `bitwise_or` | 18 | 18 |
-| `callback_effect` | 22 | 22 |
-
-The old advice asked for a guard where the reader had already written one.
-Both judges gave it 1 for *action* and 1 for *truth*. Both readers of the new
-message gave it 2 on both counts. The two repairers with the compiler message
-made the same edit, `when 1 < slice.len xs`. Both native and interpreted runs
-printed `42, 0, 0`. The score rose, but one attempt on each side shows no gain
-in repair success. A weaker guard, `when 1 ≤ slice.len xs`, still failed and
-kept the original diagnostic.
-
-The [24 attempts](repairs/20.tsv) list the 12 before the change first, followed
-by the 12 after it. Scoring each group separately gave the same repair outcomes.
-The better repair had the higher score in all six comparable pairs on each side.
-All clear messages beat the wrong ones. The only disagreement was on *place*
-for the wrong control of `bitwise_or` after the change. Five of six tune pairs
-agreed there, but Scott's pi was −0.09, below the 0.80 threshold. This small
-comparison does not establish agreement for the whole rubric.
+Scored the [three review cases](README.md#run-just-the-review-cases) twice (6 new judges
+and 4 new repairers per side, `callback_effect` held, fixed rubric). Expected >= 22,
+repaired, and no other change: `guarded_slice` 20 -> 24 (*action* and *truth* both 1 ->
+2 per judge), `bitwise_or` 18 -> 18, `callback_effect` 22 -> 22. Both compiler repairs
+wrote `when 1 < slice.len xs` and printed `42, 0, 0` (native and interpreted); weaker
+`when 1 ≤ slice.len xs` kept the original diagnostic. [24 attempts](repairs/20.tsv) (12
+before, 12 after) had identical repair outcomes, all clear > wrong, and 6/6 non-reversed
+comparable pairs per side. One *place* split on wrong `bitwise_or` after the change gave
+5/6 tune agreement (Scott's pi −0.09, < 0.80; sample too small to validate the rubric).
 
 ## Round 21, 30 December 2026
 
-For `| n -> n | 1`, N2 already explained why the bar starts a clause and
-suggested `(n | 1)`. N3 then asked for a body after an arrow the reader had
-never written. The [editor](../../lyren/lsp/README.md#sources-in-the-full-dialect)
-now reports N2 alone when it offers that hint. The parser still keeps both
-missing nodes. A written arrow with no body still gets N3, even in the next
-clause on the same line.
+For `| n -> n | 1`, the [editor](../../lyren/lsp/README.md#sources-in-the-full-dialect)
+now reports N2 alone when offering the `(n | 1)` hint; the parser keeps both holes, and
+a written arrow without a body still gets N3 (even in the next clause on the same line).
 
-We expected at least 22 for `bitwise_or`, full marks for *focus* and no other
-changed message. We collected all 33 cases before and after the change. Only
-`bitwise_or` changed, and all 33 reference outputs matched. The three review
-cases produced the same judge and repair packets before the change as after
-[#8069](https://github.com/ubugeeei-prod/lyren/pull/8069) in round 20. We used
-those scores as the baseline. Six new judges and four new repairers read the
-new packets with the same rubric and the same held case, `callback_effect`.
+Collected all 33 cases before/after: only `bitwise_or` changed, all 33 reference outputs
+matched, and pre-change packets matched round 20 post-[#8069](https://github.com/ubugeeei-prod/lyren/pull/8069)
+(used as baseline). Expected >= 22, full *focus*, no other change (6 new judges, 4 new
+repairers, `callback_effect` held): `bitwise_or` 18 -> 24 (*focus* 0 -> 2, *truth* 1 ->
+2 per judge), `guarded_slice` 24 -> 23, `callback_effect` 22 -> 22.
 
-| Compiler message out of 24 | Round 20 | Round 21 |
-| --- | ---: | ---: |
-| `bitwise_or` | 18 | 24 |
-| `guarded_slice` | 24 | 23 |
-| `callback_effect` | 22 | 22 |
-
-For `bitwise_or` both scores for *focus* rose from 0 to 2 and both for *truth*
-from 1 to 2. The repairer grouped the expression. Native and interpreted runs
-both printed `1, 7, 7`. The old message also led to a successful repair, so
-the [12 attempts](repairs/21.tsv) show no gain in repair success. All three
-repairs with compiler messages worked. Every clear message beat the wrong one.
-In all six pairs with different repair outcomes the better one scored higher.
-
-The only disagreement was on *truth* for the unchanged `guarded_slice` message.
-One judge questioned whether adding `/ fail bounds` alone would make a short
-packet fail given the fallback clause. Five of six tune pairs agreed on *truth*.
-Scott's pi was 0.69, below 0.80. This small round measures the change to the OR
-hint and leaves the rubric unchanged.
+Compiler repair grouped the expression and printed `1, 7, 7` (native and interpreted);
+since the old message also repaired, [12 attempts](repairs/21.tsv) show no repair-rate
+gain (3/3 compiler repaired, all clear > wrong, 6/6 non-reversed pairs). One *truth*
+split on unchanged `guarded_slice` (questioning `/ fail bounds` with the fallback clause)
+gave 5/6 tune agreement (Scott's pi 0.69, < 0.80).
 
 ## After round 21
 
 The predicate in the original [guarded slice](cases/guarded_slice/) now
-[proves the bound](../../lyren/elaborate/slices.md#reading-a-slice-of-any-length).
-The new input tests for one byte before reading the second. Its repair
-changes the threshold inside the same helper. Keep the earlier scores with
-the original inputs. They cannot serve as a baseline for this new case.
+[proves the bound](../../lyren/elaborate/slices.md#reading-a-slice-of-any-length). The
+new input tests for one byte before reading the second, and its repair changes the
+threshold inside the same helper. Keep earlier scores with the original inputs; they
+cannot serve as a baseline for this new case.

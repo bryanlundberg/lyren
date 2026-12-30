@@ -1,231 +1,43 @@
 # Kept loans
 
-Ten files implement the part of
-[borrow checking](../.x/spec/26-destruction.md#borrow-checking) that
-follows a loan past the call that took it. [loans.lyr](loans.lyr) keeps the
-table of loans, [uses.lyr](uses.lyr) tells which of them a use of a place
-ends, [loan_types.lyr](loan_types.lyr) reads from the type of a callee which
-its result holds, [parts.lyr](parts.lyr) tells which part of a value a loan
-belongs to, [passing.lyr](passing.lyr) moves the loans of the arguments into
-the parts of a result, [stores.lyr](stores.lyr) tells which of them a call may
-put into a cell and [payloads.lyr](payloads.lyr) which its failure may carry,
-[lasting.lyr](lasting.lyr) and [lasting_ends.lyr](lasting_ends.lyr) tell how long an
-[owner without a name](#owners-without-a-name) lives, and [flow.lyr](flow.lyr) joins the
-states of names where paths meet.
-[rules.md](rules.md) states the loans of one call.
+Ten files implement post-call [borrow checking](../.x/spec/26-destruction.md#borrow-checking): [loans.lyr](loans.lyr) (loan table), [uses.lyr](uses.lyr) (loan invalidation), [loan_types.lyr](loan_types.lyr) (callee return loans), [parts.lyr](parts.lyr) (value parts), [passing.lyr](passing.lyr) (argument-to-result propagation), [stores.lyr](stores.lyr) (cell stores), [payloads.lyr](payloads.lyr) (failure loans), [lasting.lyr](lasting.lyr)/[lasting_ends.lyr](lasting_ends.lyr) ([unnamed owners](#owners-without-a-name)), and [flow.lyr](flow.lyr) (control-flow joins). Single-call loans are in [rules.md](rules.md).
 
 ## What keeps a loan
 
-A value may keep a loan past the call that took it, and the name it is
-bound to keeps it as long as the name is used. The declared type of the
-callee tells which loans the
-[result of a call](../.x/spec/26-destruction.md#loans-of-results-callbacks-and-failures)
-keeps. Loan origins follow the signature independently of the callee's body.
-In `bump (id x)`, [looking for the result](lent_numbers.lyr) of
-`id : a -> a` may be its first use. The checker visits that declaration
-before deciding whether `a` can be the exclusive loan that `bump` expects.
-A recursive use sees the signature already in progress. A local named
-`id` still takes precedence. See the
-[call cases](../.x/tests/ownership/places/origins.lyr).
+A binding retains any loans its value keeps until its last use. [Callee signatures](../.x/spec/26-destruction.md#loans-of-results-callbacks-and-failures) determine result loans independently of callee bodies (if `id : a -> a` is first seen in `bump (id x)`, [lent_numbers.lyr](lent_numbers.lyr) visits `id` first; recursive uses see the signature in progress; locals shadow; [origins.lyr](../.x/tests/ownership/places/origins.lyr)):
 
-- A type parameter holds what came in as that parameter. For
-  `first : a -> b -> a`, `v` in `let v := first (view x) (view y);` keeps the
-  loan of `x` and not that of `y`.
-- A loan of a named region holds what came in with that region. For
-  `left : ref {r} t -> ref t -> ref {r} t`, `left x y` keeps the loan of `x`.
-- A loan without a region holds every loan that came in, as `pick x y` does
-  for `pick : ref t -> ref t -> ref t`.
-- A function among the inputs passes on what it was given, so
-  `apply view (view x)` keeps the loan of `x` for `apply : (a -> b) -> a -> b`.
-- A result that holds no loan, as a number, keeps none.
+- **Type parameter**: keeps loans passed to that parameter (`first (view x) (view y)` keeps `x`).
+- **Named region**: keeps loans from inputs with that region (`left : ref {r} t -> ref t -> ref {r} t` keeps `x`).
+- **Unnamed loan**: keeps all input loans (`pick : ref t -> ref t -> ref t`).
+- **Function input**: forwards its arguments' loans (`apply view (view x)` keeps `x`).
+- **Loanless result** (e.g. number): keeps none.
 
-A result may be a `mut` as well. With
-`cell : mut r -> bool -> mut u32` and `let k := cell x true;` nobody else uses `x` until
-the last use of `k`: not `x.m`, no second `cell x false` and no write of `x`. A tuple, an
-option or a function value that holds `k` holds `x` in the same way.
+Exclusive results (`mut u32` from `cell : mut r -> bool -> mut u32`) lock `x` until the result's last use (including inside tuples, options, or closures). Patterns and aliases keep their part's loans; field loans cover only that field ([spans.lyr](spans.lyr)), so `swap p.x p.y`, writing `p.y`, or moving `p.y` coexist with a loan of `p.x` (except empty-range loans like `p.x[0..0]`, which are unsupported). Paths through a stored shared loan forward that loan; `ref (mut t)` lends the `mut` binding's own place.
 
-A name that a pattern binds keeps the loans of the part that it names, and
-another name for a value the same loans. A lent field is a loan of that part of
-the record that owns it, so `swap p.x p.y` and a write of `p.y` under a loan of
-`p.x` conflict with nothing, while `p`, `p.x` and what `p.x` lies in or holds do. Nor does
-a move of `p.y` out of a local `p`, unless the loan is one of no elements, as `p.x[0..0]`,
-which is unsupported there.
-[spans.lyr](spans.lyr) gives each path its part. A path through a field that holds
-a shared loan only passes that loan on. Where an input is a loan of a loan, as in
-`ref (mut t)`, a name of type `mut t` lends its own place and not what it
-lends itself.
+### Result regions and callbacks
 
-### The region of a result
+Signature regions instantiate per call ([region_calls.lyr](region_calls.lyr)). All arguments matching region `s` must share one caller region (otherwise, or if any lends a local place, the result fits no named region).
 
-The regions in a signature stand for any, and each call chooses them. With
-`last : ref {s} t -> ref {s} t` and `l : ref {r} t` the result of `last l` has the region
-`r`, so a function may give it as its own `ref {r} t`, see
-[region_calls.lyr](region_calls.lyr). All arguments of the region `s` have to be loans of
-one region of the caller, by the rule for callbacks below. Otherwise the result fits no
-named region: where they differ, and where one lends a place of this computation. An
-input that is a function tells its region, see below.
-
-An input may name `s` further inside its type. With
-`inside : option (ref {s} t) -> ref {s} t -> ref {s} t` the call `inside (some x) x` reads
-the region where the source builds the value, see [inner_regions.lyr](inner_regions.lyr):
-through `some`, `none`, `ok`, `err` and products down to names, and from there in the type
-of the name. That type has to name the region in an option, a result, a product, an array,
-a vec or a box. For any other argument, as the result of a call or a `match` written
-there, the region is not known, and a body that needs it is `unsupported region`.
-
-A call may also give a function that takes further loans of `s`. With
-`pick : ref {s} t -> ref {s} t -> ref {s} t` the function `pick y` holds a loan of `s`,
-so a later argument does not choose `s` anew. The type of `pick y` keeps what the
-arguments so far agree on, and `pick y x` and `let f := pick y; f x` mean the same: the
-result has the region `r` if `x` and `y` are both loans of `r`, and otherwise it fits no
-named region. The row names the state of every region that an argument was a loan of.
-Where such a function meets a type that would forget this, the check stops as
-`unsupported region`: a field of type `ref {z} t -> ref {z} t`, since a use of the field
-may choose any `z`, and two functions in one `match` or for one type letter that hold
-loans of different regions.
-The same holds for a function that took its loan inside another value, as
-`inside (some y)` with `inside : option (ref {s} t) -> ref {s} t -> ref {s} t` did.
-
-Such a function may be a callback, since the call chooses `z` there. With
-`thru : (ref {z} t -> ref {z} t) -> ref {z} t -> ref {z} t` the callback `pick y` tells
-the call that `z` is the region of `y`, as a loan of `y` itself would. So `thru (pick y) x`
-has the region `r` if `x` and `y` are both loans of `r`, and otherwise it fits no named
-region. Each arm of a `match` tells its own. A callback that holds no loan, as `same`,
-tells nothing, and `x` alone decides. A callback with an effect that holds a loan is
-`unsupported region`.
-
-A function may also pass on a callback that it was given. In
-
-```lyren
-let env.core.mem.(ref)
-
-let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t :=
-  | f x -> thru f x
-```
-
-`f` takes and gives loans of `r` alone, so `z` can only be `r`. The call chooses that
-before it checks an argument, see [chosen_regions.lyr](chosen_regions.lyr). Then every
-argument of `z` has to be a loan of `r`, one before `f` too, and the state of `z` in a row
-is that of `r`. So `f` may have effects here. The callback has to be the name of an input
-or a local.
-
-A function for loans of any region is also one for loans of `r`. So `last`, `pick x` and
-`thru (pick x)` have the type `ref {r} t -> ref {r} t` where a signature, a `let` or an
-input asks for it, if `x` is a loan of `r`. A type letter may stand for `ref {r} t` as
-well, as in `ap (pick x) x` with `ap : (a -> b) -> a -> b`. Two things keep their region.
-One that only the result names may be that of a call whose arguments did not agree. And
-what a cell, a vec or an exclusive loan holds stays as it is, also in the result of a
-closure: another name of that place would still offer the function for any region.
-
-The same functions may go through a type letter that stands for `ref {z} t -> ref {z} t`.
-In `(ap thru (pick x)) x` and `thru (last same (pick x)) x` the letter gets this type from
-`thru` or `same`, and `pick x` tells the call that `z` is `r`. In `(comp thru pick) x x`
-with `comp : (b -> c) -> (a -> b) -> a -> c`, `pick` is a function for the region of
-`thru`. This holds where the head and the arguments of the call are declared functions,
-calls of them, literals and names whose types leave no region open, see
-[letter_regions.lyr](letter_regions.lyr). In `ap (put v) (pick y)` with a cell `v` of
-functions the type of `put v` does not show the cell, so that is `unsupported region`.
-
-Generic calls share the parts of a type, so `grow (grow (pick y))` may name `s` more often
-than any program writes it. Each region is decided once for a call, and a shared part is
-changed once. So a long chain of such calls costs little more than a short one.
-
-A clause without a written result promises its callers only the regions that it takes
-itself. In `let give := | (y : ref t) -> last y` the result is a loan of the region of
-`last`, which says nothing about `y`. So its type is `ref t -> ref t`, and the result
-lends whatever went in. Where no input holds a loan, as in `| () -> pick y`, the type
-stays as it is, since the function value itself retains the loans.
+- **Nested regions** ([inner_regions.lyr](inner_regions.lyr)): `inside : option (ref {s} t) -> ref {s} t -> ref {s} t` reads `s` through syntactic `some`/`none`/`ok`/`err`/products down to typed names (containing `s` in option/result/product/array/vec/box); call or `match` args yield `unsupported region` when needed.
+- **Partial calls & callbacks**: `pick y` retains `y`'s region so `let f := pick y; f x` equals `pick y x`. Forgetting this (storing in a `ref {z} t -> ref {z} t` field, or joining different-region functions in `match`/type letter) gives `unsupported region`. Passed to `thru : (ref {z} t -> ref {z} t) -> ref {z} t -> ref {z} t`, `pick y` fixes `z` (arms tell their own; loanless `same` tells nothing; effectful loan-holding callbacks -> `unsupported region`). Passing an input/local callback `f : ref {r} t -> ref {r} t` to `thru f x` fixes `z = r` up front ([chosen_regions.lyr](chosen_regions.lyr), allowing effects).
+- **Subtyping & type letters**: region-polymorphic functions (`last`, `pick x`, `thru (pick x)`) fit `ref {r} t -> ref {r} t` and type letters (`ap (pick x) x`, `(ap thru (pick x)) x`, `(comp thru pick) x x` for declared calls/literals/closed names via [letter_regions.lyr](letter_regions.lyr); hidden cells like `ap (put v) (pick y)` -> `unsupported region`). Result-only regions and cell/vec/mut contents stay invariant. Shared type parts update once per call. Clauses without written results drop unpromised regions (`| (y : ref t) -> last y` becomes `ref t -> ref t`; loanless inputs like `| () -> pick y` keep theirs).
+- **Region-named callbacks**: `g : ref {r} t -> ref {r} t` accepts only loans of `r`, `mut {r} t` reborrowed as `ref` (not nested), and places/ranges whose last loan carries `r` (locals have none -> type error). Self-recursion refreshes signature regions except those fixed by a signature callback (and keeps result/row regions for nested options like `same : option (ref {s} t) -> option (ref {s} t)`; nested calls like `same (same x)` -> `unsupported region`).
 
 ### A field as the result
 
-A top-level function of one clause may leave its result out, as in
-`let name_of := | (p : ref person) -> p.name`. Then no type demands anything of the field,
-and [chapter 26](../.x/spec/26-destruction.md#field-projection-functions) decides by the
-field: one that copies is read, one of an own input moves, and any other behind a `ref` or
-a `mut` is lent for reading. So the result is a `ref (box u8)` here, also for a
-`mut person`, and the caller's `p` stays lent while it is in use. See
-[demands.lyr](demands.lyr) and its
-[cases](../.x/tests/ownership/projections/defaults.lyr).
-
-Such a field is unsupported in an arm of a match, in one of several clauses, in a local
-clause value, in `let n := p.name;` and as an argument for a type letter, since a type for
-it may come later. So is one whose type has a type parameter, one that stores a `mut` and
-the stage of a pipeline, as in `p |> .name`.
-
-### A callback that names a region
-
-An input such as `g : ref {r} t -> ref {r} t` takes loans of the region `r` alone.
-Otherwise the result would carry `r` while it lends what another region protects, and a
-caller could use it after the owner is gone. What counts depends on how the argument is
-lent, and anything else is a type error:
-
-- A loan of the same kind has to name `r`.
-- An exclusive loan that goes to a shared input, as in `g y` for `y : mut {r} t`, has to
-  name `r` as well. One inside another value never goes there, since it is lent for no
-  longer than that value.
-- A place, as in `g p.a`, needs `r` on the last loan on the way to it. So does a range,
-  and so does a place that holds a loan where the input asks for that loan's place. A
-  place of this computation has no such loan and ends with it.
-
-A function that calls itself chooses the regions of its signature anew, as any caller
-does. So `run : ref {r} t -> u32 -> u32` may lend a place of its body to `run near 3`,
-and the result of `run k h` has the region of `k`. A region that a callback of the
-signature names stays the same in such a call, since the callback at hand takes loans of
-that region alone.
-
-A result may hold its loan inside too. With
-`same : option (ref {s} t) -> option (ref {s} t)` and a name `x : option (ref {r} t)` the
-result of `same x` has the region `r`. The checker does not know that of `same (same x)`,
-since its argument is a call. A body whose signature asks for it is `unsupported region`
-there. In a call of the function itself such a region stays that of the signature if the
-result or a row names it, so `run h (n - 1)` may give its own option on.
+A top-level single-clause function omitting its result type (`let name_of := | (p : ref person) -> p.name`) follows [chapter 26](../.x/spec/26-destruction.md#field-projection-functions): copyable fields read, owned fields move, non-copyable fields behind `ref`/`mut` return a shared `ref` keeping `p` lent ([demands.lyr](demands.lyr), [defaults.lyr](../.x/tests/ownership/projections/defaults.lyr)). Unsupported in match arms, multi-clause fns, local closures, `let n := p.name;`, type-letter args, parameterized/stored-`mut` fields, and pipelines (`p |> .name`).
 
 ## Functions and futures
 
-A partial application retains the loans it was given, a clause value those
-of the places that its body lends, and a future those until it ends or is
-dropped. A place that the body also consumes belongs to the clause value,
-which then retains no loan of it. If the body only reads a part that copies,
-as in `| () : u32 -> v.count` or `| () : u32 -> v[0]`, the value lends `v`
-while `v` is in scope and leaves with a copy of the part.
+Partial applications retain given loans; closures retain captured loans; futures retain loans until awaited or dropped. Consuming a captured place transfers ownership instead of lending; reading a copyable part (`v.count`, `v[0]`) borrows `v` while in scope and leaves with a copy.
 
-A clause value may run again, so a name that its body uses must keep its loans
-through the whole body. For `let v := view x;` the value `| () -> size v + edit x` is
-an ownership error at `x`, since the second call would use `v` after the first one
-took `x`. So it is if another arm of the body uses `v`, and for
-`future (size v + shut x)`, which takes `x` along while `v` borrows it. A body may
-lend `x` itself in turn, as in `| () -> size x + edit x`.
-
-What a call of a clause value or an await gives is another matter: it holds
-only the loans of the body's value. For
-`after : u32 -> ref {r} t -> ref {r} t` and
-`let f := | () -> after (size x) y;` the name `f` retains the loans of `x`
-and `y`, and `v` in `let v := f ();` keeps that of `y` alone. The same holds
-if `f` is a future and `v` is `f.await`, which is a new value and no part of
-`f`. If `v` is a function whose calls give a future, in a pair or alone, the
-type does not tell which loans that future owes, so `v` keeps those of `f`.
-
-`join (f, g)` retains the loans of both futures and gives each result with
-its own loans in its own component. `race (f, g)` retains the loans of both
-and gives a result with those of either. A task keeps the loans of the future
-that it runs, and its await, `join` and `race` treat them in the same way.
-
-A function that gives an exclusive loan of what it captured needs its
-environment alone for each call, by
-[chapter 28](../.x/spec/28-computation.md#functions). So what a call of it gives
-borrows the function too. After `let f := edit x;` the results of `f 1` and `f 2`
-are never in use at once, but `f 2` may follow the last use of `f 1`. A function
-owns nothing, so what its last call gave may outlive it.
-
-The same holds for a function that changes what it captured, as
-`| () -> bump x`. Another name for it, an argument, a function and a future that
-use it borrow it exclusively. So after `let a := future (f ());` the use of `f` in
-`let b := future (f ());` ends the loan of `a`, and `both f f` is an ownership error.
+- **Re-entry**: because closures may run multiple times, captured loans must survive the whole body (`| () -> size v + edit x` is an ownership error at `x`, as is `future (size v + shut x)`; sequential `| () -> size x + edit x` is fine).
+- **Call/await results**: calling a closure or awaiting a future keeps only the body result's loans (unless the result holds a function returning a future, which keeps the outer loans). `join (f, g)` keeps each child's loans in its component; `race (f, g)` unions both; tasks match their futures.
+- **Exclusive capture**: functions returning an exclusive loan of captures or mutating captures (`| () -> bump x`) borrow themselves exclusively per call ([chapter 28](../.x/spec/28-computation.md#functions)): results cannot overlap (`both f f` and concurrent `future (f ())` fail), though sequential calls and outliving the function work.
 
 ### Tasks that nobody awaits
 
-A scope may run a task until it ends, after the names of its body are gone. So
-where a task is dropped, its scope takes over its loans:
+A dropped task (`_`, statement, pattern, unawaited path) transfers its loans to its enclosing `scope`, which may run it past body locals:
 
 ```lyren full
 let env.s0.mem.(size)
@@ -237,47 +49,17 @@ let main :=
     3
 ```
 
-- `_`, a step, a pattern and the end of a name on a path that does not await it
-  drop a task. A loan of a name of the scope's body is an ownership error there.
-- A task that only reads a number, or another part that copies, has a loan of that place
-  as well. After `let _ := spawn (future (w + 1));` a write of `w` in the scope is an
-  ownership error, since the task may run before it or after it. The task leaves `w` with
-  a copy, so `w` may be a name of the body and end before the scope.
-- A failure in an `attempt` inside the scope drops the tasks made in it, while
-  the scope goes on. A call that may fail is such a place too. A failure that
-  leaves the scope cancels its tasks.
-- A place around the scope stays lent until the scope ends, so moving that place
-  or writing to it in the scope is an ownership error. The same holds for what a `mut`
-  input lends, so two such tasks may not both change it. A task that one arm drops
-  matters after the match and not in the other arms. After a failure that an
-  `attempt` in the scope handles, or beside an arm that fails, such a use is
-  unsupported.
-- `next` ends a turn of a [loop](updates.md#loop-headers) and drops the tasks that the
-  names of the turn have. A task that a turn dropped may still run in the turns after it.
-- What `join`, `race` or a product makes of tasks of several scopes leaves each task
-  to its own scope where it is dropped. The type does not say which of them has a
-  loan, so a loan that matters to the outermost scope is unsupported there.
-- A task whose arena ends in the body is unsupported, see
-  [regions](regions.md), and so is a pending future beside a call that may fail
-  in such an `attempt`, as in `(future (size h), box 1)`.
+- Borrowing a scope-body local is an ownership error on drop; even reading a copyable local (`w + 1`) conflicts with writing `w` in the scope (while letting `w` end before the scope).
+- Failures inside an inner `attempt` (or failing calls) drop tasks made there while the scope continues; scope-exiting failures cancel tasks. Outer places and `mut` inputs stay lent until scope end; single-arm drops apply after the match; uses after handled inner failures or beside failing arms are unsupported.
+- `next` in a [loop](updates.md#loop-headers) drops turn tasks (which may run in later turns). Multi-scope `join`/`race`/products dropping loans needed by the outermost scope, tasks with body-ending [arenas](regions.md), and pending futures beside failing calls in an `attempt` are unsupported.
 
-## Elements
+## Elements and bit fields
 
-A loan is of a whole place or of a range of its elements. `view xs[1]` lends one
-element of `xs` and `xs[0..2]` two, and a use of other elements meets neither. An
-index or a bound that is no numeral stands for every element, and an empty range
-for none. A field behind an index is that field of these elements, so `xs[i].x` meets
-`xs[1]` and `xs[1].x` but not `xs[1].y`. A copy keeps the range that was taken, and a slice of a slice borrows
-from the first one and keeps its loan too. See [slices](slices.md). The loans
-that the elements themselves hold are one [part](#parts).
+Loans cover whole places or element ranges (`xs[1]`, `xs[0..2]`; non-numeral bounds cover all elements; empty ranges cover none; `xs[i].x` conflicts with `xs[1]`/`xs[1].x` but not `xs[1].y`). Copies and sub-slices preserve loans ([slices.md](slices.md)); loans inside elements form one [part](#parts).
 
 ### Fields of one byte
 
-A [bit field](../.x/spec/24-layout.md#explicit-layouts) of a packed record may share a
-byte with its neighbors, and a write of it reads and writes the whole byte. For one
-computation they are still places of their own: after `let f := | () -> (w[0].red := 9);`
-a write of `w[0].green` leaves `f` as it is. A task runs beside others, so what `spawn`
-takes of a bit field grows to the bytes with a bit of it:
+Packed [bit fields](../.x/spec/24-layout.md#explicit-layouts) share bytes on read-modify-write. Within one computation (and single-worker `join`/`race`, [chapter 29](../.x/spec/29-concurrency.md#workers)), fields stay disjoint; across `spawn`, a bit-field loan expands to every byte it touches ([bit_fields.lyr](bit_fields.lyr)):
 
 ```lyren
 let x := spawn (future (w[0].red   := 9; u32 1))
@@ -285,283 +67,50 @@ let x := spawn (future (w[0].red   := 9; u32 1))
 let y := spawn (future (w[0].green := 9; u32 2))
 ```
 
-- For `(red : u5, green : u6, blue : u5)` the second write is an ownership error, since
-  `green` starts in the byte of `red`. With `blue` in place of `green` it is none.
-- The scope runs beside its tasks. So before `x.await` a read or a write of
-  `w[0].green` in the scope is an ownership error too. Two reads never meet.
-- A loan from before the spawn meets these bytes too, as that of a function that writes
-  `w[0].green` and is called while the task may run.
-- It does not matter how the future came to the loan: from its own body, from a
-  function that it calls or from a future with a name of its own.
-- The futures of a `join` or a `race` run on [one worker](../.x/spec/29-concurrency.md#workers),
-  so there the fields stay apart.
-
-In a record with a bit field each bit has numbers of its own in the table of loans, so
-the bytes follow from the numbers of the loan. See [bit_fields.lyr](bit_fields.lyr).
+For `(red : u5, green : u6, blue : u5)`, writing `green` (same byte as `red`) is an ownership error (both across tasks and with the enclosing scope before `x.await`, or via prior closures/helpers); writing `blue` is allowed, and concurrent reads never conflict.
 
 ## Parts
 
-The components of a product, the fields of a record and what `ok` and `err`
-carry keep their loans apart, and so do the parts of a part. A pattern, a
-selection and `x?` take only the loans of the part that they take out. So in
-`match (view x, view y) with | (v, w) -> …` the name `v` keeps the loan of
-`x` alone, and `x?` raises only what the error keeps. If a single part of a
-type may hold a loan, that part keeps every loan of the value, wherever the
-value came from. The elements of an array are one part, since an index may
-select any of them, so `xs[0]` of `[view x, view y]` keeps both loans.
-
-In the result of a call each part holds what its own type leaves room for.
-For `swap : (a, b) -> (b, a)` the first part of `swap (view x, view y)`
-keeps the loan of `y` alone. For `twin : ref t -> ref t -> (ref t, ref t)`
-both parts of `twin x y` may hold either loan, so the use of either one
-after `shut y` is an error.
-
-A use of a name is a use of every part. After `let p := (view x, view y);`
-and `shut y`, matching on `p` is an error at `shut y`, and so is `p.left`
-for a record, whichever part the code goes on with.
+Product components, record fields, and `ok`/`err` payloads keep loans separate recursively; patterns, projections, and `x?` extract only their part's loans (array elements form one part; single-loan-part types keep all loans). In call results, each part keeps what its type admits (`swap (view x, view y)` separates `x` and `y`; `twin : ref t -> ref t -> (ref t, ref t)` merges both). Using a whole name (`match p`, `p.left`) uses all its parts.
 
 ## What a call stores
 
-A call with the effect `state` may put a loan into storage that another
-argument lends: a cell behind any loan, or what a `mut` input lends. The
-declared type of the callee tells which, as it does for a result. What came in
-as the same type parameter or with the same named region may go there. So
-`put c (view x)` may store the loan of `x` in `c` for
-`put : ref {r} (cell a) -> a -> () / state r`. A function that a name declares
-with clauses stores nothing else, since the check of its body refuses that: a
-loan type without a region has one of its own in each input. So in the body of
-`| (c : ref (cell (ref t))) (x : ref t) -> cell.set c x` the store is
-unsupported, and with `ref {q} t` in both inputs it is accepted. Any other
-callee, as `cell.set`, an input or the value of a local, may store every loan
-that comes in with it.
+Calls with `state` may store loans into a lent cell or `mut` input. Declared functions store only matching type parameters or named regions (`put : ref {r} (cell a) -> a -> () / state r`); unnamed input regions are distinct, so `| (c : ref (cell (ref t))) (x : ref t) -> cell.set c x` is unsupported unless both name `{q}`. Undeclared callees (`cell.set`, inputs, locals) may store any argument loan.
 
-- What borrows a place of this computation may not go behind a loan input:
-  `| (c : ref (cell (ref t))) (h : t) -> cell.set c (view h)` is an ownership
-  error, since the cell outlives `h`.
-- In a cell that this computation owns it would have to keep `h` in place, and
-  no name takes on a loan after it was bound yet. So there it is unsupported.
-- A loan that a caller gave may go into a cell that this computation owns.
-- The type of a function does not say what it captured. So a cell with room for
-  one may keep any loan that comes in with the call, also under a declared type:
-  `keep c (| () -> size h)` is unsupported for
-  `keep : ref (cell (() -> u32)) -> (() -> u32) -> () / state`.
-- The caller of `| (k : () -> u32) -> cell.set c k` does not see `c`, whether that is
-  a cell or a loan of one. A function that gives `| () -> cell.set c (| () -> size x)`
-  in a pair does not show that its input `x` goes into `c` later. Such a store is
-  unsupported in a unit that also calls, with the loan of a place of its own, a
-  function that may be this clause value or run it. That is any call with the
-  effect `state` whose callee is no declared function or takes a function that
-  writes, and any whose result holds a function or a future.
-- A function that waits for the rest of its inputs has no type that tells of
-  such a store. So `cell.set c` is unsupported for a cell with room for a loan.
-- `cell.get c` and `cell.replace c x` are unsupported for a cell with room for a loan.
-  `c` does not name the loans that went into it after it was bound, so what comes back
-  would have none of them. That is also why a loan or a function in a cell needs no
-  further check: nothing in this fragment takes one out. The exception is a cell that
-  a local of the computation names whose contents' loans can all be texts: that cell
-  takes on what `cell.set` and `cell.replace c x` put in, and what `cell.get` copies
-  out or the replace gives back keeps it (`cell_call` in [cells.lyr](cells.lyr),
-  [MEM.BORROW.610–628](../.x/tests/ownership/borrows/cell_texts.lyr)). `x` may itself
-  store a view in `c`, so the replace gives back what `c` keeps once `x` ran.
-  Behind a type parameter `a` of a `cell a` that is up to whoever uses the function: `a`
-  gets the [note](loanless.lyr) that it holds no loan, and
-  [a use that puts one there](../../tests/soundness/ownership/cell_of_letter_keeps_loan.lyr)
-  is unsupported `region`.
+- Storing a local borrow behind a loan input (`cell.set c (view h)`) is an ownership error; storing into an owned local cell is unsupported (caller loans into owned cells pass).
+- Cells with room for functions (`keep c (| () -> size h)`), hidden captured cells in units with potentially matching `state`/closure calls, partial `cell.set c`, and `cell.get`/`cell.replace` on loan-holding cells are unsupported — **except** owned local cells whose loans can only be texts, which track stored views across `set`/`replace`/`get` (`cell_call` in [cells.lyr](cells.lyr), [MEM.BORROW.610–628](../.x/tests/ownership/borrows/cell_texts.lyr)). Type parameter `a` in `cell a` gets a [loanless](loanless.lyr) note ([cell_of_letter_keeps_loan](../../tests/soundness/ownership/cell_of_letter_keeps_loan.lyr) -> `unsupported region`).
 
-## When a loan ends
+## Loan endings and paths
 
-Moving the owner or lending it exclusively ends a shared loan of it, and
-any use of it ends an exclusive one. That use is accepted by itself. Only
-if a name that held the loan is used later is it an ownership error, at
-the use that ended the loan. So `let v := view x; shut x; size v` is
-rejected at `shut x`'s argument, and `let n := size v; shut x; n` is
-accepted, as chapter 26 keeps a loan live only while a later use may reach
-it. A value that no name holds yet is always used later, so
-`after (view x) (shut x)` is rejected, and dropping a pending future uses
-its loans. So does dropping a function that owns one. Only a function that
-[runs once at most](calls.md) may, and its call ends the loans that it owes,
-unless the result may hold a future that owes them.
+Moving or exclusively lending an owner invalidates shared loans; any use invalidates exclusive loans. Errors report at the invalidating use only if a loan holder is used later (unassigned values and dropped pending futures or [once-at-most closures](calls.md) always count as used). Guards invalidate loans for all later arms; arm bodies are mutually exclusive. Values and raised errors cannot leave a scope/clause/sequence with a loan of local bindings or computed temporaries.
 
-A guard runs before the later arms are tried, so a loan that it ends is ended for
-all of them. After `match mut xs[0..2] with` no arm may bind the slice below a
-guard that reads `xs[0]`. Only one arm runs its body, which ends nothing for
-another arm.
-
-A value may not leave a clause, an arm, a clause value or a sequence with a
-loan of what is bound there: `keep : t -> ref t` with the body `view h` is
-an ownership error at `view h`. Neither may a value that `fail` or `x?`
-raises, of any type, up to the scope that handles it. Nor may either keep a
-loan of a number that was only computed, as in `same (n + 1)`. Such a
-temporary lasts until the body or the attempt scope around it ends, so a
-name may keep its loan until then.
-
-## Paths
-
-The state of a name is a set of facts, each true on some path to the code
-being checked: the name moved, it is still there, it lost a loan, or a
-future in it lost one that it owes. Paths that meet unite their facts. So a
-name may have moved in one arm and lost its loan in another, and a future
-that one arm awaits may still wait after the match.
-
-- Only a path that goes on joins the others. An arm that ends in `fail`
-  leaves no mark on the code after its match, and nothing after a failure
-  adds a verdict about loans.
-- The states at each `x?` and each call that may fail inside an attempt
-  scope join those at its end, since the failure goes on there. `fail` drops
-  what was bound since the scope began, with its pending futures.
-- The right operand of `∧` and `∨` runs on one of two paths.
-- A pattern `_` leaves its part in the subject. If the part may own a
-  pending future, the loans of that future last through the arm.
+Paths unite states (`moved`, `live`, `lost_loan`, `future_lost_loan`) at joins: diverging/failing arms do not join; failing calls inside `attempt` join at its end (`fail` drops scope bindings/futures); `∧`/`∨` right operands run conditionally; `_` leaves pending futures in the subject live through the arm.
 
 ## What a callback gives
 
-For `lend : (ref t -> a) -> a` the callback may get a loan of a local of `lend`. No type
-that `a` stands for can name the region of that loan, so the body of `lend` may end the
-local and still use the `a`. In return each use of `lend` shows that `a` holds no loan:
+In `lend : (ref t -> a) -> a`, the callback may receive a local loan that `a` cannot name, so uses must ensure `a` holds no loan:
 
-- **A call** of a declared function looks at all its inputs, whatever the call gives. So
-  `lend_use same (| r -> …)` for `lend_use : (ref t -> a) -> (a -> u32) -> u32` is
-  `unsupported region`, since `same` gives its `ref t` back and `lend_use` could read
-  it late. A type parameter of the function around may stand for `a`. The callback came
-  from an input of that function then, and whoever calls it is asked in turn. So is it
-  for `option b` and any other type whose loans are all in type parameters. What such a
-  callback gave keeps no loan of its argument, so
-  [a loop](../../tests/soundness/ownership/callback_result_option.lyr) may call it again.
-- **A value**, as `lend` in `(id lend)`, a field or an argument, may be called where only
-  its type is known. So `a` holds no loan and no function there, also as a type parameter
-  of the function around, which gets a [note](loanless.lyr) for its uses.
-- **A function without a name** has no declared uses, so its own callbacks ask where it
-  stands.
-- **A callback in data** asks as well: in an option, a result, a product, a record or
-  what another callback gives. The constructor of a declared sum is a function that takes
-  one. Where the use does not tell a part, as behind an unknown constructor, a callback
-  in it that could keep a loan is `unsupported region`.
-
-- **A callback that gets a function** or a future, as in `((() -> u32) -> a) -> a`, may
-  give that one back, and it may hold a loan of a local of `lend` that no type shows. So
-  `a` is no function and no future in a call. It may be a loan, since the callback got
-  none. A value asks for a type without either, as above.
-
-A callback that names its region, as in `(a -> ref {r} t -> a) -> a -> ref {r} t -> a`,
-lends only what came in with `r`, so `a` may hold it. A text has no such name, so
-`text.split` gives its parts to callbacks that keep no part. They copy it, or the
-function calls `text.cut` itself.
+- **Declared calls**: check all inputs (e.g. `lend_use same (| r -> ...)` -> `unsupported region`; outer type parameters propagate to callers, allowing [loops](../../tests/soundness/ownership/callback_result_option.lyr)).
+- **Values** (`id lend`, fields, args): `a` must hold neither loans nor functions ([loanless.lyr](loanless.lyr)). Unnamed closures check in place; callbacks in data/sums check recursively (unknown constructors -> `unsupported region`).
+- **Callbacks receiving functions/futures** (`((() -> u32) -> a) -> a`): `a` may hold a loan in a call, but no function or future (values forbid both).
+- **Region-named callbacks** (`(a -> ref {r} t -> a) -> ...`): `a` may hold `r`. Texts lack region names, so `text.split` forbids returning parts (copy or use `text.cut`).
 
 ## Owners without a name
 
-In `size (view (open 1))` the file ends after `size`, and in `let v := view (open 1);`
-with that `let`, by [chapter 26](../.x/spec/26-destruction.md#borrow-checking). The later
-stages know nothing of loans, so the checker tells them which owners live on:
+In `size (view (open 1))` or `let v := view (open 1);`, temporary owners live until their expression/`let` ends ([chapter 26](../.x/spec/26-destruction.md#borrow-checking)):
 
-1. A call that ends gives each owner that it borrowed the place `place_lasting`, if its
-   result may keep the loan. The row has the node of the owner.
-2. A use of the loan asks `lost_at`. `end_around` finds the expression where the owner
-   ends. If the use stands inside, the owner lives on. If it stands behind, that is the
-   error `brief`, which points at the owner. A body that gives such a loan and a turn that
-   sends one on are the same error.
-3. An owner that lives on gets a row among the resolutions of request `E`: its node, no
-   type and the expression plus one. Request `K` of the
-   [evaluator](../interpret/lasting.lyr) reads that as `let t := owner;` in front of the
-   expression, and the generator gets this tree. Coda keeps every such owner to the end
-   of its scope, which nobody can tell apart, since it takes no value whose drop prints.
+1. Calls whose result may keep a loan assign temporary owners `place_lasting` (tagged with the owner node).
+2. Loan uses check `lost_at` against `end_around`; uses past the end (or returned/loop-carried) reject with `brief` at the owner.
+3. Extended owners emit a resolution row in `E` (`node`, no type, `expr + 1`); evaluator request `K` ([lasting.lyr](../interpret/lasting.lyr)) lifts them to `let t := owner;` before the expression (passed to generator; Coda keeps them to scope end). Units with destructors and `ref (open 1)` emit rows immediately.
 
-Without a use nobody notices when an owner ends, unless its drop prints. So in a unit with
-a destructor each such owner gets its row as soon as the call has run. `ref (open 1)` is
-such a call too, but it runs nothing that could drop the file. So there each owner gets
-its row at once in any unit, and where that cannot be, the loan is unsupported.
-
-The new `let` runs before the rest of the expression. So whatever stands in front of the
-owner has to run as before: a numeral, a name that does not change or what another call
-gives and a `let` can hold, which then gets a row too. `comes_before` tells. If such a
-value has a loan of an owner without a name itself, as `view (open 1)` in `(view (open 1),
-size (view (open 2)))`, that owner gets its row before, see `keeps_lenders`. These uses
-stay unsupported:
-
-- one behind an operand for which the checker makes no name, as `xs[i]` in
-  `xs[i] + size (view (open 1))`
-- one of an owner that holds a loan or a function itself
-- one in a function, a future or a task that takes the loan with it, and one of a loan
-  that goes into a cell or a failure
-- one in an expression around which no `let` can stand, as a default or an element that
-  a proof is about
-- one inside an argument of a word that is no plain function, as in
-  `cell.set c (size (view (open 1)))`
-
-A field or an element behind the loan is copied at once, so `(view (open 1)).id` is no
-use that needs the row.
-
-Nothing that a body computed outlives it. So where a body surely gives a loan of an owner
-that ended with its call, that is rejected for ownership too, and a doubtful one is
-`unsupported region`.
+Earlier operands must still run first (`comes_before`, `keeps_lenders`). Unsupported: behind non-liftable operands (`xs[i] + size (view (open 1))`), owners holding loans/functions, loans captured by closures/futures/tasks/cells/failures, positions forbidding `let` (defaults, proof targets), and non-plain-function builtins (`cell.set c (size (view (open 1)))`). Immediate copies (`(view (open 1)).id`) need no row. Surely returning a temporary's loan rejects `ownership`; doubtful ones give `unsupported region`.
 
 ## Open parts
 
-These uses are `unsupported region`, and never accepted.
+The following produce `unsupported region` (never accepted):
 
-- Whether a function that a call gives, or a sum whose type does not show
-  it, keeps a loan, once the owner has changed or where the value outlives
-  the owner, as in `fail (make h)`.
-- Whether a function that gives a function, or a future that gives a future,
-  retains a loan itself or only what it gives does, once it gave that.
-- What a [callback gives](#what-a-callback-gives) as a type parameter, where it takes a
-  loan without a region and the parameter stands for a type that may hold it, as in
-  `with_handle (handle 1) view` for `with_handle : handle -> (ref handle -> b) -> b`.
-  The spec refuses it.
-- Some uses of an [owner without a name](#owners-without-a-name) after its call.
-- A call that may [store](#what-a-call-stores) a loan of a place of this
-  computation in a cell of it, or one that no type tells about.
-- Some calls whose failure may [carry a loan](rules.md) of
-  what it drops, where no type tells which.
-- Which part of the payload of a declared sum a loan belongs to, and which
-  part of a value from the fifth level or the 31st part on.
-- Which part of a value of type `f a` a loan belongs to, once `f` stands for
-  `result t`: the result of `keep r` for `keep : f a -> f a` holds the loans
-  of both parts of `r` as one.
-- Giving away a name whose type is not known yet, as `n` in
-  `let n := none; let r := view n; let p := n;`, once `r` is used after it.
-  That use copies `n` or moves it, as its type will tell.
+- Functions from calls or opaque sums keeping loans past mutation/scope (`fail (make h)`); whether higher-order functions/futures retain loans after returning one; [callbacks](#what-a-callback-gives) returning unregioned loans through type parameters (`with_handle (handle 1) view`); unsupported [unnamed owners](#owners-without-a-name); [storing](#what-a-call-stores) local borrows in local cells or untyped stores; unannotated [failure loans](rules.md); per-part loans in sum payloads, past depth 4 or part 30, or in `f a` for `f = result t`; moving an unsolved-type name while lent (`let n := none; let r := view n; let p := n;`); losing a loan on an unsolved type that resolves to hold loans.
 
-A name of a type that is not known yet may lose a loan before a use fixes
-that type. The type then tells: `counts o` with `o : option u32` uses no
-loan, and `reads o` with `o : option (ref t)` is `unsupported region`.
+Values of `f a` ([higher kinds](declarations.md#higher-kinds)) keep loans from `f` and `a` (brace args lend nothing). Partial-application locals retain their callee's signature (`let q := second (view x); q (view y)` keeps only `y`); functions from matches/fields/calls keep all type-compatible argument loans. Patterns on [lent fields](../.x/tests/ownership/borrows/lent_fields.lyr) (`match d.p with` for `d : mut outer`) copy copyable parts and give `unsupported pattern` for non-copyable bindings.
 
-A value of type `f a`, where `f` stands for a
-[constructor](declarations.md#higher-kinds), holds what came in as `f` or as
-`a`. So `lift map view (some (view x))` keeps the loan of `x` for
-`lift : ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> f b`, and
-`lift map size (some (view x))` of type `option u32` keeps none. Type
-arguments in braces lend nothing.
-
-A name keeps the declared type of the function that it holds, also after
-some arguments. So with `let q := second (view x);`, `q (view y)` keeps the
-loan of `y` and not that of `x`. A function that comes out of a match, a
-field or a call has only the type of this use, which may no longer tell two
-type parameters apart, so a call of it keeps the loans of each argument
-whose type fits its result.
-
-A pattern on a [field behind a loan](../.x/tests/ownership/borrows/lent_fields.lyr), as
-in `match d.p with` for `d : mut outer`, reads the field where it is. A name for a part
-that copies holds a copy, so an arm may write the field. A name for any other part would
-be a loan of it and is `unsupported pattern`.
-
-[MEM.BORROW](../.x/tests/ownership/borrows/locals.lyr) shows each case, with
-the [values](../.x/tests/ownership/borrows/values.lyr) that keep a loan, the
-[paths](../.x/tests/ownership/borrows/paths.lyr), the
-[results](../.x/tests/ownership/borrows/results.lyr) of calls, the
-[parts](../.x/tests/ownership/borrows/parts.lyr) of values, what the
-[elements](../.x/tests/ownership/borrows/elements.lyr) of arrays hold, what
-functions and futures [give](../.x/tests/ownership/borrows/given.lyr) and what
-their bodies [hold](../.x/tests/ownership/borrows/held.lyr) at once, what a
-[pattern](../.x/tests/ownership/borrows/shown.lyr) lends, who may use a
-function that [changes](../.x/tests/ownership/borrows/alone.lyr) something, the
-loans of [tasks](../.x/tests/ownership/borrows/tasks.lyr), also those that
-nobody [awaits](../.x/tests/ownership/borrows/drops.lyr) and what these [read or
-change](../.x/tests/ownership/borrows/left_tasks.lyr), the parts that a call
-[passes on](../.x/tests/ownership/borrows/passed.lyr), what may leave their
-[bodies](../.x/tests/ownership/borrows/bodies.lyr), and the loans of
-[slices](../.x/tests/ownership/borrows/slices.lyr), of [parts of
-elements](../.x/tests/ownership/borrows/places.lyr) and of the elements that a
-[call](../.x/tests/ownership/borrows/slice_calls.lyr) takes. The
-[stores](../.x/tests/ownership/borrows/stores.lyr) are those of a call that may
-put a loan into a cell, and [others](../.x/tests/ownership/borrows/keepers.lyr)
-put a function there that lends something.
+Cases: [locals](../.x/tests/ownership/borrows/locals.lyr), [values](../.x/tests/ownership/borrows/values.lyr), [paths](../.x/tests/ownership/borrows/paths.lyr), [results](../.x/tests/ownership/borrows/results.lyr), [parts](../.x/tests/ownership/borrows/parts.lyr), [elements](../.x/tests/ownership/borrows/elements.lyr), [given](../.x/tests/ownership/borrows/given.lyr), [held](../.x/tests/ownership/borrows/held.lyr), [shown](../.x/tests/ownership/borrows/shown.lyr), [alone](../.x/tests/ownership/borrows/alone.lyr), [tasks](../.x/tests/ownership/borrows/tasks.lyr), [drops](../.x/tests/ownership/borrows/drops.lyr), [left_tasks](../.x/tests/ownership/borrows/left_tasks.lyr), [passed](../.x/tests/ownership/borrows/passed.lyr), [bodies](../.x/tests/ownership/borrows/bodies.lyr), [slices](../.x/tests/ownership/borrows/slices.lyr), [places](../.x/tests/ownership/borrows/places.lyr), [slice_calls](../.x/tests/ownership/borrows/slice_calls.lyr), [stores](../.x/tests/ownership/borrows/stores.lyr), [keepers](../.x/tests/ownership/borrows/keepers.lyr).

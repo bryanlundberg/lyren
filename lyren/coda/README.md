@@ -1,20 +1,6 @@
 # Checked next-dialect terms in Coda
 
-This filter (`next_coda`) lowers a checked module of the next dialect directly to a module
-of [Coda](../../coda/graph/README.md) in [Wire v2](../../coda/graph/wire.md), without
-passing through S0 or B0.
-
-Like [`next_module`](../modules/README.md), it reads the marked image produced by
-request `M` of [`lsp_check`](../elaborate/README.md) followed by the tree image
-from `lsp_parse` (request `I`, or `J` for [JSPI](../build/web/jspi.md#coda)).
-Settle type, coverage and proof checks with `lsp_settle` first.
-
-For a unit with `comptime`, the native driver uses the same marks from `M`
-and the [valued tree](../interpret/stages.md) from request `K` of `next_run`.
-The original group keeps its type mark. The appended literal has none.
-[numerals.lyr](numerals.lyr) accepts a checked `u64` group containing a
-number, with or without the `u64` prefix. Other staged values still go
-through the generator when this filter refuses them.
+`next_coda` lowers a checked next-dialect module directly to [Coda](../../coda/graph/README.md) [Wire v2](../../coda/graph/wire.md) without S0 or B0. Like [`next_module`](../modules/README.md), it reads request `M` from [`lsp_check`](../elaborate/README.md) followed by the tree image from `lsp_parse` (`I`, or `J` for [JSPI](../build/web/jspi.md#coda)), after `lsp_settle` settles type, coverage, and proof checks. For `comptime` units, the native driver passes `M` marks plus the [valued tree](../interpret/stages.md) from `next_run` request `K` (original group keeps its mark, appended literal has none; [numerals.lyr](numerals.lyr) accepts checked `u64` groups with or without `u64` prefix; other staged values fall back to the generator).
 
 ```bash
 printf I | cat - module.lyr > request && lsp_parse < request > tree
@@ -25,61 +11,22 @@ printf P | cat - marked tree | next_coda > program.cw
 coda_dis < module.cw
 ```
 
-`//coda/graph:coda_dis` prints such a module as [text](../../coda/graph/dis.md).
+`//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
-When stdin starts with `'P'` (Program mode), `next_coda` requires a root `main`
-function of `()` returning a printable value type or an
-[exit](../.x/spec/30-execution.md#program-entry), renames the user's `main`
-internally, and emits only `"main"` (`() -> ()`) as the module's export:
+With leading `'P'` (Program mode), `next_coda` requires a root `main : () -> T`, renames user `main` internally, and exports only `"main"` (`() -> ()`):
 
-- A normal printable result writes `value <result>\n` to stdout via
-  `write` actions and decimal-printing helpers, matching `lyr exec`. An array prints in
-  a loop, and the generated wrapper gives `main` the room for its elements, in a result
-  or a failure.
-- An `exit` result calls the F0 process service `rt_exit` (`start exit`)
-  with `0` (`success`) or the `u8` status (`failure code`), without printing a
-  value or asking for `memory`.
-- A `main` with catchable failures (including prelude failures `zero_divisor`,
-  `invalid_shift`, `bounds`, `out_of_range`, `oom`, and printable user failures)
-  writes `main failed with <value>\n` to stderr via `send` on stream 2
-  (preserving order behind `write`) and ends with `stop 1`.
-- A `main` with `io` can write to both streams and read its arguments, see
-  [host.md](host.md).
+* Printable value: writes `value <result>\n` to stdout via `write` and decimal helpers matching `lyr exec` (arrays print in a loop with caller-supplied room in results or failures).
+* [Exit](../.x/spec/30-execution.md#program-entry): calls F0 `rt_exit` (`start exit`) with `0` (`success`) or `u8` status (`failure code`), without printing or requesting `"memory"`.
+* Catchable failures (`zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, printable user failures): writes `main failed with <value>\n` to stderr via `send` on stream 2 (ordered after `write`) and ends with `stop 1`.
+* `io`: writes both streams and reads args ([host.md](host.md)).
 
-Any missing or non-unit entry, or non-printable result or failure payload,
-refuses with `unsupported entry@<offset>`. Bare `fail` or
-unsupported effect families refuse with `unsupported effects@<offset>`. A unit whose
-cells, arrays, slices, `mut` places and closures all lie in frames runs directly, with
-`enter`, `room` and `leave`. Boxes and
-vecs come from a heap behind the frames and go back to it when their owner ends, see
-[requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
-a heap, so a program can read, compare, log and give it.
-Behind the `P` the input may have an `E` for a program that runs on Linux x86-64, an `M` for
-one on [macOS](host.md#what-a-failed-write-reports), or an `I` or a `J` for a [command of
-WASI](command.md), and then one byte from 1 to 64, the pages of the memory; without it a
-program with such a heap has 4096, and one for WASI 1,023. With an `E` or an `M` a program can
-[read files and its input](files.md#a-program-for-a-processor).
-Recursive drop can use unbounded stack. Programs refuse recursive boxes and vecs.
-Libraries never free them. See [owner cycles](owner_cycles.lyr). Programs refuse
-the bump heap (recursive sums, atomics, escaping closures) with
-`unsupported memory@<offset>`. For a recursion beside frames that is no tail call they
-answer `unsupported recursion@<offset>`, and an `R` behind the `P` and its `M` lets it
-through, see [recursion.md](recursion.md). Commands have neither limit.
+Missing/non-unit entry or non-printable result/failure refuses with `unsupported entry@<offset>`; bare `fail` or unsupported effect families refuse with `unsupported effects@<offset>`. Frame-only cells/arrays/slices/`mut`/closures run directly via `enter`/`room`/`leave`; boxes/vecs use a free-list heap behind frames ([requests.lyr](requests.lyr)); literals without holes go in start data. After `P`, an optional target tag (`E` = Linux x86-64, `M` = [macOS](host.md#what-a-failed-write-reports), `I`/`J` = [WASI command](command.md)) and 1-byte page count (`1..64`; defaults: 4,096 for native heap, 1,023 for WASI) select host support (`E`/`M` enable [file/stdin reads](files.md#a-program-for-a-processor)). Programs refuse recursive boxes/vecs (unbounded drop stack; libraries never free them; [owner_cycles.lyr](owner_cycles.lyr)), bump-heap constructs (recursive sums, atomics, escaping closures -> `unsupported memory@<offset>`), and non-tail recursion beside frames (`unsupported recursion@<offset>`, lifted by `R` after `P`/`M`; [recursion.md](recursion.md)); commands have neither limit.
 
-The flat 1 MiB bump heap traps silently after 262,143 one-word cells even if only
-one stays live. Program mode needs reclamation when the owner of a value ends, as
-in the S0 generator, and [typed refusal](../.x/spec/25-placement.md#backing-storage).
-Only the [host entry](../.x/spec/30-execution.md#program-entry) maps failure to exit.
-The designs for that are [storage, failures and instances](programs.md),
-[futures, handlers and workers](suspension.md) and
-[machine addresses, C and targets](hosts.md). The [coverage](coverage.md) says what
-they leave out of the language.
+The flat 1 MiB bump heap traps silently after 262,143 one-word cells regardless of liveness; Program mode requires owner-end reclamation and [typed refusal](../.x/spec/25-placement.md#backing-storage), with only [host entry](../.x/spec/30-execution.md#program-entry) mapping failure to exit. Design docs: [programs.md](programs.md) (storage/failures/instances), [suspension.md](suspension.md) (futures/handlers/workers), [hosts.md](hosts.md) (addresses/C/targets), [coverage.md](coverage.md).
 
 ## Native calls
 
-A native program can call an [infallible C function](../.x/spec/35-abi.md#foreign-functions)
-with fixed integer inputs and an integer result. Use `()` for no inputs or no
-result. For example, on Apple silicon this program prints 5.
+Native programs can call [infallible C functions](../.x/spec/35-abi.md#foreign-functions) taking fixed 8/16/32/64-bit integers (or `()`) and returning an integer (or `()`). Example on Apple silicon (prints `5`):
 
 ```lyren
 let env.core.num.(i32)
@@ -96,379 +43,118 @@ let main :=
   | () -> println "${c_abs (-5)}"
 ```
 
-For Linux x86-64 use `x86_64-linux-none` and `sysv64`. The
-[two-host example](../../tests/next/foreign/integers.lyr) uses a match on
-`env.target.name`, shared profiles and calls whose order matters. Run it with
-`lyr exec --dialect full --native tests/next/foreign/integers.lyr`.
-The driver links the system library on macOS. On Linux an object with C symbols
-needs the system `cc -no-pie` and the usual C startup files. A missing symbol
-fails at link time. Programs without such imports still produce standalone ELF.
-
-[The producer](c_imports.lyr) keeps the signedness of narrow integers at the
-[boundary](../../coda/system/README.md#functions-of-c). It admits the fixed
-8-, 16-, 32- and 64-bit integers, up to 128 inputs and 128 reachable imports.
-An import promises no callbacks and at most 32 KiB of C stack. Neither the
-linker nor the checker verifies the implementation of that promise. Name
-`unsafe` for calls with external effects. An unused declaration needs no matching
-arm. A call needs the environment of the build. Values that the compiler remakes
-at each use cannot reach these calls, even indirectly. The evaluator, generator,
-separate objects and WebAssembly do not support this path.
+On Linux x86-64 use `x86_64-linux-none` and `sysv64` ([integers.lyr](../../tests/next/foreign/integers.lyr), run via `lyr exec --dialect full --native tests/next/foreign/integers.lyr`). macOS links system libraries automatically; Linux objects with C symbols need `cc -no-pie` and C startup files (missing symbols fail at link time; programs without C imports stay standalone ELF). [c_imports.lyr](c_imports.lyr) preserves narrow-integer signedness at the [boundary](../../coda/system/README.md#functions-of-c), up to 128 inputs and 128 reachable imports. Imports assume (unchecked) no callbacks and `<= 32 KiB` C stack; mark external effects `unsafe`. Unused declarations need no matching arm; calls require the build environment and cannot be reached by remade values. Unsupported in evaluator, generator, separate objects, and Wasm.
 
 ## GPU library mode
 
-For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop),
-use `printf V | cat - marked tree | next_coda > module.gpu-input`
-after the same checks. Include [env.std.gpu](../std/next/gpu.lyr) in the
-linked sources. Only a public binding in the root module with a direct
-application of [gpu.offload](../std/next/gpu.md) to a named function in
-that module creates an entry. Linking resolves import aliases before
-[selection](gpu.lyr). Another module's `offload` has no such meaning.
-
-The function may be private. Its export has the descriptor's name.
-Helpers remain internal. No qualifying root gives `unsupported gpu kernel@0`.
-This mode also refuses two exports for the same function and unsupported
-targets such as anonymous functions.
-
-The result is one ASCII line `kernel name\n` per descriptor in source order
-followed by a regular Wire v2 library. Feed the whole result after an
-explicit [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop).
-Program mode binds each descriptor to its one-based position in that
-list. Programs and ordinary libraries emit only Wire. None of these
-modes starts a GPU.
+For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
 
 ## Wire v2
 
-The bytes are those that `//coda/graph:optimize` [writes](../../coda/graph/wire.md#the-way-back)
-for the same graph, without the optional names. `verify` has not seen the module here. The
-[literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so a literal takes
-no step of a run.
+Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-way-back) (no optional names; unverified by `verify`; inline operand literals cost 0 runtime steps). Limits: 4,095 functions, 512 signatures, 16,384 constants, 65,536 constant/type/function references (exceeding returns `limit steps`; modules within limits may still exceed the [reader](https://github.com/ubugeeei-prod/lyren/issues/3819)).
 
-A module can have 4,095 functions, 512 signatures, 16,384 constants and 65,536 places that
-name a constant, a type or a function. More answer `limit steps`. A module within these
-limits can still be too large for the
-[reader](https://github.com/ubugeeei-prod/lyren/issues/3819).
-
-[wire2_code.lyr](wire2_code.lyr) writes each function as soon as its records are complete.
-The numbers of constants, types and functions follow from the order of the whole tables,
-so a body leaves gaps for them until the last function is there.
-
-[wire2_write.lyr](wire2_write.lyr) appends the completed bodies after the
-originals. The ranges between gaps go through [a copy loop](output.lyr)
-for whole words, then up to three bytes, and the caller advances its
-cursor once per range. Only a missing byte sets the overflow flag. The
-final bodies must still leave room for the small sections.
-[Suite 75](../../tests/compiler/coda/next/pairs.lyr) has a module of 507 functions
-with 1,017 constants, most of whose numbers take two bytes.
-
-[Constant lookup](wire2.lyr) uses the high 15 bits of the hash for the
-first slot. When the halves of a 64-bit value change together, the sum
-of the low half and 31 times the high half can stay fixed. Mix in the
-high half again to choose an odd increment. On each collision, multiply
-the slot by five and add the increment modulo 32,768. This visits every
-slot before repeating. At most half are occupied. Check both halves
-and the type on a hit and keep the row number from the first insertion.
-
-[wire2_tables.lyr](wire2_tables.lyr) sorts row numbers for names, signatures of
-one height and constants. It takes an ascending or descending run at a time and
-reverses descending runs. A table already in either order needs one comparison
-per adjacent pair. Every run except a possible last singleton has at least two
-rows, so halving the bound on runs takes at most 13 splits for 16,384 rows.
-Each merge copies the left run into the first half of the constant hash table.
-All constants have been interned by then. The rows themselves stay in place.
-
-Names with the same initial byte use the first such name as a pivot. Store
-a key in the field that will hold the name number. Its four bytes, most
-significant first, are the initial byte, a rank and the first two bytes
-after the common prefix with the pivot, padded with zeros. For a prefix
-of length `n`, a name at or below the pivot gets rank `n`. A greater name
-gets `255 - n` since matching more of the pivot puts it earlier. Stop at
-125 matching bytes and give those names rank 125. Names that tie on the
-key share the first `n` bytes. Compare their original suffixes from there.
-For names and encoded types whole words only establish equality. The first
-unequal byte or the end of a shorter prefix decides the order.
+* [wire2_code.lyr](wire2_code.lyr) emits function bodies immediately with gaps for table indices; [wire2_write.lyr](wire2_write.lyr) appends patched bodies using [output.lyr](output.lyr) word-then-byte copies (only missing bytes set overflow; final bodies must leave room for small sections; [Suite 75](../../tests/compiler/coda/next/pairs.lyr) tests 507 functions and 1,017 constants).
+* [wire2.lyr](wire2.lyr) hashes constants using the high 15 bits for the initial slot, mixes the high half again for an odd increment, and probes `(slot * 5 + inc) mod 32768` (`<= 50%` load; checks both halves and type; keeps first row number).
+* [wire2_tables.lyr](wire2_tables.lyr) sorts name, same-height signature, and constant row indices via natural ascending/descending run merge (`<= 13` splits for 16,384 rows; left runs copy into the free first half of the constant hash table; rows stay in place). Names sharing an initial byte key off the first as pivot (`[first_byte, rank, next_2_bytes]` with rank `n` for `<= pivot` and `255 - n` for `> pivot`, capped at `n = 125`), falling back to suffix byte comparison on ties.
 
 ## World mode
 
-`printf W | cat - marked tree api.wit | next_coda` makes a module for a component whose
-[world](../build/next.md#components) is `api.wit`. The answer has two parts for
-[`compile_component`](../../coda/component/README.md#the-world-of-the-source), which reads
-`api.wit` between them. First comes a world with all that the source offers, then the
-module. [Worlds of a source](world.md) says what is offered and which functions stand around
-those of the source.
+`printf W | cat - marked tree api.wit | next_coda` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
 
 ## Refusals
 
-Any construct outside the supported fragment exits with status 1 and prints one
-refusal line (`unsupported <reason>@<offset>`) with no part of a module on stdout.
-
-A partial application is `unsupported memory` if it would hold a value made for a
-`ref`, `mut` or `slice` input, as in `add (box 40)`, which it may outlive, or an input
-that owns something, which nothing would drop. `lyr build` then uses the S0 generator
-where that takes the unit. Library mode has no other way.
-So is a loan of a [constant](constants.lyr) that has other words than one address, as a
-pair of an array and a number, if a second fill of its place would differ.
-A constant array has [a place that lasts](#lent-constants), so `sum table` may hold a
-loan of it. One without an array is a value made at the call, so `add five` is refused.
+Constructs outside the fragment exit with status `1` and one `unsupported <reason>@<offset>` line (empty stdout). Partial applications refuse with `unsupported memory` if they would capture a fresh `ref`/`mut`/`slice` value (`add (box 40)`), an owned resource nobody would drop, or a multi-word [constant](constants.lyr) loan whose re-fill would differ (`lyr build` falls back to S0 where supported; Library mode has no fallback). Constant arrays have [static places](#lent-constants) so `sum table` works, while `add five` refuses.
 
 ## Lent constants
 
-A program has an array of numbers as start data, if each one is written as a number.
-[tables.lyr](tables.lyr) puts its bytes among the texts, so a loan is an address and costs
-nothing. For any other constant array, and for all of a library, the first loan fills its
-place in static memory, and a word behind the array says so. A loop that reads a table then
-costs the same for any length. These are the retired instructions of 2,000,000 turns with `table[n & k]` on an Apple M5 Pro, for a table of
-`k + 1` words:
+In Program mode, numeric array literals live in start data via [tables.lyr](tables.lyr) (zero-cost address loan). Other constant arrays and all Library-mode constant arrays initialize once into static memory guarded by a trailing flag word (non-array constants such as records containing arrays remake per loan). Retired instructions for 2,000,000 `table[n & k]` iterations on Apple M5 Pro (`k + 1` words):
 
-| Words | A fill at each loan | One fill |
+| Words | Fill per loan | One fill |
 | ---: | ---: | ---: |
 | 4 | 64 M | 41 M |
 | 64 | 599 M | 40 M |
 | 256 | 2,139 M | 41 M |
 
-A constant of another type, as a record with an array, is made again at each loan.
-
 ## Supported fragment
 
-For a [range-restricted integer conversion](../.x/spec/30-execution.md#operation-preconditions)
-with a handler for `out_of_range`, [keep both halves](long_ints.lyr) of a
-128-bit operand until the check succeeds. Between signed types the discarded
-bits must all copy the new sign. Otherwise only nonnegative values fit, and
-all bits beyond the available magnitude must be zero.
+Range-restricted integer conversions ([spec](../.x/spec/30-execution.md#operation-preconditions)) with `out_of_range` handlers [keep both halves](long_ints.lyr) of 128-bit operands until checked (signed-to-signed requires discarded bits to match the new sign; otherwise nonnegative with zero upper bits).
 
-| Next dialect | Coda |
+| Next dialect | Coda lowering |
 | --- | --- |
-| `bool` | `i32` (`0` = `false`, `1` = `true`) |
-| `()` | zero words |
-| `u1`..`u32`, `fin n` | `i32`, zero-extended in high bits |
-| `i1`..`i32` | `i32`, sign-extended in high bits |
-| `u33`..`u64` | `i64`, zero-extended in high bits |
-| `i33`..`i64` | `i64`, sign-extended in high bits |
-| `u65`..`u128`, `i65`..`i128` | Two `i64`, the low half first, with zeros or the sign above the width. A packed layout refuses a field below 128 bits. A constant can be one of them or an array of them, not a record or a tuple that holds one. Both use [unsigned magnitude division](long_divide.lyr) for [the four rounding operations](../.x/spec/16-division.md). [Checked and saturating operations](long_bounded.lyr) include both halves in the overflow test. `~` flips both. `f32.round` and `f64.round` [take all 128 bits](long_float.lyr). |
-| `f32`, `f64` (strict `float 32`, `float 64`; literals, `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `f32.round` and `f64.round` on supported integers, `ieee.equal`, `bits.equal`, `bits.{u32,u64,f32,f64}`) | Coda [F1](../../coda/graph/floats.md) `f32` and `f64` (`const`, `fadd`/`fsub`/`fmul`/`fdiv`, `feq`/`flt`/`fle`, `from_u`/`from_s`, `bits`/`from_bits`); flat-memory loads/stores round-trip through `bits`/`from_bits`; Program mode formats finite, subnormal, `-0`, `inf`, `-inf`, and `nan` values matching `lyr exec`. `float 16`, `float 128`, `fast f32`/`fast f64`, and `fma` refuse cleanly |
-| `simd t n` for the integers of 8 to 64 bits, `f32` and `f64`, masks and direct comparisons of `simd.count_true` | As many `v128` as the lanes fill, with the [vector forms](../../coda/graph/vectors.md) of Coda, see [below](#vectors-of-lanes) |
-| Flat tuples and labeled products `(a, b)`, `(x := a, y := b)` | Concatenated words (multiple inputs/results) |
-| Records & `new t` (including constructor clauses `new t with \| ...`) | Flattened field words in declaration order; `new t` without clauses is zero-cost, while `new t with \| ...` lowers each input-head candidate group to an internal Coda function; supports default initializers, field projection `r.x`, also of `new (x : t)`, and record/`new` patterns |
-| `option t` | `(i32 tag, <t words>)` (`0` = `none` with zeroed payload, `1` = `some`) |
-| `result t e`, `never` | `(i32 tag, <t words>, <e words>)` (`0` = `err`, `1` = `ok`); `never` is 0 words |
-| Anonymous sums `(a \| b)` (`inl`, `inr`) | `(i32 tag, <a words>, <b words>)` (`0` = `inl`, `1` = `inr`); pure words, supports nested unions, pattern matching, and Program-mode printing |
-| Inline sums (enums, tagged unions, and sums recursing only through `box` or `vec`, monomorphic, mutual & parameterized) | `(i32 tag, <ctor_0 words>, <ctor_1 words>, ...)` with cycle-safe validation through `box`/`vec` handles |
-| Recursive sums, also those that hold each other (`sum_handle`, monomorphic & parameterized) | Single `i32` word: odd `tag * 2 + 1` for nullary constructors (zero alloc), 4-byte-aligned flat-memory address `[i32 tag, <payload words...>]` for payload constructors |
-| `cell t`, `ref t`, `mut t` (general `mut` places and nested field/index loans) | `cell t` and `mut` local places live in the function's charge-addressed frame (`enter`/`room`/`leave`), stored using Chapter 24 layout (`load8`/`load16`/`load32`/`load64` and matching stores); `ref t` shares `t`'s representation. A function whose result is a `mut t` gives the address of the place. That holds for a sum with nodes too, so an assignment to `later : mut list` in an arm is a store into the node. `match`, a block or a `with` that gives such a loan anywhere else than at the end of a function, and a value that holds one, as `some x`, refuse with `unsupported expression@<offset>` |
-| `atomic t` (`t` in `u8`..`i64`), `atomic.new`, `load`, `store`, `swap`, `fetch_{add,sub,and,or,xor,min,max}`, `fence` | Coda [Flat F3](../../coda/graph/atomics.md) atomic forms (`atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence`); `atomic t` is a single naturally aligned `i32` flat-memory address (8-byte aligned via `heap_alloc8` for `u64`/`i64`); narrow signed (`i8`/`i16`) results are sign-extended; `fetch_min`/`fetch_max` lower to an `atomic_cas` loop with failure order `relaxed`; `atomic.fence` emits `fence` without requesting `"memory"` |
-| `box t` (`box e`, `box.init e`, `box p` patterns) | Single `i32` flat-memory address from the power-of-two (`8 * 2^k`) free-list allocator holding `t` in Chapter 24 layout (blocks with `align > 8` request `size + align` and store the raw block start at `aligned - 4`); `box.init` reserves before evaluating `e` and frees the raw block on failure unwind; OOM drops the inner value and raises `fail oom` (or traps if discharged); `box p` destructures owned or borrowed boxes |
-| `array t n` (`[a, b]`, `stack.array t n`, `xs[i]`, `xs[i] := e`) | One `i32` points into the charged frame at `n` contiguous elements with their Chapter 24 stride. `stack.array` uses `fill` to zero its slice of the reused frame. [Fixed indices](#fixed-array-indices) can use constant offsets. Owned inputs copy to the top of the callee's frame (overlap-safe across tail calls, so `turn` runs in one frame), and returned arrays use hidden destination passing, as do arrays in a failure payload |
-| `layout c/packed/(align n) t`, `mem.size_of`, `mem.align_of`, `mem.offset_of` | Computed by the shared Chapter 24 layout engine (`extents.lyr`, `layouts.lyr`, `layout.lyr`), including niche-encoded `option` and packed/aligned records |
-| `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `slice.len`, `slice.get`, `slice.at`) | Two `i32` words `(ptr, len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `slice.get` returning `option`, and `slice.at` |
-| `vec t`, `provider` (`arena n`, top-level constant `provider`, `vec.empty_in`, `push`, `append`, `pop`, `truncate`, `len`, `capacity`, `view`, `xs[a..b]`, `mut xs[a..b]`) | `vec t` has an inline 16-byte header `[buf_ptr, len, cap, prov_ptr]` in frame storage (or inline in its owning container); `provider` is a 4-byte `[remaining_slots]` counter in frame storage (or an 8-byte `[cached_ptr, counter]` fixed slot for top-level constants); `alloc_error` is 0 words; doubling growth checks the provider and requests the new buffer via `rt_req_alloc` before deducting slots or freeing the old buffer (`rt_req_free`), rolling back to `err (elem, oom)` on either provider or flat-memory OOM; `append` requests room for all items at once in the same way, so a refusal adds none, and `truncate` drops the last item first; zero-byte elements (`fin 1`, single-constructor sums) take 0 buffer bytes; a range is a slice of the buffer as it is once both bounds have run, checked against the length and not the capacity. A provider is the address of its counter, so a function that makes one in its frame and whose result or failure can hold a provider or a function refuses with `unsupported memory@<offset>` |
-| Drops & move tracking (`drop x`, scope exit, reassignment, conditional moves, unwind) | Per-type non-recursive `rt_drop_<k>` helpers (0 frame bytes) drop owned non-cyclic `box`/`vec` values and containers in reverse acquisition order at scope exit, reassignment (`mut`/`cell.set`), `drop x`, and failure unwind; conditional moves across `match`/`attempt`/`&&`/`||` promote to a 1-bit frame drop flag; tail calls drop pending live bindings before `tail` (or demote to an ordinary call if an argument borrows a live drop). A part that moves out of a record or a tuple, also out of a `mut` place, leaves the rest with the entry |
-| `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`, `str.bytes`) | `str` is two `i32` words, where its bytes start and their number, and `string` a single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; a text with holes in Program mode is [an owned block](data.md#texts-that-a-program-joins) that its drop gives back; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vecs, and recursive sums. `str.bytes` gives the [same two words](#octets-of-a-text) as a slice |
-| `some`, `ok`, `err`, `inl`, `inr` or a payload constructor of an inline sum as a function | A non-capturing wrapper builds the same tag and payload words as a direct call. Each instantiation uses its own arrow type. A recursive sum or a return value needing storage in the caller stays outside this path. |
-| Function values & closures (`a -> b`, `\| x -> ...`, captures, partial application, over-application, higher-order calls) | Coda [P2](../../coda/graph/references.md) typed function references (`["fn", [inputs], [results]]`, `["ref", name]`, `["call_ref", ...]`, `["tail_ref", ...]`) for internal SSA function values as `(fn_ref, env_ptr)` pairs (`env = 0` for non-capturing functions so pure modules omit `"memory"`, an env for capturing lambdas and partial applications, in the frame when it cannot escape and in the bump heap otherwise, with each part at its own alignment; a captured array, or a value with a place in it as a record with a cell, is copied there, so a body with `state` or with a letter in its effects refuses it, and so does one whose result may lend it, and an array whose elements do not copy always refuses; a loan of a cell, a vec or an array is its address there, but any other loan is a copy of what it lends, so one with a cell in it refuses with `unsupported memory` wherever it would go to memory, and a partial application whose result may lend an array or a vec of such a copy refuses, too; `cl_trap_<k>` placeholders for `none`/inactive variants, and direct `call_ref`/`tail_ref` dispatch with no `cl_apply_<d>` switch table); falls back seamlessly per arrow type to closed defunctionalization (1-word `i32` odd tag `fn_tag * 2 + 1` or `[fn_tag, <caps...>]` heap env with `cl_apply_<d>` dispatchers) when an arrow type crosses an exported module boundary (forbidden by P2 `G10`), enters memory (`cell`/`box`/`array`/`slice`/`vec`/recursive sum/closure env), moves an array or a cell, or uses mixed/partial indirect arity |
-| Frame memory, request heap & flat memory (`"memory"`, `"room"`) | A [core library](../build/web/core.md) adds a page-aligned host buffer (1 MiB by default) after the layout below. Other targets emit memory only when needed. Program-mode and bump-free modules reserve `[0..4100)` for `rt_err`, `[4160..4800)` for the 640-byte request-allocator and constant-provider header, `[4800..4800+room)` for charge-addressed frames (`enter`/`room`/`leave`, reclaimed before every `return` and `tail`), and `[round_up(4800+room, 64)..pages*65536)` for the `8 * 2^k` request heap. The places of lent constants, a multiple of 64 bytes, stand in front of the request header, which moves up by them with all behind it. In Program mode the static strings start at `4160`, and all behind them moves up by the room of the literals in the source, a multiple of 64; mixed bump-heap Library modules keep the bump heap in `[4..1 MiB)`, the 640-byte request header at `[1 MiB..1049216)`, frames above `1049216`, and the request heap behind the frames, as World mode always does; outside of Program mode static strings make one `"data"` segment from `0` with the initial cursor and the deduplicated 4-byte-aligned records |
-| `+`, `-`, `*`, `&`, `\|`, `^`, `~` | Arithmetic wraps to the declared width. Binary bitwise operations preserve zero or sign extension. `~` flips just the declared bits for unsigned types and the whole word for signed types. See the [width tests](../../tests/compiler/coda/next/README.md). |
-| `checked.{add,sub,mul}`, `overflowing.{add,sub,mul}`, `saturating.{add,sub,mul}` | Exact overflow detection across `u1..u64` and `i1..i64` returning `option t`, `bool`, or clamped `t` |
-| `div`, `mod`, `quot`, `rem` | Unsigned `div_u`/`rem_u`; signed `div_s`/`rem_s` with floor adjustment for `div`/`mod` and narrow `INT_MIN / -1` normalization. With a written divisor 2^k, `div` and `mod` of a type with a sign are `shr_s` and `&` |
-| `u64 (u128 a * u128 b >> 64)` with two `u64` | `mul_high_u`, and no `u128` in between |
-| `<<`, `>>` | Explicit `lt_u count width` -> `switch` -> `trap` guard on every dynamic count (`rule.md` & `semantics_shift`); literal counts `< width` skip the guard. `>>` fills with the sign bit for a signed type, `shr_s`, and with zeros for others, `shr_u` |
-| `<`, `>`, `<=`, `>=`, `=`, `decide_bool`, `!` | Signed/unsigned integer comparisons and unsigned byte-wise string comparisons (`rt_str_cmp`) in Coda (`i32` `0`/`1`) |
-| `&&`, `\|\|` | Short-circuiting `switch` and join block |
-| `match` | Sorted `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
-| [`loop initial with`, `next state`](iterations.lyr) | The initial value enters a block once. Its arguments carry scalar, string, unit or tuple state. Each turn matches the arguments. A result leaves the loop and `next` drops turn locals before jumping back to the innermost header. Other state shapes still use the fallback. |
-| `log e` | Plain string literals (single-line, multiline, raw) emit direct `write` actions without flat memory, [spelled](spelled.lyr) by the compiler; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
-| `print e`, `println e` | As `log e`, with the bytes as they are: direct `write` actions or `rt_str_raw`, then `\n` for `println`. `debug e` writes to the [error output](host.md#the-error-output) in Program mode and refuses with `unsupported expression@<offset>` elsewhere |
-| Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order). A loan from a declared function whose inputs are no loans of this frame is none either |
-| Catchable `fail e`, prelude failures (`zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`), multi-failure rows, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit tagged return values `(i32 tag, <shared columns>)` (`0` = `ok`, `1..K` = failures in canonical order, up to 16), with as many `i32`, `i64`, `f32`, `f64` and function-reference columns as the payload with the most of each needs; `with attempt` builds right-nested anonymous sums for multi-failure rows; `result B E` as data keeps `1` = `ok`, `0` = `err`; what a payload holds in the frame, as an array, a `cell` or the header of a `vec`, is copied into the room of the caller before the frame is left, and the result and the failures share that room; `check`/`trap` stays only where the checker discharged a proof outside the failure row |
-| Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity, with runtime range checks raising `out_of_range` when `fail out_of_range` is handled |
-| Multi-module units | Earlier closed modules lower as mangled internal helpers in one module; only the final module exports `{pub}` and `main` |
-| `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
-| Generic declarations & reachable-only lowering | Worklist-driven monomorphization from `main` (Program mode) or `{pub}`/`main` roots (Library mode); unreachable declarations are never instantiated or refused. Specializes type parameters, effect row parameters (`e`), compile-time `{n : nat}` index parameters, higher-order/known-callee fallible arguments (also a [partial application](partials.lyr)), and non-growing direct or mutual generic recursion (`gi_<k>`). Each instance gets its own call-graph node (`"room"`) and failure row. A module with such a declaration has the dispatchers `cl_apply` only and no references of P2. Exported `{pub}` generic functions, a type parameter that stands for a `mut` loan, a type of 1024 nodes or more, as repeated calls of a generic function make it, a type function that is not the outermost constructor of its result, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>` |
-| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row). In Program mode also [`io`](host.md) |
+| `bool` / `()` | `i32` (`0`/`1`) / 0 words |
+| `u1`..`u32`, `fin n` / `i1`..`i32` | `i32` zero-extended / sign-extended |
+| `u33`..`u64` / `i33`..`i64` | `i64` zero-extended / sign-extended |
+| `u65`..`u128`, `i65`..`i128` | Two `i64`s (low first, zero/sign extended above width; packed layout refuses `< 128`-bit fields; constants support them or arrays of them, not records/tuples holding them); [unsigned magnitude division](long_divide.lyr) for [4 roundings](../.x/spec/16-division.md); [checked/saturating](long_bounded.lyr) test both halves; `~` flips both; `f32.round`/`f64.round` [take all 128 bits](long_float.lyr) |
+| `f32`, `f64` (strict `float 32`/`64`, ops, `round`, `ieee.equal`, `bits.*`) | [F1](../../coda/graph/floats.md) `f32`/`f64` (`bits`/`from_bits` for memory); Program mode prints finite, subnormal, `-0`, `inf`, `-inf`, `nan` matching `lyr exec`; `float 16`/`128`, `fast f32`/`f64`, `fma` refuse |
+| `simd t n` (8..64-bit ints, `f32`, `f64`, masks, `simd.count_true` comparisons) | `v128` [vectors](../../coda/graph/vectors.md); see [Vectors of lanes](#vectors-of-lanes) |
+| Tuples, labeled products, records, `new t` (incl. `new t with \| ...`) | Flattened words in declaration order; `new t` without clauses is zero-cost, with clauses lowers candidate groups to internal functions; supports defaults, projection, patterns |
+| `option t`, `result t e`, `never`, anonymous sums `(a \| b)` | `option`: `(i32 tag, <t>)` (`0`=`none` zeroed, `1`=`some`); `result`: `(i32 tag, <t>, <e>)` (`0`=`err`, `1`=`ok`); `never`: 0 words; `(a \| b)`: `(i32 tag, <a>, <b>)` (`0`=`inl`, `1`=`inr`) |
+| Inline sums (enums, tagged unions, sums recursing only via `box`/`vec`) | `(i32 tag, <ctor_0>, ...)` (monomorphic, mutual, parameterized; cycle-safe via `box`/`vec`) |
+| Recursive sums (incl. mutual; `sum_handle`) | `i32`: odd `tag * 2 + 1` for nullary (0 alloc), 4-byte-aligned `[i32 tag, <payload>]` otherwise |
+| `cell t`, `ref t`, `mut t` (general `mut` places, nested loans) | `cell`/`mut` live in charged frame (`enter`/`room`/`leave`, Ch. 24 layout); `ref t` shares `t`; returning `mut t` returns place address (incl. sum node fields); non-tail `match`/block/`with` yielding `mut` or values holding `mut` (`some x`) refuse with `unsupported expression@<offset>` |
+| `atomic t` (`u8`..`i64`, `new`/`load`/`store`/`swap`/`fetch_*`/`fence`) | [Flat F3](../../coda/graph/atomics.md) naturally aligned `i32` address (`heap_alloc8` for 64-bit; `i8`/`i16` sign-extended; `fetch_min`/`max` via `atomic_cas` with `relaxed` failure; `fence` needs no `"memory"`) |
+| `box t` (`box`, `box.init`, `box p`) | `i32` address from `8 * 2^k` free-list (`align > 8` requests `size + align`, stores raw start at `aligned - 4`); `box.init` reserves first and frees on unwind; OOM drops inner and raises `fail oom` (or traps if discharged) |
+| `array t n` (`[a, b]`, `stack.array`, `xs[i]`, `xs[i] := e`) | `i32` frame pointer (`n` elements, Ch. 24 stride); `stack.array` zeros via `fill`; [fixed indices](#fixed-array-indices) fold offsets; owned args copy overlap-safely across tail calls (`turn` stays in 1 frame); returned/failure arrays use destination passing |
+| `layout c/packed/(align n)`, `mem.{size,align,offset}_of` | Shared Ch. 24 layout engine (`extents.lyr`, `layouts.lyr`, `layout.lyr`), incl. niche `option` |
+| `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `len`/`get`/`at`) | `(i32 ptr, i32 len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `get`/`at` |
+| `vec t`, `provider` (`arena n`, const `provider`, `empty_in`/`push`/`append`/`pop`/`truncate`/`len`/`capacity`/`view`/ranges) | `vec`: 16-byte `[buf_ptr, len, cap, prov_ptr]` in frame/owner; `provider`: 4-byte `[remaining_slots]` (8-byte `[cached_ptr, counter]` for top-level const); `alloc_error`: 0 words; doubling growth & `append` reserve via `rt_req_alloc` before deducting/freeing (`rt_req_free`), rolling back to `err (elem, oom)` on OOM; `truncate` drops last-first; 0-byte elements take 0 bytes; ranges check `len` after both bounds; frame-local provider escaping in result/failure/function refuses with `unsupported memory@<offset>` |
+| Drops & move tracking (`drop x`, scope/reassign/conditional/unwind) | Non-recursive 0-frame `rt_drop_<k>` helpers in reverse acquisition order; conditional moves across `match`/`attempt`/`&&`/`||` promote to 1-bit frame flags; tail calls drop live bindings first (or demote if an arg borrows a live drop); partial moves out of records/tuples/`mut` leave remaining fields owned |
+| `string`, `str` (literals, raw, multiline, interpolation, `view`/`len`/`get`/`bytes`) | `str`: `(i32 ptr, i32 len)`; `string`: `i32` pointer to 4-byte-aligned `[i32 len, u8...]`; plain literals and >32-byte fragments deduplicate in F0 `"data"`; Program-mode interpolated strings are [owned blocks](data.md#texts-that-a-program-joins); `str.bytes` reuses [both words](#octets-of-a-text) |
+| Constructors as values (`some`, `ok`, `err`, `inl`, `inr`, inline sum payload ctors) | Non-capturing wrapper per arrow type (excludes recursive sums and caller-storage returns) |
+| Closures & function values (`a -> b`, `\| x -> ...`, partial/over-app, HOF) | [P2](../../coda/graph/references.md) typed `(fn_ref, env_ptr)` pairs (`env = 0` for non-capturing; frame env if non-escaping else bump heap; copies captured arrays/cells unless `state`/polymorphic effect/lent result/non-copy elements; `cl_trap_<k>` for inactive variants; direct `call_ref`/`tail_ref`); falls back per arrow type to closed defunctionalization (`i32` odd tag `fn_tag * 2 + 1` or `[fn_tag, caps...]` + `cl_apply_<d>`) when crossing exports (P2 `G10`), entering memory, moving arrays/cells, or mixing indirect arity |
+| Memory layout (`"memory"`, `"room"`) | [Core libraries](../build/web/core.md) append a page-aligned host buffer (default 1 MiB); other targets emit memory only when needed. Program/bump-free: `[0..4100)` `rt_err`, `[4160..4800)` 640-byte request/provider header (shifted up by 64-byte-aligned Program static strings at `4160` and lent-constant slots), `[4800..4800+room)` frames (`enter`/`room`/`leave`), `[round_up(4800+room, 64)..pages*65536)` `8 * 2^k` request heap. Mixed bump-heap Library/World: `[4..1 MiB)` bump heap, `[1 MiB..1049216)` request header, frames above `1049216`, request heap behind frames; static strings form one `"data"` segment from `0` with initial cursor |
+| Arithmetic, bitwise, overflow, division, shifts, comparisons, logic | `+ - * & \| ^ ~` wrap to declared width (`~` flips declared bits for unsigned, full word for signed; [width tests](../../tests/compiler/coda/next/README.md)); `checked`/`overflowing`/`saturating.{add,sub,mul}` on `u1..u64`/`i1..i64`; `div`/`mod`/`quot`/`rem` (`2^k` signed `div`/`mod` -> `shr_s`/`&`; `u64 (u128 a * u128 b >> 64)` -> `mul_high_u`); dynamic `<<`/`>>` guard `lt_u count width -> trap` (literal `< width` skips; signed `>>` is `shr_s`, else `shr_u`); integer and `rt_str_cmp` comparisons; short-circuit `&&`/`\|\|` |
+| Control (`match`, `loop`, calls, `fail`, conversions, `log`/`print`/`println`/`debug`) | Sorted `switch` for unguarded `bool`/`i32`/tag matches, sequential otherwise; [`loop initial with` / `next state`](iterations.lyr) for scalar/string/unit/tuple state; `log` emits direct [spelled](spelled.lyr) `write` or `rt_str_log` matching `next_observe` + `\n`; `print`/`println` write raw bytes (`rt_str_raw`); `debug` writes to [stderr](host.md#the-error-output) in Program mode (`unsupported expression` elsewhere); `call`/`tail` (preserving constant stack across matching failure rows); catchable `fail`/`with attempt`/`?` use `(i32 tag, <shared columns>)` (`0`=`ok`, `1..16` canonical failures; shared caller room for frame payloads; `check`/`trap` only for discharged proofs); conversions use `wrap`/`extend_u`/`extend_s` + `out_of_range` checks |
+| Modules, `main -> exit`, generics, effects | Earlier modules become mangled internal helpers; only final module exports `{pub}`/`main` (`^[a-z][a-z_0-9]{0,95}$`, others get `fn_<index>` in [output.lyr](output.lyr); [core requests](../build/web/core.md#compiler-path) add `host_buffer`). `exit` uses F0 [`start exit`](../../coda/graph/imports.md#services-of-the-process) (Linux + WASI Preview 1 `compile_wasi`). Reachable-only monomorphization from roots specializes types, effect rows, `{n : nat}`, known fallible HOF/[partials](partials.lyr), and non-growing generic recursion (`gi_<k>`, using `cl_apply` only, no P2 refs); exported generics, `mut` type params, `>= 1024`-node types, non-outermost type functions, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>`. Effects: pure, `log`, `state`/`state r`, `diverge`, `alloc`, `sync`, `<= 16` `fail E`, plus [`io`](host.md) in Program mode |
 
-A fully applied call such as [`vec.fill`](../std/next/vec/fill.lyr) can
-[select one clause](selected.lyr) of an overloaded declaration. Each
-candidate must have one unguarded clause and the selected arrow must
-be closed. The instance key includes the arrow that the checker marked
-on the call head. Two heads with the same machine layout can have
-different bodies.
-
-Library mode exports the last file’s `{pub}` declarations and any `main`.
-[Core requests](../build/web/core.md#compiler-path) take public roots and
-add `host_buffer() -> (u32, u32)` for the byte offset and length.
-Exports must match `^[a-z][a-z_0-9]{0,95}$`. [The compiler](output.lyr) gives
-imported declarations and private names outside that rule a fresh `fn_<index>`.
+Fully applied overloaded calls (e.g. [`vec.fill`](../std/next/vec/fill.lyr)) [select one clause](selected.lyr) (single unguarded clause per candidate, closed arrow; instance key includes the marked arrow).
 
 ## Forms for memory
 
 ### Copies into a fresh array
 
-When an array literal takes a named copyable array as a row, the
-[lowerer](array_proofs.lyr) borrows that local through the store into
-the new row. It needs no intermediate frame slot. Each store precedes
-the next element, so subsequent writes to the source or a sibling cannot
-change the copy. Values with owned resources keep the usual move and
-cleanup path.
-
-For a range of a fixed array, the same file records which endpoints lie
-in the closed interval from zero to the length, and whether they are in
-order after any remaining checks. Both endpoints still run in source
-order. Slice and vec lengths remain dynamic. The [row tests](../../tests/compiler/coda/next/row_programs.txt)
-exercise both paths and the inclusive end of an empty range.
+[array_proofs.lyr](array_proofs.lyr) borrows copyable local arrays directly into array-literal rows without intermediate frame slots (preserving evaluation order; owned resources keep normal move/cleanup). For fixed-array ranges, it tracks endpoints within `[0..len]` and post-check ordering while evaluating both bounds in source order ([row_programs.txt](../../tests/compiler/coda/next/row_programs.txt)).
 
 ### Fixed array indices
 
-[Array lowering](arrays.lyr) carries a closed length as a number, a slice
-length as a Coda value, or a vec whose length must wait for the index.
-Reads and writes use the same address calculation. Evaluate the operand
-first, even for offset zero. For an in-range word literal on a fixed array,
-use the byte offset of the element directly. The eventual flat-memory
-access can still trap. Keep the ordinary check for unknown indices.
-
-For a dynamic signed word and a fixed length n ≤ 2³¹, an unsigned
-comparison against n already rejects every negative index. At 2³¹ + 1
-it accepts the bit pattern of the least signed word, so retain the sign
-test above that cutoff. A slice or vec keeps its run-time length check.
-Check wide indices before narrowing them. See
-[the boundary cases](../../tests/compiler/coda/next/README.md#fixed-array-indices).
+[arrays.lyr](arrays.lyr) shares address calculation for reads/writes (evaluating the operand first even at offset `0`), folds in-range word literals on fixed arrays to constant byte offsets, and for dynamic signed words with fixed `n <= 2^31` uses a single unsigned comparison `< n` (retaining the sign check for `n >= 2^31 + 1` where `INT_MIN` wraps; wide indices check before narrowing; [boundary cases](../../tests/compiler/coda/next/README.md#fixed-array-indices)). Slices and vecs keep runtime length checks.
 
 ### Choosing a provider
 
-`with (alloc p) (e)` lets `p` serve what `e` requests, also in the functions that it calls,
-and puts the surrounding provider back on every exit. A body that may request is for
-Program mode, see [providers.md](providers.md).
+`with (alloc p) (e)` binds `p` dynamically across calls inside `e` and restores the outer provider on every exit (Program mode; [providers.md](providers.md)).
 
 ### Handlers
 
-A handler whose clauses end with `k` or never call it is for Program mode too, see
-[links.md](links.md).
+A handler whose clauses end with `k` or never call it is for Program mode too; see [links.md](links.md).
 
 ### Vectors of lanes
 
-A [`simd t n`](../elaborate/lanes.md) is a row of `v128`: one for `simd f32 4`, two for the
-256 bits of a `simd f32 8` and four for the 512 of a `simd f32 16`. What stands in the last
-one behind lane `n` can be anything, and no result depends on it.
-
-The type of a mask does not say which numbers it comes from, so all masks of `n` lanes have
-one form: the widest lanes of which `n` fit into one `v128`, or `i8` for more than 16. A
-comparison of one full `v128` gives this form, and any other takes a shuffle. `next_coda`
-keeps in mind which comparison a mask comes from, though. `simd.and`, `simd.or`,
-`select_lanes`, `simd.any` and `simd.all` in the same function take the lanes as they were
-compared, and `dead` drops the shuffle. So only a mask that goes through a call, a loop or
-the memory pays for its one form.
+[`simd t n`](../elaborate/lanes.md) lowers to rows of `v128` (`1` for `f32 4`, `2` for `f32 8`, `4` for `f32 16`; trailing lanes unspecified). Masks normalize to one canonical width per lane count (widest lanes fitting `n` in one `v128`, or `i8` for `n > 16`), while same-function `simd.and`/`or`/`select_lanes`/`any`/`all` consume the original comparison width so `dead` eliminates the shuffle except across calls, loops, or memory.
 
 | Next dialect | Coda |
 | --- | --- |
-| `v + w` and so on, `simd.min`, `simd.sqrt`, comparisons | One operation for each `v128` |
-| `simd.shuffle` | One `shuffle` if the lanes of a result come from two `v128` at most, or else several |
-| `simd.any`, `simd.all` | `vbits`, with the lanes behind the last one masked away |
-| `simd.load`, `simd.store` | `load128` and `store128`, since an array lies in flat memory as a `v128` has its lanes. The rest behind the last full one moves lane by lane, so no access reaches past the last element |
-| A vector or a mask in a record, a cell, an array or a closure | 16 bytes for each `v128` |
-| `xs[at..at + 4]` | A comparison with the length, in front of the access. The passes of Coda drop it where they can show the range, as for `at := x & 60` and an array of 64 |
+| Arithmetic, `simd.min`, `simd.sqrt`, comparisons | One op per `v128` |
+| `simd.shuffle` | One `shuffle` if `<= 2` source `v128`s, else several |
+| `simd.any`, `simd.all`, `simd.count_true` comparisons | `vbits` masking unused lanes; [lanes.lyr](lanes.lyr) pairwise-adds counts for direct `<= 32`-bit comparisons (returning/storing `nat` unsupported) |
+| `simd.load`, `simd.store` | `load128`/`store128` plus lane-by-lane tail |
+| In record/cell/array/closure; `xs[at..at + 4]` | 16 bytes per `v128`; bounds check before access (dropped by optimizer when provable, e.g. `at := x & 60` on 64-element array) |
 
-For a 32- or 64-bit `simd.lane` of a `simd.splat` of the same shape,
-[the reader](lane_ops.lyr) can take the original value. Through a
-`simd.sqrt` made for that read it takes one scalar root. Every lane has
-the same result. A root bound earlier can have other readers and stays
-a vector. See [lane_orders](../../tests/compiler/coda/next/lane_programs.txt)
-for a change of shape and the one-lane root in `env.std.math.sqrt`.
-
-A comparison can use `simd.count_true` directly against another count or a
-natural literal that fits in 32 bits, in either order. The count is at most
-the number of lanes. [lanes.lyr](lanes.lyr) masks unused bits just as for
-`simd.any` and adds pairs of counts until each word has one total.
-Returning the `nat` or storing it still needs a representation for exact numbers.
-
-The filter also refuses lanes of `u128`, `f16` and
-`fast f32` as `unsupported type`, and an exported function that takes or gives a vec. A
-program with vecs goes to WebAssembly, x86-64 and aarch64, since the lowerers for other
-processors [do not have them](../../coda/graph/vectors.md#the-other-tools) yet.
-
-On x86-64 a function that has AVX2 joins the two halves of a `simd f32 8` into
-[one register](../../coda/arch/x64/README.md#avx2). Everywhere else it does the same with two.
+For 32/64-bit `simd.lane` of `simd.splat` (optionally through an unshared `simd.sqrt`), [lane_ops.lyr](lane_ops.lyr) extracts the scalar directly ([lane_programs.txt](../../tests/compiler/coda/next/lane_programs.txt), `env.std.math.sqrt`). Refuses `u128`/`f16`/`fast f32` lanes (`unsupported type`) and exported vector signatures. Targets Wasm, x86-64 (AVX2 joins `simd f32 8` into [one register](../../coda/arch/x64/README.md#avx2)), and aarch64 ([other archs lack vectors](../../coda/graph/vectors.md#the-other-tools)).
 
 ### Octets of a text
 
-`str.bytes s` copies nothing. Its two words are those of the text, so a NUL or a character of
-several bytes needs no care, and the empty text gives a slice of length 0. A range of it goes to `simd.load` like one of an array.
-
-The slice is an alias of the text. Equal literals share one record in the start data, and
-nothing protects those bytes when a program runs. Three rules keep them as they are:
-
-- The checker refuses a write through a slice without `mut`, also by `simd.store`, and it
-  takes no `mut` of `str.bytes s`.
-- No helper changes a record after it has filled it.
-- Start data stays. World calls and [eligible core exports](../build/web/core.md#temporary-storage-across-calls)
-  return temporary storage only when the host cannot reach it through their results.
-
-A program that [joins texts](data.md#texts-that-a-program-joins) counts such a slice as a loan.
+`str.bytes s` is zero-copy, reusing `str`'s `(ptr, len)` directly (NUL/multibyte safe, `""` -> len `0`, sliceable into `simd.load`). Immutability of deduplicated start data is preserved because: (1) the checker forbids non-`mut` slice writes (including `simd.store`) and `mut` of `str.bytes s`, (2) helpers never mutate filled records, and (3) start data persists while World/eligible [core exports](../build/web/core.md#temporary-storage-across-calls) reclaim storage only when unreachable from results. [Joined texts](data.md#texts-that-a-program-joins) count such slices as loans.
 
 ### Features of the processor
 
-[`cpu.find avx2`](../elaborate/features.md) is the instruction
-[`feature`](../../coda/graph/features.md), whose answer is the tag of the option. The evidence
-takes no word. `env.target.find` gives `none`, since no profile promises a feature yet.
-
-Coda wants a test in front of each call of a function that needs a feature. A Lyren program
-can keep the evidence in a record, or hand on a function that takes it, so the test may be far
-away. Each function with a `has avx2` among its inputs is therefore two in a module:
-
-| Function | What it does |
-| --- | --- |
-| `fn_has_<name>`, with `"needs":["x86_64.avx2"]` | The work |
-| `<name>` | Asks once more and goes to the first one with a tail call. It traps on a `no`, which no checked program sees |
-
-A function that has the feature itself calls the first one. `embed` puts the second one into
-its callers, and behind a test the optimizer drops the question. So no loop asks.
-
-A type can hold the evidence through a letter, as in `t -> t`. Then the function for
-`t := has avx2` needs the feature as well.
+[`cpu.find avx2`](../elaborate/features.md) lowers to [`feature`](../../coda/graph/features.md) (evidence takes 0 words; `env.target.find` returns `none`). Functions taking `has avx2` (including via a type variable `t -> t` instantiated to `has avx2`) emit two functions: `fn_has_<name>` (`"needs":["x86_64.avx2"]`) for the body, and `<name>` which re-tests and tail-calls `fn_has_<name>` (trapping on `no`). Callers holding the feature call `fn_has_<name>` directly; `embed` + optimization hoist checks out of loops.
 
 ### Flat memory
 
-An `i64` in flat memory takes one `load64` or `store64`, 16-bit values take
-`load16`/`store16`, and 8-bit values take `load8`/`store8`. A processor of 32 bits gets
-64-bit accesses from [narrow](../../coda/graph/halves.md) in halves. `copy` moves arrays,
-texts of more than 32 bytes, and static interpolation fragments over 32 bytes.
-On x86-64 it costs about 100 ns if its source was stored just before, so a shorter range
-takes loads and stores. `fill` clears a `stack.array`, since a frame is used again and is
-not zero then. [Start data](../../coda/graph/data.md) (`"data"`) holds
-deduplicated plain string literals and interpolation fragments over 32 bytes.
-Library and World modes put the initial bump cursor at address `0`. In Program
-mode the records start at `4160`, after the error buffer, with no cursor.
-Static literals need no `rt_str_alloc` or runtime stores. A
-[board](../../coda/system/README.md#a-board) still refuses `"data"` as
-`unsupported data`. These forms are left out:
-
-| Form | Reason |
-| --- | --- |
-| `copy` in a vec that grows | At most 10 % faster, only on x86-64, and a larger module |
+64/16/8-bit flat-memory accesses use `load64`/`store64` (split by [narrow](../../coda/graph/halves.md) on 32-bit), `load16`/`store16`, and `load8`/`store8`. `copy` handles arrays, strings > 32 bytes, and static interpolation fragments > 32 bytes (shorter copies use loads/stores to avoid ~100 ns store-forwarding penalty on x86-64; `vec` growth omits `copy` as it yields `<= 10%` only on x86-64 while enlarging modules). `fill` clears `stack.array`. [Start data](../../coda/graph/data.md) (`"data"`) holds deduplicated literals and > 32-byte fragments (`0` with cursor in Library/World; `4160` without cursor in Program; [boards](../../coda/system/README.md#a-board) refuse with `unsupported data`).
 
 ## Files
 
-The [source guide](sources.md) follows [coda.files](coda.files) in binding order,
-from the arena and output buffers to the Wire v2 writer.
+[sources.md](sources.md) follows [coda.files](coda.files) in binding order. [properties.lyr](properties.lyr) precedes the builder and centralizes per-form semantic allowlists (copyability, zero-size elements, static constants) so unknown forms refuse cleanly. `lower_expr` consults `coda_hands_on`: only loans use `lower_lent` (passing `ref`/`mut` addresses directly without a second owner), while moves (including [parts](parts.lyr)) allocate destination storage via `lower_own_room`. For [cells](../.x/spec/21-resources.md), [lower_cell_write](heap.lyr) saves an array returned by `cell.replace` into a fresh frame slot before storing, whereas `cell.get` points into the cell and copies when taken ([cell_snapshot](../../tests/compiler/coda/next/union_programs.txt): seven 37,449-word arrays fill all 1,048,572 slot bytes; [+1 word/array](../../tests/compiler/coda/next/refusals.txt) fails at the last read; [cell_snapshot_order](../../tests/compiler/coda/next/entry_array_programs.txt) tests pipe write ordering).
 
-[properties.lyr](properties.lyr) comes before the builder. It lists what this filter
-relies on beyond a form. A node, a builtin, a type or an effect that it does not know is
-unsupported, because the functions that dispatch on them refuse the rest. A known form can
-still get a new rule: the checker lets its values copy, an element takes no storage, or a
-constant names one place. So each such property has a list there, and a form that is not on
-it is refused. `lower_expr` takes a value and asks `coda_hands_on`. Only a loan may use
-`lower_lent`, which reads an address without a second owner. A value of type `ref` or `mut`
-hands on the place that it lends, since a copy would end with its frame. One that moves has
-one owner too, but its place can get a new value, and arrays and cells are written where they
-are. So what moves out of it, also as a [part](parts.lyr), gets memory from `lower_own_room`.
-
-For a [cell](../.x/spec/21-resources.md), the two reads differ. When the checked
-result of `cell.replace` is an array, [lower_cell_write](heap.lyr) saves it in a
-fresh frame slot before the store. The caller can take that slot. The address
-from `cell.get` still points into the cell, so a value taken there needs a copy.
-In [cell_snapshot](../../tests/compiler/coda/next/union_programs.txt) the seven
-arrays of 37,449 words use all 1,048,572 bytes available for slots. [One more
-word per array](../../tests/compiler/coda/next/refusals.txt) still fails at the
-last read. [cell_snapshot_order](../../tests/compiler/coda/next/entry_array_programs.txt)
-checks which write the replacement sees through a pipe.
-
-[Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules with
-`//coda/graph:verify`, evaluates them with `//coda/graph:evaluate`, cross-checks them
-against the Lyren reference evaluator, compiles them to WebAssembly and Linux x86-64,
-optimizes them, and checks the `semantics_shift` negative control.
+[Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules (`//coda/graph:verify`), evaluates (`//coda/graph:evaluate`), cross-checks the reference evaluator, compiles to Wasm and Linux x86-64, optimizes, and checks the `semantics_shift` negative control.

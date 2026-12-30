@@ -1,565 +1,121 @@
 # Execution scenario replay
 
-The `panic_free_` rows are [full-language requirements](../../../lyren/.x/spec/30-execution.md#panic-free-safe-code).
-Pending rows do not establish compiler support. The bootstrap trap in
-`execution_release` is deliberately limited to its recorded stage.
+The `panic_free_` rows are [full-language requirements](../../../lyren/.x/spec/30-execution.md#panic-free-safe-code). Pending rows do not establish compiler support. The bootstrap trap in `execution_release` is limited to its recorded stage.
 
 ## Operation preconditions
 
-Suite 47 joins [the full Lyren decision model](obligation/obligation.lyr)
-with [its output driver](obligations.lyr) and compares the result with
-[obligations.txt](obligations.txt). Each row gives one outcome of evidence
-checking. Columns represent a mandatory proof, a closed pure boundary,
-a permitted failure and a local handler. D means direct execution, R
-rejection, G a guard with outward failure and C a guard with local capture.
-In order, proof permits all four, refutation rejects all four, an unknown
-goal permits the last two, and invalid evidence rejects all four.
+Suite 47 joins [obligation.lyr](obligation/obligation.lyr) with [obligations.lyr](obligations.lyr) and compares output to [obligations.txt](obligations.txt). Rows are evidence-checking outcomes (proof, refutation, unknown, invalid); columns are mandatory proof, closed pure boundary, permitted failure, and local handler. Outcomes: `D` (direct execution), `R` (rejection), `G` (guard with outward failure), `C` (guard with local capture). Proof yields all four; refutation and invalid reject all four; unknown permits the last two.
 
-The printed table assumes permission to access the array. For every cell,
-the model also tries refuted, undecided and invalid access evidence and
-requires rejection before printing the row. A bounds proof or a handler
-cannot discharge an
-[access obligation](../../../lyren/.x/spec/30-execution.md#operation-preconditions).
-
-This finite decision model starts after proof replay. The `obligation_`
-rows in [execution.jsonl](../../../lyren/.x/tests/execution.jsonl) are
-pending end-to-end cases for [the full rule](../../../lyren/.x/spec/30-execution.md#operation-preconditions).
-Model agreement does not establish inference or emitted code quality.
+The printed table assumes array-access permission; for every cell the model also tests refuted, undecided, and invalid access evidence and requires rejection. Neither a bounds proof nor a handler discharges an [access obligation](../../../lyren/.x/spec/30-execution.md#operation-preconditions). This finite model starts after proof replay; `obligation_` rows in [execution.jsonl](../../../lyren/.x/tests/execution.jsonl) are pending end-to-end cases for [the full rule](../../../lyren/.x/spec/30-execution.md#operation-preconditions). Model agreement does not establish inference or emitted code quality.
 
 ## Replay
 
-Suite 47 runs the [execution scenarios](../../../lyren/.x/tests/execution.jsonl)
-in the [reference evaluator](../../../lyren/interpret/), the interpreter
-that [checked execution](../../../lyren/.x/spec/30-execution.md#integrated-mode)
-describes, for the fragment of the
-[next-dialect checker](../../../lyren/elaborate/). [replay.lyr](replay.lyr)
-builds six programs: the parse filter, the checker's two filters, the
-evaluator's two filters and a comparator made of the parser, the guard
-replay's [rows.lyr](../guards/rows.lyr) and [check.lyr](check.lyr). Each unit
-goes through `trim_main.lyr`, which drops comments and needless blanks.
+Suite 47 runs [execution.jsonl](../../../lyren/.x/tests/execution.jsonl) in the [reference evaluator](../../../lyren/interpret/) ([checked execution](../../../lyren/.x/spec/30-execution.md#integrated-mode)) for the [next-dialect checker](../../../lyren/elaborate/) fragment. [replay.lyr](replay.lyr) builds six programs—parse filter, checker's two filters, evaluator's two filters, and a comparator (parser + [rows.lyr](../guards/rows.lyr) + [check.lyr](check.lyr))—each stripped via `trim_main.lyr`.
 
-For every [scenario program](../../../lyren/.x/tests/execution/interpret/)
-and [adjacent program](cases/), the suite writes its tree image with
-request `I` of the parse filter, checks the image with request `C` and
-writes `<id> <verdict>`. After an `accepted` verdict the evaluator runs
-the image with request `L`, and its observation follows on the same line.
-It also runs a program refused for its [ownership](../../../lyren/elaborate/loans.md)
-or a [storage region](../../../lyren/elaborate/regions.md), after `; `, as a witness of
-what the rule prevents. No other refused program runs.
+For every [scenario program](../../../lyren/.x/tests/execution/interpret/) and [adjacent program](cases/), the suite writes its tree image (parse `I`), checks it (`C`), and writes `<id> <verdict>`. Accepted programs run with `L`; programs refused for [ownership](../../../lyren/elaborate/loans.md) or [storage region](../../../lyren/elaborate/regions.md) also run after `; ` as a witness. No other refused program runs.
 
-[fuel.lyr](fuel.lyr) runs [call_budget](cases/call_budget.lyr) once more, in an evaluator
-with 3% more steps. That one has to end with its limit too. Otherwise a step became so
-dear that a run may spend its native fuel first and end
-[without a result](../../../lyren/interpret/README.md#steps).
-
-[layout.lyr](layout.lyr) runs [tables.lyr](tables.lyr) in the place of the main of the
-evaluator. It traps if a table is not behind the one before it. The tables stand at [numbers](../../../lyren/interpret/trace.lyr) that follow from the
-limits of the syntax.
-
-The [trace](../../../lyren/interpret/trace.lyr) of
-[tail_mutual](cases/tail_mutual.lyr) has 5,520 bytes of values followed by
-an eight-byte text header and no text. The observer reads at most 1 KiB
-at a time. Removing 1,033 bytes cuts the penultimate chunk of the value
-region. Removing nine cuts the last chunk. Recheck those positions if the
-fixture changes. The suite also removes one byte from the header and
-appends one to the intact trace. The observer must reject all four
-without writing a partial report.
+- [fuel.lyr](fuel.lyr) reruns [call_budget](cases/call_budget.lyr) with 3% more steps to confirm it still hits the step limit rather than native fuel ([steps](../../../lyren/interpret/README.md#steps)).
+- [layout.lyr](layout.lyr) runs [tables.lyr](tables.lyr) as evaluator `main` and traps if any [trace table](../../../lyren/interpret/trace.lyr) overlaps its predecessor.
+- Trace-truncation checks on [tail_mutual](cases/tail_mutual.lyr) (5,520 value bytes + 8-byte text header, observer chunk <= 1 KiB): removing 1,033 bytes (penultimate chunk), removing 9 bytes (last chunk), removing 1 header byte, and appending 1 byte must all be rejected without partial output (recheck offsets if fixture changes).
 
 ```text
 argument_failure accepted entries 0 body - drops explode,main failed "boom"@432
 box_escape rejected region@294; invalid 5@248
 ```
 
-The comparator reads those lines, the scenario rows, the adjacent
-[cases.jsonl](cases.jsonl) and the first line of each program, which
-names its row, so its input stays within the 192 KiB it reads. Its output
-must match [rows.txt](rows.txt). It never chooses a program or an answer
-by id: for each row it reads the expectation and the line of the program
-whose first line names that id. A row without a program is listed as
-pending, and a program without a row fails the replay.
+The comparator reads verdict lines, scenario rows, [cases.jsonl](cases.jsonl), and each program's first line (which names its row, staying within 192 KiB), matching [rows.txt](rows.txt). It never dispatches by id: missing programs are `pending`, orphan programs fail. Row ids are unique and checked via a hash table with full-id collision comparison.
 
-- A scenario row's `expect` names a category of chapter 30, and the
-  program must be accepted and its run end in that category, or it names
-  a verdict alone.
+| Scenario `expect` | Required verdict and run |
+| --- | --- |
+| `deliver declared failure` | `accepted`, ends with `failed` |
+| `invalid execution` / `unsupported model` / `inconclusive` | `accepted`, ends with `invalid` / `unsupported` / `limit` |
+| `completed trace only` / `accept` | `accepted`, ends with `value` |
+| `reject` | `rejected`, nothing runs (unsupported or checker limit never passes) |
 
-  | Expectation | Verdict and run |
-  | --- | --- |
-  | `deliver declared failure` | accepted, ends with `failed`, an expected program failure |
-  | `invalid execution` | accepted, `invalid` |
-  | `unsupported model` | accepted, `unsupported` |
-  | `inconclusive` | accepted, `limit`, an exhausted bound |
-  | `completed trace only` | accepted, ends with `value` |
-  | `accept` | accepted, ends with `value` |
-  | `reject` | `rejected`, and nothing runs. An unsupported feature or an exhausted limit of the checker never passes. |
+Any other scenario expectation with a program fails replay. Adjacent cases specify status, `run` (`completed`, `failed`, `invalid`, `unsupported`, or `limit`, prefixed with `comptime` for build-time runs), and optional `entries`, `body`, `drops`, `logs` (single-word), `failure` (unquoted), and `value`.
 
-  A row with a program but any other expectation fails the replay.
-- A case states its status and, once accepted or with a witness, its `run`: `completed`,
-  `failed`, `invalid`, `unsupported` or `limit`, with `comptime` before
-  it for a run that ended at build time. It may also name the
-  `entries`, `body`, `drops` and `logs` of the run, its `failure` without
-  the quotes of a text, and main's `value`. An empty field means the line
-  has none. Log texts in these programs hold no space.
-
-The [full Lyren report reader](report/report.lyr) consumes each event
-field in order. It stops reading labels at `value` or `failed`. The rest
-of a value is data. For a failure, the last `@` and decimal offset follow
-the payload. The reader removes the two outer quotes of a text failure.
-Counts and failure offsets use the observer's decimal u32 spelling.
-Logs have no surrounding quotes. A space in a log can make it ambiguous
-where the result starts. The replay includes a refusal control with
-`logs a failed b value c value 1` outside the single-word convention.
-
-An invalid, unsupported or limited run must carry the decimal detail
-and source offset emitted by the observer, including at build time. A
-refused case names the witness after `; ` if one is present. A scenario
-that expects rejection alone cannot have a witness.
-
-Each row has a distinct id. The comparator counts verdict lines and
-matches each fixture and verdict once, even when the inputs arrive in
-different orders. It records row id positions in a table sized to the
-rows and compares the complete id on a collision.
+[report.lyr](report/report.lyr) parses event fields in order, stopping labels at `value` or `failed`, stripping outer quotes and trailing `@<offset>` on text failures. Counts/offsets use decimal `u32`. Unquoted logs with spaces are ambiguous (tested by refusal control `logs a failed b value c value 1`). `invalid`, `unsupported`, and `limit` runs must carry decimal detail and source offset (including at build time). Refused cases name witnesses after `; `; `reject` scenarios cannot have witnesses.
 
 ## Rows
 
-Three rows have a program here. In `execution_shift` a checked operation
-in the next dialect, `checked_count : option u32 -> u32 / fail`, receives
-`none`, an input outside its contract, and the run delivers the failure
-it declares. The fragment shifts by a numeral only, so the
-[native program](../../../lyren/.x/tests/execution/shift.lyr) checks the
-shift itself. In `panic_free_unwrap` a match takes the payload out of
-any `option u32` without an arm for `none`, which the checker rejects
-for coverage at the match, so no partial extraction can run. Its
-neighbor `panic_free_fallback` adds `| none -> u32 0`, is accepted, and
-the call with `none` returns 0. The other sixteen rows of chapter 30's
-categories and fourteen `panic_free_` rows are pending in this suite.
+Three rows have programs here: `execution_shift` (`checked_count : option u32 -> u32 / fail` on `none` delivers declared failure; [shift.lyr](../../../lyren/.x/tests/execution/shift.lyr) tests the native shift), `panic_free_unwrap` (missing `none` arm rejected for coverage), and `panic_free_fallback` (`| none -> u32 0` accepted, returns `0`). Sixteen other chapter 30 rows and fourteen `panic_free_` rows remain pending:
 
-| Rows | Missing from the fragment or the evaluator |
+| Pending rows | Missing from fragment or evaluator |
 | --- | --- |
-| release | a bounds-checked read |
-| assume, foreign, safe | an optimizer, a trust manifest and an unsafe boundary |
-| recycle, loan, copy, padding | storage, provenance and byte models |
-| drop, leak, poll | an unchecked operation or a linear discharge that the checker cannot rule out |
-| ffi | an external declaration without a model |
-| limit, seed, revision, trace | schedules and replay manifests |
-| panic_free_expect | a program only. A match on a result without an arm for `err` is rejected for coverage |
-| panic_free_propagate, panic_free_oom | a program each, and their expectations in the table above. The operator `?` runs, and so does a request to a [full arena](../../../lyren/interpret/storage.md) |
-| the other `panic_free_` rows | routines that end the program, unchecked assertions, refinements, reading a cell, an entry point's failure mapping, an index without a proof, foreign contracts, stack bounds and destructors |
+| `release`; `assume`, `foreign`, `safe` | Bounds-checked read; optimizer, trust manifest, unsafe boundary |
+| `recycle`, `loan`, `copy`, `padding` | Storage, provenance, and byte models |
+| `drop`, `leak`, `poll`; `ffi` | Unchecked op or unruled linear discharge; unmodeled external declaration |
+| `limit`, `seed`, `revision`, `trace` | Schedules and replay manifests |
+| `panic_free_expect`, `panic_free_propagate`, `panic_free_oom` | Programs (and expectations for `?` and [full arena](../../../lyren/interpret/storage.md), which already run) |
+| Other `panic_free_` rows | Aborting routines, unchecked assertions, refinements, cell reads, entry failure mapping, unproved indexing, foreign contracts, stack bounds, destructors |
 
 ## Adjacent cases
 
-Each case changes one thing next to a row or another case.
+Each case varies one property relative to its baseline (`Next to`). Sibling cases of one family are grouped per row while preserving every case name, link, and outcome.
 
-| Case | Next to | Shows |
+| Cases | Next to | Shows |
 | --- | --- | --- |
-| [valid_input](cases/valid_input.lyr) | execution_shift | An input inside the contract gives the value, and the failing arm never runs. |
-| [sequence_stop](cases/sequence_stop.lyr) | execution_shift | The log before a failure stays, and the log after it never runs. |
-| [sequence_complete](cases/sequence_complete.lyr) | sequence_stop | Without the failure both logs run in order. |
-| [log_slot](cases/log_slot.lyr) | sequence_complete | A log named `failed` and a returned text containing `failed` leave the run completed. |
-| [failure_words](cases/failure_words.lyr) | sequence_stop | The failure contains `value`, `logs` and `@12`. Only the final offset belongs to the observer. |
-| [empty_log](cases/empty_log.lyr) | sequence_complete | The entry for a log of empty text still precedes the return value. |
-| [escaped_log](cases/escaped_log.lyr) | empty_log | The listing pins the escaped quote and backslash in the log. |
-| [argument_failure](cases/argument_failure.lyr) | sequence_stop | The callee whose argument fails never starts. The failing frame drops its handle first, then main drops the argument it gave. |
-| [argument_order](cases/argument_order.lyr) | argument_failure | Both arguments run, left to right, before the call. |
-| [arm_failure](cases/arm_failure.lyr) | execution_shift | A committed arm fails, and the arm's owner drops the payload in its frame. |
-| [unselected_failure](cases/unselected_failure.lyr) | arm_failure | Only the selected arm runs, so the arm that would fail never does. |
-| [typed_failure](cases/typed_failure.lyr) | execution_shift | A nominal failure value is dropped once, after main. |
-| [record_failure](cases/record_failure.lyr) | argument_failure | A failing initializer leaves the record unmade, and its frame drops the earlier field. |
-| [log_argument](cases/log_argument.lyr) | sequence_stop | An operation whose argument fails never happens. |
-| [cell_write](cases/cell_write.lyr) | argument_failure | A cell made for a write whose contents fail is dropped by its maker. |
-| [capture](cases/capture.lyr) | argument_order | A clause value uses an input of its surroundings, captured where it is made. |
-| [capture_binder](cases/capture_binder.lyr) | capture | An arm's binder is a place it can capture too. |
-| [capture_escape](cases/capture_escape.lyr) | capture | A returned clause value keeps its capture after its maker's frame is gone. |
-| [capture_caller](cases/capture_caller.lyr) | capture_escape | The caller's local of the same name only becomes the argument. |
-| [capture_shadow](cases/capture_shadow.lyr) | capture_escape | The clause's own input shadows its capture. |
-| [capture_hidden_owner](cases/capture_hidden_owner.lyr) | capture_shadow | An arm's binder `h` hides the maker's input `h`, a handle, which stays with the maker: `drops check`. |
-| [capture_input_owner](cases/capture_input_owner.lyr) | capture_hidden_owner | The clause value's own input `f` hides the maker's handle `f` in its one clause, so the handle stays with the maker: `drops hold`. |
-| [capture_nested](cases/capture_nested.lyr) | capture_escape | A clause made inside a running clause captures what that one captured. |
-| [future_capture](cases/future_capture.lyr) | capture_escape | A future runs its body with its capture only when awaited, after main's earlier log. |
-| [capture_unused](cases/capture_unused.lyr) | capture | A handle the clause never names stays with its frame, which drops it. |
-| [capture_resource](cases/capture_resource.lyr) | capture_unused | A clause that consumes a handle of its surroundings owns it from where it is made, so the frame that drops the never-called clause, `ignore`'s, drops the handle. |
-| [capture_future](cases/capture_future.lyr) | capture_resource | A clause that awaits a future of its surroundings owns it, so the second call finds it moved: `invalid 1`, where sharing it once let the call await it again. The checker rejects it. |
-| [partial_once](cases/partial_once.lyr) | argument_order | A partial application runs its supplied argument once, though it is called twice. |
-| [partial_clause](cases/partial_clause.lyr) | partial_once | A clause value can be applied partially too. |
-| [partial_chain](cases/partial_chain.lyr) | partial_once | A partial application of a partial application keeps both arguments in order. |
-| [partial_failure](cases/partial_failure.lyr) | argument_failure | A supplied argument that fails makes no partial application, and its caller never starts. |
-| [partial_resource](cases/partial_resource.lyr) | capture_resource | A partial application owns the handle it supplied, and the call's frame drops it. |
-| [over_order](cases/over_order.lyr) | argument_order | Arguments left over apply to the call's value, after its body ran. |
-| [lookup_cost](cases/lookup_cost.lyr) | argument_order | 1,110 calls beside 200 unused declarations stay inside the step budget, since a lookup compares one name bucket. |
-| [depth_within](cases/depth_within.lyr) | argument_order | A chain of 28 calls gives the value of its last one. |
-| [tail_loop](cases/tail_loop.lyr) | depth_calls | 500 turns of a loop, each a call in last position, take one level of evaluation. |
-| [tail_mutual](cases/tail_mutual.lyr) | tail_loop | So do two functions that call each other after a local and on the right side of `\|\|`. |
-| [tail_values](cases/tail_values.lyr) | tail_loop | So do 100 clause values and partial applications that call each other in last position. |
-| [tail_owner](cases/tail_owner.lyr) | tail_loop | A frame that owns a handle stays until the call in last position ends, and drops it then: `drops use,hold`. |
-| [tail_spin](cases/tail_spin.lyr) | tail_loop | A zero stride reaches the step limit in one frame. |
-| [tail_limit](cases/tail_limit.lyr) | tail_spin | Batching a countdown from the largest `u32` reaches the step limit without wrapping the step count. |
-| [depth_calls](cases/depth_calls.lyr) | depth_within | Calls that each add to the value of the next one end with `limit 7`, where they used to run out of the evaluator's frames and print nothing. |
-| [depth_mutual](cases/depth_mutual.lyr) | depth_calls | Two functions with `/ diverge` take turns on the same input and reach `limit 7` with additions waiting. |
-| [depth_sum](cases/depth_sum.lyr) | depth_calls | With `/ diverge`, 40 calls fit and give 39. |
-| [depth_sum_over](cases/depth_sum_over.lyr) | depth_sum | One call more ends with `limit 7`. |
-| [depth_operand](cases/depth_operand.lyr) | depth_calls | So do calls that each are the left operand of an addition. |
-| [depth_records](cases/depth_records.lyr) | record_failure | Records whose initializers construct the next one, 40 deep, and keep its field end with `limit 7` too. |
-| [depth_locals](cases/depth_locals.lyr) | depth_within | So do calls that each wait for the value of a local. |
-| [record_wide](cases/record_wide.lyr) | depth_records | A record of 130 fields made below 22 calls is accepted and read, where the checker and the evaluator each nested frames for every field and ended without a line. |
-| [call_values](cases/call_values.lyr) | lookup_cost | 5,555 calls make 600 value records, since a callee and a discarded unit are shared. |
-| [call_budget](cases/call_budget.lyr) | call_values | 533,332 calls end with `limit 6` while native fuel is left, instead of stopping without a line. |
-| [capture_budget](cases/capture_budget.lyr) | call_budget | Placing ten owned captures by their first uses in a long body, a hundred times, spends the steps: `limit 6` where the clause value starts, with no owner left half moved. |
-| [query_budget](cases/query_budget.lyr) | call_budget | 4,096 queries of a nested record end with `limit 6`, since a query takes a step for each step of its walk. |
-| [walk_budget](cases/walk_budget.lyr) | call_budget | Lending a tree of 127 nodes on in each of 100,000 turns, which each drop a box, ends with `limit 6`. The walks of the tree took too few steps before and spent the native fuel. |
-| [walk_within](cases/walk_within.lyr) | walk_budget | A hundred such turns give their value. |
-| [walk_once](cases/walk_once.lyr) | walk_budget | 100,000 turns that pass a tree on which owns nothing give their value, since the run [walks it once](../../../lyren/interpret/README.md#what-a-run-keeps). |
-| [walk_lent](cases/walk_lent.lyr) | walk_budget | So do 100,000 turns that lend a tree of boxes on and drop nothing. |
-| [kept_states](cases/kept_states.lyr) | walk_once | A write puts an owner into a record that had none, or takes it out, and the next use of the record sees it, also after 300 writes of an array. |
-| [kept_rounds](cases/kept_rounds.lyr) | kept_states | A record gets a box, and its frame drops it after 252 to 256 writes of an array, though the run numbers its rounds from 1 to 255. |
-| [kept_fields](cases/kept_fields.lyr) | kept_states | One selection reads records of three literals and a temporary. |
-| [kept_shapes](cases/kept_shapes.lyr) | kept_states | One match, input and name take plain values and owners in turn. |
-| [trace_budget](cases/trace_budget.lyr) | call_budget | A loop with a guard and a push in each turn ends with `limit 6`. The steps left fuel for the run but not for its trace of 10 MB, and the run printed nothing. |
-| [cell_writes](cases/cell_writes.lyr) | walk_within | 40,000 writes of a cell give the last value, where the evaluator had no memory left after 16,450 and printed nothing. |
-| [cell_write_budget](cases/cell_write_budget.lyr) | cell_writes | 200,000 end with `limit 6`. |
-| [swap_writes](cases/swap_writes.lyr) | cell_writes | 40,001 swaps of two places leave 2 in the first. |
-| [swap_budget](cases/swap_budget.lyr) | swap_writes | 200,000 end with `limit 6`, not with the native fuel. |
-| [capture_view](cases/capture_view.lyr) | capture_resource | A clause that names a view of a handle keeps it, since nothing can consume a loan, and the owner's frame drops the handle once. |
-| [capture_dangling](cases/capture_dangling.lyr) | capture_view | A returned clause keeps its view after the owner dropped the handle, and calling it reads the dropped handle: `invalid 5`. The checker reports it unsupported, since its type shows no loan. |
-| [view_subject](cases/view_subject.lyr) | capture_view | A captured view as a match subject gives a loan, and the match drops nothing. |
-| [future_view](cases/future_view.lyr) | future_capture | A future keeps a view too, and lends it only when awaited, after its maker's log. |
-| [cell_view](cases/cell_view.lyr) | cell_write | A clause writes through its view of a cell, and the old handle drops in the call that runs the clause. |
-| [partial_view](cases/partial_view.lyr) | partial_resource | A partial application keeps a lent argument as a view, so the later call drops nothing. |
-| [partial_dangling](cases/partial_dangling.lyr) | partial_view | A returned partial application keeps its view after the owner dropped the handle: `invalid 5`. |
-| [partial_option](cases/partial_option.lyr) | partial_dangling | The view lends an option whose handle the owner dropped with it: `invalid 5` at the read. |
-| [partial_cell](cases/partial_cell.lyr) | partial_option | The same with a cell that holds the handle: `invalid 5`. |
-| [option_wide](cases/option_wide.lyr) | add_wide | An option prints as its constructor applies, with its `u64` payload in decimal: `value some 5000000000`. Before: `value other`. |
-| [option_nested](cases/option_nested.lyr) | option_wide | A payload that is itself `some` prints in parentheses: `value some (some 255)`. |
-| [option_none](cases/option_none.lyr) | option_wide | `none`, typed by its function's result: `value none`. |
-| [loan_return](cases/loan_return.lyr) | view_subject | A function returns its `ref` input, and the loan is an argument again. Only the owner drops the handle. |
-| [loan_subject](cases/loan_subject.lyr) | loan_return | A returned loan as a match subject keeps its binder a view. |
-| [loan_temporary](cases/loan_temporary.lyr) | loan_return | `main` drops a lent temporary at the end of the expression around the call that gives a loan of it. |
-| [loan_stored](cases/loan_stored.lyr) | loan_return | An option keeps a loan and drops nothing. |
-| [loan_cell](cases/loan_cell.lyr) | cell_view | `cell.set` writes through a returned loan of a cell. |
-| [capture_temporary](cases/capture_temporary.lyr) | capture_view | A clause value keeps a view of a lent temporary, which the callee's frame drops. |
-| [partial_temporary](cases/partial_temporary.lyr) | partial_view | A partial application owns a lent temporary until the call, whose frame drops it. |
-| [capture_lend](cases/capture_lend.lyr) | capture_resource | A clause that only lends an owner's handle to a `ref` input keeps a view, and the owner's frame drops the handle. |
-| [lend_then_move](cases/lend_then_move.lyr) | capture_lend | The owner still holds the handle after the clause ran, and moves it on. |
-| [lend_escape](cases/lend_escape.lyr) | capture_lend | A returned lending clause reads the handle its maker's frame dropped: `invalid 5`. The checker rejects it. |
-| [lend_shadow](cases/lend_shadow.lyr) | capture_lend | The callback's written type consumes the handle, which drops in `use`. |
-| [lend_untyped](cases/lend_untyped.lyr) | lend_shadow | Without that type the callback hides the declaration but leaves the use untold. |
-| [lend_match](cases/lend_match.lyr) | capture_lend | An arm binds the consuming function as `probe`. The drop belongs to `use`. |
-| [lend_match_read](cases/lend_match_read.lyr) | lend_match | The same alias of a reader leaves the owner in `check`. |
-| [lend_match_part](cases/lend_match_part.lyr) | lend_match | A component binding does not name the entire subject. The capture remains `unsupported 5`. |
-| [lend_cell](cases/lend_cell.lyr) | cell_view | A clause writes an owner's cell through `cell.set`, which only lends it. |
-| [future_lend](cases/future_lend.lyr) | future_view | A future that only lends an owner's handle is awaited while the handle lives. |
-| [lend_nested](cases/lend_nested.lyr) | capture_lend | Six nested sequences lend in the final expression. The owner still drops the handle. |
-| [lend_prior_move](cases/lend_prior_move.lyr) | lend_nested | A move to `use` before the last group makes the clause own the handle. |
-| [lend_deep_sum](cases/lend_deep_sum.lyr) | lend_nested | Eleven pending additions put the call beyond the walk (`unsupported 5`). |
-| [lend_sum_frames](cases/lend_sum_frames.lyr) | lend_deep_sum | The walk fits ten pending additions at the call depth limit. Calling the clause reaches `limit 7`. |
-| [capture_kept_reader](cases/capture_kept_reader.lyr) | capture_lend | A clause value that reads `h` goes to `reserve` beside `h` for a `mut` input, so the call never starts: `invalid 6`. The checker rejects it. |
-| [capture_unnamed_reader](cases/capture_unnamed_reader.lyr) | capture_kept_reader | The clause value captures `h` but never names it, so it keeps no reader, and `reserve` runs: `value 5`. |
-| [future_kept_reader](cases/future_kept_reader.lyr) | future_lend | `bump h` while the future that reads `h` is pending: `invalid 6` at the call. The checker rejects it. |
-| [future_awaited_reader](cases/future_awaited_reader.lyr) | future_kept_reader | Awaited first, the future keeps no reader, and `bump h` runs: `value 1`. |
-| [future_moved_reader](cases/future_moved_reader.lyr) | future_kept_reader | `close h` moves `h` while the future that reads it is pending: `invalid 6` at that `h`. |
-| [future_awaited_move](cases/future_awaited_move.lyr) | future_moved_reader | Awaited first, the future lets `close h` take `h`: `value 1`. |
-| [result_awaited](cases/result_awaited.lyr) | future_awaited_reader | The future's call of `size`, whose result is written `u8`, gives an octet, and after the await `bump h` runs: `value 201`. Before: `unsupported 1`. |
-| [result_pending](cases/result_pending.lyr) | future_kept_reader | The same sum in the other order calls `bump h` while the future reads `h`: `invalid 6` at the call. |
-| [capture_text](cases/capture_text.lyr) | capture_kept_reader | The text `"h"` is no use of `h`, so `reserve` runs: `value 3`. Before: `invalid 6`. |
-| [capture_comment](cases/capture_comment.lyr) | capture_text | Nor is a comment that spells `h`: `value 3`. Before: `invalid 6`. |
-| [capture_hole](cases/capture_hole.lyr) | capture_text | The hole of `"h ${peek h}"` uses `h`: the checker rejects it for ownership, and its run ends `invalid 6`. |
-| [future_text](cases/future_text.lyr) | future_moved_reader | A pending future whose text is `"h"` lets `close h` take `h`: `value 4`. Before: `invalid 6`. |
-| [future_label](cases/future_label.lyr) | future_text | A pending future lends `p.h`. The label `h` uses no place, so `close h` takes the local `h`: `value 4`. Before: `invalid 6`. |
-| [future_label_use](cases/future_label_use.lyr) | future_label | The future lends the local `h` beside `p.h`, so `close h` ends `invalid 6` at that `h`. |
-| [capture_text_budget](cases/capture_text_budget.lyr) | capture_text | 72 such calls in each of 100 turns walk the names of the unit, and the steps end inside a walk: `limit 6` at that clause value, never a call that a missed reader lets start. |
-| [lend_frames](cases/lend_frames.lyr) | depth_within | The walk at the depth limit fits in the evaluator's frames, and the call then ends with `limit 7`. |
-| [capture_consume](cases/capture_consume.lyr) | capture_resource | A called clause moves its owned handle into `use`. |
-| [capture_twice](cases/capture_twice.lyr) | capture_consume | A second call finds the owned handle moved out: `invalid 1`. The checker rejects it. |
-| [capture_owner_escape](cases/capture_owner_escape.lyr) | capture_consume | A returned clause takes its maker's handle along, so the maker drops nothing. |
-| [future_own](cases/future_own.lyr) | future_lend | A future owns the handle its body consumes, and awaiting it moves the handle on. |
-| [future_unawaited](cases/future_unawaited.lyr) | future_own | An unstarted future still owns its handle and drops it when it is dropped. |
-| [capture_two_owners](cases/capture_two_owners.lyr) | capture_consume | Two owners move in, bound and first used in one order, and `both` takes them out of their captures. |
-| [capture_reversed_owners](cases/capture_reversed_owners.lyr) | capture_two_owners | The body first uses the owner bound second. Both move in, in the order of their first uses, and `discard`'s frame drops the clause value unrun. |
-| [future_nested](cases/future_nested.lyr) | future_own | A future made by a future takes the handle along that the outer one owns, and awaiting it moves the handle on. Before: `invalid 1`. |
-| [capture_handed](cases/capture_handed.lyr) | future_unawaited | A call of a clause value moves the handle that it owns into the future that it gives, and `main` drops it there. Before: `invalid 3`. |
-| [capture_lend_consume](cases/capture_lend_consume.lyr) | capture_consume | One consuming use among lending ones moves the handle into the clause. |
-| [future_once](cases/future_once.lyr) | capture_future | A clause that owns a future of its surroundings awaits it once. |
-| [add_order](cases/add_order.lyr) | argument_order | An addition runs its left operand first, and `u8` 200 + 60 wraps to 4. |
-| [add_wrap32](cases/add_wrap32.lyr) | add_order | The largest `u32` plus one is 0. |
-| [add_wide](cases/add_wide.lyr) | add_wrap32 | Two `u64` numbers whose sum passes 2^32 carry into the high word: `value 5000000000`. Before: `unsupported 1`. |
-| [add_wide_chain](cases/add_wide_chain.lyr) | add_wide | A second addition carries again from a sum that has a high word already: `value 12000000000`. |
-| [add_wide_capture](cases/add_wide_capture.lyr) | add_wide | A clause value adds to the `u64` it captured, whose binder is written `u64`: `value 5000000000`. |
-| [add_wide_constant](cases/add_wide_constant.lyr) | add_wide | A top-level numeral typed `u64` carries that width into the addition: `value 5000000000`. |
-| [add_chain](cases/add_chain.lyr) | add_order | Addition associates left, and each octet sum wraps. |
-| [add_input](cases/add_input.lyr) | add_order | `x + 1` for an input written `x : u8` wraps 255 + 1 to 0. |
-| [add_capture](cases/add_capture.lyr) | add_input | A capture of that input adds as an octet too. |
-| [add_alias](cases/add_alias.lyr) | add_input | The alias `meters` unfolds to u32, so the largest u32 plus one is 0. |
-| [add_alias_octet](cases/add_alias_octet.lyr) | add_alias | Two aliases unfold to u8, so 255 + 1 is 0, not 256. |
-| [add_result](cases/add_result.lyr) | add_input | A call of a function whose result is written `u8` adds as an octet. |
-| [add_signature](cases/add_signature.lyr) | add_input | A declared value whose signature is `u8` adds as an octet. |
-| [partial_owned_twice](cases/partial_owned_twice.lyr) | partial_resource | A second call of an owning partial application finds its handle moved: `invalid 1`. The checker rejects it. |
-| [partial_unapplied](cases/partial_unapplied.lyr) | partial_resource | A never-applied owning partial application drops its handle when it is dropped. |
-| [letter_lend](cases/letter_lend.lyr) | loan_return | The letter `a` of `(a -> b) -> a -> b` stands for a loan when the function takes a `ref`, and that of `a -> a -> a` when the first argument is one. So the call lends the place: `value 15`. Before: `invalid 1`. |
-| [letter_apart](cases/letter_apart.lyr) | letter_lend | Of two letters only one stands for a loan, so the call lends one handle and takes the other: `value 11`. Before: `invalid 1`. |
-| [letter_partial](cases/letter_partial.lyr) | letter_lend | A partial application keeps which of its inputs lend, also as an argument of `compose` or `flip`: `value 16`. Before: `invalid 1`. |
-| [letter_dangling](cases/letter_dangling.lyr) | loan_temporary | A returned loan for a letter outlives its handle: `invalid 5` at its next use. The checker rejects it. |
-| [dropped_later](cases/dropped_later.lyr) | letter_dangling | A loan of a pair is used before the pair is dropped and after it. Only the later use is `invalid 5`. |
-| [dropped_count](cases/dropped_count.lyr) | dropped_later | So it is for a pair of `rc` handles while another handle keeps the payload. |
-| [letter_clause](cases/letter_clause.lyr) | capture_lend | Two clause values lend `h` to a letter, so they keep a view: `value 15`. Before: `invalid 1`. |
-| [letter_held](cases/letter_held.lyr) | letter_clause | They lend it too when their maker holds the function and the loan in captures, lends a temporary, or gives the function some arguments: `value 34`. Before: `invalid 1`. |
-| [shown_part](cases/shown_part.lyr) | letter_held | A pattern that looks through a loan names the box in a list and takes nothing, so `main` drops both boxes. |
-| [letter_made](cases/letter_made.lyr) | letter_clause | A constructor takes what it is given, and neither what one makes nor an owner is a loan, so the clause values own their handles: `value 3`. |
-| [letter_untold](cases/letter_untold.lyr) | letter_clause | The arguments do not show how `compose more probe` takes the handle, but the checker marks it as lent: `value 6`. Before: `unsupported 5`. |
-| [letter_call](cases/letter_call.lyr) | letter_untold | So it does for `left` beside what a call gives: `value 10`. Before: `unsupported 5`. |
-| [letter_empty](cases/letter_empty.lyr) | letter_untold | And for `right` beside a `none` in a capture, which may be lent or owned: `value 10`. Before: `unsupported 5`. |
-| [letter_shadow](cases/letter_shadow.lyr) | lend_shadow | And for `f`, though an input of the clause value hides the `f` of `own`: `value 10`. Before: `unsupported 5`. |
-| [letter_local](cases/letter_local.lyr) | letter_shadow | The local alias hides a reader. Its target `close` takes and drops the handle. |
-| [letter_computed](cases/letter_computed.lyr) | letter_local | A local clause is no simple alias, so the walk stops at `unsupported 5`. |
-| [letter_chain](cases/letter_chain.lyr) | letter_local | Resolving 32 aliases still reaches the consuming callback. |
-| [letter_past](cases/letter_past.lyr) | letter_chain | One more alias leaves the capture undecided at the limit. |
-| [letter_frames](cases/letter_frames.lyr) | lend_frames | The walk to such a letter fits in the frames at the depth limit, and the call then ends with `limit 7`. |
-| [letter_types](cases/letter_types.lyr) | call_budget | Calls that search long function types for a letter end with `limit 6` while native fuel is left. |
-| [letter_inputs](cases/letter_inputs.lyr) | call_budget | So do calls that search the arguments of 24 inputs for one. |
-| [letter_named](cases/letter_named.lyr) | letter_lend | Names that braces bind stand for loans as letters do, in calls, a partial application and clause values, so `own` keeps its handle: `value 27`. |
-| [letter_written](cases/letter_written.lyr) | letter_named | Only `{item := ref handle}` shows that the call lends `h`. The checker marks it, so `own` can read it again and gives 6. |
-| [letter_identity](cases/letter_identity.lyr) | letter_written | A function in braces gives its input, a loan. The other argument is a declared function. Both calls of `probe` read the handle, giving 10 in all. |
-| [letter_waiting](cases/letter_waiting.lyr) | letter_written | The first supplied view tells how to pass the next argument of the same type. |
-| [letter_distinct](cases/letter_distinct.lyr) | letter_waiting | The first view does not establish the mode of another type parameter. |
-| [letter_hidden](cases/letter_hidden.lyr) | letter_identity | A local holds the declared function, and the call lends the handle. |
-| [letter_closing](cases/letter_closing.lyr) | letter_hidden | A closure hides the declaration and reads its captured number twice. |
-| [letter_changed](cases/letter_changed.lyr) | letter_closing | A shareable closure follows a declared callback at one call site. |
-| [letter_owning](cases/letter_owning.lyr) | letter_changed | The next callback owns its captured handle. The mark on the argument cannot settle that transfer. |
-| [letter_inside](cases/letter_inside.lyr) | letter_untold | The walk cannot tell how a call takes the handle that writes in braces a function to a loan: `unsupported 5`. |
-| [letter_given](cases/letter_given.lyr) | letter_inside | When such a call is the first argument of `apply`, the checker marks the handle as lent: `value 5`. Before: `unsupported 5`. |
-| [set_order](cases/set_order.lyr) | argument_order | An overload set's argument runs first, then its value, a seconds handle, selects the seconds candidate, which runs and gives 2. |
-| [set_failure](cases/set_failure.lyr) | argument_failure | A failing argument of a set ends the call before any candidate is selected. |
-| [set_widths](cases/set_widths.lyr) | set_order | `u8 7` carries its width, so of a u8 and a u32 candidate only the u8 one takes it, as the checker chose by the type: 1. |
-| [set_relayed](cases/set_relayed.lyr) | set_widths | A numeral that `relay`'s input `x : u8` types takes that width there, so only the u8 candidate may take it: `value 1`. Before: `unsupported 2`. |
-| [set_numeral](cases/set_numeral.lyr) | set_widths | A numeral selects the one candidate whose input is a number. |
-| [set_alias](cases/set_alias.lyr) | set_order | An alias of meters in a candidate's input takes a meters handle and no seconds handle. |
-| [set_option](cases/set_option.lyr) | set_numeral | `none` selects the option candidate over the Boolean one. |
-| [set_constant](cases/set_constant.lyr) | set_numeral | `let big : u32 := 256` carries the width its signature writes, so `widen big` runs the `u32` clause: `value 2`. Before: `unsupported 2`. |
-| [set_constant_octet](cases/set_constant_octet.lyr) | set_constant | Typed `u8`, the same numeral constant runs the `u8` clause: `value 1`. |
-| [set_result](cases/set_result.lyr) | set_constant | The numeral of a clause whose result is written `u32` carries that width, so `widen (size ())` runs the `u32` clause: `value 2`. Before: `unsupported 2`. |
-| [set_function](cases/set_function.lyr) | set_option | A function selects the candidate whose input is an arrow. |
-| [set_closure](cases/set_closure.lyr) | set_order | A clause value of two candidates is a set too. |
-| [set_modes](cases/set_modes.lyr) | set_order | One candidate takes its argument and the other lends it. The checker tells the clause, so the handle is lent: `value 2`. Before: `unsupported 2`. |
-| [set_slice](cases/set_slice.lyr) | set_modes | A slice is a loan of an array value, so only the clause that the checker tells separates the candidates: `value 2`. Before: `unsupported 2`. |
-| [set_constructor](cases/set_constructor.lyr) | set_option | A constructor clause is selected as a candidate is, so `none` selects the clause that takes an option. |
-| [set_depth](cases/set_depth.lyr) | depth_within | A chain of 28 sets selects the u32 candidate at every level and gives the leaf's value. |
-| [set_frames](cases/set_frames.lyr) | depth_calls | A chain of 62 sets, each of which adds to the value of the next one, ends with `limit 7`: selecting at the deepest level stays within the evaluator's frames. |
-| [group_hit](cases/group_hit.lyr) | set_order | Two clauses of one head are one function: the first one's guard runs once and holds, and its body takes the handle. |
-| [group_fallback](cases/group_fallback.lyr) | group_hit | The guard fails and destroys nothing, so the next clause finds the handle intact under its own binder. |
-| [group_order](cases/group_order.lyr) | group_fallback | Two guards run in source order until one holds: two entries and the second clause's 2. |
-| [group_apart](cases/group_apart.lyr) | group_fallback | A group's clauses on either side of another head's clause still form one group. |
-| [group_constructor](cases/group_constructor.lyr) | set_constructor | Constructor clauses of one head run their guards the same way. |
-| [group_value](cases/group_value.lyr) | set_closure | A clause value of one head is a group too. |
-| [group_widths](cases/group_widths.lyr) | set_widths | A u8 group beside a u32 candidate: `u8 5` takes only the group, whose guard runs once and holds: 1. |
-| [group_depth](cases/group_depth.lyr) | set_depth | A chain of 12 groups whose guard calls the next group holds at every level. |
-| [group_frames](cases/group_frames.lyr) | set_frames | A chain of 62 such groups ends with `limit 7`, since a guard takes a level of its own. |
-| [group_implicit](cases/group_implicit.lyr) | group_hit | A lone clause whose first input is `{e : effect}` is a group of its own and runs. |
-| [capture_set](cases/capture_set.lyr) | capture_consume | A clause value hands its maker's handle to a set whose clauses all take their input, so it owns the handle, and the set's frame drops it. |
-| [capture_set_modes](cases/capture_set_modes.lyr) | capture_set | The clause that the checker tells takes the handle, whatever the other one does with its input: `value 1`. Before: `unsupported 5`. |
-| [sum_frames](cases/sum_frames.lyr) | depth_within | A sum of 7 levels passed down 58 functions that each add to the value of the next one ends with `limit 7`: its levels reserve frames for the walks of it. Before, the filter ran out of them and printed nothing. |
-| [sum_deepest](cases/sum_deepest.lyr) | sum_frames | A list of 63 cells and its `nil` are 64 levels, the most that a value nests. `main` drops it, one handle for each cell. |
-| [sum_deeper](cases/sum_deeper.lyr) | sum_deepest | The 64th cell ends the run with `limit 7`. A generated program holds [deeper values](../placement/README.md#depth-of-a-drop). |
-| [add_set_result](cases/add_set_result.lyr) | add_result | Both candidates of a set write `u8`, past `/ log`, so the call adds as an octet: the seconds candidate's 255 plus 1 is 0. |
-| [add_group_result](cases/add_group_result.lyr) | add_set_result | Both clauses of a group write `u8`: the first guard fails, the second clause gives 255, and the sum is 0. |
-| [add_set_mixed](cases/add_set_mixed.lyr) | add_set_result | Candidates that write `u8`, `u8` and `u32` leave the width of the call unwritten, but the hours candidate's `u32 255` carries its width: 256. |
-| [add_local_call](cases/add_local_call.lyr) | add_input | `f (u8 255) + 1` for an input written `f : u8 -> u8` adds as an octet: 0. |
-| [add_local_wide](cases/add_local_wide.lyr) | add_local_call | For `f : u8 -> u32` the arrow's result decides: 256. |
-| [add_local_curried](cases/add_local_curried.lyr) | add_local_call | For `f : u8 -> u8 -> u8` with both arguments supplied, the second arrow's result: 0. |
-| [add_local_effects](cases/add_local_effects.lyr) | add_local_call | For `f : u8 -> u8 / log`, past the effect: the callback logs `called`, and the sum is 0. |
-| [add_local_untyped](cases/add_local_untyped.lyr) | add_local_call | A match binder bound to a function has no type written after it, but its result `u8 200` and each sum carry the width: `(200 + 100) + 250` is 38 in octets. |
-| [add_relayed](cases/add_relayed.lyr) | add_local_untyped | That binder's result for a bare numeral, which its context types, takes the width that the result type of the clause the call ran writes: 0. Before: `unsupported 1`. |
-| [add_match](cases/add_match.lyr) | add_local_untyped | No width is written for a match, but the arm that runs gives `u8 255`, which carries it: 0. |
-| [add_sequence](cases/add_sequence.lyr) | add_match | A sequence's last element `u8 255` carries its width: the addition logs `first`, then gives 0. |
-| [result_arm](cases/result_arm.lyr) | add_result | A numeral that a clause whose result is written `u8` gives carries that width into an arm's binder: 200 + 100 is 44. Before: `unsupported 1`. |
-| [result_overload](cases/result_overload.lyr) | result_arm | The clause that the `u64` argument selects writes `u64`, not the first clause's `u8`: `value 5000000000`. |
-| [input_relay](cases/input_relay.lyr) | add_relayed | The clause writes no result type, but its input `x : u8` gives the numeral it passes back its width: 255 + 1 is 0. Before: `unsupported 1`. |
-| [input_wide](cases/input_wide.lyr) | input_relay | An input written `u64` gives the numeral 4000000000 its width, so the sum carries: `value 5000000000`. Before: `unsupported 1`. |
-| [input_partial](cases/input_partial.lyr) | input_relay | A numeral that a partial application supplied takes its input's width when the call that completes it runs: 200 + 100 is 44. Before: `unsupported 1`. |
-| [less_order](cases/less_order.lyr) | add_order | Both operands run, left to right, before they are compared. |
-| [less_shown_right](cases/less_shown_right.lyr) | less_order | A left operand that carries no width takes the one that the right operand shows. |
-| [float_literals](cases/float_literals.lyr) | bits_widths | 27 drawn numerals at `float 16`, `f32` and `f64`, ties and subnormal numbers among them, round as Python's rationals do. |
-| [shift_literal](cases/shift_literal.lyr) | bits_widths | Even beside a floating type the shift count `1.0` is one. Shifting 3 left by one gives 6. Reading the low word of floating bits gave 3. |
-| [set_float](cases/set_float.lyr) | set_widths | Of an `f32` and a `result u8 u8` candidate only the second takes a result: 2. |
-| [float_operators](cases/float_operators.lyr) | float_literals | 18 drawn sums, differences and products and six comparisons at `float 16`, `f32` and `f64`, among them close neighbors, subnormal numbers and overflow, give what Python's rationals do. |
-| [float_quotients](cases/float_quotients.lyr) | float_operators | 15 drawn quotients at `float 16`, `f32` and `f64`, three of them subnormal, give what Python's rationals do. |
-| [fast_rest](cases/fast_rest.lyr) | float_quotients | `x * x - y` of `fast f32` rounds twice here. Chapter 15 also permits `1`, so the row pins a choice. |
-| [fast_exported](cases/fast_exported.lyr) | foreign_export | A C signature of a `fast f32` is unsupported, since chapter 35 names `f32` alone. |
-| [float_quadruple](cases/float_quadruple.lyr) | float_quotients | 16 drawn sums, differences, products and quotients at `float 128`, the last four subnormal, give what Python's rationals do. |
-| [float_fused](cases/float_fused.lyr) | float_quotients | 20 drawn `fma x y z` at all four formats, for which one rounding and two differ, the last four subnormal or zero, give what Python's rationals do. |
-| [float_fused_word](cases/float_fused_word.lyr) | float_fused | `fma` rejects integer operands. |
-| [float_equality](cases/float_equality.lyr) | float_quotients | 16 pairs at `float 16`, `f32` and `f64`, among them signed zeros, NaNs, infinities and subnormal numbers, compare by `ieee.equal` and `bits.equal` as Python's `struct` and `float` do. |
-| [float_equality_word](cases/float_equality_word.lyr) | float_equality | `bits.equal` rejects integer operands. |
-| [float_equality_partial](cases/float_equality_partial.lyr) | float_equality | `ieee.equal` with one operand remains unsupported. |
-| [less_unshown](cases/less_unshown.lyr) | less_shown_right | Neither operand shows a width, so the checker tells the evaluator that both are `u32`: `value true`. Before: `unsupported 1`. |
-| [future_skipped](cases/future_skipped.lyr) | future_own | An awaited future whose `∧` skips the operand that consumes its captured handle drops the handle as its run ends. |
-| [bits_widths](cases/bits_widths.lyr) | add_wide | `&`, `\|`, `^`, `~`, `<<` and, unsigned, `>>` at every width with a name up to 64 bits, against Python's integers. |
-| [bounded_widths](cases/bounded_widths.lyr) | bits_widths | `checked`, `saturating` and `overflowing` with `sub` and `mul` at every width with a name up to 64 bits, at the ends of the range, against Python's integers. |
-| [convert_widths](cases/convert_widths.lyr) | bits_widths | The ends of each integer type in every type that holds them, and a narrowing under a guard. |
-| [division_widths](cases/division_widths.lyr) | add_wide | `div`, `mod`, `quot` and `rem` at every width with a name up to 64 bits, by divisors of both signs and by -1, against Python's integers. |
-| [division_failure](cases/division_failure.lyr) | division_widths | A zero divisor raises `zero_divisor`, which unwinds like `fail`. |
-| [wide_bits](cases/wide_bits.lyr) | bits_widths | The same at `u65`, `i128` and `u256`. Before: `unsupported 1`, as for each `wide_` case below. |
-| [wide_sums](cases/wide_sums.lyr) | wide_bits | Sums, differences, products, clamped sums and order at `i65`, `u128`, `i256` and `u1000`, against Python's integers. |
-| [wide_bounds](cases/wide_bounds.lyr) | bounded_widths | `checked`, `saturating` and `overflowing` with `sub` and `mul` at `i65`, `u128` and `i256`: products at each end of the range and one past it, against Python's integers. |
-| [wide_conversions](cases/wide_conversions.lyr) | convert_widths | Conversions to and from `u65`, `i65`, `u128`, `i128`, `i129`, `u256` and `i300` keep the number, and a guard lets the ends of `i8`, `u64` and `u65` through. |
-| [wide_division](cases/wide_division.lyr) | division_widths | `div`, `mod`, `quot` and `rem` at seven widths from 65 to 300 bits, also by -1 and by -2^64, whose words are zero, against Python's integers. |
-| [wide_mixed](cases/wide_mixed.lyr) | wide_sums | Numerals of one, two, three and seven words at one `u256`, and an arm for 2^64: 7. |
-| [wide_float](cases/wide_float.lyr) | float_literals | Integer numerals of more than 64 bits round once at `f32` and `f64`, at a tie and beside it, in a unit that also runs a `u128`. |
-| [wide_steps](cases/wide_steps.lyr) | call_budget | The third product of two `u65535` near 2^65535 ends with `limit 6` before it starts. |
-| [wide_values](cases/wide_values.lyr) | wide_steps | A loop that counts at `u65535` keeps 512 value records a turn and ends with `limit 5`. |
-| [wide_unprinted](cases/wide_unprinted.lyr) | wide_steps | 2^65535 - 1 has more digits than the observer has work left for: `other`, in a log and as the value, while 7 between them prints. |
-| [wide_arms](cases/wide_arms.lyr) | wide_steps | Arms of 24 hex digits at `u256`, tried until the steps end: `limit 6`. Before: no step for the digits, and no line. |
-| [exact_numbers](cases/exact_numbers.lyr) | wide_sums | Sums, differences, products, orders and equality of `int` and `nat` at the borders of one to three words, against Python's integers. |
-| [exact_steps](cases/exact_steps.lyr) | wide_steps | No width wraps a `nat`, so squaring 3 fourteen times ends with `limit 6`. |
-| [numeral_arms](cases/numeral_arms.lyr) | call_budget | 800 calls that each try 40 arms of 20 digits stay within the native fuel: 7. Comparing signs and lengths in each arm ran out of it. |
-| [text_budget](cases/text_budget.lyr) | wide_unprinted | Ten logs of 4,096 nested empty texts: the observer renders five and prints `other` for the rest. Before: it stopped in the middle of the line. |
-| [value_budget](cases/value_budget.lyr) | text_budget | The value of `main` has a share of the observer's work that no log takes: a product of 32 texts prints six of them and then `other`, though the log before it spent the rest. |
-| [text_bytes](cases/text_bytes.lyr) | text_budget | A text of 65,516 bytes and then -2^64, whose digits and minus take 21: past 65,536 bytes it prints `other`. |
-| [text_room](cases/text_room.lyr) | text_bytes | A program that reads a text of 524,288 bytes: `limit 8` at the read, since the evaluator keeps 262,144. |
-| [bound_value](cases/bound_value.lyr) | sequence_complete | `let x := u32 3; x + 1` gives 4. Before: `unsupported 1`, as for every `bound_` case below. |
-| [bound_width](cases/bound_width.lyr) | bound_value | The `u8` that the local writes gives 255 its width: 255 + 1 is 0. |
-| [bound_wide](cases/bound_wide.lyr) | bound_width | A local written `u128` gives 3 its width: 3 - 4 is past 2^64 - 1. Before: `unsupported 1`. |
-| [bound_initializer](cases/bound_initializer.lyr) | bound_value | Each initializer sees the binding before its own: 3, then 4, then 8. |
-| [bound_once](cases/bound_once.lyr) | argument_order | Two initializers log once each, in order, though `x` is read twice. |
-| [bound_scope](cases/bound_scope.lyr) | bound_initializer | An inner `x` ends with its sequence, so the outer one is read after it: 6. |
-| [bound_failure](cases/bound_failure.lyr) | argument_failure | A failing initializer binds nothing, and `main` drops the local before it. |
-| [bound_loan](cases/bound_loan.lyr) | bound_value | A local that binds a loan views the handle, which its owner drops once. |
-| [bound_dangling](cases/bound_dangling.lyr) | bound_loan | A local that views a dropped temporary is `invalid 5` at its first use. The checker rejects it. |
-| [stored_loan](cases/stored_loan.lyr) | bound_loan | `cell.set c (same h)` puts a loan of `h` into a local cell, so `shut h` before `look c` is rejected. |
-| [bound_opaque](cases/bound_opaque.lyr) | bound_dangling | `counter h` gives a `u32 -> u32`, whose type does not say whether it keeps `h`, so using it after `h` moved is unsupported. Run anyway, it completes. |
-| [failed_opaque](cases/failed_opaque.lyr) | bound_opaque | The payload `counter h` does not say whether it keeps `h`, which the failure drops, so it is unsupported. Run anyway, it completes. |
-| [raised_partial](cases/raised_partial.lyr) | failed_opaque | `let g := late h;` retains the loan of `h`, and its failure carries `ref handle` out of `main`, so `g 3` is rejected. Run anyway, it completes. |
-| [bound_unread](cases/bound_unread.lyr) | bound_dangling | Without that use the run completes. |
-| [bound_capture](cases/bound_capture.lyr) | capture | A clause value keeps the `n` it was made with, not a later `n`: 4 + 9. |
-| [bound_inside](cases/bound_inside.lyr) | capture_lend | The lending walk goes past a local inside the clause value, so it still lends `h`. |
-| [bound_hiding](cases/bound_hiding.lyr) | bound_inside | A local inside that takes the owner's name is what `close` gets, so the outer handle stays with `main`. |
-| [bound_beside](cases/bound_beside.lyr) | bound_hiding | The local hides the reserved handle and the callback returns 4. |
-| [bound_reader](cases/bound_reader.lyr) | bound_beside | Reading the handle in the initializer still conflicts with the reservation. |
-| [bound_after](cases/bound_after.lyr) | bound_reader | The callback reads the reserved handle after leaving an inner scope. |
-| [bound_future](cases/bound_future.lyr) | capture_future | A pending future in a local keeps its loan of `h`, so `bump h` is `invalid 6`. The checker rejects it. |
-| [bound_cancelled](cases/bound_cancelled.lyr) | bound_future | `let _ := f;` ends that future and its loan, so `bump h` runs. |
-| [bound_moved_arm](cases/bound_moved_arm.lyr) | bound_cancelled | One arm moves `c`, the other ends a loan it seemed to keep, and a later call takes `c` again: `invalid 1`. The checker rejects it. |
-| [bound_awaited_arm](cases/bound_awaited_arm.lyr) | bound_future | Only the arm that does not run awaits the future, so `close h n` is `invalid 6`. The checker rejects it. |
-| [subject_future](cases/subject_future.lyr) | bound_future | `_` leaves the future to the match, which drops it after the arm: `invalid 6` at the `h` that moves there. |
-| [bound_failed_arm](cases/bound_failed_arm.lyr) | bound_failure | The arm that moves `h` fails, so it does not end the loan of `v` for the code after the match: 3. |
-| [bound_callback](cases/bound_callback.lyr) | bound_opaque | `f h` gives a `b`, whose type does not say that it is a loan of `h`, which has ended: `invalid 5`. The checker reports the use unsupported. |
-| [bound_callback_word](cases/bound_callback_word.lyr) | bound_callback | A number from the same callback keeps no loan: 3. |
-| [loan_called](cases/loan_called.lyr) | loan_temporary | A clause value made from a temporary is called at once, after the frame that dropped the handle: `invalid 5`. The checker reports the call unsupported. |
-| [bound_guard](cases/bound_guard.lyr) | bound_value | Two guards read an owner and a number bound before the match. |
-| [bound_fields](cases/bound_fields.lyr) | record_failure | In `size (width := 7, height := width)` the second field reads the local `width`: 1. |
-| [input_fields](cases/input_fields.lyr) | bound_fields | Nor does a field hide an input of its name: 1. Before: 7. |
-| [bound_numeral](cases/bound_numeral.lyr) | bound_width | Numeral patterns test a local octet that wrapped to 0, and a later local takes its name: 1 + 10. |
-| [bound_budget](cases/bound_budget.lyr) | bound_moved | A function with 64 locals reads the first of them 80 times, and 2,000 calls of it give their value, since a read finds its local where it stood in the last call. |
-| [bound_moved](cases/bound_moved.lyr) | call_budget | Where the locals stand elsewhere in every other call, each read looks through them, and 2,400 calls end with `limit 6`. |
-| [box_full](cases/box_full.lyr) | argument_failure | A full arena fails with `oom` and never falls back to the heap. The payload drops, then the box still held. |
-| [box_payload_failure](cases/box_payload_failure.lyr) | box_full | The payload of `box.init` fails after the reservation, so no second box exists. |
-| [box_caller_arena](cases/box_caller_arena.lyr) | box_full | A function allocates in an arena that its caller owns, and the box drops before the arena ends. |
-| [box_escape](cases/box_escape.lyr) | box_caller_arena | The arena ends with the call that returns its box: `invalid 5`. The checker rejects the call, as MEM.ALLOC.035 records. |
-| [box_escape_cell](cases/box_escape_cell.lyr) | box_escape | A box leaves its arena's scope through a cell: `invalid 5`. The checker rejects the scope, as MEM.ALLOC.034 records. |
-| [box_outlived_tree](cases/box_outlived_tree.lyr) | box_escape | A match reads a tree whose arena ended: `invalid 5`. The type of a sum does not say where its nodes lie, so the call is unsupported `region`. |
-| [box_local_escape](cases/box_local_escape.lyr) | box_caller_arena | Locals end in reverse order, so the arena of the newer local ends while the older one still holds a box of it: `invalid 5`. |
-| [box_match_escape](cases/box_match_escape.lyr) | box_escape | The subject of a match owns its arena, so the box that the arm gives away outlives it: `invalid 5` at the arm. |
-| [box_arm_escape](cases/box_arm_escape.lyr) | box_escape | An arm of a match makes the arena that `build`'s input then owns: `invalid 5`. |
-| [box_result_escape](cases/box_result_escape.lyr) | box_arm_escape | A call makes that arena: `invalid 5`. |
-| [box_scope_escape](cases/box_scope_escape.lyr) | box_escape_cell | The scope's handler makes the arena at the end of a sequence, and the scope still owns it: `invalid 5` where the scope starts. The checker rejects the scope. |
-| [box_clause_escape](cases/box_clause_escape.lyr) | box_escape | The input of a constructor clause owns its arena, so the constructed value holds a box that outlives it: `invalid 5`. |
-| [box_letter_escape](cases/box_letter_escape.lyr) | box_escape_cell | A letter stands for the effects of a callback, so the scope may serve the box that it gives: `invalid 5`. |
-| [box_letter_store](cases/box_letter_store.lyr) | box_letter_escape | The callback captured the cell and stores the box there itself: `invalid 5`. |
-| [box_chosen_store](cases/box_chosen_store.lyr) | box_letter_store | A match chooses such a clause value, so no name tells what the callee captured: `invalid 5`. |
-| [box_held_node](cases/box_held_node.lyr) | box_outlived_tree | main's value is a box of the heap that holds the leaf: `invalid 5`. Its value is not printed. |
-| [box_failed_node](cases/box_failed_node.lyr) | box_held_node | The same leaf as main's failure: `invalid 5` instead of `failed leaf 1`. |
-| [box_levels](cases/box_levels.lyr) | depth_records | Boxes nest at most 64 deep, and a cell between two of them hides none: the 65th ends with `limit 7`. |
-| [partial_levels](cases/partial_levels.lyr) | box_levels | Partial applications that own one another are levels too: the 65th ends with `limit 7`. Before, 120 of them ran out of native frames and printed nothing. |
-| [partial_wide](cases/partial_wide.lyr) | partial_levels | The arguments that a partial application keeps take no level: 12 of 20 arguments each run. Before, they ran out of native frames and printed nothing. |
-| [box_float](cases/box_float.lyr) | float_literals | The result type `box (fast f32)` rounds the payload of `box 0.1` to `0x1.99999ap-4`. |
-| [box_unsized](cases/box_unsized.lyr) | box_float | The second input fixes the first at single precision before boxing. |
-| [box_unrelated](cases/box_unrelated.lyr) | box_unsized | With distinct type variables, the integer 16777217 keeps its low bit. |
-| [box_nested_format](cases/box_nested_format.lyr) | box_unsized | A pair as the second argument gives no direct scalar format. The run ends with `unsupported 1`. |
-| [stage_failure](cases/stage_failure.lyr) | execution_shift | `comptime (at_least 0)` fails and has no value, so `main` never runs: `comptime failed "zero"` at the `fail`. |
-| [stage_unreached](cases/stage_unreached.lyr) | stage_failure | The same expression in a function that `main` never calls stops the build too. |
-| [stage_kept](cases/stage_kept.lyr) | stage_failure | The same function gives 7 for 7, so `main` holds it and has no effect. |
-| [stage_budget](cases/stage_budget.lyr) | call_budget | 248,832 calls of `once` at build time end with `comptime limit 6`. |
-| [stage_share](cases/stage_share.lyr) | stage_budget | 1,000 calls fit, and `main` still has the steps for 1,000 more. |
-| [stage_owner](cases/stage_owner.lyr) | stage_kept | A handle made at build time would have many owners: `comptime unsupported 1`. |
-| [stage_handle](cases/stage_handle.lyr) | stage_failure | The failure owns a handle, which the build drops: `comptime failed handle 1`, no leak. |
-| [stage_unrounded](cases/stage_unrounded.lyr) | stage_failure | The failure carries 5 at the double precision of the first input. |
-| [stage_unrelated](cases/stage_unrelated.lyr) | stage_unrounded | The failure keeps 1/10 exact when the two inputs have different type variables. |
-| [stage_dangling](cases/stage_dangling.lyr) | partial_dangling | A function value of the build keeps a view of a dropped handle. The first handle of `main` is another one, so the call is `invalid 5` too. The checker rejects it. |
-| [stage_processor](cases/stage_processor.lyr) | stage_kept | A function that `comptime` calls asks the processor, which would be that of the build: `comptime unsupported 2`. |
-| [stage_storage](cases/stage_storage.lyr) | stage_kept | This stage reports `unsupported effects` for a recursive constructor. [Chapter 52](../../../lyren/.x/spec/52-comptime.md#effects-and-private-storage) permits its private allocation. |
-| [stage_index](cases/stage_index.lyr) | stage_kept | An index that must be evaluated is `unsupported type`, since the checker runs nothing. |
-| [stage_argument](cases/stage_argument.lyr) | stage_kept | In `square comptime 7` the word is an argument of `square`: `unsupported type` at it, and never `square (comptime 7)`. |
-| [foreign_call](cases/foreign_call.lyr) | foreign_export | `twice` has the body [foreign](../../../lyren/elaborate/bindings.md#foreign-functions), which the evaluator does not run: `unsupported 2` at the call. |
-| [foreign_export](cases/foreign_export.lyr) | foreign_call | An export leaves `twice` as it is, which gives 6. |
-| [foreign_value](cases/foreign_value.lyr) | foreign_call | The function goes through an alias, a generic function and an option: `unsupported 2`. |
-| [foreign_unused](cases/foreign_unused.lyr) | foreign_call | A unit may declare a foreign function that its run never calls. |
-| [foreign_main](cases/foreign_main.lyr) | foreign_unused | A foreign `main` has no body to run: `unsupported 4`. |
-| [foreign_stage](cases/foreign_stage.lyr) | foreign_call | A build runs no foreign code: `comptime unsupported 2`, and `main` never runs. |
-| [foreign_arms](cases/foreign_arms.lyr) | foreign_call | `twice` has `foreign` in an [arm for a target](../../../lyren/elaborate/bindings.md#arms-for-targets): `unsupported 2` at the call too. |
-| [ptr_live_input](cases/ptr_live_input.lyr) | sequence_complete | The pointer is read while the input `n` lives. |
-| [ptr_ended_input](cases/ptr_ended_input.lyr) | ptr_live_input | `n` ends with the call, and the read stops: `invalid 8`. |
-| [ptr_ended_beside](cases/ptr_ended_beside.lyr) | ptr_ended_input | Another function lends a local for writing, and the pointer ends all the same: `invalid 8`. |
-| [ptr_new_input](cases/ptr_new_input.lyr) | ptr_ended_input | A later place does not revive the pointer, though it holds the same number: `invalid 8`. |
-| [ptr_ended_write](cases/ptr_ended_write.lyr) | ptr_ended_input | A write after the end: `invalid 8`, the after_free of R092. |
-| [ptr_lent_temporary](cases/ptr_lent_temporary.lyr) | ptr_ended_input | A temporary ends with the call it is lent to: `invalid 8`. |
-| [ptr_stale_shared](cases/ptr_stale_shared.lyr) | ptr_fresh_shared | An exclusive pointer made later ends `q`: `invalid 9`. |
-| [ptr_fresh_shared](cases/ptr_fresh_shared.lyr) | ptr_stale_shared | With `q` made after the write, the read gives 7. |
-| [ptr_owner_read](cases/ptr_owner_read.lyr) | ptr_fresh_shared | The owner reads `x`, which ends the exclusive `p`: `invalid 9`. |
-| [ptr_callee_write](cases/ptr_callee_write.lyr) | ptr_callee_read | The `mut` loan of the call ends `p`: `invalid 9`. |
-| [ptr_callee_read](cases/ptr_callee_read.lyr) | ptr_callee_write | A `ref` loan leaves `p` alone. |
-| [ptr_kept_loan](cases/ptr_kept_loan.lyr) | ptr_kept_loan_first | The write ends the loan that a partial application keeps: `invalid 6`. The checker rejects it. |
-| [ptr_kept_loan_first](cases/ptr_kept_loan_first.lyr) | ptr_kept_loan | Called before the write, it gives 4 + 1, and `x` is then 5. |
-| [ptr_captured](cases/ptr_captured.lyr) | ptr_kept_loan_first | `f` holds a loan of `x`, by [chapter 28](../../../lyren/.x/spec/28-computation.md#functions), so the checker rejects the write. The run cannot tell it from a copy: `unsupported 5`. |
-| [ptr_bound_payload](cases/ptr_bound_payload.lyr) | ptr_live_input | `n` is a place that lasts as long as its arm, which reads 4. |
-| [ptr_part_array](cases/ptr_part_array.lyr) | ptr_other_element | `xs := e;` writes each element, so it ends `p`: `invalid 9`. |
-| [ptr_other_element](cases/ptr_other_element.lyr) | ptr_part_array | A write of `xs[2]` leaves `p` to `xs[1]` alone. |
-| [ptr_part_moved](cases/ptr_part_moved.lyr) | ptr_part_array | `v` moves with its elements, so `p` names none any more: `invalid 9`. |
-| [ptr_part_pushed](cases/ptr_part_pushed.lyr) | ptr_part_moved | A push may grow the vec and move its elements: `invalid 9`. |
-| [ptr_part_record](cases/ptr_part_record.lyr) | ptr_part_array | `p := e;` writes the field too: `invalid 9`. |
-| [ptr_part_lent](cases/ptr_part_lent.lyr) | ptr_part_record | The `mut` loan of the record takes its field along: `invalid 9`. |
-| [ptr_element_changed](cases/ptr_element_changed.lyr) | ptr_other_element | Lending the same element for writing ends its shared pointer even when the callee ignores it: `invalid 9`. |
-| [ptr_part_ended](cases/ptr_part_ended.lyr) | ptr_part_array | The array ends with its group: `invalid 8`. |
-| [ptr_payload_ended](cases/ptr_payload_ended.lyr) | ptr_bound_payload | The copy `n` ends with its arm: `invalid 8`. |
-| [ptr_box](cases/ptr_box.lyr) | ptr_bound_payload | A pointer to a value with an owner in it is not followed yet: `unsupported 1`. |
-| [ptr_past_read](cases/ptr_past_read.lyr) | ptr_past_back | The end of the place is an address with nothing to read: `invalid 10`. |
-| [ptr_past_back](cases/ptr_past_back.lyr) | ptr_past_read | One step back from the end reads 42. |
-| [ptr_past_write](cases/ptr_past_write.lyr) | ptr_past_back | A write one byte into the place would pass its end: `invalid 10`. |
-| [ptr_half_end](cases/ptr_half_end.lyr) | ptr_past_read | Two bytes reach the end of a binary16 place. Reading there is `invalid 10`. |
-| [ptr_narrowed](cases/ptr_narrowed.lyr) | ptr_narrowed_after | A write through `p` ends what `ptr.as_const p` gave before: `invalid 9`. |
-| [ptr_narrowed_after](cases/ptr_narrowed_after.lyr) | ptr_narrowed | With the conversion after the write, the read gives 7. |
-| [ptr_narrowed_ended](cases/ptr_narrowed_ended.lyr) | ptr_narrowed_dead | `ptr.as_const` of a pointer whose place ended is safe and touches nothing. |
-| [ptr_narrowed_dead](cases/ptr_narrowed_dead.lyr) | ptr_narrowed_ended | The read through what it gave stops: `invalid 8`. |
-| [ptr_narrowed_stale](cases/ptr_narrowed_stale.lyr) | ptr_narrowed_after | `x := 5;` ended `p`, and the conversion revives nothing: `invalid 9`. |
-| [ptr_odd_width](cases/ptr_odd_width.lyr) | ptr_live_input | The address of a `u58` is `unsupported 2`, since the evaluator has no size for one. |
-| [ptr_ended_origin](cases/ptr_ended_origin.lyr) | ptr_ended_input | An address and the pointer that it came from revive no place that has ended: `invalid 8`. |
-| [ptr_register](cases/ptr_register.lyr) | ptr_live_input | Nothing gives a program the register of a device yet: `unsupported 2`. |
-| [ptr_child_writes](cases/ptr_child_writes.lyr) | ptr_owner_read | Both children write `x`, which neither of them holds. One order of the two would hide the other, so the first write stops: `unsupported 5`. |
-| [ptr_child_body](cases/ptr_child_body.lyr) | ptr_child_writes | The body writes `x` through `p` while the task may read it: `unsupported 5`. |
-| [ptr_child_part](cases/ptr_child_part.lyr) | ptr_child_body | The same for a field of a record: `unsupported 5`. |
-| [ptr_child_captured](cases/ptr_child_captured.lyr) | ptr_child_body | The pointer names what the task captured and does not hold: `unsupported 5`. |
-| [ptr_child_cleanup](cases/ptr_child_cleanup.lyr) | ptr_child_writes | What a cancelled child still runs is part of it: `unsupported 5`. |
-| [ptr_child_held](cases/ptr_child_held.lyr) | ptr_child_cleanup | Two children are done when the third one fails. The join drops both results, whose destructors write `x`: `unsupported 5`. |
-| [ptr_child_beside](cases/ptr_child_beside.lyr) | ptr_child_held | The same for the result of a child beside a task that fails: `unsupported 5`. |
-| [ptr_child_dropped](cases/ptr_child_dropped.lyr) | ptr_child_held | The destructor of each dropped result points to its own local alone, so both run. |
-| [ptr_child_paused](cases/ptr_child_paused.lyr) | ptr_child_finished | `y` waits with its child and did not end, so the read is not invalid: `unsupported 5`. |
-| [ptr_child_narrowed](cases/ptr_child_narrowed.lyr) | ptr_child_paused | The narrowed pointer is newer than the pause and names the same place: `unsupported 5`. |
-| [ptr_child_resumed](cases/ptr_child_resumed.lyr) | ptr_child_paused | The child that holds `y` reads it itself once it goes on. |
-| [ptr_child_finished](cases/ptr_child_finished.lyr) | ptr_child_paused | Without the turn `y` has ended before the second child starts: `invalid 8`. |
-| [ptr_child_moved](cases/ptr_child_moved.lyr) | ptr_child_paused | `x` moved before the turn, so its place ended although its child has paused: `invalid 8`. |
-| [ptr_child_cancelled](cases/ptr_child_cancelled.lyr) | ptr_child_finished | The race cancels the paused child, and its place ends: `invalid 8`. |
-| [ptr_child_dangling](cases/ptr_child_dangling.lyr) | ptr_ended_input | `y` ended before the turn. The places of the other task do not revive it: `invalid 8`. |
-| [ptr_child_stale](cases/ptr_child_stale.lyr) | ptr_owner_read | The task reads `y` itself before its turn, which ends `p` for good: `invalid 9`. |
-| [ptr_child_parts](cases/ptr_child_parts.lyr) | ptr_child_part | Each task holds what its pointer names a field or an element of, and both write after a turn. |
-| [ptr_child_addresses](cases/ptr_child_addresses.lyr) | ptr_child_stale | Both places live while the tasks pause, so their addresses differ. |
-| [slice_owner](cases/slice_owner.lyr) | sequence_complete | The option lends an element with a box in it, so the vec alone drops each box. The run ended as `invalid 2` where the option held the element itself. |
-| [ptr_pattern](cases/ptr_pattern.lyr) | ptr_live_input | With pointer origins, a mutable payload needs a loan the evaluator cannot represent. |
-| [ptr_pattern_stage](cases/ptr_pattern_stage.lyr) | ptr_pattern | The same limit applies when computing a constant. |
+| [valid_input](cases/valid_input.lyr), [sequence_stop](cases/sequence_stop.lyr), [sequence_complete](cases/sequence_complete.lyr) | `execution_shift` | Valid input returns value without failing arm; log before failure stays, log after is skipped; without failure both logs run in order. |
+| [log_slot](cases/log_slot.lyr), [failure_words](cases/failure_words.lyr), [empty_log](cases/empty_log.lyr), [escaped_log](cases/escaped_log.lyr) | `sequence_complete`, `sequence_stop` | Log/return text containing `failed` still completes; failure payload containing `value`/`logs`/`@12` keeps only observer's final offset; empty log precedes return; escaped quote and backslash pinned. |
+| [argument_failure](cases/argument_failure.lyr), [argument_order](cases/argument_order.lyr), [log_argument](cases/log_argument.lyr) | `sequence_stop` | Failing arg prevents callee start (failing frame drops handle, then `main` drops arg); args run left-to-right; op with failing arg never happens. |
+| [arm_failure](cases/arm_failure.lyr), [unselected_failure](cases/unselected_failure.lyr), [typed_failure](cases/typed_failure.lyr), [record_failure](cases/record_failure.lyr), [cell_write](cases/cell_write.lyr) | `execution_shift`, `argument_failure` | Committed arm drops payload on failure; unselected arm never runs; nominal failure drops once after `main`; failing record initializer drops earlier field; cell made for failing write drops in maker. |
+| [capture](cases/capture.lyr), [capture_binder](cases/capture_binder.lyr), [capture_escape](cases/capture_escape.lyr), [capture_caller](cases/capture_caller.lyr), [capture_shadow](cases/capture_shadow.lyr), [capture_nested](cases/capture_nested.lyr), [future_capture](cases/future_capture.lyr) | `argument_order`, `capture` | Clause captures surrounding input/arm binder, keeps capture after maker exits, ignores caller's same-named local, shadows with own input, nests captures; future runs with capture only on await after earlier log. |
+| [capture_hidden_owner](cases/capture_hidden_owner.lyr), [capture_input_owner](cases/capture_input_owner.lyr), [capture_unused](cases/capture_unused.lyr), [capture_resource](cases/capture_resource.lyr), [capture_future](cases/capture_future.lyr) | `capture_shadow`, `capture` | Arm binder `h` (`drops check`) or clause input `f` (`drops hold`) or unused handle leaves handle with maker; consuming clause owns handle (`ignore` drops uncalled clause's handle); clause awaiting future owns it so second call is `invalid 1` (checker rejects). |
+| [partial_once](cases/partial_once.lyr), [partial_clause](cases/partial_clause.lyr), [partial_chain](cases/partial_chain.lyr), [partial_failure](cases/partial_failure.lyr), [partial_resource](cases/partial_resource.lyr), [partial_owned_twice](cases/partial_owned_twice.lyr), [partial_unapplied](cases/partial_unapplied.lyr), [over_order](cases/over_order.lyr) | `argument_order`, `argument_failure`, `capture_resource` | Partial app runs supplied arg once across two calls, works on clauses and chains, aborts on failing arg, owns supplied handle (second call `invalid 1`, checker rejects; unapplied drops handle); extra args apply after body runs. |
+| [lookup_cost](cases/lookup_cost.lyr), [depth_within](cases/depth_within.lyr), [record_wide](cases/record_wide.lyr) | `argument_order`, `depth_records` | 1,110 calls beside 200 unused decls stay in step budget (bucket lookup); 28-deep chain succeeds; 130-field record under 22 calls succeeds (previously exhausted frames). |
+| [tail_loop](cases/tail_loop.lyr), [tail_mutual](cases/tail_mutual.lyr), [tail_values](cases/tail_values.lyr), [tail_owner](cases/tail_owner.lyr), [tail_spin](cases/tail_spin.lyr), [tail_limit](cases/tail_limit.lyr) | `depth_calls`, `tail_loop` | 500 loop turns, mutual calls after local/`\|\|`, and 100 clause/partial calls stay at one level; handle-owning frame stays until tail call ends (`drops use,hold`); zero stride and batched `u32::max` countdown hit step limit without wrap. |
+| [depth_calls](cases/depth_calls.lyr), [depth_mutual](cases/depth_mutual.lyr), [depth_sum](cases/depth_sum.lyr), [depth_sum_over](cases/depth_sum_over.lyr), [depth_operand](cases/depth_operand.lyr), [depth_records](cases/depth_records.lyr), [depth_locals](cases/depth_locals.lyr) | `depth_within`, `record_failure` | Non-tail additions, `/ diverge` mutual calls, 40-deep records, left operands, and local-waiting calls end with `limit 7`; 40 `/ diverge` calls give `39`, 41st hits `limit 7`. |
+| [call_values](cases/call_values.lyr), [call_budget](cases/call_budget.lyr), [capture_budget](cases/capture_budget.lyr), [query_budget](cases/query_budget.lyr), [trace_budget](cases/trace_budget.lyr) | `lookup_cost`, `call_values` | 5,555 calls allocate 600 value records (sharing); 533,332 calls, 100×10-capture placement (no half-moved owner), 4,096 nested queries, and guarded push loop (formerly 10 MB trace) all hit `limit 6` before native fuel. |
+| [walk_budget](cases/walk_budget.lyr), [walk_within](cases/walk_within.lyr), [walk_once](cases/walk_once.lyr), [walk_lent](cases/walk_lent.lyr) | `call_budget`, `walk_budget` | 100,000 turns lending 127-node tree while dropping a box hit `limit 6` (100 turns succeed); 100,000 turns passing ownerless tree ([walked once](../../../lyren/interpret/README.md#what-a-run-keeps)) or lending boxes without drops succeed. |
+| [kept_states](cases/kept_states.lyr), [kept_rounds](cases/kept_rounds.lyr), [kept_fields](cases/kept_fields.lyr), [kept_shapes](cases/kept_shapes.lyr) | `walk_once`, `kept_states` | Record owner state updates across 300 array writes and 252–256 round-wrap writes (rounds 1–255); selection over literals/temporary; match/input/name alternate plain values and owners. |
+| [cell_writes](cases/cell_writes.lyr), [cell_write_budget](cases/cell_write_budget.lyr), [swap_writes](cases/swap_writes.lyr), [swap_budget](cases/swap_budget.lyr) | `walk_within`, `cell_writes` | 40,000 cell writes (previously OOM at 16,450) and 40,001 swaps (`2` in first) succeed; 200,000 of either hit `limit 6` before native fuel. |
+| [capture_view](cases/capture_view.lyr), [capture_dangling](cases/capture_dangling.lyr), [view_subject](cases/view_subject.lyr), [future_view](cases/future_view.lyr), [cell_view](cases/cell_view.lyr), [capture_temporary](cases/capture_temporary.lyr) | `capture_resource`, `future_capture`, `cell_write` | Captured view keeps loan (owner drops once); dangling returned clause is `invalid 5` (checker: unsupported); view match subject drops nothing; future lends view on await; clause writes through cell view (old handle drops in call); clause views lent temporary (callee drops). |
+| [partial_view](cases/partial_view.lyr), [partial_dangling](cases/partial_dangling.lyr), [partial_option](cases/partial_option.lyr), [partial_cell](cases/partial_cell.lyr), [partial_temporary](cases/partial_temporary.lyr) | `partial_resource`, `partial_view` | Partial app keeps lent arg as view (call drops nothing); dangling handle, option-held handle, or cell-held handle gives `invalid 5`; partial app owns lent temporary until call. |
+| [option_wide](cases/option_wide.lyr), [option_nested](cases/option_nested.lyr), [option_none](cases/option_none.lyr) | `add_wide` | Prints `value some 5000000000` (was `other`), `value some (some 255)`, and `value none`. |
+| [loan_return](cases/loan_return.lyr), [loan_subject](cases/loan_subject.lyr), [loan_temporary](cases/loan_temporary.lyr), [loan_stored](cases/loan_stored.lyr), [loan_cell](cases/loan_cell.lyr), [loan_called](cases/loan_called.lyr) | `view_subject`, `cell_view` | Returned `ref` stays a loan (owner drops), keeps match binder a view, drops lent temporary at expression end, stores in option without drop, writes via `cell.set`; immediate call of temporary-based clause is `invalid 5` (checker: unsupported). |
+| [capture_lend](cases/capture_lend.lyr), [lend_then_move](cases/lend_then_move.lyr), [lend_escape](cases/lend_escape.lyr), [lend_cell](cases/lend_cell.lyr), [future_lend](cases/future_lend.lyr) | `capture_resource`, `cell_view`, `future_view` | Lending clause keeps view so owner drops or moves after; escaping lending clause is `invalid 5` (checker rejects); `cell.set` and awaited future lend without owning. |
+| [lend_shadow](cases/lend_shadow.lyr), [lend_untyped](cases/lend_untyped.lyr), [lend_match](cases/lend_match.lyr), [lend_match_read](cases/lend_match_read.lyr), [lend_match_part](cases/lend_match_part.lyr) | `capture_lend` | Typed callback consumes (`drops use`), untyped leaves use untold; arm binding consuming/reading fn sets drop in `use`/`check`; component binding stays `unsupported 5`. |
+| [lend_nested](cases/lend_nested.lyr), [lend_prior_move](cases/lend_prior_move.lyr), [lend_deep_sum](cases/lend_deep_sum.lyr), [lend_sum_frames](cases/lend_sum_frames.lyr), [lend_frames](cases/lend_frames.lyr) | `capture_lend`, `depth_within` | 6 nested sequences lend; prior move makes clause own; 11 pending sums exceed walk (`unsupported 5`); 10 pending sums or depth-limit walk fits frames then hits `limit 7` on call. |
+| [capture_kept_reader](cases/capture_kept_reader.lyr), [capture_unnamed_reader](cases/capture_unnamed_reader.lyr), [future_kept_reader](cases/future_kept_reader.lyr), [future_awaited_reader](cases/future_awaited_reader.lyr), [future_moved_reader](cases/future_moved_reader.lyr), [future_awaited_move](cases/future_awaited_move.lyr), [result_awaited](cases/result_awaited.lyr), [result_pending](cases/result_pending.lyr) | `capture_lend`, `future_lend` | Active reader beside `mut`/move gives `invalid 6` (checker rejects); unnamed capture (`value 5`) or awaited future (`value 1`, `u8` `size` `value 201`, was `unsupported 1`) lets `reserve`/`bump`/`close` run; reversed order gives `invalid 6`. |
+| [capture_text](cases/capture_text.lyr), [capture_comment](cases/capture_comment.lyr), [capture_hole](cases/capture_hole.lyr), [future_text](cases/future_text.lyr), [future_label](cases/future_label.lyr), [future_label_use](cases/future_label_use.lyr), [capture_text_budget](cases/capture_text_budget.lyr) | `capture_kept_reader`, `future_moved_reader` | Text `"h"`, comment `h`, and field label `p.h` do not read local `h` (`value 3`/`4`, were `invalid 6`); hole `"h ${peek h}"` and local `h` beside `p.h` give `invalid 6` (checker rejects); 100×72 walks hit `limit 6` safely. |
+| [capture_consume](cases/capture_consume.lyr), [capture_twice](cases/capture_twice.lyr), [capture_owner_escape](cases/capture_owner_escape.lyr), [capture_two_owners](cases/capture_two_owners.lyr), [capture_reversed_owners](cases/capture_reversed_owners.lyr), [capture_lend_consume](cases/capture_lend_consume.lyr) | `capture_resource` | Consuming clause moves handle into `use` (second call `invalid 1`, checker rejects), takes handle on escape, moves two owners in first-use order (`discard` drops unrun reversed clause), and moves when mixing lend+consume. |
+| [future_own](cases/future_own.lyr), [future_unawaited](cases/future_unawaited.lyr), [future_nested](cases/future_nested.lyr), [capture_handed](cases/capture_handed.lyr), [future_once](cases/future_once.lyr), [future_skipped](cases/future_skipped.lyr) | `future_lend`, `capture_future` | Future owns consumed handle (dropped if unawaited or if `∧` skips consumer), transfers through nested future (was `invalid 1`) or from clause to future (was `invalid 3`); clause awaits owned future once. |
+| [add_order](cases/add_order.lyr), [add_wrap32](cases/add_wrap32.lyr), [add_wide](cases/add_wide.lyr), [add_wide_chain](cases/add_wide_chain.lyr), [add_wide_capture](cases/add_wide_capture.lyr), [add_wide_constant](cases/add_wide_constant.lyr), [add_chain](cases/add_chain.lyr) | `argument_order`, `add_wrap32` | Left-to-right `u8` 200+60=4, `u32` max+1=0, `u64` carries (`5000000000`, was `unsupported 1`; chained `12000000000`; capture/constant `5000000000`); left-associative `u8` chain. |
+| [add_input](cases/add_input.lyr), [add_capture](cases/add_capture.lyr), [add_alias](cases/add_alias.lyr), [add_alias_octet](cases/add_alias_octet.lyr), [add_result](cases/add_result.lyr), [add_signature](cases/add_signature.lyr) | `add_order`, `add_input` | Width propagates from `u8` input, capture, `meters`/`u8` aliases, result annotation, and value signature (`255+1=0`, `u32::max+1=0`). |
+| [add_set_result](cases/add_set_result.lyr), [add_group_result](cases/add_group_result.lyr), [add_set_mixed](cases/add_set_mixed.lyr), [add_local_call](cases/add_local_call.lyr), [add_local_wide](cases/add_local_wide.lyr), [add_local_curried](cases/add_local_curried.lyr), [add_local_effects](cases/add_local_effects.lyr), [add_local_untyped](cases/add_local_untyped.lyr), [add_relayed](cases/add_relayed.lyr), [add_match](cases/add_match.lyr), [add_sequence](cases/add_sequence.lyr) | `add_result`, `add_input` | Width flows from uniform set/group results (past `/ log`), runtime `u32 255` in mixed set (`256`), typed/curried/effectful fn locals (`u8` `0`, `u32` `256`), untyped match binder (`38`), relayed bare numeral (`0`, was `unsupported 1`), match arm (`0`), and sequence tail (`first`, `0`). |
+| [result_arm](cases/result_arm.lyr), [result_overload](cases/result_overload.lyr), [input_relay](cases/input_relay.lyr), [input_wide](cases/input_wide.lyr), [input_partial](cases/input_partial.lyr), [less_order](cases/less_order.lyr), [less_shown_right](cases/less_shown_right.lyr), [less_unshown](cases/less_unshown.lyr) | `add_result`, `add_relayed`, `add_order` | Clause result/input width propagates into arm binder (`44`), selected `u64` overload (`5000000000`), relayed/partial numerals (`0`, `5000000000`, `44`, were `unsupported 1`); `<` runs left-to-right, infers width from right or checker `u32` (`true`, was `unsupported 1`). |
+| [letter_lend](cases/letter_lend.lyr), [letter_apart](cases/letter_apart.lyr), [letter_partial](cases/letter_partial.lyr), [letter_dangling](cases/letter_dangling.lyr), [dropped_later](cases/dropped_later.lyr), [dropped_count](cases/dropped_count.lyr), [letter_clause](cases/letter_clause.lyr), [letter_held](cases/letter_held.lyr), [shown_part](cases/shown_part.lyr), [letter_made](cases/letter_made.lyr) | `loan_return`, `loan_temporary`, `capture_lend` | Type letters stand for loans in higher-order calls (`15`), mixed params (`11`), partial apps (`16`), and clauses (`15`, `34`, all were `invalid 1`); dangling letter loan, post-drop pair loan, and `rc` pair loan give `invalid 5` (checker rejects dangling); pattern through loan drops nothing; constructors own (`3`). |
+| [letter_untold](cases/letter_untold.lyr), [letter_call](cases/letter_call.lyr), [letter_empty](cases/letter_empty.lyr), [letter_shadow](cases/letter_shadow.lyr), [letter_local](cases/letter_local.lyr), [letter_computed](cases/letter_computed.lyr), [letter_chain](cases/letter_chain.lyr), [letter_past](cases/letter_past.lyr), [letter_frames](cases/letter_frames.lyr), [letter_types](cases/letter_types.lyr), [letter_inputs](cases/letter_inputs.lyr) | `letter_clause`, `lend_shadow`, `call_budget` | Checker marks untold/call/`none`/shadowed captures as lent (`6`, `10`, `10`, `10`, were `unsupported 5`); local alias resolves up to 32 hops (`close` drops; 33rd undecided; computed clause `unsupported 5`); depth-limit walk hits `limit 7`; long fn-type/24-input searches hit `limit 6`. |
+| [letter_named](cases/letter_named.lyr), [letter_written](cases/letter_written.lyr), [letter_identity](cases/letter_identity.lyr), [letter_waiting](cases/letter_waiting.lyr), [letter_distinct](cases/letter_distinct.lyr), [letter_hidden](cases/letter_hidden.lyr), [letter_closing](cases/letter_closing.lyr), [letter_changed](cases/letter_changed.lyr), [letter_owning](cases/letter_owning.lyr), [letter_inside](cases/letter_inside.lyr), [letter_given](cases/letter_given.lyr) | `letter_lend`, `letter_untold` | Braced type params act as loans (`27`, `6`, `10`); first view guides same-param arg only; local/shareable closures work, owning callback unsettled; braced fn-to-loan is `unsupported 5` alone, lent (`5`) when arg to `apply`. |
+| [set_order](cases/set_order.lyr), [set_failure](cases/set_failure.lyr), [set_widths](cases/set_widths.lyr), [set_relayed](cases/set_relayed.lyr), [set_numeral](cases/set_numeral.lyr), [set_alias](cases/set_alias.lyr), [set_option](cases/set_option.lyr), [set_constant](cases/set_constant.lyr), [set_constant_octet](cases/set_constant_octet.lyr), [set_result](cases/set_result.lyr), [set_function](cases/set_function.lyr), [set_closure](cases/set_closure.lyr), [set_modes](cases/set_modes.lyr), [set_slice](cases/set_slice.lyr), [set_constructor](cases/set_constructor.lyr), [set_depth](cases/set_depth.lyr), [set_frames](cases/set_frames.lyr), [set_float](cases/set_float.lyr) | `argument_order`, `depth_within` | Overload sets run arg first (failing arg aborts), select by width (`1`, `2`), relayed/constant/result width (were `unsupported 2`), alias, `none`, arrow, closure, checker-marked mode/slice (`2`, were `unsupported 2`), constructor, or `result` vs `f32` (`2`); 28-deep succeeds, 62-deep hits `limit 7`. |
+| [group_hit](cases/group_hit.lyr), [group_fallback](cases/group_fallback.lyr), [group_order](cases/group_order.lyr), [group_apart](cases/group_apart.lyr), [group_constructor](cases/group_constructor.lyr), [group_value](cases/group_value.lyr), [group_widths](cases/group_widths.lyr), [group_depth](cases/group_depth.lyr), [group_frames](cases/group_frames.lyr), [group_implicit](cases/group_implicit.lyr), [capture_set](cases/capture_set.lyr), [capture_set_modes](cases/capture_set_modes.lyr) | `set_order`, `capture_consume` | Same-head clauses run guards in source order without destroying handle on failure (also split heads, constructors, clause values, width-selected `u8`, lone `{e : effect}`); 12-deep holds, 62-deep hits `limit 7`; clause passing handle to set owns or follows checker-chosen mode (`1`, was `unsupported 5`). |
+| [sum_frames](cases/sum_frames.lyr), [sum_deepest](cases/sum_deepest.lyr), [sum_deeper](cases/sum_deeper.lyr) | `depth_within` | 7-level sum down 58 adding calls hits `limit 7` (reserves walk frames); 63 cells + `nil` (64 levels) drops cleanly, 64th hits `limit 7` (compare [depth of a drop](../placement/README.md#depth-of-a-drop)). |
+| [float_literals](cases/float_literals.lyr), [shift_literal](cases/shift_literal.lyr), [float_operators](cases/float_operators.lyr), [float_quotients](cases/float_quotients.lyr), [fast_rest](cases/fast_rest.lyr), [fast_exported](cases/fast_exported.lyr), [float_quadruple](cases/float_quadruple.lyr), [float_fused](cases/float_fused.lyr), [float_fused_word](cases/float_fused_word.lyr), [float_equality](cases/float_equality.lyr), [float_equality_word](cases/float_equality_word.lyr), [float_equality_partial](cases/float_equality_partial.lyr) | `bits_widths`, `foreign_export` | 27 literals, 18+6 ops, 15 quotients (`float 16`/`f32`/`f64`), 16 `float 128` ops, 20 `fma`s, and 16 `ieee.equal`/`bits.equal` pairs match Python rationals/`struct`; shift by `1.0` gives `6`; `fast f32` `x*x-y` rounds twice (export unsupported); `fma`/`bits.equal` reject integers; partial `ieee.equal` unsupported. |
+| [bits_widths](cases/bits_widths.lyr), [bounded_widths](cases/bounded_widths.lyr), [convert_widths](cases/convert_widths.lyr), [division_widths](cases/division_widths.lyr), [division_failure](cases/division_failure.lyr) | `add_wide` | Bitwise/shifts, `checked`/`saturating`/`overflowing` `sub`/`mul`, conversions + guarded narrowing, and `div`/`mod`/`quot`/`rem` (incl. `-1`) up to 64 bits match Python; zero divisor raises `zero_divisor`. |
+| [wide_bits](cases/wide_bits.lyr), [wide_sums](cases/wide_sums.lyr), [wide_bounds](cases/wide_bounds.lyr), [wide_conversions](cases/wide_conversions.lyr), [wide_division](cases/wide_division.lyr), [wide_mixed](cases/wide_mixed.lyr), [wide_float](cases/wide_float.lyr), [wide_steps](cases/wide_steps.lyr), [wide_values](cases/wide_values.lyr), [wide_unprinted](cases/wide_unprinted.lyr), [wide_arms](cases/wide_arms.lyr) | `bits_widths`, `call_budget` | Wide ops (`u65`..`u1000`, `i65`..`i300`, were `unsupported 1`) match Python; mixed `u256` words + `2^64` arm (`7`); >64-bit int literals round once to `f32`/`f64`; `u65535` mul hits `limit 6`, loop hits `limit 5`, `2^65535-1` prints `other` (with `7` between); 24-hex-digit `u256` arms hit `limit 6`. |
+| [exact_numbers](cases/exact_numbers.lyr), [exact_steps](cases/exact_steps.lyr), [numeral_arms](cases/numeral_arms.lyr), [text_budget](cases/text_budget.lyr), [value_budget](cases/value_budget.lyr), [text_bytes](cases/text_bytes.lyr), [text_room](cases/text_room.lyr) | `wide_sums`, `call_budget` | `int`/`nat` 1–3 word borders match Python; 14× squaring `3` hits `limit 6`; 800×40 20-digit arms (`7`) fit fuel; 10×4,096 nested texts print 5 then `other`; `main` reserves budget (6 of 32 then `other`); >65,536-byte output prints `other`; 524,288-byte read hits `limit 8` (cap 262,144). |
+| [bound_value](cases/bound_value.lyr), [bound_width](cases/bound_width.lyr), [bound_wide](cases/bound_wide.lyr), [bound_initializer](cases/bound_initializer.lyr), [bound_once](cases/bound_once.lyr), [bound_scope](cases/bound_scope.lyr), [bound_failure](cases/bound_failure.lyr), [bound_guard](cases/bound_guard.lyr), [bound_fields](cases/bound_fields.lyr), [input_fields](cases/input_fields.lyr), [bound_numeral](cases/bound_numeral.lyr), [bound_budget](cases/bound_budget.lyr), [bound_moved](cases/bound_moved.lyr) | `sequence_complete`, `argument_order` | Local `let` (were `unsupported 1`) propagates `u8`/`u128` widths, scopes sequentially, runs once, drops prior local on failure, feeds guards/patterns, doesn't shadow fields (`1`); 2,000 stable-slot reads succeed, 2,400 shifting reads hit `limit 6`. |
+| [bound_loan](cases/bound_loan.lyr), [bound_dangling](cases/bound_dangling.lyr), [stored_loan](cases/stored_loan.lyr), [bound_unread](cases/bound_unread.lyr), [bound_opaque](cases/bound_opaque.lyr), [failed_opaque](cases/failed_opaque.lyr), [raised_partial](cases/raised_partial.lyr), [bound_callback](cases/bound_callback.lyr), [bound_callback_word](cases/bound_callback_word.lyr) | `bound_value`, `bound_dangling` | Local loan views handle; dangling is `invalid 5` (checker rejects; unread completes); cell-stored loan rejects `shut`; opaque fn/payload/callback is unsupported (`invalid 5` if dangling, `3` for number); raised partial app rejected (completes if run). |
+| [bound_capture](cases/bound_capture.lyr), [bound_inside](cases/bound_inside.lyr), [bound_hiding](cases/bound_hiding.lyr), [bound_beside](cases/bound_beside.lyr), [bound_reader](cases/bound_reader.lyr), [bound_after](cases/bound_after.lyr), [bound_future](cases/bound_future.lyr), [bound_cancelled](cases/bound_cancelled.lyr), [bound_moved_arm](cases/bound_moved_arm.lyr), [bound_awaited_arm](cases/bound_awaited_arm.lyr), [subject_future](cases/subject_future.lyr), [bound_failed_arm](cases/bound_failed_arm.lyr) | `capture`, `capture_lend`, `capture_future` | Captures bind at creation (`4+9`), traverse/shadow inner locals, enforce reservation conflicts; pending local/subject future keeps loan (`invalid 6`, checker rejects) unless cancelled (`let _ := f;`); moved-arm gives `invalid 1`, unrun-await gives `invalid 6`, failed moving arm preserves loan (`3`). |
+| [box_full](cases/box_full.lyr), [box_payload_failure](cases/box_payload_failure.lyr), [box_caller_arena](cases/box_caller_arena.lyr), [box_levels](cases/box_levels.lyr), [partial_levels](cases/partial_levels.lyr), [partial_wide](cases/partial_wide.lyr), [box_float](cases/box_float.lyr), [box_unsized](cases/box_unsized.lyr), [box_unrelated](cases/box_unrelated.lyr), [box_nested_format](cases/box_nested_format.lyr) | `argument_failure`, `depth_records`, `float_literals` | Full arena fails `oom` (no heap fallback); failing `box.init` leaves no box; caller-owned arena succeeds; 65th nested box or owning partial hits `limit 7` (12×20 flat partial args succeed); `box (fast f32)` rounds `0.1` to `0x1.99999ap-4` (distinct vars keep `16777217`, pair is `unsupported 1`). |
+| [box_escape](cases/box_escape.lyr), [box_escape_cell](cases/box_escape_cell.lyr), [box_outlived_tree](cases/box_outlived_tree.lyr), [box_local_escape](cases/box_local_escape.lyr), [box_match_escape](cases/box_match_escape.lyr), [box_arm_escape](cases/box_arm_escape.lyr), [box_result_escape](cases/box_result_escape.lyr), [box_scope_escape](cases/box_scope_escape.lyr), [box_clause_escape](cases/box_clause_escape.lyr), [box_letter_escape](cases/box_letter_escape.lyr), [box_letter_store](cases/box_letter_store.lyr), [box_chosen_store](cases/box_chosen_store.lyr), [box_held_node](cases/box_held_node.lyr), [box_failed_node](cases/box_failed_node.lyr) | `box_caller_arena`, `box_escape` | Escaping an ended arena via return (`MEM.ALLOC.035`), cell (`MEM.ALLOC.034`), sum (`unsupported region`), reverse-order local, match/arm/call/scope/constructor/callback/heap-box/failure all give `invalid 5` (checker rejects static escapes; `box_held_node`/`box_failed_node` suppress printing). |
+| [stage_failure](cases/stage_failure.lyr), [stage_unreached](cases/stage_unreached.lyr), [stage_kept](cases/stage_kept.lyr), [stage_budget](cases/stage_budget.lyr), [stage_share](cases/stage_share.lyr), [stage_owner](cases/stage_owner.lyr), [stage_handle](cases/stage_handle.lyr), [stage_unrounded](cases/stage_unrounded.lyr), [stage_unrelated](cases/stage_unrelated.lyr), [stage_dangling](cases/stage_dangling.lyr), [stage_processor](cases/stage_processor.lyr), [stage_storage](cases/stage_storage.lyr), [stage_index](cases/stage_index.lyr), [stage_argument](cases/stage_argument.lyr) | `execution_shift`, `call_budget`, `partial_dangling` | `comptime` failure (`"zero"`, also unreached) stops build; `7` succeeds; 248,832 calls hit `comptime limit 6` (1,000+1,000 share budget); handle value `comptime unsupported 1`, handle failure drops cleanly; double/exact failures; dangling view `invalid 5` (checker rejects); processor `comptime unsupported 2`; recursive storage `unsupported effects` ([Ch. 52](../../../lyren/.x/spec/52-comptime.md#effects-and-private-storage)); index/arg `unsupported type`. |
+| [foreign_call](cases/foreign_call.lyr), [foreign_export](cases/foreign_export.lyr), [foreign_value](cases/foreign_value.lyr), [foreign_unused](cases/foreign_unused.lyr), [foreign_main](cases/foreign_main.lyr), [foreign_stage](cases/foreign_stage.lyr), [foreign_arms](cases/foreign_arms.lyr) | `foreign_export`, `foreign_call` | [Foreign](../../../lyren/elaborate/bindings.md#foreign-functions) call, value, and [target arm](../../../lyren/elaborate/bindings.md#arms-for-targets) give `unsupported 2` (`comptime unsupported 2` at build time); foreign `main` is `unsupported 4`; export (`6`) and unused decl run cleanly. |
+| [ptr_live_input](cases/ptr_live_input.lyr), [ptr_ended_input](cases/ptr_ended_input.lyr), [ptr_ended_beside](cases/ptr_ended_beside.lyr), [ptr_new_input](cases/ptr_new_input.lyr), [ptr_ended_write](cases/ptr_ended_write.lyr), [ptr_lent_temporary](cases/ptr_lent_temporary.lyr), [ptr_ended_origin](cases/ptr_ended_origin.lyr), [ptr_bound_payload](cases/ptr_bound_payload.lyr), [ptr_payload_ended](cases/ptr_payload_ended.lyr) | `sequence_complete`, `ptr_live_input` | Live input/arm-payload (`4`) pointers read cleanly; ended input/write (`R092`), later place, temporary, origin address, and ended arm payload all give `invalid 8`. |
+| [ptr_stale_shared](cases/ptr_stale_shared.lyr), [ptr_fresh_shared](cases/ptr_fresh_shared.lyr), [ptr_owner_read](cases/ptr_owner_read.lyr), [ptr_callee_write](cases/ptr_callee_write.lyr), [ptr_callee_read](cases/ptr_callee_read.lyr), [ptr_kept_loan](cases/ptr_kept_loan.lyr), [ptr_kept_loan_first](cases/ptr_kept_loan_first.lyr), [ptr_captured](cases/ptr_captured.lyr) | `ptr_fresh_shared`, `ptr_callee_read` | Post-write shared read (`7`) and `ref` loan preserve pointer; later exclusive ptr, owner read, and `mut` loan give `invalid 9`; write breaks partial's loan (`invalid 6`, checker rejects; before write `4+1`, `x=5`); captured loan ([Ch. 28](../../../lyren/.x/spec/28-computation.md#functions)) rejected by checker, `unsupported 5` at runtime. |
+| [ptr_part_array](cases/ptr_part_array.lyr), [ptr_other_element](cases/ptr_other_element.lyr), [ptr_part_moved](cases/ptr_part_moved.lyr), [ptr_part_pushed](cases/ptr_part_pushed.lyr), [ptr_part_record](cases/ptr_part_record.lyr), [ptr_part_lent](cases/ptr_part_lent.lyr), [ptr_element_changed](cases/ptr_element_changed.lyr), [ptr_part_ended](cases/ptr_part_ended.lyr) | `ptr_other_element`, `ptr_part_array` | Disjoint element write preserves `p`; whole-array/record write, move, vec push, and `mut` loan (even ignored) give `invalid 9`; ended array gives `invalid 8`. |
+| [ptr_past_read](cases/ptr_past_read.lyr), [ptr_past_back](cases/ptr_past_back.lyr), [ptr_past_write](cases/ptr_past_write.lyr), [ptr_half_end](cases/ptr_half_end.lyr), [ptr_narrowed](cases/ptr_narrowed.lyr), [ptr_narrowed_after](cases/ptr_narrowed_after.lyr), [ptr_narrowed_ended](cases/ptr_narrowed_ended.lyr), [ptr_narrowed_dead](cases/ptr_narrowed_dead.lyr), [ptr_narrowed_stale](cases/ptr_narrowed_stale.lyr) | `ptr_past_back`, `ptr_narrowed_after` | Past-end read/write and binary16 end give `invalid 10` (step back reads `42`); `ptr.as_const` after write reads `7`, on dead ptr is safe (reading gives `invalid 8`), before write or on stale ptr gives `invalid 9`. |
+| [ptr_box](cases/ptr_box.lyr), [ptr_odd_width](cases/ptr_odd_width.lyr), [ptr_register](cases/ptr_register.lyr), [ptr_pattern](cases/ptr_pattern.lyr), [ptr_pattern_stage](cases/ptr_pattern_stage.lyr), [slice_owner](cases/slice_owner.lyr) | `ptr_live_input`, `sequence_complete` | Owner-bearing ptr (`unsupported 1`), `u58`/device register (`unsupported 2`), and mutable payload with pointer origins (runtime/comptime) hit evaluator limits; slice option lends box element so vec alone drops (was `invalid 2`). |
+| [ptr_child_writes](cases/ptr_child_writes.lyr), [ptr_child_body](cases/ptr_child_body.lyr), [ptr_child_part](cases/ptr_child_part.lyr), [ptr_child_captured](cases/ptr_child_captured.lyr), [ptr_child_cleanup](cases/ptr_child_cleanup.lyr), [ptr_child_held](cases/ptr_child_held.lyr), [ptr_child_beside](cases/ptr_child_beside.lyr), [ptr_child_dropped](cases/ptr_child_dropped.lyr) | `ptr_owner_read`, `ptr_child_writes` | Cross-task/body/field/captured/cleanup/join-drop writes to unowned places stop with `unsupported 5`; destructors pointing only to own locals both run. |
+| [ptr_child_paused](cases/ptr_child_paused.lyr), [ptr_child_narrowed](cases/ptr_child_narrowed.lyr), [ptr_child_resumed](cases/ptr_child_resumed.lyr), [ptr_child_finished](cases/ptr_child_finished.lyr), [ptr_child_moved](cases/ptr_child_moved.lyr), [ptr_child_cancelled](cases/ptr_child_cancelled.lyr), [ptr_child_dangling](cases/ptr_child_dangling.lyr), [ptr_child_stale](cases/ptr_child_stale.lyr), [ptr_child_parts](cases/ptr_child_parts.lyr), [ptr_child_addresses](cases/ptr_child_addresses.lyr) | `ptr_child_paused`, `ptr_ended_input` | Reading another task's paused/narrowed place is `unsupported 5` (owner reads on resume; disjoint parts write; live addresses differ); finished, moved, cancelled, or earlier-ended place is `invalid 8`; owner pre-turn read makes `p` `invalid 9`. |
 
 ## Controls
 
-[Controls](controls.md) lists the changes that made the replay fail when
-the cases above were added.
+[Controls](controls.md) lists mutations that caused the replay to fail when these cases were added.
 
 ## Run one program
 
-Run the [packed filters](../../../lyren/elaborate/README.md#run-the-filters-by-hand)
-on one program.
+Run the [packed filters](../../../lyren/elaborate/README.md#run-the-filters-by-hand):
 
 ```bash
 t=$(dirname "$(cat .work/boot-path)")/workspace-tools
@@ -570,6 +126,4 @@ printf E | cat - checked image | "$t/lsp_settle" > solved
 printf L | cat - image solved | "$t/next_run" | "$t/next_observe"
 ```
 
-On darwin-01, beside other work, a replica of the suite's harness, whose
-`build` links Mach-O objects, ran 143 programs in 13.5 s with the evaluator as
-one filter and in 15.7 s at best with its run filter and observer.
+On `darwin-01`, beside other work, a Mach-O replica of the harness ran 143 programs in 13.5 s as one filter and in 15.7 s at best split into run filter and observer.

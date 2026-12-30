@@ -1,500 +1,204 @@
 # Ownership at run time
 
-How the [reference evaluator](README.md) moves, lends and drops values.
+How the [reference evaluator](README.md) moves, lends, and drops values.
 
-Owners such as a value of a `new` type, a [box](storage.md) or a counted
-handle move. A record of numbers copies and is never destroyed. Whether a
-record copies shows in what it holds here and in its type in the checker,
-which so refuses more programs than a run does.
-Each call has a frame of bindings. An owner drops what it still holds when its
-frame ends, in reverse order of acquisition, and a view never does.
+## Moves, loans, and drops
 
-- For a [custom destructor](../elaborate/declarations.md#destructors) the
-  callee acquires its input before any local, even if the pattern is `_`.
-  The call of `drop` runs after those locals end and before control returns
-  to the caller or its failure handler. Forwarding the input moves this
-  duty to the next frame. A call that fails before the transfer leaves the
-  duty with the caller. It closes the owner before re-raising the failure.
-  An implicit `attempt` keeps the original payload in `err` even when several
-  types can fail. Only an explicit handler needs the sum of those types.
-- An argument for a `ref` or `mut` input is lent: a place, in
-  parentheses too, stays with its owner and the callee's binding is a
-  view. Any other argument moves, and the callee owns it. A temporary
-  lent to such an input belongs to the callee's frame, which drops it as
-  the call ends, while the input only lends it. So does the whole that a lent
-  [part of a temporary](#parts-of-temporaries) lies in. If the result keeps the loan
-  and is used, the answers to request `E` name the expression at whose end the temporary
-  goes, and [lasting.lyr](lasting.lyr) binds it in front of that. An implicit input such as
-  `{e : effect}` takes no argument and one in braces, as `{f := option}`, gives
-  none, since effects and types are not values.
-- A type letter may stand for a loan. In `apply size h`, for `apply` of type
-  `(a -> b) -> a -> b` and a `size` that takes a `ref`, the checker solves `a`
-  from `size` and lends `h`. The evaluator reads that off the arguments before
-  `h`: a function that lends where its type names the letter, or a loan for an
-  input that the letter types itself. A partial application keeps it for its
-  next 32 inputs. A name that braces bind works as a letter does.
-- A type in braces, as `{a := ref t}` or `{f := (| t -> t)}`, can make an
-  input a loan without any earlier argument showing it. In a complete call
-  of a declared function with one clause, the checker can mark each name
-  that stays with its owner. The evaluator runs the call if at least one
-  argument is such a shared loan and every other argument is another one or
-  a declared function or a closure that owns no captured resource.
-  A local or capture can hold
-  [that function](../../tests/compiler/execution/cases/letter_hidden.lyr).
-  The run checks the value on each invocation, since the next callback
-  may [own a handle](../../tests/compiler/execution/cases/letter_owning.lyr)
-  even when the first was a declaration. Partial callbacks still wait.
-  A [partial application](../../tests/compiler/execution/cases/letter_waiting.lyr)
-  can start with one marked owner when all the remaining inputs (up to 32)
-  have the same type parameter. Its view of the first argument tells
-  [the remaining modes](letters.lyr). A different parameter gives no such
-  evidence. Otherwise the call still gives
-  `unsupported 2`. See [letter_written](../../tests/compiler/execution/cases/letter_written.lyr)
-  and [letter_identity](../../tests/compiler/execution/cases/letter_identity.lyr).
-- Where no argument shows the loan, the checker does. In `some h` for an
-  `option (ref handle)`, or `same h` for `same : t -> t` and a result `ref handle`,
-  the answers to request `E` name the `h` that stays with its owner, and that use
-  gives a loan even when the local hides a prelude word. See
-  [RUN.UNIT.318–329](../.x/tests/evaluation/units/lent_owners.lyr).
-- A view lends what its owner holds only while that lives. Using a view
-  whose resource was dropped, as when a clause value or a partial
-  application keeps the view longer than the owner, ends the run as
-  invalid 5. The resource may be in an option or a cell that the view
-  lends.
-- A `mut` input holds what it lends alone once its call starts. A call
-  whose other input holds the same resource, lent or owned, as
-  `append stream stream` for a `mut` and a `ref` input, never starts:
-  invalid 6 at the call. Nor does one whose resource a call around it
-  has been lent and not started yet, as `refill` in
-  `reserve stream (refill stream)`, since that loan lasts as long as
-  `reserve`. A reader inside an argument's own call has ended by then,
-  and a copied `u32` holds no resource. Nor does a call whose other
-  input is a clause value or a future that keeps the resource through a
-  capture its body names, as `reserve h (| () -> peek h)`: the call could
-  read it while the `mut` input holds it. Every named binding of the
-  maker is captured, so a body that never names `h` keeps no reader of
-  it. The label `h` in `p.h` or `pair (h := 1)` names no place. When a
-  pattern spells `h`, the [lending walk](captures.md) distinguishes the
-  local in `(| () -> (let h := u32 4; h))` from the reader in
-  `(| () -> (let h := peek h; h))`. The initializer still sees the outer
-  handle. An ambiguous use remains unsupported 5. Nor does a call while
-  a future of the caller that
-  has not run, alone or inside an option, a sum, a product or a scope, keeps
-  such a reader, as `bump h` in
-  `match future (size h) with | pending -> (bump h; pending.await)`, since a
-  suspended computation keeps its loans until it completes or is cleaned up.
-  After `pending.await` the same `bump h` runs. Until its call starts, or
-  becomes a partial application, an argument lent from a place is pending, and
-  then a view.
-- Nor may a place move while a loan of it is pending, as `close stream`
-  in `measure stream (close stream)`: the move itself is invalid 6, the
-  first event that breaks the rule, even when no call reads the stream
-  later, so such a run no longer completes. A clause value or a future
-  made there that consumes the place moves it too, where it is made.
-  Nor may it move while a future of the frame that has not run keeps a
-  reader of it, as `close h` in `match future (size h) with | pending
-  -> (close h; pending.await)`: invalid 6 at that `h`, where the run
-  used to go on until the awaited future read the dropped handle.
-- A top-level value that holds a resource has no owner. It is made at its first
-  use, every use lends it, and nothing drops it. The checker rejects a use that
-  would move it, which is invalid 1, and one for a `mut` input, which is
-  invalid 6.
-- A consuming use of a view, as a result or a match subject, gives a
-  loan: a value that lends the view's value and drops nothing. An
-  argument or a subject binds a loan as a view, so a function can return
-  its `ref` input and the loan is lent on. Passing a loan whose resource
-  was dropped, as a loan of a temporary its callee dropped, is invalid 5.
-  A field that holds a resource gives a loan in the same way, as `p.file` for a
-  result `ref handle`. One that [moves](../elaborate/rules.md) out of a local leaves the
-  record, which drops the other fields when it ends. A write fills the field again and
-  drops nothing then. In a unit that names `ptr.from_mut` such a write is unsupported 1.
-  An option can keep a shared loan of an owner, an exclusive loan of a number
-  or a truth value, or an array loan (below). `ok`, `err`, `inl` and `inr` can keep a
-  shared loan of an owner. A loan of a resource kept in a
-  field, a cell, a representation or `main`'s value is still unsupported 3.
-- A clause value runs in a frame of its own, like a declared function,
-  and its drops count for the declaration that calls it.
-- `future e` keeps `e` unevaluated. `.await` runs it in a frame of its
-  own and gives its value. An owner that the future took and its run did
-  not use, as `h` in `future (false ∧ close h)`, drops as the run ends.
-- `join` and `race` keep the futures of a product. `.await` runs these
-  children in input order, each one to its end or to its
-  [turn](#turns-of-children). `join` holds each result until all children have
-  one. The first failure ends the scope, which then drops the results that it
-  holds and what the other children keep. The first child of a `race` that
-  reports, with its value or its failure, ends the scope, so where none pauses
-  only the first one starts. It drops both in input order, as [chapter 29](../.x/spec/29-concurrency.md#closing-and-publication)
-  orders the reports of independent children. A scope that nothing awaits
-  drops its children as a product does, the last one first.
-- `spawn f` in `with scope (e)` makes a task that waits, and `e` goes on.
-  `with (scope n) (e)` evaluates `n` and then does the same with one worker, in tests too. The
-  await of a task that waits runs all waiting tasks of its scope, in the order
-  of their spawns, and then gives the result of that one. When `e` has given its
-  value and its locals are gone, the scope runs the tasks that are left. The
-  owner of a task owns its result, so dropping it before the task ran does not
-  stop the task, whose result then drops at once. The provider that serves the
-  scope serves its tasks. A failure of `e` or of a task ends the scope: the tasks
-  that still wait never start, and the scope drops what they captured in the
-  order of the spawns. No attempt inside a scope that the failure of its task ends
-  catches that failure. An inner scope that it ends as well drops what waits
-  there first. See [turns](#turns-of-tasks) for a task that pauses.
-- A clause value or a future captures the places it may use where it is
-  made, as [functions](../.x/spec/28-computation.md#functions) retain
-  places. See [captures](README.md#captures).
-- A [counted handle](../elaborate/sharing.md#borrowing-the-payload) lends
-  the live payload through `rc.view` or `arc.view`. The evaluator returns a
-  shared loan of the value in the block. Dropping the view releases no
-  handle. The last strong release drops the payload, even when a weak
-  handle still keeps the block.
-- A cell moves like a resource and dropping it drops its contents.
-  `cell.set` lends the cell, replaces the contents in place, so every
-  loan sees the write, and drops the old contents in the running call. A
-  cell made for the write alone is dropped after it.
-- A loan of an array is a record that is marked as one and shares the rows of
-  the array, see [array_loans.lyr](array_loans.lyr). No use copies it, so a write shows
-  in the array wherever the loan has been: under another name, in an arm, a tuple or an
-  option, behind a letter or in the result of a call. A write through any other array
-  that is no place of its own is `unsupported`, as after `put (some ys)` for a place
-  `ys`: nothing tells the evaluator that the option lends it.
-- An atomic cell moves in the same way. The evaluator runs one thread, so each
-  operation of [chapter 22](../.x/spec/22-memory.md) acts at once and the next one
-  sees it, whatever their orders. A run shows sequential results only.
-- A value of a declared sum is no resource of its own. It owns its
-  payload, so it moves when the payload holds a resource. A match takes
-  the bound payloads out of its subject and drops the others.
-- A value of a result, `ok v` or `err x`, owns its payload as a value of a
-  declared sum does, moves, drops and counts levels like one, and prints as
-  its constructor applies, as in `value err 7`. A type written as
-  `result u8 u32` gives the numbers in either payload their width.
-- A product owns its components, which run once each from left to right.
-  When a later one fails, those made before it drop. Dropping the
-  product drops them from the last to the first. A pattern `(x, _)`
-  takes the parts that it names out of the product and its owner keeps
-  the rest, in an arm and as an input. So `| (x, _) z -> 3` drops `z`,
-  then `x` and then the part that has no name, as
-  [RUN.UNIT.053](../.x/tests/evaluation/units/products.lyr) runs.
-- A value of more than 64 levels is `limit 7`. A constructor with a
-  payload, a product, a record, an array and a box are a level each, and so
-  is a clause value, a future or a partial application that owns something.
-  What a cell, an option or a nominal value holds adds its own levels only.
-  Dropping or matching a value takes native frames for each level, so once
-  one of n levels exists, the run nests n / 2 levels less, rounded up.
-  `cons (n, box rest)` takes two levels, so 31 such boxes fit. See
-  [limits](README.md#limits-and-cost) for how a recursive function builds that many.
-- A match evaluates its subject once and a hidden binding owns it, or
-  views it when the subject is a loan. An arm's binder is a view of what
-  its pattern matches, the payload under `some`, also nested, or the
-  whole subject for a lone name. A record pattern, as `(width := w)`,
-  matches when the pattern behind each label matches its field, binds views of
-  what the names there match and leaves the record to the hidden owner. A pattern
-  `t p` of a nominal type matches `p` with the representation in the same way. A numeral pattern matches the number it names and binds nothing:
-  the signs and all words of the two are compared, since an `i128` -1 and
-  18446744073709551615 share their first two words. A numeral that the
-  evaluator cannot read as a value, as `0x1p64`, is unsupported 1
-  once an arm with it is tried. Once the arm is taken, a binder of a field
-  that holds a resource takes it out of the record, as chapter 26 moves `h`
-  alone out of `s`: the arm drops it, or what it was given to does, and the
-  hidden owner drops the rest after the arm, so `(h := x, n := m) -> close x + m`
-  destroys the handle in `close` and then the record, as TYP.MATCH.025
-  runs. A guard that fails first moves nothing.
-- In a unit that writes a place, a name with a type `mut t` in a pattern is a loan of
-  its part, see [lent_patterns.lyr](lent_patterns.lyr). Each record on the way to it is
-  copied first, so a copy that the unit made of the whole before does not change. A unit
-  that also names pointers is unsupported there.
-  When the subject has type `option (mut u32)`, both `some n` and
-  `some (n : mut u32)` bind the stored loan to `n`. The pattern `some 0` tests
-  the number it lends. See
-  [RUN.UNIT.315–317](../.x/tests/evaluation/units/passed_places.lyr).
-- A guard runs once and its entry is recorded. When it fails, the arm's
-  views are discarded and nothing is destroyed. The next arm sees the
-  original owner intact.
-- When the guard holds, or the arm has none, the view becomes the owner
-  and the hidden owner gives up what the view holds, unless the subject
-  is a loan, whose binder stays a view. Then the body runs. Whatever no
-  arm took is dropped when the match ends.
-- After `main` returns, its value is dropped and every resource must have
-  been dropped exactly once.
+Owners (`new` values, [boxes](storage.md), counted handles, cells, arrays/records
+holding owners) move; plain records copy and never drop (determined dynamically by value
+contents here, statically by type in the checker). Each call frame drops remaining owned
+bindings in reverse acquisition order; views never drop.
 
-The checker rejects a move under a pending loan, and the evaluator, run
-anyway as suite 48 does, stops at the same place:
-
-```text
-$ printf I | cat - tests/compiler/destruction/cases/idle_reserve.lyr | parse > idle_reserve.image
-$ printf C | cat - idle_reserve.image | elaborate > idle_reserve.checked
-$ printf C | cat - idle_reserve.checked idle_reserve.image | settle
-rejected ownership@324
-$ printf D | cat - idle_reserve.image | interpret | observe
-invalid 6@324
-```
-
-In `reserve h (close h)`, `close` takes `h` while `reserve`'s exclusive
-loan of it is pending, and `reserve` never reads `h` afterwards, so
-before moves asked for pending loans this run completed with `value 8`.
+- **Custom destructors.** For a [custom
+  destructor](../elaborate/declarations.md#destructors), the callee acquires its input
+  before any local (even for `_`) and calls `drop` after locals end, before returning or
+  unwinding. Forwarding transfers the duty; pre-transfer failure leaves cleanup with the
+  caller. Implicit `attempt` preserves the original payload in `err` even with multiple
+  failure types.
+- **Argument passing & temporaries.** `ref`/`mut` inputs borrow places as views; other
+  inputs move. Temporaries lent to `ref`/`mut` (or enclosing a lent
+  [part](#parts-of-temporaries)) belong to and drop with the callee's frame; if a
+  returned loan keeps a temporary alive, checker `E` answers let
+  [lasting.lyr](lasting.lyr) bind it around the enclosing expression. Implicit inputs
+  (`{e : effect}`, `{f := option}`) take/pass no values.
+- **Type letters & braced loans.** In `apply size h`, the evaluator infers loan passing
+  for type letter `a` from earlier arguments (kept for up to 32 remaining inputs in
+  partial applications; braced names work alike). For explicit braced loans (`{a := ref
+  t}`, `{f := (| t -> t)}`) on single-clause declared functions, checker-marked shared
+  loans run when all other arguments are marked loans, declared functions, or ownerless
+  closures (re-checked per call:
+  [letter_hidden.lyr](../../tests/compiler/execution/cases/letter_hidden.lyr),
+  [letter_owning.lyr](../../tests/compiler/execution/cases/letter_owning.lyr); partial
+  apps with `<= 32` uniform-parameter inputs work via [letters.lyr](letters.lyr),
+  [letter_waiting.lyr](../../tests/compiler/execution/cases/letter_waiting.lyr); else
+  `unsupported 2`; see
+  [letter_written.lyr](../../tests/compiler/execution/cases/letter_written.lyr),
+  [letter_identity.lyr](../../tests/compiler/execution/cases/letter_identity.lyr)).
+  Where no argument shows the loan (`some h`, `same h`), checker `E` marks `h`
+  ([RUN.UNIT.318–329](../.x/tests/evaluation/units/lent_owners.lyr)).
+- **View liveness & exclusivity (`invalid 5`, `invalid 6`).** Using a view (including
+  via option/cell) after its owner dropped is `invalid 5`. A `mut` input requires
+  exclusive access at call start: aliasing another input (`append stream stream`), an
+  active outer pending loan (`reserve stream (refill stream)`), a sibling closure/future
+  capturing a read of it ([lending walk](captures.md) excludes labels and shadowed
+  locals; ambiguous cases stay `unsupported 5`), or an unawaited future of the caller
+  (`match future (size h) with | pending -> (bump h; pending.await)`) is `invalid 6`.
+  Moving a place under a pending loan (`reserve h (close h)` in `idle_reserve.lyr`:
+  `rejected ownership@324` / `invalid 6@324`) or an unawaited future reader is also
+  `invalid 6`. Top-level owning values initialize once, always lend, never drop (moving
+  = `invalid 1`; `mut` = `invalid 6`).
+- **Returning & storing loans.** Returning/matching a view yields a non-dropping loan
+  (also for owning fields `p.file`). Moving a field out of a local leaves remaining
+  fields to drop at scope exit; overwriting refills without dropping (`unsupported 1` in
+  units naming `ptr.from_mut`). Options store shared owner loans, exclusive number/bool
+  loans, or array loans; `ok`/`err`/`inl`/`inr` store shared owner loans; loans in
+  fields, cells, representations, or `main`'s value are `unsupported 3`.
+- **Containers, handles, concurrency.**
+  - *Closures & futures:* run in their own frame (drops attributed to caller); unused
+    captures in a run drop on exit. See [captures](README.md#captures).
+  - *`join` / `race`:* run children in input order to completion or
+    [turn](#turns-of-children); failure or winning `race` drops held results/losers in
+    input order ([chapter 29](../.x/spec/29-concurrency.md#closing-and-publication));
+    unawaited groups drop right-to-left.
+  - *`with scope` / `spawn`:* `with (scope n)` evaluates `n` and uses 1 worker. Awaiting
+    a pending task drains prior tasks in spawn order; scope exit runs leftover tasks;
+    dropping a handle does not cancel its task (result drops immediately). Scope/task
+    failure cancels pending tasks in spawn order (uncatchable by inner `attempt`; inner
+    scopes drop first).
+  - *Counted handles & cells:* `rc.view`/`arc.view` return a shared loan without
+    changing refcounts; last strong release drops payload even with weak handles alive.
+    `cell` and `atomic` move and drop contents on drop/`cell.set` (single-threaded
+    sequential semantics per [chapter 22](../.x/spec/22-memory.md)).
+  - *Array loans:* marked sharing records ([array_loans.lyr](array_loans.lyr)) never
+    copy so writes propagate through aliases, arms, tuples, options, letters, and
+    returns (writing a non-place wrapped array like `put (some ys)` is `unsupported`).
+  - *Sums, results, products, nesting:* sums and `result` own payloads and take bound
+    payloads out on match; products evaluate left-to-right and drop right-to-left (`|
+    (x, _) z -> 3` drops `z`, `x`, unnamed;
+    [RUN.UNIT.053](../.x/tests/evaluation/units/products.lyr)). Nesting `> 64` levels
+    hits `limit 7` (constructor payload, product, record, array, box, owning
+    closure/future/partial app = 1 level; each `n` levels reduces eval depth by `ceil(n
+    / 2)`).
+- **Matches & guards.** Subject binds to a hidden owner (or view if lent); arm patterns
+  bind views while testing (numeral patterns compare sign + all words; unreadable
+  literals like `0x1p64` give `unsupported 1` when tried). Guards record an entry and
+  leave owners intact on failure; on success, views promote to owners (extracting owning
+  record fields per chapter 26, e.g. TYP.MATCH.025) and unclaimed parts drop after the
+  match. `mut t` patterns copy ancestor records unless `ptr` is used
+  ([lent_patterns.lyr](lent_patterns.lyr); `option (mut u32)` binds the stored loan in
+  [RUN.UNIT.315–317](../.x/tests/evaluation/units/passed_places.lyr)). After `main`
+  returns, its value drops and every resource must have dropped exactly once.
 
 ## Parts of temporaries
 
-`peek [box 1, box 2][0]` lends one box of an array that no place holds. The input
-binds the box, and [lent_parts.lyr](lent_parts.lyr) keeps an entry that says in which
-array it lies. Whoever ends the temporary drops the whole array, and so each box once:
-the frame of `peek`, also when it fails, the caller when a later argument fails, or an
-operation such as `vec.len` once it has its number. The part may lie deeper, as in
-`[[box 1], [box 2]][1][0]` or `(made ()).right`, and the entry has the outermost value.
-[RUN.UNIT.358–366](../.x/tests/evaluation/units/lent_parts.lyr) run these.
-
-- A part that owns nothing is read, and the whole ends behind the read. For a `ref`
-  input it is a copy of the part, and the whole still ends with the call.
-- An index past the end drops the array before it raises `bounds`.
-- A partial application owns the whole of an owner that it was lent. Its call takes it,
-  and an uncalled one drops it at its own end. Of a part that owns nothing it keeps the
-  copy, and the whole ends where the partial application is made.
-- `vec.view` and `vec.append` of a vec in such an array are unsupported 3.
+`peek [box 1, box 2][0]` (or `[[box 1], [box 2]][1][0]`, `(made ()).right`) lends a part
+while [lent_parts.lyr](lent_parts.lyr) records the outermost temporary so whoever ends
+the borrow (callee frame, failing sibling arg, or `vec.len`) drops the whole container
+once ([RUN.UNIT.358–366](../.x/tests/evaluation/units/lent_parts.lyr)).
+- Non-owning parts copy (whole drops immediately after read, or after call for `ref`
+  inputs); out-of-bounds indices drop the array before raising `bounds`.
+- Partial applications own the temporary for lent owners (non-owning parts copy and drop
+  immediately). `vec.view`/`vec.append` on a temporary-array vec is `unsupported 3`.
 
 ## Turns of tasks
 
-A task that calls [`give_turn`](../elaborate/host.md) pauses. It waits behind the tasks
-that wait already and goes on where it was, so two tasks can alternate, as
-[RUN.UNIT.169](../.x/tests/evaluation/units/turns.lyr) shows:
+`give_turn` ([host.md](../elaborate/host.md)) yields a task to the back of its scope
+queue ([RUN.UNIT.169](../.x/tests/evaluation/units/turns.lyr); no-op outside a scope).
+Completed tasks return immediately; awaiting a pending task runs queued tasks until done
+(new tasks start; first yielded task ends the round); body `give_turn` gives each
+waiting task one turn; body exit drains remaining tasks. Failure unwinds paused tasks
+innermost-first and drops waiting tasks in spawn order (merging up to 2
+increasing-address runs in [tasks.lyr](tasks.lyr) or scanning for oldest;
+[RUN.UNIT.653](../.x/tests/evaluation/units/task_paths.lyr)).
 
-- Awaiting an already completed task takes its result immediately.
-  Otherwise the body runs the waiting tasks in turn until the awaited
-  one is done. Tasks that come next and have not begun still begin, and the first one
-  that paused ends the run of the queue.
-- When the body itself calls `give_turn`, each task that waits then has one turn. The end
-  of the body runs them until none is left.
-- A failure drops what the waiting tasks hold in spawn order. One that
-  paused drops its bindings as a failure at its pause would, the innermost first.
-- Without a scope `give_turn` does nothing.
+Nested scopes inside tasks keep their own queues and yield pending rounds to enclosing
+queues ([RUN.UNIT.462–472](../.x/tests/evaluation/units/task_turns.lyr)); scopes opened
+by called functions yield nearest-first while lexically nested handle races poll
+participants directly ([RUN.UNIT.512](../.x/tests/evaluation/units/task_results.lyr),
+[scope_calls.lyr](../.x/tests/evaluation/units/scope_calls.lyr)).
 
-On failure the queue can hold unstarted tasks followed by earlier tasks
-that yielded. [Cleanup](tasks.lyr) checks whether the links form at most
-two runs of increasing task addresses. It merges those runs in spawn
-order without rewriting links or starting a task. With more runs it
-searches for the oldest remaining task before each drop. See
-[RUN.UNIT.653](../.x/tests/evaluation/units/task_paths.lyr).
-
-A scope inside a task keeps its own queue. A wait that still needs another
-round yields to the enclosing queue. A suspended body keeps its bindings.
-After the body finishes, the scope holds its result until its remaining
-tasks finish. An outer failure cancels both kinds of wait. See
-[RUN.UNIT.462–472](../.x/tests/evaluation/units/task_turns.lyr).
-
-When a scope body calls a function that opens another scope, each pending
-round also gives the caller's queue a turn. The nearest queue goes first.
-Lexically nested scopes in the same frame can race handles from both
-queues. The race alone polls its participants until it chooses a winner
-([RUN.UNIT.512](../.x/tests/evaluation/units/task_results.lyr)).
-The outermost body resumes the call itself. A body inside a task passes
-a pause to its own scheduler. See the [ordering and cancellation
-checks](../.x/tests/evaluation/units/scope_calls.lyr).
-
-A native program has the same order, see [turns](../generate/turns.md). The
-evaluator walks the tree, so a pause has to leave the native frames of the walk and
-make them again. [pauses.lyr](pauses.lyr) does so for the levels that can keep what they
-hold: a body, a sequence, the initializer of a local, the right side of a write to
-a local or its field, a tuple component, an array element, a loop state, the
-subject and an arm of a match, an attempt, a call and the await of a future.
-
-Resuming consumes a pause. A frame waiting for the same child can keep its
-description and point to the new pause. A retained owner also stays with
-its child. A tail call can change the body and captures, so the new frame
-saves its own description. See
-[RUN.UNIT.677–678](../.x/tests/evaluation/units/scope_calls.lyr).
-
-An ordinary timer poll can leave the same request pending. A frame can
-reuse its saved bindings if every name, value, state and mark still agrees.
-A move, an arena or pointer tracking requires a fresh save. See
-[RUN.UNIT.679](../.x/tests/evaluation/units/times.lyr).
-
-An await can pause while evaluating its receiver. Once the receiver gives
-a future, group or task, that value takes over. Later turns continue its
-work without repeating the await. A failed or cancelled receiver never
-starts the future. See [RUN.UNIT.690–695](../.x/tests/evaluation/units/await_turns.lyr).
-
-Both operands of an infix operation can pause. Once the left operand has
-finished, the step keeps the value read from it and any known width. Only
-the right operand resumes. If it supplies the width, the operation uses it
-for both numbers, as in [RUN.UNIT.176](../.x/tests/evaluation/units/turns.lyr).
-The right side of `&&` or `||` runs only if needed and gives the result
-directly. See [RUN.UNIT.473–479](../.x/tests/evaluation/units/operand_turns.lyr).
-
-For `!` and `~`, only the operand resumes. The operator waits for its value
-before testing a boolean or choosing the integer width. Failure and cancellation
-leave the operator unapplied. See
-[RUN.UNIT.655–658](../.x/tests/evaluation/units/operand_turns.lyr).
-
-A suspended write to a local or field keeps the target node. It resolves
-the place only when the right side succeeds. On cancellation the right side ends
-before the old fields, as in
-[MEM.PLACE.223–230](../.x/tests/ownership/places/empty_cancel.lyr).
-
-For an indexed write, the index runs and is checked before the right side
-starts. A direct write keeps the selected row. A nested write keeps the
-indices and finds the current array again on success, since the right side
-can replace it. A failure leaves the element alone. Cancellation drops the
-pending value before the array. See
-[RUN.UNIT.669–675](../.x/tests/evaluation/units/index_turns.lyr).
-
-In `mem.replace place value` a call or an index that selects the place has
-already run when the value pauses. The step keeps that selection. On
-success the exchange reads the old contents and installs the new ones.
-If the value fails, the place still holds its old contents. On cancellation
-the pending value drops before the old fields, which keep their order.
-See [MEM.PLACE.314–316](../.x/tests/ownership/places/empty_cancel.lyr).
-
-A prelude call such as `some`, `u8`, `log` or `fail` can wait for its single
-payload. [calls.lyr](calls.lyr) keeps the word, argument and call site.
-It consumes the payload once on success. If the payload fails or loses a
-race, the outer call has no effect. See
-[RUN.UNIT.659–663](../.x/tests/evaluation/units/payload_turns.lyr).
-
-Positional arguments passed by value to a declared function can pause.
-The caller keeps completed arguments as hidden bindings. The next turn resumes
-the current argument before moving to the next input. On failure or cancellation
-the pending argument drops first, then the earlier ones in reverse order.
-See [RUN.UNIT.664–668](../.x/tests/evaluation/units/calls.lyr).
-This does not cover a pending pipeline input, reordered arguments, a borrowed
-argument or a call through a closure.
-
-A suspended tuple or array literal keeps its cursor and the hidden owners of
-the finished elements. Resumption continues at that cursor. Cancellation
-releases the owners in reverse order, as in
-[MEM.PLACE.290 and 297](../.x/tests/ownership/places/iteration_parts.lyr) and
-[RUN.UNIT.369 and 370](../.x/tests/evaluation/units/owned_collections.lyr).
-
-Both `with attempt (e)` and `let _ := with attempt;` keep the selected type
-and the use of the result until the protected computation ends. An unmatched
-failure still reaches the outer handler. Cancellation drops the suspended
-bindings without running a handler arm. See
-[MEM.PLACE.292–297](../.x/tests/ownership/places/iteration_parts.lyr).
-
-A pause in the body of a user-defined handler keeps its current inputs
-and the work waiting after `k`. Only that child sees the handler. On a
-normal return the waiting functions run newest first. Cancellation runs
-the body's cleanup under the handler, then drops the inputs and pending
-work before a sibling's result becomes visible. See
-[EFF.HANDLE.859–866](../.x/tests/effects/handlers/meetings.lyr).
-
-An answer can itself pause. A private clause owns the inputs until it returns
-their replacements. Each turn, including cancellation, uses the handlers,
-provider and task scope around the answering handler. A nested `with alloc`
-keeps its own arena for the body and its cleanup. Once the body returns,
-a pause in the work after `k` keeps the active call and the older work
-separate. Cancellation unwinds that call before discarding the rest.
-See [EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr).
-
-When children share a handler with copyable inputs, the first pause
-keeps the previous inputs apart from the request's arguments. A queued
-request keeps its own arguments and takes the next inputs only when it
-reaches the head. Cancellation restores the inputs of an active answer
-or drops a waiter's arguments. A scope body waiting for its turn drives
-the tasks of that scope. See [EFF.HANDLE.877–883](../.x/tests/effects/handlers/requests.lyr).
-
-On the first child turn, [share_answers](requests.lyr) marks the handlers
-around the child. If every operation [passes on a single box](../elaborate/retained_inputs.lyr),
-the queue holds the original box. A unit takes its place in the clause
-and its result. Both completion and cancellation restore the same owner.
-[EFF.HANDLE.886–894](../.x/tests/effects/handlers/owned.lyr) check reuse,
-failure and the difference in drop order for a child's private handler.
-
-When a clause can [replace the box](../elaborate/handlers.md#turns-of-a-clause),
-its first binding holds the actual owner. If that binding moved, follow
-the call computing the first component. The product must have no
-completed component yet. Repeat for each moved first parameter when
-the next call supplies a local initializer or the helper's result.
-Stop at the live owner even if it is waiting for another call.
-At each pause the evaluator checks that binding's owner mark and the
-box's identity against the queue. Cancellation marks just that binding
-moved before unwinding the calls inside out. Compare
-[EFF.HANDLE.917 and 918](../.x/tests/effects/handlers/chains.lyr).
-Success updates the queue with the new input, so a later cancellation
-can only restore the latest box. See [EFF.HANDLE.899](../.x/tests/effects/handlers/replacements.lyr).
-
-For a [pending replacement](../.x/tests/effects/handlers/pending.lyr)
-the queue keeps a hold on the original box. The hold lasts across repeated
-pauses. A cancelled product drops its completed components in the usual
-order. If one is the held input, its slot stays with the queue. Only a
-successful answer returning a distinct box releases that slot. The
-payload must have no ownership of its own.
-
-A turn is `unsupported` elsewhere:
-
-- in other arguments, in a guard, in an index or traced write, or during
-  synchronous destruction or a deferred descriptor close,
-- when a child would suspend with [an enclosing handler's
-  inputs](../elaborate/handlers.md#turns-of-a-clause) that move or
-  also serve a non-returning operation,
-- where a value that is still being made holds an arena. One that a binding of the task or
-  the child holds waits with it.
+To match [native order](../generate/turns.md), [pauses.lyr](pauses.lyr) unwinds and
+rebuilds tree-walk frames across supported suspension points:
+- **Reuse & receivers:** Resuming consumes a pause (reusing frame descriptions/retained
+  owners unless tail-calling,
+  [RUN.UNIT.677–678](../.x/tests/evaluation/units/scope_calls.lyr); timer polls reuse
+  saved bindings if unchanged without moves/arenas/pointers,
+  [RUN.UNIT.679](../.x/tests/evaluation/units/times.lyr)). Await receivers can pause
+  before handing off to the resulting future/group/task
+  ([RUN.UNIT.690–695](../.x/tests/evaluation/units/await_turns.lyr)).
+- **Expressions & writes:** Both infix operands (propagating right-side width,
+  [RUN.UNIT.176](../.x/tests/evaluation/units/turns.lyr); short-circuit `&&`/`||`,
+  [RUN.UNIT.473–479](../.x/tests/evaluation/units/operand_turns.lyr)), unary `!`/`~`
+  ([RUN.UNIT.655–658](../.x/tests/evaluation/units/operand_turns.lyr)), local/field
+  writes (resolving target on success,
+  [MEM.PLACE.223–230](../.x/tests/ownership/places/empty_cancel.lyr)), indexed writes
+  (pre-checked index; nested writes re-resolve target,
+  [RUN.UNIT.669–675](../.x/tests/evaluation/units/index_turns.lyr)), `mem.replace`
+  values ([MEM.PLACE.314–316](../.x/tests/ownership/places/empty_cancel.lyr)),
+  single-payload prelude calls (`some`, `u8`, `log`, `fail`,
+  [RUN.UNIT.659–663](../.x/tests/evaluation/units/payload_turns.lyr)), by-value
+  positional declared-function args (not pipelines, reordered, borrowed, or closure
+  calls, [RUN.UNIT.664–668](../.x/tests/evaluation/units/calls.lyr)), tuple/array
+  literals ([MEM.PLACE.290, 297](../.x/tests/ownership/places/iteration_parts.lyr),
+  [RUN.UNIT.369–370](../.x/tests/evaluation/units/owned_collections.lyr)), and `attempt`
+  scopes ([MEM.PLACE.292–297](../.x/tests/ownership/places/iteration_parts.lyr)).
+- **User-defined handlers:** Body pauses save handler inputs and post-`k` continuations
+  (run newest-first on return; cancellation cleans up body under handler before dropping
+  inputs/continuations,
+  [EFF.HANDLE.859–866](../.x/tests/effects/handlers/meetings.lyr)). Answer clauses and
+  post-`k` work can pause under outer handlers/providers/scopes
+  ([EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr)). Shared handlers
+  queue waiting requests with copyable inputs
+  ([EFF.HANDLE.877–883](../.x/tests/effects/handlers/requests.lyr)) or a single
+  [retained box](../elaborate/retained_inputs.lyr) (`share_answers` in
+  [requests.lyr](requests.lyr),
+  [EFF.HANDLE.886–894](../.x/tests/effects/handlers/owned.lyr)) or [replaced
+  box](../elaborate/handlers.md#turns-of-a-clause) tracked through moved first-parameter
+  chains ([EFF.HANDLE.917–918](../.x/tests/effects/handlers/chains.lyr),
+  [EFF.HANDLE.899](../.x/tests/effects/handlers/replacements.lyr)). For a [pending
+  replacement](../.x/tests/effects/handlers/pending.lyr), the queue keeps a hold on the
+  original box across repeated pauses: a cancelled product drops completed components as
+  usual except a held input stays with the queue, released only when a successful answer
+  returns a distinct box (and the payload must have no ownership of its own).
+- **Unsupported pauses:** other arguments, guards, indices, traced writes, synchronous
+  destructors, deferred descriptor closes, shared handlers with moving inputs or
+  non-returning operations, and in-construction values holding an arena (bound arenas
+  may wait).
 
 ### Times
 
-[`pass_time`](../elaborate/host.md) pauses a task until a deadline, and elsewhere is
-`unsupported` where `give_turn` is. The clock is a number. It stands still while a task
-can go on, and once every task waits it moves to the next deadline, as
-[RUN.UNIT.236](../.x/tests/evaluation/units/times.lyr) shows. So a run waits for no time,
-and its order is the same each time. [loops.lyr](loops.lyr) keeps the requests. Tasks
-that give their turns without an end keep the clock where it is.
-When a group drives its own rounds, the clock can advance between them.
-When it runs in a submitted task, the queue reaches the old tail before
-it advances the clock. A task that pauses rejoins behind that tail.
-If several children become due together, the first in input order runs
-first, even if it submitted its request last.
-
-A `run_command`, `pour_file` or `take_text` with `async` in its row takes the answer of the
-recorded run and then pauses as `pass_time 0 0` does, see
-[EFF.HOST.051](../.x/tests/effects/host/waits.lyr). The bytes of a file go to the vec
-once the task goes on, so a task that is given up before leaves the vec as it was.
+`pass_time` suspends until a virtual deadline ([loops.lyr](loops.lyr)); the clock
+advances to the next deadline only when all tasks wait
+([RUN.UNIT.236](../.x/tests/evaluation/units/times.lyr); ties break by input order;
+inside submitted tasks the queue reaches the old tail first). `async`
+`run_command`/`pour_file`/`take_text` take recorded answers then pause like `pass_time 0
+0` ([EFF.HOST.051](../.x/tests/effects/host/waits.lyr); `pour_file` writes its vec on
+resume).
 
 ### Turns of children
 
-The children of a `join` or a `race` run in rounds, see [joins.lyr](joins.lyr). In each
-round every child without a result runs in input order until it is done or pauses, as
-[RUN.UNIT.217](../.x/tests/evaluation/units/child_turns.lyr) shows. The first one that
-decides the scope ends the round, and no later child runs in it.
+`join`/`race` children run in input-order rounds ([joins.lyr](joins.lyr),
+[RUN.UNIT.217](../.x/tests/evaluation/units/child_turns.lyr)), ending the round as soon
+as the scope decides; one round is one parent turn (top-level task-only `join` awaits
+sequentially).
 
-A round is one turn of whoever awaits the group. In a task the task pauses
-after it. After a round of local futures in a scope body the waiting tasks
-each have one turn, as after `give_turn`. A nested group has one round as
-its turn. A top-level `join` of tasks alone awaits them one after another.
-
-In a [mixed join](../.x/tests/evaluation/units/turns.lyr) the first
-pending task gives its queue one round in spawn order. Other slots in the
-same round take results already available. Where the tasks belong to
-nested groups or different queues, each slot polls its own task in place.
-This keeps a sibling from starting work that a nested race might cancel.
-
-In a [mixed race](../.x/tests/evaluation/units/task_races.lyr) local
-futures keep their turns in input order. If a submitted task already has
-a result, pending tasks receive no further polls. Otherwise each submitted
-task gets one poll in its slot. The first report ends the race. Neither
-mixed operation drives the queue again between rounds.
-
-When a local future wins a race or fails a join, a sibling submitted by
-`spawn` may still be waiting in its own scope. The evaluator takes what the
-task holds before publishing the result. It releases the captures of an
-unstarted task, unwinds a paused task or drops a completed result. The queue
-skips the empty task on its next turn. This also ends the task's loans.
-When the first child of a race is a task, it runs in place, even if another
-child was queued before it. Ordinary handle drop still lets the task run.
-[RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr) check these
-paths in the evaluator and in [native code](../generate/turns.md#children-that-pause).
-
-For a race of tasks, first check for completed results in input order.
-Otherwise poll just those tasks in place, once per round in input order,
-stopping at the first report. Each poll installs the provider and handlers
-of the task's own scope. Cancel unfinished losers and drop unused results
-before delivering the winner. See [races](../.x/tests/evaluation/units/task_races.lyr)
-and [tasks from nested scopes](../.x/tests/evaluation/units/task_results.lyr).
-
-When the [protected rest of a cleanup](../elaborate/results.md#delayed-cleanup)
-pauses, its first binding keeps the paused evaluation. A normal resumption
-finishes the implicit `attempt`. Cancellation restores the frames instead,
-from the outside in. [pauses.lyr](pauses.lyr) releases each inner scope
-before running the delayed work with the outer bindings still live. A
-parent can also encounter a failed child while giving its turn or awaiting
-the child. Its current binding then performs the same cleanup immediately.
-No binding takes the interrupted result on either exit. A sibling's
-error remains with the parent even when the interrupted body could have
-raised the same type. [RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr)
-and [803–815](../.x/tests/evaluation/units/deferred_owners.lyr) compare the
-order of the calls, the drop frames and the values destroyed.
+- **Mixed groups:** [mixed join](../.x/tests/evaluation/units/turns.lyr) gives the first
+  pending task's queue one spawn-order round (nested/cross-queue slots poll in place);
+  [mixed race](../.x/tests/evaluation/units/task_races.lyr) gives local futures
+  input-order turns and polls submitted tasks in place if none is ready. When a local
+  future wins or fails, sibling spawned tasks release captures/frames/results and skip
+  on later queue turns; a race starting with a task polls it in place
+  ([RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr), [native
+  turns](../generate/turns.md#children-that-pause)).
+- **Task races & delayed cleanup:** Task-only races check completed results first, then
+  poll in place in input order under each task's own scope handlers, cancelling losers
+  before returning ([task_races.lyr](../.x/tests/evaluation/units/task_races.lyr),
+  [task_results.lyr](../.x/tests/evaluation/units/task_results.lyr)). Pausing inside
+  [delayed cleanup](../elaborate/results.md#delayed-cleanup) keeps the pause in the
+  first binding; cancellation restores frames outside-in so inner scopes release before
+  delayed work runs with outer bindings live, and a parent encountering a failed child
+  while yielding or awaiting runs that cleanup immediately. No binding takes the
+  interrupted result on either exit, and a sibling's error remains with the parent even
+  when the interrupted body could have raised the same type
+  ([RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr),
+  [803–815](../.x/tests/evaluation/units/deferred_owners.lyr)).

@@ -313,18 +313,7 @@ Open in Playground
 
 ## Run it {#run}
 
-Edit the multiline string `input` in the full Lyren program. Each line starts with a single digit giving the value of `x`. Write one expression in prefix order. A digit or `x` is a leaf. Each of `+`, `-` and `*` takes two expressions. After an optional `|` you can supply your own machine code for the same expression.
-
-```text
-4 - * + x 2 3 5
-2 - x 2 | 2 x -
-7 + 1 * x 3 | 1 x 3 * +
-0 - 0 1 | 0 -
-3 + x
-7 ! + 1 * x 3 | x 3 * 1 +
-```
-
-The program reads up to six nonempty lines. Spaces, tabs and carriage returns are ignored. Each line has room for 63 other bytes including the initial digit and any separator. Here is the exact output.
+Edit the multiline string `input` in the full Lyren program. Each of up to six nonempty lines starts with a single digit for `x`, followed by one prefix expression (leaves are digits or `x`; binary operators are `+`, `-`, and `*`), and an optional `|` with candidate machine code. Spaces, tabs, and carriage returns are ignored; each line holds at most 63 other bytes including the leading digit and separator. Exact output for the default `input`:
 
 ```text
 emit x2+3*5- ok peak=2 value=13
@@ -339,116 +328,59 @@ emit x3*1+ ok peak=2 value=22
 test ok peak=2 value=22
 ```
 
-`emit` shows the compiler's code. Each `test` checks the code after `|` separately. On the fourth line unsigned subtraction wraps modulo 2^32. The proposed code tries to subtract with only one word available. The fifth source expression lacks its right child.
+`emit` shows the compiler's code; `test` checks the code after `|` separately. Line 4 wraps unsigned subtraction modulo 2^32, and its candidate underflows with only one word on the stack; line 5 lacks its right child.
 
 ## Follow a saved operand {#stack}
 
-Read the third line, `+ 1 * x 3`. The function `span` counts the operand slots still open. Start at one. An operator fills a slot and opens two, so the count goes up by one. A leaf fills a slot. The counts after the five symbols are 2, 1, 2, 1 and 0. Reaching zero too early means trailing source. A positive count at the end means an incomplete expression.
+On line 3 (`+ 1 * x 3`), `span` tracks open operand slots starting from 1: an operator adds 1 (fills one slot, opens two) and a leaf subtracts 1, giving counts 2, 1, 2, 1, 0. Hitting 0 early indicates trailing source; ending positive indicates an incomplete expression. Scanning backwards, `compile` pushes plans for `3` then `x`, pops `x` (left) and `3` (right) at `*`, and builds plan `(form := "*x3", value := 21, code := "x3*", peak := 2)`.
 
-Now scan backwards. The compiler pushes a plan for 3, then a plan for x. At `*` it takes x as the left child and 3 as the right one. Its new plan holds the original form `*x3`, the value 21, the code `x3*` and the peak 2.
-
-`compile` writes a leaf as one push instruction. For a branch it writes the left child, the right child and finally the operator. The machine pops the right operand first. With the top shown on the left, the five instructions change the stack as follows.
-
-```text
-1   [1]
-x   [7, 1]
-3   [3, 7, 1]
-*   [21, 1]
-+   [22]
-```
-
-Notice how the multiplication preserves the saved `1`. A proof that starts every subexpression on an empty stack would have nothing to say about this step.
+A leaf emits one push; a branch emits left child, right child, then operator (the machine pops the right operand first). With stack top on the left, `1x3*+` at `x = 7` evolves as `1 -> [1]`, `x -> [7, 1]`, `3 -> [3, 7, 1]`, `* -> [21, 1]`, `+ -> [22]`. Multiplication preserves the saved `1`, so a proof assuming an empty initial stack cannot cover this step.
 
 ## Run the instructions as a postfix expression {#postfix}
 
-Open [Postfix expressions](/playground/?example=full/postfix) and replace
-the string in `input` with `"1 7 3 * +\n10 2-\n7 2/"`. We have replaced
-`x` with its value. The first line leaves the same `22` on the stack.
-The second prints `8`. The operator ends the pending number, and the
-top of the stack supplies the right operand. Integer division on the
-last line gives `3` even without a final newline.
-
-Try `"1 2 0 / 3 +\n4"`. Division by zero discards the saved `1` and
-skips the rest of that line. The next line prints `4`. Spaces separate
-numbers, and a tenth digit refuses the whole line. The calculator uses
-`u32` arithmetic, so `0 1 -` gives `4294967295`.
+Open [Postfix expressions](/playground/?example=full/postfix) and set `input` to `"1 7 3 * +\n10 2-\n7 2/"` (`x` substituted by `7`): the lines print `22`, `8` (operator ends the pending number and pops the right operand from stack top), and `3` (integer division works without a final newline). Trying `"1 2 0 / 3 +\n4"` discards the saved `1` and skips the rest of the first line on division by zero, then prints `4`. Spaces separate numbers, a tenth digit rejects the line, and `u32` arithmetic wraps `0 1 -` to `4294967295`.
 
 ## Prove the compiler correct {#proof}
 
-Fix any word `x`. Let `V(e)` denote evaluation of a finite tree, interpreting leaves as their digit or the chosen word and branches as their indicated operation modulo 2^32. Write `C(e)` for the instructions above, `++` for concatenation and `v :: S` for pushing onto stack `S`. Running a sequence means taking its instructions in order, failing if a pop finds an empty stack.
+Fix any word `x`. Let `V(e)` evaluate finite tree `e` modulo 2^32, `C(e)` denote its default-mode instruction sequence, `++` concatenation, and `v :: S` pushing `v` onto stack `S` (popping an empty stack fails). A leaf emits one byte; scanning a prefix branch backwards visits the right subtree then the left, leaving `C(l)` above `C(r)` by induction, which the operator combines into `C(l) ++ C(r) ++ [op]` (one byte per node, matching prefix length).
 
-First connect `C` to the `code` field of a plan in the default mode. A leaf contributes one byte. Reading a prefix branch backwards visits the right subtree and then the left. By induction the two plans now on top carry `C(l)` and `C(r)` in that order. The operator replaces them with one plan containing `C(l) ++ C(r) ++ [op]`. The length is one byte per node, exactly the length of the prefix expression.
+**Claim.** For every tree `e` and initial stack `S`, running `C(e)` succeeds, leaves `V(e) :: S`, and peaks at `length(S) + H(e)`, where `H(leaf) = 1` and `H(op(l,r)) = max(H(l), 1 + H(r))`.
 
-**Claim.** For every tree `e` and every initial stack `S`, running `C(e)` succeeds and leaves exactly `V(e) :: S`. Its maximum depth is `length(S) + H(e)`. Define `H(leaf) = 1` and `H(op(l,r)) = max(H(l), 1 + H(r))`.
-
-**Leaf.** The sole instruction pushes the leaf's value. It cannot underflow, changes no older word and increases the depth by one.
-
-**Branch.** Assume both claims for each child on every stack. The code is `C(l) ++ C(r) ++ [op]`. By sequential execution and the left hypothesis the first part leaves `V(l) :: S`. Apply the right hypothesis to this very stack. The second part leaves `V(r) :: V(l) :: S`. Two words are available, so the final instruction can pop both and push `V(l) op V(r)`. By definition this is `V(e)`, and the tail is still `S`.
-
-Measured above the original depth, the two parts peak at `H(l)` and `1 + H(r)`. The last instruction reduces depth by one. Their maximum therefore gives exactly the stated bound. Both children are smaller finite trees, so structural induction completes the proof. Taking `S = []` gives a single result.
+**Proof.** For a leaf, one push adds 1 to depth without underflow or touching `S`. For `op(l,r)`, assume both claims for `l` and `r` on every stack: `C(l)` yields `V(l) :: S` (peak `H(l)` above `S`), then `C(r)` on that stack yields `V(r) :: V(l) :: S` (peak `1 + H(r)` above `S`), and `op` pops both to leave `(V(l) op V(r)) :: S = V(e) :: S` while reducing depth by 1. Structural induction completes the proof; setting `S = []` yields a single result.
 
 ## Check a translation {#check}
 
-`replay` starts with an empty stack of trees. A push creates a leaf. An operator takes the top tree as its right child and the next as its left. Unknown instructions, missing operands and any final depth other than one cause rejection. Each tree is stored as a prefix string. In the default mode, `compare` requires an exact match with the source. Fixed arities make the spelling unambiguous.
+`replay` reconstructs prefix-string trees on an empty stack (push creates a leaf; operator pops right then left), rejecting unknown opcodes, underflow, or final depth != 1. In default mode, `compare` requires exact equality with the source; fixed arities make prefix spelling unambiguous. After every valid prefix, concatenating `C(t)` for stack trees **bottom to top** equals that prefix (push appends one byte; operator replaces `C(l) ++ C(r)` with `C(op(l,r))`). By induction on prefix length, a single matching tree certifies that the stream equals `C(e)` for every `x`.
 
-This check certifies the code through a prefix invariant. After each successful prefix, concatenating the compilations of the trees **from bottom to top** gives exactly that prefix. Initially both are empty. A push appends a one-byte compilation. An operator replaces the last two compilations `C(l) ++ C(r)` with `C(op(l,r))`, which appends precisely the operator just read. Induction on the prefix length proves the invariant. A single matching tree thus certifies that the entire stream equals `C(e)`. The theorem applies for every choice of `x`.
-
-The symbolic and numeric machines have identical depth changes. Only accepted code reaches `execute`. Before pushing a word it checks the depth against the peak measured by `replay`. The final comparison with the value in the plan tests one input and shares the arithmetic helpers. The inductions here are mathematical proofs. The full Lyren program checks individual translations at runtime. No proof kernel has verified the parser, checker or native implementation.
+Symbolic and numeric execution share identical depth transitions. Only accepted code reaches `execute`, which checks depth against `replay`'s peak before every push and verifies the final result against the plan for the given `x`. These inductions are mathematical proofs; the full Lyren program validates individual translations at runtime, and no proof kernel has verified the parser, checker, or native implementation.
 
 ## Try a different tree {#try}
 
-Run `7 + 1 * x 3 | x 3 * 1 +`. Predict the value and peak of the proposed code if it ran. Will the checker admit it?
+Run `7 + 1 * x 3 | x 3 * 1 +`. Predict its value, peak, and whether the checker accepts it.
 
 :::answer Check your answer
-It would compute 22 with a peak of two words. The multiplication would finish before the push of `1`. The checker reports `test reject different tree` because the children of the addition have traded places. Accepting this optimization would require a rule justifying commutativity.
+It would compute 22 with a peak of two words, finishing the multiplication before pushing `1`. The checker reports `test reject different tree` because the addition's children swapped; admitting this optimization requires a commutativity rule.
 :::
 
 ## Schedule the deeper subtree first {#schedule}
 
-Compare lines three and six. Both evaluate `1 + (x * 3)` at 7. The `!` after the input digit asks the compiler to minimize the peak. Instead of keeping 1 live across the multiplication, it emits `x3*1+`. The maximum number of live words falls from three to two. Both streams still contain five instructions.
+Lines 3 and 6 both compute `1 + (x * 3)` at `x = 7`. Adding `!` after the digit minimizes peak depth: instead of holding `1` across `x * 3` (peak 3), the compiler emits `x3*1+` (peak 2, still 5 instructions).
 
-Let p and q be the least peaks for the left and right children. Completing the left child first costs `max(p, 1 + q)`. Completing the right first costs `max(q, 1 + p)`. When p and q are equal, either order costs one extra word. Otherwise the deeper child can finish first at no extra cost if the operator permits a swap. The scheduler preserves the source order on ties and at every subtraction.
-
-This is optimal among plans that finish one child before starting the other and emit each node once. Prove it from the leaves up. A leaf needs one word. Each cost formula is monotone in both arguments, so making a child more expensive cannot improve a parent. The scheduler compares all permitted orders at each node. Neither reassociation nor recomputing an operand is in this search space.
+With child peaks `p` and `q`, left-first costs `max(p, 1 + q)` and right-first costs `max(q, 1 + p)`. Equal peaks cost one extra word either way; otherwise evaluating the deeper child first saves a word when the operator commutes (`+`, `*`). Ties and `-` keep source order. Bottom-up induction shows this is optimal among single-evaluation plans that finish one child before starting the other (both formulas are monotone, and all permitted orders are compared; reassociation and recomputation are outside this space).
 
 ## Check a rewrite independently {#commute}
 
-How can the checker recognize a legal swap without trusting `schedule`? In `!` mode both the source and the replay give each subtree a canonical prefix spelling. For addition and multiplication, `branch` orders the two child spellings by their bytes. Subtraction keeps the left child first. For instance, `1x3*+` and `x3*1+` both give `+*3x1`. The checker compares the entire strings, ignoring the costs used by the scheduler.
+To verify swaps without trusting `schedule`, `!` mode gives both source and replay a canonical prefix spelling: `branch` sorts child spellings by bytes for `+` and `*`, keeping left-first order for `-` (both `1x3*+` and `x3*1+` yield `+*3x1`). `compare` checks full strings, ignoring scheduler costs. By tree induction, leaves and operators match with swaps restricted to `+` and `*` (commutative modulo 2^32), preserving value for every `x`; reassociation still fails.
 
-Induct on the tree. At a leaf the symbol must match. At a branch the operator and both canonical children must match, allowing a swap only for addition or multiplication. These operations commute modulo 2^32, so a successful check preserves the value for every x. Reassociation can still fail.
-
-The predicted peak is checked against the measured peak of the compiler output. For a stream supplied after `|`, the checker verifies the rewrite and reports the measured peak even if that stream needs more space. Try these cases.
-
-```text
-7 ! + 1 * x 3 | 1 x 3 * +
-2 ! - x 2 | 2 x -
-9 ! + 1 + 2 + 3 x | 1 2 + 3 x + +
-```
-
-The first candidate passes with a peak of three even though the compiler needs only two. The second candidate still fails when both values are zero. The third regroups the terms into two pairs. The result is 15, but a sequence of swaps cannot turn a chain into a balanced tree.
+Compiler output also checks predicted vs measured peak, whereas a candidate after `|` passes with its measured peak even if higher. Try `7 ! + 1 * x 3 | 1 x 3 * +` (passes, peak 3 vs compiler's 2), `2 ! - x 2 | 2 x -` (still fails despite both yielding 0), and `9 ! + 1 + 2 + 3 x | 1 2 + 3 x + +` (value 15, rejected because swaps cannot turn a chain into a balanced tree).
 
 ## Check the theorem in Lyren {#kernel}
 
-Open the [dependent model](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/stack_compiler.lyr). From a checkout with the Lyren driver, run the following command.
+Open the [dependent model](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/stack_compiler.lyr) and check it with `lyr check --dependent tests/dependent/stack_compiler.lyr`. In `run_compiled`, compiling `e` with no trailing instructions from any stack `s` succeeds with one new value above `s`, quantified over value type and leaf/operator interpretations (subtraction need not commute).
 
-```text
-lyr check --dependent tests/dependent/stack_compiler.lyr
-```
+To prove the branch case, `correct` generalizes to a continuation `k` (even when `k` underflows): executing `compile e k` equals pushing `e`'s value then running `k`, with `compile (branch (op, l, r)) k = compile l (compile r (apply_op (op, k)))`. In `for_branch`, instantiating the left hypothesis with `r`, `op`, and `k` and the right hypothesis with the left result pushed meets at one state; `chain` composes them and the two pops apply `op` in order.
 
-Read `run_compiled` first. Starting from any stack s, compiling e with no more instructions returns a successful stack containing exactly one new value above s. The theorem quantifies over the value type and the interpretation of leaves and operators. For our machine a leaf denotes either a digit or the current x. In particular the theorem does not need subtraction to commute.
-
-To prove the branch case, strengthen the claim. Give the compiler a tail of instructions k. The equation in `correct` says that executing the whole program is the same as pushing the expression value and then running k. The tail is allowed to underflow. Both sides must give the same outcome even then.
-
-```text
-compile (branch (op, l, r)) k
-  = compile l (compile r (apply_op (op, k)))
-```
-
-In `for_branch`, instantiate the left induction hypothesis with the right child, the operator and k still to run. Instantiate the right hypothesis with the left result already pushed. The two equalities meet at exactly the same state. The helper `chain` composes them, and the two pops reduce to applying the operator to the original pair in order.
-
-The [negative case](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr) appends a claim with the operands reversed. The [evidence suite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/library.lyr) expects rejection at the attempted use of `correct`. The separate lemma `exchange` makes the missing premise explicit. Given a commutativity proof, any continuation observes equal results after a local swap.
-
-The model uses inductive code and stacks. Connecting those objects to byte offsets and mutable storage remains a separate obligation. The [executable suite](https://github.com/ubugeeei-prod/lyren/blob/main/site/tests/compiler_project.lyr) exercises both orders of grouping three leaves, the three operators at each node, leaves drawn from x, 0 and 2, and x set to 0, 2 or 9. Across both modes that gives 2,916 generated cases plus 30 focused checks. The tests compare the actual bytes, peak and value. The kernel proof covers the model, while the optimizer's global minimality argument above is on paper.
+The [negative case](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr) reverses operands and [the evidence suite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/library.lyr) expects rejection at `correct`; lemma `exchange` makes the commutativity premise explicit. The model uses inductive code and stacks (linking to byte offsets and mutable storage is separate); the [executable suite](https://github.com/ubugeeei-prod/lyren/blob/main/site/tests/compiler_project.lyr) runs 2,916 generated cases (both 3-leaf groupings, 3 operators per node, leaves in `{x, 0, 2}`, `x` in `{0, 2, 9}`, both modes) plus 30 focused checks comparing bytes, peak, and value. The kernel verifies the model theorem; the optimizer's minimality proof above is on paper.
 
 ## Sources {#sources}
 

@@ -4,118 +4,37 @@
 
 ## Functions
 
-A function value pairs code with a product of the places it retains.
-The product is a semantic description. It need not exist in memory.
-Ordinary binding, lambda clauses, partial application, handlers and
-suspended computations use the same [usage judgment](10-elaboration.md).
-Binding a computed value shares its result. Reading that binding does
-not rerun its initializer. An explicit zero-input clause delays its body.
+A function value pairs code with a semantic product of retained places (not necessarily materialized in memory). Ordinary bindings, lambda clauses, partial applications, handlers and suspended computations share the same [usage judgment](10-elaboration.md). Binding shares a computed result without rerunning its initializer; an explicit zero-input clause delays its body.
 
-Compute captures on resolved free place paths. Split disjoint fields
-where the [destruction contract](26-destruction.md) permits. Merge prefixes
-and potentially overlapping dynamic indices to their nearest legal common
-place. Reject incompatible simultaneous loans. Evaluate the callee then
-supplied strict arguments once in source order, including labelled ones.
-Carry delayed inputs without forcing. Partial application retains the
-supplied values. Reject partial application across ambiguous overloads
-until the first distinguishing type is known.
+Compute captures on resolved free place paths: split disjoint fields where [destruction](26-destruction.md) allows, merge prefixes and potentially overlapping dynamic indices to their nearest legal common place, and reject incompatible simultaneous loans. Evaluate callee then strict arguments (including labelled ones) once in source order; keep delayed inputs unforced. Partial applications retain supplied values and are rejected across ambiguous overloads until the first distinguishing type is known.
 
-Choose shared access for reads, exclusive access for in-place writes
-and ownership for consumption. When a borrowed capture would escape,
-copy only an independently copyable value with identical observation
-and unobservable place identity. Otherwise require explicit ownership
-transfer through an owned binding or parameter. Never infer cloning,
-heap promotion or reference counting. Check all exit paths, including
-abandonment before invocation. Build and release fields using normal
-product rules in first source-use order and reverse acquisition order.
+Capture reads by shared loan, in-place writes by exclusive loan and consumption by ownership. When a borrowed capture would escape, copy only independently copyable values with identical observation and unobservable place identity; otherwise require explicit ownership transfer (never infer cloning, heap promotion or reference counting). Check all exits including abandonment before call; construct/drop captures in first source-use / reverse acquisition order.
 
-Infer the weakest invocation permission that suffices.
+Infer the weakest invocation permission:
 
 | Body requirement | Caller must supply |
 | --- | --- |
 | Read retained places | Shared environment |
-| Update and restore retained places | Exclusive environment for each call |
-| Consume a retained owner without restoring it | Environment by value at most once |
+| Update and restore retained places | Exclusive environment per call |
+| Consume a retained owner without restoring | Environment by value at most once |
 
-A call that takes its environment by value owns it. What the body leaves
-there ends with the call, after the arguments and in the order above.
+A by-value call owns its environment and drops remaining captures after arguments in reverse acquisition order. Owning a capture does not itself force one-shot use, nor does mutable access imply unbounded calls. Linear duties require exactly one discharge per path (including zero-call paths). Bound call counts across branches/loops; suspended calls retain receiver loans until completion/cleanup; derive `send`/`sync` from captures and invocation protocol. Partial applications consume held owners and run at most once (holding fresh values even when an input only borrows); returned sums/products/arrays count by parts, and type parameters by instantiation.
 
-Owning a capture does not by itself imply one-shot use. Mutable access
-does not imply unbounded repetition. A linear obligation requires exactly
-one discharge on every path, including zero-call paths. Bound invocation
-counts across branches and loops. A suspended call retains its receiver
-loan until completion or cleanup. Derive send and sync from all retained
-fields and the invocation protocol.
+Invocation permission is not part of a written type (`t -> u` gives shape only; [usage belongs to binders](04-typed-clauses.md#usage-annotations)). Infer it for function values from their bodies and for parameters from caller bodies: a parameter called (or passed to a one-shot parameter) at most once per path accepts one-shot functions; without a body (callback inputs, record fields), functions must be reusable. Write `(f @ 1 : t -> u)` to require exactly one call. Interfaces record inferred input/result permissions so callers never inspect bodies.
 
-A partial application consumes the owners that it holds, so it runs at most
-once. It holds a new value also if the input only borrows it, since no place
-does. A result, sum, product or array that a function gives away counts by its
-parts, and a value of a type parameter by what an application puts there.
-
-The permission is no part of a written type. `t -> u` tells the shape alone, as
-[usage belongs to the binder](04-typed-clauses.md#usage-annotations).
-Infer it for a function value from its body and for an input from the body that
-receives it. An input that each path calls at most once, or passes once to such
-an input, accepts a function that runs at most once. Reject that function where
-a path may call the input again. Without a body to look at, as for the input of
-a callback or the field of a record, the function may be called again. Write
-`(f @ 1 : t -> u)` to demand exactly one call. An interface records what was
-inferred for its inputs and results, so a caller never reads the body.
-
-Use direct application for known code and inline storage for a known
-environment. A statically known finite choice can use a tagged sum.
-An abstract escaping closure with one hidden concrete representation
-can use an opaque result. Heterogeneous open storage requires explicit
-existential packaging with invocation and destruction operations, a
-lifetime and supplied storage. A plain code pointer requires no runtime
-environment and a matching ABI. No universal two-word or heap-backed
-function representation. Report residual indirect calls and copies.
+Lower known code to direct calls and known environments inline; finite static choices may use tagged sums; single hidden escaping closures may use opaque results; heterogeneous open storage requires explicit existential packaging with call/drop ops, lifetime and supplied storage. Plain code pointers require empty environments and matching ABI. No universal two-word or heap-backed closure representation; report residual indirect calls and copies.
 
 ## Effects
 
-A row is a finite set of operation identities with checked parameters
-and an optional tail variable. Canonicalize by defining origin, operation
-and normalized parameter identity. Keep distinct regions and failure types
-distinct. Defer comparisons blocked on parameters. Do not solve a type
-variable just to collapse two effects. Exclude the explicit prefix from
-its tail. Duplicating a label in a union is idempotent. Executing the
-operation twice still counts twice for usage and [cost](31-cost.md).
+A row is a finite set of canonical operation identities (defining origin, operation, normalized parameters) plus an optional tail variable. Keep distinct regions and failure types distinct; defer parameter-blocked comparisons; never solve a type variable merely to collapse two effects. Tails exclude their explicit prefix. Duplicate union labels are idempotent, while repeated execution still counts for usage and [cost](31-cost.md).
 
-Infer least effects by union along sequencing and reachable alternatives.
-A call adds callee evaluation, strict argument evaluation and invocation
-effects. Carry invocation effects on the arrow until saturation, including
-through a higher-order argument. Include implicit drops, handlers and
-possible failures. A pure arrow can satisfy a wider allowance. No reverse
-weakening. This inclusion rule creates no record or nominal subtyping.
+Infer least effects by union over sequences and reachable branches. Calls add callee, strict argument and invocation effects (carrying invocation effects on arrows until saturation, including higher-order arguments), plus implicit drops, handlers and failures. Pure arrows fit wider allowances (no reverse weakening; creates no record/nominal subtyping). Exceeding an effect allowance when types otherwise match reports an effect error (arguments, clause bodies, annotated `let`, match arms, array elements); differing input/result types or required row equality (e.g., arrow inputs in a [join](#joining-latent-effects) or mutable/invariant positions) reports a type error.
 
-When a function exceeds its effect allowance and otherwise fits, report
-an effect error. Apply this rule to arguments, clause bodies,
-annotated `let` bindings, match arms and array elements. Report a type
-error if an input or the result also differs, or if the rows must be
-equal, as at an arrow input in a [join](#joining-latent-effects) or
-behind a mutable or invariant position.
-
-Unify equal prefixes modulo ordering, then solve each distinct open tail
-with the opposite residual prefix and one fresh shared tail. Propagate
-exclusions and reject occurs cycles. A closed side cannot absorb extra
-labels. For inclusion and unions retain lower and upper constraints until
-solved. Generalize independent tails and their constraints only at eligible
-pure bindings. Require an annotation at an escaping boundary if no unique
-representable principal contract exists. Never silently close an unknown
-callback row to pure. Separate row parameters erase after checking.
-
-See [typed failure composition](21-resources.md#typed-failure-composition)
-for non-resuming requests, selective removal and capture into data.
+Unify equal prefixes modulo order, then solve distinct open tails with opposite residual prefixes plus one fresh shared tail; propagate exclusions and reject occurs cycles. Closed rows cannot absorb extra labels. Retain lower/upper constraints for inclusion/union until solved; generalize independent tails only at eligible pure bindings; require annotations at escaping boundaries lacking a unique principal contract. Never silently close unknown callback rows to pure. Row parameters erase after checking. See [typed failure composition](21-resources.md#typed-failure-composition) for non-resuming requests and capture.
 
 ### Rows
 
-The effects of a function type follow a slash, with a comma between two of them.
-Neither their order nor a repeated one has a meaning. Brackets group a row, which a
-function type among the components of a product or the fields of a record needs, since
-the comma ends the component there. `()` is the empty row.
-
-A declaration of the kind `effect` names a row. Its name stands for the entries of
-that row wherever an effect may stand, also in another row:
+Effects follow `/`, comma-separated, order- and duplicate-insensitive; `()` is the empty row. Parentheses group rows inside products/records where commas separate components. An `effect` declaration names a row alias usable in any row (not a value or type; reject self-cycles and unbound letters):
 
 ```lyren
 let env.core.(
@@ -129,54 +48,22 @@ let web : effect := (io, fail u16)
 let retry : (string -> string / (web, e)) -> string -> string / web, log, e
 ```
 
-Such a name is no value and no type. Reject a row that holds itself, also through
-others, and an unbound letter in the declaration, since no function binds it.
+[Reading large rows](54-refactoring.md#reading-large-effect-rows) shows how to combine a named row, an inferred clause and a public allowance. Preserve an effect's origin through expansion and handling so a diagnostic can identify the missing entry at the call.
 
-[Reading large rows](54-refactoring.md#reading-large-effect-rows)
-shows how to combine a named row, an inferred clause and a public
-allowance. Preserve an effect's origin through expansion and handling
-so a diagnostic can identify the missing entry at the call.
+Two function types convert iff their inputs, results and row entries match up to conversion (failures match when payloads convert): `refl` proves `(a -> b / (log, io)) = (a -> b / (io, log))`, not `(a -> b) = (a -> b / log)` (failing `refl` does not prove negation; `((a, b) -> c) = (a -> b -> c)` needs [`ua`](12-kernel.md#glued-types)).
 
-Two function types are one by conversion if their inputs and results are and each entry
-of either row has its like in the other one. Two failures are alike if their types
-convert. So `refl` proves `(a -> b / (log, io)) = (a -> b / (io, log))` and not
-`(a -> b) = (a -> b / log)`. That `refl` does not prove an equation is no proof of its
-negation: `((a, b) -> c) = (a -> b -> c)` needs [`ua`](12-kernel.md#glued-types), and a checker
-without a path for it knows neither.
-
-The dependent checker decides three things about rows:
-
-- **Universe.** A function type lives in the maximum of the universes of its input, its
-  result and the types that its failures carry. So `u32 -> u32 / fail (type 0)` is in
-  `type 1`.
-- **Calls.** The [kernel](../../compiler/dependent/rows.md) takes no call that asks for
-  effects for a term, so none has an equality of its own.
-- **Inclusion.** The wider allowance admits every pure function in a program, but not in
-  the kernel, where a term has one type up to conversion. A pure function is no term of
-  `a -> b / log` there.
+Dependent-checker row rules:
+- **Universe**: max of input, result and failure payload universes (`u32 -> u32 / fail (type 0)` is in `type 1`).
+- **Calls**: the [kernel](../../compiler/dependent/rows.md) rejects effectful calls as terms (no definitional equality).
+- **Inclusion**: effect weakening applies in programs, not in the kernel (`a -> b` does not inhabit `a -> b / log` there).
 
 ### Joining latent effects
 
-With no expected type, solve reachable alternatives together, including
-array elements. For result arrows with identical inputs, modes, binders
-and capture obligations, take the least union of latent rows and recurse
-on results. Preserve row variables and solve inclusion constraints.
-Require equality at arrow inputs and through mutable or invariant
-positions. Never union callbacks in a negative position. Recurse through
-matching immutable products, fixed arrays and covariant option payloads.
-Keep nominal records invariant absent checked variance evidence. This
-introduces no structural subtyping. If no unique representable join
-exists, request a type. A written expectation checks each arm separately.
-
-Selecting a function runs only the selector's effects. Calling it charges
-the joined row. Reordering disjoint arms preserves typing. Do not reorder
-runtime tests or overload candidates. A pure caller cannot invoke the
-result merely because the first arm was pure.
+Without an expected type, solve reachable alternatives (including array elements) together. For arrows with identical inputs, modes, binders and capture obligations, take the least union of latent rows and recurse on results while preserving row variables and inclusion constraints. Require row equality at arrow inputs (never union negative-position callbacks) and mutable/invariant positions. Recurse through immutable products, fixed arrays and covariant `option` payloads; keep nominal records invariant without checked variance evidence; request a type if no unique representable join exists. Written expectations check each arm separately. Selecting a function runs only the selector's effects; calling it charges the joined row. Reordering disjoint arms preserves typing without reordering runtime tests or overloads; a pure caller cannot call the result merely because the first arm was pure.
 
 ### Operations
 
-An operation is a function that has a type and no value. A `let` may end after
-its type if that is a function type whose last result has a row:
+An operation is a `let` declaration ending after a function type whose final result carries a row (other types require a body; `let f : u32 -> u32` and `let x : u32 / io` are incomplete; foreign functions use [`foreign`](35-abi.md#foreign-functions)):
 
 ```lyren
 let env.core.(result.(result), text.(string))
@@ -187,34 +74,23 @@ let read_file : string -> result string io_error / fs.read
 let write_file : string -> string -> result () io_error / fs.write
 ```
 
-Call an operation, pass it and name it like any other function. Its row says
-what a call requests, and the nearest handler or the host answers the call.
-Any other type needs a value behind it: `let f : u32 -> u32` is an incomplete
-declaration, and so is `let x : u32 / io`, since a value requests nothing. A function
-of another language has the body [`foreign`](35-abi.md#foreign-functions).
+Operations are called, passed and named like functions; the nearest handler or host answers them. Host operations are identified by name and must be declared with their exact type and row (mismatched rows like `log` for file reading fail at declaration). Each host effect admits only itself:
 
-The host knows its operations by their names. A unit that declares one of them
-must give it the type and the row that it has. So no declaration hides what a
-call does: reading a file has `fs.read`, and a type that says `log` instead is
-an effect error at the declaration. Each effect of the host admits itself alone:
-
-| Effect | What a call asks for |
+| Effect | Host capability |
 | --- | --- |
-| `io` | An argument of the program, or bytes of a standard stream |
-| `fs.read`, `fs.write` | What a file or a directory holds and what stands at a path, or that it changes |
-| `process` | Another program, which may do anything that the system lets it do |
-| `clock` | The time |
-| `random` | Bytes that nobody can guess |
-| `net` | A connection to another program, or a port where one can call |
-| `async` | A turn for the other tasks of the scope, with `give_turn`, or until a time, with `pass_time`. The scheduler answers both, see [chapter 29](29-concurrency.md). Beside `process`, that the other tasks run while a program does, and beside `fs.read`, that they run while the system reads a file, and beside `net`, that they run while a connection waits for the other end |
+| `io` | Program arguments or standard stream bytes |
+| `fs.read`, `fs.write` | Reading/inspecting or mutating files, directories and paths |
+| `process` | Running another program |
+| `clock` | Current time |
+| `random` | Unpredictable bytes |
+| `net` | Network connections or listening ports |
+| `async` | Yielding (`give_turn`) or sleeping (`pass_time`) via the [scheduler](29-concurrency.md); beside `process`/`fs.read`/`net`, lets other tasks run while waiting |
 
-The [program entry](30-execution.md#program-entry)
-says which requests may reach the host.
+See [program entry](30-execution.md#program-entry) for which requests may reach the host.
 
 ### Operations of a program
 
-An operation that the host does not know belongs to the program. Its row names the
-operation itself, with the parameters that tell two of its requests apart:
+Non-host operations belong to the program, naming themselves (qualified by defining module) in their row with distinguishing parameters:
 
 ```lyren
 let env.core.num.(u32)
@@ -228,47 +104,19 @@ let put : s -> () / put s
 let stop : x -> a / stop x
 ```
 
-What stands in the row is an *entry*, also `io` or another effect of the host. `get u32`
-and `get string` are two entries, and
-each call chooses the parameters that the entry leaves out. The module of the
-operation belongs to its identity. Every call adds its entry to the row of its caller,
-and a row of a function may name an entry like any other effect.
+Each row item (including host effects) is an *entry*; `get u32` and `get string` are distinct entries. Calls add their entry to the caller's row. Unconstrained entry parameters are inferred from arguments, expected type, or the unique matching entry in the innermost enclosing function row (plus outer rows if solving a row letter); zero or multiple matches are errors.
 
-The arguments of a call and the type that is expected of it tell the parameters. If they
-leave one open, it is that of the only entry of the operation in the row around the
-call: under a handler of `get u32` the call in `get () + 1` gives a `u32`. That row is
-the one of the innermost function. If a call solves a letter of it, the rows of the
-functions around it count, too. Without such an entry, or with several, the parameter
-is unknown, which is an error.
-
-The declaration promises its callers how a call ends:
-
-| Declaration | A call | A clause that answers it |
+| Declaration kind | Call behavior | Answering clause |
 | --- | --- | --- |
-| *plain*, `ask : () -> u32 / ask` | Comes back once, at once | Goes on with the rest on every path |
-| *never*, `stop : x -> a / stop x` | Does not come back | Has no rest, and gives the result of the handler |
-| *async*, `yield : a -> () / yield a, async` | May wait or not come back | Uses the rest at most once |
+| *plain* (`ask : () -> u32 / ask`) | Returns once, immediately | Resumes rest on every path |
+| *never* (`stop : x -> a / stop x`) | Never returns | Has no rest (`_`); produces handler result |
+| *async* (`yield : a -> () / yield a, async`) | May wait or not return | Uses rest at most once |
 
-An operation never comes back if nobody can make its answer: the answer is `never`, or
-a letter that stands neither in the inputs nor in the entry. Whoever calls an operation
-relies on this promise, so a value that must not get lost may live across a plain call
-and not across the other two.
-
-Reject a declaration whose row does not name it, since a caller could not tell what it
-requests. Reject every other entry beside it but `async`. An operation that can fail
-answers with a `result`, and its caller propagates the failure with `?`.
-
-What a handler does not answer stays in the row. An entry that is still in the row of
-`main` is an error there, since no handler is left and the host does not know it.
+An operation is *never* when its return type is `never` or a type variable absent from inputs and entry. Values that must not be dropped may cross *plain* calls, not *never* or *async*. Reject declarations whose row omits themselves or includes any extra entry besides `async` (fallible ops return `result` for `?`). Unhandled program entries remaining in `main` are errors.
 
 ## Handler values
 
-A handler is an ordinary value. Constructing, binding or passing one does
-not install it. Its type retains the handled instances, input and result
-types, residual effects, capture lifetimes and usage requirements. Reuse
-requires reusable captures and a reusable handler. Each invocation still
-has its own one-shot continuation. Reject a handler that outlives a loan
-in its environment, even if it has never been installed.
+A handler is an ordinary value; constructing, binding or passing it does not install it. Its type retains handled instances, input/result types, residual effects, capture lifetimes and usage. Reuse needs reusable captures and handler; each invocation has a one-shot continuation. Reject handlers outliving captured loans even if never installed.
 
 ```lyren full
 let env.core.mem.(alloc)
@@ -283,55 +131,15 @@ let two :=
   leaf 42
 ```
 
-In prefix position, `with` takes a handler and a body. The body is a block on the lines
-below, as [chapter 3](03-syntax.md) has it, or stands in parentheses:
+Prefix `with h` takes an indented block ([chapter 3](03-syntax.md)) or a parenthesized body (`with (alloc r) (leaf 42)`); before a block `h` is a name or call, before a parenthesized body `h` is a name or parenthesized. In a sequence, `let _ := with h` protects the remaining sequence. Syntax (not types) selects the form, keeping infix `match ... with` and representation `with` distinct.
 
-```text
-let one := with alloc r
-  leaf 42
+Evaluate `h` once in the surrounding environment (skipping the body on failure), install it, run the body, and restore the enclosing environment on every exit. Nesting composes outside-in; the nearest matching handler handles each request. Installing a handler never relocates earlier results or makes ordinary arguments lazy (see [placement](25-placement.md)).
 
-let two := with (alloc r) (leaf 42)
-```
-
-Both are the same scope. In front of a block the handler is a name or a call. In front of
-a body in parentheses it is a name or stands in parentheses itself. In a sequence,
-`let _ := with h` protects the remaining sequence. The body, or the end of the step behind
-the handler, selects the form, and types never do. Keep the infix uses after a match
-subject and after a nominal representation distinct.
-
-Evaluate the handler expression once in the surrounding environment.
-On failure, skip the body. Otherwise install the handler, run the body
-under it, and restore the surrounding environment on every exit. Nesting
-composes scopes from outside to inside. The nearest matching handler
-receives each request. Installing a handler does not relocate earlier
-results or implicitly make ordinary function arguments lazy. See
-[allocation and destination passing](25-placement.md).
-
-A complete handler removes exactly the instances it handles from the
-protected computation. Charge effects of the handler clauses themselves
-in the surrounding scope. Delegation reintroduces the operation. A resumed
-continuation runs under the handler with its remaining row. Solve recursive
-effect dependencies to the least supported fixed point. Reject unbounded
-parameter growth without a checked invariant. One-shot resumption and
-[cleanup](29-concurrency.md) apply even when the resulting row is empty.
-Handling an allocation request does not prove absence of allocation.
-
-For a nonallocating map adapter, constructing an iterator from evaluated
-inputs only retains the source and callback. Polling has the union of
-source and callback effects. The empty path invokes no callback. Consuming
-a future similarly exposes its pending operations. Construction, invocation
-and disposal have separate summaries. Only a total, verified pure
-interpretation can participate in definitional equality.
+A complete handler removes its handled instances, charges clause effects in the surrounding scope (delegation reintroduces the op), and runs resumed continuations under the handler. Solve recursive effect dependencies to least fixed point; reject unbounded parameter growth without a checked invariant. One-shot resumption and [cleanup](29-concurrency.md) apply even when the residual row is empty; handling `alloc` does not prove absence of allocation. Nonallocating iterators/futures keep separate construction, poll/invocation and disposal summaries (empty paths never call callbacks). Only total verified pure interpretations enter definitional equality.
 
 ### Handlers by clauses
 
-A handler is a function whose last input is a computation, `() -> a / (ask, e)`, and
-`with h (body)` is the application `h (| () -> body)`. So every function that takes
-such an input is one, and `let _ := with h` gives it the rest of the sequence.
-
-A clause takes a computation apart by what it does next. A *request pattern* in the last
-column is the call of an operation with one more name for the *rest* of the
-computation. Any other pattern there matches the final value:
+A handler is a function whose last input is a thunk `() -> a / (ask, e)`, so `with h (body)` is `h (| () -> body)` and `let _ := with h` passes the rest of the sequence. A *request pattern* in the last column matches an operation call plus one name for the *rest* (`k`); other patterns match the final value:
 
 ```lyren
 let env.core.(num.(u32), result.(err, ok, result))
@@ -356,71 +164,21 @@ let main : () -> u32 :=
     ask () + ask ()
 ```
 
-`main` is 42. The order of two handlers decides what survives:
+Here `main` is `42`. Nesting order matters: `with keep 0 (with caught (stop (put 1)))` yields `(err (), 1)`, whereas `with caught (with keep 0 (stop (put 1)))` yields `err ()`.
 
-```text
-let outside := with keep 0
-  with caught
-    stop (put 1)
+1. Request patterns appear only in a clause's last column, never in `match` arms or nested inside another pattern.
+2. `k` resumes the same handler, taking updated handler inputs then the answer (`k t ()` or `() |> k t`); constant outer inputs stay outside (like `n` in `give`). Owned handler inputs move into the clause and pass to `k`, dropping last-to-first after body locals if the computation leaves the handler.
+3. The nearest matching handler answers; other requests pass through. Clauses run outside their own handler, so requests inside a clause go outward.
+4. Clauses must cover all final values and all inputs of each handled operation.
+5. `k` owns the computation's state and runs at most once (a second use is use-after-move).
+6. Plain-op clauses must resume `k` on every path (never dropping `k` or exiting early via failure/never-op without handling it inside).
+7. Never-op clauses write `_` for the rest; computation locals drop first while inner handlers still stand, then the clause runs.
+8. A row variable excludes explicit sibling entries; reject handling a callback whose row variable could contain an entry answered by the handler (name the entry explicitly in the callback's row).
+9. `k` returns the handler's final value; post-`k` work runs after the rest outside the handler in LIFO order (newest request first) whenever the rest returns a value (including via this handler's never-op clause). If the rest exits outward, post-`k` work is skipped and its captures drop newest-first (so linear values cannot wait past `k`); unused clause owners drop before resuming `k`.
+10. Clauses may handle any effect including host ops (matching by host name across modules). An entry leaves the row only when all its operations have clauses (`io` needs clauses for all `io` ops; `clock` has only `take_time`). Unhandled ops pass outward to outer handlers and the host.
+11. Request loans belong to the computation and must finish before calling `k` (never held past `k`). Never-op inputs cannot borrow computation locals (which drop before the clause runs). Answers cannot lend locals that die before the handler's result unless typed to do so.
 
-let inside := with caught
-  with keep 0
-    stop (put 1)
-```
-
-With the state outside the value is `(err (), 1)`. With the state inside it is `err ()`.
-
-1. A request pattern stands in the last column of a clause, never in an arm of `match`
-   and never inside another pattern. There it is an error, because the subject of a
-   match has already run.
-2. The rest is the same handler, resumed. It takes the other inputs of the handler and
-   then the answer, so `k t ()` and `() |> k t` go on with the state `t`. An input
-   that never changes stays outside, as `n` of `give`. An input may own something. A
-   clause takes it then, and what the clause gives `k` belongs to the rest. If the
-   computation leaves the handler, its inputs are destroyed after what the computation
-   held, from the last to the first.
-3. The nearest handler with a clause for a request answers it. Other requests go outward
-   and come back through it. A clause runs outside its own handler, so a request in it
-   goes outward too, also one that this handler answers.
-4. The clauses cover all final values, and all inputs of each operation that they name.
-5. The rest runs at most once, since it owns what the computation holds. A second use of
-   `k` is a use after a move.
-6. A clause for a plain operation keeps the promise of its declaration: each path uses
-   `k`. It may neither drop the rest nor leave before `k` through a failure or another
-   operation that never comes back. Handle those within the clause, or keep them in the
-   state.
-7. A clause for an operation that never comes back writes `_` for the rest. What the
-   computation still holds is destroyed first, while its handlers still stand, and
-   then the clause runs.
-8. A letter in a row holds none of the entries beside it. Reject a handler around a
-   callback whose letter may hold an entry that the handler answers: the request would
-   meet a handler that its caller cannot see. Name the entry in the row of the
-   callback.
-9. `k` gives the final value of the handler, and what a clause does with it runs after
-   the rest and outside the handler. So the requests are answered in their order, and
-   the work behind them runs in the opposite one, the newest first. It runs if the rest
-   gives a value, also one from a clause of this handler for an operation that never
-   comes back. If the rest leaves the handler, the work never runs. What it holds is
-   then destroyed, the newest first, so a value that must be consumed cannot wait in
-   it. An owner of the clause that the work does not name is destroyed before the rest
-   goes on.
-10. A clause names an operation of any effect, also one that the host knows. The host
-    knows it by its name, so the clause answers the request of every module that
-    declares it. A handler takes an entry out of the row if it has a clause for each
-    operation of that entry. An operation of the program has an entry for itself. An
-    effect of the host has several, and the row does not tell which of them the
-    computation calls. So `io` goes only with a clause for each operation of `io`, and
-    else it stays. What no clause names goes on to the next handler and in the end to
-    the host.
-11. A loan in a request belongs to the computation, which may end its owner once it goes
-    on. So a clause uses what a request lends before it calls `k`, and nothing of it is
-    in the work after `k`. An operation that never comes back leaves the scopes of the
-    computation before its clause runs, so what it takes lends none of their locals. An
-    answer lends nothing that may end before the final value of the handler, unless a
-    type says so: the type parameter `a` shows no loan.
-
-A test gives a program its input by rule 10. This handler answers the time, which is
-the only operation of `clock`, so nothing is left for the host:
+Example of rule 10 (`main` evaluates to `(5, 6)`):
 
 ```lyren full
 let env.core.num.(u32)
@@ -438,12 +196,9 @@ let main : () -> (u32, u32) :=
     (first, second)
 ```
 
-`main` is `(5, 6)`. The scheduler answers `give_turn` and `pass_time`, so no clause names
-them. A
-[foreign function](35-abi.md#foreign-functions) asks nobody, so no handler answers it.
+The scheduler answers `give_turn` and `pass_time` (no clause names them); [foreign functions](35-abi.md#foreign-functions) make no requests and cannot be handled.
 
-A sum that counts the requests shows rule 9. Here `main` is `3 + 1 + 1`, and with
-`k n * 10 + n` in the place of `k n + 1` it is `(3 * 10 + 2) * 10 + 1`:
+Example of rule 9 (`main` is `3 + 1 + 1`; replacing `k n + 1` with `k n * 10 + n` gives `(3 * 10 + 2) * 10 + 1`):
 
 ```lyren
 let env.core.num.(u32)
@@ -459,86 +214,40 @@ let main : () -> u32 :=
     ask 1 + ask 2
 ```
 
-The row of `with h (body)` is what evaluating `h` requests, what the body requests and
-`h` does not answer, and what the clauses of `h` request.
+The row of `with h (body)` is the union of `h`'s evaluation effects, `body`'s unhandled effects and `h`'s clause effects.
 
 ### Handlers of the library
 
-The [library](../../std/next/handlers.md) has three operations with a parameter each and
-their handlers. `state.run s` starts with the state `s` and gives the value of the
-computation with the last state. `reader.give r` answers `ask ()` with `r`, and
-`reader.within f` answers with `f` of the answer around it. `writer.collect` gives the
-value with a list of all that the computation tells, the first one first. For values
-`s`, `t` and `r`, a function `f` that ends and an expression `x` without these requests:
+The [handler library](../../std/next/handlers.md) provides `state.run s`, `reader.give r`, `reader.within f` and `writer.collect`. For values `s`, `t`, `r`, terminating `f`, and `x` free of these ops:
 
 ```text
-run s (x)                      = (x, s)
-run s (get ())                 = (s, s)
-(put s; get ())                = (put s; s)
-(put s; put t)                 = put t
-put (get ())                   = ()
-f (get ()) (get ())            = (let s := get (); f s s)
-update f                       = put (f (get ()))
-
-give r (x)                     = x
-give r (ask ())                = r
-f (ask ()) (ask ())            = (let r := ask (); f r r)
-within f (ask ())              = f (ask ())
-(within f (x); ask ())         = (x; ask ())
-
-collect (x)                    = (x, nil)
-collect (tell v; tell w; x)    = (x, (v, w))
+run s (x)                   = (x, s)          give r (x)                  = x
+run s (get ())              = (s, s)          give r (ask ())             = r
+(put s; get ())             = (put s; s)      f (ask ()) (ask ())         = (let r := ask (); f r r)
+(put s; put t)              = put t           within f (ask ())           = f (ask ())
+put (get ())                = ()              (within f (x); ask ())      = (x; ask ())
+f (get ()) (get ())         = (let s := get (); f s s)
+update f                    = put (f (get ()))
+collect (x)                 = (x, nil)        collect (tell v; tell w; x) = (x, (v, w))
 ```
 
-`collect` allocates the list and names that in its row. `tell` promises an answer, so a
-list that finds no storage fails once the computation has ended, by rule 6.
+`collect` lists allocation in its row; since `tell` is plain (rule 6), out-of-memory failure is reported once the computation ends.
 
 ## Suspension
 
-Check [evidence across mutation](26-destruction.md#evidence-across-mutation)
-on pending, ready and cancellation edges.
+Check [evidence across mutation](26-destruction.md#evidence-across-mutation) on pending, ready and cancellation edges.
 
-Represent a future as a one-owner state machine. Each state is the product
-of places live across its suspension, including pending child state, cleanup
-responsibilities and any live handler environment. The frame is their
-[sum](24-layout.md) with initial, finishing and terminal states. Construction
-evaluates strict inputs and captures them. No body runs before first poll.
-Postfix .await drives a child within its parent. Only explicit submission
-creates independently scheduled work. No implicit stack or task allocation.
+A future is a single-owner state machine whose frame is the [sum](24-layout.md) of initial, suspended (live places, pending child state, cleanup duties, handler environments), finishing and terminal states. Construction evaluates and captures strict inputs without running the body; `.await` polls a child inline (only explicit submission spawns). No implicit stack or task allocation.
 
-Poll requires exclusive access. It produces pending or transfers a ready
-result once. Reject reentrant polls, polls after consumption and use after
-cancellation. Install a wake registration before the final readiness check
-or use a proved equivalent handshake. A wake racing with polling records
-an outstanding notification. Coalesce repeated wakes without losing the
-last one. Revoke registrations and wait for in-flight callbacks before
-reusing storage. Waking a completed task cannot resurrect it.
+`poll` takes exclusive access, returning pending or transferring a ready result once; reject reentrant, post-consumption or post-cancellation polls. Register wakes before the final readiness check (or proved equivalent); coalesce racing wakes without losing the last; revoke registrations and wait for in-flight callbacks before reusing storage; waking a completed task never resurrects it.
 
-Move freely before establishing an interior loan. Pin the final destination
-before a suspension retaining an address into the frame. Preserve its address
-through cleanup. Reuse a slot only after its loan, pin and destruction
-obligations end on every incoming path. A temporary retained only for
-cleanup is live. Migration would require send evidence for each reachable state,
-so a task [keeps its worker](29-concurrency.md#workers) once it has begun.
+Frames move freely until an interior loan is formed, then pin before suspending and keep their address through cleanup; reuse slots only after loans, pins and drops end on all incoming paths (cleanup-only temporaries remain live). Once started, a task [keeps its worker](29-concurrency.md#workers) (migration would require `send` across every reachable state).
 
-On cancellation follow the [commit order](29-concurrency.md). Drop exactly
-the initialized live fields. Mandatory asynchronous close transitions to
-finishing and must be driven to completion by the owning scope. Synchronous
-drop cannot abandon it. Unpolled destruction releases only captures.
-Inline a child, fuse polls or erase a suspension only when wake, effect,
-fairness, cancellation and destruction observations remain valid.
+On cancellation follow [commit order](29-concurrency.md), dropping initialized live fields; mandatory async close enters finishing and must be driven to completion by the owning scope (synchronous drop cannot abandon it; unpolled drop releases only captures). Child inlining, poll fusion or suspension erasure must preserve wake, effect, fairness, cancellation and drop observations.
 
 ### Recursive suspension
 
-Check the representation of the whole [recursive group](08-recursion.md)
-on the typed program, before optional optimization. Follow an inline edge
-from a suspended state to every child state it must hold by value, through
-helpers and captured environments. Check the resulting size dependencies
-as for [inline fields](25-placement.md#finite-representation-and-costs).
-The compiler's sum of suspension states gets no implicit owning handle.
-Report a remaining cycle at the await or call that retains it.
-
-Consider two recursive clauses with the same base case and row.
+Check the whole [recursive group](08-recursion.md) on the typed program before optional optimization, tracing inline edges from suspended states to by-value child states (through helpers and captures) like [inline fields](25-placement.md#finite-representation-and-costs). Suspension sums receive no implicit owning handle; report cycles at the retaining `await` or call.
 
 ```lyren
 let env.core.(
@@ -556,62 +265,18 @@ let skip : u32 -> u32 / async, diverge :=
   | n -> (future (skip (n - 1))).await
 ```
 
-`down` keeps an addition at each step. Reject it as written. A decreasing
-argument and a caller such as `down 5` supply no storage for that chain.
-`skip` can replace its state with the next argument in one frame. Check
-replacement as a loop over the states of the group, including transitions
-between different functions. Prepare each new input once. Before overwriting
-any part of the old frame, prove that no loan, pin, handler, wake or cleanup
-still needs it. Tail position alone gives no such proof. A specified and
-checked transformation may also remove a non-tail edge if it preserves all
-the suspension observations above. Optional inlining cannot decide validity.
+`down` retains a pending addition per frame and is rejected (a decreasing argument or `down 5` supplies no storage). `skip` reuses one frame across self/mutual transitions by preparing new inputs once and proving before overwriting that no loan, pin, handler, wake or cleanup needs the old frame (tail position alone is insufficient; checked non-tail transforms preserving suspension observations are allowed; optional inlining cannot decide validity).
 
-Alternatively, store continuations explicitly, each in a slot with a finite
-layout. Charge the slots to their provider and the active polling stack
-[separately](31-cost.md#composition). Apply the same rule to
-[task storage](29-concurrency.md#scope-requirements).
+Alternatively, store continuations in explicit finite-layout slots, charging slots to their provider and active polling stack [separately](31-cost.md#composition) (same for [task storage](29-concurrency.md#scope-requirements)):
 
-* A proved fit in already reserved places adds no allocation effect.
-* For a bounded store without that proof, require a typed refusal before
-  installing the next state. Keep room to report it and finish cleanup.
-  Admit an exact fit including that reserve.
-* An explicit growing store contributes its actual requests, normally
-  [`alloc, fail oom`](25-placement.md#storage-in-contracts). Preserve the
-  other effects. No row alone supplies a store or changes a layout.
+- Proved fit in reserved slots adds no allocation effect.
+- Bounded stores without that proof require typed refusal before installing the next state, reserving space to report refusal and run cleanup (exact fit including reserve succeeds).
+- Growing stores contribute their actual requests (typically [`alloc, fail oom`](25-placement.md#storage-in-contracts)); no row alone supplies storage or changes layout.
 
-For example, give `down` two slots for pending additions, apart from the
-active state and cleanup reserve, and declare `fail oom` for a full store.
-Then `down 2` returns 2. In `down 3` the third request fails before
-entering `down 0`. Neither pending addition runs. See the
-[paired cases](../tests/effects/tasks/retention.lyr).
+Giving `down` two slots for pending additions (plus active state and cleanup reserve) with `fail oom` lets `down 2` return `2`, while `down 3` fails on the third request before entering `down 0` without running either pending addition. See [retention cases](../tests/effects/tasks/retention.lyr).
 
 ### Awaitable values
 
-On a value, `x.await` drives exactly one asynchronous computation.
-Evaluate x once. A future already provides the required computation.
-For another type use the standard `awaitable` protocol's checked
-`into_future` operation once. Require a unique associated output type,
-latent row and concrete future representation. The conversion consumes
-its input and must produce an actual future directly. Never recursively
-search for conversions. An output that is itself a future still requires
-a second await.
+`x.await` evaluates `x` once and drives one async computation: a `future` directly, or another type via a single `awaitable.into_future` call with a unique output type, latent row and concrete future representation (consuming `x` without recursive conversion search; a future-of-future needs a second `.await`). Resolve adapters from declared parameter evidence or the nominal owner's canonical [coherent dictionary](18-interfaces.md) (never from ordinary imports, same-named functions or fields; wrap nominally or build a future explicitly for alternate policies). Module paths stay module paths; a field named `await` binds via labelled patterns while value `.await` always awaits.
 
-Use a parameter's declared evidence or the canonical implementation
-registered by the nominal owner under [dictionary coherence](18-interfaces.md).
-An ordinary import, a same-named function or a field cannot install an
-adapter. To select a different policy explicitly construct a future or
-a nominal wrapper. Module paths remain module paths. A value field
-spelled await can be bound through a labeled pattern. An attached value
-`.await` always denotes the operation.
-
-Include receiver evaluation, conversion, polling, suspension and cleanup
-in their respective effects and cost summaries. Check the converted
-future's captures, loans, usage, pinning and migration at the same points
-as a directly constructed future. No implicit allocation, task submission,
-boxing or additional scheduling boundary. A known adapter may inline
-only while preserving the checked observations.
-
-A product or collection of futures has no derived awaitable instance.
-Choose an explicit [scope policy](29-concurrency.md#scope-arbitration).
-Even a singleton product needs that choice. A result is data until
-propagated. In `x.await?.field`, only the success payload is projected.
+Account for receiver evaluation, conversion, polling, suspension and cleanup in effects and costs, checking captures, loans, usage, pinning and migration identically to direct futures with no implicit allocation, submission, boxing or scheduling boundary. Products and collections of futures have no derived `awaitable` instance (even singletons require an explicit [scope policy](29-concurrency.md#scope-arbitration)). Results remain data until propagated (`x.await?.field` projects only the success payload).

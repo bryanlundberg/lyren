@@ -1,526 +1,232 @@
 # C boundary probes
 
-Suite 44 of the [native replay](../native/) runs [replay.lyr](replay.lyr).
-[tools.lyr](tools.lyr) holds its builders and the run helpers. The suite builds
-twelve programs from the [C profile modules](../../../lyren/compiler/backends/native/abi/README.md)
-and the [Wasm boundary modules](../../../lyren/compiler/backends/wasm/abi/README.md),
-each compiled by the suite's C0 and run once with
-[abi.jsonl](../../../lyren/.x/tests/abi.jsonl) on stdin. The object
-program's stdin continues with one NUL byte and the checked-in seed
-[linux0.static](../../../lyren/bootstrap/b0/native/#first-boot-on-linux), an ELF64 x86-64
-executable. That of the capability and view programs continues with one NUL
-byte and the modules that the two Wasm emitters write for a single Halt,
-each after its length in four bytes. Each run must exit 0 with empty stderr
-and its listing must match its file. Separate units keep each below C0's
-source limit.
+Suite 44 of the [native replay](../native/) runs [replay.lyr](replay.lyr) with helpers
+in [tools.lyr](tools.lyr). It builds 12 programs from the
+[C profile modules](../../../lyren/compiler/backends/native/abi/README.md) and
+[Wasm boundary modules](../../../lyren/compiler/backends/wasm/abi/README.md) using the
+suite's C0, running each once with [abi.jsonl](../../../lyren/.x/tests/abi.jsonl) on
+stdin. The object program appends one NUL byte and the checked-in ELF64 x86-64 seed
+[linux0.static](../../../lyren/bootstrap/b0/native/#first-boot-on-linux); capability and
+view programs append one NUL byte plus the two Wasm emitters' single-Halt modules
+(each preceded by its 4-byte length). Every run must exit 0 with empty stderr and match
+its listing file. Separate units keep each below C0's source limit.
 
-[join.sh](../../../.x/join.sh) closes each file of the profile as the module
-that its path names. A program's own files stand behind `--`, so they form one
-module: first the file with its `main` and every import, last the text helpers
-of [words.lyr](words.lyr).
+[join.sh](../../../.x/join.sh) wraps each profile file as its path-named module; files
+after `--` form one module (program `main` and imports first, [words.lyr](words.lyr) last):
 
-| Program | Modules | Files before words.lyr | Listing |
+| Program | Modules | Files before `words.lyr` | Listing |
 | --- | --- | --- | --- |
-| Records and calls | abi.lyr, abi/records.lyr, abi/calls.lyr | [probes.lyr](probes.lyr), [calls.lyr](calls.lyr) | [rows.txt](rows.txt) |
-| Spans and status results | abi.lyr, abi/records.lyr, abi/spans.lyr, abi/status.lyr | [spans.lyr](spans.lyr), [status.lyr](status.lyr) | [spans.txt](spans.txt) |
-| Objects | abi.lyr, abi/objects.lyr | [objects.lyr](objects.lyr) | [objects.txt](objects.txt) |
-| Callbacks | abi.lyr, abi/callbacks.lyr | [callbacks.lyr](callbacks.lyr) | [callbacks.txt](callbacks.txt) |
-| Transfers | abi.lyr, abi/transfers.lyr | [transfers.lyr](transfers.lyr) | [transfers.txt](transfers.txt) |
-| Peer declarations | abi.lyr, abi/calls.lyr, abi/peers.lyr | [bindings.lyr](bindings.lyr) | [bindings.txt](bindings.txt) |
-| Binding selection | abi.lyr, abi/calls.lyr, abi/selection.lyr | [resolutions.lyr](resolutions.lyr) | [resolutions.txt](resolutions.txt) |
-| C strings | abi.lyr, abi/strings.lyr | [strings.lyr](strings.lyr) | [strings.txt](strings.txt) |
-| Host capabilities | abi.lyr, abi/calls.lyr, abi/selection.lyr and, of the Wasm backend, abi/sections.lyr, abi/imports.lyr | [capabilities.lyr](capabilities.lyr) | [capabilities.txt](capabilities.txt) |
-| Views of a memory | abi.lyr and, of the Wasm backend, abi/sections.lyr, abi/views.lyr | [views.lyr](views.lyr) | [views.txt](views.txt) |
-| Resource handles | abi.lyr and, of the Wasm backend, abi/handles.lyr | [handles.lyr](handles.lyr) | [handles.txt](handles.txt) |
-| Component worlds | abi.lyr and, of the Wasm backend, abi/worlds.lyr | [worlds.lyr](worlds.lyr) | [worlds.txt](worlds.txt) |
+| Records and calls | `abi`, `abi/records`, `abi/calls` | [probes.lyr](probes.lyr), [calls.lyr](calls.lyr) | [rows.txt](rows.txt) |
+| Spans and status results | `abi`, `abi/records`, `abi/spans`, `abi/status` | [spans.lyr](spans.lyr), [status.lyr](status.lyr) | [spans.txt](spans.txt) |
+| Objects | `abi`, `abi/objects` | [objects.lyr](objects.lyr) | [objects.txt](objects.txt) |
+| Callbacks | `abi`, `abi/callbacks` | [callbacks.lyr](callbacks.lyr) | [callbacks.txt](callbacks.txt) |
+| Transfers | `abi`, `abi/transfers` | [transfers.lyr](transfers.lyr) | [transfers.txt](transfers.txt) |
+| Peer declarations | `abi`, `abi/calls`, `abi/peers` | [bindings.lyr](bindings.lyr) | [bindings.txt](bindings.txt) |
+| Binding selection | `abi`, `abi/calls`, `abi/selection` | [resolutions.lyr](resolutions.lyr) | [resolutions.txt](resolutions.txt) |
+| C strings | `abi`, `abi/strings` | [strings.lyr](strings.lyr) | [strings.txt](strings.txt) |
+| Host capabilities | `abi`, `abi/calls`, `abi/selection`, wasm `abi/sections`, `abi/imports` | [capabilities.lyr](capabilities.lyr) | [capabilities.txt](capabilities.txt) |
+| Views of a memory | `abi`, wasm `abi/sections`, `abi/views` | [views.lyr](views.lyr) | [views.txt](views.txt) |
+| Resource handles | `abi`, wasm `abi/handles` | [handles.lyr](handles.lyr) | [handles.txt](handles.txt) |
+| Component worlds | `abi`, wasm `abi/worlds` | [worlds.lyr](worlds.lyr) | [worlds.txt](worlds.txt) |
 
-Each program prints every row's id followed by checked or pending. A row
-checked by one program is pending in the others. A checked row spells
-what the modules observe in the words of its row and must equal the
-row's expect exactly. Otherwise the probes print the observation and
-trap. A probe runs on both named native targets and prints one
-observation when they agree, or each target's when they do not. Then
-each program prints its adjacent cases and the number of rows it checked.
+Each program prints every row ID as `checked` or `pending` (checked by one program,
+pending in the rest). Checked rows must match `expect` verbatim or trap after printing
+the observation; probes run on both native targets (`x86_64-linux-none` and
+`thumbv7m-none-eabi`), printing one observation when they agree or one per target.
+Each program then prints adjacent cases and its checked-row count.
 
-| Row | Program | Probe |
+| Row | Program | Probe and passing condition |
 | --- | --- | --- |
-| `abi_record` | Records | Offsets, size and alignment of header(u8,u32) |
-| `abi_layout` | Records | The header contract with count claimed at offset 1 |
-| `abi_padding` | Records | The header image 01ffffff28000000, padding bytes ff |
-| `abi_bad_bool` | Records | Byte 2 lifted as a Boolean |
-| `abi_reg` | Records | ly_change on x86_64-linux-none: each member's register bits at the call and the return, values from `change` in [calls.lyr](calls.lyr), and padding inside those registers |
-| `abi_sret` | Records | ly_change on thumbv7m-none-eabi: where the result lives and where the argument's members sit |
-| `abi_pointer` | Spans | One u32 at the board's peripheral window 0x40000000 wanted as RAM |
-| `abi_length` | Spans | A null span of one u8 |
-| `abi_empty` | Spans | A null span of no u8 |
-| `abi_overflow` | Spans | 1073741824 u32 at the board's SRAM 0x20000000 |
-| `abi_status` | Spans | Status -1 taken from a callee of the header with every slot byte 0xa5: whether the slot keeps the sentinel and whether a value comes out |
-| `abi_target` | Objects | linux0.static, which must serve x86_64-linux-none, offered to a thumbv7m-none-eabi binding |
-| `abi_callback` | Callbacks | A registration revoked with no call in flight, then a call through its handle |
-| `abi_quiesce` | Callbacks | A call begins, the registration is revoked while it is in flight, a second call is asked for, then the first returns |
-| `abi_owner` | Transfers | The receiver fails and gives the span back, then asks to release it |
-| `abi_release` | Transfers | The receiver takes the span, releases it, then asks again |
-| `abi_throw` | Peer declarations | A C++ function with C linkage, taking and returning a u32, that lets an exception escape |
-| `abi_panic` | Peer declarations | The same function in Rust, whose panic unwinds |
-| `abi_zig` | Peer declarations | A Zig function with C calls taking a slice |
-| `abi_cpp` | Peer declarations | A C++ function with C linkage taking a std::string by value |
-| `abi_excluded` | Binding selection | ly_change exported for Linux and a board specialization importing ly_board_read, resolved for Linux |
-| `abi_mismatch` | Binding selection | ly_take exported with an owned span and imported as a borrowed span and a callback, whose homes on Linux agree |
-| `abi_wasm` | Views of a memory | Four bytes at offset 0 of a memory with one page |
-| `abi_grow` | Views of a memory | A view of those bytes used after the memory grew from one page to two, then the same bytes taken again |
-| `abi_wit` | Resource handles | A call that gets a borrow handle and returns without dropping it |
-| `abi_version` | Component worlds | An import of version 2.4.2 of an interface that the world locks at 1.4.2, next to an import of 1.4.2 |
+| `abi_record` | Records | Offsets, size, alignment of `header(u8, u32)` |
+| `abi_layout` | Records | `header` contract claiming `count` at offset 1 |
+| `abi_padding` | Records | `header` image `01ffffff28000000` (padding `ff`) |
+| `abi_bad_bool` | Records | Byte 2 lifted as Boolean |
+| `abi_reg` | Records | `ly_change` on `x86_64-linux-none`: register bits and padding at call/return using `change` in [calls.lyr](calls.lyr) (S0 provider of [peer fixtures](../../../lyren/.x/tests/interop/README.md): flips low bit of tag, adds 2 to count, so tag 1 count 40 -> tag 0 count 42) |
+| `abi_sret` | Records | `ly_change` on `thumbv7m-none-eabi`: result home and argument member locations |
+| `abi_pointer` | Spans | 1 `u32` at board peripheral `0x40000000` requested as RAM (must refuse as device region) |
+| `abi_length` | Spans | Null span of 1 `u8` (must refuse by null rule, not read-only flash) |
+| `abi_empty` | Spans | Null span of 0 `u8` |
+| `abi_overflow` | Spans | 1,073,741,824 `u32` at board SRAM `0x20000000` (byte length > 32 bits) |
+| `abi_status` | Spans | Status `-1` on `header` slot filled with `0xa5`: sentinel intact, no value out |
+| `abi_target` | Objects | `linux0.static` (`x86_64-linux-none`) offered to `thumbv7m-none-eabi` (refused by class/machine, not flags) |
+| `abi_callback` | Callbacks | Revoke idle registration, then call handle (must reject for revocation) |
+| `abi_quiesce` | Callbacks | Call begins, revoke in flight (draining), second call rejected, first returns and releases context |
+| `abi_owner` | Transfers | Receiver fails, returns span to caller, then asks to release (refused) |
+| `abi_release` | Transfers | Receiver takes span, releases once (exact fn/ctx/addr/len), second release refused as released |
+| `abi_throw` | Peers | C++ `extern "C"` `u32 -> u32` letting exception escape (rejected at `peers.check`) |
+| `abi_panic` | Peers | Same in Rust with unwinding panic (`expect: invalid`; refused at `peers.check`) |
+| `abi_zig` | Peers | Zig C-ABI function taking a slice (rejected at param 1) |
+| `abi_cpp` | Peers | C++ `extern "C"` function taking `std::string` by value (rejected at param 1) |
+| `abi_excluded` | Selection | `ly_change` exported for Linux + board specialization importing `ly_board_read`, resolved for Linux (selects export, excludes 1) |
+| `abi_mismatch` | Selection | `ly_take` exported with owned span, imported as borrowed span + callback (both use 8 bytes in `rdi`–`rcx` on Linux; refused by fingerprint) |
+| `abi_wasm` | Views | 4 bytes at offset 0 of 1-page memory (offset 0 must not be treated as null) |
+| `abi_grow` | Views | View used after growth 1 -> 2 pages (refused as stale though still in bounds), then re-taken |
+| `abi_wit` | Handles | Call receives borrow handle and returns without dropping it (refused for live borrow at its index) |
+| `abi_version` | Worlds | Import v2.4.2 vs world-locked v1.4.2 alongside valid v1.4.2 import (refused naming locked version) |
 
-`change` is the provider of the [peer fixtures](../../../lyren/.x/tests/interop/README.md)
-written in S0. It flips the low bit of the tag and adds 2 to the count,
-so tag 1 count 40 returns tag 0 count 42.
+Expected values follow `expect`, [35-abi.md](../../../lyren/.x/spec/35-abi.md#native), the
+[board contract](../../../lyren/.x/spec/36-freestanding.md#board-contract), SysV AMD64
+psABI §3.2.3 ([spec](https://gitlab.com/x86-psABIs/x86-64-ABI)), and
+[AAPCS32](https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst) stages A–C
+(peer-fixture C declarations assert matching header size, alignment, and offset).
 
-A span row passes only when the descriptor is refused for the row's own
-reason: a null address with elements, a byte length beyond 32 bits or a
-device region. A refusal for any other reason keeps its words and traps.
-On the board a null u8 span lies in read-only flash, so a lifting without
-the null rule would still reject it, as RAM of the wrong permission.
-Likewise `abi_target` passes only when the class or the machine refuses
-the object, never its flags.
+### Adjacent cases by program
 
-The adjacent records show tail padding, flat placement of (u8,u8,u32)
-where nested pairs would take 12 bytes, the address width and members
-the board lacks: u64, f32 and f64. They also show an empty record,
-an unsupported width, and 1023 and 1024 members around the member limit.
-The adjacent contracts accept the header claims in either order and
-reject a moved, repeated, unknown or unclaimed member, an extra claim,
-and a wrong alignment or size. The adjacent images read the header with
-zero padding, reject one byte short and one byte long, read and reject
-a Boolean member, read a u64 above 2^32 and a negative i32, and lift
-bytes 0, 1 and 255.
-
-The adjacent calls list every argument's homes, then the result's, on
-both targets: ly_add, the header both ways, records of two and three
-eightbytes, SSE and mixed eightbytes, seven integer arguments, a record
-that no longer fits in registers followed by an integer that still
-does, nine doubles, a result in memory before six integers, a header
-split between r3 and the stack, the stack after that split, a header
-after four words, results of four and five bytes, Booleans and
-addresses, and 127 and 128 parameters around the limit. The board
-refuses each 64-bit or floating value.
-
-The adjacent spans use the board of the freestanding scenarios, 64 KiB
-of read-only flash at 0, 16 KiB of SRAM at 0x20000000 and the
-peripheral window at 0x40000000, and one 4 GiB mapping at 0x7f0000000000
-on x86-64. They show a nonnull empty span, a null span of 2^32 - 1
-elements, the first and the last word of SRAM, a misaligned address, a
-byte length that fits with a last byte that does not, a span crossing
-the end of SRAM, the top word of the address space, device bytes as
-device and as RAM, flash as read-only and as RAM, a u64 element on the
-board, an address beyond 32 bits, a 4 GiB view on x86-64, 2^61 u64, a
-last byte past 2^64 and a misaligned u64.
-
-The adjacent status results take status 0 with a header in the slot,
-statuses 1 and -2^31 with the sentinel, a Boolean payload of 2 and a
-short slot. Two successes retain 0xa5 in each padding byte. A tag of 255
-and a count of 0x89cd0aef exercise the maximum tag, little-endian byte
-order and the leading zero in 0a. Other cases hand back failures 22
-and 0, try a tag of 256 and a slot one byte too long, and give a (u32,bool)
-payload whose second value is 2, so the valid count stays unwritten.
-
-The adjacent calls add fallible signatures. The output pointer follows
-one u32, disappears without a payload and goes on the stack after six u32
-on x86-64. The call with 127 parameters plus the pointer is refused.
-Last, a span after five u32 shows its address
-and length as two parameters: in r9 and on the stack on x86-64, where a
-record of the two would go whole to the stack, and on the board's stack
-after the fifth word. A span after 125 u32 makes 127 parameters, and one
-after 126 is refused. A callback crosses the same way, its code pointer
-then its context: before a u32, in rdi and rsi or r0 and r1, after five
-u32, in r9 and on the stack or on the board's stack, and after 125 and
-126 u32 around the limit. Invoked, it takes its context first, in rdi or
-r0, then its own u32. An owned span takes four parameters, alone in rdi
-to rcx or r0 to r3, after four u32 in r8, r9 and the stack or on the
-board's stack, and after 123 and 124 u32 around the limit, and its
-release function takes the context, the address and a length of the
-target's width.
-
-The adjacent objects offer the seed to both targets, its header patched
-into a shared object and cut to 63 bytes, then ELF32 headers built byte
-by byte from the Arm ELF fields: relocatable and executable EABI5, the
-soft-float and hard-float flags, EABI4, big endian, i386, a shared
-object, header version 0 and a Mach-O magic.
-
-The adjacent callback requests show a call and its return on a live
-registration, a revocation with no call in flight, which releases the
-context at once, a second revocation and a return without a call, both
-refused, a call and a revocation through slot 1 of a one-slot registry
-and a call through slot 2^32 - 1, all unknown, and a registration into a
-full registry, refused, as is one while the only slot drains a call. The
-handle of an ended registration is unknown once its slot is taken again,
-and the new handle, of generation 2, is admitted. When two calls are in
-flight at the revocation, the first return leaves one draining, and only
-the second releases the context. At the limits, a handle of generation 0
-for a slot never taken is unknown, not revoked, and a slot that took
-2^32 - 2 registrations takes one more, of generation 2^32 - 1, but is
-retired after it, so registering is refused rather than issuing
-generation 0 again. A registry of 153,391,691 slots, whose bytes would
-wrap to one slot, refuses every registration.
-
-The adjacent transfer requests show a release before any decision,
-refused as not taken, a second decision in each order, refused, and a
-second and third release, both refused as released. Two spans keep their
-own state, so releasing one leaves the other's release with its own
-words, and a span above 2^32 keeps every high word through its release.
-A span passed on to a callee gives its parts in the order of the C
-parameters. When the callee takes it the release is refused as moved on,
-and when the callee refuses it the span is as before the pass: an
-offered span still refuses a release as not taken and can be given back,
-and a taken one admits its release. While the pass is in flight a
-decision, a release and a second pass are refused as passing on. A span
-that moved on refuses decisions as decided and passes as moved on, a
-return reported with no pass in flight is refused as nothing passed, a
-span given back or released cannot be passed, and a span above 2^32
-passes every high word.
-
-The adjacent declarations bind a C++ function whose wrapper catches its
-exception, a standard-layout header and a Rust function whose panic
-aborts, each lowered on x86_64-linux-none. They refuse C++ linkage,
-before an escaping exception too, a C++ class, a Rust Vec, reference,
-enum without repr and trait object as the result, a Zig error union as
-the result and a struct of Zig's default layout. An exception is refused
-before a slice, a slice after a u32 is parameter 2, a declaration with
-no result and no parameters binds, and 127 parameters bind where 128 are
-refused.
-
-The adjacent selections resolve the abi_excluded pair for the board,
-where the import is selected and the export excluded, and refuse a board
-import of a u64, which does not lower there, even when Linux is
-selected. They refuse a Linux binding with the board's convention, a
-symbol starting with a digit, an empty symbol and two exports of
-ly_change. The adjacent fingerprints accept ly_change exported and
-imported alike, an export for Linux beside an import of the same symbol
-on the board, an import without an export, owned spans on both sides and
-registered callbacks on both sides, and refuse a u32 against a record of
-one u32, a u32 against an i32 and a callback that ly_watch registers but
-its import passes as borrowed for the call, in the same homes. An import
-before its export is refused at its own position, and 256 bindings are
-refused before any check. The adjacent error protocols accept ly_poll
-with a status on both sides and refuse a status with a u32 payload
-imported as a u32 result and a status without a payload imported as a
-void result. A status with a payload after 126 parameters binds, since
-its output pointer is the 127th, and after 127 it does not lower.
-
-The adjacent C strings resolve UTF-8 strings of 32 accessible bytes on
-both sides and refuse an import as raw bytes, one with 16 accessible
-bytes and one as a plain address, although each crosses in rdi alike.
-The listing of calls lowers a C string as one address and counts it as
-one parameter toward the limit, returns a C string result in rax or r0,
-and refuses one as a status payload. The adjacent resolutions bind C
-string results on both sides and refuse one imported as an address and
-one that may be null imported as never null. The last one resolves 255
-bindings of distinct symbols, as many as the limit allows.
-
-No row names a C string, so the string program checks none and lists
-adjacent strings only. From C, ASCII text, a lone terminator and UTF-8
-sequences of two, three and four bytes become their text, and a byte after
-the terminator is never read. A string without a zero byte among its
-accessible bytes, or with none accessible, is refused as unterminated. A
-lone continuation byte, overlong forms of two, three and four bytes, a
-surrogate, a sequence cut by the terminator and a value above U+10FFFF are
-refused at their first byte, and raw bytes are not checked. Into C, text
-is written with its terminator; an interior zero byte, ill-formed UTF-8
-and an output one byte short are refused, and the output, filled with aa,
-shows that a refusal writes nothing.
-
-No row is about host capabilities either. The capability program keeps
-native linkage apart from what a module takes of its host. The import of
-ly_add resolves with nothing granted, since `selection.resolve` has no such
-input, and the runs of [add_call.lyr](add_call.lyr) below link it into a
-static executable. The WASI command imports two functions of Preview 1, so
-it is refused with nothing granted, with either function alone, with the
-byte I/O of the core module, and with fd_read under a shorter name or
-another module name, with one input or with an i64. Only both functions as
-the command declares them resolve. The core module needs `env.read` and
-`env.write` in the same way, and the functions of Preview 1 do not serve it.
-
-Then come modules that no emitter writes. One without imports resolves, and
-so does one that imports a function of every lane between sections that do
-not matter here. An imported memory is no function. The others are
-malformed: a type or an import beyond the count of its section, a type that
-is no function, a module name that leaves its section or is cut in its
-length, a second import section, an unknown section, a count that the section
-cannot hold or that has more than 32 bits, a cut module, a cut header, a
-component and another magic word. So is an import after a type that takes a
-reference, in one byte or in two. A reader that took the second kind for one
-byte, as it takes a lane, would look for the type of the import in the wrong
-place and could find one that is granted.
-
-The adjacent views take spans around the end of one page, of the largest
-memory and of one without pages. Four bytes at 2^32 - 2, whose end wraps to
-offset 2, are outside, and all but one byte of 4 GiB are inside. A view is
-stale after growth, also by no page, and after a run of the guest. A growth
-past the limit is refused and leaves the view as it was. At the last age,
-which stands for 2^32 - 1 such events, no view is taken, and another event
-leaves the age there. A shared memory, one with 64-bit offsets and two
-memories are outside Core32. A limit below the first size, more than 65,536
-pages and a byte too many or too few make the module malformed, and an empty
-section is no memory. The WASI command starts with 17 pages and grows to 32
-at most, its I/O vector at 0x108000 is inside, and the byte after its last
-page is only inside once it has grown. The core module cannot grow.
-
-The adjacent handles follow the
-[Canonical ABI](https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md)
-on a table with two slots. A borrow that is dropped lets its call return,
-and one that is left holds up its own call only, at whichever index it is.
-It cannot be given away, and dropping it twice is refused. An own handle
-stays after a call and can be given away or dropped once. While it is lent
-it can be neither, so the same handle cannot be borrowed and given away in
-one call. A borrow can be lent on, and a loan ends once. A handle to another
-type of resource is refused by each request, and so are index 0, an index
-with no handle and indices past the table. Index 0 is tried beside a handle,
-since its slot holds what the table counts and could pass for one. A third
-handle is refused as full. Of two freed indices the last one comes back
-first.
-
-The adjacent imports bind to a world of six names. An interface binds only
-with the version that is locked, not with a later or earlier patch, another
-minor or another major version. One interface is locked in two versions and
-binds with both. A preview release and a build bind only when the whole
-version is the same. A name that is shorter or longer than one of the world
-is another interface. A name without three numbers is unversioned, as is one
-with a leading zero or a fourth number, and the module name of Preview 1.
-Such a name does not bind even to a world that has it.
-
-Expected values come from the row's expect and, for adjacent cases, from
-the rules in [35-abi.md](../../../lyren/.x/spec/35-abi.md#native), the
-[board contract](../../../lyren/.x/spec/36-freestanding.md#board-contract),
-section 3.2.3 of the [System V AMD64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI)
-and stages A to C of [AAPCS32](https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst).
-The C declarations in the peer fixtures assert the same header size,
-alignment and offset.
-
-`abi_reg` and `abi_sret` are checked at the lowering: the homes are the
-lowering's decisions and the values come from running `change`. The span
-rows are checked at `spans.lift` with regions; the export adapter below
-copies a span with the checks that need none. `abi_status` checks the
-slot rules with a status the probe supplies, not one a foreign callee
-returned. `abi_callback` and `abi_quiesce` are checked at the registry:
-`abi_callback` passes only when the call is rejected for the revocation
-itself, and `abi_quiesce` only for the whole trace its words describe,
-the first call admitted, the revocation leaving it draining, the second
-call rejected and the context released at the return. A registry that
-released the context at the revocation, or kept a revoked registration
-live, makes them trap. `abi_owner` and `abi_release` are checked at the
-transfer record: `abi_owner` passes only when the receiver's release
-after its failure is refused because the span went back to its caller,
-and `abi_release` only for the transfer, one release with the span's own
-function, context, address and length, and a second request refused as
-released. A record that never marks the span released admits the second
-request and makes `abi_release` trap. The four declaration rows are
-checked at `peers.check`, each only for its own refusal: `abi_throw` for
-the escaping exception, `abi_zig` for the slice at parameter 1 and
-`abi_cpp` for the container there, which give reject. `abi_panic`'s
-expect, invalid, names what an unwinding panic would make of the
-program; the check refuses the declaration for that reason. A check that
-let exceptions escape binds the thrower and makes `abi_throw` trap.
-`abi_excluded` and `abi_mismatch` are checked at `selection.resolve`:
-`abi_excluded` passes only when Linux selects the export alone and
-excludes one binding, and `abi_mismatch` only when both signatures put 8
-bytes in rdi, rsi, rdx and rcx and the import is refused for its
-fingerprint. A fingerprint that took a borrowed span for an owned one
-resolves the pair and makes `abi_mismatch` trap. `abi_wasm` and `abi_grow`
-are checked at the view: `abi_wasm` passes only when offset 0 and length 4
-come back, and `abi_grow` only when the use after growth is refused as stale
-although the span is still inside, which taking it again shows. A check that
-took offset zero for null, or a view that growth left alone, makes them
-trap. `abi_wit` is checked at the table: it passes only when the return is
-refused for the borrow that is left at its index, not for a borrow that was
-never made. `abi_version` is checked at the world: it passes only when the
-locked version binds and the other one is refused with the name that the
-world locks.
+- **Records & calls**: tail padding; flat `(u8, u8, u32)` vs 12-byte nested pairs; address
+  width; board-unsupported `u64`, `f32`, `f64`; empty record; unsupported width; 1023/1024
+  member limit. Contracts accept `header` claims in either order and reject moved,
+  repeated, unknown, unclaimed, extra, or misaligned/wrong-sized claims. Images read
+  zero-padded `header`, reject ±1 byte, read/reject Bool, read `u64 > 2^32` and negative
+  `i32`, lift bytes 0, 1, 255. Calls cover `ly_add`, `header` both ways, 2/3-eightbyte,
+  SSE/mixed eightbytes, 7 ints, spilling record + register int, 9 doubles, sret before 6
+  ints, `header` split across `r3`/stack and following stack, `header` after 4 words,
+  4/5-byte results, Booleans, addresses, and 127/128 param limit (board rejects 64-bit and
+  floats). Fallible signatures place output pointer after 1 `u32`, omit without payload,
+  spill after 6 `u32` on x86-64, and reject 127 + pointer. Spans (addr, len) and callbacks
+  (code, ctx; invoked with ctx in `rdi`/`r0` first) split across `r9`/stack after 5 `u32`
+  and hit the limit at 125 vs 126 `u32`; owned spans take 4 params (`rdi`–`rcx`/`r0`–`r3`,
+  splitting after 4 `u32`, limit 123 vs 124 `u32`, release takes ctx, addr, target-width
+  len). C strings lower as 1 address param, return in `rax`/`r0`, and are refused as status
+  payloads.
+- **Spans & status**: freestanding board (64 KiB RO flash at `0`, 16 KiB SRAM at
+  `0x20000000`, peripheral at `0x40000000`) and 4 GiB mapping at `0x7f0000000000` on
+  x86-64: nonnull empty, null of `2^32 - 1`, first/last SRAM word, misaligned, fitting
+  length with overflowing last byte, SRAM-crossing, top address-space word, device as
+  device/RAM, flash as RO/RAM, board `u64`, >32-bit addr, 4 GiB x86-64 view, `2^61` `u64`,
+  last byte > `2^64`, misaligned `u64`. Status cases: status 0 with `header` (keeping
+  `0xa5` padding; tag 255, count `0x89cd0aef`), statuses 1 and `-2^31` with sentinel, Bool
+  payload 2, short/long slots, failures 22 and 0, tag 256, and `(u32, bool)` with Bool 2
+  (valid count stays unwritten).
+- **Objects**: `linux0.static` on both targets, patched to shared object, truncated to 63
+  bytes; hand-built Arm ELF32 headers (relocatable/executable EABI5, soft/hard-float,
+  EABI4, big-endian, i386, shared object, version 0, Mach-O magic).
+- **Callbacks**: live call/return, idle revoke (immediate release), double revoke, stray
+  return, slot 1 of 1-slot registry and slot `2^32 - 1` (unknown), full/draining
+  registration refused, reused slot invalidates old handle and admits generation 2, 2
+  in-flight calls release only on second return, gen-0 unused slot is unknown (not
+  revoked), slot retires after gen `2^32 - 1` (never wraps to 0), and 153,391,691-slot
+  overflowing registry refuses all registrations.
+- **Transfers**: release before decision (not taken), double decision, 2nd/3rd release
+  (released), independent two-span state, >`2^32` high words preserved. Pass-on passes C
+  parts in order: callee take refuses release as moved on; callee refusal restores prior
+  state (offered vs taken); in-flight pass refuses decision/release/re-pass as passing on;
+  moved-on refuses decision (decided) and pass (moved on); stray return refused (nothing
+  passed); returned/released spans cannot pass; >`2^32` high words preserved.
+- **Peers & selection**: accepts catching C++ wrapper, standard-layout header, aborting
+  Rust panic, void/0-arg, and 127 params (128 refused); refuses C++ linkage (before
+  exception), C++ class, Rust `Vec`/ref/non-repr enum/trait-object result, Zig error-union
+  result and default-layout struct, exception before slice, slice at param 2 after `u32`.
+  Selection resolves `abi_excluded` for board; refuses board `u64` (even on Linux), wrong
+  convention, digit-leading/empty symbol, duplicate `ly_change` export, `u32` vs 1-`u32`
+  record/`i32`, registered vs borrowed callback, import before export, 256 bindings (255
+  distinct symbols pass), status/non-status mismatches, and payload status after 127
+  params (126 passes). Accepts matching `ly_change`, Linux export + board import, lone
+  import, matching owned spans, registered callbacks, and `ly_poll` status. C-string
+  selection accepts 32-byte UTF-8 and C-string results; refuses raw bytes, 16-byte,
+  plain address, and nullable-as-nonnull imports.
+- **C strings** (no `abi.jsonl` row): from C lifts ASCII, lone NUL, 2/3/4-byte UTF-8
+  (never reading past NUL); refuses unterminated/0-accessible, lone continuation,
+  2/3/4-byte overlong, surrogate, NUL-cut sequence, >`U+10FFFF` (raw bytes unchecked).
+  Into C writes NUL-terminated text; refuses interior NUL, ill-formed UTF-8, 1-byte-short
+  buffer (`aa` fill confirms nothing written).
+- **Host capabilities** (no `abi.jsonl` row): `ly_add` resolves with nothing granted
+  (`selection.resolve` takes no capability list). WASI Preview 1 command requires both
+  declared imports (fails with none, one, core byte I/O, renamed module/fn, 1 input, or
+  `i64`); core module needs `env.read`/`env.write` only. Synthetic modules: 0-import and
+  all-lane imports between ignored sections resolve; imported memory is not a function;
+  malformed cases cover out-of-range type/import, non-function type, truncated/overflowing
+  module name, duplicate import/unknown section, overflowing/>32-bit count, cut
+  module/header, component/bad magic, and 1- or 2-byte reference-typed params before an
+  import.
+- **Views**: spans around 1-page, max, and 0-page memories; 4 bytes at `2^32 - 2` wraps
+  outside; `4 GiB - 1` inside; stale after any growth (including +0 pages) or guest run;
+  failed growth past limit keeps view valid; age caps at `2^32 - 1` (no further views).
+  Refuses shared, 64-bit, or 2 memories (outside Core32), limit < min, >65,536 pages,
+  ±1 byte, empty section. WASI command starts at 17 pages (max 32, I/O vec `0x108000`
+  inside, byte past last page valid only after growth); core module cannot grow.
+- **Handles** ([Canonical ABI](https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md),
+  2-slot table): dropped borrow lets call return; undropped borrow blocks only its call;
+  borrows cannot transfer or double-drop; own handles survive return and transfer/drop
+  once (not while lent, so cannot borrow and transfer in one call); borrows can re-lend
+  once; rejects wrong resource type, index 0 (tried beside a live handle), empty/OOB
+  indices, and 3rd handle (full); freed indices reuse LIFO.
+- **Worlds**: 6-name world binds exact locked semver only (rejects other patch/minor/major;
+  supports 2 locked versions of one interface; prerelease/build must match wholly);
+  shorter/longer names differ; unversioned names (missing 3 numbers, leading 0, 4th
+  number, Preview 1 module) never bind even if listed.
 
 ## Calls across the SysV boundary on x86-64
 
-After the listings, the replay runs ly_change and ly_add of the
-[peer fixtures](../../../lyren/.x/tests/interop/README.md) on the
-processor in both directions, as the fixtures ask, then `seven`, whose
-seventh argument travels on the stack, `measure`, whose 20-byte result
-travels through memory, `tally`, which takes that record on the stack,
-`outer`, an export that calls an import, `keep`, which allocates,
-`grow`, whose 12-byte record travels in two registers each way, `add64`,
-whose u64 values are two words each in Lyren code, `negate` and `swap`,
-whose floating values travel in SSE registers, `digest`, which passes a
-span, `note`, `ready` and `bell`, whose C signatures return void or take
-no parameters, `each`, which calls a callback from C, `ingest`, which
-takes an owned span and records it with abi/transfers.lyr, `hook`, which
-keeps a callback from C in the registry of abi/callbacks.lyr, `again`,
-whose callback calls it again from inside the call, `relay`, which
-passes a callback from C on to C, `forward`, which passes an owned span
-from C on to C, `lend`, which passes a function of its own to C as a
-callback, `settle`, which releases a span that its C callee refused, and
-`greet`, which takes a C string from C and, in greet_call.lyr, passes one
-to C, `spell`, which passes one to a callback from C, and `label`, which
-gets one back from C. ingest, hook, forward, settle, greet, greet_call,
-spell and label_call each import the module that they use. A test
-binder, the C0 core sources followed by
-[export_entry.lyr](export_entry.lyr), compiles a program and writes the
-relocated B0 index of its subject, the first of `change`, `add`,
-`seven`, `measure`, `tally`, `outer`, `keep`, `grow`, `add64`, `negate`,
-`swap`, `digest`, `note`, `ready`, `bell`, `each`, `ingest`, `hook`,
-`again`, `relay`, `forward`, `lend`, `settle`, `greet`, `spell` and
-`label` that it defines, the widths of its input and result and the
-indices of `inner`, `callback`, `callback_code` and `inner_release`, or
-0 for each, before the image. The backend under test, `lower3`, turns
-the image into an ordinary static ELF. [peers.lyr](peers.lyr), joined
-after the callers of [callers.lyr](callers.lyr), writes each peer from the
-psABI, not from `calls.lower`, and [adapter.lyr](adapter.lyr), linked with
-the modules, checks the widths against the subject's C signature and
-links the ELF with the peers. The peers stay out of the linker's unit.
+After the listings, replay executes SysV x86-64 calls in both directions. A test binder
+(C0 core + [export_entry.lyr](export_entry.lyr)) prepends 7 words (28 bytes: relocated B0
+index of the defined subject, input/result widths, and indices of `inner`, `callback`,
+`callback_code`, `inner_release` or 0); `lower3` builds a static ELF;
+[callers.lyr](callers.lyr) + [peers.lyr](peers.lyr) emit psABI peers independently of
+`calls.lower`; [adapter.lyr](adapter.lyr) verifies widths and links peers outside the
+linker's unit. Each pair's second run proves the check/provider actually runs; traps exit 1.
 
-| Direction | Program | Peer | Runs |
+| Dir | Program | Peer and subject behavior | Runs |
 | --- | --- | --- | --- |
-| Export | [change.lyr](change.lyr) | A 99-byte caller as the entry point. It puts tag 1 count 40 in rdi with 0xffffff in the padding bits 8 to 31, and sentinels in rbx and rbp, then calls the adapter that `exports.emit` emits for `change`. It exits 0 when rbx and rbp survive, al is 0 and bits 32 to 63 of rax hold the expected count, and 3 otherwise. | Expecting 42 exits 0, expecting 43 exits 3 |
-| Import | [call.lyr](call.lyr) | A 25-byte provider of ly_change that adds an increment to the count. `change`'s first block jumps to the adapter that `imports.emit` emits, which calls the provider. main writes the tag and the count's low byte. | Increment 2 writes 00 2a, increment 3 writes 00 2b |
-| Export | [add.lyr](add.lyr) | A 91-byte caller with 2^32 - 1 in edi, 2 in esi and the same sentinels. It exits 0 when they survive and eax holds the expected sum, and 3 otherwise. | Expecting 1 exits 0, expecting 2 exits 3 |
-| Import | [add_call.lyr](add_call.lyr) | A 5-byte provider, `lea eax, [rdi + rsi + increment]`. main writes the low byte of the sum of 2^32 - 1 and 2. | Increment 0 writes 01, increment 1 writes 02 |
-| Export | [seven.lyr](seven.lyr) | A 125-byte caller passing 1 to 6 in registers and 7 on the stack, after `sub rsp, 8` so that rsp is aligned at the call. `seven` weighs them a + 2b + ... + 7g, which any two swapped arguments change. | Expecting 140 exits 0, expecting 141 exits 3 |
-| Import | [seven_call.lyr](seven_call.lyr) | A 39-byte provider computing the same weights, the seventh from the stack above its return address, plus an increment. | Increment 0 writes 8c, increment 1 writes 8d |
-| Export | [measure.lyr](measure.lyr) | A 182-byte caller that fills 32 bytes of its stack with a5, passes their address in rdi, 30 in esi and 7 in edx, with the sentinels. It exits 0 when they survive, rax returns the address, the record holds 37, 23, the expected product, 4, the half 2 at offset 16 and false at 18, and the four bytes after it are still a5, and 3 otherwise. | Expecting 210 exits 0, expecting 211 exits 3 |
-| Import | [measure_call.lyr](measure_call.lyr) | A 48-byte provider that stores the six members of `measure (7, 30)` at rdi, the sum plus an increment, the remainder with `mov [rdi + 16], dx` and below with `setb`, and returns rdi in rax. main writes each member's low byte and the remainder's high byte, which a load wider than the half would push past 255 and trap. | Increment 0 writes 25 e9 d2 00 07 00 01, increment 1 writes 26 e9 d2 00 07 00 01 |
-| Export | [tally.lyr](tally.lyr) | A 130-byte caller that puts measure's record of 37, 23, 210, 4, the half 2 and true in its stack area, with ff in the padding byte, and the sentinels. `tally` weighs the members 1 to 6. It exits 0 when the sentinels survive and eax is 0x2e9 with the expected low byte, and 3 otherwise. | Expecting e9 exits 0, expecting ea exits 3 |
-| Import | [tally_call.lyr](tally_call.lyr) | A 52-byte provider that weighs the same record above its return address, the half and the Boolean with `movzx`, plus an increment. main writes the result's low byte. | Increment 0 writes e9, increment 1 writes ea |
-| Import | [tally_wide.lyr](tally_wide.lyr) | The same provider, with a remainder of 65536 in main's record. | The adapter traps before the call: exit 1, nothing written |
-| Export | [keep.lyr](keep.lyr) | An 88-byte caller as `outer`'s, passing 1000. `keep` allocates four bytes, stores 1000 in two of them and adds the size to what it reads back. Its `main` writes M. | Expecting 0x3ec exits 0 and writes nothing, expecting 0x3ed exits 3 |
-| Both | [outer.lyr](outer.lyr) | An 88-byte caller of `outer`'s export adapter passing 20, and a 19-byte provider of `inner`, whose first block jumps to an import adapter. The provider returns twice its argument when rsp + 8 is a multiple of 16 on entry, as at any psABI call, and 1000 otherwise. `outer` adds one. | Expecting 41 exits 0, expecting 42 exits 3 |
-| Export | [grow.lyr](grow.lyr) | A 129-byte caller passing x 3, y 5 and width 100 in rdi, height 200 in esi with ff in the upper half of rsi, the padding of the second eightbyte, and 7 in edx with ff above it, with the sentinels. `grow` returns x, y + 1, width + 7 and height + 14. It exits 0 when the sentinels survive, rax holds 3, 6 and 107 and edx the expected height, and 3 otherwise. | Expecting d6 exits 0, expecting d7 exits 3 |
-| Import | [grow_call.lyr](grow_call.lyr) | A 28-byte provider that adds 0x10000 and the amount shifted by 32 to rdi for rax, and returns the height plus twice the amount and an increment in edx. main writes each member. | Increment 0 writes 03 06 6b d6, increment 1 writes 03 06 6b d7 |
-| Export | [grow.lyr](grow.lyr) | The grow caller with y 65535, so `grow`'s y + 1 does not fit the record's half. | The adapter traps before it returns: exit 1 |
-| Import | [measure_call.lyr](measure_call.lyr) | The measure provider with `mov al, 2` in place of `setb al`, so below is 2. | The adapter traps at the Boolean: exit 1, nothing written |
-| Export | [add64.lyr](add64.lyr) | A 106-byte caller passing 2^32 + 2^32 - 1 in rdi and 1 in rsi, with the sentinels. `add64` adds the low words and carries into the high ones. It exits 0 when the sentinels survive and rax is 2^33 with the expected byte in bits 32 to 39, and 3 otherwise. | Expecting 2 exits 0, expecting 3 exits 3 |
-| Import | [add64_call.lyr](add64_call.lyr) | A 9-byte provider, `lea rax, [rdi + rsi]` plus an increment. main writes the low bytes of the result's low and high words. | Increment 0 writes 00 02, increment 1 writes 01 02 |
-| Export | [negate.lyr](negate.lyr) | A 111-byte caller that puts 1.5 in xmm0 with `movq` and the sentinels. `negate` adds 2^31 to the double's high word. It exits 0 when the sentinels survive and xmm0 holds -1.5 with the expected top byte, and 3 otherwise. | Expecting bf exits 0, expecting c0 exits 3 |
-| Import | [negate_call.lyr](negate_call.lyr) | A 20-byte provider, `xorpd xmm0` with the sign bit moved into xmm1, whose low byte is an increment. main writes the low byte of the result's low word and the top byte of its high word. | Increment 0 writes 00 bf, increment 1 writes 01 bf |
-| Export | [swap.lyr](swap.lyr) | A 111-byte caller that puts the floats 1 and 2 together in xmm0. `swap` returns them the other way round. It exits 0 when the sentinels survive and xmm0 holds 2 and 1 with the expected top byte, and 3 otherwise. | Expecting 3f exits 0, expecting 3e exits 3 |
-| Import | [swap_call.lyr](swap_call.lyr) | A 19-byte provider, `rol` of xmm0's eightbyte by 32 through rax, plus an increment. main writes the first float's low and top bytes and the second's top byte. | Increment 0 writes 00 40 3f, increment 1 writes 01 40 3f |
-| Import | [digest_call.lyr](digest_call.lyr) | A 24-byte provider of `digest (seed, data)`, a u32 in edi and a span of u8 in rsi and rdx, that adds the seed and each byte with `movzx`, plus an increment. main digests "Lyren" from 3, an allocation of 200 and 100 from 0, and an empty value from 7, and writes each result's two low bytes. | Increment 0 writes 0d 02 2c 01 07 00, increment 1 writes 0e 02 2d 01 08 00 |
-| Export | [digest.lyr](digest.lyr) | A 114-byte caller that puts "Lyren" and three bytes ff on its stack and passes 3 in edi, the address in rsi and 5 in edx, with the sentinels. `digest` adds the seed and each byte of the copy that its export adapter made in the arena. | Expecting 0x20d exits 0, expecting 0x20e exits 3 |
-| Export | [digest.lyr](digest.lyr) | The digest caller with a null address and length 0, seed 7. | The canonical empty value: 7 comes back, exit 0 |
-| Export | [digest.lyr](digest.lyr) | The digest caller with a null address and length 1. | The adapter traps before reading a byte: exit 1 |
-| Import | [digest_late.lyr](digest_late.lyr) | A 38-byte provider of `digest` after five u32, which take rdi to r8, so the span's address arrives in r9 and its length in the stack word above the return address. It adds the five words and each byte, plus an increment. main digests "Lyren" and an empty value after 1 to 5. | Increment 0 writes 19 02 0f 00, increment 1 writes 1a 02 10 00 |
-| Export | [note.lyr](note.lyr) | An 81-byte caller of `void ly_note (uint32_t)` passing a byte in edi, with the sentinels. `note` writes it. It exits 0 when the sentinels survive, and 3 otherwise. | Passing 4c writes L and exits 0, passing 4d writes M |
-| Export | [ready.lyr](ready.lyr) | An 86-byte caller of `uint32_t ly_ready (void)` with 0xffffffff in edi and the sentinels. `ready` adds 42 to the word that stands for no parameters. It exits 0 when the sentinels survive and eax holds the expected value, and 3 otherwise. | Expecting 42 exits 0, expecting 43 exits 3 |
-| Import | [bell_call.lyr](bell_call.lyr) | A 29-byte provider of `void ly_bell (void)` that writes edi plus 0x41 plus an increment with the write system call, which leaves 1 in rax. main passes 7 to `bell` and writes the result. | Increment 0 writes 41 00, increment 1 writes 42 00 |
-| Both | [each.lyr](each.lyr) | A 133-byte caller of `uint32_t ly_each (uint32_t (*code) (void *, uint32_t), void *context, uint32_t n)` passing its own 24-byte callback in rdi, a context holding 10 on its stack in rsi and 4 in edx, with the sentinels. `each` sums `inner` over 0 to n - 1, and inner's first block jumps to the adapter that `imports.invoke` emits, which calls the code pointer with the context first. The callback returns its argument times the u32 at its context plus one when rsp + 8 is a multiple of 16 on entry, and 1000 otherwise. It exits 0 when the sentinels survive and eax holds the expected sum, and 3 otherwise. | Expecting 64 exits 0, expecting 65 exits 3 |
-| Both | [each.lyr](each.lyr) | The each caller with a null code pointer and n 4. | The adapter traps before the first call: exit 1, no fault |
-| Both | [each.lyr](each.lyr) | The each caller with a null code pointer and n 0. | Never invoked: 0 comes back, exit 0 |
-| Both | [ingest.lyr](ingest.lyr) | A 201-byte caller of `int32_t ly_ingest (uint8_t *address, size_t length, void *context, void (*release) (void *, void *, size_t))` passing the frame 05 "Lyren" on its stack, a context of a release count, an address and a length, and its own 11-byte release function, which counts its calls and records its arguments, with the sentinels. `ingest` records the frame with abi/transfers.lyr and takes a frame whose first byte counts the bytes after it, returning 0, or gives it back with 22. Then it closes the frame twice: the record admits one release of a taken frame, through `inner`, whose first block jumps to the adapter that `imports.invoke` emits for the release function, and refuses the rest. The caller exits 3 unless the sentinels survive and eax is the expected status; after a failure it requires that nothing released the frame and releases it itself. It exits 0 when exactly one release ran with the frame's address and length 6. | Expecting 0 exits 0, expecting 22 exits 3 |
-| Both | [ingest.lyr](ingest.lyr) | The ingest caller with 06 as the frame's count. | 22 comes back, the record refuses both closes, and the caller's release is the only one: exit 0 |
-| Both | [again.lyr](again.lyr) | A 141-byte caller of `uint32_t ly_again (uint32_t (*code) (void *, uint32_t), void *context, uint32_t n)` passing its own 28-byte callback in rdi, a count of 0 on its stack as the context in rsi and 4 in edx, with the sentinels. `again` adds n to what `inner` gives for n - 1, and inner's first block jumps to the adapter that `imports.invoke` emits. The callback counts its calls and calls the export adapter again with itself, the context and its argument, so the exports for 3, 2, 1 and 0 each run inside the import of the one before. The caller exits 0 when the sentinels survive, eax holds the expected sum and the callback ran 4 times, and 3 otherwise. | Expecting 10 exits 0, expecting 11 exits 3 |
-| Both | [relay.lyr](relay.lyr) | The each caller, and a 10-byte provider of `uint32_t ly_apply` with each's signature that moves the code pointer from rdi to rax, the context to rdi and x to esi, then jumps to rax. `relay` passes the callback it got and 4 to `inner`, whose first block jumps to the import adapter of ly_apply, and adds one. | Expecting 42 exits 0, expecting 43 exits 3 |
-| Both | [forward.lyr](forward.lyr) | The ingest caller, and a 25-byte provider of `int32_t ly_store` with ingest's signature that calls the release function in rcx with the context from rdx, the address from rdi and the length from rsi, after `sub rsp, 8`, and returns 0. `forward` records the frame with abi/transfers.lyr, passes it on to `inner`, whose first block jumps to the import adapter of ly_store, and returns 0 when ly_store succeeds. | Expecting 0 exits 0, expecting 22 exits 3 |
-| Both | [forward.lyr](forward.lyr) | The ingest caller, and a 6-byte provider of ly_store that returns 22 and leaves the frame alone. `forward` gives the frame back with 22. | The caller's release is the only one: exit 0 |
-| Both | [lend.lyr](lend.lyr) | The outer caller passing 20, and relay's ly_apply, which jumps through the code pointer in rdi with the context and x. `lend` gets the code pointer of `callback`'s export adapter from `callback_code`, whose first block jumps to a 57-byte stub, and passes it with a null context and 20 to `inner`, whose first block jumps to the import adapter of ly_apply. `callback` gives 3x + 1 inside the import's call, and `lend` adds one. | Expecting 62 exits 0, expecting 63 exits 3 |
-| Both | [settle.lyr](settle.lyr) | The ingest caller, and forward's ly_store, which releases the frame. `settle` records and takes the frame, passes it on to `inner`, the import adapter of ly_store, and returns 0; the record then refuses its own release, since the frame moved on. | Expecting 0 exits 0, expecting 22 exits 3 |
-| Both | [settle.lyr](settle.lyr) | The ingest caller, and the refusing ly_store. The frame is still `settle`'s own, so it releases it through `inner_release`, whose first block jumps to a second adapter, the one that `imports.invoke` emits for the release function, and returns 0. | One release, of the caller's frame: exit 0 |
-| Export | [greet.lyr](greet.lyr) | A 104-byte caller of `uint32_t ly_greet (const char *name)`, declared UTF-8 with 8 accessible bytes, that puts "Lyren", a zero byte and two bytes ff on its stack and passes their address in rdi, with the sentinels. The export adapter copies the 8 bytes into the arena, and `greet` lifts them with `strings.lift`, giving the text's length, 200 without a terminator, or 100 plus the offset of ill-formed UTF-8. | Expecting 5 exits 0, expecting 6 exits 3 |
-| Export | [greet.lyr](greet.lyr) | The greet caller with "Lyren!!!", no zero byte among the 8. | 200 comes back: exit 0 |
-| Export | [greet.lyr](greet.lyr) | The greet caller with a byte ff at offset 2, before the terminator. | 102 comes back: exit 0 |
-| Export | [greet.lyr](greet.lyr) | The greet caller with a null address. | The adapter traps before reading a byte: exit 1 |
-| Export | [greet.lyr](greet.lyr) | The greet caller with "Lyren", behind a declaration where a null address stands for no name. | 5 comes back, as without it: exit 0 |
-| Export | [greet.lyr](greet.lyr) | The greet caller with a null address behind that declaration. | The adapter gives the empty value, and greet answers 0: exit 0 |
-| Import | [greet_call.lyr](greet_call.lyr) | A 16-byte provider of ly_greet that counts the bytes before the zero byte at rdi, plus an increment. main lowers "Lyren" into 8 bytes and "Lyren!!" into 16 with `strings.lower` and writes what each call gives, then passes "Lyren!!!" in 16, whose terminator lies past the 8 accessible bytes. | Increment 0 writes 05 07, increment 1 writes 06 08, then the adapter traps before the third call: exit 1 |
-| Import | [greet_bare.lyr](greet_bare.lyr) | The same provider. main passes the literal "Lyren", which holds no zero byte. | The adapter traps before the call: exit 1, nothing written |
-| Import | [greet_none.lyr](greet_none.lyr) | A 27-byte provider of ly_greet, declared so that a null address stands for no name, that answers 99 for a null address and otherwise counts as greet's does, plus an increment. main passes "Lyren" lowered into 8 bytes, then the empty value. | Increment 0 writes 05 63, increment 1 writes 06 63 |
-| Both | [spell.lyr](spell.lyr) | A 119-byte caller of `uint32_t ly_spell (uint32_t (*code) (void *, const char *), void *context)`, each's without n, passing its own 15-byte callback in rdi and a context holding 10 on its stack in rsi, with the sentinels. `spell` lowers "Lyren" into 8 bytes and passes it to `inner`, whose first block jumps to the adapter that `imports.invoke` emits, which places the context in rdi and, after its scan, the name's address in rsi. The callback returns the name's length plus the u32 at its context, and `spell` adds one. | Expecting 16 exits 0, expecting 17 exits 3 |
-| Import | [label_call.lyr](label_call.lyr) | A 16-byte provider of `const char *ly_label (void)`, declared UTF-8 with 8 accessible bytes, that returns the address of "Lyren", a zero byte and "!!" after its `ret`, with the parameter in place of the zero byte. The import adapter copies the 8 bytes into the arena, and main lifts them with `strings.lift` and writes the length, 200 without a terminator, or 100 plus the offset of ill-formed UTF-8. | Parameter 0 writes 05, parameter 1 writes c8 |
-| Import | [label_call.lyr](label_call.lyr) | A 3-byte provider that returns a null address. | The adapter traps after the call: exit 1, nothing written |
-| Import | [label_call.lyr](label_call.lyr) | The 16-byte provider behind a declaration where a null address stands for no string. | Writes 05, as without it |
-| Import | [label_call.lyr](label_call.lyr) | The 3-byte null provider behind that declaration. | The adapter gives the empty value and main writes 00: exit 0 |
-| Both | [hook.lyr](hook.lyr) | A 118-byte caller of `uint32_t ly_hook (uint32_t (*code) (void *, uint32_t), void *context, uint32_t n)` passing its own 5-byte callback in rdi, a count of 0 on its stack as the context in rsi and 3 in edx, with the sentinels. `hook` registers the callback, offers it event 0 through `inner`, whose first block jumps to the adapter that `imports.invoke` emits, revokes it, then offers events 1 and 2, which the registry rejects. The callback counts its calls at its context. The caller exits 0 when the sentinels survive, eax holds the expected number of calls and the callback ran exactly once, and 3 otherwise. | Expecting 1 exits 0, expecting 3 exits 3 |
+| Exp | [change.lyr](change.lyr) | 99-byte caller: tag 1 count 40 (`0xffffff` padding) in `rdi`, `rbx`/`rbp` sentinels -> `exports.emit` | Exp 42: exit 0; 43: exit 3 |
+| Imp | [call.lyr](call.lyr) | 25-byte `ly_change` (+inc) via `imports.emit`; prints tag, count low byte | Inc 2: `00 2a`; inc 3: `00 2b` |
+| Exp | [add.lyr](add.lyr) | 91-byte caller: `2^32 - 1` in `edi`, `2` in `esi`, sentinels | Exp 1: exit 0; 2: exit 3 |
+| Imp | [add_call.lyr](add_call.lyr) | 5-byte `lea eax, [rdi+rsi+inc]` | Inc 0: `01`; inc 1: `02` |
+| Exp | [seven.lyr](seven.lyr) | 125-byte caller: 1–6 in regs, 7 on aligned stack (`sub rsp, 8`); sum `a+2b+...+7g` | Exp 140: exit 0; 141: exit 3 |
+| Imp | [seven_call.lyr](seven_call.lyr) | 39-byte provider weighing 7th arg above retaddr + inc | Inc 0: `8c`; inc 1: `8d` |
+| Exp | [measure.lyr](measure.lyr) | 182-byte caller: 32-byte `a5` stack buffer in `rdi`, 30, 7; checks `rax == rdi`, 6 fields, 4 tail `a5` | Exp 210: exit 0; 211: exit 3 |
+| Imp | [measure_call.lyr](measure_call.lyr) | 48-byte provider storing 6 fields (+inc, `mov [rdi+16], dx`, `setb`), returns `rdi`; also `mov al, 2` variant | Inc 0/1: `25`/`26 e9 d2 00 07 00 01`; bad Bool: exit 1 |
+| Exp | [tally.lyr](tally.lyr) | 130-byte caller: `measure` record (`ff` padding) on stack; weighs 1–6 | Exp `e9`: exit 0; `ea`: exit 3 |
+| Imp | [tally_call.lyr](tally_call.lyr), [tally_wide.lyr](tally_wide.lyr) | 52-byte provider (`movzx` half/Bool, +inc); wide variant passes remainder 65536 | Inc 0/1: `e9`/`ea`; wide: exit 1, empty |
+| Exp | [keep.lyr](keep.lyr) | 88-byte caller (1000); allocates 4 B without Lyren startup (`main` prints `M`) | Exp `0x3ec`: exit 0, empty; `0x3ed`: exit 3 |
+| Both | [outer.lyr](outer.lyr) | 88-byte caller (20) + 19-byte `inner` checking `(rsp+8)%16==0` (2x else 1000); +1 | Exp 41: exit 0; 42: exit 3 |
+| Exp | [grow.lyr](grow.lyr) | 129-byte caller: `(3, 5, 100)` in `rdi`, `200` (`ff` pad) in `rsi`, `7` (`ff` pad) in `rdx`; also `y=65535` | Exp `d6`/`d7`: exit 0/3; overflow `y`: exit 1 |
+| Imp | [grow_call.lyr](grow_call.lyr) | 28-byte provider returning updated `rax`/`edx` (+inc) | Inc 0/1: `03 06 6b d6`/`d7` |
+| Exp | [add64.lyr](add64.lyr) | 106-byte caller: `2^32 + 2^32 - 1` in `rdi`, `1` in `rsi` (carry into high word) | Exp 2: exit 0; 3: exit 3 |
+| Imp | [add64_call.lyr](add64_call.lyr) | 9-byte `lea rax, [rdi+rsi]` + inc | Inc 0/1: `00 02` / `01 02` |
+| Exp | [negate.lyr](negate.lyr) | 111-byte caller: `1.5` in `xmm0` -> `-1.5` (adds `2^31` to high word) | Exp `bf`: exit 0; `c0`: exit 3 |
+| Imp | [negate_call.lyr](negate_call.lyr) | 20-byte `xorpd xmm0, xmm1` (+inc in low byte) | Inc 0/1: `00 bf` / `01 bf` |
+| Exp | [swap.lyr](swap.lyr) | 111-byte caller: floats `1, 2` in `xmm0` -> `2, 1` | Exp `3f`: exit 0; `3e`: exit 3 |
+| Imp | [swap_call.lyr](swap_call.lyr) | 19-byte `rol` by 32 via `rax` + inc | Inc 0/1: `00 40 3f` / `01 40 3f` |
+| Imp | [digest_call.lyr](digest_call.lyr) | 24-byte `digest(seed, data)` (`edi`, `rsi`, `rdx`) + inc on `"Lyren"`, `[200,100]`, empty | Inc 0/1: `0d 02 2c 01 07 00` / `0e 02 2d 01 08 00` |
+| Exp | [digest.lyr](digest.lyr) | 114-byte caller: `"Lyren"`+3×`ff`, seed 3, len 5 (arena copy); also null len 0 (seed 7) and null len 1 | `0x20d`/`0x20e`: exit 0/3; null 0: 7, exit 0; null 1: exit 1 |
+| Imp | [digest_late.lyr](digest_late.lyr) | 38-byte provider: span after 5 `u32` (addr in `r9`, len on stack) + inc | Inc 0/1: `19 02 0f 00` / `1a 02 10 00` |
+| Exp | [note.lyr](note.lyr), [ready.lyr](ready.lyr) | 81-byte `void(u32)` caller (`4c`/`4d` -> `L`/`M`); 86-byte `u32(void)` (`edi=0xffffffff`, sees 0 -> 42) | `4c`/`4d`: `L`/`M`; exp 42/43: exit 0/3 |
+| Imp | [bell_call.lyr](bell_call.lyr) | 29-byte `void(void)` writing `edi+0x41+inc` (sees `edi=0`, leaves `rax=1`, main sees 0) | Inc 0/1: `41 00` / `42 00` |
+| Both | [each.lyr](each.lyr) | 133-byte caller + 24-byte callback (`ctx=10`, checks stack align, `n=4`); also null code `n=4` and `n=0` | Exp 64/65: exit 0/3; null `n=4`: exit 1; null `n=0`: 0, exit 0 |
+| Both | [ingest.lyr](ingest.lyr) | 201-byte caller + 11-byte release on `05 "Lyren"` (`abi/transfers`, double-close); also bad count `06` | Exp 0/22: exit 0/3; `06`: 22, caller-only release, exit 0 |
+| Both | [again.lyr](again.lyr) | 141-byte caller + 28-byte re-entrant callback (`n=4` recursing back into export 4 times) | Exp 10: exit 0; 11: exit 3 |
+| Both | [relay.lyr](relay.lyr) | `each` caller + 10-byte `ly_apply` forwarding callback from C to C (+1) | Exp 42: exit 0; 43: exit 3 |
+| Both | [forward.lyr](forward.lyr) | `ingest` caller + 25-byte `ly_store` (releases, returns 0) or 6-byte refusing `ly_store` (returns 22) | Exp 0/22: exit 0/3; refuse: caller-only release, exit 0 |
+| Both | [lend.lyr](lend.lyr) | `outer` caller (20) + `ly_apply` + 57-byte `callback_code` stub passing Lyren `callback` (`3x+1`, +1) | Exp 62: exit 0; 63: exit 3 |
+| Both | [settle.lyr](settle.lyr) | `ingest` caller + accepting/refusing `ly_store`; on refusal releases via 2nd adapter `inner_release` | Exp 0/22: exit 0/3; refuse: 1 release, exit 0 |
+| Exp | [greet.lyr](greet.lyr) | 104-byte `u32(const char*)` (UTF-8, 8 B): `"Lyren\0\xff\xff"`, `"Lyren!!!"`, `0xff` at 2, null, nullable `"Lyren"`/null | 5/6: exit 0/3; unterminated: 200; bad UTF-8: 102; null: exit 1; nullable: 5 / 0 |
+| Imp | [greet_call.lyr](greet_call.lyr), [greet_bare.lyr](greet_bare.lyr), [greet_none.lyr](greet_none.lyr) | 16-byte counter (+inc) on lowered 8 B/16 B + past-8 B trap; bare literal trap; 27-byte nullable (null->99) | Inc 0/1: `05 07`/`06 08` + exit 1; bare: exit 1; nullable: `05 63`/`06 63` |
+| Both | [spell.lyr](spell.lyr) | 119-byte caller + 15-byte callback (`ctx=10`) scanning lowered `"Lyren"` while preserving `rdi` (+1) | Exp 16: exit 0; 17: exit 3 |
+| Imp | [label_call.lyr](label_call.lyr) | 16-byte `const char*(void)` (8 B copy stops before code byte `0x81`), param 0/1; 3-byte null; nullable variants | Param 0/1: `05`/`c8`; null: exit 1; nullable: `05` / `00` |
+| Both | [hook.lyr](hook.lyr) | 118-byte caller + 5-byte callback (`abi/callbacks`, `n=3`): event 0 runs, revoke blocks events 1–2 | Exp 1: exit 0; 3: exit 3 |
 
-The second run of each pair shows that the comparison or the provider
-actually runs: a test that never compares, or a stub body returning 01 28
-or 00, cannot pass. A trap in an adapter or in Lyren code exits
-1. This is the hardware side of `abi_reg`: the register bits there are
-what a SysV caller and a SysV callee actually exchange with Lyren code.
-`seven`, `measure` and `tally` are the hardware side of the listing's
-adjacent calls with a stack argument, with a result through rdi returned
-in rax and with a record on the stack. `outer` checks the stack alignment
-that the two adapters hand each other through B0 code. Every export run
-links a foreign entry, and `keep` shows what that means for
-`abi_archive`: no Lyren startup runs, since `main` writes nothing, and
-the adapter itself gives the arena its first cursor, so allocation works.
-`add64` passes u64 values, which an address would cross the same way.
-`digest` lends Lyren bytes to C code as a span: a literal and an
-allocation both arrive as native addresses, and an empty value arrives
-with length 0, so the provider reads no byte of it. After five words the
-span's address and length split between r9 and the stack, the
-processor's side of the adjacent call that a record of the two would
-not match. Exported, `digest` takes a span from C as a copy in the
-arena, the processor's side of `abi_empty`, a null span with length 0
-as the empty value, and of `abi_length`, a null span with length 1
-refused before any access. The adapters do not take the S0 type `()`, so
-`note`, `ready` and `bell` each have a word that stands for no parameters
-or no result, and the runs show that it never crosses: `note` returns
-after the adapter drops its word, `ready` sees 0 rather than the caller's
-edi, and `bell`'s provider sees edi cleared rather than main's 7, while
-main sees 0 rather than the 1 in rax. `each` is the processor's side of passing a callback
-as a code pointer and a context, with the context the first parameter of
-each invocation: the callback reads through its first argument, so the
-other order would fault rather than give a sum. `ingest` is the
-processor's side of `abi_release`, a successful transfer whose receiver
-releases once with the matching function and the original address and
-length, and of `abi_owner`, a failed transfer after which only the caller
-releases: ingest closes the frame twice on either path, and a record that
-admitted more than one release, or one after giving the frame back, would
-make the caller count two. `hook` is the processor's side of
-`abi_callback`: after the revocation no call reaches C, so a registry
-that kept admitting calls would make the callback run three times. The
-listing checks the row at the registry itself. `again` calls back into
-Lyren code from C: each level keeps n on the operand stack and its
-return address on the return stack while the callback runs, so an export
-adapter that started the two stacks afresh inside an import would write
-over the levels that wait, and the sum would not be 10. `relay` passes a
-callback from C on to C: the provider jumps through rdi, so the code
-pointer and the context in each other's registers would send it into the
-stack, and the callback reads 10 through its context and checks the
-stack's alignment, so 42 comes back only when both arrive whole.
-`forward` passes an owned span from C on to C with its origin: ly_store
-releases it with the caller's own function, context, address and length,
-so a part in another register would call another address or release
-another span, and the caller counts exactly one release on either path,
-ly_store's after a success, its own after the refusal. `lend` passes a
-function of Lyren code to C: 62 comes back only when the stub gives the
-address of callback's export adapter, the import puts it in rdi, and
-that adapter, entered by C inside the import's call, continues above the
-waiting frames and finds the context and 20 in rdi and esi. `settle`
-links two adapters behind two functions of one subject, the import of
-ly_store and the invocation of the release function: with the refusing
-ly_store the caller counts one release only when the record still admits
-settle's own after the failed pass, and the second adapter puts the
-context, address and length in rdi, rsi and rdx. `greet` takes a C string
-from C as the copy of exactly the bytes that its declaration makes
-accessible: the bytes ff after the terminator are copied but never read,
-"Lyren!!!" is refused as unterminated, which a copy past the 8 bytes
-could have ended with a later zero, and a null address never reaches
-Lyren code. Into C, the provider reads up to the terminator, so it sees
-"Lyren!!" whole only when the adapter's scan reaches the last accessible
-byte, and the two traps show that the scan stops at the declared bytes
-and at the bytes value's own size, past which the arena may hold a zero.
-`spell` scans its name after the invocation adapter has placed the
-context in rdi, which the scan uses: 16 comes back only when the scan
-gives rdi back and the name arrives in rsi. `label` gets a C string back
-from C: the copy stops at the 8 declared bytes, past which the adapter's
-own code starts with 81 and holds zero bytes, so a copy that reached one
-of them would find a terminator and write 108 for the ill-formed 81.
-
-Every step shares one 64 KiB scratch buffer. C0 never frees its
-983,040-byte arena, and running out of it also exits 1 without a
-message, so a new run copies only the binder's 28 bytes it keeps.
+Hardware invariants verified across these runs:
+- Register/stack layout and alignment: `change` (`abi_reg`), `seven`/`measure`/`tally`
+  (stack arg, `rdi`/`rax` sret, stack record), `outer` (16-byte stack alignment across
+  export -> B0 -> import), `keep` (`abi_archive`: export adapter initializes the arena
+  cursor with no Lyren startup), `add64` (two-word `u64`), `note`/`ready`/`bell` (dummy
+  S0 `()` word never crosses).
+- Memory, callbacks, transfers, and strings: `digest`/`digest_late` (arena copy, null
+  len 0/1, `r9`/stack split), `each`/`again`/`relay`/`lend`/`hook` (ctx-first invocation,
+  re-entrant operand/return stacks preserved, callback forwarding, Lyren-to-C code
+  pointer, post-revocation block), `ingest`/`forward`/`settle` (exact single release on
+  both paths, two adapters in one subject), `greet`/`spell`/`label` (copy/scan bounded by
+  declared 8 bytes and value length, `rdi` restored after scan).
+- Every step shares one 64 KiB scratch buffer. Because C0 never frees its 983,040-byte
+  arena (OOM also exits 1 silently), each run copies only the binder's 28 header bytes.
 
 ## Run the probes by hand
 
-On Apple silicon, build `c0` from `compiler.b0` with the Mac lowerer as in
+On Apple silicon, build `c0` from `compiler.b0` as in
 [Darwin ARM64 object generation](../../../lyren/compiler/backends/native/darwin_arm64.md),
 then run from the repository root:
 
-```
+```bash
 n=lyren/compiler/backends/native t=tests/compiler/abi
 bash .x/join.sh $n/abi.lyr $n/abi/records.lyr $n/abi/calls.lyr \
   -- $t/probes.lyr $t/calls.lyr $t/words.lyr > "$work/abi.lyr"
@@ -531,28 +237,20 @@ bash .x/join.sh $n/abi.lyr $n/abi/records.lyr $n/abi/calls.lyr \
 "$work/abi" < lyren/.x/tests/abi.jsonl | cmp - $t/rows.txt
 ```
 
-The table of programs above gives the modules and files of the others, which
-are joined in the same order, and their listings. The modules of the Wasm
-backend lie in `lyren/compiler/backends/wasm` and follow the native ones. The
-object program reads `abi.jsonl`, one NUL byte and
-`lyren/bootstrap/b0/native/linux0.static`. For the capability and view
-programs build `wasi1` and `wasm1` as
-[the backend](../../../lyren/compiler/backends/wasm/) says and give each the
-image `LB0\x01` with five zero bytes after it. The programs read
-`abi.jsonl`, one NUL byte, then for the module of `wasi1` and that of
-`wasm1` the length in four bytes, the lowest first, and the module.
+Join other programs from the first table in the same order (Wasm modules live under
+`lyren/compiler/backends/wasm`). Feed `objects` `abi.jsonl` + NUL +
+`lyren/bootstrap/b0/native/linux0.static`; feed `capabilities` and `views` `abi.jsonl` +
+NUL + 4-byte little-endian length and bytes for each of `wasi1` and `wasm1` (built per
+[the Wasm backend](../../../lyren/compiler/backends/wasm/) on `LB0\x01` + five zero bytes).
 
-The linked executables run only on Linux x86-64, but their bytes can be
-checked anywhere. Build three more programs the same way: the test
-binder from the C0 core sources followed by `$t/export_entry.lyr`,
-the peers from `$t/callers.lyr` and `$t/peers.lyr`, the test linker from
-the modules `abi`, `abi/calls`, `abi/x64`, `abi/x64/exports`, `abi/x64/pack`
-and `abi/x64/imports` and then `$t/adapter.lyr`, and a Linux lowerer from
-`linux_x64.lyr` and `lower_entry.lyr`. Then, for a subject program, a
-mode, a subject byte and a parameter byte as in `$t/replay.lyr`, with the
-binder's seven words first:
+Linked executables run only on Linux x86-64, but their bytes can be built and compared
+anywhere. Build the test binder (C0 core + `$t/export_entry.lyr`), peers
+(`$t/callers.lyr` + `$t/peers.lyr`), test linker (`abi`, `abi/calls`, `abi/x64`,
+`abi/x64/exports`, `abi/x64/pack`, `abi/x64/imports` + `$t/adapter.lyr`), and Linux
+lowerer (`linux_x64.lyr` + `lower_entry.lyr`). With mode, subject, and parameter bytes as
+in `$t/replay.lyr`:
 
-```
+```bash
 "$work/binder" < $t/grow.lyr > "$work/grow.bound"
 tail -c +29 "$work/grow.bound" | "$work/lower-linux" > "$work/grow.elf"
 printf 'eg\326' > "$work/lead"
@@ -562,27 +260,18 @@ head -c 28 "$work/grow.bound" | cat "$work/lead" - "$work/peers.out" \
 od -A d -t x1 -j "$(( $(wc -c < "$work/grow.elf") + 129 ))" "$work/grow-exported"
 ```
 
-The last command prints the export adapter after the 129-byte caller. A
-change that must not alter an adapter can compare the linked files with
-`cmp` before and after. `hook` uses the registry, `ingest`, `forward`
-and `settle` record their span and `greet` lifts or lowers a C string,
-so give the binder the modules `abi` and `abi/callbacks`,
-`abi/transfers` or `abi/strings`, then `$t/hook.lyr`, `$t/ingest.lyr`,
-`$t/forward.lyr`, `$t/settle.lyr`, `$t/greet.lyr`, `$t/greet_call.lyr`,
-`$t/spell.lyr` or `$t/label_call.lyr`, joined in that order. For `lend`
-the linker places callback's export adapter, then the 57-byte stub that
-gives its code pointer, at the end, and for `settle` the adapter that
-invokes the release function, after inner's.
+The `od` line dumps the export adapter after the 129-byte caller (`cmp` checks
+byte-stability). Join `abi` + `abi/callbacks`, `abi/transfers`, or `abi/strings` before
+`$t/{hook,ingest,forward,settle,greet,greet_call,spell,label_call}.lyr`. For `lend`, the
+linker appends `callback`'s export adapter and the 57-byte stub; for `settle`, it appends
+the release-invocation adapter after `inner`'s.
 
 ## Pending rows
 
-- `abi_archive` needs a library that a foreign linker accepts. The Linux
-  lowerer writes static executables only, no relocatable object and no
-  archive. This suite's linker appends the adapters to such an image, which
-  still holds the startup of the image, although no foreign entry runs it.
-  `keep` above shows as much as can be seen that way.
-- `abi_lto` needs a transformation that could break the rule. No function
-  records the CPU features that its code needs, so the inliners of
-  [B0](../../../lyren/compiler/inspect/README.md#inlining) and of
-  [Coda](../../../coda/graph/README.md#passes-on-calls) have no requirement to
-  keep, and no pass works across linked units.
+- `abi_archive`: needs a library accepted by a foreign linker. The Linux lowerer emits
+  static executables only (no relocatable object or archive); this suite appends adapters
+  to an image still carrying startup (`keep` covers what can be tested this way).
+- `abi_lto`: needs a transform that could break the rule. Functions do not record
+  required CPU features, so [B0](../../../lyren/compiler/inspect/README.md#inlining) and
+  [Coda](../../../coda/graph/README.md#passes-on-calls) inliners have no feature guard
+  to preserve, and no pass runs across linked units.

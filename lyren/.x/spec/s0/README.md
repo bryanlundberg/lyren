@@ -1,17 +1,10 @@
 # S0 revision 7
 
-This is the input contract for C0, a strict subset for writing the next
-compiler. The [current compiler](../../../bootstrap/c0/core/) implements a subset. Changes need a
-new revision and a translation of the previous compiler.
+Input contract for C0, a strict subset for writing the next compiler. The [current compiler](../../../bootstrap/c0/core/) implements a subset; changes require a new revision and a translation of the previous compiler.
 
 ## Source
 
-Read ASCII bytes. Space, tab, LF and CR separate tokens. A double slash
-starts a comment ending before LF or at EOF. Names use lowercase letters
-or underscore followed by lowercase letters, digits or underscores. A lone
-underscore is a wildcard. Reserved words are let, match, with, u32, bytes,
-bool, true and false. Use maximal tokens, including :=, -> and |>.
-Decimal numerals have one or more digits and no sign.
+Read ASCII bytes; space, tab, LF, and CR separate tokens. `//` starts a comment ending before LF or at EOF. Names start with a lowercase letter or `_` followed by lowercase letters, digits, or `_`; lone `_` is a wildcard. Reserved words: `let`, `match`, `with`, `u32`, `bytes`, `bool`, `true`, `false` (and `when`, added in revision 5). Use maximal tokens including `:=`, `->`, and `|>`. Decimal numerals have one or more digits and no sign.
 
 ```text
 unit    = ["let" "env.memory" ":=" decimal] decl+
@@ -51,74 +44,41 @@ arm     = "|" (decimal | "_") ["when" expr] "->" body
 op      = "+" | "-" | "*" | "/" | "%" | "<" | "="
 ```
 
-Write `:=` to bind and `=` to compare two numbers, as the
-[next dialect](../10-elaboration.md#binding-update-and-equality) does. Earlier
-sources wrote `==` and `=` instead. `==` is E8, and a `=` right after a name,
-its type or a pattern of `let` is E9. Both errors are at the sign.
+Write `:=` to bind and `=` to compare numbers, matching the [next dialect](../10-elaboration.md#binding-update-and-equality). Earlier sources wrote `==` and `=`: `==` is E8, and `=` right after a `let` name, type, or pattern is E9 (both reported at the sign).
 
-Each application supplies one argument. A product is one argument.
-[Precedence](#pipelines-and-operator-precedence) orders the operators. Resolve explicit
-signatures first, allowing recursion. Types are nominal and constructors are globally
-unique. Constructors without payloads are values, others take one argument. A local can
-[shadow](shadowing.md) any other name. The initializer is outside the new binding.
-Functions are never values. A complete program has a main whose input and result are
-each u32 or (). It gets zero or (), and its result is dropped. Any other main is E46 at
-its name, also in a check. Without a main it is E22 at the end, which a check allows.
+Each application takes one argument (a product is one argument); operators follow [precedence](#pipelines-and-operator-precedence). Explicit signatures resolve first, enabling recursion. Types are nominal and constructors are globally unique; payload-less constructors are values, others take one argument. Locals can [shadow](shadowing.md) any name; initializers evaluate outside the new binding. Functions are never values. A complete program defines `main` with `u32` or `()` input and result; it receives `0` or `()` and its result is dropped. Any other `main` is E46 at its name (including in checks). A missing `main` is E22 at EOF (allowed in checks).
 
 ## Layout
 
-Separate top-level declarations with one blank line. Imports on adjacent
-lines form a group. Keep leading comments with the declaration they
-describe. Local bindings can stay together. In a sum declaration, put each
-constructor on its own line below the opening parenthesis and align the
-bars. A match after an arrow needs no grouping.
+Separate top-level declarations with one blank line; keep adjacent imports grouped and leading comments attached to their declaration. Local bindings may stay together. In a sum declaration, put each constructor on its own line below `(` with aligned `|` bars. A `match` after `->` needs no grouping.
 
 ## Evaluation
 
-Evaluate strictly left to right. Match a bool or sum exactly once per
-alternative, in any order. Only the selected arm runs. All arms have the
-same type. Product patterns destructure both fields. Each type must have
-a finite representation. Recursive sums use an arena reference for payloads.
+Evaluation is strictly left to right. Match a `bool` or sum exactly once per alternative in any order; only the selected arm runs, and all arms share one type. Product patterns destructure both fields. Every type must have a finite representation; recursive sums store payloads by arena reference.
 
-All arithmetic takes u32. Literals must fit. Addition, subtraction and
-multiplication wrap modulo 2^32. Quotients truncate, zero divisors trap.
-Comparisons take unsigned words and return bool. There are no conversions.
+All arithmetic operates on `u32` (literals must fit). `+`, `-`, and `*` wrap modulo `2^32`; quotients truncate and zero divisors trap. Comparisons operate on unsigned words and return `bool`. There are no conversions.
 
 | Primitive | Type | Behavior |
 | --- | --- | --- |
-| alloc | u32 -> bytes | Allocate that many zero bytes |
-| size | bytes -> u32 | Return the length |
-| get | (bytes, u32) -> u32 | Read one unsigned byte |
-| put | (bytes, (u32, u32)) -> u32 | Write one byte and return it |
-| get4 | (bytes, u32) -> u32 | Read the four bytes from an index on as one number, the lowest first |
-| put4 | (bytes, (u32, u32)) -> u32 | Write a number to four bytes in that order and return it |
-| read | u32 -> u32 | Ignore the argument, return a byte or 4294967295 at EOF |
-| write | u32 -> u32 | Write one byte and return it |
-| slack | () -> u32 | Return how many more calls can [nest](nested-calls.md#what-slack-answers) at least |
+| `alloc` | `u32 -> bytes` | Allocate that many zero bytes |
+| `size` | `bytes -> u32` | Return length |
+| `get` | `(bytes, u32) -> u32` | Read one unsigned byte |
+| `put` | `(bytes, (u32, u32)) -> u32` | Write one byte and return it |
+| `get4` | `(bytes, u32) -> u32` | Read 4 bytes from index as little-endian `u32` |
+| `put4` | `(bytes, (u32, u32)) -> u32` | Write `u32` as 4 little-endian bytes and return it |
+| `read` | `u32 -> u32` | Ignore argument; return byte or `4294967295` at EOF |
+| `write` | `u32 -> u32` | Write one byte and return it |
+| `slack` | `() -> u32` | Return minimum remaining [nested calls](nested-calls.md#what-slack-answers) |
 
-A file says at its top, as in `let env.s0.io.(write)`,
-[where each of these words comes from](modules.md#the-words-of-the-language).
-
-All allocations live until the invocation ends. Copies of bytes alias the
-same region. Empty regions are valid. Reject an access with a byte at or beyond
-length, values above 255 on output or in `put`, overflowing allocation sizes and
-arena exhaustion before modifying storage. Propagate I/O failures. There is no
-pointer arithmetic, resizing, explicit free or persistent state.
+A file imports these names at its top (e.g. `let env.s0.io.(write)`), specifying [where each word comes from](modules.md#the-words-of-the-language). Allocations live until invocation ends; copies of `bytes` alias the same region; empty regions are valid. Out-of-bounds accesses, values above `255` in `write`/`put`, overflowing allocation sizes, and arena exhaustion trap before modifying storage; I/O failures propagate. There is no pointer arithmetic, resizing, explicit free, or persistent state.
 
 ### Nested calls
 
-Each call that has not returned holds a frame. All frames share 64,512 bytes, and
-a call that finds too little room always stops the program. A function gives its
-frame back before a call in tail position, whichever function that calls, so every
-loop over data needs this form. At least 1,008 calls can nest if each function
-holds up to 16 words in names, see [Nested calls](nested-calls.md) for the sizes,
-an example of each form and `slack ()`.
+Active frames share `64,512` bytes; insufficient space stops the program. Tail calls release the caller's frame regardless of callee, so loops require tail position. At least `1,008` calls can nest when each function holds up to `16` words in locals; see [Nested calls](nested-calls.md) for sizes, examples, and `slack ()`.
 
 ### Memory
 
-A program runs with one MiB of memory. Its frames take 64 KiB, and all
-allocations share the rest. A unit that needs more says so in a header at its
-top, before its imports and declarations.
+Programs default to `1` MiB (`64` KiB for frames, the rest for allocations). Request more with a top-of-file header before imports and declarations:
 
 ~~~lyren
 let env.memory := 4
@@ -134,109 +94,52 @@ let main :=
   )
 ~~~
 
-The program writes A. The number counts MiB and is a decimal from 1 to 15. It
-goes into the [image](../../../bootstrap/b0/README.md#memory), so each backend
-reserves that much and checks every access against it. It also stops the program
-after five billion instructions for each MiB. The header is not a declaration,
-and a program cannot read the number.
-
-In a package, the header stands at the top of the file of the program or of the
-suite. A library leaves the memory to its program, so its header is E10.
-
-Another number is E4. A value that is not one decimal is E10, and so is a
-second header or one that is not at the top. Only comments may precede it.
+This program writes `A`. The decimal count (`1` to `15` MiB) is recorded in the
+[image](../../../bootstrap/b0/README.md#memory) so backends reserve that memory, bounds-check
+every access, and stop execution after five billion instructions per MiB. The header is
+not a declaration and cannot be read at runtime. In a package, it belongs only at the top
+of a program or suite file; in a library it is E10. Out-of-range numbers are E4;
+non-decimal, duplicate, or non-top headers (other than after comments) are E10.
 
 ## Examples for the complete S0 compiler
 
-Each row adds a function body or expression to the definitions in
-[examples.lyr](examples.lyr). The rejection column names the exact boundary.
+Each row adds an expression to [examples.lyr](examples.lyr):
 
 | Valid | Result | Reject |
 | --- | --- | --- |
-| inc 4294967295 | 0 | inc 4294967296 (literal range) |
-| inc 1 | 2 | inc true (argument type) |
-| first (7, 8) | 7 | first 7 (missing pair) |
-| unwrap (value 5) | 5 | value false (payload type) |
-| unwrap empty | 0 | (match empty with \| empty -> 0) (missing value arm) |
-| (let x := 3; inc x) | 4 | (let x := x; x) (unbound initializer) |
-| roundtrip 255 | 255 | roundtrip 256 (byte trap) |
-| size (alloc 0) | 0 | get (alloc 0, 0) (bounds trap) |
-| (match true with \| true -> 1 \| false -> (1 / 0)) | 1 | 1 / 0 (division trap) |
+| `inc 4294967295` | `0` | `inc 4294967296` (literal range) |
+| `inc 1` | `2` | `inc true` (argument type) |
+| `first (7, 8)` | `7` | `first 7` (missing pair) |
+| `unwrap (value 5)` | `5` | `value false` (payload type) |
+| `unwrap empty` | `0` | `(match empty with \| empty -> 0)` (missing value arm) |
+| `(let x := 3; inc x)` | `4` | `(let x := x; x)` (unbound initializer) |
+| `roundtrip 255` | `255` | `roundtrip 256` (byte trap) |
+| `size (alloc 0)` | `0` | `get (alloc 0, 0)` (bounds trap) |
+| `(match true with \| true -> 1 \| false -> (1 / 0))` | `1` | `1 / 0` (division trap) |
 
-## Revision 1 to 2
+## Revisions 1 to 6
 
-All grouped matches remain valid. In a function body, an arm, a local
-initializer or the final expression of a binding block, the outer match
-parentheses may be omitted. The current compiler consumes exactly two
-distinct boolean arms before returning to the enclosing expression.
-A nominal match consumes one arm per declared variant. Each constructor
-must occur exactly once, or the last arm is `_` and takes the others. This
-also determines where an inner match ends.
-Keep grouping for a match used as an operand or argument. Binding blocks admit a sequence of local
-declarations, as used in the revision 1 examples.
-
-```text
-let choose : bool -> u32 :=
-  | enabled -> match enabled with
-    | true  -> 65
-    | false -> 66
-```
-
-## Byte literals in revision 3
-
-The expression `bytes "abc"` produces a fresh mutable three-byte region on
-each evaluation. Empty regions are allowed. Between double quotes use
-printable ASCII, escaping double quotes and backslashes with a backslash.
-The escapes \n, \r and \t denote LF, CR and tab. The escape \xHH accepts
-exactly two hexadecimal digits of either case and can represent any byte.
-Comment markers inside the quotes are data. Raw line breaks are invalid.
-
-## Flat products in revision 4
-
-In types, patterns and expressions, (a, b, c) abbreviates (a, (b, c)).
-An explicit pair on the left stays grouped. Evaluation proceeds left to
-right. A final binding can capture the entire remaining product. The
-62-word frame limit still applies. Revision 3 source remains accepted.
-
-## Ordered scalar matches in revision 5
-
-Match a u32 against distinct decimal literals or guarded wildcards.
-End the list with an unguarded wildcard. A bool may also use a sequence
-of guarded wildcards followed by the fallback. The word when is reserved.
-Evaluate the subject once, then guards in source order until a match.
-All branch results must have the same type.
-
-## Local patterns in revision 6
-
-Local bindings accept the same product patterns as function arguments.
-The annotation applies to the complete initializer, including wildcard
-positions. The compiler checks nominal identity and product structure
-before introducing any of the names.
-
-~~~lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-
-let example : (u32, bool) -> u32 :=
-  | input -> (
-    let (n, ready) : (u32, bool) := input;
-    match ready with
-      | true  -> n
-      | false -> 0
-  )
-~~~
-
-The initializer evaluates once. Naming a field twice and referring to a new name from
-its initializer are errors.
-
-## Guarded literals in revision 6
-
-A numeric pattern may have a boolean guard. Only a matching literal
-evaluates its guard. A false result continues with the next arm, keeping
-the original subject. A later arm may match the same literal unless a
-previous unguarded arm has already handled it. The last arm has no guard
-and takes any number: it is `_`, or a name that stands for the number. A
-name can have a guard too, and then stands for the number in it.
+- **Revision 1 to 2**: Outer `match` parentheses may be omitted in function bodies, arms,
+  local initializers, and final expressions of binding blocks (keep parentheses as operands
+  or arguments). Boolean matches consume 2 distinct arms; nominal matches consume one arm
+  per variant (or end in `_`), delimiting inner matches. Binding blocks admit sequential
+  local declarations (e.g. `let choose : bool -> u32 := | enabled -> match enabled with | true -> 65 | false -> 66`).
+- **Flat products (revision 4)**: `(a, b, c)` abbreviates `(a, (b, c))` in types,
+  patterns, and expressions; explicit left pairs stay grouped. Evaluation is left to right;
+  a final binding captures the remaining product. The `62`-word frame limit still applies.
+  Revision 3 sources remain accepted.
+- **Ordered scalar matches (revision 5)**: Match `u32` against distinct decimal literals
+  or guarded wildcards ending in an unguarded wildcard (`bool` also admits guarded
+  wildcards plus fallback). `when` is reserved. Subject evaluates once, guards in source
+  order; all arms share one type.
+- **Local patterns (revision 6)**: `let` accepts product patterns with annotations on the
+  whole initializer (including wildcards), checking nominal identity and product structure
+  before binding. The initializer evaluates once; duplicate field names and self-references
+  are errors.
+- **Guarded literals (revision 6)**: Numeric patterns accept boolean guards evaluated only
+  on literal match; `false` continues with the same subject. Later arms may repeat a
+  literal unless an earlier unguarded arm handled it. The final arm is unguarded `_` or a
+  variable (which may also be guarded in earlier arms):
 
 ~~~lyren
 let env.core.bool.(bool)
@@ -250,30 +153,14 @@ let classify : (u32, bool) -> u32 :=
     | _             -> 3
 ~~~
 
+## Byte literals in revision 3
+
+`bytes "abc"` allocates a fresh mutable 3-byte region on each evaluation (empty regions
+allowed). Quotes hold printable ASCII; escape `"` and `\` with `\`, plus `\n` (LF), `\r`
+(CR), `\t` (tab), and `\xHH` (exactly two hex digits of either case for any byte). Comment
+markers inside quotes are data; raw line breaks are invalid.
+
 ## Uniform definitions in revision 7
-
-~~~lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
-
-let base := 33
-
-let double :=
-  | (x : u32) -> x + x
-
-let main :=
-  | (_ : u32) -> (
-    let result := double base;
-    write result
-  )
-~~~
-
-This program writes B. Each clause has one or more input groups. Comma-separated
-annotations form one product input. The compiler infers the result from
-the body and exposes it to later definitions. Calling a function before
-its result is available reports E28. Keep an explicit signature for
-recursion and forward calls. A name can also stand for
-[a computed value](#computed-values). Local bindings evaluate once.
 
 ~~~lyren
 let env.core.num.(u32)
@@ -285,48 +172,38 @@ let post_id := new u32
 
 let uid     := user_id
 
-let raw :=
+let raw     :=
   | (user_id n : uid) -> n
 
-let main :=
+let main    :=
   | (_ : u32) -> write (raw (uid 65))
 ~~~
 
-The program writes A. Each new declaration has its own identity. The
-alias uid shares the identity of user_id. Construction checks the exact
-representation and a wrapper pattern explicitly exposes it. Substituting
-post_id for uid at the call or passing a bare 65 fails with E11. Neither
-operation emits instructions beyond those for the representation itself.
-In other positions new remains an ordinary identifier.
+This writes `A`. Clauses have one or more input groups; comma-separated annotations form
+one product input. Result types are inferred from the body and exposed to later
+definitions (calling before inference reports E28; use explicit signatures for recursion
+and forward calls). Names can also bind [computed values](#computed-values); locals
+evaluate once.
 
-A name on the right of a top-level alias must denote a type. Define the
-type before the alias. The existing parenthesized sum declaration retains
-its meaning. Declare only functions in a package export list.
-
-Revision 6 compiler sources translate unchanged. Revision 7 adds forms
-that revision 6 rejected. C0 accepts this common superset in standalone
-files and in packages alike. No configuration names a revision, so none
-can select a separate legacy parser.
+Each `new` declaration creates a distinct nominal identity (`uid` aliases `user_id`'s
+identity). Construction checks exact representation and wrapper patterns expose it; passing
+`post_id` or bare `65` for `uid` is E11. Neither emits extra instructions. `new` is an
+ordinary identifier elsewhere. Top-level type aliases require a previously defined type on
+the RHS. Parenthesized sum declarations are unchanged; package export lists declare only
+functions. Revision 6 sources translate unchanged; C0 accepts the common superset in
+standalone files and packages with no revision flag or legacy parser.
 
 ### Explicit clause results
 
-~~~lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-
-let choose :=
-  | (ok : bool, value : u32) : u32 -> match ok with
-    | true  -> value
-    | false -> 0
-~~~
-
-The colon after the parameter group fixes the result of the whole clause.
-Every branch must agree. This check performs no conversion. The compiler
-collects annotated results before checking bodies, so the same spelling
-supports forward calls and mutual recursion. Omit the annotation when the
-body determines the result before its first use.
+A `: type` after the parameter group fixes the clause's result type without conversions;
+all branches must agree. Annotated results are collected before checking bodies, enabling
+forward calls and mutual recursion (`| (ok : bool, value : u32) : u32 -> ...`).
 
 ### Functions of several inputs
+
+A signature places `->` after each input and the clause gives each a pattern (prefer this
+over typed groups like `| (span (low, high) : span) (step n : u32) : u32 -> ...`; both
+dialects read the signature form and emit the same image):
 
 ~~~lyren
 let env.core.num.(u32)
@@ -341,15 +218,14 @@ let main : () -> u32 :=
   | () -> write (inside (span (65, 91)) 1 27)
 ~~~
 
-This program writes B. A signature has an arrow behind each input, and the clause gives
-each one a pattern, as in the full dialect. It means the same as a clause that writes the
-type of each input, `| (span (low, high) : span) (step n : u32) : u32 -> …`, and gives the
-same image. Prefer the signature: it shows the type in one place, and it is the form that
-both dialects read. The name of a wrapper with its pattern stands in parentheses. A
-pattern that leaves values out, such as 0, is E50 where a function has several inputs, so
-name the input and match it in the body.
+This writes `B`. Parenthesize wrapper patterns with payloads. A refutable pattern (such as
+`0`) in a multi-input function is E50; bind the input and `match` it in the body.
 
 ### Clauses that name a shape
+
+When a typed function's first row starts with a numeral, boolean, variant, or list, its
+rows act as `match` arms on the input (`_` or a numeric name may close them; a name where
+a variant is expected is E24):
 
 ~~~lyren
 let env.core.num.(u32)
@@ -372,182 +248,60 @@ let main :=
   | (_ : u32) -> write (total [circle 60, small])
 ~~~
 
-The program writes A. The rows of a function with a written type are the arms
-of a match on its input when the first one starts with a number, a Boolean, a
-variant or a list. The last row can be `_` for all that no row names, or a name
-for a number. A name in place of a variant is E24, as it can be a typing error.
-
-A name whose rows take [several types](../../../compiler/clauses/) has no single
-signature. Such a definition with `:=` writes the type of its input in the rows,
-and its rows can name variants and lists as well as numbers and Booleans. A variant of a
-type above needs no type, and a list, a name or `_` takes the type of the rows
-above. There a name or `_` can stand for all remaining variants. A type without
-a row for each variant is E53, a second row for one is E25 and a row after the
-others cover the type is E54. See [static clauses](../../../compiler/clauses/)
-for rows of several types.
+This writes `A`. Definitions whose rows accept [several types](../../../compiler/clauses/)
+omit a single signature and type each row's input. A previously declared variant needs no
+type; a list, name, or `_` takes the prior rows' type and may cover remaining variants.
+Missing variants are E53, duplicate variants E25, and rows after full coverage E54 (see
+[static clauses](../../../compiler/clauses/)).
 
 ### Currying and products
 
-~~~lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
-
-let add :=
-  | (x y : u32) : u32 -> x + y
-
-let main :=
-  | (_ : u32) -> (
-    let inc := add 1;
-    write (inc 64)
-  )
-~~~
-
-The grouped names mean the same as `(x : u32) (y : u32)`.
-The type of add is `u32 -> u32 -> u32` and inc has type `u32 -> u32`.
-In contrast, `(x : u32, y : u32)` accepts one product, as in `add (1, 64)`.
-No automatic packing changes one form into the other.
-
-S0 accepts direct calls and partially applied prefixes held in a local
-binding. It evaluates the supplied arguments once, left to right, and
-keeps them in the frame. A later application can bind another prefix.
-A fully applied call needs no intermediate closure. Returning a prefix,
-storing it in a data structure or passing it as an argument is outside
-this executable subset.
+`(x y : u32)` equals `(x : u32) (y : u32)` (type `u32 -> u32 -> u32`), whereas
+`(x : u32, y : u32)` takes one product; no automatic packing occurs. S0 supports direct
+calls and partially applied prefixes bound to locals (`let inc := add 1; write (inc 64)`),
+evaluating supplied arguments once left-to-right in the frame without closures for full
+calls. Returning, storing, or passing prefixes as arguments is outside this subset.
 
 ### Computed values
 
-~~~lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
+A top-level name may bind any expression (call, constructor, product, match, block),
+evaluated at each use (two byte-literal uses yield two regions; values should be
+effect-free). A bare literal costs one instruction; any other value costs a call.
 
-let base   := 64
-
-let letter := base + 1
-
-let add :=
-  | (x y : u32) : u32 -> x + y
-
-let inc := add 1
-
-let limit : u32 := 3
-
-let chosen := match limit with
-  | 3 -> letter
-  | _ -> 90
-
-let main :=
-  | (_ : u32) -> write (inc chosen)
-~~~
-
-The program writes B. A top-level name stands for the value of any
-expression: a call, a constructor with its payload, a product, a match or a
-block. C0 evaluates the expression at each use, so two uses of a byte literal
-have two regions, and a value should be free of effects. A literal alone
-costs one instruction. Any other value costs a call.
-
-Like the result of a function, the type of a value is known below its
-declaration. Write it, as in `let limit : u32 := 3`, to use the value above.
-A use that comes too early is E28 at the name. A value that needs itself,
-also through other values or defaults, is E29 at a name that closes the cycle.
-A cycle through a function is not checked and does not end. An expression of another type than the written one is E11. A value can
-hold the prefix of a call, as `inc` does, unless its type is written.
-
-A name alone on the right is an alias when it names a type, and otherwise a
-value, which must be declared above. The same holds for a name alone in
-brackets. A name that nothing declares yet is taken for a type and gives E13.
-Nothing at all on the right is E27.
+Inferred value types are visible below their declaration; annotate (`let limit : u32 := 3`)
+for forward use. Too-early use is E28; dependency cycles (including through defaults) are
+E29 at the closing name (cycles through functions are unchecked and diverge). Type
+mismatch is E11. A value may hold a call prefix (`let inc := add 1`) only if unannotated.
+A lone RHS name (or one in brackets) is a type alias if it names a type, else an earlier
+value; an undeclared name is treated as a type (E13). An empty RHS is E27.
 
 ### Unit and sequences
 
-`()` is a type and its only value. It takes no space. A function gives `()`
-when it only acts, and has it as its input when it needs nothing.
+`()` is a zero-size type and its sole value, used for action-only results or empty inputs.
+`a; b` executes `a` then `b` (like `let () := a; b`); any non-`()` step before `;` is E64
+at its first token (bind or drop with `let _ :=`, including for `write` and `put`). A
+group evaluates to its last expression, or `()` if followed by `;` (e.g. `(a; b;)`).
 
-~~~lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
-
-let line :=
-  | (a b : u32) -> (
-    let _ := write a;
-    let _ := write b;
-    ()
-  )
-
-let greet :=
-  | () -> (
-    line 72 73;
-    line 33 10
-  )
-
-let count :=
-  | (n : u32) : () -> (
-    match n with
-      | 0 -> ()
-      | _ -> count (n - 1);
-    line (48 + n) 10
-  )
-
-let main :=
-  | (_ : u32) -> (
-    greet ();
-    count 2;
-    write 46
-  )
-~~~
-
-This prints `HI!`, the lines 0, 1 and 2 and a full stop. `a; b` runs `a` and
-then `b`, as `let () := a; b` does. So each step before a semicolon has type
-`()`. A step of another type is E64 at its first token: bind its value, or
-write `let _ :=` in front to drop it on purpose. This holds for `write` and
-`put` too, which return the byte. The group has the value of its last
-expression. A semicolon behind that expression gives `()` instead, as in
-`(a; b;)`.
-
-A semicolon also ends the last arm of a match, so a match is a step without
-parentheses of its own. A comma does not follow a semicolon in the same group.
-`(a; b, c)` is E10 at the comma. [Blocks](blocks.md) spell a sequence without
-these signs, one step on each line.
-
-The pattern `()` takes a value of this type and binds nothing. It is E11 for
-any other type. After a constructor whose payload has labels, `shape ()` still
-means that every field takes its [default](#default-values-of-fields).
+`;` also terminates the final arm of a `match`, so a `match` step needs no parentheses. A
+comma after `;` in the same group (e.g. `(a; b, c)`) is E10 at the comma.
+[Blocks](blocks.md) spell sequences one step per line without these delimiters. Pattern
+`()` matches only `()` (E11 otherwise); after a labeled-payload constructor, `shape ()`
+still applies all [defaults](#default-values-of-fields).
 
 ### Labeled products
 
-~~~lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
+Labels (`x : u32` in types, `x := 60` in expressions and patterns) are part of the type:
+`(x : u32, y : u32)`, `(y : u32, x : u32)`, and `(u32, u32)` are distinct with no
+conversion. Fields appear in declared order; duplicate labels are E15 at first occurrence.
 
-let point := new (x : u32, y : u32)
-
-let across :=
-  | (point (x := left, y := right) : point) : u32 -> left + right
-
-let main :=
-  | (_ : u32) -> write (across (point (x := 60, y := 6)))
-~~~
-
-The program writes B. In a type `x : u32` labels a component, and `x := 60`
-gives it a value or, in a pattern, matches it. Labels belong to the type:
-`(x : u32, y : u32)`, `(y : u32, x : u32)` and `(u32, u32)` are three types,
-and none converts to another. Write the fields in the order of the type. A
-repeated label is E15 at its first place, in a type and in a product that
-stands alone.
-
-A wrapper or a constructor knows the fields of its payload, so it checks each
-one where it is written: a missing, unknown, repeated or misplaced field is
-E12 at the token that stands in its place, and a value of another type is E11
-at its first token. In a pattern a wrong label is E12 at the label, and a
-pattern that ends before the last field is E10. A pattern that ends in `..`
-passes over the components that it does not name, as in
-`point (y := row, ..)`. The others keep their order.
-
-A single field needs its comma, as in `(x := 1,)`, except in the payload that
-a wrapper or a constructor takes. A comma may follow the last labeled field
-of any product. A label shares no scope with other
-names, so `(x := x,)` reads the local `x` and a field can have the name of its
-own type. Constructors take labeled products too. The labels leave no trace
-in the image, which is the one that the positional product gives.
+Wrappers and constructors validate payload fields at each position: missing, unknown,
+repeated, or misplaced fields are E12 at the offending token; type mismatches are E11 at
+the value's first token. In patterns, wrong labels are E12, omitted trailing fields are
+E10, and trailing `..` skips unnamed fields while preserving order (e.g.
+`point (y := row, ..)`). Single-field products require a trailing comma `(x := 1,)` except
+as a wrapper/constructor payload; trailing commas are optional elsewhere. Labels occupy a
+separate namespace (so `(x := x,)` reads local `x` and fields may match type names) and
+leave no trace in the compiled image.
 
 ### Default values of fields
 
@@ -555,82 +309,48 @@ in the image, which is the one that the positional product gives.
 let env.core.num.(u32)
 let env.s0.io.(write)
 
-let shape := new (
-  wide : u32 := 60,
-  tall : u32 := 3 + low,
-)
+let shape := new (wide : u32 := 60, tall : u32 := 3 + low,)
 
-let low := 3
+let low   := 3
 
-let area :=
+let area  :=
   | (shape (wide := w, tall := t) : shape) : u32 -> w + t
 
-let main :=
+let main  :=
   | (_ : u32) -> (
     let _ := write (area (shape ()));
     write (area (shape (tall := 7)))
   )
 ~~~
 
-The program writes BC. A labeled field of a wrapper or of a constructor's
-payload can have a default, `label : type := value`. A construction can leave
-out such a field, and `shape ()` leaves out all of them. A field without a
-default is required.
-
-A default is a computed value of the field's type. It sees the declarations
-of the unit but no local of the place that leaves the field out. C0 evaluates
-it at each such place, in the order of the fields. A default of another type
-is E11 at its first token, also when no construction uses it. The defaults
-belong to the wrapper or the constructor, not to the type of its payload. So
-a default is E10 at its `:=` in the type of an input, in a product inside a
-payload and at a component without a label. A payload that is not written out
-there, as in `shape both`, has all its fields.
+This writes `BC`. Labeled fields of wrappers and constructor payloads accept defaults
+(`label : type := value`); omitting them uses the default (`shape ()` omits all), while
+fields without defaults are required. Defaults are computed values seeing unit
+declarations (never call-site locals), evaluated at each omission in field order. Wrong
+default types are E11 even when unused. Defaults belong only to the wrapper or constructor
+(E10 at `:=` in input types, nested products, or unlabeled components); non-literal
+payloads (`shape both`) supply all fields.
 
 ### Lists
 
-~~~lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
+`[t]` is an immutable homogeneous list type (`[a, b]`, optional trailing comma; `[a, b, ..rest]`
+with no trailing comma). Element type mismatches are E11; elements evaluate left to right.
+List matches require one `[]` arm and one `[x, ..rest]` arm (in either order) with
+irrefutable subpatterns; duplicate arms are E25 at `[`, wrong kinds E18, missing arms E10
+after the first arm.
 
-let sum :=
-  | (items : [u32]) : u32 -> match items with
-    | []          -> 0
-    | [x, ..rest] -> x + sum rest
-
-let main :=
-  | (_ : u32) -> write (sum [30, 30, 6])
-~~~
-
-The program writes B. `[t]` is the type of lists with items of type `t`, and
-`[a, b]` is a list with its items in order. A comma may follow the last one.
-All items have the same type. An item of another type is E11 at its first
-token. C0 evaluates the items from left to right. A list is immutable. A last
-`..rest` continues with the items of the list `rest`, as in `[a, b, ..rest]`.
-No comma follows it.
-
-A match on a list has one arm for `[]` and one for `[x, ..rest]`, in any order.
-The second one matches the first item and the list of the others. Both places
-take any pattern that always matches, such as `_`, a name or the pattern of a
-product. A second arm of the same form is E25 at its bracket, an arm of
-another kind is E18 and a missing arm is E10 at the token after the first.
-
-The empty list is a value of every list type. Where nothing gives it one, as
-in `let none := []`, it stays without an item type and still joins any list,
-also inside a product. So the arms of a match can give `[]` and `[1]`. The
-rows of a group of clauses compare with the first row, so write their result
-type when that row gives `[]`.
-
-A list takes two words. Each item is an arena record of its own words and two
-more, so a type can hold a list of itself, as in `node [tree]` for a sum `tree`
-or `after : [task]` for a wrapper `task := new (...)`. A wrapper that names
-itself elsewhere would have no finite size and is E13 at the name. An item has
-at most 60 words.
+`[]` inhabits every list type and stays polymorphic when unconstrained (`let none := []`),
+joining any list including inside products. Annotate a clause group's result type when its
+first row returns `[]`. A list occupies `2` words; each element is an arena record of item
+words plus `2` (up to `60` words per item), enabling self-referential types via lists
+(`node [tree]`, `after : [task]`). Direct self-reference in a wrapper has infinite size
+(E13).
 
 ### Modules and imports
 
-A file imports each name that it uses and does not declare, as in
-`let env.lib.arith.(double)` and `let env.s0.io.(write)`. [Modules and
-imports](modules.md) has the rules and the modules of the words above.
+Files import every used name they do not declare (e.g. `let env.lib.arith.(double)`,
+`let env.s0.io.(write)`). See [Modules and imports](modules.md) for rules and standard
+modules.
 
 ### Pipelines and operator precedence
 
@@ -641,26 +361,20 @@ let env.s0.io.(write)
 let scale :=
   | (factor x : u32) : u32 -> factor * x
 
-let main :=
+let main  :=
   | (_ : u32) -> (
     let area := 2 + 3 * 21;
-    area - 10 - 22
-      |> scale 2
-      |> write
+    area - 10 - 22 |> scale 2 |> write
   )
 ~~~
 
-The program writes B. `x |> f a` evaluates `x`, then `a`, and calls `f a x`:
-the left value is the last input of the stage on its right. A stage is a
-function, a constructor, a primitive or a local prefix with the inputs
-before the last. A stage that leaves no input for the value is E11, and
-one that needs a further input is E21. Pipes group from the left and bind loosest, so
-`1 + 2 |> scale 2` is `scale 2 (1 + 2)`. Group a pipeline to use it as an
-operand or an input.
+This writes `B`. `x |> f a` evaluates `x`, then `a`, and calls `f a x` (passing the left
+value as the final argument to a function, constructor, primitive, or local prefix). A
+stage with no remaining input is E11; one needing further inputs is E21. Pipes associate
+left and bind loosest (`1 + 2 |> scale 2` is `scale 2 (1 + 2)`); parenthesize pipelines
+used as operands or inputs.
 
-Application binds tighter than every operator. Then `*`, `/` and `%` bind
-tighter than `+` and `-`, and those tighter than `=` and `<`. Operators of
-one level group from the left, as `a - b - c` is `(a - b) - c`. A comparison
-returns bool, which no operator takes, so comparisons do not chain. The
-next dialect reads these forms alike. A source that was accepted before
-keeps its meaning and its image.
+Precedence from tightest to loosest: application, then `*` `/` `%`, then `+` `-`, then `=`
+`<`, then `|>`. Each level associates left (`a - b - c` is `(a - b) - c`). Comparisons
+return `bool` and do not chain. The next dialect parses these identically; previously
+accepted sources retain their meaning and compiled image.
