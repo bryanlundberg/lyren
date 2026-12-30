@@ -112,7 +112,9 @@ the prefix and the input that receives it, by their binding identities.
   [the skipped and repeated calls](../.x/tests/inference/usage/prefixes.lyr).
 - This check follows adjacent steps with simple arguments such as locals,
   numerals and arrays of them. A callback may take an element at a known
-  in-bounds index. Guards, intervening computations and arguments that
+  in-bounds index. Parentheses around the match subject, an array element,
+  the array name or its index preserve the same check (INF.USE.047–048).
+  Guards, intervening computations and arguments that
   could leave early still need a proof of use. Passing the linear state
   explicitly lets the checker follow it in the body (INF.USE.029–031).
 
