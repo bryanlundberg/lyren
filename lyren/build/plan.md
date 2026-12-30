@@ -65,6 +65,14 @@ a matching prefix up to the owner table counts. The planner still gets the
 machine names from [targets.lyr](targets.lyr) and distinguishes a linker
 after `x64_linux` by the tab that follows it.
 
+The first request for a profile saves its backend code and the position
+of that delimiter in the tag and owner tables at the backend offset.
+That offset is inside a profile row, past its three owner words. Requests
+can share both values even when they select different targets. A suite
+still chooses its marker per request. Unrequested profiles do not trigger
+backend diagnostics. [Suite 9](../../tests/compiler/workspace/plan.lyr)
+repeats a linker profile around other plans and checks its arguments twice.
+
 The [full-dialect path scanner](visits/visits.lyr) reads the member, source
 and variant directory fields directly in the graph buffer. It stops at the
 first invalid segment or the field delimiter. A delimiter must lie inside the

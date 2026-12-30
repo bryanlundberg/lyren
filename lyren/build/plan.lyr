@@ -272,7 +272,7 @@ let select_profile : bytes -> u32 -> u32 :=
     | 0   -> no_profile b name
     | row -> (
       let mode := value b row;
-      let _    := mode_at b mode;
+      let _    := index_backend b mode;
       match load b (place_slot row) with
         | 0 -> mode
         | _ -> two_profiles b name
@@ -282,19 +282,22 @@ let select_profile : bytes -> u32 -> u32 :=
 let {super} value : bytes -> u32 -> u32 :=
   | b p -> load b (owner_table + p * 4 + 8)
 
-// x64_linux selects E (an ELF) without a linker and D with one. With Coda it
-// selects X, aarch64_macos selects A, native P in place of N, wasip1 V in place
-// of 1, wasip2 C in place of 2 and wasip3 G in place of 3.
-let mode_at : bytes -> u32 -> u32 :=
-  | b mode -> match visits.mode_code b mode with
-    | 0 when visits.word_is b mode (target_name aarch64_macos) -> 77
-    | 0 when visits.word_is b mode (target_name x64_linux)     -> (
-      match get (b, stop b mode) with
-        | 9 -> 68
-        | _ -> 69
+// A backend starts inside a profile row, beyond the three owner words
+// at its head. No row starts here. Keep its selector and delimiter at
+// this offset for all requests that name the same profile.
+let index_backend : bytes -> u32 -> u32 :=
+  | b p -> match get (b, tag_table + p) with
+    | 0 -> (
+      let (code, end) := visits.backend b p
+        (target_name aarch64_macos) (target_name x64_linux);
+      match code with
+        | 0 -> no_backend b p
+        | _ -> (
+          let _ := put (b, tag_table + p, code);
+          store b (owner_table + p * 4) end
+        )
     )
-    | 0    -> no_backend b mode
-    | code -> code
+    | _ -> 0
 
 // The end of a kind, a name or a path, which holds no space. Only the
 // arguments of a program do, and those are copied whole.
@@ -508,7 +511,7 @@ let answers : bytes -> u32 -> u32 -> u32 :=
 // still returns just paths.
 let emit_mode : bytes -> u32 -> u32 -> bool -> u32 :=
   | b name root rich -> (
-    let mode := mode_at b name;
+    let mode := get (b, tag_table + name);
     match kind (b, root) with
       | 5 -> (
         let _ := check rich malformed;
@@ -527,7 +530,7 @@ let emit_mode : bytes -> u32 -> u32 -> bool -> u32 :=
         let _ := match root with
           | _ when visits.word_is b root "suite" -> suite_selector b root mode rich
           | _                                    -> write mode;
-        let end := stop b name;
+        let end := load b (owner_table + name * 4);
         let _   := match get (b, end) with
           | 9 -> rest (b, end + 1)
           | _ -> 0;
@@ -535,18 +538,11 @@ let emit_mode : bytes -> u32 -> u32 -> bool -> u32 :=
       )
   )
 
-// Rich native plans retain both the host or target selector and the suite marker.
-// Bare requests keep the B0 suite marker T for b0, native and native_optimized.
 let suite_selector : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b root mode rich -> match mode with
-    | 66           -> write 84
-    | 78 when rich -> (let _ := write 78; write 84)
-    | 78           -> write 84
-    | 80 when rich -> (let _ := write 80; write 84)
-    | 80           -> write 84
-    | 88 when rich -> (let _ := write 88; write 84)
-    | 65 when rich -> (let _ := write 65; write 84)
-    | _            -> suite_mode b root
+  | b root mode rich -> match visits.suite mode rich with
+    | visits.plain_suite    -> write 84
+    | visits.selected_suite -> (let _ := write mode; write 84)
+    | visits.invalid_suite  -> suite_mode b root
 
 let api_marker : bytes -> u32 :=
   | b -> (
