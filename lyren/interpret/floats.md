@@ -67,6 +67,11 @@ is the highest, and so does any operation on a NaN. Division by zero is no
 failure: `f64 1 / 0` is `inf`, `f64 1 / (-0.0)` is `-inf` and `f64 0 / 0` is
 `nan`.
 
+For formats up to binary64, [long division and square root](words/radix.lyr)
+share a trial subtraction with two-word integer division. Integer pairs start
+with the low word. The floating loops start with the high word and produce
+57 bits, setting the last bit if any remainder survives for rounding.
+
 For binary128 division, the [quotient](words/quotient.lyr) of the normalized
 significands lies between one half and two. Its first 116 bits include the
 units bit. Bit 117 records whether the remainder is nonzero. This lets
