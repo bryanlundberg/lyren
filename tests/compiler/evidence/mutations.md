@@ -250,7 +250,7 @@ Without the comparison of the parameters case 143 fails only at the
 declaration of `nil`. Several checks refuse case 146.
 
 [Record cases](../../../lyren/compiler/dependent/tests/cases.records.lyr) 31, 38, 50, 51,
-56, 57, 59, 60, 62 and 63 give K. Others exit 1 with [E38 or E39](damaged.lyr) and LF.
+56, 57, 59, 60 and 62–69 give K. Others exit 1 with [E38 or E39](damaged.lyr) and LF.
 
 | Byte | Evidence |
 | --- | --- |
@@ -297,10 +297,10 @@ declaration of `nil`. Several checks refuse case 146.
 | 55–56 | In the signature `t -> t`, change the key's first field as in 49 or leave it intact |
 | 57–59 | Under `g := f`, open `\| x -> f x` in a full arena. Add `f := g` for E39 at 49. With room the body must be `g x` |
 | 60–63 | Only a constant labeled tail fits in a full arena. With room, a type and a usage must each specialize to `p.0` |
+| 64–69 | Compare [arrows over one type parameter](usages.md#repeated-type-parameters) |
 
-Case 0 gives the k in `p k` a newer key. Substitution skips terms older
-than the key, so applying the rule `p k -> q k` at 0 would still ask for
-`p k`. Without the order check for newer parts this case gives K.
+In case 0, k is newer than `p k`. Without the order check, substitution at 0
+skips the older `p k` in `p k -> q k` and the probe gives K.
 
 Cases 32 and 33 give K if the kernel trusts opaque types too early, 34 and
 36 if it skips verification, and 37 if it trusts a mark from a previous check.

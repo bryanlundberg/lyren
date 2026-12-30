@@ -489,6 +489,37 @@ which gives E39@30. Byte 204 reverses byte 183 with enough room to open
 both bodies. The shared x is free on the left and bound on the right.
 The probe gives K only if conversion distinguishes the two clauses.
 
+### Repeated type parameters
+
+[Record case 64](../../../lyren/compiler/dependent/tests/cases.records.lyr)
+compares `forall (p : type 0) -> p -> p -> p` with a copy binding q in a
+full arena. The result must be equality. Cases 65–69 allow space to open
+the binders. Each expects inequality after one change to the copy.
+
+| Byte | Change |
+| --- | --- |
+| 65–66 | Use the free p in the last input or the result |
+| 67–68 | Give the last input braces or a written usage |
+| 69 | Give the last input the key q, capturing the result |
+
+For a larger check, start with these declarations.
+
+```lyren
+let step :=
+  | (a : type 0) (b : type 0) : type 0 -> (a -> b)
+
+let twice :=
+  | (g : type 0 -> type 0) (a : type 0) : type 0 -> g (g a)
+```
+
+Write `grow a` for eight nested applications of `twice` to `(step a)`.
+Expand it in `let left := forall (a : type 0) -> grow a (grow a a)`
+and `let right := forall (b : type 0) -> twice (grow b) b`. Both types
+take 512 inputs after the parameter. Append
+`let f0 := | (x : left) : right -> x` through `f159` in order.
+The D request must succeed. Replacing the final b in `right` with
+`bool` must give E38 at the returned x of `f0`.
+
 ### Nested function types
 
 Bytes 188–191 leave three records for a common variable and the two

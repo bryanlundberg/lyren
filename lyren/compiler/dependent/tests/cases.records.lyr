@@ -7,7 +7,7 @@ let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, node, second, store32, third)
-let env.package.dependent.substitution.(apply, subst)
+let env.package.dependent.substitution.(apply, convertible, subst)
 let env.package.dependent.syntax.(limb)
 let env.package.dependent.terms.(component_type, fresh, globals, level, universe)
 let env.package.dependent.tests.mutations.(copy_specimen)
@@ -51,6 +51,8 @@ let {super} copy_case : bytes -> u32 -> u32 :=
     | 50 -> copy_case b 48
     | 55 -> copy_specimen b "let t := bool let main : t -> t := | (x : t) -> x" 0 0
     | 56 -> copy_case b 55
+    | _ when 63 < id -> copy_specimen b
+        "let main := | (f : forall (p : type 0) -> p -> p -> p) -> f" 0 0
     | _ when 59 < id -> (
       let fields := match id with
         | 60 -> "a : type 0, x : nat, y : nat)) -> p.1.0"
@@ -96,6 +98,7 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
     | 50             -> 0
     | 55             -> change_repeated_key b (second b entry) 8
     | 56             -> 0
+    | _ when 63 < id -> compare_arrows b id (second b (first b entry))
     | _ when 59 < id -> project_tail b id (first b entry)
     | _ when 56 < id -> open_last b id (first b entry)
     | _ when 50 < id -> inferred_prefix b id (first_call b 65620)
@@ -104,6 +107,43 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
     | _ when 19 < id -> break_rule b id entry
     | _ when id < 7  -> change_number    b id entry
     | _              -> change_reference b id entry
+
+// Compare forall p -> p -> p -> p with a copy binding q. The same p
+// on the right is free. A later key that shadows q changes the result.
+let compare_arrows : bytes -> u32 -> u32 -> u32 :=
+  | b id left -> (
+    let p   := first b left;
+    let q   := fresh b;
+    let key := match id with
+      | 68 -> node b 1 0 0 (node b 2 0 0 0 0) 0
+      | 69 -> q
+      | _  -> fresh b;
+    let _ := arena.mark_braces b key (match id with
+      | 67 -> 1
+      | _  -> 0);
+    let input := match id with
+      | 65 -> p
+      | _  -> q;
+    let result := match id with
+      | 66 -> p
+      | _  -> q;
+    let tail  := node b 11 0 key input result;
+    let body  := node b 11 0 (fresh b) q tail;
+    let right := node b 11 0 q (second b left) body;
+    let save  := load32 b 20;
+    let _     := match id with
+      | 64 -> store32 b 20 (arena.blocks b)
+      | _  -> 0;
+    let same := convertible b left right;
+    let _    := store32 b 20 save;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when same    -> match id with
+        | 64 -> 0
+        | _  -> write 256
+      | _ when id = 64 -> write 256
+      | _              -> 0
+  )
 
 // The label y is a name, but an occurrence of a in its type or q in
 // its usage must become p.0. Only the constant tail fits without space.
