@@ -159,7 +159,8 @@ test('undo cache survives transfer and distinguishes equal-width edits', () => {
   assert.notDeepEqual(scan('get x'), scan('let x'))
 })
 
-test('Playground edits retain untouched DOM and recover from the plain-text fallback', () => {
+// The editor of the Playground on a small DOM, with the scanner in place of its worker.
+function playground(text) {
   class Node {
     constructor(value = '') { this.value = value; this.children = []; this.style = {} }
     get textContent() { return this.value + this.children.map(c => c.textContent).join('') }
@@ -189,18 +190,25 @@ test('Playground edits retain untouched DOM and recover from the plain-text fall
     }
   }
   const source = get('source'), marks = get('marks')
-  source.value = 'let a := 1\nlet b := 2\nlet c := 3\n'
+  source.value = text
   source.selectionStart = source.selectionEnd = 0
   const path = new URL('../public/playground/insight.js', import.meta.url)
   const script = readFileSync(path, 'utf8').replace(/^import .*$/gm, '')
     .replace('export function connect', 'function connect').replace('import.meta.url', '""')
   const createCard = () => ({ show() {}, hide() {}, leave() {} })
   const context = {
-    document, window: new Node(), Worker, LineIndex, createTokenizer, createCard
+    document, window: new Node(), Event, Worker, LineIndex, createTokenizer, createCard
   }
   runInNewContext(script, context)
-  const controls = context.connect({})
+  const controls = context.connect({ onEdit() {} })
   const edit = text => { source.value = text; controls.refresh() }
+  return { source, marks, requests, edit }
+}
+
+test('Playground edits retain untouched DOM and recover from the plain-text fallback', () => {
+  const { source, marks, requests, edit } = playground(
+    'let a := 1\nlet b := 2\nlet c := 3\n'
+  )
   requests.shift()()
   const first = marks.children[0], third = marks.children[2]
   edit('let a := 1\n// 琴\nlet c := 3\n')
@@ -215,4 +223,30 @@ test('Playground edits retain untouched DOM and recover from the plain-text fall
   edit('let x := 2')
   requests.shift()()
   assert.equal(marks.textContent, source.value)
+})
+
+test('Escape lets the next Tab leave the editor in either direction', () => {
+  const { source } = playground('  let a := 1')
+  source.focus = () => {}
+  source.selectionStart = source.selectionEnd = 5
+  source.setSelectionRange = (from, to) => {
+    source.selectionStart = from
+    source.selectionEnd = to
+  }
+  source.setRangeText = (text, from, to) => {
+    source.value = source.value.slice(0, from) + text + source.value.slice(to)
+  }
+  source.dispatchEvent = () => source.oninput()
+  // Whether the editor takes the last of these keys for itself.
+  const taken = (...keys) => keys.map(key => {
+    let held = false
+    source.onkeydown({ key, shiftKey: keys.includes('Shift'), preventDefault() { held = true } })
+    return held
+  }).at(-1)
+  assert.equal(taken('Escape', 'Tab'), false)
+  assert.equal(taken('Escape', 'Shift', 'Tab'), false)
+  assert.equal(source.value, '  let a := 1')
+  assert.equal(taken('Shift', 'Tab'), true)
+  assert.equal(source.value, 'let a := 1')
+  assert.equal(taken('Escape', 'a', 'Tab'), true)
 })
