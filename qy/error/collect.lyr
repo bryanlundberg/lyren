@@ -20,6 +20,10 @@ let env.package.files.(run_lyr, stop, write_text)
 
 let env.package.messages.(field, written)
 
+let env.deps.driver.native.records.(add_directory, initialize_driver, literal)
+let env.deps.driver.native.records.(make_directories)
+let env.deps.driver.native.system.(program_bytes)
+
 let env.std.num.digits.(decimal)
 
 let env.std.text.copy.(concat, join)
@@ -28,9 +32,10 @@ let env.std.text.split
 
 let main : u32 -> u32 :=
   | _ -> (
+    let _     := initialize_driver 0;
     let root  := round_root 0;
     let space := room 0;
-    let _     := new_directory space root;
+    let _     := new_directory root;
     let names := listed space;
     let cases := all_cases space root names [];
     let judge := read_text space "qy/error/prompts/judge.md";
@@ -45,23 +50,34 @@ let main : u32 -> u32 :=
     0
   )
 
-// An older round stays as it is, since its judges have read other packets.
-let new_directory : bytes -> bytes -> u32 :=
-  | space root -> (
-    let _ := run space ["/bin/mkdir", "-p", ".work/error-quality"];
-    let ended (status := status, text := text) := run space ["/bin/mkdir", root];
-    let _ := match status with
+// A child writes stdout and stderr under error-quality, so make it before
+// starting any child. Only the parent may already exist.
+let new_directory : bytes -> u32 :=
+  | root -> (
+    let _ := match make_directories (literal ".work/error-quality") with
       | 0 -> root
-      | _ -> stop (concat [text, "Give the round a name that is free.\n"]);
-    let made := [concat [root, "messages"], concat [root, "expected"]];
-    let _    := run space ["/bin/mkdir", ..made];
+      | _ -> stop "Cannot create .work/error-quality.\n";
+    let _ := fresh root;
+    let _ := fresh (concat [root, "messages"]);
+    let _ := fresh (concat [root, "expected"]);
     0
   )
 
+// An older round stays as it is, since its judges have read other packets.
+let fresh : bytes -> bytes :=
+  | path -> match 0 - add_directory (literal path) with
+    | 0  -> path
+    | 17 -> stop "Give the round a name that is free.\n"
+    | _  -> stop (concat ["Cannot create ", path, ".\n"])
+
 let listed : bytes -> [bytes] :=
   | space -> (
-    let ended (text := names, ..) := run space ["/bin/ls", cases_root];
-    split.lines names
+    let cmd := [program_bytes "ls", cases_root];
+    let ended (status := status, text := names) := run space cmd;
+    match status with
+      | 0 when size names = 0 -> [stop "No cases to collect.\n"]
+      | 0 -> split.lines names
+      | _ -> [stop (concat ["Cannot list ", cases_root, ".\n", names])]
   )
 
 // A case with all that a packet can show of it.

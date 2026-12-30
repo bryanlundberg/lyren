@@ -97,6 +97,31 @@ three minutes.
    It stops at the first score that is missing or is not 0, 1 or 2. Ask that judge again
    for the missing lines and do not fill them in yourself.
 
+### Check collection without starting a round
+
+The collector creates the output directories before starting its first
+child. It [resolves `ls`](../../lyren/build/native/README.md#programs-of-the-system)
+in the parent and stops if the cases cannot be listed or the list is
+empty. The following check uses the collector built above and an empty
+fixture directory. It reaches the missing source on the first invocation
+and refuses to reuse the round on the second.
+
+```bash
+(
+  set -eu
+  collect="$PWD/.work/error-quality/tools/collect"
+  scratch=$(mktemp -d "$PWD/.work/collect.XXXXXXXX")
+  cd "$scratch"
+  mkdir -p qy/error/cases/fixture
+  if "$collect" probe 2>first; then exit 1; fi
+  grep -Fx 'Cannot read qy/error/cases/fixture/main.lyr' first
+  test -d .work/error-quality/probe/expected
+  test -d .work/error-quality/probe/messages
+  if "$collect" probe 2>again; then exit 1; fi
+  grep -Fx 'Give the round a name that is free.' again
+)
+```
+
 ## Read the report
 
 - **Criteria.** *Same* counts the pairs of judges who gave the same score. *Beyond
