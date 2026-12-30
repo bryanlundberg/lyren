@@ -66,6 +66,8 @@ value ()
 | `any test xs`, `all test xs` | Whether some item passes, and whether none fails |
 | `least order xs` | The place of the least item, the first one of several, or `none`. `order \|> reversed` of [env.std.cmp](cmp.lyr) finds the greatest |
 | `take n xs`, `drop n xs` | The first `n` items, and all but these |
+| `take_exact n xs` | `some` of the first `n` items or `none` if too short |
+| `split_exact n xs` | `some (prefix, rest)` at the same cut or `none` |
 
 - The callbacks run from the first item to the last, each once, and their effects are
   those of the call. `position` and `any` stop at the first item that passes, and `all`
@@ -82,5 +84,32 @@ value ()
 of six numbers and to a [list](list.md) of the same ones, and
 [looks](../../../tests/next/slices/looks.lyr) shows where the functions stop. The
 [transcript](../../../tests/next/slices/transcript.txt) has both as native programs.
+
+## Reading a fixed header
+
+For a two-byte header, `take 2 xs` can still give one byte. Use
+`slice.take_exact 2 xs` to check once and pass the length to the reader.
+In [this extractor](../../../tests/next/slices/exact.lyr) the pattern
+`(header h)` binds a `slice u8 2`. Now `h[1]` is valid and
+[`h[2]` is rejected](../../../tests/next/slices/exact_past.lyr).
+A plain match on `slice.split_exact 2 xs` also gives the remaining slice.
+An exact fit leaves an empty remainder. A cut at zero succeeds even on
+empty input and leaves the whole input as the remainder.
+
+Both operations borrow their input. They allocate no storage for elements
+and copy none. The [original loan](../../../tests/next/slices/exact_loan.lyr)
+lasts while the result is in use. The size argument has type `nat`. A numeral
+gives the reader a fixed bound. A [named length](../../elaborate/slices.md)
+can also be passed on, but it might be zero. A plain `u32` is not a type index.
+
+The same pattern works for [division](../num/README.md). Match
+`check_divisor d` and pass the `divisor` from `nonzero k` to `div` as `k`.
+Handle `zero_divisor` separately. For a known length the
+[prelude operation](../../elaborate/slices.md#an-element-that-is-there)
+`slice.at i xs` uses `i : fin n` with `xs : slice a n`. For one read at
+a dynamic index, `slice.get` or this module's `at` already returns an optional
+loan. A conversion from a checked position to `fin n` would be useful for
+reusing one index across several slices of the same length. Neither read
+requires that extra operation.
 
 Not there yet: changing items in place, as sorting does.
