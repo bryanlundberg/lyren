@@ -62,3 +62,4 @@ ones in the evaluator and natively:
 | computation_move | MEM.OWN.371 in [repeats](../ownership/owners/repeats.lyr) |
 | computation_twice | MEM.OWN.372 there |
 | computation_escape | MEM.BORROW.157, 158 and 403 in [bodies](../ownership/borrows/bodies.lyr) |
+| computation_opaque | RUN.EVAL.088 to 090 in [returned clause values](../evaluation/terms/closures.lyr), with no heap request natively |
