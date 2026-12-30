@@ -1,0 +1,69 @@
+// A checked call of an overloaded declaration. The mark on its head
+// names the selected arrow, even for inputs with the same machine layout.
+// Keep the ordinary declaration and its other calls unchanged.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let selected_call :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f node decl argc at -> (
+    let ty     := marked_type b e (first_child b node);
+    let clause := selected_clause b e decl ty;
+    match true with
+      | _ when clause = 0 -> (unsupported e missing_clause_set at, 0, 0)
+      | _ when opposite (type_kind e ty = type_arrow) ->
+        (unsupported e missing_clause_set at, 0, 0)
+      | _ when coda_type_has_open e ty    -> (unsupported e missing_generic    at, 0, 0)
+      | _ when inst_arrows_take_fail e ty -> (unsupported e missing_clause_set at, 0, 0)
+      | _ -> (
+        let pats  := first_child b (first_child b clause);
+        let arity := coda_count_explicit b pats;
+        let sp    := load_word f inst_tmp_sp_off;
+        match true with
+          | _ when opposite (arity = argc) ->
+            (unsupported e missing_clause_set at, 0, 0)
+          | _ when opposite (sp < inst_tmp_depth_lim) ->
+            (unsupported e missing_generic at, 0, 0)
+          | _ -> (
+            let fr := inst_tmp_base + sp * inst_tmp_stride;
+            let _  := store_word f fr 0;
+            let _  := store_word f (fr + 4)  0;
+            let _  := store_word f (fr + 8)  0;
+            let _  := store_word f (fr + 12) ty;
+            let (id, arrow) := inst_intern e f decl fr ty at;
+            (id, arrow, arity)
+          )
+      )
+  )
+
+// Only one unguarded clause per candidate. A set with patterns sharing
+// a head needs a match. The row after each candidate records its first
+// clause, see tell_clause in ../elaborate/candidates.lyr.
+let selected_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e decl ty -> (
+    let list  := resolve e (declaration_type e decl);
+    let value := declaration_value e decl;
+    match type_kind e list = type_candidate with
+      | false -> 0
+      | true  -> selected_in b e list (first_child b value) ty 0
+  )
+
+let selected_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e list remaining ty found -> match true with
+    | _ when remaining = 0 -> match list with
+      | 0 -> found
+      | _ -> 0
+    | _ when list = 0 -> 0
+    | _ when opposite (type_kind e list = type_candidate) -> 0
+    | _ -> (
+      let row    := list + 16;
+      let picked := match true with
+        | _ when opposite (type_first e list = ty)   -> found
+        | _ when opposite (row < load_word e 12)     -> 0
+        | _ when 0 < load_word e row                 -> 0
+        | _ when opposite (type_second e row = list) -> 0
+        | _ when 0 < coda_clause_guard b (type_first e row) -> 0
+        | _                                                 -> type_first e row;
+      selected_in b e (type_second e list) (next_sibling b remaining) ty picked
+    )

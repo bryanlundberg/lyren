@@ -117,6 +117,9 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [`inst_interleaved`](instance_programs.txt) calls two functions at two
    types each, then repeats all four calls with new values. The answer is 36
    and [the instance check](frames.lyr) requires exactly four specializations.
+   [`inst_selected`](instance_programs.txt) passes one mutable vector to
+   the `u32`, `i32` and `u32` clauses in turn. The three calls must append
+   4, 5 and 6. The instance check requires exactly two specializations.
    [`inst_buckets`](instance_programs.txt) reads the last element of each
    array. The length triples (1, 1, 1) and (2, 1, 8) share a bucket because
    their base-32 values differ by 1,031. The third triple (1, 1, 8)

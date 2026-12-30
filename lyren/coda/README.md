@@ -239,6 +239,13 @@ all bits beyond the available magnitude must be zero.
 | Generic declarations & reachable-only lowering | Worklist-driven monomorphization from `main` (Program mode) or `{pub}`/`main` roots (Library mode); unreachable declarations are never instantiated or refused. Specializes type parameters, effect row parameters (`e`), compile-time `{n : nat}` index parameters, higher-order/known-callee fallible arguments (also a [partial application](partials.lyr)), and non-growing direct or mutual generic recursion (`gi_<k>`). Each instance gets its own call-graph node (`"room"`) and failure row. A module with such a declaration has the dispatchers `cl_apply` only and no references of P2. Exported `{pub}` generic functions, a type parameter that stands for a `mut` loan, a type of 1024 nodes or more, as repeated calls of a generic function make it, a type function that is not the outermost constructor of its result, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>` |
 | Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row). In Program mode also [`io`](host.md) |
 
+A fully applied call such as [`vec.fill`](../std/next/vec/fill.lyr) can
+[select one clause](selected.lyr) of an overloaded declaration. Each
+candidate must have one unguarded clause and the selected arrow must
+be closed. The instance key includes the arrow that the checker marked
+on the call head. Two heads with the same machine layout can have
+different bodies.
+
 Library mode exports the last file’s `{pub}` declarations and any `main`.
 [Core requests](../build/web/core.md#compiler-path) take public roots and
 add `host_buffer() -> (u32, u32)` for the byte offset and length.
