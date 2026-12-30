@@ -147,7 +147,11 @@ rebuilds tree-walk frames across supported suspension points:
   inputs/continuations,
   [EFF.HANDLE.859–866](../.x/tests/effects/handlers/meetings.lyr)). Answer clauses and
   post-`k` work can pause under outer handlers/providers/scopes
-  ([EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr)). Shared handlers
+  ([EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr)). Once a continuation
+  starts, its call owns the captures. It drops
+  [what remains](../../tests/compiler/execution/cases/waiting_box.lyr)
+  on return or [cancellation](../../tests/compiler/execution/cases/waiting_turn.lyr).
+  Shared handlers
   queue waiting requests with copyable inputs
   ([EFF.HANDLE.877–883](../.x/tests/effects/handlers/requests.lyr)) or a single
   [retained box](../elaborate/retained_inputs.lyr) (`share_answers` in
