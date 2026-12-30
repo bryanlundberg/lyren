@@ -211,7 +211,7 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     }
   })
 
-  test('a direct file call after a callback waits for its own result', async () => {
+  test('direct file calls after a callback each read their own reply', async () => {
     writeFileSync(file('directAfter.lyr'), `let env.core.(
   mem.(ref), num.(u32), result.(result), task.(async, future), text.(string),
 )
@@ -219,7 +219,7 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
 let main :=
   | () -> (
     let n := (future (next_frame 2)).await;
-    (n, take_text "hello.txt")
+    (n, take_text "hello.txt", take_text "missing", take_text "次")
   )
 
 let next_frame : u32 -> u32 / async, io
@@ -227,13 +227,14 @@ let next_frame : u32 -> u32 / async, io
 let take_text : ref string -> result string u32 / fs.read
 `)
     const imports = { next_frame: n => n + 1 }
-    const readFile = async path => new TextEncoder().encode(path)
+    const readFile = async path =>
+      path === 'missing' ? { errno: 2 } : new TextEncoder().encode(path)
     for (const workers of [false, true]) {
       const name = workers ? 'directParent' : 'directAfter'
       build(file('directAfter.lyr'), name, '--js', null, workers)
       const host = await import(pathToFileURL(file(name + '.js')))
       assert.equal(await host.run({ wasm: bytes(name), imports, readFile }),
-        'value (3, ok "hello.txt")\n')
+        'value (3, ok "hello.txt", err 2, ok "次")\n')
     }
   })
 

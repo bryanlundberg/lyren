@@ -48,6 +48,11 @@ async function previous(prefix, guest, hosts) {
   return { ...guest, wasm, run }
 }
 
+const textReplies = {
+  text: ['日', 'Ω🍏'],
+  'text-1k': ['a'.repeat(1024), '🍏'.repeat(256)],
+}
+
 async function sample({ guest, count, workers, limit, task }) {
   const { run, wasm, mode } = guest
   let calls = 0, active = 0, peak = 0
@@ -59,10 +64,13 @@ async function sample({ guest, count, workers, limit, task }) {
       return Number(n + 1 < count)
     } }
   }
-  if (task === 'text') {
+  const replies = textReplies[task]
+  if (replies) {
+    // Ten thousand KiB of replies exceed the shared instruction budget.
+    if (task === 'text-1k') options.fuel = 'per-poll'
     options.imports = { next_frame(n) {
       calls++
-      return n % 2 ? 'Ω🍏' : '日'
+      return replies[n % 2]
     } }
   }
   if (task === 'callbacks' || task === 'timers') {
@@ -93,9 +101,9 @@ async function sample({ guest, count, workers, limit, task }) {
     const ms = performance.now() - begin
     if (task === 'mutex') {
       assert.equal(value, 'value ((31, 2, 3), (31, 5, 6))\n')
-    } else if (task === 'text') {
+    } else if (replies) {
       assert.equal(calls, count)
-      assert.equal(value, 'value "Ω🍏"\n')
+      assert.equal(value, 'value "' + replies[(count - 1) % 2] + '"\n')
     } else if (task === 'batch') {
       assert.equal(calls, count)
       assert.equal(peak, 3)
@@ -156,14 +164,15 @@ try {
   if ((hosts || text) && !loop) {
     throw new Error('Expected a previous poll build after ' + process.argv[2])
   }
+  const textTasks = Object.keys(textReplies).map(task => [task, 10000])
   const texts = []
   for (const [prefix, guest] of [[loop, poll], [worker, parent]]) {
     const strings = await build('text', guest.mode)
     const limit = guest.mode === 'workers' ? 1 : undefined
-    texts.push({ guest: strings, task: 'text', count: 10000, workers: 0, limit })
+    texts.push({ guest: strings, workers: 0, limit })
     if (!prefix) continue
     if (text) {
-      pairs.push([await previous(prefix, strings, true), strings, [['text', 10000]]])
+      pairs.push([await previous(prefix, strings, true), strings, textTasks])
       continue
     }
     const baseline = await previous(prefix, guest, hosts)
@@ -204,7 +213,9 @@ try {
     if (stack) cases.push({ ...controls, guest: stack })
     await compare(cases)
   }
-  await compare(texts)
+  for (const [task, count] of textTasks) {
+    await compare(texts.map(host => ({ ...host, task, count })))
+  }
   for (const count of [1, 16]) {
     await compare([0, 1].map(limit =>
       ({ guest: scopes, task: 'scopes', count, limit, workers: limit })))

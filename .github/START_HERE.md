@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-The [text comparison](../.x/bench/wasm_async.md#utf-8-replies) against `9c38a1b54d` counted two UTF-8 destination buffers per host for 10,000 alternating replies. After `./x boot`, run `node --test tests/compiler/wasm/poll/poll.test.mjs`. Next, measure the cost of reading larger replies byte by byte. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+The [large reply comparison](../.x/bench/wasm_async.md#reading-large-replies) against `0fbc88af60` counted 30,000 request lookups for 10,000 replies of 1 KiB. After `./x boot`, run `node --test tests/compiler/wasm/poll/{binary,poll,stream}.test.mjs`. Next, measure the cost of forwarding byte reads on the Worker parent. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

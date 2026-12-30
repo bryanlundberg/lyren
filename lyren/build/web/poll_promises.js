@@ -47,7 +47,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   const jobs = new Map()
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  let call, winner, receive, notify, timer
+  let call, winner, selected, receive, notify, timer
   // The guest sends each name or argument one byte at a time. Reuse the
   // storage across calls, but never pass a view of it to a callback.
   let bytes = new Uint8Array(32), used = 0
@@ -178,6 +178,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   function release(id) {
     const job = jobs.get(id)
     jobs.delete(id)
+    if (selected === job) selected = undefined
     if (job.target) job.target.finish = undefined
     if (job.data && job.kind % 10 === 3) spareText = job.data
     // A consumed reply already left the queue when the guest selected it.
@@ -309,10 +310,12 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
         const job = jobs.get(a)
         job.consumed = true
         if ('error' in job) throw job.error
+        // Reading the status normally precedes a sequence of byte reads.
+        selected = job
         return job.status
       }
       case 19: {
-        const job = jobs.get(a)
+        const job = selected?.id === a ? selected : jobs.get(a)
         return b < job.status ? job.data[b] : 0
       }
       case 20: release(a); break

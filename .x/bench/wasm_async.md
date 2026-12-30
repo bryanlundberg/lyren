@@ -251,6 +251,40 @@ on both Node 24 and 26. The second input needs a larger buffer. Each JS
 host grew by 649 bytes. Wasm, declarations and the child script matched
 byte for byte.
 
+### Reading large replies
+
+The poll host remembers the request selected by the status read until
+another selection or release. It checks the ID before reading each byte
+and looks up a different request in the map. The guest can still change
+requests. In a separate run, counting `get` calls on the pending request
+map gave 10,270,000 before and 30,000 after for 10,000 replies of 1 KiB.
+
+Follow the [UTF-8 comparison](#utf-8-replies) and the
+[binary transfer recipe](#binary-transfers) with `0fbc88af60` as the
+trusted prior checkout. The `text-1k` rows alternate between 1,024 ASCII
+characters and 256 apples (`🍏`). Both hosts use
+[`fuel: 'per-poll'`](../../lyren/build/web/poll.md#long-running-loops)
+for this case because the default shared budget runs out before the end.
+The short `text` control and the 1 MiB binary copy keep the default.
+
+These are paired medians in milliseconds on the [same platform](#callbacks).
+The fourth pair repeated just the text comparison. No child started.
+
+| Host and workload | Previous | Updated |
+| --- | ---: | ---: |
+| Poll, 1 KiB | 148.220, 123.213, 120.818, 119.243 | 145.298, 113.671, 112.894, 109.546 |
+| Worker parent, 1 KiB | 190.858, 158.089, 153.929, 158.532 | 177.481, 147.398, 143.278, 144.034 |
+| Poll, short | 21.881, 20.402, 20.622, 20.264 | 21.878, 20.776, 21.022, 20.481 |
+| Worker parent, short | 28.107, 25.110, 24.587, 24.215 | 27.558, 24.776, 24.159, 24.021 |
+| Poll, binary | 19.919, 18.454, 19.764 | 18.750, 17.159, 18.959 |
+| Worker parent, binary | 28.460, 25.985, 27.058 | 27.226, 24.084, 25.404 |
+
+The long replies and binary copies were faster in each pair. The short
+poll control took up to 0.400 ms longer. The first long poll run had a
+wide spread, with the updated middle half spanning 134.828–184.372 ms.
+Each parent grew by 186 bytes. Wasm, declarations and the child script
+matched byte for byte.
+
 ### Waiting for the next reply
 
 When a poll waits for any reply with no timer and an empty queue, the
