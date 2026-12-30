@@ -1,7 +1,5 @@
-// A program that rests. While every task waits for a time, nothing of it is left on the
-// stack, so its host can let it go and call it once more when the time has come. The
-// machine keeps what the program needs then. Request S asks for such a program, see
-// main.lyr, and one that waits for no time is as with V.
+// Request S leaves the stack empty while every task waits for a timer or
+// a reply. The machine keeps what the next invocation needs, see main.lyr.
 //
 // The program of any other request waits in the turn of a task, see loops.lyr. Here all
 // scopes of main yield as those of a task do, see queues.lyr, so each round of the turns
@@ -20,6 +18,18 @@ let rests_register := wasm_workers_register + 4
 
 let asks_rest : bytes -> bool :=
   | g -> 0 < pause_register g rests_register
+
+// Keep the same bounded machine and stamped request handles as V when
+// talking to env.control. The timer-only machine uses the program layout.
+let rests_with_imports : bytes -> bool :=
+  | g -> match asks_rest g with
+    | false -> false
+    | true  -> load_word g generate_asks = 2
+
+let rest_layout : bytes -> bool :=
+  | g -> match rests_with_imports g with
+    | true  -> false
+    | false -> asks_rest g
 
 let rests : bytes -> bool :=
   | g -> match asks_rest g with
@@ -43,7 +53,14 @@ let open_main : bytes -> u32 :=
       let _ := emit_text g "    let m := alloc machine_size;\n";
       let _ := emit_text g "    let (s, v, w) := match loop_word m 3 with\n";
       let _ := emit_text g "      | 0 -> main_first m\n";
-      let _ := emit_text g "      | f -> resume m (f - 1) 0;\n";
+      let _ := match rests_with_imports g with
+        | false -> emit_text g "      | f -> resume m (f - 1) 0;\n"
+        | true  -> (
+          let _ := emit_text g "      | f -> (\n        let next := loop_next m ";
+          let _ := emit_text g "(loop_word m 0) 0;\n";
+          let _ := emit_text g "        let _ := resume_imports m next;\n";
+          emit_text g "        resume m (f - 1) 0\n      );\n"
+        );
       let _ := emit_text g "    let (outcome, result, second) := ";
       let _ := emit_text g "tasks_alone m s v w;\n";
       let _ := emit_text g "    match outcome with\n      | 3 -> 0\n";
@@ -75,22 +92,45 @@ let emit_tasks_alone : bytes -> u32 :=
 // A program without a request gives turns only, and it goes on.
 let emit_rest : bytes -> u32 :=
   | g -> (
-    let _ := emit_text g
+    let imports := rests_with_imports g;
+    let _       := emit_text g
       "\nlet loop_rest :=\n  | (m : bytes) (frame : u32) : u32 -> (\n";
     let _ := emit_text g
       "    let moved := loop_word m 4;\n    let _     := loop_put m 4 0;\n";
+    let _ := match imports with
+      | true  -> (
+        let _ := emit_text g "    match moved with\n      | 0 -> park_imports m frame ";
+        emit_text g "(loop_next m (loop_word m 0) 0)\n      | _ -> 0\n"
+      )
+      | false -> emit_timer_rest g;
+    let _ := emit_text g "  )\n\nlet loop_poll :=\n";
+    let _ := emit_text g
+      "  | (m : bytes) (request w : u32) : (u32, u32, u32) -> match w with\n";
+    let _ := emit_text g "    | 0 -> match loop_due m request with\n";
+    let _ := emit_text g "      | false -> (3, request, 0)\n      | true  -> (\n";
+    let _ := match imports with
+      | false -> 0
+      | true  -> (
+        let _ := emit_text g "        let (a, b, c) := driver_finish m request;\n";
+        emit_text g "        let _ := keep m 1 c;\n"
+      );
+    let _ := emit_text g "        let _ := loop_drop m request;\n";
+    let _ := match imports with
+      | false -> emit_text g "        (loop_moved m 0, 0, 0)\n      )\n    | _ -> (\n"
+      | true  -> (
+        let _ := emit_text g "        (loop_moved m 0, a, b)\n      )\n    | _ -> (\n";
+        emit_text g "      let _ := driver_cancel m request;\n"
+      );
+    emit_text g "      let _ := loop_drop m request;\n      (1, 0, 0)\n    )\n"
+  )
+
+let emit_timer_rest : bytes -> u32 :=
+  | g -> (
     let _ := emit_text g
       "    let next  := match moved with\n      | 0 -> loop_next m (loop_word m 0) 0\n";
     let _ := emit_text g "      | _ -> 0;\n    match next with\n      | 0 -> 0\n";
     let _ := emit_text g "      | _ -> (\n        let _ := driver_wait m ";
     let _ := emit_text g "(block_word m next 1) (block_word m next 2);\n";
     let _ := emit_text g "        let _ := loop_put m 3 (frame + 1);\n";
-    let _ := emit_text g "        1\n      )\n  )\n\nlet loop_poll :=\n";
-    let _ := emit_text g
-      "  | (m : bytes) (request w : u32) : (u32, u32, u32) -> match w with\n";
-    let _ := emit_text g "    | 0 -> match loop_due m request with\n";
-    let _ := emit_text g "      | false -> (3, request, 0)\n      | true  -> (\n";
-    let _ := emit_text g "        let _ := loop_drop m request;\n";
-    let _ := emit_text g "        (loop_moved m 0, 0, 0)\n      )\n    | _ -> (\n";
-    emit_text g "      let _ := loop_drop m request;\n      (1, 0, 0)\n    )\n"
+    emit_text g "        1\n      )\n"
   )

@@ -53,6 +53,30 @@ first global, and each `write` is a call of the host.
 If the module has a `room`, each call starts with all of it, since the last one has returned
 from every function.
 
+## Promise callbacks
+
+The Lyren driver uses a private `control` request for a [resting
+program](../../lyren/generate/turns.md#a-program-that-rests) with Promise
+imports. The module still exports only `poll`. It imports `env.control`
+and `env.write` with the same [operations](../../lyren/build/web/promises.md#control-operations)
+as the stacked implementation. Applications can use either generated JS
+or a custom host without selecting the emitter.
+
+The compiler and the runtime use the following internal encoding. A
+`read` opens a command and returns the previous reply. A `write` of 0
+signals failure and 2 closes a reply. Other commands have a byte for the
+operation and two little-endian words. Commands 253 and 254 transfer
+[byte runs](../../lyren/compiler/backends/wasm/README.md#poll-module).
+Ordinary output goes to `env.write`. Command 1 saves a wait. Only after
+`main` returns does the adapter call `control(1, seconds, nanos)`, renew
+the budget if the result is 1 and issue the next positive ticket.
+
+The driver lifts this program with `ES`, preserving `spend` for the
+[five-billion-instruction budget](../../lyren/build/web/poll.md#long-running-loops).
+The adapter requires `read`, `write` and `spend`. It answers
+`unsupported control` if any is absent. Direct file calls and worker
+builds can still wait within a function and use the stacked emitter.
+
 ## Refusals
 
 A module with imports is `unsupported import`. All others are those of [a

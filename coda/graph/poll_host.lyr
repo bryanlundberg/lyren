@@ -1,6 +1,6 @@
-// A module for a host that runs a program piece by piece. The line `poll` in front of the
-// module asks `compile_wasi` for it, see poll.md. It imports `env.wait` and `env.write` and
-// exports `poll`, which calls `main`:
+// A module for a host that runs a program piece by piece, see poll.md.
+// Both adapters export poll, which calls main. The globals after the
+// ordinary module globals for the timer adapter are
 //
 //   global 0   the ticket that the next call has to bring, or -1 while one runs, after the
 //              end and after a trap, as an i64
@@ -9,7 +9,9 @@
 //
 // A `write` behind one `read` belongs to the time to wait, and any other is output. So two
 // of them say that the program has failed. A module without `read` has only the first
-// global and writes to the host itself.
+// global and writes to the host itself. For control, global 1 holds the
+// outcome (0 done, 1 suspended, 2 failed), global 2 the two arguments.
+// Globals 3 to 5 hold the command, bytes left and result or stream index.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -22,13 +24,28 @@ let env.package.graph.binary.(get_global, get_local, set_global, trap_if)
 
 let env.package.graph.setting
 
-// How many globals of its own the module gets. They stand behind those of `setting`.
-let {pub} globals : bytes -> u32 :=
-  | b -> 1 + 2 * setting.has_read b
+let {pub} operation : u32 -> bytes :=
+  | control -> match control with
+    | 0 -> "wait"
+    | _ -> "control"
 
-let {pub} global_entries : bytes -> u32 -> u32 :=
-  | b to -> match setting.has_read b with
+// A control guest counts lifted B0 records, five billion to start.
+let {pub} allowance : bytes -> u32 -> u32 -> u32 :=
+  | b control at -> match control with
+    | 0 -> binary.signed b 4294967295 0 at
+    | _ -> binary.signed b 705032704  1 at
+
+let {pub} globals : bytes -> u32 -> u32 :=
+  | b control -> 1 + 2 * setting.has_read b + 3 * control
+
+let {pub} global_entries : bytes -> u32 -> u32 -> u32 :=
+  | b control to -> match setting.has_read b with
     | 0 -> wide_zero b to
+    | _ when control = 1 ->
+      wide_zero b to
+        |> binary.text b "\x7f\x01\x41\x00\x0b"
+        |> wide_zero b
+        |> binary.text b "\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b"
     | _ ->
       wide_zero b to
         |> binary.byte b 127
@@ -94,7 +111,7 @@ let {pub} write_body : bytes -> u32 -> u32 -> u32 :=
 
 // Each call gives `main` the whole room. The next ticket is one more than that of this call.
 let {pub} poll_body : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b host_wait main_fn to -> (
+  | b control main_fn to -> (
     let called :=
       binary.byte b 0 to
         |> get_local     b 0
@@ -110,7 +127,7 @@ let {pub} poll_body : bytes -> u32 -> u32 -> u32 -> u32 :=
         |> binary.number b main_fn;
     let answered := match setting.has_read b with
       | 0 -> literal b 0 called
-      | _ -> resting b host_wait called;
+      | _ -> resting b control called;
     binary.byte b 11 answered
   )
 
@@ -122,9 +139,9 @@ let full_room : bytes -> u32 -> u32 :=
         |> binary.signed b (cells.load4 b places.room) 0
         |> set_global    b 0
 
-// Without one `read` the answer is 0, or -1 after two of them.
+// Return 0 or -1 on completion or failure. Only status 1 suspends.
 let resting : bytes -> u32 -> u32 -> u32 :=
-  | b host_wait at ->
+  | b control at ->
     get_global b (asked b) at
       |> literal       b 1
       |> binary.byte   b 71
@@ -139,15 +156,7 @@ let resting : bytes -> u32 -> u32 -> u32 :=
       |> binary.byte   b 11
       |> literal       b 0
       |> set_global    b (asked b)
-      |> get_global    b (time b)
-      |> binary.byte   b 66
-      |> binary.byte   b 32
-      |> binary.byte   b 136
-      |> binary.byte   b 167
-      |> get_global    b (time b)
-      |> binary.byte   b 167
-      |> binary.byte   b 16
-      |> binary.number b host_wait
+      |> suspend       b control
       |> get_local     b 0
       |> literal       b 1
       |> binary.byte   b 106
@@ -156,3 +165,132 @@ let resting : bytes -> u32 -> u32 -> u32 :=
       |> binary.byte   b 173
       |> set_global    b (ticket b)
       |> get_local     b 0
+
+let low : bytes -> u32 -> u32 :=
+  | b at -> get_global b (time b) at |> binary.byte b 167
+
+let high : bytes -> u32 -> u32 :=
+  | b at -> get_global b (time b) at |> binary.text b "\x42\x20\x88\xa7"
+
+// The timer writes high byte first. Control packets are little endian.
+// Only control(1, seconds, nanos) can renew, after main has returned.
+let suspend : bytes -> u32 -> u32 -> u32 :=
+  | b control at -> match control with
+    | 0 -> high b at |> low b |> binary.text b "\x10\x00"
+    | _ ->
+      literal b 1 at
+        |> low b
+        |> high b
+        |> binary.text b "\x10\x00\x41\x01\x46\x04\x40\x42"
+        |> allowance b 1
+        |> set_global b (setting.has_room b)
+        |> binary.byte b 11
+        |> get_local b 0
+        |> binary.byte b 65
+        |> binary.signed b 2147483647 0
+        |> binary.byte b 70
+        |> trap_if b
+
+// The private packets of poll_locks.lyr and poll_promises.lyr. A read
+// opens a command and returns the last result. The next write names
+// the command. Eight more writes form the arguments in the time global.
+let op : bytes -> u32 :=
+  | b -> setting.globals b + 3
+
+let left : bytes -> u32 :=
+  | b -> setting.globals b + 4
+
+let reply : bytes -> u32 :=
+  | b -> setting.globals b + 5
+
+// During command 254 a read gets the next byte instead. Check the full
+// word returned by control(19, id, index) before using it as a byte.
+let {pub} read_control : bytes -> u32 -> u32 :=
+  | b at ->
+    binary.text b "\x01\x01\x7f" at
+      |> get_global b (op b)
+      |> binary.text b "\x41\xfe\x01\x46\x04\x40"
+      |> literal b 19
+      |> low b
+      |> get_global b (reply b)
+      |> binary.text b "\x10\x00\x22\x00\x41\xff\x01\x4b"
+      |> trap_if b
+      |> advance b
+      |> high b
+      |> close_at b
+      |> binary.text b "\x20\x00\x0f\x0b\x41\x7f"
+      |> set_global b (left b)
+      |> get_global b (reply b)
+      |> binary.byte b 11
+
+let advance : bytes -> u32 -> u32 :=
+  | b at ->
+    get_global b (reply b) at
+      |> binary.text b "\x41\x01\x6a"
+      |> set_global b (reply b)
+      |> get_global b (reply b)
+
+let close_at : bytes -> u32 -> u32 :=
+  | b at ->
+    binary.text b "\x46\x04\x40\x41\x00" at
+      |> set_global b (op b)
+      |> binary.byte b 11
+
+// With no command in progress forward output, except for the bytes
+// of a 253 packet. The two imports are control at 0 and write at 1.
+let {pub} write_control : bytes -> u32 -> u32 :=
+  | b at ->
+    binary.byte b 0 at
+      |> get_global b (left b)
+      |> binary.text b "\x45\x04\x40"
+      |> get_global b (op b)
+      |> binary.text b "\x41\xfd\x01\x46\x04\x40"
+      |> binary.text b "\x41\x0f\x20\x00\x41\x00\x10\x00\x1a"
+      |> advance b
+      |> low b
+      |> close_at b
+      |> binary.text b "\x05\x20\x00\x10\x01\x0b\x0f\x0b"
+      |> start_packet b
+      |> packet_byte b
+      |> binary.byte b 11
+
+// 0 marks failure, 2 closes a reply. Neither has arguments.
+let start_packet : bytes -> u32 -> u32 :=
+  | b at ->
+    get_global b (left b) at
+      |> binary.text b "\x41\x7f\x46\x04\x40\x41\x00"
+      |> set_global b (left b)
+      |> binary.text b "\x20\x00\x45\x04\x40\x41\x02"
+      |> set_global b (asked b)
+      |> binary.text b "\x0f\x0b\x20\x00\x41\x02\x46\x04\x40\x0f\x0b"
+      |> get_local b 0
+      |> set_global b (op b)
+      |> literal b 8
+      |> set_global b (left b)
+      |> binary.text b "\x0f\x0b"
+
+// Shift right to discard the oldest byte, inserting the new one at
+// bit 56. On the eighth byte both words belong to this packet.
+let packet_byte : bytes -> u32 -> u32 :=
+  | b at ->
+    get_global b (time b) at
+      |> binary.text b "\x42\x08\x88\x20\x00\xad\x42\x38\x86\x84"
+      |> set_global b (time b)
+      |> get_global b (left b)
+      |> binary.text b "\x41\x01\x6b"
+      |> set_global b (left b)
+      |> get_global b (left b)
+      |> binary.text b "\x04\x40\x0f\x0b"
+      |> get_global b (op b)
+      |> binary.text b "\x41\x01\x46\x04\x40\x41\x01"
+      |> set_global b (asked b)
+      |> binary.text b "\x0f\x0b"
+      |> get_global b (op b)
+      |> binary.text b "\x41\xfd\x01\x4f\x04\x40\x41\x00"
+      |> set_global b (reply b)
+      |> binary.text b "\x0f\x0b"
+      |> get_global b (op b)
+      |> low b
+      |> high b
+      |> binary.text b "\x10\x00"
+      |> set_global b (reply b)

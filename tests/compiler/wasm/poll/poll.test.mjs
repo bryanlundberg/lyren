@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync,
-  writeFileSync,
+  existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { after, test } from 'node:test'
-import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { testBudget } from './budget.mjs'
 import { testClock } from './clock.mjs'
 import { testDrafts } from './drafts.mjs'
 import { testImports } from './imports.mjs'
+import { testRest } from './rest.mjs'
 
 const dir = mkdtempSync('.work/test-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -186,23 +185,7 @@ test('tasks take the turns that they take in a test', async () => {
   }
 })
 
-test('a unit that Coda refuses gets the machine of a test', async () => {
-  const tools = file('tools')
-  cpSync(dirname(realpathSync(lyr)), tools, { recursive: true })
-  rmSync(tools + '/compile_wasi')
-  writeFileSync(tools + '/compile_wasi',
-    '#!/bin/sh\ncat > /dev/null\necho unsupported size\nexit 1\n', { mode: 0o755 })
-  // Another source, for the cache does not know the tool by its bytes.
-  writeFileSync(file('refused.lyr'), readFileSync(timer, 'utf8') + '// refused\n')
-  const { status, stderr } = spawnSync(resolve(tools, 'lyr'), [
-    'build', '--dialect', 'full', '--wasm-poll', file('refused.lyr'),
-    '--out', file('refused.wasm'),
-  ], { encoding: 'utf8' })
-  assert.equal(status, 0, stderr)
-  assert.ok(bytes('refused').length > 20 * bytes('app').length)
-  assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
-})
-
+testRest({ build, bytes, file, lyr, run, timer })
 testBudget({ build, bytes, file, run })
 testClock({ build, bytes, file, lyr, readTasks })
 testDrafts({ build, bytes, lyr, run })

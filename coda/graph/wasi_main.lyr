@@ -85,7 +85,6 @@ let main : u32 -> u32 :=
     let b         := alloc (sizes + 4 * 4112);
     let first     := read 0;
     let adapts    := first = 97;
-    let polls     := first = 112;
     let spares    := first = 102;
     let n         := behind_request first |> checked_module b;
     let main_name := checked_main b;
@@ -96,9 +95,10 @@ let main : u32 -> u32 :=
     let _ := most_whole < n |> setting.be_brief b;
     let _ := room_inputs.choose b sizes count;
     let _ := truths.choose b sizes count;
-    match polls with
-      | true  -> polled_module b count main_name
-      | false -> command b count adapts main_name
+    match first with
+      | 112 -> polled_module b count main_name 0
+      | 99  -> polled_module b count main_name 1
+      | _   -> command b count adapts main_name
   )
 
 let command : bytes -> u32 -> bool -> u32 -> u32 :=
@@ -130,12 +130,13 @@ let command : bytes -> u32 -> bool -> u32 -> u32 :=
 let page := 65536
 
 // The line `adapter` in front of the module asks for one that an adapter can make a
-// component of, and `poll` for one of a host that runs it piece by piece. With the line
+// component of. The lines poll and control select the two adapters in poll.md. With
 // `front` the first 12 bytes of the memory are free for the host, and the module exports only
 // what a command needs. Return the first byte of the module.
 let behind_request : u32 -> u32 :=
   | first -> match first with
     | 97  -> rest_of "adapter\n" 1
+    | 99  -> rest_of "control\n" 1
     | 102 -> rest_of "front\n"   1
     | 112 -> rest_of "poll\n"    1
     | _   -> first
@@ -191,14 +192,18 @@ let emit_module :
 
 // The functions for `read` and `write` stand behind those of the module and `poll` is the
 // last one. The host calls one `poll` after another, and the memory stays between them.
-let polled_module : bytes -> u32 -> u32 -> u32 :=
-  | b count main_name -> (
-    let _        := must_need_nothing b;
-    let reads    := setting.has_read  b;
-    let writes   := setting.has_write b;
+let polled_module : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count main_name control -> (
+    let _      := must_need_nothing b;
+    let reads  := setting.has_read  b;
+    let writes := setting.has_write b;
+    let _      := match control with
+      | 1 when reads * writes * setting.has_spend b = 0 ->
+        setting.unsupported "control"
+      | _                                               -> 0;
     let helpers  := reads + reads * writes;
     let imported := host_type.number b (reads + writes);
-    let _        := setting.globals b + poll_host.globals b |> pool.choose b;
+    let _        := setting.globals b + poll_host.globals b control |> pool.choose b;
     let writer   := match reads with
       | 0 -> 0
       | _ -> imported + count + 1;
@@ -210,14 +215,14 @@ let polled_module : bytes -> u32 -> u32 -> u32 :=
       |> maybe_type b 1 0 1
       |> maybe_type b 1 1 0
       |> maybe_type b 1 1 1
-      |> maybe_type b 1 2 0
+      |> maybe_type b 1 (2 + control) control
       |> table.types b first_ref;
     let foreign   := wasm_types.section b (first_ref + signatures.number b) types;
     let functions := match reads + writes with
       | 0   -> foreign
       | all ->
         binary.number b all (setting.checked foreign)
-          |> maybe_import b reads  "env" "wait"  (count + 3)
+          |> maybe_import b reads "env" (poll_host.operation control) (count + 3)
           |> maybe_import b writes "env" "write" (count + 1);
     let memories :=
       binary.number b (count + helpers + 1) (setting.checked functions)
@@ -228,16 +233,16 @@ let polled_module : bytes -> u32 -> u32 -> u32 :=
     let tables  := setting.checked memories |> table.section b;
     let exports := plain_memory b tables;
     let _       := maybe_room_global b (setting.has_room b) (pool.section + 1)
-      |> maybe_spend_global b (setting.has_spend b)
-      |> poll_host.global_entries b
+      |> spend_global b (setting.has_spend b) control
+      |> poll_host.global_entries b control
       |> pool.globals b;
     let defined := count + helpers + 1;
     let filling := binary.number b 1 (setting.checked exports)
       |> write_export b "poll" 0 (imported + defined - 1);
     let codes := setting.checked filling |> table.elements b;
     let _     := wasm.bodies b (imports.stop b) sizes codes
-      |> poll_bodies b count reads writes
-      |> polled b (defined - 1) (names.mark b main_name);
+      |> poll_bodies b count reads writes control
+      |> polled b (defined - 1) (names.mark b main_name) control;
     let _ := sections.text "\x00asm\x01\x00\x00\x00";
     let _ := sections.section  b 1 types     foreign;
     let _ := sections.optional b 2 foreign   functions;
@@ -268,9 +273,13 @@ let plain_memory : bytes -> u32 -> u32 :=
         |> binary.number b pages
         |> binary.number b pages
 
-let poll_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes to -> match reads with
+let poll_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count reads writes control to -> match reads with
     | 0 -> to
+    | _ when control = 1 -> (
+      let next := setting.checked to |> poll_host.read_control b |> counted b count to;
+      setting.checked next |> poll_host.write_control b |> counted b (count + 1) next
+    )
     | _ -> (
       let next := setting.checked to |> poll_host.read_body b |> counted b count to;
       match writes with
@@ -281,9 +290,9 @@ let poll_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             |> counted b (count + 1) next
     )
 
-let polled : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b slot main_fn at ->
-    setting.checked at |> poll_host.poll_body b 0 main_fn |> counted b slot at
+let polled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slot main_fn control at ->
+    setting.checked at |> poll_host.poll_body b control main_fn |> counted b slot at
 
 let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes scratch codes -> (
@@ -483,13 +492,16 @@ let maybe_room_global : bytes -> u32 -> u32 -> u32 :=
         |> binary.byte   b 11
 
 let maybe_spend_global : bytes -> u32 -> u32 -> u32 :=
-  | b present to -> match present with
+  | b present to -> spend_global b present 0 to
+
+let spend_global : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b present control to -> match present with
     | 0 -> to
     | _ ->
       binary.byte b 126 to
         |> binary.byte   b 1
         |> binary.byte   b 66
-        |> binary.signed b 4294967295 0
+        |> poll_host.allowance b control
         |> binary.byte   b 11
         |> binary.byte   b 127
         |> binary.byte   b 1

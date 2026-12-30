@@ -50,7 +50,7 @@ The module exposes only byte I/O. Halt discards any remaining operands.
 
 [`lyr build --wasm-poll`](../../../build/web/poll.md) goes through
 [Coda](../../../../coda/graph/poll.md). This emitter makes modules for workers,
-Promise imports and units Coda refuses. Their B0 image requires
+direct file reads and units Coda refuses. Their B0 image requires
 [runtime_poll.lyr](../../../generate/runtime_poll.lyr).
 Read begins a private command. Write sends the command's bytes or passes
 ordinary output to the host. A timer suspends at an instruction boundary.
@@ -60,11 +60,13 @@ and, by default, the remaining fuel across waits. See the
 
 The [worker ABI](../../../build/web/workers.md#supply-a-host) replaces
 `env.wait` with `env.control` and exports private memory and three globals.
-The host copies these at operation 3. Both poll emitters share the
-dispatcher in [templates.lyr](templates.lyr). For a module with [Promise
-imports](../../../build/web/promises.md) and no workers, the CLI prefixes the
-B0 image with `I` for `wasm_worker`. This selects the same control import
-and exports only `poll`. The prefix stays outside the Wasm module.
+The host copies these at operation 3. Both stacked emitters share the
+dispatcher in [templates.lyr](templates.lyr). When a [Promise
+import](../../../build/web/promises.md) needs this fallback without
+workers, the CLI prefixes the B0 image with `I` for `wasm_worker`.
+This selects the same control import and exports only `poll`, as in
+[Coda](../../../../coda/graph/poll.md#promise-callbacks). The prefix
+stays outside the Wasm module.
 
 For [long-running loops](../../../build/web/poll.md#long-running-loops),
 `env.control` can return 1 on a suspension (operation 1, 4 or 10).

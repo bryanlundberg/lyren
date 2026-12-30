@@ -232,8 +232,8 @@ let reserve_reply : bytes -> u32 -> u32 :=
       )
   )
 
-// Tell worker_io the request and length just once. It translates each
-// following Read into control(19, id, index), including in single-thread builds.
+// Tell the poll adapter the request and length just once. Both emitters
+// translate each following Read into control(19, id, index).
 let copy_reply : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m id start length -> match length with
     | 0 -> 0
@@ -294,17 +294,45 @@ let timed_import : bytes -> u32 -> u32 -> u32 :=
     )
     | id -> id
 
+// The resting guest returns to the host with the frame in loop word 3.
+// No task runs until resume_imports, so the earliest deadline is unchanged.
+let park_imports : bytes -> u32 -> u32 -> u32 :=
+  | m frame next -> (
+    let waiting := match next with
+      | 0 -> pending_import m (word_at m machine_loop_base)
+      | _ -> true;
+    match waiting with
+      | false -> 0
+      | true  -> (
+        let _ := set_word m (machine_loop_base + 12) (frame + 1);
+        let _ := match next with
+          | 0 -> host_call 1 0 1000000000
+          | _ -> poll_timer m (block_word m next 1) (block_word m next 2);
+        1
+      )
+  )
+
+let resume_imports : bytes -> u32 -> u32 :=
+  | m next -> match next with
+    | 0 -> wake_import m (word_at m machine_loop_base) (host_call 17 0 0)
+    | t -> finish_timer m (block_word m t 1) (block_word m t 2)
+
+let finish_timer : bytes -> u32 -> u32 -> u32 :=
+  | m seconds nanos -> (
+    let winner := match pending_import m (word_at m machine_loop_base) with
+      | false -> 0
+      | true  -> timed_import m seconds nanos;
+    match winner with
+      | 0 -> advance_timer m seconds nanos
+      | _ -> wake_import m (word_at m machine_loop_base) winner
+  )
+
 let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m seconds nanos idle -> match idle with
     | 0 -> 0
     | 1 -> (
-      let _      := poll_timer m seconds nanos;
-      let winner := match pending_import m (word_at m machine_loop_base) with
-        | false -> 0
-        | true  -> timed_import m seconds nanos;
-      match winner with
-        | 0 -> advance_timer m seconds nanos
-        | _ -> wake_import m (word_at m machine_loop_base) winner
+      let _ := poll_timer m seconds nanos;
+      finish_timer m seconds nanos
     )
     | _ -> (
       let _ := host_call 1 0 1000000000;

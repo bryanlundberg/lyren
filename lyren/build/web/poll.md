@@ -340,17 +340,27 @@ import, including the timer example. For custom hosts, see the
 ## What the module holds
 
 [Coda](../../../coda/graph/poll.md) makes the module from the program and the parts of its
-[runtime](../../generate/turns.md#a-program-that-rests) that it reaches. The example above takes
-about 2.4 KiB, or 1.4 KiB with `gzip -n`. A program with tasks, `join` and
+[runtime](../../generate/turns.md#a-program-that-rests) that it reaches. The
+[timer example](#prepare-the-example) takes about 2.4 KiB, or 1.4 KiB
+with `gzip -n`. A program with tasks, `join` and
 `race` that all wait takes about 11 KiB.
 
-The Coda module counts neither steps nor call depth. A program that does not
-end runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
-`RangeError`. The memory has 15 MiB and does not grow. A program that needs more traps.
+For timers alone the Coda module counts neither steps nor call depth.
+A program that does not end runs until its host stops it. If too many
+calls nest, the engine throws, in Node.js a `RangeError`. The memory
+has 15 MiB and does not grow. A program that needs more traps.
 
-For host imports, units Coda refuses or builds with [`--workers`](workers.md), the [poll
-emitter](../../compiler/backends/wasm/poll.lyr) makes the module from the [machine of a
-test](../../generate/runtime_poll.lyr) instead. Such a module takes 60 KB and more.
+For [Promise callbacks](../../../coda/graph/poll.md#promise-callbacks)
+and asynchronous file reads, Coda keeps the bounded guest machine and
+the [fuel policy](#long-running-loops). When all tasks wait, the guest
+saves its frame and returns. The next poll takes the winning reply or
+advances the clock before resuming that frame.
+
+A synchronous file read can wait inside a function. Programs with such
+reads, builds with [`--workers`](workers.md) and units Coda declines use
+the [stacked emitter](../../compiler/backends/wasm/README.md#poll-module).
+The same host and declaration files work with either implementation for
+the same mode and callback types.
 
 ## Check the examples
 
