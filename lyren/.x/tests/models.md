@@ -227,8 +227,22 @@ ordering of memory.
 The [cache model](../runner/artifacts/) replays the first six
 [artifact cases](artifacts.jsonl) by the rules for
 [storage pressure](../spec/34-artifacts.md#storage-pressure). It also checks
-`artifacts_proof` against the reuse rules in that chapter. Dictionary lookup,
-inline bodies and edition compatibility stay pending.
+dictionary lookup, inline bodies and erased proofs against the reuse rules
+in that chapter. Edition compatibility stays pending.
+
+The [observation timelines](../runner/artifacts/observations.lyr) start
+empty. Build 1 computes and publishes, build 2 reads the same entry and
+build 3 asks after an edit. Each finish must match an uncached computation.
+The model supplies the observations and expected object at each revision.
+It does not measure which inputs the build driver discovers.
+
+- `artifacts_negative` models the instance set of B016 in
+  [the build edits](../../../tests/edits.jsonl). A search that missed
+  `ord` must observe its scope. Adding or removing `ord` there changes the
+  query. A dictionary added outside that scope leaves it alone.
+- `artifacts_inline` models the client of B032. It reads the signature and
+  the inlined body. An ordinary call to the same function only reads the
+  signature, so changing the body alone keeps that object reusable.
 
 The [proof timeline](../runner/artifacts/evidence.lyr) gives the evidence
 key three revision numbers, for the signature, the opaque proof and the
