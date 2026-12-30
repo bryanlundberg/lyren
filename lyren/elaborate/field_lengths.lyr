@@ -1,9 +1,9 @@
 // What a proof knows of the length of a vec, a slice or a text that a field holds, or
-// a vec at a fixed index, and of a number or a truth value in a field of a local that
-// lasts. These paths have no binder of their own, so a short table has the first node
-// of each path and the step of its length or value. A path in the table is the same
-// place as another if both start at the same local and name the same fields
-// or the same numeral index.
+// a vec at a fixed index, and of a number or a truth value in a field or an element of
+// a local that lasts. These paths have no binder of their own, so a short table has the
+// first node of each path and the step of its length or value. A path in the table is
+// the same place as another if both start at the same local and name the same fields,
+// the same numeral index or the same local as an index that lasts.
 //
 // Behind a ref, or in a local that nobody lends exclusively, the length stays. Any other
 // p keeps its rows for reads of lengths, elements and numbers in sibling fields,
@@ -165,6 +165,27 @@ let says_nothing : bytes -> u32 -> bool :=
       | steps.unread -> true
       | _            -> false
 
+// An element of a local that lasts is one value too, if its index is a numeral or
+// another such local. So a guard on xs[i] speaks of the number that div 9 xs[i] reads.
+let lasting_element : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let owner := unwrapped b (first_child b node);
+    let index := unwrapped b (place_index b node);
+    match true with
+      | _ when 0 < refined_row e node            -> false
+      | _ when opposite (gives_integer b e node) -> false
+      | _ when opposite (lasting_name b e owner) -> false
+      | _ when node_kind b index = tree_number   -> word_numeral b index
+      | _                                        -> lasting_name b e index
+  )
+
+let lasting_name : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> match local_binder e node with
+      | 0      -> false
+      | binder -> lasting b e binder
+
 let read_kept_field : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> match find_field b e node (load_word e field_count) with
     | 0     -> (
@@ -209,15 +230,26 @@ let find_field : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ -> find_field b e node (count - 1)
     )
 
-// Only a numeral index of a local can enter the table. Keep the rules for
-// comparing places elsewhere independent of this narrower set of paths.
+// Only an index of a local can enter the table, by a numeral or by a local that lasts.
+// Keep the rules for comparing places elsewhere independent of this narrower set of
+// paths.
 let same_length_path : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e left right -> match node_kind b left = tree_index with
     | false -> same_path b e left right
     | true  -> match true with
       | _ when opposite (node_kind b right = tree_index)             -> false
       | _ when opposite (field_root b e left = field_root b e right) -> false
-      | _ -> word_value b (place_index b left) = word_value b (place_index b right)
+      | _ -> same_element b e (place_index b left) (place_index b right)
+
+let same_element : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e left right -> (
+    let one   := unwrapped b left;
+    let other := unwrapped b right;
+    match true with
+      | _ when opposite (numeral_node b one)   -> same_path b e one other
+      | _ when opposite (numeral_node b other) -> false
+      | _                                      -> word_value b one = word_value b other
+  )
 
 let same_path : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e left right -> (

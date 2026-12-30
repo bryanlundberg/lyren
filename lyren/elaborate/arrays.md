@@ -53,7 +53,11 @@ a pattern for `p` gives a name. So the program may divide by `r.under` after
 `let r := ratio (over := 9, under := 3)`, and in `match r` behind an arm for
 `(over := _, under := 0)`, see
 [field_of_record_twin](../../tests/soundness/numbers/field_of_record_twin.lyr) and its
-attacks. A numeral under its
+attacks. An element of such a local is one number too, if the index is a numeral or a
+local that no `mut` made: `div 9 xs[i]` after `when 0 < xs[i]` needs no check, see
+[element_of_local_twin](../../tests/soundness/numbers/element_of_local_twin.lyr). An
+index that the program computes, as in `xs[i + 1]`, gives another number at each read.
+A numeral under its
 type, as `u32 3`, is that number there. A signed `n` also needs
 `n ≥ 0`. If the prover shows that every value which comes to the place is past the
 end, as in the arm for `false` of `match n < 4`, the index is a type error. Without a
