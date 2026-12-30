@@ -1,0 +1,127 @@
+// What a proof knows of the value that a match or a constructor gives: a number for each
+// part of it, and which of them the arm that ran gave. matched.lyr reads the arms.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Give each integer of a tuple its own step. Keep the shape of read_product so
+// a nested pattern takes out exactly the number that the arm gave it.
+let match_numbers : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match gives_integer b e node with
+    | true  -> carrier_value b e p node
+    | false -> match stated_type b e node with
+      | 0 -> 0
+      | ty when type_kind e ty = type_product -> match tuple_numbers e p ty 8 with
+        | 0      -> some_components e p ty (room_from p) 8
+        | number -> number
+      | ty when type_kind e ty = type_bool    -> steps.add_flag p
+      | ty when type_kind e ty = type_option  -> some_outcome e p ty (room_from p)
+      | ty when type_kind e ty = type_result  -> some_outcome e p ty (room_from p)
+      | _                                     -> 0
+
+let tuple_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e p ty depth -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let head := resolve e (type_first e ty);
+      let tail := type_second e ty;
+      let part := match true with
+        | _ when integer_type e head             -> some_number e p head
+        | _ when type_kind e head = type_product -> tuple_numbers e p head (depth - 1)
+        | _                                      -> 0;
+      match part with
+        | 0               -> 0
+        | _ when tail = 0 -> steps.add_pair p part 0
+        | _ -> match tuple_numbers e p tail (depth - 1) with
+          | 0    -> 0
+          | rest -> steps.add_pair p part rest
+    )
+
+// What the arm that ran gave is the value of the match. All the components come from the
+// same arm, so keep their equalities together under its guard. A part of which the reader
+// knows nothing, such as what a call gave, equals an unread one: no model may choose it.
+let gives_parts : bytes -> bytes -> u32 -> u32 -> steps.part -> u32 :=
+  | e p ty made value -> (
+    let held := carrier_of e ty;
+    match value with
+      | steps.unknown    -> steps.add_unread p
+      | steps.known step -> match true with
+        | _ when type_kind e held = type_product -> (
+          let (head, rest) := steps.components p (steps.known made);
+          let (one, others) := steps.components p value;
+          let here := gives_part e p (type_first e held) head one;
+          gives_part e p (type_second e held) rest others |> steps.told_also p here
+        )
+        | _ when type_kind e held = type_option  -> gives_outcome e p held made value
+        | _ when type_kind e held = type_result  -> gives_outcome e p held made value
+        | _ when type_kind e held = type_bool    -> same_truth p made step
+        | _ when type_kind e held = type_fin -> steps.compare p steps.equal made step
+        | _ when 0 < value_form e held       -> steps.compare p steps.equal made step
+        | _                                  -> 0
+  )
+
+let gives_part : bytes -> bytes -> u32 -> steps.part -> steps.part -> u32 :=
+  | e p ty made value -> match made with
+    | steps.unknown    -> 0
+    | steps.known step -> match ty with
+      | 0 -> 0
+      | _ -> gives_parts e p ty step value
+
+// The side of a checked sum is a statement, see takes_side.
+let gives_outcome : bytes -> bytes -> u32 -> u32 -> steps.part -> u32 :=
+  | e p ty made value -> (
+    let (side, payload) := steps.components p (steps.known made);
+    let (one, other)    := steps.components p value;
+    match one with
+      | steps.unknown     -> steps.add_unread p
+      | steps.known given -> (
+        let here := match steps.is_claim p given with
+          | true  -> same_truth p (takes_side p 0 (steps.step_of p side)) given
+          | false -> steps.compare p steps.equal (steps.step_of p side) given;
+        gives_sides e p ty payload other |> steps.told_also p here
+      )
+  )
+
+// Each side has a payload of its own. The side of none has no payload.
+let gives_sides : bytes -> bytes -> u32 -> steps.part -> steps.part -> u32 :=
+  | e p ty made value -> (
+    let (first, second) := steps.components p made;
+    let (one, other)    := steps.components p value;
+    let here := gives_payload e p (type_first e ty) first one;
+    match type_kind e ty = type_result with
+      | false -> here
+      | true  ->
+        gives_payload e p (type_second e ty) second other |> steps.told_also p here
+  )
+
+let gives_payload : bytes -> bytes -> u32 -> steps.part -> steps.part -> u32 :=
+  | e p ty made value -> match value with
+    | steps.unknown -> 0
+    | steps.known _ -> gives_part e p ty made value
+
+let same_truth : bytes -> u32 -> u32 -> u32 :=
+  | p left right -> (
+    let both := steps.add_both p left right;
+    steps.add_both p (steps.deny p left) (steps.deny p right)
+      |> steps.add_either p both
+  )
+
+// A call of some, ok or err with its one argument behind it.
+let makes_outcome : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node head -> match true with
+    | _ when 0 < piped_input b node -> false
+    | _ when 1 < outcome_side b e (unwrapped b head) -> false
+    | _ when next_sibling b head = 0                 -> false
+    | _ -> next_sibling b (next_sibling b head) = 0
+
+// some e, ok e or err e. No arm reads the payload of the side that is not there.
+let made_outcome : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p head -> (
+    let own     := outcome_side b e (unwrapped b head);
+    let payload := read_value b e p (next_sibling b head);
+    let side    := steps.add_number p own steps.exact_form;
+    let held    := match own with
+      | 0 -> steps.add_pair p payload 0
+      | _ -> steps.add_pair p (steps.add_unread p) payload;
+    steps.add_pair p side held
+  )

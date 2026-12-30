@@ -4,15 +4,44 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put4)
+let env.package.facts
 let env.package.steps
 let env.package.steps.(
-  below, computed, free, no_operand, number, one_operand, pair, two_operands, unread,
+  below, computed, free, no_operand, number, one_operand, pair, related, two_operands,
+  unread, unstated,
 )
 
+// Those of a match also help where a fact says which of two values a part of it has. So
+// behind a match that gave some or none, the arm for some asks what each arm of that
+// match knew.
 let {package} may_help : bytes -> u32 -> u32 -> bool :=
   | p step place -> match steps.form_of p step with
     | 0    -> true
-    | made -> goes_into p made (steps.first p place) helping_levels
+    | made -> match goes_into p made (steps.first p place) helping_levels with
+      | true  -> true
+      | false -> settled_part p made (facts.count p)
+
+let settled_part : bytes -> u32 -> u32 -> bool :=
+  | p made left -> match left with
+    | 0 -> false
+    | _ -> (
+      let (fact, _) := facts.fact_at p (left - 1);
+      let part := match steps.statement_kind p fact with
+        | related  -> steps.first p fact
+        | unstated -> fact
+        | _        -> made;
+      match two_valued p part with
+        | false -> settled_part p made (left - 1)
+        | true  -> match comes_from p part made helping_levels with
+          | false -> settled_part p made (left - 1)
+          | true  -> true
+    )
+
+// A truth value, or the side of an option or a result.
+let two_valued : bytes -> u32 -> bool :=
+  | p step -> match steps.value_kind p step with
+    | below -> steps.first p step = 2
+    | _     -> steps.is_flag p step
 
 // The tries that are left behind a statement, see tried_facts in goals.lyr. One about
 // what an expression gave takes none if the question is about that number, so it hides no
@@ -20,7 +49,7 @@ let {package} may_help : bytes -> u32 -> u32 -> bool :=
 let {package} tries_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
   | p step place tries -> match steps.form_of p step with
     | 0    -> tries - 1
-    | made -> match may_help p step place with
+    | made -> match goes_into p made (steps.first p place) helping_levels with
       | false -> tries
       | true  -> match comes_from p (steps.first p place) made helping_levels with
         | true  -> tries

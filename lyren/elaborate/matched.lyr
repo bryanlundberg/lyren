@@ -24,9 +24,10 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _      := steps.open_block p;
     let kept   := keep_current e;
     let still  := keep_current e;
+    let ty     := stated_type b e node;
     let rows   := (numbers_now e, numbers_behind b e p first);
     let (ran, said, told) :=
-      read_arms b e p first subject step kept still number rows;
+      read_arms b e p first subject step kept still number ty rows;
     let _ := set_current e still;
     let _ := drop_kept e still;
     let _ := drop_kept e kept;
@@ -132,50 +133,6 @@ let value_within : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when type_kind e ty = type_result -> some_outcome e p ty room
     | _                                   -> steps.add_unread p
 
-// Give each integer of a tuple its own step. Keep the shape of read_product so
-// a nested pattern takes out exactly the number that the arm gave it.
-let match_numbers : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e p node -> match gives_integer b e node with
-    | true  -> carrier_value b e p node
-    | false -> match stated_type b e node with
-      | 0 -> 0
-      | ty when type_kind e ty = type_product -> tuple_numbers e p ty 8
-      | _                                     -> 0
-
-let tuple_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e p ty depth -> match depth with
-    | 0 -> 0
-    | _ -> (
-      let head := resolve e (type_first e ty);
-      let tail := type_second e ty;
-      let part := match true with
-        | _ when integer_type e head             -> some_number e p head
-        | _ when type_kind e head = type_product -> tuple_numbers e p head (depth - 1)
-        | _                                      -> 0;
-      match part with
-        | 0               -> 0
-        | _ when tail = 0 -> steps.add_pair p part 0
-        | _ -> match tuple_numbers e p tail (depth - 1) with
-          | 0    -> 0
-          | rest -> steps.add_pair p part rest
-    )
-
-// All the components come from the same arm. Keep their equalities together
-// under its guard, including when the arm gives a tuple of unknown origin.
-let gives_numbers : bytes -> u32 -> steps.part -> u32 :=
-  | p made value -> (
-    let (head, rest) := steps.components p (steps.known made);
-    match head with
-      | steps.unknown     -> steps.compare p steps.equal made (steps.step_of p value)
-      | steps.known first -> (
-        let (one, others) := steps.components p value;
-        let here := gives_numbers p first one;
-        match rest with
-          | steps.unknown    -> here
-          | steps.known next -> steps.add_both p here (gives_numbers p next others)
-      )
-  )
-
 let hold_told : bytes -> u32 -> u32 :=
   | p claim -> match claim with
     | 0 -> 0
@@ -186,13 +143,13 @@ let hold_told : bytes -> u32 -> u32 :=
 //
 // Each arm starts with what is kept, and still has what no arm so far has changed. The
 // statement says which of these arms runs and that its value is the number, if there is
-// one. It is zero for a match that gives no number. The other two say the same of the
-// numbers that the arms write, see written.lyr. Their rows are those in front of the arms
-// and those behind them, which stand at the end.
+// one. It is zero for a match that gives nothing of which the reader knows a part. The
+// other two say the same of the numbers that the arms write, see written.lyr. Their rows
+// are those in front of the arms and those behind them, which stand at the end.
 let read_arms :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     ((u32, u32), (u32, u32)) -> (u32, u32, u32) :=
-  | b e p arm subject step kept still number (before, behind) -> match arm with
+  | b e p arm subject step kept still number ty (before, behind) -> match arm with
     | 0 -> (
       let _ := set_numbers e behind;
       (0, 0, 0)
@@ -226,28 +183,34 @@ let read_arms :
       let _ := leave_case e state step;
       let _ := keep_unchanged e still 0;
       let (later, later_one, later_other) :=
-        read_arms b e p (next_sibling b arm) subject step kept still number
+        read_arms b e p (next_sibling b arm) subject step kept still number ty
           (before, left);
       let (first, second) := behind;
       let gives := match number with
         | 0 -> 0
         | _ -> value;
       (
-        add_way p taken told gives later       number,
-        add_way p taken told one   later_one   (first  % row_scale),
-        add_way p taken told other later_other (second % row_scale)
+        add_way e p ty taken told gives later       number,
+        add_way e p 0  taken told one   later_one   (first  % row_scale),
+        add_way e p 0  taken told other later_other (second % row_scale)
       )
     )
 
-// The way through this arm, on which a number is this value, or one of those through
-// later arms. It is zero for an arm that gives none.
-let add_way : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | p taken told value later number -> match value with
+// The way through this arm, on which the value of the match is this one, or one of those
+// through later arms. It is zero for an arm that gives none. The type is 0 for a number
+// that the arms write.
+let add_way : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e p ty taken told value later number -> match value with
     | 0 -> later
     | _ -> (
       let _     := helping.feed p value number;
-      let gives := gives_numbers p number (steps.known value) |> both_told p taken;
-      let here  := steps.told_also p gives told;
+      let equal := match ty with
+        | 0 -> steps.compare p steps.equal number value
+        | _ -> gives_parts e p ty number (steps.known value);
+      let gives := match equal with
+        | 0 -> taken
+        | _ -> both_told p equal taken;
+      let here := steps.told_also p gives told;
       match later with
         | 0 -> here
         | _ -> (
