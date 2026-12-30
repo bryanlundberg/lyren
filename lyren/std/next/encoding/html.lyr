@@ -4,20 +4,22 @@
 // encode is for the content of an element and encode_value for the value of an
 // attribute in double quotes. Nothing here reads entities.
 let env.core.(
+  array.(array, slice),
   bool.(bool, false, true),
-  num.(u8, u32),
-  option.(none, some),
+  effect.(state),
+  mem.(mut, ref, stack),
+  num.(u8, u32, u64),
   result.(err, ok),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 
 // The text for the content of an element. A quote stays as it is.
 let {pub} encode : str -> string :=
-  | text -> spelled false text 0 0 ""
+  | text -> encode_with 1 text
 
 // The text for the value of an attribute in double quotes.
 let {pub} encode_value : str -> string :=
-  | text -> spelled true text 0 0 ""
+  | text -> encode_with 3 text
 
 // The entity for a character. Those without a short name have a number.
 let {pub} entity : u32 -> string :=
@@ -28,35 +30,222 @@ let {pub} entity : u32 -> string :=
   | code when unread code -> "&#65533;"
   | code -> "&#${code};"
 
-// from is where the text that made does not hold yet starts. The four characters
-// are one byte each, so every cut stands between two characters. The text stands
-// among the first four inputs, where the checker sees that at comes closer to its end.
-let spelled : bool -> str -> u32 -> u32 -> string -> string :=
-  | quotes text from at made when at < str.len text -> (
-    let b := byte at text;
-    // No character of markup stands above >, so most bytes of a text need one test.
-    match b < 63 ∧ marks quotes b with
-      | true  -> (
-        let more := "${made}${part from at text}${named b}";
-        spelled quotes text (at + 1) (at + 1) more
-      )
-      | false -> spelled quotes text from (at + 1) made
+// want is 1 for content (&, <, >) and 3 for attribute values (&, <, >, ", ').
+// Plain inputs return directly; single-markup and short (< 64 B) inputs skip the
+// stack buffer; longer multi-markup inputs pack spans and entities into a 256-byte
+// stack buffer while passing spans >= 250 bytes directly.
+let encode_with : u8 -> str -> string :=
+  | want text -> (
+    let data  := str.bytes text;
+    let len   := slice.len data;
+    let first := next_mark want len 0 len data;
+    match first < len with
+      | false -> "${text}"
+      | true  -> encode_from want first len data text
   )
-  | _ text from at made -> "${made}${part from at text}"
 
-// The second arm never runs.
-let byte : u32 -> str -> u8 :=
-  | at text -> match str.get at text with
-    | some c -> c
-    | none   -> 0
+let next_mark : u8 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | want left at stop data
+    when 0 < left ∧ stop ≤ slice.len data ∧ 3 < stop ∧ at < stop - 3 -> (
+      let b0 := u32 data[at] & 255;
+      let b1 := u32 data[at + 1] & 255;
+      let b2 := u32 data[at + 2] & 255;
+      let b3 := u32 data[at + 3] & 255;
+      let m0 := mark_table[b0] | mark_table[b1];
+      let m1 := mark_table[b2] | mark_table[b3];
+      let m  := (m0 | m1) & want;
+      match m with
+        | 0 -> next_mark want (left - 1) (at + 4) stop data
+        | _ -> scan_mark want at stop data
+    )
+  | want _ at stop data -> scan_mark want at stop data
 
-let marks : bool -> u8 -> bool :=
-  | quotes 34 -> quotes
-  | quotes 39 -> quotes
-  | _ 38      -> true
-  | _ 60      -> true
-  | _ 62      -> true
-  | _ _       -> false
+let scan_mark : u8 -> u32 -> u32 -> bytes -> u32 :=
+  | want at stop data when at < stop ∧ stop ≤ slice.len data -> (
+    let m := mark_table[u32 data[at] & 255] & want;
+    match m with
+      | 0 -> scan_mark want (at + 1) stop data
+      | _ -> at
+  )
+  | _ at _ _ -> at
+
+let encode_from : u8 -> u32 -> u32 -> bytes -> str -> string :=
+  | want first len data text when first < len ∧ len ≤ slice.len data -> (
+    let next := next_mark want (len - first) (first + 1) len data;
+    match next < len with
+      | false -> "${part 0 first text}${named data[first]}${part (first + 1) len text}"
+      | true when 64 ≤ len -> encode_many want first len data text
+      | true -> (
+        let head := "${part 0 first text}${named data[first]}";
+        encode_short want len (first + 1) next len data text head
+      )
+  )
+  | _ _ _ _ text -> "${text}"
+
+let encode_short : u8 -> u32 -> u32 -> u32 -> u32 -> bytes -> str -> string -> string :=
+  | want left from hit len data text made
+    when 0 < left ∧ hit < len ∧ len ≤ slice.len data -> (
+      let more := "${made}${part from hit text}${named data[hit]}";
+      let next := next_mark want (len - hit) (hit + 1) len data;
+      encode_short want (left - 1) (hit + 1) next len data text more
+    )
+  | _ _ from _ len _ text made -> "${made}${part from len text}"
+
+let encode_many : u8 -> u32 -> u32 -> bytes -> str -> string :=
+  | want first len data text -> (
+    let buf := mut (stack.array u8 256);
+    match 250 ≤ first with
+      | true  ->
+        write_runs want len first first len data text (mut buf[0..256]) (
+          "${part 0 first text}"
+        )
+      | false -> write_runs want len 0 first len data text (mut buf[0..256]) ""
+  )
+
+// hit is already the next markup offset >= at (or len). Every cut stands at an
+// ASCII markup byte, so copied spans and entities always stay UTF-8 aligned.
+let write_runs :
+  u8 -> u32 -> u32 -> u32 -> u32 -> bytes -> str -> mut {s} (slice u8) -> string ->
+    string / state s :=
+  | want left at hit len data text buf made
+    when 0 < left ∧ at < len ∧ len ≤ slice.len data -> (
+      match hit < len with
+        | false -> "${made}${part at len text}"
+        | true when 250 ≤ hit - at -> (
+          let more := "${made}${part at hit text}";
+          write_runs want (left - 1) hit hit len data text buf more
+        )
+        | true -> (
+          let packed := fill_chunk want 256 at hit len data buf 0;
+          let stop   := u32 (packed >> 32);
+          let count  := u32 (packed & 4294967295);
+          let more   := "${made}${chunk_of count buf}";
+          let next   := next_mark want (len - stop) stop len data;
+          write_runs want (left - 1) stop next len data text buf more
+        )
+    )
+  | _ _ _ _ _ _ _ _ made -> made
+
+// Copy whole plain spans [at..hit) verbatim and expand markup bytes inline into
+// buf[0..256], bounding inner scans to the remaining buffer headroom.
+let fill_chunk :
+  u8 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 ->
+    u64 / state s :=
+  | want rem at hit len data buf out
+    when 0 < rem
+      ∧ at ≤ hit
+      ∧ hit < len
+      ∧ len ≤ slice.len data
+      ∧ 5 < slice.len buf
+      ∧ out < slice.len buf - 5
+      ∧ hit - at ≤ slice.len buf - 6 - out -> (
+        let span := hit - at;
+        copy_span span at data buf out;
+        let pos      := out + span;
+        let step     := write_entity data[hit] buf pos;
+        let next_at  := hit + 1;
+        let next_out := pos + step;
+        let room     := slice.len buf - next_out;
+        let stop     := match room < len - next_at with
+          | true  -> next_at + room
+          | false -> len;
+        let next_hit := next_mark want (stop - next_at) next_at stop data;
+        fill_chunk want (rem - 1) next_at next_hit len data buf next_out
+      )
+  | _ _ at hit len data buf out
+    when at ≤ hit
+      ∧ hit ≤ len
+      ∧ len ≤ hit
+      ∧ len ≤ slice.len data
+      ∧ out ≤ slice.len buf
+      ∧ hit - at ≤ slice.len buf - out -> (
+        let span := hit - at;
+        copy_span span at data buf out;
+        ((u64 hit << 32) | u64 (out + span))
+      )
+  | _ _ at _ _ _ _ out -> ((u64 at << 32) | u64 out)
+
+let write_entity : u8 -> mut {s} (slice u8) -> u32 -> u32 / state s :=
+  | 34 buf pos when 5 < slice.len buf ∧ pos < slice.len buf - 5 -> (
+    buf[pos] := 38;
+    buf[pos + 1] := 113;
+    buf[pos + 2] := 117;
+    buf[pos + 3] := 111;
+    buf[pos + 4] := 116;
+    buf[pos + 5] := 59;
+    6
+  )
+  | 38 buf pos when 4 < slice.len buf ∧ pos < slice.len buf - 4 -> (
+    buf[pos] := 38;
+    buf[pos + 1] := 97;
+    buf[pos + 2] := 109;
+    buf[pos + 3] := 112;
+    buf[pos + 4] := 59;
+    5
+  )
+  | 39 buf pos when 4 < slice.len buf ∧ pos < slice.len buf - 4 -> (
+    buf[pos] := 38;
+    buf[pos + 1] := 35;
+    buf[pos + 2] := 51;
+    buf[pos + 3] := 57;
+    buf[pos + 4] := 59;
+    5
+  )
+  | 60 buf pos when 3 < slice.len buf ∧ pos < slice.len buf - 3 -> (
+    buf[pos] := 38;
+    buf[pos + 1] := 108;
+    buf[pos + 2] := 116;
+    buf[pos + 3] := 59;
+    4
+  )
+  | _ buf pos when 3 < slice.len buf ∧ pos < slice.len buf - 3  -> (
+    buf[pos] := 38;
+    buf[pos + 1] := 103;
+    buf[pos + 2] := 116;
+    buf[pos + 3] := 59;
+    4
+  )
+  | _ _ _ -> 0
+
+let copy_span : u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> () / state s :=
+  | left at data buf out
+    when 4 ≤ left
+      ∧ 3 < slice.len data
+      ∧ at < slice.len data - 3
+      ∧ 3 < slice.len buf
+      ∧ out < slice.len buf - 3 -> (
+        buf[out] := data[at];
+        buf[out + 1] := data[at + 1];
+        buf[out + 2] := data[at + 2];
+        buf[out + 3] := data[at + 3];
+        copy_span (left - 4) (at + 4) data buf (out + 4)
+      )
+  | left at data buf out when 0 < left ∧ at < slice.len data ∧ out < slice.len buf -> (
+    buf[out] := data[at];
+    copy_span (left - 1) (at + 1) data buf (out + 1)
+  )
+  | _ _ _ _ _ -> ()
+
+// Bit 0 (1): &, <, >; bit 1 (2): ", '.
+let mark_table : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+let chunk_of : u32 -> ref (slice u8) -> str :=
+  | count buf when count ≤ slice.len buf -> (
+    match str.from_utf8 buf[0..count] with
+      | ok found -> found
+      | err _    -> ""
+  )
+  | _ _ -> ""
 
 // The entity of a byte that marks takes, as a str: entity makes a string.
 let named : u8 -> str :=
