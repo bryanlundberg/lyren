@@ -82,7 +82,7 @@ let int_after : u64 -> u32 -> u64 -> u32 -> bytes -> result f64 problem :=
     | _ when at = from + 4 -> signed_result sign (scanned 4 at w no_point from data)
     | _                    -> signed_result sign (ended at w no_point from data)
 
-// Up to two 8-digit SWAR chunks after the point without recursion.
+// At most 12 digits before scaling fit exactly in f64. Only division rounds.
 let frac_fast : u64 -> u32 -> u64 -> u32 -> bytes -> result f64 problem :=
   | sign at w from data -> (
     let (c1, n1) := digits_at at data;
@@ -94,8 +94,12 @@ let frac_fast : u64 -> u32 -> u64 -> u32 -> bytes -> result f64 problem :=
           | _ when at1 = slice.len data -> ok (apply_sign sign (shifted_fast w1 8))
           | _                           -> frac_second sign at1 w1 (at - 1) from data
       )
-      | _ when 0 < c1 ∧ c1 < 8 ->
-        frac_done sign (at + c1) (w * u64 tens_u32[c1] + u64 n1) c1 from data
+      | _ when 0 < c1 ∧ c1 < 8 -> (
+        let all := w * u64 tens_u32[c1] + u64 n1;
+        match slice.len data - at with
+          | n when n = c1 -> ok (apply_sign sign (exactly all / tens_f64[c1]))
+          | _             -> frac_done sign (at + c1) all c1 from data
+      )
       | _                      -> signed_result sign (in_front from 0 from data)
   )
 
@@ -402,11 +406,10 @@ let nearest_fast : u64 -> i64 -> f64 :=
     | _               -> multiplied_fast w q (u32 ((q + 351) & 1023)) (highest w)
 
 let shifted_fast : u64 -> u32 -> f64 :=
-  | w n -> match w with
-    | _ when w ≤ 0x20000000000000 ∧ n < 23 -> exactly w / tens_f64[n]
-    | _ when 0x20000000000000 < w ∧ n < 28 ->
-      multiplied_fast w (0 - i64 n) (351 - n) (highest_large w)
-    | _                                    -> lemire.shifted w n
+  | w n when w ≤ 0x20000000000000 ∧ n < 23 -> exactly w / tens_f64[n]
+  | w n when 0x20000000000000 < w ∧ n < 28 ->
+    multiplied_fast w (0 - i64 n) (351 - n) (highest_large w)
+  | w n -> lemire.shifted w n
 
 let short_fast : u64 -> u32 -> f64 :=
   | w at -> match at with
@@ -424,9 +427,8 @@ let short_fast : u64 -> u32 -> f64 :=
     )
 
 let exactly : u64 -> f64 :=
-  | w -> match w with
-    | _ when w < 0x10000000000000 -> bits.f64 (w + 0x4330000000000000) - 0x1p52
-    | _                           -> bits.f64 (w + 0x4320000000000000)
+  | w when w < 0x10000000000000 -> bits.f64 (w + 0x4330000000000000) - 0x1p52
+  | w -> bits.f64 (w + 0x4320000000000000)
 
 let multiplied_fast : u64 -> i64 -> u32 -> u32 -> f64 :=
   | w q at top -> (
