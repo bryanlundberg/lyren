@@ -95,6 +95,11 @@ Exported [entries](entry.lyr) have signature `uint32_t name(const uint64_t *inpu
 
 Standard entries save `x29` for trap unwinding and every modified pair in `x19`–`x28` (programs save all pairs). [Integer leaf direct entries](../../../tests/compiler/coda/machine/README.md#direct-entries) use `x16` and inline 7 ops (+1 per paired load, or 64 when [exports.lyr](exports.lyr) keeps only entries); masked `i32` inputs can use a 2-register [lookup](lookups.lyr).
 
+Once the inputs have been loaded, a copied low-mask product may use
+`x17` for `lsl tmp, x, #k` immediately followed by `sub d, tmp, x`.
+Both instructions count against the limit. They must agree on width and
+source, and neither may touch the result pointer in `x16`.
+
 ## Object file
 
 [object.lyr](../../system/macos/object.lyr) wraps code in Mach-O for macOS 13+ linkers. `//coda/targets:exports` ([exports_main.lyr](../../targets/exports_main.lyr)) emits it. Build on Apple silicon after `./x boot`:
