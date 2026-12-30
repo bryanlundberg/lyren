@@ -3,8 +3,9 @@
 Each round scores three messages for each program: that of the compiler, a clear one and
 a wrong one. Up to round 9 there were 18 programs, 28 up to round 13 and 30 in rounds
 14 to 16. [Rounds 17 and 18](#rounds-17-and-18-30-december-2026) cover three new
-programs separately. The rubric changed up to round 4 and the messages of the compiler
-since then. Six judges give two independent scores to each message.
+programs separately. [Round 19](#round-19-30-december-2026) covers all 33.
+The rubric changed up to round 4 and the messages of the compiler since then.
+Six judges give two independent scores to each message.
 [README.md](README.md#read-the-report) explains the numbers, and
 [early_rounds.md](early_rounds.md) tells of the rounds 1 to 9.
 
@@ -28,6 +29,7 @@ Agreement beyond chance, on the tune cases and then on the held cases:
 | 14 | 0.93, 1.00 | 0.87, 0.63 | 1.00, 1.00 | 0.96, 1.00 | 0.96, 1.00 | 1.00, -0.01 | 1 |
 | 15 | 0.90, 0.92 | 0.88, 1.00 | 0.91, 1.00 | 0.93, 0.87 | 0.96, 0.92 | 1.00, 1.00 | 1 |
 | 16 | 0.96, 0.92 | 0.85, 0.87 | 0.94, 0.94 | 0.89, 0.87 | 1.00, 1.00 | 1.00, 1.00 | 1 |
+| 19 | 1.00, 1.00 | 0.88, 1.00 | 0.92, 1.00 | 0.97, 0.94 | 1.00, 1.00 | 1.00, - | 0 |
 
 Mean score of the messages on the tune cases, in the order compiler, clear and wrong:
 
@@ -49,6 +51,7 @@ Mean score of the messages on the tune cases, in the order compiler, clear and w
 | 14 | 1.75, 2.00, 0.00 | 1.95, 1.95, 1.60 | 1.35, 1.70, 0.00 | 1.85, 1.97, 0.00 | 1.85, 2.00, 0.00 | 2.00, 1.95, 2.00 |
 | 15 | 1.82, 2.00, 0.00 | 1.90, 1.95, 1.60 | 1.42, 1.75, 0.00 | 1.80, 2.00, 0.00 | 1.95, 2.00, 0.00 | 2.00, 1.95, 2.00 |
 | 16 | 1.92, 2.00, 0.00 | 1.95, 1.97, 1.62 | 1.52, 1.72, 0.00 | 1.87, 1.97, 0.00 | 2.00, 2.00, 0.00 | 2.00, 1.95, 2.00 |
+| 19 | 2.00, 2.00, 0.00 | 1.93, 1.90, 1.65 | 1.59, 1.79, 0.00 | 1.72, 1.93, 0.00 | 2.00, 2.00, 0.00 | 1.90, 2.00, 2.00 |
 
 The clear message had more than the wrong one in every case of every round.
 
@@ -314,7 +317,7 @@ Round 17 used `afd0e3d731` on macOS arm64. Collection of the older cases stopped
 `capital_type/repaired.lyr` with N42 for the missing import of `log`. Running
 `lyr exec --dialect full --interpret repaired.lyr` in each case on `da92338deb`
 gave N42 for all 30 older repairs. All three new repairs ran, with the same output
-under native execution. The tables above end at round 16 because the groups differ.
+under native execution. The tables above omit these two focused rounds.
 
 Each round used six new judges and four new repairers in separate contexts, at most
 three at a time. Each message got two scores and one repair attempt. A fourth attempt
@@ -353,3 +356,70 @@ a worse repair higher. This meets the stopping rule on just these three programs
 The table shows fresh attempts only. Replaying the same submissions on `da92338deb`
 with and without the prototype reproduced both reports. The prototype covers numeric
 operands only and is separate from the compiler in this checkout.
+
+## Round 19, 30 December 2026
+
+At `5768e0636d` all 30 older reference programs stopped at N42. We added the core
+imports that `lyr fix` found in each repair to both files of the pair. That also
+works for a broken program the fixer cannot parse. All 60 written messages still
+point to the same source text and columns after adjusting the line numbers. The
+first diagnostic kept its wording on 29 of these cases.
+
+In [owned_text](cases/owned_text/) the compiler now accepts the unannotated text.
+We kept the recorded mismatch by spelling out `source : string`. It gives N30
+at the call of `number`, which expects `str`. Both the inferred binding and the
+repair with `source : str` print `area 1920` and `title untitled`. This changes
+what the case tests about inference, so its scores are not directly comparable.
+
+Of the 33 broken programs, 31 were rejected and two were unsupported
+(`missing_argument` and `untyped_function`, N31). The interpreter ran all 33 repairs.
+Native runs matched 31 outputs. The native compiler stopped at N38 for
+`single_field` and `untyped_function`.
+
+The [merged diagnostic](https://github.com/ubugeeei-prod/lyren/pull/8047) names
+`(n | 1)` in N2 but keeps N3. Before scoring, we expected at least 16 and less
+than 24 for `bitwise_or`, a successful repair, and totals within two points of
+20 for `guarded_slice` and 22 for `callback_effect`. We expected every clear
+message to beat its wrong control. The rubric and the split stayed fixed at
+22 tune cases and 11 held cases.
+
+| Case | Round 17 | Round 18, prototype | Round 19, `5768e0636d` |
+| --- | ---: | ---: | ---: |
+| `bitwise_or` | 7 | 24 | 18 |
+| `guarded_slice` | 20 | 20 | 20 |
+| `callback_effect` | 22 | 22 | 24 |
+
+Both judges gave full credit for the cause, place, action and words of `bitwise_or`.
+Both gave zero for *focus* because two findings remain. Both gave one for *truth*
+because the second asks for a body after an arrow that is absent. The other two
+messages were byte-identical across these rounds, so the change of two points for
+`callback_effect` shows how much the judges can differ. The 20 for `guarded_slice`
+predates [the new advice about boolean guards](https://github.com/ubugeeei-prod/lyren/pull/8069).
+
+The six new judges agreed on 587 of 594 pairs. Every clear message beat the
+wrong one. The compiler averaged 22.6 of 24, with 17 perfect scores. In `division`
+one judge flagged the second suggestion in the clear message. We checked both.
+`div n 2` works as written. `quot n 2` needs `quot` added to the arithmetic
+import or it gives N42. The compiler offers the same two alternatives.
+
+Four new repairers each saw every program once. The [132 fresh attempts](repairs/19.tsv)
+gave the following outcomes. A detour prints the right output with at least two
+more lines changed than the reference repair.
+
+| Message | Repaired | Detour | Broken |
+| --- | ---: | ---: | ---: |
+| None | 29 | 2 | 2 |
+| Wrong | 28 | 3 | 2 |
+| Compiler | 33 | 0 | 0 |
+| Clear | 33 | 0 | 0 |
+
+The repair of `bitwise_or` worked with the compiler message as expected. It also
+worked without a message. With only one attempt per condition and 31 correct
+outputs even without advice, the repairs alone tell little about the size of the
+improvement. In all ten pairs of scored messages where repair quality differed,
+the better repair had the higher score.
+
+The standard report includes 22 earlier attempts with matching digests from rounds
+17 and 18. It shows 13 such pairs, again with no reversal. Agreement reached at
+least 0.88 wherever defined, and no two scores were two points apart. This meets
+the [stopping rule](README.md#read-the-report) without changing the rubric.

@@ -65,11 +65,15 @@ Each judge and each repairer reads one packet and took about 100,000 tokens and 
 three minutes.
 
 1. Name the round and make its packets. It stops if the compiler accepts one of the broken
-   programs by now, or if a repair no longer runs.
+   programs by now, or if a repair no longer runs. This step checks all the cases
+   without calling a model. It uses the interpreter for the reference output.
 
    ```bash
    .work/error-quality/tools/collect r1
    ```
+
+   Inspect the actual messages in `.work/error-quality/r1/messages/` before sending
+   the packets. A nonzero exit can also mean an unsupported program (exit 2).
 
 2. Start six judges at the same time, each in a context of its own, with this task for
    N from 1 to 6. A small or a middle model is enough, and all six should be the same one.
@@ -83,7 +87,11 @@ three minutes.
 3. If a message or a case is new, start four repairers in the same way, for N from 1 to 4.
    Take the smallest model that you have, since a strong one repairs most programs without
    any message. A change of the rubric alone needs no repairs, because the old ones count
-   as long as their digest fits.
+   as long as their digest fits. Prepare their output directories first.
+
+   ```bash
+   mkdir -p .work/error-quality/r1/repair-{1,2,3,4}
+   ```
 
    ```text
    Read .work/error-quality/r1/repair-N.md in full and do what it says. It needs nothing
@@ -135,7 +143,7 @@ and refuses to reuse the round on the second.
 
 ### Run just the review cases
 
-To collect the three new cases by themselves, use a private directory after building
+To collect the three review cases by themselves, use a private directory after building
 the tools above. The boot path must be absolute.
 
 ```bash
@@ -147,7 +155,6 @@ cp -R qy/error/{prompts,rubric.md} "$study/qy/error/"
 cp -R qy/error/cases/{guarded_slice,bitwise_or,callback_effect} "$study/qy/error/cases/"
 cd "$study"
 "$tools/collect" r1
-mkdir .work/error-quality/r1/repair-{1,2,3,4}
 ```
 
 Use steps 2 through 4 from this directory with `"$tools/replay"` and `"$tools/score"`.
@@ -211,6 +218,12 @@ a report leaves out what was tried with cases that its round lacks.
 
 ## Add a case
 
+When updating imports, run `lyr fix --dialect full repaired.lyr` in the case directory.
+Copy the required imports to both programs, preserving any deliberate omission.
+The fixer may leave a syntax error untouched. Check that `clear` and `wrong` still
+point to the intended source text and update line numbers in the prose too. Run
+`collect` with a fresh round name to check the entire set.
+
 Make a directory below [cases](cases/) with three files:
 
 - `main.lyr` has one mistake that people really make, and a comment that says what the
@@ -265,9 +278,9 @@ the recorded one.
   can fit to the judges' answers. No case comes from a person.
 - The writers read this repository, which is where they learned the language. Somebody who
   knows only another language makes other mistakes.
-- Most programs have less than 20 lines, and the longest has 46. In a small program the
-  place alone gives much away. Seven of ten repairs work without any message, so they
-  show less of what a message is worth than those of a large program would.
+- Most programs have fewer than 20 lines, and the longest has 46. In a small program
+  the place alone gives much away. In [round 19](history.md#round-19-30-december-2026)
+  31 of 33 attempts printed the right output without any message.
 - Only the full dialect is covered. S0 and the dependent checker have messages of their own.
 - No CI job runs a round, because it needs a model. CI builds the tools with `./x build`
   and runs their suite with `./x check`.
