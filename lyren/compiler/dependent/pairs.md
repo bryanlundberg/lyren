@@ -126,6 +126,13 @@ The input may be renamed. Both labels and the braces must agree. The
 printer follows a named input or field only when the two domains are
 matching references or primitives. It stops at another type parameter.
 
+A matching `@ 0` or `@ 1` on a named input spends one node for the
+literal. After the type parameter, five copies of
+`{x @ 0 : a} -> (l : a, r : ...)` spend 25 nodes. A final
+`(v @ 1 : nat) ->` leaves room to show `bool` but hides the level in
+`type 0`. If a usage differs, is missing on one side or refers to a
+variable, the printer keeps both previews.
+
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
 `At component 17, expected m : nat, found n : nat.` If both labels are `n`,
