@@ -67,22 +67,50 @@ let read_named_call : bytes -> bytes -> bytes -> u32 -> u32 :=
     some_value b e p node
   )
 
-// The local lent through ref, if any, and the type for the rest of the call.
+// Read the parts of an expression for the places in them alone. A name or a numeral
+// is one where a refinement takes it. Braces give a type or an index and no value.
+let read_each : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p node arrow -> match node with
+    | 0 -> 0
+    | _ -> (
+      let (shared, reserved, rest) := lent_argument b e node arrow;
+      let next := next_sibling b node;
+      match reserved with
+        | 0 -> (
+          let _ := match written_child b node + refined_row e node with
+            | _ when 0 < shared -> use_name b e shared
+            | 0                 -> pass_argument b e node
+            | _ when node_with b node tree_group 123 -> 0
+            | _                                      -> read_value b e p node;
+          read_each b e p next rest
+        )
+        | _ -> (
+          // A mut input activates after the other arguments have run. A call in
+          // one of them still ends its own loans before the next argument.
+          let _ := use_name b e reserved;
+          let _ := read_each b e p next rest;
+          pass_name b e reserved
+        )
+    )
+
+// A name lent shared or exclusively, and the type for the rest of the call.
 // A compound argument still runs in full, including any writes it makes.
-let shared_argument : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+let lent_argument : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | b e node arrow -> match true with
-    | _ when arrow = 0        -> (0, 0)
-    | _ when in_braces b node -> (0, 0)
-    | _ when opposite (type_kind e arrow = type_arrow) -> (0, 0)
+    | _ when arrow = 0        -> (0, 0, 0)
+    | _ when in_braces b node -> (0, 0, 0)
+    | _ when opposite (type_kind e arrow = type_arrow) -> (0, 0, 0)
     | _ -> (
       let input := resolve e (type_first  e arrow);
       let rest  := resolve e (type_second e arrow);
       let name  := unwrapped b node;
       match true with
-        | _ when opposite (type_kind e input = type_ref) -> (0,    rest)
-        | _ when opposite (node_kind b name = tree_name) -> (0,    rest)
-        | _ when 0 < refined_row e name -> (0,    rest)
-        | _                             -> (name, rest)
+        | _ when opposite (node_kind b name = tree_name) -> (0,    0,    rest)
+        | _ when 0 < refined_row e name       -> (0,    0,    rest)
+        | _ when type_kind e input = type_ref -> (name, 0,    rest)
+        | _ when slack () < reading_calls     -> (0,    0,    rest)
+        | _ when type_kind e input = type_mut -> (0,    name, rest)
+        | _                                   -> (0,    0,    rest)
     )
 
 let pass_argument : bytes -> bytes -> u32 -> u32 :=

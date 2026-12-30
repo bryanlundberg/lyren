@@ -231,7 +231,11 @@ lengths of its fields. For example, [`p.n := read_n p`](../../tests/soundness/nu
 keeps the bound on `p.xs` when `read_n` takes a `ref bag`. The same write
 with [`cut p`](../../tests/soundness/numbers/field_length_in_call.lyr) can shorten
 `p.xs` through a `mut bag`. The reader checks [each argument](../../tests/soundness/numbers/length_mixed_inputs_twin.lyr)
-in order. A shared argument cannot restore a bound lost earlier in the call.
+in order. When a name supplies a `mut` input, later arguments can still
+[read a guarded element](../../tests/next/reserved.lyr) before that
+loan activates. The call ends the bound before it returns, even
+[inside another argument](../../tests/next/refusals/activated.lyr).
+A shared argument cannot restore a bound lost earlier in the call.
 At a braced argument or an unknown input the reader stops following the types.
 
 For a direct `vec.push x xs` or `vec.append part xs`, the old elements
