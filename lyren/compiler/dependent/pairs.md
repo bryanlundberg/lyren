@@ -141,10 +141,14 @@ like `(x @ q : a) ->`, it can say
 nodes and each marked input costs three. With eight inputs, `bool` is
 visible but the level in `type 0` is hidden.
 
-The printer tracks one pair of usage keys and checks every mark, including
-those outside the preview. With `(r s : usage)` on the other side, changing
-even the last `@ r` to `@ s` keeps both previews. A missing mark, a free
-usage or a second distinct usage variable also keeps both previews.
+The printer tracks two pairs of usage keys. For example, with
+`(r s : usage)` on the other side, `@ q` and `@ t` can alternate as long
+as the other side alternates `@ r` and `@ s` in the same positions. After
+512 such repetitions, the printer can say
+`After 1027 inputs, expected u32, found bool.`
+It checks every mark, including those outside the preview. Changing even
+the last `@ s` to `@ r` keeps both previews. So does a missing mark, a
+free usage or a third distinct usage variable.
 
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give

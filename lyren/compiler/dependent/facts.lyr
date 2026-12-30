@@ -6,6 +6,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, second, tag_of, third)
+let env.package.dependent.kernel_calls.(new_usage)
 let env.package.dependent.substitution.(same_labels)
 let env.package.dependent.syntax.(identifier, same_bytes, same_name)
 let env.package.dependent.terms.(globals, primitive_type, same_constant_universe)
@@ -219,23 +220,26 @@ let matching_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | true  -> matching b (second b x) (second b y) p q fuel
     | false -> false
 
-// Match named usage inputs followed by one type parameter. Save at most
-// one pair of usage keys. The result walk rechecks every mark against
-// these keys, including marks beyond the end of the preview.
-let {super} leading_inputs : bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+// Match usage inputs followed by one type parameter. Pair up to two
+// distinct usage keys by binding position. The result walk rechecks
+// every mark, including marks beyond the end of the preview.
+let {super} leading_inputs : bytes -> u32 -> u32 ->
+  (u32, u32, u32, (u32, u32, u32, u32)) :=
   | b x y -> (
     let (n, a, c) := parameters b x y 0;
+    let none := (0, 0, 0, 0);
     match n with
-      | 0 -> (0, 0, 0, 0, 0)
-      | 1 -> (1, a, c, 0, 0)
+      | 0 -> (0, 0, 0, none)
+      | 1 -> (1, a, c, none)
       | _ -> (
-        let u := first_usage b (third b a);
-        let v := first_usage b (third b c);
-        match true with
-          | _ when u = 0 -> (0, 0, 0, 0, 0)
-          | _ when v = 0 -> (0, 0, 0, 0, 0)
-          | _ when paired_usage b x y n u v false -> (n, a, c, u, v)
-          | _                                     -> (0, 0, 0, 0, 0)
+        let (u, r) := usage_keys b (third b a) 0;
+        let (v, s) := usage_keys b (third b c) 0;
+        match paired_usage b x y n u v false with
+          | false -> (0, 0, 0, none)
+          | true  -> match r + s with
+            | 0 -> (n, a, c, (u, v, 0, 0))
+            | _ when paired_usage b x y n r s false -> (n, a, c, (u, v, r, s))
+            | _                                     -> (0, 0, 0, none)
       )
   )
 
@@ -259,17 +263,21 @@ let parameters : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
     | _                       -> (0, 0, 0)
 
 // A pair key holds a label in the usage slot.
-let first_usage : bytes -> u32 -> u32 :=
-  | b x -> match tag_of b x with
-    | 11 when tag_of b (second b (first b x)) = 1 -> second b (first b x)
-    | 11 when third b x < x -> first_usage b (third b x)
-    | 46 when third b x < x -> first_usage b (third b x)
-    | _                     -> 0
+let usage_keys : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x seen -> match tag_of b x with
+    | 11 when new_usage b (second b (first b x)) seen -> match seen with
+      | 0 when third b x < x -> usage_keys b (third b x) (second b (first b x))
+      | _                    -> (seen, second b (first b x))
+    | 11 when third b x < x -> usage_keys b (third b x) seen
+    | 46 when third b x < x -> usage_keys b (third b x) seen
+    | _                     -> (seen, 0)
 
 // Compare positions in the checked prefix, never spellings. A closer
 // binder on either side supersedes an earlier match.
 let paired_usage : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
   | b x y n u v same -> match n with
+    | _ when u = 0 -> false
+    | _ when v = 0 -> false
     | 1 -> match true with
       | _ when first b x = u -> false
       | _ when first b y = v -> false
