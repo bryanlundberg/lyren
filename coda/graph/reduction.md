@@ -36,18 +36,18 @@ This identity and the remainder above have [proofs](../rules/README.md#proved).
 
 [Hoist](box_sums.lyr) follows the edges of one to eight nested loops.
 For a single loop, check countdown recurrences and the byte sum first.
-The general walk then handles an ascending interval even when the
-function has just four blocks.
+The general walk also handles an ascending interval in four blocks,
+or three for an index-only header with a direct back edge.
 Each header takes a zero-based index and a running sum. It tests the
-index against an invariant unsigned bound, increments by one on the
-back edge and passes the final sum to its parent. The index reaches
-the bound without wrapping. The loops may run zero times. Only the
+index against an invariant unsigned bound, advances by a positive
+literal step and passes the final sum to its parent. The index must
+reach or pass the bound without wrapping. A loop can run zero times. Only the
 innermost loop adds or subtracts a term. The initial seed contributes
 once. Check every instruction for possible effects, even without users.
 A check must have been proved and removed by an earlier pass.
 
 Track the axes of each term with a bit mask. Sum an index over its own
-axis of length n using
+unit-step axis of length n using
 
     T(n) = (n >> 1) * ((n - 1) | 1)
 
@@ -57,6 +57,35 @@ Extending a term to another axis multiplies its sum by that axis's
 length. Extend both sides of an addition or subtraction to their union.
 For multiplication the product of sums is exact when the masks are
 disjoint. Reject any use of a carried sum inside a product.
+
+### Strided intervals
+
+For a rectangular axis with step d, the last reachable multiple without
+wrapping is M − M mod d, where M = 2³² − 1. Require an
+[upper bound](expression_bits.lyr) on n at most this multiple. With
+d = 3, all n fit. With d = 2, n = M would never stop. A constant
+back edge is safe only if it reaches the bound on the first iteration.
+This case arises after folding the only index seen by the body to zero.
+
+Write i = d·j. There are m = ceil(n/d) visits. Use m for the length
+and multiply each sum of jᵏ by dᵏ modulo 2³². Keep the cached unit-step
+moments unscaled. Scale the linear and quadratic coefficients before
+testing their parity. Strided indices can leave gaps in the row-major
+enumeration, so sum their coordinates separately. Require unit steps
+throughout a nest with a dependent bound.
+
+The [planner](sum_plan.lyr) caches each strided length. For n ≤ d
+use the indicator of n > 0. If adding d − 1 might wrap, use n/d
+plus the indicator of a nonzero remainder. Otherwise divide
+x = n + (d − 1) by d. For x ≤ U, try P = 2ᵏ with 1 ≤ k ≤ 31 and
+multiplier a = ceil(P/d). Set e = ad − P. Require Ua ≤ M and Ue < P,
+testing each by division to avoid overflow. Then
+
+    xa/P = x/d + xe/(dP).
+
+The extra fraction is less than 1/d, so both sides round down to
+floor(x/d). Emit a word multiply and a shift. Keep unsigned division
+if no such shift fits. See [the cases](../../tests/compiler/coda/graph/forward.md#strided-sums).
 
 ### Reassociated updates
 
@@ -291,12 +320,11 @@ a literal or a preheader value. A different step may fail to terminate.
 Keep a loop containing any check, charge or other additional operation.
 
 For ascending loops, reuse the [nested sum walk](box_sums.lyr) for
-one to eight index-only headers. Each starts at zero, tests i < n
-as unsigned and increments by exactly one. The bound is fixed during
-that loop. Even for the largest word, the final increment reaches n
-without wrapping. An inner loop can therefore use an enclosing index
-or its successor as a bound. Check the increment on a threaded edge
-just as on a separate latch.
+one to eight index-only headers. Each starts at zero and tests i < n
+as unsigned. Prove termination for each [step](#strided-intervals).
+Unit-step nests can use an enclosing index or its successor as a bound.
+Check the advance on a threaded edge just as on a separate latch,
+including a branch from the innermost header directly to itself.
 
 The outer exit must return a preheader value or an i32 literal.
 Remember that value until the walk proves termination and checks

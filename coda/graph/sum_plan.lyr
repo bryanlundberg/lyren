@@ -7,6 +7,8 @@ let env.package.graph.analyses
 
 let env.package.graph.cells.(load, load4, store, store4)
 
+let env.package.graph.expression_bits
+
 let env.package.graph.flow
 
 let env.package.graph.number
@@ -27,7 +29,9 @@ let env.package.graph.stand
 // caches of nine basis terms at +880. The combined coefficients
 // end at +916. Five more cached power sums for each of nine
 // axes end at +1006. Eleven word coefficients for one interval
-// end at +1052, before the first temporary at +1080.
+// end at +1052. A flag and eight stride references end at +1070,
+// before the first temporary at +1080. For a strided independent
+// axis, the unused parent cell caches its trip count.
 // Values 0..127 name the original function. Each temporary occupies
 // eight bytes, including a slot for the value number at emission.
 // Rows 128..375 fit in the 3064 scratch bytes. The next row
@@ -92,6 +96,142 @@ let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let {pub} coefficients := plan + 1008
+
+let {pub} strides      := plan + 1052
+
+// An additive step d can reach floor(MAX/d)*d without wrapping.
+// A constant back edge can reach d only. Require every possible
+// bound to fit, then store the literal's value number plus one.
+let {pub} remember : bytes -> u32 -> u32 -> bool -> bool :=
+  | b k v fixed -> match k with
+    | 65535 -> false
+    | _     -> match stand.word_of b v with
+      | 0 -> false
+      | d -> (
+        let last := match fixed with
+          | true  -> d
+          | false -> 4294967295 - 4294967295 % d;
+        let (_, upper) := expression_bits.of_value b (load b (axis k + 2));
+        match last < upper with
+          | true  -> false
+          | false -> (
+            let _ := store b strides 1;
+            let _ := store b (strides + 2 + 2 * k) (v + 1);
+            true
+          )
+      )
+
+let {pub} stride : bytes -> u32 -> u32 :=
+  | b k -> match load b (strides + 2 + 2 * k) with
+    | 0 -> 1
+    | x -> stand.word_of b (x - 1)
+
+let {pub} trips : bytes -> u32 -> u32 :=
+  | b k -> (
+    let v := load b (axis k + 2);
+    match stride b k with
+      | 1 -> input b v
+      | d -> match load b (axis k + 14) with
+        | 0     -> (
+          let (_, upper) := expression_bits.of_value b v;
+          let count := ceiling b (input b v) upper d;
+          let _     := store b (axis k + 14) count;
+          count
+        )
+        | known -> known
+  )
+
+// Round up only if the addition fits. Otherwise add one to the
+// quotient exactly when a remainder is left. The divisor exceeds one.
+let ceiling : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n upper d -> match true with
+    | _ when number.misses (d < upper)     -> pair b 16 (node b 0 0 0) n
+    | _ when number.misses (0 - d < upper) -> (
+      let x := pair b 1 n (node b 0 (d - 1) 0);
+      quotient b x (upper + (d - 1)) d 1 2
+    )
+    | _ -> (
+      let step := node b 0 d 0;
+      let q    := pair b 4 n step;
+      let r    := pair b 2 n (pair b 3 q step);
+      pair b 1 q (pair b 16 (node b 0 0 0) r)
+    )
+
+// For P = 2^k and m = ceil(P/d), m*d = P + e. For 0 <= x <= U,
+// floor(x*m/P) equals floor(x/d) if U*e < P and U*m fits.
+// The multiplier only grows. Keep division if no word shift works.
+let quotient : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x upper d k power -> (
+    let m := (power - 1) / d + 1;
+    let e := d - 1 - (power - 1) % d;
+    match true with
+      | _ when k = 32                 -> pair b 4 x (node b 0 d 0)
+      | _ when 4294967295 / upper < m -> pair b 4 x (node b 0 d 0)
+      | _ when (power - 1) / upper < e ->
+        quotient b x upper d (k + 1) (2 * power)
+      | _ -> pair b 12 (pair b 3 x (node b 0 m 0)) (node b 0 k 0)
+  )
+
+// The cached moment is for the unit-step coordinate. Scale only at
+// its uses, so a higher degree never inherits a scaled triangle.
+let {pub} weighted : bytes -> u32 -> u32 -> u32 :=
+  | b k degree -> match stride b k with
+    | 1 -> moment b k degree
+    | d -> (
+      let c := raised d degree;
+      match degree with
+        | 1 when c % 2 = 0 -> (
+          let n := trips b k;
+          let x := pair b 2 n (node b 0 1 0);
+          pair b 3 (pair b 3 n x) (node b 0 (c / 2) 0)
+        )
+        | _                -> pair b 3 (moment b k degree) (node b 0 c 0)
+    )
+
+let raised : u32 -> u32 -> u32 :=
+  | d k -> match k with
+    | 1 -> d
+    | _ -> d * raised d (k - 1)
+
+// Sum x^degree for 0 <= x < n in the word ring. The triangular
+// number is T = n(n-1)/2. The remaining denominators are
+// odd, so division is multiplication by an inverse, also after wrap.
+// Axis 8 represents one complete, proved dense enumeration.
+let {pub} moment : bytes -> u32 -> u32 -> u32 :=
+  | b k degree -> (
+    let p := match degree with
+      | d when d < 6 -> axis k + 2 + 2 * d
+      | d            -> plan + 916 + 10 * k + 2 * (d - 6);
+    match load b p with
+      | 0 -> (
+        let bound := load b (axis k + 2);
+        let n     := match k with
+          | 8 -> bound
+          | _ -> trips b k;
+        let t := match degree with
+          | 1 -> 0
+          | _ -> moment b k 1;
+        let result := match degree with
+          | 1 when k = 8 -> triangle b n true
+          | 1 -> (
+            let (_, upper) := expression_bits.of_value b bound;
+            let small := match upper with
+              | 0 -> true
+              | _ -> (upper - 1) / stride b k < 65536;
+            triangle b n small
+          )
+          | 3 -> pair b 3 t t
+          | d -> (
+            let cube := match d % 2 with
+              | 0 -> 0
+              | _ -> moment b k 3;
+            higher b n t cube d
+          );
+        let _ := store b p result;
+        result
+      )
+      | v -> v
+  )
 
 // Sum a*i^2 + y*i + z. For unlike parities keep the exact
 // triangle t and multiply it by (2*a*n+3*y-a)/3. Otherwise take

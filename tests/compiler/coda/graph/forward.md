@@ -437,6 +437,29 @@ The eleventh-power edit exceeds the space for one exponent. A check,
 a carried factor, a signed comparison, a nonzero start or a step of
 two also keeps the loop. See the [formulas](../../../../coda/graph/reduction.md#dense-indices-and-shared-factors).
 
+## Strided sums
+
+In [strided_sums](modules/strided_sums.coda), compare the original
+loops with the [closed forms](modules/strided_sums_closed.coda).
+For a masked unsigned bound n and step d, use m = ceil(n/d)
+and add dᵏ times the sum of the first m powers starting at zero.
+Use the [termination and rounding conditions](../../../../coda/graph/reduction.md#strided-intervals).
+
+* `even` clears the low bit and adds every other index. The sum is
+  m(m − 1). Removing the mask permits a bound the index cannot reach.
+* `third` adds the squares of multiples of three. At the largest
+  word the index reaches the bound exactly, but n + 2 would wrap.
+* `shift` adds 2i + 1 at multiples of seven. Its contribution is
+  7m(m − 1) + m. `cloud` adds tenth powers at multiples of five.
+* `row` visits every second row and every third column. With p and q
+  visits and inner bound b, the increment is bqp(p − 1) + 3pq(q − 1)/2.
+  The flattened indices leave gaps. In `axes`, multiply the outer
+  square sum by the middle trip count and the inner index sum.
+* `huge` adds one exactly when the input's high bit is set.
+  `fixed` adds three once for a nonzero masked bound.
+  `once` and `threaded` preserve the seed. Lowering a constant
+  back edge below the largest bound can make it repeat forever.
+
 ## Factored sums
 
 In [factored_sums](modules/factored_sums.coda), compare the original
