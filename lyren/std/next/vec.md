@@ -137,21 +137,27 @@ compared. No sort can always do with less than 19,053 comparisons.
 
 | Items | `sort` | `sort_unstable` |
 | --- | ---: | ---: |
-| in no order | 21,449 | 22,074 |
+| in no order | 21,449 | 21,851 |
 | in order | 2,157 | 2,000 |
 | in the opposite order | 16,107 | 1,999 |
 | all alike | 2,157 | 2,000 |
-| in order, but the first one stands last | 2,183 | 25,741 |
-| up to the middle and down again | 11,202 | 24,277 |
+| of seven kinds | 16,406 | 10,086 |
+| in order, but the first one stands last | 2,183 | 22,239 |
+| up to the middle and down again | 11,202 | 24,889 |
 
 - `sort_unstable` parts the items around one from the middle of three, or of nine from
   50 items on, and puts fewer than 13 items in order one after another. When a part was
   cut badly too often it goes on as a heap, so no order of the items makes it
-  quadratic. Once the left scan stops at `i`, the right scan borrows the pivot
-  and works back from `j`, stopping before `i`. The loan ends before the swap.
+  quadratic. One scan from the left compares each item with the pivot at the front
+  and trades it with the first item that is not less. It does so whatever the answer
+  is, which then only decides how far the lesser items reach. So the time does not
+  depend on [guessing the answer](../../../.x/bench/containers.md#a-partition-without-a-guess).
+  Where nothing is less than the pivot, a second scan gathers the items equal to it.
+  They are in place then.
   [An interrupted partition](../../../tests/next/vecs/interrupted.lyr) checks
-  the order of comparisons on boxes. With 60 as pivot, 90 trades with 0.
-  The next scan passes 120 and fails at 10, so 70 and 10 stay in place.
+  the order of comparisons on boxes. With 60 as pivot, 20, 50, 40 and 30 gather
+  behind it. The comparison with 10 fails, so 10 and the two boxes behind it stay
+  where they were.
 - [`sort`](vec/stable.lyr) puts runs of 256 items in order. The search for an
   insertion point halves the range up to twice per call. It probes the same
   midpoints as before and goes right on ties. One turn brings the item to

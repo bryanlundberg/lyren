@@ -435,9 +435,13 @@ let ranged :
   | order xs from to 0     -> heaped order xs from (to - from) (to - from >> 1)
   | order xs from to parts -> (
     swap from (pivot order xs from (to - from)) xs;
-    let cut := parted order xs from (from + 1) (to - 1);
+    let cut := parted order xs from to (from + 1) (from + 1) - 1;
     swap from cut xs;
     match cut - from < to - cut with
+      | true when cut = from -> (
+        let next := alike order xs from to (from + 1) (from + 1);
+        ranged order xs next to (parts - 1)
+      )
       | true  -> (
         ranged order xs from cut (parts - 1);
         ranged order xs (cut + 1) to (parts - 1)
@@ -506,37 +510,35 @@ let between :
       | true  -> x
       | false -> high
 
-// Only [i, j] remains. Once i stops, from_right borrows the pivot to scan
-// (i, j] backwards. If it reaches i, the pivot belongs at i - 1.
+// The items behind front up to n come before the one at front, and those from there up
+// to i do not. The one at i trades places with the one at n in either case, and only n
+// depends on the comparison. A branch here would send the processor the wrong way for
+// about half of the items in no order.
 let parted :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 ->
+  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 -> u32 ->
     u32 / state, diverge, e :=
-  | order xs front i j when front < i ∧ i ≤ j ∧ j < vec.len xs -> (
-    match order xs[i] xs[front] with
-      | less -> parted order xs front (i + 1) j
-      | _ when front < vec.len xs -> (
-        match from_right order xs[front] xs i j with
-          | k when i < k ∧ k < vec.len xs -> (
-            mem.swap xs[i] xs[k];
-            let next := i + 1;
-            let last := k - 1;
-            parted order xs front next last
-          )
-          | _                             -> i - 1
-      )
-      | _                         -> i - 1
+  | order xs front to n i when i < to ∧ i < vec.len xs ∧ front < vec.len xs -> (
+    let more := match order xs[i] xs[front] with
+      | less -> 1
+      | _    -> 0;
+    swap n i xs;
+    parted order xs front to (n + more) (i + 1)
   )
-  | _ _ _ i _ -> i - 1
+  | _ _ _ _ n _ -> n
 
-let from_right :
-  (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> u32 -> u32 ->
-    u32 / diverge, e :=
-  | order x xs i j when i < j ∧ j < vec.len xs -> (
-    match order x xs[j] with
-      | less -> from_right order x xs i (j - 1)
-      | _    -> j
+// Nothing comes before the item at front. Gather those that equal it behind it, where
+// they stay. Otherwise parted would leave them to one range after the other.
+let alike :
+  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 -> u32 ->
+    u32 / state, diverge, e :=
+  | order xs front to n i when i < to ∧ i < vec.len xs ∧ front < vec.len xs -> (
+    let more := match order xs[front] xs[i] with
+      | less -> 0
+      | _    -> 1;
+    swap n i xs;
+    alike order xs front to (n + more) (i + 1)
   )
-  | _ _ _ _ j -> j
+  | _ _ _ _ n _ -> n
 
 // Heapify from the last parent back to the root, then remove each maximum.
 let heaped :

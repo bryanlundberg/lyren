@@ -322,3 +322,37 @@ The shift and subtraction cost an extra instruction when the multiplier
 already had a register. On `reuse` the median instruction count rose from
 480.1 to 495.1 million. Each step depends on the previous result, and the
 shorter time here need not carry over to independent products.
+
+## A partition without a guess
+
+`vec.sort_unstable` scanned from both ends and stopped at each item that was
+on the wrong side. On items in no order a processor guesses such a stop
+wrong about every second time. The new partition trades at every step and
+only its position depends on the answer.
+
+On 30 December 2026 `d1edc38f` was compared with the new partition on a
+virtual machine with Linux x86-64, an Intel Xeon at 2.10 GHz and four
+processors. Each driver built its programs through Coda with
+`lyr build --dialect full`. Both sides ran in turn, nine times for `sort`
+and `groups` and five times for the others. Times are the shortest and in
+brackets the median, in ms, with the start of the process. `sort` and
+`groups` are the [library probes](std/README.md). The others sort
+1,000,000 `u32`, or 300,000 records of 32 bytes in the last row.
+
+| Items | Before | After |
+| --- | ---: | ---: |
+| `sort` | 112.6 (113.2) | 45.3 (46.0) |
+| `groups` | 302.8 (317.8) | 301.4 (309.5) |
+| in no order | 104.2 (114.7) | 47.7 (49.0) |
+| of two kinds | 26.1 (33.5) | 12.7 (13.5) |
+| of 16 kinds | 37.9 (47.5) | 11.3 (11.9) |
+| of 1,000 kinds | 63.7 (76.5) | 21.4 (21.8) |
+| rising again and again | 47.4 (48.1) | 22.1 (23.2) |
+| up to the middle and down again | 40.2 (40.7) | 29.1 (35.9) |
+| in order, but the first one stands last | 27.3 (29.2) | 30.3 (31.0) |
+| nearly in order | 29.6 (30.2) | 31.3 (32.6) |
+| records of 32 bytes in no order | 46.7 (47.6) | 46.3 (57.9) |
+
+Where the old scans guessed well the new one gains nothing, and the trades it
+makes for every item cost up to 11% on nearly sorted `u32`. The times of the
+records spread too far to tell a difference.
