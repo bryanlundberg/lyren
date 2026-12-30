@@ -67,7 +67,7 @@ In TYP.LEVEL.019, `large` applies `step` 256 times. Both sides apply
 The [comparison](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
 and [kernel](../../../lyren/compiler/dependent/kernel.lyr) now both handle
 the original depth of 512. [Suite 35](../evidence/rows.lyr) checks equality
-at depths 512 and 1,024 and changes the innermost input to require E38 at x.
+at 512, 1,024 and 1,408 inputs. Changing the innermost one requires E38 at x.
 The longer case still stops during conversion at `same` on line 17.
 
 Each of these changes made the replay fail as shown.

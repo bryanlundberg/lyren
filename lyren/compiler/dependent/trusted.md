@@ -253,8 +253,8 @@ with E38 at x.
 
 On a closed cache miss, `derive_closed` and `derive_step` pass control to
 `derive_binder` by tail calls. Only the binder keeps a frame while it
-derives the two sorts. Naming the body, maximum and universe reduces
-the [waiting words](../../.x/spec/s0/nested-calls.md) in that frame.
+derives the two sorts. Keeping the domain and body local to each sort
+reduces the [slots](../../.x/spec/s0/nested-calls.md) in that frame.
 Only the result of a closed derivation can enter the cache.
 
 At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
@@ -509,8 +509,8 @@ Both `convertible` and `compare_open` make a
 Only `convertible` takes this route for two level schemas. Under
 renamings the checker opens those schemas before comparing them.
 Each matching binder checks the remaining stack and keeps one frame
-until its comparison returns. The fresh key and new environments in
-`compare_bodies` need space only after the domains agree.
+until its comparison returns. The arguments waiting during `open_fields`
+leave the stack before recursion. Only matching inputs need `compare_bodies`.
 
 In the [closed arrows](#rechecking-closed-terms) with n = 1,024 and
 lag 2, comparing the last two types reaches `nat -> bool` and `bool`
@@ -518,8 +518,8 @@ through 511 pairs of domains. Keeping the general conversion frame as well
 ran out of stack before reporting the mismatch at x.
 
 With lag 2, each step into both inputs subtracts two from both indices.
-At n = 2,048 the wrong result still reaches E38 after 1,023 steps.
-At n = 2,304 it stops with E39 before the comparison can decide.
+At n = 2,048 the wrong result reaches E38 after 1,023 steps.
+At n = 2,304 it reaches E38 after 1,151 steps where `0e8a98a78d` reported E39.
 Both identities check. The [level replay](../../../tests/compiler/levels/README.md#controls)
 also tests the reserve with two separately built but equal types.
 
