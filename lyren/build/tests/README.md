@@ -213,11 +213,12 @@ The parent reads one required result per check in the old order, regardless
 of completion order. A refusal before the handoff stands for that filter.
 See [CI](../../../.x/ci/README.md#keep-a-run-short) for the measurement.
 
-One line stands there since 30 December 2026. With the usual work the last run of
-`s390x_linux` on the lifted module of `lsp_check` has to choose the stack for the whole
-module ([whole.lyr](../../../coda/machine/whole.lyr), `last_part`). For the checker
-of #7639 that cost 33,135,942 thousand units of 33,136,585 left, and each B0 byte
-more costs about 30. The optimized module still fits. Drop the line once that end fits.
+Keep the plain modules of `lsp_check` and `next_generate` in the comparison.
+On 23027a09b3 the fourth run refused both on s390x and the checker on ppc64le
+([#7616](https://github.com/ubugeeei-prod/lyren/issues/7616)). With the
+[price of a separate stack bound](../../../coda/machine/README.md#the-bound-of-the-stack),
+all four programs matched a single wide turn byte for byte. On Apple silicon the
+last run of each also finished with the lowerer lifted with `P160` (50 billion units).
 
 The tools here come from `filter`, so they have no
 budget for a [wide request](../../../coda/graph/groups.md#a-wide-request), and a module that

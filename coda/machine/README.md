@@ -407,8 +407,9 @@ module gets no program if nothing shows a bound:
 | `unsupported size of the stack` | There is a bound, and the system has no place for so many bytes |
 
 This needs the frames of all functions, so it is the last work of a lowerer and can take
-[a run of its own](#several-runs). It pays the price for `choosing`. In modules with much of
-one thing it took 52 % of that at most.
+[a run of its own](#several-runs). The bound took up to 52 % of the price of `choosing`
+on modules with much of one thing. A run just for the bound pays seven eighths of that
+price, rounded up. A run that lowers functions too keeps the full margin.
 
 A [thread](../graph/threads.md) starts with its whole room and an empty stack. So a `spawn` is no
 call here, and its function counts like `main`. All threads get the largest of these bounds.
