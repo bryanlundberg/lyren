@@ -626,20 +626,16 @@ optimizer whose `loads` ignores calls fails for 51 of the first 60.
 
 ### Steps
 
-The [first](steps.txt) and [second](remaining_steps.txt) tables pin the number of
-instructions the engine runs before and after all passes. A pass can cost steps.
+The [first](steps.txt) and [second](remaining_steps.txt) tables record how many
+instructions the engine runs before and after all passes. Each row has the form
+`NAME | MODULE | REQUEST | STEPS BEFORE | STEPS AFTER`.
 
-```text
-NAME | MODULE | REQUEST | STEPS BEFORE | STEPS AFTER
-```
-
-The counts do not depend on the machine. A better compiler or pass changes
-them, and then the new numbers belong in the table. [moves](modules/moves.coda)
-has to stay as it is, because a loop would cost steps there. The line `moved_once` pays two
-steps more, for the engine counts a call as one. Its way back is now a jump with a value.
-The line `loop_unused` shows what the [guess of
-`loop`](../../../../coda/graph/README.md#passes-on-calls) can cost: five steps for
-a function that never turns.
+The counts are independent of the machine. Update them when the compiler or
+a pass changes them. In [moves](modules/moves.coda), `swap_stays` and `down_stays`
+keep their counts while `turn_stays` saves 124 steps. The passes cut `moved_once`
+from 15 steps to 11. For `loop_unused`, the
+[guess of `loop`](../../../../coda/graph/README.md#passes-on-calls) costs one extra
+step, from 6 to 7, when the loop runs zero times.
 
 ## Modules without words of 64 bits
 
