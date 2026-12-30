@@ -444,6 +444,13 @@ The [edits](forwarding.txt) change each guard and the starting index.
 The [runs](field_actions.txt) also cover a wrapped subtraction, a wrapped
 sum, a signed start test and a different end.
 
+In [window_edges](modules/window_edges.coda), one path to the join in
+`bypass` skips the remaining-length check. In `dynamic` the checked offset
+can be 14 even when the requested offset is 15. Both comparisons must stay.
+In `observed` the index fits, but the address includes a base. At base 65520
+both bytes fit. At 65521 only the second load traps, after writing A. At
+65522 the first load traps before any output.
+
 ## Shortened length
 
 In [shortened_window](modules/shortened_window.coda), `last` and `reverse`
