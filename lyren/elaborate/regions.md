@@ -9,9 +9,8 @@ arena through the values that keep it.
 
 - [regions.lyr](regions.lyr) records in the type of a box or a vec the
   region that serves it, and in that of a provider where its arena ends.
-- [arenas.lyr](arenas.lyr) tells which arena a value of any other type may
-  keep. The type of a function, a future, a record or a sum notes it beside
-  its kind.
+- [arenas.lyr](arenas.lyr) tells which arena a value of any other type may keep. The
+  type of a function, a future, a record or a sum notes it beside its kind.
 - [owners.lyr](owners.lyr) says what becomes of that arena where the value
   goes: into a name, a call, an arm, a clause value or a signature.
 - [product_regions.lyr](product_regions.lyr) follows the boxes that a
@@ -444,7 +443,7 @@ requires the conservative check below. Even a known arm may call
 A call keeps what its arguments bring, but not what one brings for an input that no
 clause of the callee reads. The callee drops what it takes there, or ends that loan,
 before it gives its value, so the result keeps none of it. `pass_unread` in
-[storage.lyr](storage.lyr) checks such an argument as any other and then forgets the
+[unread.lyr](unread.lyr) checks such an argument as any other and then forgets the
 arenas and the region that it brought. Its moves and loans stay. The input is unread
 where the pattern of each clause for it is a lone `_` or a name, also one with a type,
 that nothing after the patterns names: no result type, guard or body. So
@@ -462,9 +461,11 @@ MEM.ALLOC.794 in [builders.lyr](../.x/tests/ownership/allocation/builders.lyr).
 - What the provider that serves the call makes stays in the result, as in
   [unread_input_served_locally](../../tests/soundness/ownership/unread_input_served_locally.lyr).
 - A name of the body like the pattern counts as a read, also where a binding of the body
-  hides the input. The walk over the rest of a clause has the bounds of one over a
-  pattern, and one that runs out counts as a read too, as in MEM.ALLOC.821. A
-  destructuring pattern reads.
+  hides the input. The walk has the bounds of one over a pattern, and one that runs out
+  reads too (MEM.ALLOC.821). A destructuring pattern reads.
+- A provider named only as `alloc p` of a scope that the clause runs itself stays unread
+  where it calls a callee that selects another arena (below) on `()` (MEM.ALLOC.813,
+  879). A clause value reads it, and so does any other argument for now (880).
 - Only an argument that brought an arena makes the checker read the callee.
 
 ## Callees that select a provider

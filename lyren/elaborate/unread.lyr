@@ -1,0 +1,145 @@
+// Inputs that no clause of a callee reads, chapter 25: what an argument brings for one
+// stays out of the result of the call, see regions.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Pass an argument to the arrow of the callee. What its names and calls brought stays
+// out of the result where no clause of the callee reads the input that it fills: the
+// call drops what it takes there, or ends that loan, before it gives its value, so the
+// result keeps none of it, chapter 25. Its moves and loans stay as they are. Only a
+// checked function of the unit whose clauses each take every given input qualifies,
+// since a function that waits for more inputs keeps what it was given. The callee is
+// read only for an argument that brought an arena. The arrow of the whole call, which
+// apply_call notes, numbers the arguments. Its walk ends where the arrow does, also
+// over arguments linked into a ring, and the arrow that it reaches at this argument
+// has to be the one that the argument is passed to.
+let pass_unread : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e head callee argument -> (
+    let word   := load_word e region_given;
+    let region := load_word e region_from;
+    let fits   := pass_told b e callee argument;
+    let same   := match load_word e region_given = word with
+      | true  -> load_word e region_from = region
+      | false -> false;
+    let found := match same with
+      | true  -> 0
+      | false -> checked_callee b e head;
+    let clause := clauses_of b e found;
+    let unread := match clause with
+      | 0 -> false
+      | _ -> (
+        let whole := load_word e region_callee;
+        let first := first_argument b head;
+        let (at, number) := type_after b e whole first argument 1;
+        let (_, beyond)  := type_after b e whole first 0 1;
+        match at = callee with
+          | false -> false
+          | true  -> clauses_unread b e clause number beyond clauses_most
+      );
+    let _ := match unread with
+      | true  -> close_given e (word, region)
+      | false -> 0;
+    fits
+  )
+
+// Whether this clause and those after it, so many at most, have no pattern for the
+// argument with the number beyond, past the last one given, and leave the input for the
+// argument with this number unread: its pattern is a lone _ or a name, also one with a
+// type, that nothing after the patterns names, neither a result type, a guard nor the
+// body, but as the provider of a scope that serves nothing, see body_unread. The walk
+// has the bounds of one of a pattern, and one that runs out reads it.
+let clauses_unread : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e clause number beyond left -> match true with
+    | _ when clause = 0 -> true
+    | _ when left = 0   -> false
+    | _ when node_is_not b clause tree_clause -> false
+    | _ -> (
+      let patterns := first_child b clause;
+      let inputs   := explicit_from b (first_child b patterns);
+      let input    := nth_argument b inputs number;
+      let pattern  := match input with
+        | 0 -> 0
+        | _ -> unwrapped b input;
+      let name := match node_is b pattern tree_ascription with
+        | true  -> unwrapped b (first_child b pattern)
+        | false -> pattern;
+      let rest   := next_sibling b patterns;
+      let body   := clause_body b clause;
+      let before := nodes_without b rest name body pattern_depth pattern_nodes;
+      let unread := match true with
+        | _ when pattern = 0 -> false
+        | _ when 0 < nth_argument b inputs beyond -> false
+        | _ when wildcard b name              -> true
+        | _ when node_is_not b name tree_name -> false
+        | _ -> 0 < body_unread b e body name pattern_depth before;
+      match unread with
+        | false -> false
+        | true  -> clauses_unread b e (next_sibling b clause) number beyond (left - 1)
+    )
+
+// The nodes left after the body of a clause, or zero where it names name. Behind the
+// bindings that come first, the body may be a scope that serves nothing from the
+// provider name, see serves_nothing, or a match whose arms end so, so many deep. The
+// clause runs such a scope itself. One in a clause value or a future may run after the
+// arena ends, so the walk reads name there.
+let body_unread : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e body name depth left -> (
+    let (first, last) := sequence_ends b (unwrapped b body);
+    let tail    := unwrapped b last;
+    let subject := first_child b tail;
+    let arms    := next_sibling b subject;
+    let before  := nodes_without b first name last pattern_depth left;
+    match true with
+      | _ when depth = 0 -> 0
+      | _ when serves_nothing b e tail name    -> before
+      | _ when node_is_not b tail tree_match   ->
+        nodes_without b tail name (next_sibling b tail) pattern_depth before
+      | _ when node_is_not b arms tree_clauses -> 0
+      | _ -> nodes_without b subject name arms pattern_depth before
+        |> arm_bodies b e (first_child b arms) name depth
+  )
+
+// The nodes left after the arms from this one on, each a clause whose body is one
+// deeper, or zero. Each arm takes one of them at least.
+let arm_bodies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm name depth left -> match true with
+    | _ when arm = 0  -> left
+    | _ when left = 0 -> 0
+    | _ -> (
+      let body := clause_body b arm;
+      nodes_without b (first_child b arm) name body pattern_depth left
+        |> body_unread b e body name (depth - 1)
+        |> arm_bodies b e (next_sibling b arm) name depth
+    )
+
+// Whether a scope with alloc name serves nothing from that provider: its body applies
+// a function of the unit, or a local that a plain binding gives one, to () alone, and
+// each clause of that function takes it and serves its whole body from an arena of the
+// top level, see clauses_select. By chapter 25 such a call selects that arena for all
+// that it makes. Any other argument might ask the scope to serve it.
+let serves_nothing : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e scope name -> match node_is b scope 28 with
+    | false -> false
+    | true  -> (
+      let handler := unwrapped b (first_child b scope);
+      let alloc   := first_child b handler;
+      let input   := next_sibling b alloc;
+      let call    := unwrapped b (scope_body_of b scope);
+      let head    := first_child b call;
+      let unit    := next_sibling b head;
+      let clause  := clauses_of b e (named_declaration b e (bound_handler b e head));
+      let prelude := match meaning_mark e alloc = prelude_mark with
+        | true  -> word_code b alloc = word_alloc
+        | false -> false;
+      match true with
+        | _ when node_is_not b handler tree_apply -> false
+        | _ when opposite prelude                 -> false
+        | _ when opposite (is_named b input name) -> false
+        | _ when node_is_not b call tree_apply    -> false
+        | _ when node_is_not b unit tree_group    -> false
+        | _ when 0 < first_child b unit           -> false
+        | _ when 0 < next_sibling b unit          -> false
+        | _ when clause = 0 -> false
+        | _                 -> clauses_select b e 0 clause 1 clauses_most
+    )

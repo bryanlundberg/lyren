@@ -223,7 +223,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six step
     [spreads](products.md#spreads). [spans.lyr](spans.lyr) tells the parts of a place
     apart, for these and for loans of a field, and [bit_fields.lyr](bit_fields.lyr)
     those that [share a byte](loans.md#fields-of-one-byte).
-45. [regions.lyr](regions.lyr), [storage.lyr](storage.lyr),
+45. [regions.lyr](regions.lyr), [storage.lyr](storage.lyr), [unread.lyr](unread.lyr),
     [writes.lyr](writes.lyr), [arenas.lyr](arenas.lyr), [owners.lyr](owners.lyr),
     [product_regions.lyr](product_regions.lyr)
     and [raises.lyr](raises.lyr), in this order, reject a box or a vec that
