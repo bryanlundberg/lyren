@@ -102,6 +102,10 @@ For an immediate [join](../../tests/next/commands/batches.lyr) or a
 [timers.lyr](timers.lyr) computes all deadlines before waiting. Each child starts
 with a single delay. It can then print literal text and return an integer or unit.
 A pair can also return an `ok` containing one.
+A helper can keep literal text across the wait. Its continuation has no drop
+for a string owner on resumption or cancellation. Both command targets
+[refuse such an argument](../../tests/compiler/coda/next/timer_refusals.txt)
+with `unsupported memory` at the argument.
 The delay can come from a helper. Lowering follows the checked calls to `pass_time`,
 so the library still decides how to handle negative and very large durations.
 
