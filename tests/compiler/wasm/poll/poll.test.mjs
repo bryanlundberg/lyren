@@ -518,7 +518,9 @@ test('successive scopes reuse workers within one run', async t => {
   })
   const value = 'value ((31, 5, 6), (31, 4, 5), (31, 5, 6))\n'
   const start = () => run({ wasm, maxWorkers: 2 })
+  const allocate = t.mock.method(globalThis, 'SharedArrayBuffer')
   assert.deepEqual(await Promise.all([start(), start()]), [value, value])
+  assert.equal(allocate.mock.callCount(), 2)
   assert.deepEqual([...sends.values()], [3, 3, 3, 3])
   assert.equal(greetings, 4)
 })

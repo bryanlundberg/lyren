@@ -157,6 +157,30 @@ test('poll rejects different modes even when import names and types match', asyn
   await assert.rejects((await driver('stack')).run({ wasm, imports }), incompatible)
 })
 
+test('a local run skips the shared lock table even when Workers are enabled', async t => {
+  const local = build('local', 'workers', source('timer'))
+  const wasm = build('conditional', 'workers', source('scopes'))
+  const timer = await driver('local')
+  const { run } = await driver('conditional')
+  const allocate = t.mock.method(globalThis, 'SharedArrayBuffer')
+  assert.equal(await timer.run({ wasm: local, wait() {} }), 'value 42\n')
+  const turns = n => run({ wasm, imports: { rounds: () => n } })
+  assert.equal(await turns(0), 'value 0\n')
+  assert.equal(allocate.mock.callCount(), 0)
+  assert.equal(await turns(3), 'value 3\n')
+  assert.equal(allocate.mock.callCount(), 1)
+})
+
+test('local mutexes work without shared memory when Workers are disabled', async t => {
+  const wasm = build('noSharedMemory', 'workers', source('workers'))
+  const { run } = await driver('noSharedMemory')
+  const original = globalThis.SharedArrayBuffer
+  t.after(() => { globalThis.SharedArrayBuffer = original })
+  globalThis.SharedArrayBuffer = undefined
+  await assert.rejects(run({ wasm }), /require SharedArrayBuffer/)
+  assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
+})
+
 test('a mismatched worker never receives guest memory', { timeout: 10000 }, async t => {
   const wasm = build('pool', 'workers', source('workers'))
   build('other', 'workers', heartbeat)

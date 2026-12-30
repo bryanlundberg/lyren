@@ -26,7 +26,7 @@ function park(words, index, request) {
 
 // Each instance owns its stacks, poll tickets and fuel. Only the mutex
 // records are shared. A child starts with a fresh zero reply to operation 3.
-async function drive(module, words, host, snapshot) {
+async function drive(module, host, snapshot) {
   let pending, result
   function control(op, a, b) {
     switch (op) {
@@ -35,15 +35,17 @@ async function drive(module, words, host, snapshot) {
       case 4: pending = () => host.join(a); return host.renew
       case 5: return host.word(a, b)
       case 6: result = [0, a, b]; break
-      case 7: return Atomics.load(words, a)
-      case 8: return Atomics.exchange(words, a, b)
-      case 9: return reserve(words, a, b)
-      case 10: pending = () => park(words, a, b); return host.renew
-      case 11:
+      case 7: return Atomics.load(host.words, a)
+      case 8: return Atomics.exchange(host.words, a, b)
+      case 9: return reserve(host.words, a, b)
+      case 10: pending = () => park(host.words, a, b); return host.renew
+      case 11: {
+        const { words } = host
         if (b === 6) Atomics.sub(words, a, 4)
         else Atomics.store(words, a, b === 5 ? 3 : 0)
         Atomics.notify(words, a)
         break
+      }
       case 12: return snapshot ? 0 : host.available()
       case 13: result = [1, a, b]; break
       default:

@@ -9,7 +9,7 @@ async function child(message, reply) {
   }
   const { module, words, snapshot, renew } = message
   try {
-    reply(await drive(module, words, { suspend: p => p, renew }, snapshot))
+    reply(await drive(module, { words, suspend: p => p, renew }, snapshot))
   } catch (error) {
     reply({ error: String(error) })
   }

@@ -13,7 +13,7 @@ export async function run({
     throw new Error('Lyren workers require SharedArrayBuffer (cross-origin isolation)')
   }
   const module = await hostModule(wasm, caller)
-  const words = maxWorkers ? new Int32Array(new SharedArrayBuffer(512 * 176)) : null
+  let lockTable
   const url = new URL(import.meta.url)
   url.pathname = url.pathname.replace(/\.js$/, '.worker.js')
   const node = typeof process !== 'undefined' && process.versions?.node
@@ -68,6 +68,7 @@ export async function run({
     const { snapshot } = slot.job
     slot.job.snapshot = null
     try {
+      const { words } = host
       slot.worker.postMessage({ module, words, snapshot, renew }, [snapshot.memory])
     } catch (error) {
       fail(error)
@@ -77,6 +78,10 @@ export async function run({
   const host = {
     signal,
     renew,
+    // The parent can pin a lock before the first child receives its snapshot.
+    get words() {
+      return lockTable ??= new Int32Array(new SharedArrayBuffer(512 * 176))
+    },
     wait: requests.suspend,
     control: requests.control,
     suspend: suspender(signal),
@@ -108,7 +113,7 @@ export async function run({
     },
   }
   try {
-    return await drive(module, words, host)
+    return await drive(module, host)
   } finally {
     requests.close()
     while (pool.length) {

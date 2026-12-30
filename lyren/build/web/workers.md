@@ -48,6 +48,9 @@ Cross-Origin-Embedder-Policy: require-corp
 
 Each call to `run` creates its own pool. The host starts Workers on demand
 and reuses them across scopes once the parent has read the last result word.
+It allocates the 88 KiB shared lock table on the first shared lock operation
+or the first dispatch to a child, whichever comes first. A run that stays
+local and never shares a lock skips this allocation.
 Each new Worker confirms [host compatibility](poll.md#reuse-a-generated-host)
 once, before receiving the compiled module, memory snapshot or shared mutex
 table. Reuse skips that exchange. A mismatched Worker rejects the run with
