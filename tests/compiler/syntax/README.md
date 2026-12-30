@@ -461,7 +461,8 @@ and laid out, so the deepest inputs exercise the recursion of both passes.
 | --- | --- | --- | --- |
 | `n` | Nested parentheses | 15 | Depth |
 | `n` | Nested callbacks `(\| x -> ...)` | 10 | Depth |
-| `n` | Nested matches | 15 | Depth |
+| `n` | Nested matches | 20 | Height, and depth at 64 |
+| `n` | Blocks `(let y := x + 1; match y with \| 0 -> 1 \| _ -> ...)` | 10 | Depth |
 | `n` | All nine operator levels in parentheses | 10 | Depth |
 | `n` | Function type arrows | 30 | Depth |
 | `n` | Powers `x ** x ** ...`, which nest to the right | 30 | Depth |

@@ -573,8 +573,12 @@ The filter prints `L<reason>@<offset>` and traps. The arena stays reusable.
 | 9 | 126 closed [modules](../elaborate/modules.md) when linking the tree image |
 
 The nesting limit bounds the native call depth of the descent: 15
-nested parentheses or brackets, 10 nested callbacks, 15 nested matches
-or 15 nested scopes. A hole is read as an expression in it, so holes nest
+nested parentheses or brackets, 10 nested callbacks or 15 nested scopes.
+A `match` at the start of an expression spends one level on its operand.
+Its subject and each arm descend separately. This leaves room for ten
+[blocks with a binding and a match](../../tests/compiler/syntax/README.md#limits)
+inside one another as standalone input. Without the blocks, the height
+limit stops the 21st match. A hole is read as an expression in it, so holes nest
 like parentheses: `"${"${...x...}"}"` stops at the 16th, where the lexer
 alone admitted 32. The tokens of a hole stay in the table while the hole
 is read, so they count toward the token limit, and the step budget keeps
