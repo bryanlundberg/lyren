@@ -36,16 +36,21 @@ async function observePromise(task, target) {
   target.finish?.(true, value)
 }
 
+// Read the reason in the microtask without capturing the job or its arguments.
+function abortRequest(controller, signal) {
+  controller.abort(signal?.reason)
+}
+
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
 function promiseHost(imports, { wait, signal, readFile, now = () => performance.now() }) {
   // Bind exactly the reachable callbacks once, before any guest code runs.
   // The optional file capability is checked only when a file is requested.
-  const callbacks = Object.create(null)
+  let callbacks = Object.create(null)
   for (const [name] of signatures) {
     callbacks[name] = requiredImport(imports, name, 'Lyren')
   }
-  const lifetime = new AbortController()
+  let lifetime = new AbortController()
   const jobs = new Map()
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -187,7 +192,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     // A consumed reply already left the queue when the guest selected it.
     if (job.consumed) return
     // Even a ready reply may have lost a race before the guest took it.
-    queueMicrotask(() => job.controller.abort(signal?.reason))
+    queueMicrotask(abortRequest.bind(null, job.controller, signal))
     const index = ready.indexOf(job)
     if (index >= 0) ready.splice(index, 1)
   }
@@ -334,6 +339,10 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
       stopTimer()
       for (const id of jobs.keys()) release(id)
       lifetime.abort(signal?.reason)
+      // A saved signal can retain these closures via its AbortError stack.
+      callbacks = imports = readFile = undefined
+      wait = now = signal = lifetime = undefined
+      call = bytes = nameBytes = spareText = undefined
     },
   }
 }

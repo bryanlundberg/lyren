@@ -123,6 +123,17 @@ test('pending Promises and retained lifetimes release runs and stream replies', 
       build(name, mode, source(fixture))
       builds.push(dir + '/' + name)
     }
+    const name = mode + 'Deadline'
+    build(name, mode, `let env.core.(num.(u32), task.(async, future, race), text.(bytes))
+
+let main :=
+  | () -> (race (future (count (bytes "abc")), future (pass_time 1 0; u32 42))).await
+
+let count : bytes -> u32 / async, io
+
+let pass_time : u32 -> u32 -> () / async
+`)
+    builds.push(dir + '/' + name)
   }
   build('jspiHeartbeat', 'jspi', heartbeat)
   builds.push(dir + '/jspiHeartbeat')

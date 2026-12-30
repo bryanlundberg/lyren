@@ -52,11 +52,47 @@ async function readOnce(prefix, coalesce) {
     refs.push([prefix + (coalesce ? ' at EOF' : ' before EOF'), new WeakRef(chunk)])
     return chunk
   } }
+  refs.push([prefix + ' finished import', new WeakRef(imports.exchange)])
   assert.equal(await run({ wasm, imports }), 'value (ok 2, some 0, some 128)\n')
   assert.equal(stream.locked, false)
 }
 
+// A saved cancellation signal can keep the default AbortError's stack alive.
+const losers = []
+async function race(prefix, timeout) {
+  const { run } = await import(pathToFileURL(prefix + '.js'))
+  const wasm = readFileSync(prefix + '.wasm')
+  const imports = {
+    count(data, { signal }) {
+      refs.push([prefix + ' bytes', new WeakRef(data)])
+      if (!timeout) return 5
+      losers.push(signal)
+      return pending.promise
+    },
+  }
+  function wait(s, ns, signal) {
+    if (timeout) return setImmediate()
+    losers.push(signal)
+    return pending.promise
+  }
+  const label = prefix + (timeout ? ' request' : ' timer')
+  refs.push([label + ' imports', new WeakRef(imports)])
+  refs.push([label + ' callback', new WeakRef(imports.count)])
+  refs.push([label + ' wait', new WeakRef(wait)])
+  const now = () => 0
+  const readFile = () => assert.fail('unexpected file request')
+  refs.push([label + ' clock', new WeakRef(now)])
+  refs.push([label + ' file', new WeakRef(readFile)])
+  const result = await run({ wasm, imports, wait, now, readFile })
+  assert.equal(result, timeout ? 'value 42\n' : 'value 5\n')
+}
+
 for (const prefix of process.argv.slice(2)) {
+  if (prefix.endsWith('Deadline')) {
+    await race(prefix, false)
+    await race(prefix, true)
+    continue
+  }
   await cancel(prefix)
   if (prefix.endsWith('binary')) {
     await readOnce(prefix, false)
@@ -69,6 +105,11 @@ for (let i = 0; i < 4; i++) {
   globalThis.gc()
 }
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
+assert.equal(losers.length, 4)
+for (const signal of losers) {
+  assert.equal(signal.aborted, true)
+  assert.equal(signal.reason.name, 'AbortError')
+}
 assert.equal(retained.length, 4)
 for (const [next, lifetime] of retained) {
   assert.equal(typeof next, 'function')
