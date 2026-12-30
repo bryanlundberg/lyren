@@ -37,6 +37,8 @@ and the evaluator say of them.
 | turn_shared | The second call returns at once, is cancelled with a live array or pauses twice before reading the array. A word returned between pairs of pauses survives the next pair. | `value (7, 9, 7, 11)`, no live block |
 | turn_box_after | The answer pauses after the shared box moved into the first argument of `k`. | unsupported expression at `s` |
 | turn_box_call | A losing helper still holds the shared box in its first parameter. | `heap+3 heap-3`, then `value 9` |
+| turn_box_chain | A tail call connects two suspended helpers. Only the last helper holds the input. | `heap+3 heap+8 heap+4 heap-4 heap-8 heap-3`, then `value 9` |
+| turn_box_returned | A second helper returns a replacement before its caller pauses again. | unsupported expression at `s` |
 | turn_box_spent | The helper pauses again after a call that can destroy the input. | unsupported expression at `s` |
 | turn_chain | A caller keeps one input across 32 unit calls, each of which pauses twice. | 32 times `log done`, then `value 6` |
 | turn_sequence | A peer runs during a nested pause. The caller then yields 31 more times with its input still live. | `log peer`, `log inner`, then `value (6, 7)` |
@@ -81,7 +83,9 @@ task_alone unsupported.
 It accepts every turn program. It gives the same values and logs for turn_arms,
 turn_operand, turn_words, turn_chain, turn_sequence, turn_shared, turn_peer,
 turn_scopes, turn_table, turn_times, turn_race, turn_join, turn_joins_failed,
-turn_join_nested, turn_race_tasks, turn_nested, turn_loop and turn_box_call.
+turn_join_nested, turn_race_tasks, turn_nested, turn_loop, turn_box_call
+and turn_box_chain.
 A provider around a pause is unsupported there, and so is turn_arena.
-For turn_box_after and turn_box_spent the evaluator reports an unsupported
-call at the suspension without the original parameter owner.
+For turn_box_after, turn_box_returned and turn_box_spent the evaluator
+reports an unsupported call at the suspension without the original
+parameter owner.

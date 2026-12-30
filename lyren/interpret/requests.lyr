@@ -600,14 +600,20 @@ let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
     result
   )
 
-// The input can move into the first parameter of the replacement
-// call. Follow only the unfinished first component of (replace s n, x).
-// Waiting for x already puts a completed value in the product's rows.
-let replacement_frame : bytes -> u32 -> u32 :=
-  | v step -> match step_of v step with
-    | 1 -> replacement_frame v (value_third v step)
-    | 12 when value_second v step = 0 -> value_third v step
-    | _                               -> 0
+// Leave the clause only through the unfinished first component of
+// (replace s n, x). Inside a helper the next call can be its result
+// or the initializer of a local. Never cross a completed component.
+let replacement_frame : bytes -> u32 -> bool -> u32 :=
+  | v step clause -> match true with
+    | _ when step = 0 -> 0
+    | _ when step_of v step = step_sequence ->
+      replacement_frame v (value_third v step) clause
+    | _ when clause -> match true with
+      | _ when opposite (step_of v step = step_product) -> 0
+      | _ when value_second v step = 0 -> value_third v step
+      | _                              -> 0
+    | _ when step_of v step = step_local -> value_third v step
+    | _                                  -> step
 
 let answer_owner : bytes -> u32 -> bool -> u32 :=
   | v child clause -> match child with
@@ -618,14 +624,13 @@ let answer_owner : bytes -> u32 -> bool -> u32 :=
       match true with
         | _ when opposite (value_kind v row = value_row) -> 0
         | _ when get (v, row + 1) = held_owner           -> row
-        | _ when opposite clause -> 0
         | _ when get (v, row + 1) = held_moved ->
-          answer_owner v (replacement_frame v (value_third v child)) false
+          answer_owner v (replacement_frame v (value_third v child) clause) false
         | _                                    -> 0
     )
 
-// Return just the live owner to the handler before unwinding either
-// frame. A moved binding cannot be recovered from the old address.
+// Return just the live owner to the handler before unwinding the
+// calls. A moved binding cannot be recovered from the old address.
 let check_answer_box : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | v frame child cancelled at -> (
     let queue := value_third v (frame + 32);

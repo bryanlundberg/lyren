@@ -423,11 +423,18 @@ the helper. Its other locals drop before those of the clause. In
 fails and cleanup drops the helper's scratch box, the clause's guard
 and finally the handler's box.
 
-The [generator](../generate/answer_boxes.lyr) records the call's pause
-point and checks that the helper still owns the first parameter at
-every suspension. At earlier points the clause itself owns it. A
-further move before a pause, or a pause in the answer after the helper
-returns, remains [unsupported](../../tests/compiler/placement/futures.md).
+The helper can pass its first parameter on to another helper in the
+same position. In [EFF.HANDLE.917–918](../.x/tests/effects/handlers/chains.lyr),
+both calls have a suspended child. Only the first child takes the box.
+Cancellation must stop at the caller if its child is doing other work.
+
+The [generator](../generate/answer_boxes.lyr) checks one path of moves
+per clause, with at most one forwarding call per function and no cycle.
+Each suspension must either keep the first parameter live or pass it
+on at the recorded call. Cancellation follows those points, skipping
+tail calls that save no frame. A pause after the helper consumes the
+input or returns it to a pending answer remains
+[unsupported](../../tests/compiler/placement/futures.md).
 
 In generated code the link keeps its last inputs, a busy flag and both
 ends of the queue. A waiter uses the point of its answer row plus

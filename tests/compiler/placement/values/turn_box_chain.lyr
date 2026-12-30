@@ -1,0 +1,47 @@
+let env.core.(
+  effect.(attempt),
+  mem.(alloc, box),
+  num.(u32),
+  result.(err, ok),
+  task.(async, future, race),
+)
+
+// Only go and replace have scratch boxes. The tail call in send has no frame.
+let give_turn : () -> () / async
+
+let ask : u32 -> u32 / ask
+
+let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+  | old n ->
+    let scratch := with attempt
+      box n
+    give_turn ()
+    match (with attempt (box n)) with
+      | ok fresh -> fresh
+      | err _    -> old
+
+let send : box u32 -> u32 -> box u32 / (async, alloc) :=
+  | old n -> go old n
+
+let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+  | old n ->
+    let guard := with attempt
+      box (u32 8)
+    give_turn ()
+    let fresh := send old n
+    fresh
+
+let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+  | s (ask n k) -> k (replace s n) n
+  | s x         -> (x, s)
+
+let later : u32 -> u32 / async :=
+  | n ->
+    give_turn ()
+    n
+
+let main :=
+  | () ->
+    let (n, box x) := with keep (box (u32 3))
+      (race (future (ask 4), future (later 6))).await
+    n + x

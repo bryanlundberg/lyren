@@ -397,12 +397,15 @@ and its result. Both completion and cancellation restore the same owner.
 failure and the difference in drop order for a child's private handler.
 
 When a clause can [replace the box](../elaborate/handlers.md#turns-of-a-clause),
-its first binding holds the actual owner. If it moved into the helper
-computing the first component, the evaluator follows that call to its
-first binding. The product must have no completed component yet.
-At each pause the evaluator checks the binding's owner mark and the
-box's identity against the queue. Cancellation marks that binding
-moved before unwinding both frames. Compare [EFF.HANDLE.908 and 909](../.x/tests/effects/handlers/handoffs.lyr).
+its first binding holds the actual owner. If that binding moved, follow
+the call computing the first component. The product must have no
+completed component yet. Repeat for each moved first parameter when
+the next call supplies a local initializer or the helper's result.
+Stop at the live owner even if it is waiting for another call.
+At each pause the evaluator checks that binding's owner mark and the
+box's identity against the queue. Cancellation marks just that binding
+moved before unwinding the calls inside out. Compare
+[EFF.HANDLE.917 and 918](../.x/tests/effects/handlers/chains.lyr).
 Success updates the queue with the new input, so a later cancellation
 can only restore the latest box. See [EFF.HANDLE.899](../.x/tests/effects/handlers/replacements.lyr).
 

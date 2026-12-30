@@ -1,0 +1,489 @@
+// EFF.HANDLE - 28, Handlers by clauses, and 29, Commitment. A box can
+// move through several calls before the clause replaces its input.
+
+// Each helper forwards the last committed box.
+let join_across_calls := (
+  id := "EFF.HANDLE.916",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        give_turn ()
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let (a, b) := (join (future (ask 4), future (ask 5))).await
+          a + b
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "21",
+    drops := ("go", "go", "main",),
+    destroys := ("box", "box", "box",),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// Unwind both helpers inside out and leave the input with the scope.
+let race_inside_second_call := (
+  id := "EFF.HANDLE.917",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 8)
+        give_turn ()
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let later : u32 -> u32 / async :=
+      | n ->
+        give_turn ()
+        n
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          (race (future (ask 4), future (later 6))).await
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "replace", "main",),
+    destroys := ("box", "box", "box",),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// The child of the first helper can suspend without taking the input.
+let cancel_during_unrelated_call := (
+  id := "EFF.HANDLE.918",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let wait : u32 -> () / (async, alloc) :=
+      | n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 8)
+        wait n
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          (race (future (ask 4), future (u32 6))).await
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("wait", "replace", "main",),
+    destroys := ("box", "box", "box",),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A local winner gets back the box committed before the task started.
+let cancel_task_after_commit := (
+  id := "EFF.HANDLE.919",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 8)
+        give_turn ()
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let first := ask 2
+          with scope
+            let task := spawn (future (ask 4))
+            give_turn ()
+            first + (race (task, future (u32 6))).await
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "13",
+    drops := ("go", "go", "replace", "go", "replace", "main",),
+    destroys := ("box", "box", "box", "box", "box", "box",),
+    native := pass,
+    heap := "6",
+  ),
+)
+
+// A tail call forwards the input while a local request waits.
+let join_after_tail_call := (
+  id := "EFF.HANDLE.920",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        give_turn ()
+        go old n
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          with scope
+            let task := spawn (future (ask 4))
+            let (a, b) := (join (task, future (ask 8))).await
+            a + b
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "27",
+    drops := ("go", "go", "main",),
+    destroys := ("box", "box", "box",),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A failed peer unwinds the active chain before the handler leaves.
+let fail_during_second_call := (
+  id := "EFF.HANDLE.921",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 8)
+        give_turn ()
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let later : u32 -> u32 / (async, fail u32) :=
+      | n ->
+        give_turn ()
+        fail n
+
+    let work :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let (a, b) := (join (future (ask 4), future (later 9))).await
+          a + b
+        n + x
+
+    let main :=
+      | () -> with attempt u32
+        work ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 9",
+    drops := ("go", "replace", "keep",),
+    destroys := ("box", "box", "box",),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// All three frames keep scratch boxes until cancellation.
+let cancel_inside_third_call := (
+  id := "EFF.HANDLE.922",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let send : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 7)
+        give_turn ()
+        let b := go old n
+        b
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 8)
+        give_turn ()
+        let fresh := send old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let later : u32 -> u32 / async :=
+      | n ->
+        give_turn ()
+        give_turn ()
+        n
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          (race (future (ask 4), future (later 6))).await
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "send", "replace", "main",),
+    destroys := ("box", "box", "box", "box",),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// Both helpers return the same input when allocation fails.
+let refuse_in_second_call := (
+  id := "EFF.HANDLE.923",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        give_turn ()
+        match (with attempt (box n)) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        give_turn ()
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let main :=
+      | () ->
+        let s    := box (u32 3)
+        let tiny := arena 0
+        with alloc tiny
+          let (n, box x) := with keep s
+            let (a, b) := (join (future (ask 4), future (ask 5))).await
+            a + b
+          n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "12",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The next request reads the input recovered from the losing call.
+let reuse_after_second_call := (
+  id := "EFF.HANDLE.924",
+  law := "R051",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : ref (box u32) -> u32 :=
+      | (box x) -> x
+
+    let go : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let scratch := with attempt
+          box n
+        give_turn ()
+        match (with attempt (box (get old + n))) with
+          | ok fresh -> fresh
+          | err _    -> old
+
+    let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+      | old n ->
+        let guard := with attempt
+          box (u32 8)
+        give_turn ()
+        let fresh := go old n
+        fresh
+
+    let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+      | s (ask n k) -> k (replace s n) n
+      | s x         -> (x, s)
+
+    let later : u32 -> u32 / async :=
+      | n ->
+        give_turn ()
+        n
+
+    let main :=
+      | () ->
+        let (n, box x) := with keep (box (u32 3))
+          let winner := (race (future (ask 4), future (later 6))).await
+          winner + ask 7
+        n + x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "23",
+    drops := ("go", "replace", "go", "go", "replace", "main",),
+    destroys := ("box", "box", "box", "box", "box", "box",),
+    native := pass,
+    heap := "6",
+  ),
+)
