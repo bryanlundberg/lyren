@@ -65,10 +65,15 @@ dispatch loop. The backend needs no external code generator.
   words and 4,096 return pointers. Bounds checks keep B0 memory accesses inside
   that memory. Its size fits one MOVZ or CMP immediate up to 15 MiB. For a larger one, a power of two that only the process linker takes, TST with the bits above it stands in the place of the CMP. Arithmetic wraps at 32 bits. Division, remainder and
   less-than use unsigned operands.
+* A Zero reached only by fallthrough with its operand in a cached
+  register uses CBNZ on that register. It removes the slot before
+  flushing the rest and still pays its own fuel charge. The preceding
+  segment checked the slot. A marked target, constant or empty cache
+  keeps the checked pop from memory.
 * Every B0 instruction spends one fuel unit, including Halt. The program has
   5,000,000,000 of them for each MiB of its memory. SUBS leaves carry set
   when the charge succeeds. CCMP checks the stack or sets flags that force a
-  trap on insufficient fuel. Halt and Jump only test carry. Blocking I/O has
+  trap on insufficient fuel. Halt, Jump and register Zero only test carry. Blocking I/O has
   no timeout.
 * Read and Write use single-byte file descriptor operations. EOF pushes
   0xffffffff. SIGPIPE is ignored so a broken pipe takes the I/O trap.
@@ -223,6 +228,8 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | X | Divide and take remainders of an input byte and EOF by constant divisors |
 | Y | Take a remainder of two input bytes and reject a zero divisor |
 | Z | Eight bytes of 01 for products of EOF by 0, 1, 2, 3, 65536 and 2^31, including swapped operands |
+| a | A zero byte gives A and a nonzero byte gives B after Dup |
+| b | A zero byte jumps to an empty Zero and traps. A nonzero byte exits 0 |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
