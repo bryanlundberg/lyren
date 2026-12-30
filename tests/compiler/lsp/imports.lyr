@@ -28,8 +28,10 @@ let main : u32 -> u32 :=
 let placed : bytes -> client :=
   | path -> (
     let c    := launch path;
-    let init := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}";
-    let _    := contains (request (c, init)) "\"save\":true";
+    let head := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",";
+    let opts := literal "\"params\":{\"initializationOptions\":{\"inlayHints\":true}}}";
+    let _    := submit c (append head opts);
+    let _    := contains (receive c) "\"save\":true";
     c
   )
 
@@ -187,8 +189,10 @@ let full_program : client -> bytes -> u32 :=
     let text   :=
       "let env.sums.(next)\\nlet env.core.num.(u32)\\n\\nlet two : u32 := next 1\\n";
     let clean := "\"diagnostics\":[]";
-    let _     := open_document c uri "1" (literal text);
+    let more  := literal "\\nlet f : u32 -> u32 :=\\n  | x -> next x\\n";
+    let _     := open_document c uri "1" (append (literal text) more);
     let _     := publishes c "\"version\":1" clean uri;
+    let _     := saved_types c uri module kept;
 
     let typo  := patch (point (3, 22)) (point (3, 23)) "\\\"a\\\"";
     let _     := change c uri 2 typo;
@@ -209,6 +213,24 @@ let full_program : client -> bytes -> u32 :=
     let _ := import_places c uri module;
     let _ := import_limits c uri module;
     close_document c uri
+  )
+
+// No edit or notification intervenes. Only the imported file on disk
+// changes between requests for the type of x.
+let saved_types : client -> bytes -> u32 -> u32 -> u32 :=
+  | c uri module kept -> (
+    let head  := document ("inlayHint", uri, "\"id\":1,");
+    let range := span (point (5, 0), point (6, 0));
+    let first := cat head (literal "},\"range\":") range;
+    let query := append first (literal "}}");
+    let _     := submit c query;
+    let _     := contains (receive c) "\"label\":\": u32\"";
+    let _     := write_file module (literal "let {pub} next := (\n");
+    let _     := submit c query;
+    let _     := contains (receive c) "\"result\":null";
+    let _     := write_file module kept;
+    let _     := submit c query;
+    contains (receive c) "\"label\":\": u32\""
   )
 
 // A word without an import is an error here and in the module that it imports.

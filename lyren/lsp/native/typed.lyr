@@ -14,11 +14,11 @@ let typed_unit := (
   | typed (u32, u32, u32)
 )
 
-let typed_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | server label request query uri snapshot image -> (
+let typed_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | server label request query uri snapshot slot image -> (
     let unit := match repair_count image with
       | _ when image = 0 -> untyped
-      | 0                -> unit_types server label uri snapshot image
+      | 0                -> unit_types server label uri snapshot slot image
       | _                -> untyped;
     let known := match unit with
       | untyped -> 0
@@ -72,9 +72,9 @@ let length_of : u32 -> u32 :=
 
 // A document that imports has its types in the unit of all its files, which the driver
 // joins. It gives no unit whose end is not the text of the document.
-let unit_types : bytes -> bytes -> u32 -> u32 -> u32 -> typed_unit :=
-  | server label uri snapshot image -> (
-    let (unit, verdict) := types_of server label 0 image;
+let unit_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> typed_unit :=
+  | server label uri snapshot slot image -> (
+    let (unit, verdict) := local_types server label slot image;
     match imports_files verdict with
       | false -> unit
       | true  -> (
@@ -87,6 +87,22 @@ let unit_types : bytes -> bytes -> u32 -> u32 -> u32 -> typed_unit :=
           | _                   -> untyped
       )
   )
+
+// The first type request on a complete local tree asks for marks. Share
+// them only after that same image has passed settlement. A joined image
+// can change on disk even when the document stays open at one version.
+let local_types : bytes -> bytes -> u32 -> u32 -> (typed_unit, u32) :=
+  | server label slot image -> match load_word (scratch 0) (slot + 20) with
+    | 0 -> (
+      let (unit, verdict) := types_of server label 0 image;
+      let _ := match unit with
+        | untyped -> 0
+        | typed (_, marked, _) -> match tree_of slot with
+          | 0 -> 0
+          | _ -> keep_cached (slot + 20) marked;
+      (unit, verdict)
+    )
+    | marked -> (typed (0, marked, image), 0)
 
 let checked_unit : bytes -> bytes -> u32 -> u32 -> typed_unit :=
   | server label start text -> (
