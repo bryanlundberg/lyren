@@ -20,12 +20,19 @@ function reserve(words, index, request) {
   }
 }
 
-function park(words, index, request) {
+function park(words, index, request, signal) {
   const state = Atomics.load(words, index)
   if (!busy(state, request)) return
+  if (!Atomics.waitAsync) return new Promise(resolve => setTimeout(resolve, 1))
   // A release between load and wait returns "not-equal" immediately.
-  if (Atomics.waitAsync) return Atomics.waitAsync(words, index, state).value
-  return new Promise(resolve => setTimeout(resolve, 1))
+  const wait = Atomics.waitAsync(words, index, state)
+  if (!wait.async || !signal) return wait.value
+  // Rejecting the parent's suspension leaves its atomic wait registered.
+  // The lock owner may have exited, so wake the wait without unlocking.
+  const wake = () => Atomics.notify(words, index)
+  if (signal.aborted) wake()
+  else signal.addEventListener('abort', wake, { once: true })
+  return wait.value.finally(() => signal.removeEventListener('abort', wake))
 }
 
 // Each instance owns its stacks, poll tickets and fuel. Only the mutex
@@ -44,7 +51,9 @@ async function drive(module, host, snapshot) {
       case 7: return Atomics.load(host.words, a)
       case 8: return Atomics.exchange(host.words, a, b)
       case 9: return reserve(host.words, a, b)
-      case 10: pending = park.bind(null, host.words, a, b); return host.renew
+      case 10:
+        pending = park.bind(null, host.words, a, b, host.signal)
+        return host.renew
       case 11: {
         const { words } = host
         if (b === 6) Atomics.sub(words, a, 4)

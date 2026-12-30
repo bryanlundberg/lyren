@@ -73,10 +73,12 @@ The parent checks that each result belongs to the current job. A delayed
 duplicate cannot supply the result of the next job on the same Worker.
 The host rejects the run and terminates the remaining children if a Worker
 fails or sends a stale or incomplete result. It does the same if either
-side cannot read a message.
-[Aborting a run](promises.md#stop-a-run)
-also interrupts pending joins and stops the children. A guest cancellation joins
-already started tasks before releasing their shared records.
+side cannot read a message. If the parent is waiting for a lock when a
+Worker fails or the caller [aborts the run](promises.md#stop-a-run), the
+host wakes the parent without unlocking the mutex. The run rejects even
+when the lock owner cannot release it. Aborting also interrupts pending
+joins and stops the children. A guest cancellation joins already started
+tasks before releasing their shared records.
 
 ## Which tasks leave the parent
 

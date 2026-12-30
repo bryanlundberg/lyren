@@ -561,41 +561,55 @@ test('aborting a parent wait stops idle workers', { timeout: 10000 }, async t =>
   await Promise.all(exits)
 })
 
-test('a contended parent parks, wakes and retries without blocking JS', { timeout: 10000 }, async t => {
-  build(workers, 'busy', '--js', null, true)
-  const { run } = await import(pathToFileURL(file('busy.js')))
-  const send = Worker.prototype.postMessage
-  const wait = Atomics.waitAsync
-  const load = Atomics.load
-  let parked = false, spawned = false
-  // The parent can take the lock while the worker is still starting.
-  // Force contention on the parent's first attempt after the spawn.
-  t.mock.method(Worker.prototype, 'postMessage', function (...args) {
-    spawned = true
-    return send.apply(this, args)
+for (const event of ['release', 'abort', 'exit']) {
+  test('a parked parent leaves no waiter after ' + event, { timeout: 10000 }, async t => {
+    build(workers, 'busy', '--js', null, true)
+    const { run } = await import(pathToFileURL(file('busy.js')))
+    const stop = new AbortController()
+    const send = Worker.prototype.postMessage
+    const { waitAsync, load } = Atomics
+    let worker, exited, parked, locked = false
+    // Force contention on the parent's first attempt after the spawn.
+    t.mock.method(Worker.prototype, 'postMessage', function (...args) {
+      if (!worker) {
+        worker = this
+        exited = new Promise(resolve => worker.once('exit', resolve))
+      }
+      return send.apply(this, args)
+    })
+    t.mock.method(Atomics, 'load', (words, index) => {
+      if (worker && !locked && index === 1) {
+        assert.equal(Atomics.compareExchange(words, index, 0, 1), 0)
+        locked = true
+      }
+      return load(words, index)
+    })
+    t.mock.method(Atomics, 'waitAsync', (words, index, value) => {
+      const pending = waitAsync(words, index, value)
+      if (!parked) {
+        assert.equal(pending.async, true)
+        parked = { words, index, resumed: pending.value }
+        setImmediate(() => {
+          if (event === 'abort') return stop.abort(new Error('cancelled'))
+          if (event === 'exit') return worker.terminate()
+          Atomics.store(words, index, 0)
+          Atomics.notify(words, index)
+        })
+      }
+      return pending
+    })
+    const signal = event === 'abort' ? stop.signal : undefined
+    const result = run({ wasm: bytes('busy'), maxWorkers: 1, signal })
+    if (event === 'release') assert.equal(await result, expected)
+    if (event === 'abort') await assert.rejects(result, e => e === stop.signal.reason)
+    if (event === 'exit') await assert.rejects(result, /Worker exited early/)
+    await exited
+    assert.ok(parked)
+    if (event !== 'release') assert.equal(load(parked.words, parked.index), 1)
+    assert.equal(Atomics.notify(parked.words, parked.index), 0)
+    assert.equal(await parked.resumed, 'ok')
   })
-  t.mock.method(Atomics, 'load', (words, index) => {
-    if (spawned && !parked && index === 1) {
-      spawned = false
-      assert.equal(Atomics.compareExchange(words, index, 0, 1), 0)
-    }
-    return load(words, index)
-  })
-  t.mock.method(Atomics, 'waitAsync', (words, index, value) => {
-    const pending = wait(words, index, value)
-    if (!parked) {
-      assert.equal(pending.async, true)
-      parked = true
-      setImmediate(() => {
-        Atomics.store(words, index, 0)
-        Atomics.notify(words, index)
-      })
-    }
-    return pending
-  })
-  assert.equal(await run({ wasm: bytes('busy'), maxWorkers: 1 }), expected)
-  assert.ok(parked)
-})
+}
 
 test('a failed worker rejects the run and timers still use Promise waits', async () => {
   build(workers, 'exit', '--js', null, true)
