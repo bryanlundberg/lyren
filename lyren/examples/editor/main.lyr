@@ -7,13 +7,15 @@ let env.core.(
   mem.(alloc, ref),
   num.(u32),
   option.(none, option, some),
-  result.(err, ok),
+  result.(err, ok, result),
   task.(async),
   text.(str, string),
 )
 let env.std.(
   fs,
-  host.(argument, exit, failure, print, print_error, success),
+  host.(
+    argument, exit, failure, io_error, missing, print, print_error, reason, success
+  ),
   process, text,
 )
 let env.editor.(editor)
@@ -37,12 +39,16 @@ let scripted : () -> exit / alloc, fail oom, fs.read, io :=
 let replayed : string -> option string -> exit / alloc, fail oom, fs.read, io :=
   | keys name -> match fs.read_to_string keys with
     | ok written -> (
-      let steps := script.parse (string.view written);
-      let file  := named name;
-      let room  := editor.sized 10 40;
-      let shown := script.replay file room steps (opened file);
-      let _     := print shown;
-      success
+      let file := named name;
+      match opened file with
+        | err cause -> unreadable file cause
+        | ok e -> (
+          let steps := script.parse (string.view written);
+          let room  := editor.sized 10 40;
+          let shown := script.replay file room steps e;
+          let _     := print shown;
+          success
+        )
     )
     | err _ -> (
       let _ := print_error "could not read ${keys}\n";
@@ -57,29 +63,37 @@ let interactive :
       let _ := print_error "editor needs a terminal for its input\n";
       failure 1
     )
-    | some saved -> (
-      let (rows, columns) := terminal.measure ();
-      let room := editor.sized rows columns;
-      let e    := opened name;
-      terminal.raw ();
-      terminal.enter_screen ();
-      terminal.run name room e;
-      terminal.leave_screen ();
-      terminal.restore saved;
-      success
-    )
+    | some saved -> match opened name with
+      | err cause -> unreadable name cause
+      | ok e -> (
+        let (rows, columns) := terminal.measure ();
+        let room := editor.sized rows columns;
+        terminal.raw ();
+        terminal.enter_screen ();
+        terminal.run name room e;
+        terminal.leave_screen ();
+        terminal.restore saved;
+        success
+      )
 
 let named : option string -> string :=
   | (some name) -> name
   | none        -> ""
 
-// A file that cannot be read yet is a new one by that name.
-let opened : ref string -> editor / alloc, fail oom, fs.read :=
+// Only a missing file is new. Saving an empty buffer over unread text loses it.
+let opened : ref string -> result editor io_error / alloc, fail oom, fs.read :=
   | name -> match str.len (string.view name) with
-    | 0 -> editor.open ""
+    | 0 -> ok (editor.open "")
     | _ -> match fs.read_to_string name with
-      | ok content -> editor.open (string.view content)
-      | err _      -> editor.open ""
+      | ok content  -> ok (editor.open (string.view content))
+      | err missing -> ok (editor.open "")
+      | err cause   -> err cause
+
+let unreadable : ref string -> io_error -> exit / io :=
+  | name cause -> (
+    let _ := print_error "could not read ${name} (${reason cause})\n";
+    failure 1
+  )
 
 let wrong : () -> exit / io :=
   | () -> (

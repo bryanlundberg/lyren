@@ -29,8 +29,9 @@ $ .work/editor
 ```
 
 A name that does not exist yet opens an empty buffer, and Ctrl-S creates the file.
-Without a name the buffer cannot be saved. The editor needs a terminal on its input,
-and it reads the size of the window once at the start.
+Any other read error, including invalid UTF-8, stops the editor before it changes
+the terminal or replays keys. Without a name the buffer cannot be saved.
+The editor needs a terminal on its input. It reads the window size once at startup.
 
 | Key | What it does |
 | --- | --- |
