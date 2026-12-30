@@ -6,7 +6,7 @@ The group filter runs after name resolution and before type checking: it checks 
 
 ## Pipeline and requests
 
-[groups.files](groups.files) joins the shared foundation (`lyren/syntax/arena.lyr`, `tree.lyr`, `words.lyr`, `print.lyr`, `arena.lyr`, `allowance.lyr`, `nodes.lyr`, `spellings.lyr`, `scope.lyr`, `report.lyr`), the passes below, [recursion.lyr](recursion.lyr), and [grouping.lyr](grouping.lyr) (replaced by [occurrences.lyr](../lsp/occurrences.lyr) in the editor to record `note_use`/`note_binder`/`note_label`). Joined size: 254,000 bytes and 49,900 tokens (of the wide compiler's 425,982).
+[groups.files](groups.files) joins the shared foundation (`lyren/syntax/arena.lyr`, `tree.lyr`, `words.lyr`, `print.lyr`, `arena.lyr`, `allowance.lyr`, `nodes.lyr`, `spellings.lyr`, `scope.lyr`, `declaring.lyr`, `report.lyr`), the passes below, [recursion.lyr](recursion.lyr), and [grouping.lyr](grouping.lyr) (replaced by [occurrences.lyr](../lsp/occurrences.lyr) in the editor to record `note_use`/`note_binder`/`note_label`). Joined size: 254,000 bytes and 49,900 tokens (of the wide compiler's 425,982).
 
 | Pass | Role |
 | --- | --- |

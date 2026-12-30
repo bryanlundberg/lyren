@@ -1,0 +1,372 @@
+// How the checker enters names into the scope of scope.lyr: the declarations of a unit
+// with their types and audiences, and the stack of local bindings. A filter that only
+// reads a checked tree looks names up and joins scope.lyr alone.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let declaration_signature : bytes -> u32 -> u32 :=
+  | b name -> (
+    let after := next_sibling b name;
+    match node_kind b after = tree_signature with
+      | true  -> after
+      | false -> 0
+  )
+
+// Whether a declaration is a labeled product, as in let p := (x := u8 1,), as chapter 07
+// says of values at module scope. A component that states a type, as x : u8 := 1, is a
+// field of a record.
+let labeled_constant : bytes -> u32 -> bool :=
+  | b value -> (
+    let inner := first_child b value;
+    let first := match node_kind b value = tree_group with
+      | true  -> match node_kind b inner = tree_tuple with
+        | true  -> first_child b inner
+        | false -> 0
+      | false -> 0;
+    all_assigned b first
+  )
+
+// Whether there is a component and each one is x := e.
+let all_assigned : bytes -> u32 -> bool :=
+  | b element -> match true with
+    | _ when element = 0 -> false
+    | _ when 0 < node_kind b element - tree_assignment           -> false
+    | _ when 0 < node_kind b (first_child b element) - tree_name -> false
+    | _ when next_sibling b element = 0 -> true
+    | _                                 -> all_assigned b (next_sibling b element)
+
+// The row that a declaration names, as in let web : effect := (io, fail u16), or
+// zero for any other declaration.
+let named_entries : bytes -> u32 -> u32 :=
+  | b name -> (
+    let signature := declaration_signature b name;
+    match signature with
+      | 0 -> 0
+      | _ when word_code b (first_child b signature) = word_effect ->
+        next_sibling b signature
+      | _                                                          -> 0
+  )
+
+let declaration_body : bytes -> u32 -> u32 :=
+  | b name -> (
+    let after := next_sibling b name;
+    match node_kind b after = tree_signature with
+      | true  -> next_sibling b after
+      | false -> after
+  )
+
+// A repeated name is rejected at its second declaration, and so is one
+// that its module also imports, which has no module, see link.lyr. An operation,
+// which has no value, is missing. Only a repeated name of a selection has a reason: the
+// editor says of an ordinary one that another declaration has it.
+let declare_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name value -> (
+    let at     := node_start b name;
+    let bucket := name_bucket b name;
+    match true with
+      | _ when unresolved b name -> reject_because e reason_taken 0 rule_scope at
+      | _ when 0 < find_in_bucket b e name (bucket_first e bucket) -> (
+        // 1 for a name that let ops.(a, b := c) binds, or zero for any other.
+        let behind := match selects b value with
+          | false -> 0
+          | true  -> (
+            let root := receiver_name b value;
+            match word_code b root with
+              | word when word = word_env     -> 0
+              | _ when node_start b root < at -> 1
+              | _                             -> 0
+          );
+        match behind with
+          | 0 -> reject_rule e rule_scope at
+          | _ -> reject_because e reason_taken behind rule_scope at
+      )
+      | _ when value = 0 -> unsupported e missing_effect_set at
+      | _                -> add_declaration e name value bucket at
+  )
+
+let receiver_name : bytes -> u32 -> u32 :=
+  | b path -> match selects b path with
+    | true  -> receiver_name b (first_child b path)
+    | false -> path
+
+// Whether a node is a name that no module gives.
+let ungiven : bytes -> u32 -> bool :=
+  | b node -> node_with b node tree_name module_unresolved
+
+// The first name of an import list that no module gives or that the module
+// already has, or zero. An element local := exported writes two names.
+let first_unresolved : bytes -> u32 -> u32 :=
+  | b element -> (
+    let name     := first_child b element;
+    let exported := next_sibling b name;
+    match node_kind b element with
+      | _ when element = 0            -> 0
+      | 1 when unresolved b element   -> element
+      | 25 when unresolved b exported -> exported
+      | 25 when unresolved b name     -> name
+      | _                             -> first_unresolved b (next_sibling b element)
+  )
+
+// Whether a node reads a part in the place of a value, as p.name and p[i] do.
+// What an await gives, as f.await with member word 21, is a new value and no
+// part of f.
+let projects : bytes -> u32 -> bool :=
+  | b node -> match selects b node with
+    | false -> node_kind b node = tree_index
+    | true  -> match word_code b (next_sibling b (first_child b node)) with
+      | 21 -> false
+      | _  -> true
+
+let import_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e select name -> match name with
+    | 0 -> 0
+    | _ when word_code b name = word_default -> (
+      let _ := declare_name b e name select;
+      import_names b e select (next_sibling b name)
+    )
+    | _ -> unsupported e missing_import (node_start b name)
+
+// An import declares a name inside its own selection, as default in
+// env.std.default.(default), while a value such as f.await follows the
+// name it binds.
+let imported : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
+    let value := declaration_value e index;
+    let start := node_start b (declaration_name e index);
+    match selects b value with
+      | false -> false
+      | true  -> match node_start b value < start with
+        | true  -> start < node_end b value
+        | false -> false
+  )
+
+// The sum of a group that holds only one, as in ( | none | some a ), or
+// zero.
+let sum_inside : bytes -> u32 -> u32 :=
+  | b group -> (
+    let inner := first_child b group;
+    match true with
+      | _ when 0 < node_kind b group - tree_group -> 0
+      | _ when inner = 0                -> 0
+      | _ when 0 < next_sibling b inner -> 0
+      | _ when node_kind b inner = tree_sum -> inner
+      | _                                   -> 0
+  )
+
+// A sum declaration is such a group, or one clause from its type
+// parameters to one, as in | a -> ( | leaf a | node (tree a, tree a) ).
+let declared_sum : bytes -> u32 -> u32 :=
+  | b value -> (
+    let clause := only_clause b value;
+    match clause with
+      | 0 -> sum_inside b value
+      | _ -> sum_inside b (clause_body b clause)
+  )
+
+// Whether a declaration makes a sum or a record with type parameters.
+let declares_family : bytes -> u32 -> bool :=
+  | b value -> 0 < declared_sum b value + family_elements b value
+
+// How far a scope lets a name go: 0 for its module, 1 for {pub}, and more the fewer
+// modules it reaches, up to scope_wrong for one that names none around its module. The
+// parse filter leaves the last ones, see mark_scope in audience.lyr.
+let scope_mark : bytes -> u32 -> u32 :=
+  | b scope -> match true with
+    | _ when names_public b scope      -> 1
+    | _ when opposite (braced b scope) -> 0
+    | _                                -> node_fact b scope
+
+let audience_mark : bytes -> u32 -> u32 :=
+  | e index -> get (e, elaborate_public + index)
+
+let set_audience : bytes -> u32 -> u32 -> u32 :=
+  | e index mark -> put (e, elaborate_public + index, mark)
+
+// The mark of the binding whose interface is being read, in the free part of arena.lyr.
+let audience_shown := 83548
+
+// Whether all who see that binding can see a declaration too.
+let sees_too : bytes -> u32 -> bool :=
+  | e index -> audience_mark e index - 1 < load_word e audience_shown
+
+// Collect the declarations of a unit in source order. A name follows its
+// binding scope, as chapter 18 writes let {pub} parse := ... Every name
+// of one unit is visible to the whole unit, so the scope changes no lookup
+// here. The group filter checks what it asks of the binding's interface,
+// see recursion.lyr.
+let collect_declarations : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
+    | 0 -> 0
+    | _ -> match elaborate_step e (node_start b node) with
+      | false -> 0
+      | true  -> (
+        let _ := collect_one b e node;
+        collect_declarations b e (next_sibling b node)
+      )
+
+let collect_one : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head := first_child b node;
+    let name := match braced b head with
+      | true  -> next_sibling b head
+      | false -> head;
+    match true with
+      | _ when opposite (selects b name) ->
+        declare_name b e name (declaration_body b name)
+      | _ -> (
+        // The imports and headers that link.lyr could not link. The one module
+        // outside the unit is env.std.default.
+        let path          := first_child b name;
+        let group         := next_sibling b path;
+        let parenthesized := node_with b group tree_group 40;
+        let first         := first_child b group;
+        let names         := match node_kind b first = tree_tuple with
+          | true  -> first_child b first
+          | false -> first;
+        let wrong := match parenthesized with
+          | true  -> first_unresolved b names
+          | false -> 0;
+        let parent := first_child b path;
+        let root   := first_child b parent;
+        let known  := match true with
+          | _ when opposite parenthesized                 -> false
+          | _ when opposite (selects b path)              -> false
+          | _ when opposite (selects b parent)            -> false
+          | _ when opposite (word_code b root = word_env) -> false
+          | _ when opposite (word_code b (next_sibling b root) = word_std) -> false
+          | _ -> word_code b (next_sibling b parent) = word_default;
+        match true with
+          | _ when node_detail b name = module_unresolved ->
+            reject_rule e rule_scope (node_start b name)
+          | _ when 0 < wrong      -> reject_rule e rule_scope (node_start b wrong)
+          | _ when opposite known -> unsupported e missing_import (node_start b name)
+          | _ when first = 0      -> unsupported e missing_import (node_start b group)
+          | _                     -> import_names b e name first
+      )
+  )
+
+// The linker leaves a missing module as a path and marks a missing member
+// of an imported module as an unresolved name. Projections on values and
+// env paths outside the linked subset have no type rule here.
+let unknown_type_path : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let owner := first_child b node;
+    let at    := node_start b node;
+    match node_kind b node with
+      | 26 when node_kind b (next_sibling b owner) = tree_name ->
+        unknown_type_path b e owner
+      | 1 when unresolved b node -> reject_because e reason_unknown 0 rule_scope at
+      | 1 when node_fact b node = word_env    -> unsupported e missing_type_form at
+      | 1 when node_fact b node = name_linked -> unsupported e missing_type_form at
+      | 1 when unshadowed_head b e node ->
+        reject_because e reason_unknown 0 rule_scope at
+      | _                               -> unsupported e missing_type_form at
+  )
+
+// Whether a call or a pattern uses the prelude's linear.
+let linear_head : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match linear_word b head with
+    | false -> false
+    | true  -> unshadowed_head b e head
+
+// The query that a call's head makes, see layout_query. The prelude's mem
+// is hidden by a local or a declaration of its name.
+let query_of : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> (
+    let family := first_child b head;
+    let query  := layout_query b head;
+    match query with
+      | 0 -> 0
+      | _ when unshadowed_head b e family -> query
+      | _                                 -> 0
+  )
+
+// The type t of an application layout m t, or zero for any other one. The
+// modifier m refers to no declaration. A local or a declaration named layout
+// hides the prelude's word, so its call is walked as any other.
+let laid_type : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head := first_child b node;
+    match prelude_head b e head word_layout with
+      | true  -> next_sibling b (next_sibling b head)
+      | false -> 0
+  )
+
+let binding_count : bytes -> u32 :=
+  | e -> load_word e 16
+
+// One byte per binding says whether its value is a direct numeral, see numerals.lyr.
+// The table ends at 84128.
+let elaborate_numeral := 83616
+
+let push_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name ty -> (
+    let index := binding_count e;
+    match true with
+      | _ when ungiven b name ->
+        reject_because e reason_unknown 0 rule_scope (node_start b name)
+      | _ when opposite (index < elaborate_binding_limit) ->
+        exhausted e limit_bindings (node_start b name)
+      | _ -> (
+        let row := binding_row index;
+        let _   := store_word e row name;
+        let _   := store_word e (row + 4)  ty;
+        let _   := store_word e (row + 8)  0;
+        let _   := store_word e (row + 12) 0;
+        let _   := put (e, elaborate_lent    + index, 0);
+        let _   := put (e, elaborate_numeral + index, 0);
+        let _   := put (e, unwind_marks      + index, 0);
+        let _   := put (e, elaborate_open + index + 1, 0);
+        // The low ten bits of the second word of a spelling's row hold its
+        // newest binding, counted from one, or zero.
+        let spelled := spelling b e name;
+        let word    := load_word b (spelled + 4);
+        let older   := word % 1024;
+        let _       := store_word e (hidden_row index) (spelled + older * 4194304);
+        let _       := store_word b (spelled + 4) (word - older + index + 1);
+        let _       := store_word e 16 (index + 1);
+        index
+      )
+  )
+
+// What a binding keeps of the one that it hides: the row of their spelling, whose
+// addresses have 22 bits, and above it that binding, counted from one, or zero.
+let hidden_row : u32 -> u32 :=
+  | index -> elaborate_hidden_base + index * 4
+
+// Undo in reverse order.
+let pop_bindings : bytes -> bytes -> u32 -> u32 :=
+  | b e count -> match count < binding_count e with
+    | false -> 0
+    | true  -> (
+      let newest := binding_count e - 1;
+      let hidden := load_word e (hidden_row newest);
+      let at     := hidden % 4194304 + 4;
+      let word   := load_word b at;
+      let _      := store_word b at (word - word % 1024 + hidden / 4194304);
+      let _      := store_word e 16 newest;
+      pop_bindings b e count
+    )
+
+let capture_floor : bytes -> u32 :=
+  | e -> load_half e 88
+
+// Whether a clause value or a future around the place that is checked has bindings to
+// capture. The check of a declaration may start within that of another one, whose
+// bindings are none of these.
+let may_capture : bytes -> bool :=
+  | e -> scope_floor e < capture_floor e
+
+// Start the body of a clause value or a future, which captures every
+// binding made so far and is in no scope of tasks yet, and return what to
+// restore.
+let enter_capture : bytes -> u32 :=
+  | e -> (
+    let saved := load_word e 88;
+    let _     := store_word e 88 (binding_count e);
+    saved
+  )
+
+let guard_floor : bytes -> u32 :=
+  | e -> load_word e 24
