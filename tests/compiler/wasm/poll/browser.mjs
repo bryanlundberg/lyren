@@ -12,6 +12,7 @@ after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
 serve('step', '--wasm-core', 'tests/compiler/wasm/core/step.lyr')
+serve('locks', '--wasm-poll', 'tests/compiler/wasm/poll/workers.lyr', true)
 for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jspi']) {
   const parallel = name === 'parallel'
   const target = name === 'jspi' ? '--wasm-jspi' : '--wasm-poll'
@@ -56,9 +57,13 @@ function serve(name, target, source, parallel = false) {
 const data = Buffer.from('あ𠮷\0'.repeat(10000))
 const binary = Buffer.alloc(70001, 255)
 const server = createServer((req, res) => {
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
-  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
-  if (req.url === '/') return res.setHeader('Content-Type', 'text/html').end('<!doctype html>')
+  if (req.url !== '/local') {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
+  }
+  if (req.url === '/' || req.url === '/local') {
+    return res.setHeader('Content-Type', 'text/html').end('<!doctype html>')
+  }
   if (files.has(req.url)) {
     const type = req.url.endsWith('.js') ? 'text/javascript' : 'application/wasm'
     return res.setHeader('Content-Type', type).end(files.get(req.url))
@@ -85,7 +90,23 @@ for (const engine of [chromium, firefox, webkit]) {
     const page = await browser.newPage()
     const children = []
     page.on('worker', worker => children.push(new URL(worker.url()).pathname))
-    await page.goto('http://127.0.0.1:' + server.address().port)
+    const origin = 'http://127.0.0.1:' + server.address().port
+    const runLocks = options => page.evaluate(async options => {
+      const { run } = await import('/locks.js')
+      return run(options)
+    }, options)
+    const expected = 'value ((31, 2, 3), (31, 5, 6))\n'
+    await page.goto(origin + '/local')
+    assert.equal(await page.evaluate(() => crossOriginIsolated), false)
+    await assert.rejects(runLocks(), /require SharedArrayBuffer/)
+    assert.equal(await runLocks({ maxWorkers: 0 }), expected)
+    assert.deepEqual(children, [])
+    await page.goto(origin)
+    for (const maxWorkers of [0, 1, 3]) {
+      assert.equal(await runLocks({ maxWorkers }), expected)
+      assert.deepEqual(children, Array(maxWorkers).fill('/locks.worker.js'))
+      children.length = 0
+    }
     const step = await page.evaluate(async () => {
       const { instantiate, withSlice } = await import('/step.js')
       const app = await instantiate()

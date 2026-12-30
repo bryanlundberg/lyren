@@ -36,7 +36,13 @@ together. The generated ES module uses `node:worker_threads` in Node.js
 and module Workers in the browser. The browser can fetch the sibling Wasm
 itself, so `await run({ maxWorkers: 3 })` is enough.
 
-Serve the browser example from a secure context such as HTTPS or localhost.
+If the page has no `SharedArrayBuffer`, the default run rejects before
+starting a Worker. Use `await run({ maxWorkers: 0 })` to run the same
+module locally. Both additions still reach the mutex and the result is
+the same. The [browser tests](promises.md#test-browser-io) run this example
+with and without isolation.
+
+To use Workers, serve the example from a secure context such as HTTPS or localhost.
 Enable [cross-origin isolation](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated)
 for the page and its workers. For a same-origin example, serve these headers
 and check `globalThis.crossOriginIsolated` on the page.
