@@ -130,8 +130,21 @@ A matching `@ 0` or `@ 1` on a named input spends one node for the
 literal. After the type parameter, five copies of
 `{x @ 0 : a} -> (l : a, r : ...)` spend 25 nodes. A final
 `(v @ 1 : nat) ->` leaves room to show `bool` but hides the level in
-`type 0`. If a usage differs, is missing on one side or refers to a
-variable, the printer keeps both previews.
+`type 0`.
+
+A [usage parameter](../../../tests/compiler/evidence/usages.md#repeated-type-parameters)
+can precede the type parameter. The printer checks that the two uses
+refer to corresponding binders, even when their names differ. For example,
+after `forall (q t : usage) -> forall (a : type 0) ->` and nine inputs
+like `(x @ q : a) ->`, it can say
+`After 12 inputs, expected u32, found bool.` Each leading usage costs two
+nodes and each marked input costs three. With eight inputs, `bool` is
+visible but the level in `type 0` is hidden.
+
+The printer tracks one pair of usage keys and checks every mark, including
+those outside the preview. With `(r s : usage)` on the other side, changing
+even the last `@ r` to `@ s` keeps both previews. A missing mark, a free
+usage or a second distinct usage variable also keeps both previews.
 
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give

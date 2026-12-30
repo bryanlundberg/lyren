@@ -218,3 +218,88 @@ let matching_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b x y p q fuel -> match matching b (first b x) (first b y) p q fuel with
     | true  -> matching b (second b x) (second b y) p q fuel
     | false -> false
+
+// Match named usage inputs followed by one type parameter. Save at most
+// one pair of usage keys. The result walk rechecks every mark against
+// these keys, including marks beyond the end of the preview.
+let {super} leading_inputs : bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | b x y -> (
+    let (n, a, c) := parameters b x y 0;
+    match n with
+      | 0 -> (0, 0, 0, 0, 0)
+      | 1 -> (1, a, c, 0, 0)
+      | _ -> (
+        let u := first_usage b (third b a);
+        let v := first_usage b (third b c);
+        match true with
+          | _ when u = 0 -> (0, 0, 0, 0, 0)
+          | _ when v = 0 -> (0, 0, 0, 0, 0)
+          | _ when paired_usage b x y n u v false -> (n, a, c, u, v)
+          | _                                     -> (0, 0, 0, 0, 0)
+      )
+  )
+
+let parameters : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x y n -> match tag_of b x with
+    | 11 when tag_of b y = 11 -> (
+      let p := first b x;
+      let q := first b y;
+      match true with
+        | _ when x < third b x + 1         -> (0, 0, 0)
+        | _ when y < third b y + 1         -> (0, 0, 0)
+        | _ when third b p + third b q = 0 -> (0, 0, 0)
+        | _ when same_step b 11 p q -> match tag_of b (second b x) with
+          | 35 when tag_of b (second b y) = 35 ->
+            parameters b (third b x) (third b y) (n + 1)
+          | 3 when same_constant_universe b (second b x) (second b y) ->
+            (n + 1, x, y)
+          | _                                                         -> (0, 0, 0)
+        | _                         -> (0, 0, 0)
+    )
+    | _                       -> (0, 0, 0)
+
+// A pair key holds a label in the usage slot.
+let first_usage : bytes -> u32 -> u32 :=
+  | b x -> match tag_of b x with
+    | 11 when tag_of b (second b (first b x)) = 1 -> second b (first b x)
+    | 11 when third b x < x -> first_usage b (third b x)
+    | 46 when third b x < x -> first_usage b (third b x)
+    | _                     -> 0
+
+// Compare positions in the checked prefix, never spellings. A closer
+// binder on either side supersedes an earlier match.
+let paired_usage : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b x y n u v same -> match n with
+    | 1 -> match true with
+      | _ when first b x = u -> false
+      | _ when first b y = v -> false
+      | _                    -> same
+    | _ -> (
+      let here := match true with
+        | _ when first b x = u -> first b y = v
+        | _ when first b y = v -> false
+        | _                    -> same;
+      paired_usage b (third b x) (third b y) (n - 1) u v here
+    )
+
+let {super} type_input : bytes -> u32 -> u32 :=
+  | b x -> match tag_of b x with
+    | 11 when tag_of b (second b x) = 35 -> match third b x < x with
+      | true  -> type_input b (third b x)
+      | false -> 0
+    | 11 -> first b x
+    | _  -> 0
+
+let {super} same_step : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b form p q -> match form with
+    | 46 -> same_labels b p q
+    | 11 when second b p + second b q = 0 -> arena.braces b p = arena.braces b q
+    | _                                   -> false
+
+// References to corresponding binders agree. An outer variable has to
+// be the same key on both sides, even if its spelling matches a binder.
+let {super} same_reference : u32 -> u32 -> u32 -> u32 -> bool :=
+  | x y left right -> match true with
+    | _ when x = left  -> y = right
+    | _ when y = right -> false
+    | _                -> x = y

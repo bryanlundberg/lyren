@@ -4,7 +4,10 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
 let env.package.dependent.arena.(at_pos, modules, print_num)
-let env.package.dependent.facts.(pop_key, print_text, push_key)
+let env.package.dependent.facts.(
+  leading_inputs, pop_key, print_text, push_key,
+  same_reference, same_step, type_input
+)
 let env.package.dependent.arena.(
   braces, first, load32, second, tag_of, third, zero_inferred
 )
@@ -135,7 +138,7 @@ let {super} show_usage : bytes -> bytes -> u32 -> u32 :=
 let {super} show_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b pool outer label part other -> (
     let _ := match tag_of b outer with
-      | 11 when first b outer = part -> print_text "type parameter "
+      | 11 when type_input b outer = part -> print_text "type parameter "
       | 46 when label = 0 -> match parameter_differs b (first b outer) part other with
         | true  -> print_text "type field "
         | false -> 0
@@ -199,7 +202,11 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
   | b expected actual budget -> match tag_of b expected with
     | 11 when tag_of b actual = 11 -> (
-      let (place, x, y) := later_difference b expected actual 0 0 budget 0 0;
+      let (n, a, c, u, v) := leading_inputs b expected actual;
+      let (place, x, y) := match n with
+        | 0 -> later_difference b expected actual 0 0 budget (0, 0, 0, 0)
+        | _ -> later_difference b (third b a) (third b c) n (2 * n + 1)
+          budget (first b a, first b c, u, v);
       match place with
         | whole_preview -> nested_fields b expected actual budget
         | _             -> (place, 0, x, 0, y)
@@ -214,12 +221,12 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
     )
     | _                            -> (whole_preview, 0, expected, 0, actual)
 
-// Remember the keys of a leading type parameter, as for a dependent
-// pair. Later inputs can refer to it under different spellings.
-// A reference costs one node besides the arrow, a constant universe two.
-let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+// Keep the type keys followed by the usage keys. Each leading usage
+// costs two preview nodes. The type parameter costs three.
+let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32) ->
   (mismatch_place, u32, u32) :=
-  | b x y n used budget left right -> match tag_of b x with
+  | b x y n used budget (left, right, u, v) -> match tag_of b x with
     | _ when x = y -> (whole_preview, 0, 0)
     | 1 when same_reference x y left right -> (whole_preview, 0, 0)
     | 11 when tag_of b y = 11 -> (
@@ -227,17 +234,15 @@ let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
       let q := first b y;
       let a := second b x;
       let c := second b y;
-      match result_cost b 11 x y left right with
+      match result_cost b 11 x y (left, right, u, v) with
         | 0 when x < third b x + 1  -> (whole_preview, 0, 0)
         | 0 when y < third b y + 1  -> (whole_preview, 0, 0)
         | 0 when same_step b 11 p q -> match third b p + third b q with
           | 0 -> focus_later b a c (at_input (n + 1)) (used + 1) budget left right
-          | _ when leading_type b (n + 1) left a c ->
-            later_difference b (third b x) (third b y) 1 3 budget p q
-          | _                                      -> (whole_preview, 0, 0)
+          | _ -> (whole_preview, 0, 0)
         | 0    -> (whole_preview, 0, 0)
         | cost -> later_difference b (third b x) (third b y)
-          (n + 1) (used + cost) budget left right
+          (n + 1) (used + cost) budget (left, right, u, v)
     )
     | 46 when tag_of b y = 46 -> match left with
       | 0 -> (whole_preview, 0, 0)
@@ -249,7 +254,7 @@ let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
           | true  -> budget - used
           | false -> 0;
         match i with
-          | 0                -> mixed_result b x y n used budget left right
+          | 0                -> mixed_result b x y n used budget (left, right, u, v)
           | _ when 0 < p + q -> (whole_preview, 0, 0)
           | _ when hidden_field b x i a c false room -> (result_component i, a, c)
           | _                                        -> (whole_preview, 0, 0)
@@ -259,36 +264,39 @@ let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
 // A pair's tail can itself be a function. The component number alone
 // no longer identifies the end. Count every step from the outer type,
 // preserving its parameter keys and charging the actual preview cost.
-let mixed_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+let mixed_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32) ->
   (mismatch_place, u32, u32) :=
-  | b x y depth used budget left right -> match tag_of b x with
+  | b x y depth used budget (left, right, u, v) -> match tag_of b x with
     | _ when x = y -> (whole_preview, 0, 0)
     | 1 when same_reference x y left right -> (whole_preview, 0, 0)
-    | kind -> match result_cost b kind x y left right with
+    | kind -> match result_cost b kind x y (left, right, u, v) with
       | 0    -> focus_later b x y (result_depth depth) used budget left right
       | cost -> mixed_result b (third b x) (third b y)
-        (depth + 1) (used + cost) budget left right
+        (depth + 1) (used + cost) budget (left, right, u, v)
 
-let result_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b kind x y left right -> match kind with
+let result_cost : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b kind x y keys -> match kind with
     | _ when 0 < kind - tag_of b y -> 0
     | _ when x < third b x + 1     -> 0
     | _ when y < third b y + 1     -> 0
-    | 11 -> step_cost b kind x y left right
-    | 46 -> step_cost b kind x y left right
+    | 11 -> step_cost b kind x y keys
+    | 46 -> step_cost b kind x y keys
     | _  -> 0
 
 // A second type binder would need another pair of keys. A written usage
 // spends one more preview node. A pair's last label occupies the same
 // slot in the key but spends none.
-let step_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b kind x y left right -> (
+let step_cost : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b kind x y (left, right, u, v) -> (
     let p    := first b x;
     let q    := first b y;
     let cost := input_cost b (second b x) (second b y) left right;
     match true with
       | _ when p = left  -> 0
       | _ when q = right -> 0
+      | _ when p = u     -> 0
+      | _ when q = v     -> 0
       | _ when third b p + third b q = 0 -> match same_step b kind p q with
         | true  -> cost
         | false -> 0
@@ -299,6 +307,9 @@ let step_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < braces b p - braces b q -> 0
       | _ when third b p = 0               -> 0
       | _ when third b q = 0               -> 0
+      | _ when second b p = u -> match second b q = v with
+        | true  -> cost + 1
+        | false -> 0
       | _ when same_usage b (second b p) (second b q) -> cost + 1
       | _                                             -> 0
   )
@@ -405,20 +416,6 @@ let nested_path : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
     )
     | kind when formed kind -> (depth, inputs, x, y)
     | _                     -> (0, 0, x, y)
-
-let same_step : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b form p q -> match form with
-    | 46 -> same_labels b p q
-    | 11 when second b p + second b q = 0 -> braces b p = braces b q
-    | _                                   -> false
-
-// References to corresponding binders agree. An outer variable has to
-// be the same key on both sides, even if its spelling matches a binder.
-let same_reference : u32 -> u32 -> u32 -> u32 -> bool :=
-  | x y left right -> match true with
-    | _ when x = left  -> y = right
-    | _ when y = right -> false
-    | _                -> x = y
 
 // Inspect saved normal forms only. Conversion after a rejection can fail
 // or allocate. Carry the two keys of a leading type field. Its uses can
