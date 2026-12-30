@@ -381,12 +381,12 @@ and lines of types. Each accepted case stands before the changes to it.
 | 47 | Refuse a different right argument on the second visit to the left application | 0, K |
 | 48 | Refuse the same bodies after pairing i with k instead of j | 0, K |
 | 49 | As 48, reusing the old pairing's address in a new kernel round | 0, K |
-| 50, 52 | Compare `∀ x, f^80 x = 3` with a renaming twice, starting with plain or numbered keys | 0, K |
+| 50, 52 | Compare `∀ x, f^k x = 3` with a renaming twice, with 80 calls for plain keys and five for numbered keys | 0, K |
 | 51, 53 | Leave y free under a different binder in the second comparison | 1, E38@0 and LF |
 | 54 | Compare in the last round and keep the temporary records | 0, K |
 | 55–58 | Change the next usage from zero to q with plain, numbered or last-round keys. Keep a newly computed usage live | 0, K |
 
-Stale keys break the renaming in 50 and 52 and erase the use in 55 and 56.
+Stale keys break the renaming in 50 and 52 and erase the use in 55 and 56. The short cases 52 and 56 reclaim nine and ten records respectively.
 
 The first [dimension](../../../lyren/compiler/dependent/faces.md) walk checks kinds and requires older links to exclude cycles.
 

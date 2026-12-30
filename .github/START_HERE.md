@@ -568,7 +568,7 @@ variables the same comparison still runs out of space.
 [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse small closed
 motives and methods. Suite 35 tests two 80-addition folds and a step capturing an input.
 [Type and usage checks](../lyren/compiler/dependent/specialize.md#sharing-during-checking)
-release scratch for Hall, interpolation and folds. The CLI exports schedule,
+release scratch for Hall, interpolation, folds and certificates. The CLI exports schedule,
 max_flow and reed_solomon by [reusing binders](../lyren/compiler/dependent/specialize.md#keeping-a-binder).
 Suite 20 checks [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
 and [their domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions).

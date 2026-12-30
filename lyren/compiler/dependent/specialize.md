@@ -84,7 +84,7 @@ above all plain addresses. Lowering uses the fresh root parameter list as
 its key and can reuse the same two words.
 
 In [`fits`](check.lyr), the checked value and both types predate conversion.
-On success only the value is needed. If comparison allocated more than 64
+On success only the value is needed. If comparison allocated more than eight
 records, start a new round before reclaiming them. Smaller comparisons keep
 their cache. At the last round keep the records too. A failed comparison
 can still need the types for a weaker bound or a diagnostic.
@@ -96,8 +96,10 @@ head of an inserted call. Finding the head's type can open all the fields
 of a structure just to read the next input's usage. Release that work by
 the same rule if the multiplier and any name retained for E49 both predate
 it. A symbolic usage built by the lookup must remain live. Path cases 55–58
-exercise both outcomes. This leaves room for the proof of `map_fusion`
-in [folds](../../../tests/dependent/theorems/folds.lyr).
+exercise both outcomes. The numbered comparisons in 52 and 53 allocate
+nine records and the lookup in 56 allocates ten. Releasing these smaller
+batches in both walks leaves room to recheck all imports of
+[certificates](../../../tests/dependent/theorems/certificates.lyr) in one arena.
 
 ### Keeping a binder
 
