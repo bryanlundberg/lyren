@@ -38,7 +38,7 @@ This identity and the remainder above have [proofs](../rules/README.md#proved).
 For a single loop, check countdown recurrences and the byte sum first.
 The general walk also handles an ascending interval in four blocks,
 or three for an index-only header with a direct back edge.
-Each header takes a zero-based index and a running sum. It tests the
+Each header takes an index with a literal start and a running sum. It tests the
 index against an invariant unsigned bound, advances by a positive
 literal step and passes the final sum to its parent. The index must
 reach or pass the bound without wrapping. A loop can run zero times. Only the
@@ -47,7 +47,7 @@ once. Check every instruction for possible effects, even without users.
 A check must have been proved and removed by an earlier pass.
 
 Track the axes of each term with a bit mask. Sum an index over its own
-unit-step axis of length n using
+zero-based unit-step axis of length n using
 
     T(n) = (n >> 1) * ((n - 1) | 1)
 
@@ -60,28 +60,42 @@ disjoint. Reject any use of a carried sum inside a product.
 
 ### Strided intervals
 
-For a rectangular axis with step d, the last reachable multiple without
-wrapping is M − M mod d, where M = 2³² − 1. Require an
-[upper bound](expression_bits.lyr) on n at most this multiple. With
-d = 3, all n fit. With d = 2, n = M would never stop. A constant
-back edge is safe only if it reaches the bound on the first iteration.
-This case arises after folding the only index seen by the body to zero.
+For a rectangular axis starting at a with step d > 0, let M = 2³² − 1.
+The last index reachable without wrapping is M − ((M − a) mod d).
+Require an [upper bound](expression_bits.lyr) on n at most this index.
+With d = 2 and n = M, a loop starting at one reaches M exactly.
+Starting at zero it never exits. A constant back edge must already
+reach the bound after the first visit. This case can arise when
+an earlier pass folds the only index seen by the body.
 
-Write i = d·j. There are m = ceil(n/d) visits. Use m for the length
-and multiply each sum of jᵏ by dᵏ modulo 2³². Keep the cached unit-step
-moments unscaled. Scale the linear and quadratic coefficients before
-testing their parity. Strided indices can leave gaps in the row-major
-enumeration, so sum their coordinates separately. Require unit steps
+Write i = a + d·j. Let L = max(n − a, 0). There are m = ceil(L/d)
+visits. Use m for the length. With a = 0, multiply each sum of jᵏ by
+dᵏ modulo 2³². With d = 1, subtract the prefix through a − 1 from the
+prefix through n − 1 and return zero for n < a. For positive powers
+and a = 1 the missing term is zero, even when n = 0.
+
+For other starts and steps, let Sᵣ(m) sum jʳ for 0 ≤ j < m. Expand
+the power of the original index by the binomial theorem.
+
+    Σ (a + d·j)ᵏ = Σ C(k,r) aᵏ⁻ʳ dʳ Sᵣ(m)   for 0 ≤ r ≤ k
+
+Cache only unscaled moments. For x·i² + y·i + z on one strided
+interval, first substitute i = a + d·j. Use coefficients xd²,
+(2xa + y)d and xa² + ya + z in the [parity test](#coefficients-on-a-single-interval).
+Starts and steps can leave gaps in row-major enumeration. Use that
+shortcut only for zero-based unit steps. Require the same restriction
 throughout a nest with a dependent bound.
 
-The [planner](sum_plan.lyr) caches each strided length. For n ≤ d
-use the indicator of n > 0. If adding d − 1 might wrap, use n/d
-plus the indicator of a nonzero remainder. Otherwise divide
-x = n + (d − 1) by d. For x ≤ U, try P = 2ᵏ with 1 ≤ k ≤ 31 and
-multiplier a = ceil(P/d). Set e = ad − P. Require Ua ≤ M and Ue < P,
+The [planner](sum_plan.lyr) caches each strided length. If L ≤ d,
+use the indicator of n > a. For a < d, divide n + (d − 1 − a) by d
+when the addition fits. The numerator is below d for n ≤ a.
+Otherwise use L/d plus the indicator of a nonzero remainder if
+adding d − 1 to L might wrap. When it fits, divide L + (d − 1) by d.
+For any of these numerators x ≤ U, try P = 2ᵏ with 1 ≤ k ≤ 31 and
+multiplier h = ceil(P/d). Set e = hd − P. Require Uh ≤ M and Ue < P,
 testing each by division to avoid overflow. Then
 
-    xa/P = x/d + xe/(dP).
+    xh/P = x/d + xe/(dP).
 
 The extra fraction is less than 1/d, so both sides round down to
 floor(x/d). Emit a word multiply and a shift. Keep unsigned division
@@ -195,8 +209,8 @@ This argument does not cover larger offsets or the running sum.
 
 The dependencies form a forest. Each fixed bound starts a tree, and
 each dependent axis has the index in its bound as its parent. Every
-bound is fixed for one invocation of its loop. Require unit steps and
-disable the dense row-major shortcut when row lengths vary.
+bound is fixed for one invocation of its loop. Require zero starts
+and unit steps. Disable the dense shortcut when row lengths vary.
 
 After jump threading an inner exit may return directly to the enclosing
 header. Check both arguments on that edge, the enclosing index plus one
@@ -320,9 +334,9 @@ a literal or a preheader value. A different step may fail to terminate.
 Keep a loop containing any check, charge or other additional operation.
 
 For ascending loops, reuse the [nested sum walk](box_sums.lyr) for
-one to eight index-only headers. Each starts at zero and tests i < n
+one to eight index-only headers. Each starts at a literal and tests i < n
 as unsigned. Prove termination for each [step](#strided-intervals).
-Unit-step nests can use an enclosing index or its successor as a bound.
+Zero-based unit-step nests can use an enclosing index or its successor as a bound.
 Check the advance on a threaded edge just as on a separate latch,
 including a branch from the innermost header directly to itself.
 

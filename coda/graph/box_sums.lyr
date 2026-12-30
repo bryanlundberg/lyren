@@ -1,7 +1,7 @@
 // Sum a pure i32 expression over nested unsigned intervals with fixed
 // or enclosing index bounds. Follow edges, independently of block order.
 // A header takes (index, sum). Its true edge enters the next loop
-// with (0, sum), or evaluates the innermost update. Its false edge
+// with (start, sum), or evaluates the innermost update. Its false edge
 // forwards the sum to the enclosing latch or returns it. If the inputs
 // pass removes the sum, require just the index at every level and
 // an exit value available independently of the nest.
@@ -26,9 +26,9 @@ let env.package.graph.stand
 
 let env.package.graph.sum_plan.(axis, constant, input, limit, node, pair, plan)
 
-let env.package.graph.sum_plan.(coefficients, falling, moment, quadratic, triangle)
+let env.package.graph.sum_plan.(coefficients, falling, moment, polynomial, triangle)
 
-let env.package.graph.sum_plan.(remember, stride, strides, trips, weighted)
+let env.package.graph.sum_plan.(begin, remember, starts, strides, trips, weighted)
 
 // Only total i32 operations can disappear. Even an unused check,
 // charge, call or other action in any visited block prevents folding.
@@ -56,7 +56,7 @@ let {pub} find : bytes -> u32 -> u32 -> u32 -> bool :=
           let _ := store b (plan + 4) (count - 1);
           let _ := store b (plan + 6) 0;
           let _ := clear b (axis 0) (axis 9);
-          let _ := clear b strides (strides + 18);
+          let _ := clear b strides (starts + 8);
           header b (at + 2) 0 0
         )
     )
@@ -90,7 +90,7 @@ let latch : bytes -> u32 -> u32 -> bool :=
     | _ -> advance b (load b (end + 6)) (flow.first_value b h)
 
 // Earlier passes can make the back edge constant when the index
-// is always zero on entry to the body. Prove this again from the bound.
+// always has its initial value in the body. Check the bound again.
 let advance : bytes -> u32 -> u32 -> bool :=
   | b next i -> match other_side b next 1 i with
     | 65535 when dependent b -> false
@@ -139,7 +139,7 @@ let header : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when k = 8         -> false
       | _ when h = 0         -> false
       | _ when 1 < arity - 1 -> false
-      | _ when misses (literal b (load b (edge + 4)) 0)    -> false
+      | _ when misses (begin b k (load b (edge + 4)))      -> false
       | _ when misses (load4 b start = arity)              -> false
       | _ when 0 < load b (start + 2 * arity)              -> false
       | _ when misses (plain b (start + 2 + 2 * arity) at) -> false
@@ -598,29 +598,6 @@ let combined : bytes -> u32 -> u32 -> u32 :=
     match a with
       | 1 -> total
       | _ -> 65535
-  )
-
-// On a single axis add each surviving literal coefficient only once.
-// The half in the triangular sum cancels for like parities.
-let polynomial : bytes -> u32 -> u32 -> u32 :=
-  | b k total -> (
-    let c := load4 b (coefficients + 4 * k);
-    match k with
-      | 2 -> (
-        let d := stride b 0;
-        let x := c * d * d;
-        let y := load4 b (coefficients + 4) * d;
-        let t := match (x + y) % 2 with
-          | 0 -> 0
-          | _ -> moment b 0 1;
-        let n := trips b 0;
-        quadratic b n t x y (load4 b coefficients) |> pair b 1 total
-      )
-      | _ when c = 0 -> polynomial b (k - 1) total
-      | _ -> (
-        let part := pair b 3 (weighted b 0 k) (node b 0 c 0);
-        pair b 1 total part |> polynomial b (k - 1)
-      )
   )
 
 let build : bytes -> u32 -> u32 -> bool :=

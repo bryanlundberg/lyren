@@ -2,8 +2,10 @@
 // Temporary numbers stay local to the plan until emission.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.analyses
+
+let env.package.graph.binomial
 
 let env.package.graph.cells.(load, load4, store, store4)
 
@@ -30,8 +32,9 @@ let env.package.graph.stand
 // end at +916. Five more cached power sums for each of nine
 // axes end at +1006. Eleven word coefficients for one interval
 // end at +1052. A flag and eight stride references end at +1070,
-// before the first temporary at +1080. For a strided independent
-// axis, the unused parent cell caches its trip count.
+// followed by eight starting value numbers up to +1078. The first
+// temporary starts at +1080. A nonstandard independent axis uses
+// the spare parent cell for its trip count.
 // Values 0..127 name the original function. Each temporary occupies
 // eight bytes, including a slot for the value number at emission.
 // Rows 128..375 fit in the 3064 scratch bytes. The next row
@@ -99,7 +102,29 @@ let {pub} coefficients := plan + 1008
 
 let {pub} strides      := plan + 1052
 
-// An additive step d can reach floor(MAX/d)*d without wrapping.
+let {pub} starts       := strides + 18
+
+// A nonzero start rules out dense enumeration and dependent bounds.
+// Original value numbers are at most 127. Reserve zero for a zero start.
+let {pub} begin : bytes -> u32 -> u32 -> bool :=
+  | b k v -> match stand.is_i32_literal b v with
+    | false -> false
+    | true  -> match stand.word_of b v with
+      | 0 -> true
+      | _ when 0 < load b (axis 8 + 14) -> false
+      | _ -> (
+        let _ := store b strides 1;
+        let _ := put (b, starts + k, v + 1);
+        true
+      )
+
+let initial : bytes -> u32 -> u32 :=
+  | b k -> match get (b, starts + k) with
+    | 0 -> 0
+    | x -> stand.word_of b (x - 1)
+
+// Starting at a, the last reachable multiple of d relative to a
+// is MAX - (MAX - a) % d.
 // A constant back edge can reach d only. Require every possible
 // bound to fit, then store the literal's value number plus one.
 let {pub} remember : bytes -> u32 -> u32 -> bool -> bool :=
@@ -110,7 +135,7 @@ let {pub} remember : bytes -> u32 -> u32 -> bool -> bool :=
       | d -> (
         let last := match fixed with
           | true  -> d
-          | false -> 4294967295 - 4294967295 % d;
+          | false -> 4294967295 - (4294967295 - initial b k) % d;
         let (_, upper) := expression_bits.of_value b (load b (axis k + 2));
         match last < upper with
           | true  -> false
@@ -121,7 +146,7 @@ let {pub} remember : bytes -> u32 -> u32 -> bool -> bool :=
           )
       )
 
-let {pub} stride : bytes -> u32 -> u32 :=
+let stride : bytes -> u32 -> u32 :=
   | b k -> match load b (strides + 2 + 2 * k) with
     | 0 -> 1
     | x -> stand.word_of b (x - 1)
@@ -129,16 +154,45 @@ let {pub} stride : bytes -> u32 -> u32 :=
 let {pub} trips : bytes -> u32 -> u32 :=
   | b k -> (
     let v := load b (axis k + 2);
+    let a := initial b k;
     match stride b k with
-      | 1 -> input b v
+      | 1 when a = 0 -> input b v
       | d -> match load b (axis k + 14) with
         | 0     -> (
-          let (_, upper) := expression_bits.of_value b v;
-          let count := ceiling b (input b v) upper d;
+          let (lower, upper) := expression_bits.of_value b v;
+          let count := span b (input b v) a d lower upper;
           let _     := store b (axis k + 14) count;
           count
         )
         | known -> known
+  )
+
+// For 0 < a < d, floor((n + d-1-a)/d) already vanishes at n <= a.
+// Require that the rounded numerator fits. Otherwise form max(n-a,0)
+// before rounding up, just as for other offsets.
+let span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n a d lower upper -> match a with
+    | _ when number.misses (a < upper) -> node b 0 0 0
+    | _ when a = 0 -> ceiling b n upper d
+    | _ when number.misses (d < upper - a) -> pair b 16 (node b 0 a 0) n
+    | _ when a < d -> match d - 1 - a with
+      | 0 -> quotient b n upper d 1 2
+      | c when 4294967295 - upper < c -> shifted_length b n a d lower upper
+      | c -> quotient b (pair b 1 n (node b 0 c 0)) (upper + c) d 1 2
+    | _            -> shifted_length b n a d lower upper
+
+let shifted_length : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n a d lower upper -> (
+    let length := match a with
+      | _ when number.misses (lower < a) -> pair b 2 n (node b 0 a 0)
+      | 1 -> pair b 2 n (pair b 16 (node b 0 0 0) n)
+      | _ -> (
+        let start := node b 0 a 0;
+        pair b 3 (pair b 2 n start) (pair b 16 start n)
+      );
+    match d with
+      | 1 -> length
+      | _ -> ceiling b length (upper - a) d
   )
 
 // Round up only if the addition fits. Otherwise add one to the
@@ -176,7 +230,16 @@ let quotient : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // its uses, so a higher degree never inherits a scaled triangle.
 let {pub} weighted : bytes -> u32 -> u32 -> u32 :=
   | b k degree -> match stride b k with
-    | 1 -> moment b k degree
+    | 1 -> match initial b k with
+      | a when a < 2 -> moment b k degree
+      | a -> (
+        let value := moment b k degree;
+        let prior := prefix b a degree;
+        clipped b k a (pair b 2 value prior)
+      )
+    | d when 0 < initial b k -> match degree with
+      | 1 when d % 2 = 0 -> quadratic b (trips b k) 0 0 d (initial b k)
+      | _                -> shifted b k degree degree (node b 0 0 0)
     | d -> (
       let c := raised d degree;
       match degree with
@@ -188,8 +251,49 @@ let {pub} weighted : bytes -> u32 -> u32 -> u32 :=
         | _                -> pair b 3 (moment b k degree) (node b 0 c 0)
     )
 
+// A unit-step interval contributes the difference of two prefixes
+// only if the upper end exceeds the lower end.
+let clipped : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k a value -> (
+    let bound := load b (axis k + 2);
+    let (low, high) := expression_bits.of_value b bound;
+    match true with
+      | _ when number.misses (a < high) -> node b 0 0 0
+      | _ when number.misses (low < a)  -> value
+      | _ -> pair b 3 value (pair b 16 (node b 0 a 0) (input b bound))
+  )
+
+let triangular : u32 -> u32 :=
+  | a -> (a / 2) * (a - 1 + a % 2)
+
+let prefix : bytes -> u32 -> u32 -> u32 :=
+  | b a degree -> (
+    let t := triangular a;
+    match degree with
+      | 1 -> node b 0 t 0
+      | 3 -> node b 0 (t * t) 0
+      | _ -> higher b (node b 0 a 0) (node b 0 t 0) (node b 0 (t * t) 0) degree
+  )
+
+// For both a nonzero start and a stride, expand (a+d*j)^degree
+// into powers of the zero-based trip index j.
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k degree r total -> (
+    let left  := raised (initial b k) (degree - r);
+    let right := raised (stride b k) r;
+    let c     := binomial.choose degree r * left * right;
+    let v     := match r with
+      | 0 -> trips b k
+      | _ -> moment b k r;
+    let sum := pair b 1 total (pair b 3 v (node b 0 c 0));
+    match r with
+      | 0 -> sum
+      | _ -> shifted b k degree (r - 1) sum
+  )
+
 let raised : u32 -> u32 -> u32 :=
   | d k -> match k with
+    | 0 -> 1
     | 1 -> d
     | _ -> d * raised d (k - 1)
 
@@ -207,7 +311,8 @@ let {pub} moment : bytes -> u32 -> u32 -> u32 :=
         let bound := load b (axis k + 2);
         let n     := match k with
           | 8 -> bound
-          | _ -> trips b k;
+          | _ when stride b k = 1 -> input b bound
+          | _                     -> trips b k;
         let t := match degree with
           | 1 -> 0
           | _ -> moment b k 1;
@@ -233,12 +338,58 @@ let {pub} moment : bytes -> u32 -> u32 -> u32 :=
       | v -> v
   )
 
+// On a single axis add each surviving literal coefficient only once.
+// The half in the triangular sum cancels for like parities.
+let {pub} polynomial : bytes -> u32 -> u32 -> u32 :=
+  | b k total -> (
+    let c := load4 b (coefficients + 4 * k);
+    match k with
+      | 2 -> (
+        let y := load4 b (coefficients + 4);
+        low_terms b c y (load4 b coefficients) |> pair b 1 total
+      )
+      | _ when c = 0 -> polynomial b (k - 1) total
+      | _ -> (
+        let part := pair b 3 (weighted b 0 k) (node b 0 c 0);
+        pair b 1 total part |> polynomial b (k - 1)
+      )
+  )
+
+let low_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y z -> (
+    let a := initial b 0;
+    match stride b 0 with
+      | 1 when 0 < a -> (
+        let n     := input b (load b (axis 0 + 2));
+        let value := combined b n x y z;
+        let t     := triangular a;
+        let q     := t * (2 * a - 1) * 2863311531;
+        let prior := x * q + y * t + z * a;
+        match a with
+          | 1 when z = 0 -> value
+          | _            -> clipped b 0 a (pair b 2 value (node b 0 prior 0))
+      )
+      | d -> (
+        let c      := (x * a + y) * a + z;
+        let linear := (2 * x * a + y) * d;
+        combined b (trips b 0) (x * d * d) linear c
+      )
+  )
+
+let combined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n x y z -> (
+    let t := match (x + y) % 2 with
+      | 0 -> 0
+      | _ -> moment b 0 1;
+    quadratic b n t x y z
+  )
+
 // Sum a*i^2 + y*i + z. For unlike parities keep the exact
 // triangle t and multiply it by (2*a*n+3*y-a)/3. Otherwise take
 // q = a/3 and r = (y-a)/2 to get n*((q*n+r)*n+z-q-r).
 // Changing the high bit of r adds a multiple of 2^32 since n*(n-1)
 // is even. If z vanishes factor out n*(n-1) and divide just once.
-let {pub} quadratic : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let quadratic : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n t a y z -> match true with
     | _ when (a + y) % 2 = 1 -> (
       let p := match a with
@@ -320,7 +471,7 @@ let odds : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Power sums two and four through ten. Here t is the triangular
 // number and cube is the sum of cubes, t*t, for the odd degrees.
 // Factor out t(2n-1) for even degrees. All divisors are odd.
-let {pub} higher : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let higher : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n t cube degree -> match degree with
     | 5 -> (
       let a := pair b 3 t (node b 0 4 0);

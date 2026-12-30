@@ -434,8 +434,36 @@ ten. Compare the [closed forms](modules/rising_sums_closed.coda) with
 the forward differences above. Check the original at lengths zero
 or one and at 101. Use the reduced forms for large unsigned lengths.
 The eleventh-power edit exceeds the space for one exponent. A check,
-a carried factor, a signed comparison, a nonzero start or a step of
-two also keeps the loop. See the [formulas](../../../../coda/graph/reduction.md#dense-indices-and-shared-factors).
+a carried factor, a signed comparison or a step of two from zero
+also keeps the loop. Starting at one skips a zero term. See the
+[formulas](../../../../coda/graph/reduction.md#dense-indices-and-shared-factors).
+
+## Offset sums
+
+Compare [offset_sums](modules/offset_sums.coda) with its
+[closed forms](modules/offset_sums_closed.coda) at the lower endpoint,
+below it and above it. Treat both endpoints as unsigned. Preserve the
+seed exactly once even when an inner interval is empty.
+
+* `odd` adds the first floor(n/2) odd integers, whose sum is
+  floor(n/2)². `ticks` counts the integers from one up to n exclusive.
+* For `gap`, sum i − i² from seven. For `biased`, sum seed·i + 3 from
+  three. `prefix` omits the fourth powers of zero through four.
+  `forced` sets the low three bits of n, so its prefix always fits.
+* `fifth` adds fifth powers starting at five with step three. Take forward
+  differences of (5 + 3j)⁵ at zero. Multiply the difference of order r
+  by C(m,r+1) for m visits and sum for r from zero to five.
+* `row` adds i·b + j with b the inner bound. Rows start at two and
+  columns at three. In `axes`, multiply the outer square sum by the
+  middle trip count and the inner index sum.
+* `near` visits at most −5 and −3 as unsigned words. `fixed` adds
+  four once when its bound exceeds four. `empty` never enters the
+  body. The direct back edge of `idle` reaches the largest word.
+
+The [edits](forwarding.txt) change parity, make a latch fall short,
+introduce a check or use an enclosing bound. Check the
+[termination conditions](../../../../coda/graph/reduction.md#strided-intervals)
+before running any large example.
 
 ## Strided sums
 
