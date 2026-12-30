@@ -10,6 +10,7 @@
 // is a list of parts, but split and lines need no storage: they give each part to a
 // function.
 let env.core.(
+  arith.(div),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(fail),
@@ -209,13 +210,80 @@ let {pub} parts : str -> str -> list string / alloc, fail oom :=
 let collected : list string -> str -> list string / alloc, fail oom :=
   | done part -> cons ("${part}", done)
 
-// The texts of a list, one after another, with a gap between each two.
+// The texts of a list, one after another, with a gap between each two. Native code may
+// copy the whole result for each part that goes behind it, so short texts first become
+// pieces of about 4,096 bytes. More would leave less room for the result itself.
 let {pub} join : str -> ref (list string) -> string :=
+  | _ nil  -> ""
+  | gap xs -> (
+    let count := list.size xs;
+    let bytes := list.look with_length 0 xs;
+    match doublings 12 (each_of count bytes + str.len gap) with
+      | 0 -> one_by_one gap xs
+      | k ->
+        with_pieces count k gap (behind (u32 1 << (k & 31)) xs) (first_piece k gap xs)
+  )
+
+let one_by_one : str -> ref (list string) -> string :=
   | _ nil -> ""
   | gap (cons (first, later)) -> list.look (beside gap) "${first}" later
 
 let beside : str -> string -> ref string -> string :=
   | gap line next -> "${line}${gap}${next}"
+
+let with_length : u32 -> ref string -> u32 :=
+  | sum text -> sum + str.len (string.view text)
+
+// Put pieces of 2^k texts behind the first one. There are fewer than n.
+let with_pieces : u32 -> u32 -> str -> ref (list string) -> string -> string :=
+  | _ _ _ nil made -> made
+  | n k gap xs made when 0 < n ->
+    with_pieces (n - 1) k gap (behind (u32 1 << (k & 31)) xs) (with_piece k gap xs made)
+  | _ _ _ _ made -> made
+
+// The result starts as a copy, so it lies behind the room of a piece. The next pieces
+// take that room, and nothing keeps the result from growing where it is.
+let first_piece : u32 -> str -> ref (list string) -> string :=
+  | k gap xs -> (
+    let piece := joined k gap xs;
+    "${piece}"
+  )
+
+// The piece ends here, before the next one needs its room.
+let with_piece : u32 -> str -> ref (list string) -> string -> string :=
+  | k gap xs made -> beside gap made (joined k gap xs)
+
+let each_of : u32 -> u32 -> u32 :=
+  | n sum when 0 < n -> div sum n
+  | _ _              -> 0
+
+// How often a length doubles before it is 4,096 or more, but at most n times.
+let doublings : u32 -> u32 -> u32 :=
+  | n size when 0 < n ∧ size < 4096 -> doublings (n - 1) (size * 2) + 1
+  | _ _ -> 0
+
+// The first 2^k texts of a list, or all of fewer. There is at least one.
+let joined : u32 -> str -> ref (list string) -> string :=
+  | k gap xs when 0 < k   -> (
+    let front := joined (k - 1) gap xs;
+    match behind (u32 1 << (k - 1 & 31)) xs with
+      | nil   -> front
+      | later -> (
+        let back := joined (k - 1) gap later;
+        "${front}${gap}${back}"
+      )
+  )
+  | _ _ (cons (first, _)) -> "${first}"
+  | _ _ nil -> ""
+
+// What stands behind the first n texts, which is nothing for a list of fewer.
+let behind : u32 -> ref {r} (list string) -> ref {r} (list string) :=
+  | n xs when 0 < n -> (
+    match xs with
+      | cons (_, later) -> behind (n - 1) later
+      | nil             -> xs
+  )
+  | _ xs -> xs
 
 // A text n times, one behind the other. 0 times is "".
 // Keep the pieces small. Doubling half the result would keep a second
