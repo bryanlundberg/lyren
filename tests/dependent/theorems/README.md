@@ -96,6 +96,10 @@ The checker must reject the claim on its last line.
   function for the coefficients below the leading one, which is 1, and a law without
   differences for the quotient by `x - r`. Its theorem about roots is for a prime above k
   and says that one of the numbers from 1 to `k + 1` is no root.
+  In [polynomials.lyr](polynomials.lyr), `padded k c` multiplies each coefficient
+  by one at the first k positions and zero elsewhere. `padding_laws` checks the
+  empty prefix, the first coefficient and the shift to the remaining ones.
+  `value_padded` proves that reading one more coefficient preserves the value.
 - **Secrets.** shamir.lyr has no probabilities. It says that exactly one polynomial fits
   the shares for each secret. If the dealer draws the other coefficients at random, then
   all secrets are equally likely for who has only these shares. Two polynomials are the
