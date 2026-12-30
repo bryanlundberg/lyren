@@ -1,0 +1,344 @@
+# Futures, handlers and workers in the direct compiler
+
+[Direct compiler](README.md) · [Storage, failures and instances](programs.md) ·
+[Coverage](coverage.md)
+
+This proposal uses the [storage design](programs.md) for places, drops,
+instances and failures. Program mode already handles [provider scopes](providers.md)
+and `attempt`. The general links, suspended states and worker policy below
+are proposed for `next_coda`. The available [thread operations](#6-workers)
+depend on the target.
+
+## 1. Two mechanisms
+
+| Mechanism | For | Cost |
+| --- | --- | --- |
+| A **link**: a place of the function that installs a handler, which requests reach by address | Handlers whose operations come back or never come back | A call for each request |
+| A **state**: a value that says where a computation goes on, and what is live there | Futures, tasks, and operations with `async` | A store and a load for each stop |
+
+A handler alone needs no state. If its body had to stop at each request, every function
+between the two would be a state, and one that calls itself would have no finite size.
+
+## 2. Handlers
+
+`lsp_parse` leaves [`ANSWERS`, `REQUEST`, `LOST`, `LATER` and `SETTLED`](../elaborate/handlers.md#how-it-works)
+in place of handlers and requests, and a clause gives `(s, v)` already. `next_coda` has to
+lower these words.
+
+### Links
+
+A link has a number for the code of its clauses, the inputs that the handler keeps, and
+the links that its clauses need for their own requests outward.
+
+- A function gets one input for each operation in its row: the address of the link that
+  answers, or 0 for the host. Installing a handler makes a place in the frame and passes
+  its address for the operations that it names. All others are passed on.
+- An effect of the host, as `io`, has several operations, and the row does not say which
+  are used. A function with such an effect gets a link for each of its operations that
+  some handler of the unit names.
+- A request is a call of the clause by a `switch` over the handlers of the unit that name
+  this operation, as for [functions](programs.md#6-instances). If there is only one, it is
+  a direct call.
+- The clause gets the links that its own link holds, and so the handlers around the
+  installation. The [key of an instance](programs.md#6-instances) has only *which*
+  operations the row and its letters stand for. So a function that puts a handler around
+  a call of itself has one instance.
+- A letter in a row stands for the operations that its use has. A function value gets the
+  links when it is called.
+- The provider of `with (alloc r)` is such an input too, for the effect `alloc`. A call
+  without the scope gets the one from before, so every exit restores it.
+- A link or a provider in this frame counts as a loan of the frame, also inside of a
+  capture or of another link. So a call that gets one is no
+  [tail call](programs.md#calls).
+
+### What a clause does
+
+| Clause | Lowering |
+| --- | --- |
+| Ends with `k` | It gives the answer and writes the new inputs into the link. What it owns and does not pass on is dropped before it returns, so before the rest goes on |
+| Never comes back, `LOST` | A tag in the result like that of a failure, and an edge up to the link, which its address names. The drops on the way run first, under the handlers around them, then the clause |
+| Works on behind `k`, `LATER` | It gives the answer first and puts a record in front of the list of the link: the number of the work and the values that it names. At the end `SETTLED` takes the final value through the list, the newest first |
+
+- If the rest leaves the handler, the inputs in the link are dropped, then the list, and no
+  work runs. If it is left by a
+  clause of the same handler, the edge ends at `ANSWERS`, and the work runs with what that
+  clause gives.
+- Each `LATER` record reserves a block without asking a provider. Charge the
+  attempt even if it fails and the bytes for as long as the record lives.
+  This lowering is forbidden under [`no_alloc`](coverage.md#bounds). No row
+  names a failure for a full memory. That question remains in
+  [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575).
+- A clause for an operation of the host with `async`, as `take_file`, answers at once and
+  is a call like any other. The function that asks is a state only because the host may
+  answer instead.
+- An operation *of the program* with `async`, and a `k` that is stored, need a state
+  for the body. The checker takes neither. Then a recursive body is refused as in
+  section 3, and `k` lives no longer than the function that holds the state.
+
+### Two checks for resumption
+
+Save this unit as `.work/ask.lyr` in a booted checkout. From the root,
+run `"$(cat .work/boot-path)" exec --dialect full .work/ask.lyr`. Replace
+`k n` with `k n + 1` in the clause and run it again. The [evaluator](../interpret/README.md)
+prints `value 7` and `value 8` respectively. The explicit [dialect](../build/next.md#dialects)
+keeps the workspace's S0 default from selecting the wrong parser.
+
+```lyren
+let ask : u32 -> u32 / ask
+
+let give : (() -> u32 / (ask, e)) -> u32 / e :=
+  | (ask n k) -> k n
+  | x         -> x
+
+let main : () -> u32 :=
+  | () -> with give (ask 7)
+```
+
+| Clause | Provider requests | Extra records | Required result under `no_alloc` |
+| --- | --- | --- | --- |
+| `k n` | 0 | 0 | Accept with a fixed frame link |
+| `k n + 1` | 0 | 1 | Reject at the dynamic reservation for `LATER` |
+
+These are tests for steps 7 and 8. Program mode currently refuses both
+units. The [S0 generator](../generate/settled.lyr) uses blocks even for
+[links](../generate/requests.lyr). Its slot check alone cannot establish
+either bound. For several deferred requests, [EFF.HANDLE.075](../.x/tests/effects/handlers/after.lyr)
+also checks that the newest work runs first.
+
+## 3. The state of a computation
+
+The lowering splits a body at each point where it can stop. The *segments* between them
+become functions of Coda. It does not jump into the middle of one function, since a loop
+with two entries has no form in [WebAssembly](../../coda/graph/README.md).
+
+```text
+start(s, links) -> as poll                        the first poll
+poll(s)    -> pending | ready value | failure     looks at the number in s
+segment(s) -> the same                            one for each point
+drop(s)                                           one for each type of state
+```
+
+`s` is the address of the state. A segment that goes on without a stop calls the next one
+with `tail`, so a loop with an `await` in it runs in one frame.
+
+| Question | Rule |
+| --- | --- |
+| What lies in the state? | Every value and place that is live over a point, a loan, a link or a temporary for cleanup included. The rest stays in registers or in the frame of its segment |
+| How large is it? | The number, and the largest set over all points. Two places share bytes if no point has both alive, with the loans and drops that wait for them |
+| A child that is awaited | Lies in the state by value, in the bytes of its point. The same holds for a call of a function with `async` in its row |
+| A child in tail position | Replaces the state if nothing is left to drop, and if no loan, link, provider or registration leads into it |
+| A state that would hold itself | Has no finite size and is refused. The tools accept such a function today, see [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
+| A future from one of several places | The type does not say which. It is a tag and the columns or bytes of the largest, like a [function](programs.md#6-instances) |
+| Making a future | Evaluates and stores the captures, and the number 0. No code of the body runs |
+| Which handlers and provider answer | Those around the `await`, not those where the future was made. The first poll gets their links and stores them in the state. A task gets those around its scope |
+| Moving a future | A copy of its bytes until the first poll. A polled one stays where it is. Only `await`, a scope or a combinator polls, and each has put it into its last place before |
+| `x.await` for another type | `into_future x` once, by the evidence of the type, then the same. What it gives has to be a future |
+| Dropping it | Looks at the number and drops what is live there, the last acquired first. For the number 0 these are the captures |
+| A result that lies in memory | The poll gets the address for it, as in a [call](programs.md#calls) |
+
+A failure in a segment is an ordinary failure edge and ends the state. While a segment
+runs, the number says *running*. The checker rejects a second poll, so a program cannot
+see that number, and the tests look for it.
+
+`main` with `async` has its state in the frame of the start code, which polls it in a
+loop and waits for the host if nothing is ready.
+
+## 4. Scopes and cancellation
+
+### Wakes
+
+Every child of a scope has a word that is 1 if it has to be polled, and the address of the
+word of its parent. It starts with 1.
+
+- A wake sets the word of the child, then that of each parent up to the task. If a word is
+  1 already, it goes on all the same, since another wake may not have got further yet.
+- Only who changes the word of the task itself from 0 to 1 puts it on the list of its
+  worker, or sends that worker a message. So a task is there once. It leaves the list
+  before its word becomes 0, and before its state ends.
+- A poll sets its own word to 0 before it looks at anything.
+- A scope that has polled its children looks at the reports once more. If they decide, it
+  does so in the same poll. If a child's word is 1 again, the scope wakes itself by the
+  whole way up. Its own word alone would reach nobody.
+- A registration lies in the state of who waits, with the address of that child. It needs
+  no request. Who waits registers, looks at the condition again, and only then answers
+  `pending`.
+- A registration is taken off and used under the lock of what it is registered with. So
+  after a waiter has taken its own back, no wake can still write into the state. It takes
+  that lock before it leaves the point also if a wake has already come.
+
+### A turn
+
+[Chapter 29](../.x/spec/29-concurrency.md#transition-at-a-poll-boundary) gives the order:
+
+1. Take one snapshot: the reports, the cancellation from the parent, and one reading of
+   the clock if there is a deadline.
+2. Decide by the table of the chapter.
+3. If nothing is decided, poll each child whose word was 1 at the snapshot, in the order
+   of the positions, and at most once. **Stop as soon as a report decides the scope.**
+   `race (future (log "a"; 1), future (log "b"; 2))` never starts the second child.
+
+`join` and `race` have a fixed number of children, so the positions are numbers in the
+code. For `with scope (e)` the body e is one more child, whose value is that of the
+scope. A failure of e or of a task ends the scope.
+
+A `fork` stands in the text of its scope and runs at most once for each entry of it. So
+each one has a fixed place in the state of the scope, and the scope needs no request. A
+`fork` elsewhere is refused, as by the checker today
+([#3582](https://github.com/ubugeeei-prod/lyren/issues/3582)). What `fork` gives is the
+address of that place. `job.await` waits for its report and moves the value out. If the
+handle is dropped, the task still runs, and the scope waits for it. Its result is dropped
+at once, or as soon as it is reported, as the
+[evaluator](../interpret/ownership.md) does.
+
+### Closing
+
+After the decision the scope is in the state *finishing*:
+
+1. It admits nothing more and sets the cancellation of every child that runs, before it
+   waits for one.
+2. A child that has not begun is dropped by the worker that would run it, which reports
+   that. One that waits
+   goes on with a cancellation at its point. That is a failure edge that no `attempt`
+   takes, so its drops run as for any failure.
+3. **A cleanup is masked against what comes from outside of it**, whether a cancellation, a
+   failure or the normal end led there. A cancellation or a deadline from there is kept
+   and seen behind the cleanup. The child is polled until it is through. A scope that the
+   cleanup opens itself cancels its own children as usual, or a `race` with a time limit
+   would wait for its loser.
+4. The report that was chosen is held. Every other success is dropped once. Other failures
+   are kept in their slots until the result goes out, and then dropped, so that the
+   [history](../.x/spec/29-concurrency.md#bounded-reporting) can name them. A cleanup that
+   fails takes the place of a success that was chosen.
+5. The result goes to the parent when all children are through and no registration or
+   request is left.
+
+An asynchronous `defer` is a duty from its registration on. A synchronous drop of a state
+that holds one, also by way of `k`, is refused.
+
+## 5. Requests of the host
+
+An operation without `async` is a call of an import at its place, see the
+[coverage](coverage.md#operations-of-the-host). One with `async` is a request, which lies
+in the state of who waits, with its buffers:
+
+- It is accepted once and completes once, also after a cancellation. The cancellation
+  only asks. If the completion says success all the same, what it brought is given back,
+  as a file that opened too late is closed. The driver of the generator does
+  [not wait](../generate/turns.md#tasks-that-wait-for-the-host) for that, so it is no
+  model here.
+- Bytes that a cancelled read took go into the buffer of the reader, and the next read
+  gives them first. A reader without a buffer is refused.
+- The loop waits in one place for completions, messages and the earliest deadline. One
+  wait and one reading of the clock give one batch.
+
+Imports of system calls take a range of flat memory. That is enough for `read`, `write`,
+sockets, `epoll` and the clock. A structure with addresses in it, as `execve` wants, gets
+them by the [base](hosts.md#1-the-address-of-flat-memory). A program runs beside the tasks
+by `fork` and `execve`, and its end is seen at a pipe, as in the generator.
+
+**Files.** io_uring could take a request for a file, and its rings can lie in flat memory, as
+the [older backend](../compiler/backends/native/ring_process.lyr) has them. But the kernel
+writes there after the call has returned, which the reach `"args"` rules out
+([#3599](https://github.com/ubugeeei-prod/lyren/issues/3599)). Until Coda has a form for that:
+
+- A path is opened so that the opening does not wait (`O_NONBLOCK`), and `fstat` says what
+  it is.
+- A regular file is read and written at once. The other tasks wait meanwhile, which
+  [rule 5](../.x/spec/29-concurrency.md#host-requests) allows where a target can only block.
+- A pipe, a terminal or a socket can wait for a peer in the same worker. It goes through
+  `epoll` like a connection, and never blocks. If nobody reads a pipe yet, opening it for
+  writing gives an error at once, and the request tries again at a timer.
+
+**A host that owns the loop.** There the program has no loop of its own. An export takes one
+batch, runs a [turn](#a-turn) for each task that is ready, and returns with the next
+deadline. The states lie in flat memory between the calls. That is the same code without the
+wait.
+
+## 6. Workers
+
+Coda's [thread operations](../../coda/graph/threads.md) include `spawn` and
+`join`. The verifier, interpreter and passes also know the Wire v2 forms
+`wait` and `wake`. Programs on aarch64 macOS can start and join threads but
+cannot yet wait or wake this way. The [workers on x86-64 Linux](../../coda/graph/threads.md#workers)
+use separate imports. [Atomic operations](../../coda/graph/atomics.md) are
+available on all processors except Cortex-M3.
+
+The following policy still needs a lowering in `next_coda`. Where a target
+lacks the operations it needs, the proposed scope uses one worker, which
+chapter 29 permits for any n.
+
+A worker has a record in flat memory: the start of its frames, both ends of its
+[places of any size](programs.md#places-of-a-size-that-is-an-input), its lists of free blocks,
+its ready tasks and the messages for it. Every function that has a frame, a request or a
+task gets the address `w` of that record as its first input. A unit without workers has
+one record at a fixed address, and `w` is a constant there.
+
+| Subject | Rule |
+| --- | --- |
+| Frames | Each worker has a region as large as the room. The address of a frame is its start and what is left |
+| Region for a new worker | A block of the memory, taken by the scope and given back after the join |
+| Too little memory, or the start fails | The scope has fewer workers. `n` allows them and never promises them, so this is no failure |
+| Which tasks leave the parent's worker | Only those whose requests go to handlers inside of them, or to the host. A clause changes its link without an order between threads, and the check at `fork` sees captures and no handlers |
+| Request for memory | A block from the own list, then from a list that all share under a lock, then from the one cursor, moved with `atomic_cas` and compared with the end first |
+| Drop | To the own list, whoever took the block. A list that grows beyond a fixed number of blocks gives half to the shared one. So a worker that only drops feeds one that only asks |
+| Lists of a worker that stops | Go to the parent's |
+| A value that crosses | Its bytes, as at every move. The blocks behind it stay where they are, and addresses stay true. Chapter 29 permits a copy and does not ask for one |
+| Counts of an arena | Changed with `atomic_cas` if a task that may leave can ask that provider, also by the `with (alloc r)` around its scope. A type at the `fork` does not show that |
+| Start of a task and its cancellation | A cancellation sets a word. Only the worker that has the start message looks at it, then runs the task or drops its captures, and reports. The parent keeps the state until that report |
+| Provider of the program | A task that can reach one by a request or a drop stays on the parent's worker, unless the provider is `sync` |
+| Start, report, stop | A message with `release`, read with `acquire`. The parent takes reports in at its next turn |
+| Two sides that each write and then look | Register and wake, and sleep and message. Both writes and both looks are `seq_cst`. With `release` and `acquire` both could miss the other |
+| Sleep | Where the worker waits for the host, a message comes through a descriptor in the same wait. `wait` is only for a worker without requests, with the deadline as its limit |
+
+A block that goes from one worker to another by a list or a message is handed over with
+`release` and `acquire`, so nobody sees old bytes of it.
+
+A unit with workers has no `spend`. The output of tasks on different workers has the order
+in which the `write`s run. A test compares with the evaluator only what every permitted
+order has in common.
+
+`mutex`, `rw_lock` and channels are library code over
+[atomic forms](../../coda/graph/atomics.md). Their waiting variants register as in section
+4 and do not block the worker. A lock has a word for *dirty*, which is set at the first
+write and makes a lock poisoned that is left in the middle
+([recovery](../.x/spec/29-concurrency.md#recovery)).
+
+## 7. Time limits, repetition and reports
+
+These are library code over scopes, but the lowering has to give them what they need.
+
+| Subject | Design |
+| --- | --- |
+| Time limit | A scope has a deadline word. A limit outside of a repetition is one deadline for all attempts, and one inside is set anew for each |
+| Pause between attempts | A request to the clock like any other, in the state of the loop. A limit around the repetition covers it, too |
+| Failure of a time limit | An ordinary failure of the scope. Inside of an attempt it is one that the policy of the repetition sees. The limit around all of them ends the loop |
+| `retry n` | A loop that calls the function for the computation once for each attempt, since a future runs once. The count has the first attempt in it. A cancellation of the parent, a poisoned lock and a failed rollback end the loop. The cleanup of an attempt is through before the next one |
+| History | Storage of the caller for N entries, 16 if it says nothing. The scope has a loan of it, so N can be an input: number, number of the parent, position, kind. The first N − 1 entries stay, and the last one is written over. A count of what was left out has 64 bits, stops at its largest value and then sets a flag |
+| N = 0 | No entry is stored, but the count and its flag stay. A scope whose history nobody can read has neither |
+| All failures wanted | They are typed results and no history. The slots of the children hold them, so the space is known before the scope begins |
+| Record for a replay | A second build of the unit, with a call at each place where a scope decides: members of the batch, the clock, signals, reports, cleanups and what became of each value. It goes to a sink that the test supplies. The other build reads the same list in place of the clock and the host. An ordinary build has neither |
+| Locks across a stop | The checker rejects a guard that lives over a point. The lowering refuses the unit if it finds one in a state |
+
+## 8. Order of work
+
+Behind step 6 of the [other list](programs.md#9-order-of-work). The generator runs most of
+these on x86-64 Linux, so its suites say what to expect.
+
+| Step | Adds | Done when |
+| --- | --- | --- |
+| 7 | Links, `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
+| 8 | `LATER` | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
+| 9 | States, `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
+| 10 | `join`, `race`, scopes on one worker, cancellation | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
+| 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
+| 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
+| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |
+
+## 9. What stays open
+
+| Subject | State |
+| --- | --- |
+| Recursive `async` functions, `fork` outside of its scope | [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582). If the language allows them with `alloc` in the row, the state of the child is a block of the provider, and that of a task is a block in a list of the scope. If not, they stay refused |
+| Memory for `LATER` | [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) |
+| Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |
+| Segments as functions | To be measured against one function with a `switch`, where the target allows that |

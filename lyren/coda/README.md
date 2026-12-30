@@ -67,9 +67,13 @@ answer `unsupported recursion@<offset>`, and an `R` behind the `P` and its `M` l
 through, see [recursion.md](recursion.md). Commands have neither limit.
 
 The flat 1 MiB bump heap traps silently after 262,143 one-word cells even if only
-one stays live. Program mode needs reclamation on return as in the S0 generator
-and [typed refusal](../.x/spec/25-placement.md#backing-storage). Only the
-[host entry](../.x/spec/30-execution.md#program-entry) maps failure to exit.
+one stays live. Program mode needs reclamation when the owner of a value ends, as
+in the S0 generator, and [typed refusal](../.x/spec/25-placement.md#backing-storage).
+Only the [host entry](../.x/spec/30-execution.md#program-entry) maps failure to exit.
+The designs for that are [storage, failures and instances](programs.md),
+[futures, handlers and workers](suspension.md) and
+[machine addresses, C and targets](hosts.md). The [coverage](coverage.md) says what
+they leave out of the language.
 
 ## Native calls
 

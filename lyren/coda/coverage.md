@@ -1,0 +1,279 @@
+# What the direct compiler covers of the language
+
+[Direct compiler](README.md) · [Storage, failures and instances](programs.md) ·
+[Futures, handlers and workers](suspension.md) · [Machine addresses, C and targets](hosts.md)
+
+Do these designs meet the whole specification? No. Each chapter that asks for something at
+run time has a row in section 1, but some programs that the language permits are still
+refused. Section 2 lists all of these that are known: what the language or Coda has to give
+first, and what these designs leave out themselves. And a design is no proof that it works.
+
+| Mark | Means |
+| --- | --- |
+| Now | [Lowered today](README.md#supported-fragment), at least in part |
+| Design | Described here or in the other texts. Not built |
+| Open | A question to the language or to Coda has to be answered first |
+
+## 1. By chapter
+
+| Chapter | Subject | State |
+| --- | --- | --- |
+| 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation | Now |
+| [08](../.x/spec/08-recursion.md) | Recursion, delayed fields | Now for recursion. A delayed field is a function without an input. Productivity is the checker's work |
+| [27](../.x/spec/27-transport.md) | Transport of owned values | Design: a map that computes is a call, and a proof is [erased](#erasure-and-evidence) |
+| [09](../.x/spec/09-types.md) | `comptime`, constants | Now for staged numerals and some constants. Design for [initialization](#constants) |
+| [10](../.x/spec/10-elaboration.md) | Instances, erasure, use at other types | Now for [reachable instances](programs.md#6-instances). Design for [type descriptions](programs.md#types-without-an-instance-of-their-own) |
+| | A size that is known only at run time | Design: [a region of its own](programs.md#places-of-a-size-that-is-an-input) |
+| [11](../.x/spec/11-levels.md), [13](../.x/spec/13-solver.md), [41](../.x/spec/41-semantics.md), [42](../.x/spec/42-inference.md) | Levels, solver, judgments, inference | Nothing at run time. What they leave are types, evidence and checks that are gone |
+| [12](../.x/spec/12-kernel.md) | Paths and transport | Design: code comes only from terms without paths. A map that computes is an ordinary call |
+| [20](../.x/spec/20-std-crosswalk.md), [46](../.x/spec/46-library-laws.md) | The library | Library code. It asks for no form of its own. Its laws are tests |
+| [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
+| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Open: [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
+| [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
+| | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers). Open for copies of a `nat`, [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
+| | `rational`, `decimal`, rounding | Design: [below](#numbers) |
+| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Design: [below](#erasure-and-evidence) |
+| [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
+| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage and non-cyclic owners. Design for [counted owners](programs.md#counted-owners) and general cleanup |
+| | `lazy` | Design: a [function](programs.md#6-instances) without an input that runs at most once. If it is never forced, its captures are dropped |
+| | `mem.uninit`, bit fields, `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell) |
+| | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks) |
+| [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md) in Library mode. Program mode refuses cells that need the bump heap |
+| [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Design: an address with the bounds of its origin, compared as the chapter says |
+| | Pointers of C | Design: [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
+| | Devices | Open: [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537), then [one form each](hosts.md#devices) |
+| [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
+| [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers) |
+| [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for non-cyclic drops and failure unwind. Design for [cycles](programs.md#drops-without-recursion) |
+| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt` and provider scopes. Design for general [links and states](suspension.md) |
+| [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Design: [scopes](suspension.md#4-scopes-and-cancellation), [reports and repetition](suspension.md#7-time-limits-repetition-and-reports) |
+| | Workers | Design for [Lyren scheduling](suspension.md#6-workers) on targets with thread support |
+| [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Open for the stack, [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575), and `net`, [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |
+| [31](../.x/spec/31-cost.md) | Bounds that a source states | Design: [below](#bounds). The bound of the stack only on Linux |
+| [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
+| [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests). Design for a guard of `spare` that drops what was written |
+| | Elements of size 0 | Now for buffers of zero bytes. Design for capacity at the largest index |
+| | Iterators | Design: [below](#iterators) |
+| | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
+| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Design: [below](#from-code-back-to-the-source) |
+| | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |
+
+## 2. What has to come from elsewhere
+
+Until then a unit that needs one is refused with its name.
+
+| Subject | What is missing | Who decides |
+| --- | --- | --- |
+| Two workers | [Thread support](../../coda/graph/threads.md) varies by target. The macOS lowerer lacks `wait` and `wake` | Coda |
+| Registers of devices | A mapping and volatile access | Coda, #3537 |
+| Processor features beyond AVX2 | [Additional feature names and tests](../../coda/graph/features.md#what-is-not-there) | Coda |
+| A callback from C | The address of an export, and lowerers that take `"all"` | Coda, [gap 1](../../coda/.x/spec/overview.md#10-what-is-missing-for-all-of-lyren) |
+| Code that keeps an address, requests to files that do not block | A reach for it | Coda, [#3599](https://github.com/ubugeeei-prod/lyren/issues/3599) |
+| Interrupts, `data`, addresses and the status of a failure on a board | A table with handlers, a copy of `data` at the start, the base, more numbers for the word that is left | Coda |
+| Calls of C on Linux from a unit with a frame | What the stack of C needs | Coda, [#3560](https://github.com/ubugeeei-prod/lyren/issues/3560) |
+| Floats to and from C | The registers for them in the bridges | Coda |
+| Some records as a result of C | A second result at the boundary | Coda |
+| Exports with a signature, native libraries with a memory | A tool that reads the first. The object files for C refuse a memory | Coda, [proposed](../../coda/.x/spec/host.md#32-exports-with-a-signature) |
+| Arguments, and `open` and `fcntl`, on macOS | The services of the start, and functions with a variable number of inputs | Coda |
+| Bound of the stack on macOS and a board | The lowerers do not ask for it | Coda |
+| Two libraries linked into one memory | Data that can move, and a convention | Coda, gap 3. Until then each has its own memory, and they meet at exports |
+| A recursion without a bound, memory for work behind `k`, a place of run-time size | A failure that the row names | Lyren, [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) |
+| Recursive `async` functions, `fork` outside of its scope | Where the state lies | Lyren, [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
+| Texts with holes, memory full behind an arena | The row | Lyren, [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), [#3567](https://github.com/ubugeeei-prod/lyren/issues/3567) |
+| Handles by chapter 21 or 25, `net` in `main` | One reading | Lyren, [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588), [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589) |
+| A second owner of a large `nat` | Whether that is a request | Lyren, [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
+| A header in front of a block, with a provider of the program | Whether a request may be larger | Lyren, [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) |
+
+These are refused by the designs themselves:
+
+| Program | Why | What does it instead |
+| --- | --- | --- |
+| A function that [holds one of its own kind](programs.md#functions-as-values) and leaves its caller | It has no finite size, and nobody named a storage | A package with storage |
+| A place in a state whose size is [found while it runs](programs.md#places-of-a-size-that-is-an-input) | The state would grow after somebody has its address | A vec |
+| A cleanup whose need of room does not follow from its value | It could be refused in the middle | A bound in the type |
+| A pointer that is [computed without a known origin](hosts.md#3-pointers-of-the-program-and-of-c) | Its bounds are not known | A loan or a mapping as the origin |
+| An address that foreign code keeps, a system call with six inputs that reads through addresses in several places | No import can say so | Copies into one range |
+
+These proposed lowerings have a cost that later work could reduce:
+
+| Subject | Proposed lowering | What would be better |
+| --- | --- | --- |
+| Memory of C | A system call or a copy for each access | `ptr` in owned memory (F2) |
+| An index that was proved | A comparison whose other edge is `trap` | Certificates (gap 4) |
+| A program with more than 4 GiB | A request that does not fit is `oom` | Owned memory |
+| A function out of many | A `switch` | References in memory (gap 2) |
+
+Owned memory (step P3) is therefore a matter of speed and of checks by the verifier, and
+no condition for the language. It can take over one type after the other, by the type
+alone.
+
+## 3. Subjects without a text of their own
+
+### Numbers
+
+| Type | Lowering |
+| --- | --- |
+| `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A conversion that can fail is compared first and is a failure |
+| `f16` | Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
+| `f128`, `fma` | Library code on words |
+| Integers of 65 to 65,535 bits | Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
+| `nat`, `int` | One word for a small number, else the address of a block with length and digits. The digits never change |
+
+A use of a `nat` that reads borrows the digits, and the last use takes them. If two values
+need an owner each, as both parts of `(x, x)`, chapter 21 calls that a copy without a
+request, and [chapter 15](../.x/spec/15-numeric.md#exact-numbers-at-run-time) wants it
+accounted for. The language has to say which
+([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597)). Every type that can hold a
+`nat` has a function for its copy as it has one for its drop, also in arrays, captures and
+descriptions. So the answer changes one place: the function counts owners in the block, or
+asks for a new block and takes the failure edge. Until then the unit is refused if a second
+owner is needed.
+
+| Type or operation | Lowering |
+| --- | --- |
+| `rational` | Two exact integers without a common divisor, the lower one positive. Library code over `int`, with its requests |
+| `decimal p s` | An integer that holds p digits. The scale is in the type. A product is computed at double width and rounded once |
+| A rounding that the source names | Library code on the bits of the exact result. Coda rounds to the nearest only |
+| An operation that reports flags | The same code compares the exact and the rounded result. No register of the processor is read |
+| Contraction in the fast profile | None is done, which the profile permits, so the list of decisions is empty |
+
+### Erasure and evidence
+
+- What is used 0 times is no input, no capture and no field. Its argument is still
+  evaluated if it has effects.
+- Evidence that is known at the use is part of the key, and its methods are direct calls.
+- Evidence that comes as a value is a record of functions, in the tagged form.
+- `dyn` is a [package](programs.md#6-instances) with one `switch` for each method.
+
+### Constants
+
+A constant is evaluated [once, before whoever uses it](../.x/spec/18-interfaces.md#loading-and-coherence).
+Today each use evaluates it again.
+
+- If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
+  An address in it that has 8 bytes [gets the base](hosts.md#2-addresses-in-memory) at the start.
+- Any other has a place in flat memory. `main` fills these before its body: a module after
+  all that it uses, and modules that are ready together in the order of their normalized
+  paths. Nothing drops them at the end, as in the
+  [evaluator](../interpret/ownership.md).
+- A library has no start. Each export looks at a word first and fills them on the first
+  call. If several threads of a host may call, the word goes from *empty* to *busy* by
+  `atomic_cas` and then to *full*, and a second caller waits. That needs atomic forms.
+
+### Texts
+
+- A literal is `data` and is never given back. `str` and `bytes` are an address and a
+  length, as a slice is, so a part of a text is one too. Today they are one address of a
+  length with bytes behind it.
+- A `string` is a vec of bytes, and `string.view` lends what it holds.
+
+### Iterators
+
+An `iter a` is a state with a function that pulls. Its type does not show the state, so it
+is treated as a function is: a known one is part of the key, and the state is a product
+in the frame. A pipeline of known stages is then one loop of tail calls, without a block
+and without an indirect call. One whose stages are not known is a tagged sum, or a package
+if the source supplies the storage.
+
+### Operations of the host
+
+An operation without `async` is an import: a [system call](../../coda/.x/spec/host.md#3-imports-and-exports)
+on Linux, a function of `libSystem` on macOS, one of WASI there. The number of an error is
+turned into the answer that [the library](../elaborate/host.md) promises, so nothing traps.
+Arguments come from the services of the start code. If a [link](suspension.md#links)
+answers the operation, that is called instead.
+
+### Places without a value, bit fields and `ref_cell`
+
+- `let slot : t := mut mem.uninit` is a place in the frame, and every field of it is in the
+  state *moved out*. The first write makes an [entry](programs.md#who-owns) and drops
+  nothing. Where two paths meet and only one wrote, a word says so. An exit drops the
+  fields that are live, and no destructor of the whole runs before all are there.
+- A bit field has a word that holds it, a shift and a width. A read is a shift and a mask.
+  A write reads the word, puts the bits in and stores it, so the neighbors keep theirs. It
+  has no address, and a loan of it is refused. In a register of a device the declared
+  contract says whether such a write may read.
+- `ref_cell a` is a word and the contents. The word counts shared guards, or is −1 for an
+  exclusive one. A borrow that conflicts is an answer and no trap, and so is a count that
+  would not fit. A guard is a value with a destructor that sets the word back.
+
+### Bounds
+
+[Chapter 31](../.x/spec/31-cost.md#composition) counts even failed attempts
+and hidden calls. Check the source contract at specialization, then inspect
+all paths from `main` and every export before `optimize`, including cleanup.
+Inlining can hide a call to the allocator. Validate the physical bounds again
+[after lowering and linking](../.x/spec/31-cost.md#validation-and-display).
+A pass must preserve the guarantee even when it changes the calls.
+
+| Quantity | How it is counted |
+| --- | --- |
+| Allocation attempts | Count each provider request, including arena suballocation, and every internal dynamic reservation without a provider. Record successes separately |
+| [`no_alloc`](../.x/spec/36-freestanding.md#capability-ladder) | Reject any reachable dynamic reservation or unknown requirement. Fixed local and static storage are allowed. A provider count of zero is insufficient |
+| Bytes asked for | Include the layout, header and rounding of each request or internal reservation |
+| Live bytes | Two numbers for each function, as chapter 31 composes them: the high water, and what is left at each exit. A block that a result hands out counts for the caller |
+| What is left at an exit | The entries that go out with the result or into a longer lived place. Counted owners in a cycle make it unknown |
+| Work, stops | The longest way in units of Coda, and the number of points. One poll counts its own stack, and the state counts for whoever holds it |
+| Peak of the stack | On Linux the lowerer knows its [bound](../../coda/machine/README.md#the-bound-of-the-stack) and has to report it. The room, and the region for places of run-time size, are added. For a board the machine stack and the frames of `main` and of each priority are added, with what the processor saves itself and one fault |
+| Bytes of the program | The finished file, by parts and by the root that needs them |
+
+- A [handler](suspension.md#two-checks-for-resumption) whose clause ends with
+  `k` can use a fixed frame link. A reachable `LATER` that saves work in
+  a fresh block defeats `no_alloc`, even if the provider count stays zero.
+  Count the block until the work runs or the handler discards it.
+- A bound can be a formula over the inputs, as `requests <= n`. The sum is then a formula
+  too, and is compared for all values, as an index is.
+- The number of turns of a loop is not visible here. [Step 0](programs.md#9-order-of-work)
+  hands over those that the proof used. A loop without one makes the quantity unknown.
+- An import counts as unknown for each quantity that its reviewed contract does not name.
+  `malloc` is thus no way around `no_alloc`.
+- Unknown never meets a bound. The build ends then, with the place of the contract.
+
+The filter writes these numbers into a list beside the module, with what it assumed. The
+[cost views](../.x/spec/31-cost.md#validation-and-display) and `^?` read that list.
+
+### From code back to the source
+
+A list beside the module has the ranges of source text for each *place*: a function, a block,
+and in it an instruction or the ending. A store, a `check`, a call without a result and a
+jump have no value, but `cell := x` still needs its range. The list is no part of the
+module, so the code is the same with and without it.
+
+- One place can have several ranges: the use, the macro that wrote it, and the definition
+  of an instance. A segment of a [state](suspension.md#3-the-state-of-a-computation) names
+  its function and its point, so a debugger can show the chain of awaits apart from the
+  stack.
+- A second list has the variables: from which place to which one a value or a place in the
+  frame holds one, or which part of it. Where nothing holds it, it is not available.
+- A pass of `optimize` moves and removes places. Each one has to give a list from old to new
+  ones, and the lists are applied one after the other. A place that is gone has no
+  range, and is reported as such. Until the passes do that, a build that wants the list
+  leaves them out.
+- The lowerer adds which bytes of the code belong to which place. It already
+  [prints](../../coda/machine/README.md#print-the-spots) where a value lives.
+- From these lists a tool writes DWARF, a source map, or the views of
+  [chapter 45](../.x/spec/45-inspection.md). Each list names the build by a hash of the
+  finished file. The addresses are relative to its start, and for WebAssembly to its code.
+
+| View | From |
+| --- | --- |
+| `size` | The finished file, and which root reaches a function |
+| `layout` | The [layouts](programs.md#layout) that the filter used, with the form of addresses |
+| `cost` | The list of [bounds](#bounds) |
+| `asm`, `ir` | The bytes, the module before and behind each pass, and the lists above |
+| `optimization` | Map the existing [pass reports](../../coda/graph/README.md#optimize-a-module) and refusals back to source ranges |
+| `build` | The keys of instances and lowered functions that were used again |
+
+## 4. How this list was made
+
+Six readers compared the original designs with the chapters. Two reviewed
+a revision and found 29 further problems. The author reported models of
+[drops without recursion](programs.md#drops-without-recursion) and both ends
+of the region for [places of run-time size](programs.md#places-of-a-size-that-is-an-input).
+Those models are outside this checkout.
+
+Hand-written modules exercised [frames](programs.md#calls), the lower end of
+the region, the [argument swap](programs.md#replaying-the-swap) and [machine
+addresses and records of C](hosts.md). The [resumption examples](suspension.md#two-checks-for-resumption)
+check the evaluator's values. The proposed lowering and its resource checks
+still need tests as each step lands.
