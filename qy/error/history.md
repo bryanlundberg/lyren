@@ -4,6 +4,8 @@ Each round scores three messages for each program: that of the compiler, a clear
 a wrong one. Up to round 9 there were 18 programs, 28 up to round 13 and 30 in rounds
 14 to 16. [Rounds 17 and 18](#rounds-17-and-18-30-december-2026) cover three new
 programs separately. [Round 19](#round-19-30-december-2026) covers all 33.
+[Round 20](#round-20-30-december-2026) compares the three review cases before and
+after the change to guard diagnostics.
 The rubric changed up to round 4 and the messages of the compiler since then.
 Six judges give two independent scores to each message.
 [README.md](README.md#read-the-report) explains the numbers, and
@@ -423,3 +425,39 @@ The standard report includes 22 earlier attempts with matching digests from roun
 17 and 18. It shows 13 such pairs, again with no reversal. Agreement reached at
 least 0.88 wherever defined, and no two scores were two points apart. This meets
 the [stopping rule](README.md#read-the-report) without changing the rubric.
+
+## Round 20, 30 December 2026
+
+We collected all 33 round 19 cases with compilers built from `16f77e11a2` and
+`b6ab5b573a`, before and after [#8069](https://github.com/ubugeeei-prod/lyren/pull/8069).
+The 33 reference outputs matched. Only the message for
+[guarded_slice](cases/guarded_slice/) changed. At the same index, N30 replaced
+`Test it in a guard` with `A call returning bool gives no length bound. Write when
+1 < slice.len xs`.
+
+We scored the [three review cases](README.md#run-just-the-review-cases) twice.
+Each side had six new judges and four new repairers. The programs, packet order,
+rubric and held case (`callback_effect`) stayed fixed. We expected at least 22
+for the new message, a successful repair and no other changed diagnostic.
+
+| Compiler message out of 24 | Before | After |
+| --- | ---: | ---: |
+| `guarded_slice` | 20 | 24 |
+| `bitwise_or` | 18 | 18 |
+| `callback_effect` | 22 | 22 |
+
+The old advice asked for a guard where the reader had already written one.
+Both judges gave it 1 for *action* and 1 for *truth*. Both readers of the new
+message gave it 2 on both counts. The two repairers with the compiler message
+made the same edit, `when 1 < slice.len xs`. Both native and interpreted runs
+printed `42, 0, 0`. The score rose, but one attempt on each side shows no gain
+in repair success. A weaker guard, `when 1 ≤ slice.len xs`, still failed and
+kept the original diagnostic.
+
+The [24 attempts](repairs/20.tsv) list the 12 before the change first, followed
+by the 12 after it. Scoring each group separately gave the same repair outcomes.
+The better repair had the higher score in all six comparable pairs on each side.
+All clear messages beat the wrong ones. The only disagreement was on *place*
+for the wrong control of `bitwise_or` after the change. Five of six tune pairs
+agreed there, but Scott's pi was −0.09, below the 0.80 threshold. This small
+comparison does not establish agreement for the whole rubric.
