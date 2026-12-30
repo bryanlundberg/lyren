@@ -74,6 +74,12 @@ another `nat` on the other, both previews end at the same ellipsis.
 The checker reports `At component 17, expected usage, found nat.` when
 the parameter ends in `usage` and the argument ends in `nat`.
 
+A constant universe costs a third node for its level. Ten fields of
+`type 0` use 30 nodes. If the last field is `type 1`, its two nodes
+still fit. If another field follows it, the pair uses one of those nodes
+and hides the level. The printer can then report the difference at
+component 11.
+
 [The diagnostic](display_rows.lyr) counts from one along the right side
 of the pair. It compares the saved labels, the primitive types (`nat`,
 `usage`, `u32` and `bool`) and the forms of the other types without running

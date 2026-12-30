@@ -167,7 +167,6 @@ let show_depth : u32 -> bytes -> u32 :=
   )
 
 // Return the location and the label and type on each side.
-// A comma and a primitive type or a variable take two preview nodes.
 // Keep both original types when the difference is visible or uncertain.
 let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
@@ -177,25 +176,57 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
       let (i, p, x, q, y) := pair_difference b expected actual 1 0 0;
       match i with
         | 0 -> nested_fields b expected actual budget 46
-        | _ when budget / 2 < i -> (at_component i, p, x, q, y)
-        | _                     -> (whole_preview, 0, expected, 0, actual)
+        | _ when hidden_field b expected i x y (0 < p + q) budget ->
+          (at_component i, p, x, q, y)
+        | _ -> (whole_preview, 0, expected, 0, actual)
     )
     | _                            -> (whole_preview, 0, expected, 0, actual)
 
-// A function or pair consumes one preview node before its first child.
+// Beyond half the budget even the shortest fields exhaust the preview.
+// For a closer difference, count the nodes before the label or type.
+let hidden_field : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b pair i x y label budget -> match true with
+    | _ when budget / 2 < i -> true
+    | _ when label          -> budget < before_field b pair i x true + 1
+    | _                     -> hidden_type b x y (before_field b pair i x false) budget
+
+// Each skipped field costs a pair node and its type, plus the level for
+// a closed universe. A pair prints both labels itself. The final field
+// occupies its tail directly, without a further pair node.
+let before_field : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b pair i field label -> match i with
+    | 1 when label        -> 0
+    | 1 when pair = field -> 0
+    | 1 -> 1
+    | _ -> (
+      let tail := third b pair;
+      let cost := match tag_of b (second b pair) with
+        | 3 -> 3
+        | _ -> 2;
+      match tail = field with
+        | true  -> match label with
+          | true  -> 0
+          | false -> cost
+        | false -> cost + before_field b tail (i - 1) field label
+    )
+
 // A universe spends one more node on type before showing the level.
+let hidden_type : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y used budget -> match true with
+    | _ when budget < used + 1 -> true
+    | _ when budget = used + 1 -> closed_levels b x y
+    | _                        -> false
+
+// A function or pair consumes one preview node before its first child.
 let nested_fields : bytes -> u32 -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
   | b expected actual budget form -> (
     let (i, _, x, _, y) := nested_difference b expected actual form 0;
-    let used := match i with
-      | 0 -> 0
-      | _ when closed_levels b x y -> i + 1
-      | _                          -> i;
-    match true with
-      | _ when used < budget -> (whole_preview, 0, expected, 0, actual)
-      | _ when form = 11     -> (input_depth i, 0, x, 0, y)
-      | _                    -> (first_depth i, 0, x, 0, y)
+    match hidden_type b x y i budget with
+      | false -> (whole_preview, 0, expected, 0, actual)
+      | true  -> match form with
+        | 11 -> (input_depth i, 0, x, 0, y)
+        | _  -> (first_depth i, 0, x, 0, y)
   )
 
 // A location describes a single direction throughout. Follow older nodes
