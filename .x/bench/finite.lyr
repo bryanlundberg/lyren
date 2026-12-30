@@ -1,0 +1,306 @@
+// Read "accepted\n" followed by the same LTI4 tree that the checker saw.
+// This experiment is outside the trust boundary. See finite.md.
+let env.core.(
+  arith.(rem),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(str, string),
+)
+
+let env.std.host.(exit, failure, read_input_into, success, warn)
+
+let storage := arena 2000000
+
+let main :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    match load data with
+      | true  -> translate (vec.view data)
+      | false -> rejected ()
+  )
+
+let load :
+  mut (vec u8) -> bool / alloc, fail oom, io, state, diverge :=
+  | data when vec.len data < 262144 -> (
+    match read_input_into 8192 data with
+    | ok 0  -> true
+    | ok _  -> load data
+    | err _ -> false
+  )
+  | _                               -> false
+
+let rejected :=
+  | () -> (
+    warn "Expected an accepted tree from the local checker.";
+    failure 1
+  )
+
+let translate :=
+  | (b : ref (slice u8)) -> match slice.len b with
+    | n when n < 64 -> rejected ()
+    | n -> (
+      let numbered := codes b 1;
+      let first    := str.from_utf8 b[0..13];
+      let bytes    := word b 48;
+      let stop     := word b 60;
+      let root     := offset b (word b 52);
+      match first with
+        | ok "accepted\nLTI4" when (numbered = true) ∧ (word b 56 = 0)
+            ∧ bytes ≤ n - 64
+            ∧ (stop = 742208 + n - 64 - bytes) ∧ (rem (stop - 742208) 20 = 0)
+            ∧ (kind b root = 20) -> declarations b (child b root)
+        | _ -> rejected ()
+    )
+
+// LTI4 includes the first 35 kind codes. Refuse a different numbering
+// before interpreting declaration, arrow and match nodes by their tags.
+let codes : ref (slice u8) -> u32 -> bool / diverge :=
+  | _ 36 -> true
+  | b i when byte b (12 + i) = i -> codes b (i + 1)
+  | _ _ -> false
+
+// An optional local sum precedes the function. Only the observation
+// harness named main may follow it. Zero for the domain denotes bool.
+let declarations :=
+  | (b : ref (slice u8)) (first : u32) -> (
+    let rhs := sibling b (declared b first);
+    let (domain, f) := match kind b rhs with
+      | 8 -> (first, sibling b first)
+      | _ -> (0, first);
+    let last      := sibling b f;
+    let tail      := name b (declared b last);
+    let signature := sibling b (declared b f);
+    let body      := sibling b signature;
+    let arrow     := child b signature;
+    let arg       := child b arrow;
+    let out       := sibling b arg;
+    let count     := cardinality b domain;
+    match true with
+      | _ when 0 < last ∧ (¬(string.view tail = "main") ∨ 0 < sibling b last) ->
+        unsupported ()
+      | _ when count < 2 ∨ 8 < count -> unsupported ()
+      | _ when ¬(kind b f = 18) ∨ ¬(kind b signature = 19)  -> unsupported ()
+      | _ when ¬(kind b arrow = 6) ∨ ¬(detail b arrow = 10) -> unsupported ()
+      | _ when 0 < sibling b arrow ∨ 0 < sibling b out      -> unsupported ()
+      | _ when 0 < sibling b body -> unsupported ()
+      | _ -> match (member_type b domain arg, member_type b domain out) with
+        | (true, true) -> translate_body b domain count body
+        | _            -> unsupported ()
+  )
+
+// A public library definition has a scope group before its name.
+let declared :=
+  | (b : ref (slice u8)) (d : u32) -> (
+    let first := child b d;
+    match kind b first with
+      | 8 when detail b first = 123 -> (
+        let scope := child b first;
+        let text  := name b scope;
+        match string.view text with
+          | "pub" when sibling b scope = 0 -> sibling b first
+          | _                              -> 0
+      )
+      | _                           -> first
+  )
+
+let unsupported :=
+  | () -> (
+    warn "Unsupported. Expected one pure constructor table on a finite type.";
+    failure 2
+  )
+
+let member_type :=
+  | (b : ref (slice u8)) (domain : u32) (node : u32) -> (
+    let text := name b node;
+    let sum  := name b (declared b domain);
+    match domain with
+      | 0 -> decide_bool ((detail b node = 254) ∧ (string.view text = "bool"))
+      | _ -> decide_bool ((kind b node = 1) ∧ (string.view text = string.view sum))
+  )
+
+let cardinality :=
+  | (b : ref (slice u8)) (domain : u32) -> match domain with
+    | 0 -> 2
+    | _ -> (
+      let group := sibling b (declared b domain);
+      let sum   := child b group;
+      match true with
+        | _ when (kind b domain = 18) ∧ (kind b sum = 24) ∧ (sibling b sum = 0)
+            ∧ (sibling b group = 0) ->
+          count_labels b (child b sum) 0
+        | _ -> 0
+    )
+
+let count_labels : ref (slice u8) -> u32 -> u32 -> u32 / diverge :=
+  | _ 0 n   -> n
+  | b alt n -> (
+    let patterns := child b alt;
+    let head     := child b patterns;
+    match true with
+      | _ when n < 8 ∧ (kind b alt = 23) ∧ (kind b patterns = 14)
+          ∧ (kind b head = 1) ∧ (sibling b head = 0) ∧ (sibling b patterns = 0) ->
+        count_labels b (sibling b alt) (n + 1)
+      | _ -> 0
+  )
+
+// The parser turns multiple clauses under an arrow into one synthetic
+// clause with a match on its input. Only that wrapper can be peeled.
+let translate_body :=
+  | (b : ref (slice u8)) (domain count body : u32) -> (
+    let outer := child b body;
+    let args  := child b outer;
+    let ty    := sibling b args;
+    let term  := sibling b ty;
+    let cases := sibling b (child b term);
+    match true with
+      | _ when (kind b body = 12) ∧ (kind b outer = 13) ∧ (sibling b outer = 0)
+          ∧ (kind b args = 14) ∧ (kind b ty = 15) ∧ (detail b ty = 1)
+          ∧ (kind b term = 17) ∧ (detail b term = 1) ∧ (sibling b term = 0)
+          ∧ (kind b cases = 12) ∧ (sibling b cases = 0) ->
+        table b domain count (child b cases) 1 "" ""
+      | _ -> unsupported ()
+  )
+
+// A complete table has exactly one unconditional arm per constructor.
+// No applications, binders, payloads, guards or computations are erased.
+let table :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> string -> string ->
+    exit / alloc, fail oom, log, io, diverge :=
+  | b domain count first i names values when i ≤ count -> (
+    let result := lookup b domain count first i 0;
+    match result with
+      | 0 -> unsupported ()
+      | _ -> (
+        let label := spelling domain result;
+        table b domain count first (i + 1) "${names} | c${i}" "${values} ${label}"
+      )
+  )
+  | _ domain _ _ _ names values -> emit domain names values
+
+let lookup :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 / alloc, fail oom, diverge :=
+  | _ _ 0 0 _ answer -> answer
+  | _ _ 0 _ _ _      -> 0
+  | _ _ _ 0 _ _      -> 0
+  | b domain n arm i answer -> (
+    let patterns := child b arm;
+    let input    := child b patterns;
+    let output   := sibling b patterns;
+    let key      := ordinal b domain input;
+    let value    := ordinal b domain output;
+    match true with
+      | _ when (kind b arm = 13) ∧ (kind b patterns = 14) ∧ (kind b input = 1)
+          ∧ (sibling b input = 0) ∧ (kind b output = 1) ∧ (sibling b output = 0)
+          ∧ 0 < key ∧ 0 < value -> (
+        let found := match key with
+          | _ when key = i -> value
+          | _              -> answer;
+        lookup b domain (n - 1) (sibling b arm) i found
+      )
+      | _ -> 0
+  )
+
+// Zero is failure. An ordinal starts at one and follows the declaration,
+// independently of the order in which the clauses were written.
+let ordinal :=
+  | (b : ref (slice u8)) (domain : u32) (node : u32) -> (
+    let text := name b node;
+    match domain with
+      | 0 when (detail b node = 254) -> (
+        match string.view text with
+          | "false" -> 1
+          | "true"  -> 2
+          | _       -> 0
+      )
+      | 0 -> 0
+      | _ -> find_label b (alternatives b domain) 1 (string.view text)
+  )
+
+let alternatives :=
+  | (b : ref (slice u8)) (domain : u32) ->
+    child b (child b (sibling b (declared b domain)))
+
+let find_label :
+  ref (slice u8) -> u32 -> u32 -> str -> u32 / alloc, fail oom, diverge :=
+  | _ 0 _ _ -> 0
+  | b alt i text -> (
+    let label := name b (child b (child b alt));
+    match decide_bool (text = string.view label) with
+      | true  -> i
+      | false -> find_label b (sibling b alt) (i + 1) text
+  )
+
+let spelling :=
+  | (domain i : u32) -> match domain with
+    | 0 when (i = 1) -> "false"
+    | 0              -> "true"
+    | _              -> "c${i}"
+
+let emit :=
+  | (domain : u32) (names values : string) -> (
+    let ty := match domain with
+      | 0 -> (
+        log "let env.core.(bool.(bool, false, true), proof.(elim, refl))";
+        "bool"
+      )
+      | _ -> (
+        log "let env.core.(proof.(elim, refl), universe.(type))";
+        log "let color : type 0 := (${names} )";
+        "color"
+      );
+    log "let flip : ${ty} -> ${ty} := | x -> elim (| (s : ${ty}) -> ${ty})${values} x";
+    success
+  )
+
+let name :=
+  | (b : ref (slice u8)) (node : u32) -> (
+    let start := 64 + word b (node + 4);
+    let end   := 64 + (word b (node + 8) & 262143);
+    match kind b node with
+      | 1 when start < end ∧ end ≤ slice.len b ∧ end ≤ 64 + word b 48 -> (
+        match str.from_utf8 b[start..end] with
+          | ok text -> "${text}"
+          | err _   -> ""
+      )
+      | _                                                             -> ""
+  )
+
+let child :=
+  | (b : ref (slice u8)) (node : u32) -> match node with
+    | 0 -> 0
+    | _ -> offset b (word b (node + 12))
+
+let sibling :=
+  | (b : ref (slice u8)) (node : u32) -> match node with
+    | 0 -> 0
+    | _ -> offset b (word b (node + 16))
+
+let offset :=
+  | (b : ref (slice u8)) (address : u32) -> match address with
+    | _ when address < 742208 ∨ word b 60 ≤ address -> 0
+    | _ when (rem (address - 742208) 20 = 0)        -> 64 + word b 48 + address - 742208
+    | _                                             -> 0
+
+let kind :=
+  | (b : ref (slice u8)) (node : u32) -> match node with
+    | 0 -> 0
+    | _ -> byte b node
+
+let detail :=
+  | (b : ref (slice u8)) (node : u32) -> byte b (node + 1)
+
+// Offsets in the image start after the verdict. Its source begins at 9 + 55.
+// Convert every arena address to a file offset. Zero stays the absent node.
+let word :=
+  | (b : ref (slice u8)) (i : u32) ->
+    byte b i + (byte b (i + 1) << 8) + (byte b (i + 2) << 16) + (byte b (i + 3) << 24)
+
+let byte : ref (slice u8) -> u32 -> u32 :=
+  | b i when i < slice.len b -> u32 b[i]
+  | _ _ -> 0
