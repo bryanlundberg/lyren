@@ -37,6 +37,8 @@ test('an unsettled host Promise does not retain cancelled runs', () => {
       builds.push(dir + '/' + name)
     }
   }
+  build('jspiHeartbeat', 'jspi', heartbeat)
+  builds.push(dir + '/jspiHeartbeat')
   execFileSync(process.execPath, [
     '--expose-gc', 'tests/compiler/wasm/poll/retention.mjs', ...builds,
   ], { stdio: 'inherit' })

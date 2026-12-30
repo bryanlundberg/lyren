@@ -20,13 +20,16 @@ function requiredImport(imports, name, host) {
 async function interruptible(task, signal) {
   let abort
   try {
-    return await new Promise((resolve, reject) => {
-      // Queue the abort so it cannot overtake an earlier rejection.
-      abort = () => queueMicrotask(() => reject(signal.reason))
+    const result = await new Promise((resolve, reject) => {
+      // Wake behind any queued rejection. The task can retain this Promise
+      // after cancellation, so keep the caller's reason out of its result.
+      abort = () => queueMicrotask(resolve)
       if (signal.aborted) abort()
       else signal.addEventListener('abort', abort, { once: true })
       Promise.resolve(task).then(resolve, reject)
     })
+    signal.throwIfAborted()
+    return result
   } finally {
     signal.removeEventListener('abort', abort)
   }

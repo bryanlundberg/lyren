@@ -18,6 +18,7 @@ async function cancel(prefix) {
     return pending.promise
   }
   const imports = {
+    next_frame: wait,
     exchange(data) {
       refs.push([prefix + ' argument', new WeakRef(data)])
       return wait()
@@ -26,8 +27,10 @@ async function cancel(prefix) {
   refs.push([prefix + ' imports', new WeakRef(imports)])
   const task = run({ wasm, signal: stop.signal, imports, wait })
   await started.promise
-  stop.abort()
-  await assert.rejects(task, error => error === stop.signal.reason)
+  const reason = { stopped: true }
+  refs.push([prefix + ' reason', new WeakRef(reason)])
+  stop.abort(reason)
+  await assert.rejects(task, error => error === reason)
 }
 
 for (const prefix of process.argv.slice(2)) await cancel(prefix)
