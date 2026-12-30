@@ -114,11 +114,17 @@ With fourteen copies the last type is still visible. A different label
 or a second type binder leaves both previews in place.
 
 If the second component is itself a function, the printer can follow
-unnamed inputs and fields through the end of the type. Depth counts one
+inputs and fields through the end of the type. Depth counts one
 step for each function result or second component, including the result
 of the leading type parameter. For example, after eight functions
 returning pairs the [diagnostic](../../../tests/compiler/evidence/library.lyr)
 can say `At depth 17 through results and second components, expected u32, found bool.`
+
+The same count applies to eight copies of `{x : a} -> (l : a, r : ...)`
+after the leading type parameter. Names and labels cost no preview nodes.
+The input may be renamed. Both labels and the braces must agree. The
+printer follows a named input or field only when the two domains are
+matching references or primitives. It stops at another type parameter.
 
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
