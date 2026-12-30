@@ -238,6 +238,19 @@ test('a worker message error interrupts a pending join', { timeout: 10000 }, asy
   await assert.rejects(run({ wasm, imports: { rounds: () => 1 } }), e => e === error)
 })
 
+test('a child reports unreadable input after startup', { timeout: 10000 }, async () => {
+  const wasm = build('unreadable', 'workers', source('scopes'))
+  const { run } = await driver('unreadable')
+  const path = dir + '/unreadable.worker.js'
+  // Deliver messageerror to the child just after it confirms the handshake.
+  writeFileSync(path, readFileSync(path, 'utf8') + `
+    import { parentPort as port } from 'node:worker_threads'
+    port.once('message', () => port.emit('messageerror', new Error('bad input')))
+  `)
+  const imports = { rounds: () => 1 }
+  await assert.rejects(run({ wasm, imports }), /Invalid worker message/)
+})
+
 test('a silent worker times out before receiving guest memory', { timeout: 10000 }, async t => {
   const wasm = build('silent', 'workers', source('workers'))
   writeFileSync(dir + '/silent.worker.js', `

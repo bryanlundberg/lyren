@@ -15,9 +15,15 @@ async function child(message, reply) {
   }
 }
 
-if (typeof globalThis.postMessage === 'function') {
-  globalThis.onmessage = e => child(e.data, data => globalThis.postMessage(data))
+const browser = typeof globalThis.postMessage === 'function'
+const endpoint = browser ? globalThis : (await import('node:worker_threads')).parentPort
+const reply = data => endpoint.postMessage(data)
+// A message that fails to deserialize never reaches child(). Wake the join.
+const unreadable = () => reply({ error: 'Invalid worker message' })
+if (browser) {
+  endpoint.onmessage = e => child(e.data, reply)
+  endpoint.onmessageerror = unreadable
 } else {
-  const { parentPort } = await import('node:worker_threads')
-  parentPort.on('message', data => child(data, result => parentPort.postMessage(result)))
+  endpoint.on('message', data => child(data, reply))
+  endpoint.on('messageerror', unreadable)
 }

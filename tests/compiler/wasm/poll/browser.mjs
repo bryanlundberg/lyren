@@ -33,6 +33,14 @@ for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jsp
 // Simulate a stale script next to a newly deployed guest.
 files.set('/mixed.js', files.get('/frames.js'))
 files.set('/mixed.wasm', files.get('/stream.wasm'))
+// Deliver messageerror inside a child just after it confirms the handshake.
+files.set('/unreadable.js', files.get('/parallel.js'))
+files.set('/unreadable.wasm', files.get('/parallel.wasm'))
+files.set('/unreadable.worker.js', files.get('/parallel.worker.js') + `
+  addEventListener('message', () => {
+    dispatchEvent(new MessageEvent('messageerror'))
+  }, { once: true })
+`)
 
 function serve(name, target, source, parallel = false) {
   const path = dir + '/' + name
@@ -198,5 +206,10 @@ for (const engine of [chromium, firefox, webkit]) {
       'value err 404\n', true, true,
     ])
     assert.deepEqual(children, ['/parallel.worker.js'])
+    const unreadable = await page.evaluate(async () => {
+      const { run } = await import('/unreadable.js')
+      return run({ imports: { read_chunk: () => '' } }).catch(error => error.message)
+    })
+    assert.equal(unreadable, 'Invalid worker message')
   })
 }

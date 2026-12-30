@@ -67,8 +67,9 @@ The pool keeps idle Workers until the run finishes, fails or is cancelled.
 Use `maxWorkers: 0` to run locally, including on a page without
 `SharedArrayBuffer`. The generated host rejects a positive limit there.
 
-If a Worker fails or sends an unreadable or incomplete result, the host
-rejects the run and terminates the remaining children.
+The host rejects the run and terminates the remaining children if a Worker
+fails or sends an incomplete result. It does the same if either side cannot
+read a message.
 [Aborting a run](promises.md#stop-a-run)
 also interrupts pending joins and stops the children. A guest cancellation joins
 already started tasks before releasing their shared records.
