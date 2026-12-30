@@ -11,9 +11,8 @@ let env.deps.compiler.dependent.declarations
 let env.deps.compiler.dependent.display
 let env.deps.compiler.dependent.facts
 let env.package.common
-let env.package.common.(decimal, emit, quote)
+let env.package.common.(decimal, emit, find, quote)
 let env.package.response
-let env.package.response.(find)
 let env.package.spelling
 
 let main : u32 -> u32 :=
@@ -39,10 +38,8 @@ let render : bytes -> u32 -> u32 :=
       let _     := common.require (3 < count);
       let _     := check_snapshot b (count - 4);
       match response.query_kind flags with
-        | 2 -> reference_rows b cursor 0 (listed_by flags)
-        | 3 -> reference_rows b cursor 0 whole_family
-        | 4 -> display.write_facts b
-        | _ -> hover_row b cursor 0
+        | 4    -> display.write_facts b
+        | kind -> cursor_row b cursor 0 kind flags
     )
     | _  -> (
       let (uri, n) := response.input b op;
@@ -67,24 +64,29 @@ let clear_header : bytes -> u32 -> u32 :=
       clear_header b (i + 1)
     )
 
-// References and highlights list every occurrence introduced by the same
-// name as the one under the cursor.
-let reference_rows : bytes -> u32 -> u32 -> listed -> u32 :=
-  | b cursor last list -> (
-    let (p, start, n, _) := facts.next b last;
+// Hover, references and highlights all start from the same occurrence.
+let cursor_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b cursor last kind flags -> (
+    let (p, start, n, ty) := facts.next b last;
     match p with
       | 0 -> 0
       | _ when cursor < start     -> 0
-      | _ when cursor < start + n -> (
-        let (origin, _) := introduction b p;
-        let left_out := match list with
-          | whole_family -> 0
-          | uses_only    -> origin;
-        match origin with
-          | 0 -> 0
-          | _ -> origin_rows b origin left_out 0
-      )
-      | _                         -> reference_rows b cursor p list
+      | _ when cursor < start + n -> match kind with
+        | 2 -> reference_rows b p (listed_by flags)
+        | 3 -> reference_rows b p whole_family
+        | _ -> binding_row b p start n ty
+      | _                         -> cursor_row b cursor p kind flags
+  )
+
+let reference_rows : bytes -> u32 -> listed -> u32 :=
+  | b p list -> (
+    let (origin, _) := introduction b p;
+    let left_out := match list with
+      | whole_family -> 0
+      | uses_only    -> origin;
+    match origin with
+      | 0 -> 0
+      | _ -> origin_rows b origin left_out 0
   )
 
 // The parsed name that introduces p: a declaration or binder, or the
@@ -152,18 +154,6 @@ let listed_by : u32 -> listed :=
     | 0 -> uses_only
     | _ -> whole_family
 
-// Hover and lyr types consume exactly the occurrences admitted by the
-// checker. The router renders the row of the one under the cursor.
-let hover_row : bytes -> u32 -> u32 -> u32 :=
-  | b cursor last -> (
-    let (p, start, n, ty) := facts.next b last;
-    match p with
-      | 0 -> 0
-      | _ when cursor < start     -> 0
-      | _ when cursor < start + n -> binding_row b p start n ty
-      | _                         -> hover_row b cursor p
-  )
-
 // After the fields of lyr types come the offset of the name that
 // introduces p, a declaration or a binder, and the clause a use selected
 // or zero. A name with two signatures then lists each one in a column.
@@ -188,9 +178,6 @@ let binding_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _  -> 0;
     write 10
   )
-
-let message_field : u32 -> u32 :=
-  | _ -> emit ",\"message\":"
 
 let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op uri_size n m -> (
@@ -234,7 +221,7 @@ let filter_snapshot : bytes -> u32 -> (u32, u32) :=
       | 0 -> (64, 1)
       | _ -> (
         let offset  := 64 + common.word b 32;
-        let header  := severity (b, 64, offset, 0, 1, 1, range_fields 0);
+        let header  := error_header b 64 offset;
         let prefix  := emit (bytes "\"E");
         let code    := decimal reason;
         let message := emit (bytes "\",\"message\":");
@@ -258,15 +245,19 @@ let filter_snapshot : bytes -> u32 -> (u32, u32) :=
       )
   )
 
+let error_header : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> severity (b, start, end, 0, 1, 1, range_fields 0)
+
 let severity : (bytes, u32, u32, u32, u32, u32, (bytes, bytes, bytes, bytes)) -> u32 :=
   | (b, p, end, line, priority, initial, (start_key, end_key, info_key, code_key)) -> (
     let comma := match initial with
       | 0 -> write 44
       | _ -> 0;
-    let open   := emit start_key;
-    let a      := response.coordinate b p end line 0;
+    let open := emit start_key;
+    let (_, row, col) := response.scan_to b p end line 0 end;
+    let a      := response.point (row, col);
     let next   := emit end_key;
-    let c      := response.coordinate b p end line 0;
+    let c      := response.point (row, col);
     let info   := emit info_key;
     let number := decimal priority;
     emit code_key
@@ -350,7 +341,7 @@ let own_error : bytes -> u32 -> u32 -> u32 :=
     let safe   := match offset with
       | _ when offset < n -> offset
       | _                 -> n;
-    let header := severity (b, 270004, 270004 + safe, 0, 1, 1, range_fields 0);
+    let header := error_header b 270004 (270004 + safe);
     let code   := match space with
       | _ when space < at -> quote b (space + 1) (at - space - 1)
       | _                 -> emit (bytes "\"check\"");
@@ -376,6 +367,9 @@ let wrong_byte : bytes -> u32 -> u32 -> u32 :=
     write 34
   )
 
+let message_field : u32 -> u32 :=
+  | _ -> emit ",\"message\":"
+
 // The import to write stands behind the place.
 let missing_import : bytes -> u32 -> u32 -> u32 :=
   | b from end -> (
@@ -400,7 +394,7 @@ let positive : bytes -> u32 -> u32 -> u32 -> u32 :=
 let imported_error : bytes -> u32 -> u32 -> u32 :=
   | b n end -> (
     let place := first_let b 270004 (270004 + n);
-    let _     := severity (b, 270004, place, 0, 1, 1, range_fields 0);
+    let _     := error_header b 270004 place;
     let open  := code_bracket b 540000 end;
     let close := find b open end 93;
     let _     := match close < end with
@@ -436,7 +430,7 @@ let code_bracket : bytes -> u32 -> u32 -> u32 :=
 // The linter emits sorted findings. Reuse the previous line start.
 let lint_rows :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (bytes, bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 :=
+    (bytes, bytes, bytes, bytes) -> bytes -> u32 :=
   | b i end src limit previous count initial fields titles -> match count with
     | 200            -> 0
     | _ when i = end -> 0
@@ -451,8 +445,7 @@ let lint_rows :
       let head  := severity (b, start, start + col, line, 2, initial, fields);
       let code  := quote b i (at - i);
       let msg   := message_field 0;
-      let title := lint_title (get (b, i + 1)) titles;
-      let text  := quote title 0 (size title);
+      let text  := lint_title titles 0 (get (b, i + 1));
       let close := write 125;
       lint_rows b (lf + 1) end start limit line (count + 1) 0 fields titles
     )
@@ -468,25 +461,17 @@ let line_start : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> line_start b (p + newline) end (count - 1)
     )
 
-let lint_title : u32 -> (bytes, bytes, bytes, bytes, bytes, bytes) -> bytes :=
-  | code titles -> (
-    let (parens, matches, arm, blank, limit, width) := titles;
-    match code with
-      | 49 -> parens
-      | 50 -> matches
-      | 51 -> arm
-      | 52 -> blank
-      | 54 -> width
-      | _  -> limit
+// Every title ends in LF. The last row is the default for an unknown code.
+let lint_title : bytes -> u32 -> u32 -> u32 :=
+  | titles start code -> (
+    let end := find titles start (size titles) 10;
+    match true with
+      | _ when get (titles, start) = code -> quote titles (start + 1) (end - start - 1)
+      | _ when end + 1 = size titles      -> quote titles (start + 1) (end - start - 1)
+      | _                                 -> lint_title titles (end + 1) code
   )
 
 // The editor runs only the built-in linter, never a repository rule.
-let lint_titles : u32 -> (bytes, bytes, bytes, bytes, bytes, bytes) :=
-  | _ -> (
-    "Reduce nested parentheses",
-    "Reduce nested matches",
-    "Start each arm on a new line",
-    bytes "Separate top-level declarations with a blank line",
-    "File exceeds the lint input limit",
-    "Code exceeds 88 byte columns"
-  )
+let lint_titles : u32 -> bytes :=
+  | _ ->
+    "1Reduce nested parentheses\n2Reduce nested matches\n3Start each arm on a new line\n4Separate top-level declarations with a blank line\n6Code exceeds 88 byte columns\n5File exceeds the lint input limit\n"

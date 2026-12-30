@@ -3,9 +3,9 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 let env.package.dependent.arena
-let env.package.dependent.arena.(first, load32, second, store32, tag_of, third)
+let env.package.dependent.arena.(first, second, tag_of, third)
 let env.package.dependent.substitution.(same_labels)
 let env.package.dependent.syntax.(identifier, same_bytes, same_name)
 let env.package.dependent.terms.(globals, primitive_type, same_constant_universe)
@@ -89,9 +89,6 @@ let {pub} report_error : u32 -> u32 -> u32 :=
     write 256
   )
 
-let {super} print_text : bytes -> u32 :=
-  | text -> print_slice text 0 (size text)
-
 // Entries read their request into the source region, at most the bytes
 // the editor inspects, and the standalone filters turn a recorded error
 // into a byte trap. The solver's kernel adapter reads its own frames and
@@ -111,18 +108,6 @@ let {super} ingest_up_to : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The level of a free type letter is printed as ^a for a. No source
-// identifier starts with ^, so this cannot hide a written level.
-let show_level_name : bytes -> u32 -> u32 :=
-  | b start -> (
-    let _ := write 94;
-    let c := get (b, start);
-    let _ := write c;
-    match 127 < c with
-      | true  -> write (get (b, start + 1))
-      | false -> 0
-  )
-
 // Bound expansion of shared terms. An inferred level has an empty spelling.
 let {super} show_id : bytes -> bytes -> u32 -> u32 :=
   | b pool id -> (
@@ -135,13 +120,26 @@ let {super} show_id : bytes -> bytes -> u32 -> u32 :=
       | _             -> print_slice b    start n
   )
 
-// Keep a stack of binder keys after the vocabulary, one per preview node.
+// The level of a free type letter is printed as ^a for a. No source
+// identifier starts with ^, so this cannot hide a written level.
+let show_level_name : bytes -> u32 -> u32 :=
+  | b start -> (
+    let _ := write 94;
+    let c := get (b, start);
+    let _ := write c;
+    match 127 < c with
+      | true  -> write (get (b, start + 1))
+      | false -> 0
+  )
+
+// Keep one key per preview node after the vocabulary. The last byte
+// counts their bytes, at most 32 * 4 for one preview.
 // No record in the checked arena changes when a label hides an outer name.
 let {super} symbols : u32 -> bytes -> bytes :=
   | budget text -> (
-    let pool := alloc (size text + 4 * (budget + 1));
+    let pool := alloc (size text + 4 * budget + 1);
     let _    := copy_symbols pool text 0;
-    let _    := store32 pool (size pool - 4) 0;
+    let _    := put (pool, scope_top pool, 0);
     pool
   )
 
@@ -153,32 +151,38 @@ let copy_symbols : bytes -> bytes -> u32 -> u32 :=
       copy_symbols pool text (i + 1)
     )
 
+let scope_top : bytes -> u32 :=
+  | pool -> size pool - 1
+
 let {super} push_key : bytes -> u32 -> u32 :=
   | pool key -> (
-    let top := size pool - 4;
-    let old := load32 pool top;
-    let _   := store32 pool (top - old - 4) key;
-    let _   := store32 pool top (old + 4);
+    let top := scope_top pool;
+    let old := get (pool, top);
+    let _   := put4 (pool, top - old - 4, key);
+    let _   := put (pool, top, old + 4);
     old
   )
 
 let {super} pop_key : bytes -> u32 -> u32 :=
-  | pool old -> store32 pool (size pool - 4) old
+  | pool old -> put (pool, scope_top pool, old)
 
 let {super} mark_outer : bytes -> bytes -> u32 -> u32 :=
-  | b pool key -> hidden_by b pool key (load32 pool (size pool - 4))
+  | b pool key -> hidden_by b pool key (get (pool, scope_top pool))
 
 let hidden_by : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool key depth -> match depth with
     | 0 -> 0
     | _ -> (
-      let inner := load32 pool (size pool - 4 - depth);
+      let inner := get4 (pool, scope_top pool - depth);
       match true with
         | _ when inner = key     -> 0
         | _ when third b key = 0 -> 0
         | _ when same_name b (third b key) (third b inner) -> print_text "outer "
         | _ -> hidden_by b pool key (depth - 4)
     )
+
+let {super} print_text : bytes -> u32 :=
+  | text -> print_slice text 0 (size text)
 
 // Only claim that labels alone differ for shapes we can compare directly.
 // A path's endpoints may mention corresponding fields or the same outer
