@@ -498,6 +498,19 @@ first. If both bodies are their own input, opening them would give
 the same variable. If both are among `nat` and `usage`, their tags
 decide equality. Neither case needs a key or bindings.
 
+Both `convertible` and `compare_open` make a
+[tail call](../../.x/spec/s0/nested-calls.md#loops) to `same_binder`.
+Only `convertible` takes this route for two level schemas. Under
+renamings the checker opens those schemas before comparing them.
+Each matching binder checks the remaining stack and keeps one frame
+until its comparison returns. The fresh key and new environments in
+`compare_bodies` need space only after the domains agree.
+
+In the [closed arrows](#rechecking-closed-terms) with n = 1,024 and
+lag 2, comparing the last two types reaches `nat -> bool` and `bool`
+through 511 pairs of domains. Keeping the general conversion frame as well
+ran out of stack before reporting the mismatch at x.
+
 When opening both bodies, the checker saves the arena cursor before
 requesting a key. As in [function eta](#function-eta), the first new
 record must be a variable. [`bind_both`](kernel_calls.lyr) checks the

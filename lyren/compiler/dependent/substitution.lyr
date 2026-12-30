@@ -414,41 +414,44 @@ let relevant_ordered : bytes -> u32 -> u32 -> u32 :=
     | 32 when term < first b (load32 b (env + 8)) -> 0
     | _                                           -> env
 
-// Carry both renamings through matching function types, lambdas and pair types.
-// Open each input as we reach it and substitute in the final body only once.
+// Carry both renamings through matching binders. Open level schemas first.
 let {super} compare_open : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b left x right y -> match arena.same_binder_form b x y with
-    | true  -> (
-      let _    := arena.enter b;
-      let same := match arena.failed b with
-        | true  -> false
-        | false -> same_binder b left x right y;
-      let _ := arena.leave b 0;
-      same
-    )
+  | b left x right y -> match arena.same_binder_form b x y false with
+    | true  -> same_binder b left x right y
     | false -> convertible b (opened b left x) (opened b right y)
 
+// Keep just this frame while comparing domains. Open the bodies only on agreement.
 let same_binder : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b left x right y -> (
-    let domain := opened b left  (second b x);
-    let other  := opened b right (second b y);
-    match same_input b left x right y domain other with
-      | false -> false
-      | true  -> match tag_of b (third b x) with
-        | 1 when both_inputs b x y              -> true
-        | 34 when tag_of b (third b y) - 34 < 2 -> tag_of b (third b y) = 34
-        | 35 when tag_of b (third b y) - 34 < 2 -> tag_of b (third b y) = 35
-        | _ when arena.both_repeat b x y        -> true
-        | _ when shared_binder b left x right y -> convertible b (third b x) (third b y)
-        | _ -> (
-          let start := load32 b 20;
-          let arg   := parameter b (fresh b) domain;
-          let (lhs, rhs) := match tag_of b domain with
-            | 70 -> bind_order b x left y right start arg domain other
-            | _  -> bind_both b x left y right start arg;
-          compare_open b lhs (third b x) rhs (third b y)
-        )
+    let _    := arena.enter b;
+    let same := match arena.failed b with
+      | true  -> false
+      | false -> (
+        let domain := opened b left  (second b x);
+        let other  := opened b right (second b y);
+        match same_input b left x right y domain other with
+          | false -> false
+          | true  -> compare_bodies b left x right y domain other
+      );
+    let _ := arena.leave b 0;
+    same
   )
+
+let compare_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b left x right y domain other -> match tag_of b (third b x) with
+    | 1 when both_inputs b x y              -> true
+    | 34 when tag_of b (third b y) - 34 < 2 -> tag_of b (third b y) = 34
+    | 35 when tag_of b (third b y) - 34 < 2 -> tag_of b (third b y) = 35
+    | _ when arena.both_repeat b x y        -> true
+    | _ when shared_binder b left x right y -> convertible b (third b x) (third b y)
+    | _ -> (
+      let start := load32 b 20;
+      let arg   := parameter b (fresh b) domain;
+      let (lhs, rhs) := match tag_of b domain with
+        | 70 -> bind_order b x left y right start arg domain other
+        | _  -> bind_both b x left y right start arg;
+      compare_open b lhs (third b x) rhs (third b y)
+    )
 
 let {super} parameter : bytes -> u32 -> u32 -> u32 :=
   | b key domain -> match tag_of b domain with
@@ -498,6 +501,7 @@ let {super} convertible : bytes -> u32 -> u32 -> bool :=
     | _ when x = y          -> true
     | _ when x = 0          -> false
     | _ when y = 0          -> false
+    | _ when arena.same_binder_form b x y true -> same_binder b 0 x 0 y
     | _ -> (
       let depth  := arena.enter b;
       let answer := match true with
@@ -509,14 +513,10 @@ let {super} convertible : bytes -> u32 -> u32 -> bool :=
           | 15 -> same_level b x y
           | 16 -> same_level b x y
           | 10 -> same_application b x y depth
-          | 11 -> same_binder b 0 x 0 y
-          | 12 -> same_binder b 0 x 0 y
-          | 17 -> same_binder b 0 x 0 y
           | 34 -> true
           | 35 -> true
           | 36 -> same_path   b x y
           | 39 -> same_fields b x y
-          | 46 -> same_binder b 0 x 0 y
           | 47 -> same_fields b x y
           | 51 -> same_fields b x y
           | 53 -> same_fields b x y

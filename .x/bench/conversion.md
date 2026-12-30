@@ -120,6 +120,7 @@ sed '
   /:= store32 b 20 (p + 20);/a\
         let _ := observe 78 p kind 0;
   /^let {super} convertible :/,/^$/ {
+    s/-> same_binder b 0 x 0 y/-> (let _ := arena.observe 67 0 x y; same_binder b 0 x 0 y)/
     /let depth .*:= arena.enter b;/i\
       let _ := arena.observe 67 0 x y;
   }

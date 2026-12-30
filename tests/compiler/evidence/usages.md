@@ -442,7 +442,7 @@ For a source check, use this single line without a trailing newline.
 
 Request D gives E37@120. Changing `w @ 0` to `w @ q` makes the types
 agree. Starting from that version, change `v @ p` to `v @ 0` to get
-E37@120 again. In a test build of `substitution.same_binder`, set
+E37@120 again. In a test build of `substitution.compare_bodies`, set
 `arg` to `node b 2 0 0 0 0` when the domain has tag 35. Keep the
 saved cursor. Without the [comparison check](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
 all three pass. With it all three give E38@0. In separate builds
@@ -463,7 +463,7 @@ as does changing just `v @ p` to `v @ r`. See TYP.USAGE.037 in
 and TYP.USAGE.038–039 in
 [rejections](../../../lyren/.x/tests/types/usage/rejections.lyr).
 
-In a test build of `substitution.same_binder`, when the domain has
+In a test build of `substitution.compare_bodies`, when the domain has
 tag 35, replace `fresh b` with `second b (first b (third b y))`.
 This uses r as the common key. Both bindings agree on it, but it
 predates the saved cursor. Expect E38@0. Repeat with x in place of y
