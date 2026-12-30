@@ -282,10 +282,13 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
         | 2  -> (
           let given   := resume_pause b v (value_third v pause) at;
           let binding := value_first v pause;
-          let result  := match protected_rest b binding with
-            | 0 -> given
+          let result  := match true with
             | _ when paused v given -> given
-            | _ -> caught b v given 0 result_rethrown (node_start b binding);
+            | _ when 0 < protected_rest b binding ->
+              caught b v given 0 result_rethrown (node_start b binding)
+            | _ when work_binding b binding ->
+              caught b v given 0 result_rethrown (node_start b binding)
+            | _                             -> given;
           evaluate_local b v binding result
         )
         | 3  -> resume_arm   b v pause at
@@ -470,13 +473,23 @@ let drop_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _  -> drop_scope b v pause base at
   )
 
+let work_binding : bytes -> u32 -> bool :=
+  | b binding -> match node_kind b binding with
+    | 22 -> node_with b (second_child b binding) 28 scope_works
+    | _  -> false
+
 let drop_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v pause base at -> (
-    let _ := restore_rows v (value_second v pause) at;
-    let _ := drop_pending b v (value_third v pause) at;
-    let _ := match step_of v pause = step_local with
-      | true  -> cancel_rest b v (value_first v pause)
-      | false -> 0;
+    let _     := restore_rows v (value_second v pause) at;
+    let inner := value_third v pause;
+    let _     := match step_of v pause = step_local with
+      | false -> drop_pending b v inner at
+      | true  -> match work_binding b (value_first v pause) with
+        | true  -> finish_work b v 0 inner at
+        | false -> (
+          let _ := drop_pending b v inner at;
+          cancel_rest b v (value_first v pause)
+        );
     release b v base at
   )
 
@@ -487,18 +500,39 @@ let cancel_rest : bytes -> bytes -> u32 -> u32 :=
   | b v binding -> match true with
     | _ when protected_rest b binding = 0 -> 0
     | _ when run_failed v                 -> 0
-    | _ -> (
+    | _ -> finish_work b v (deferred_group b binding) 0 (node_start b binding)
+
+// Start unentered work once, or continue the exact turn it gave up.
+// A pending failure belongs to the enclosing scope throughout.
+let finish_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v group inner site -> (
       let failure := raised v;
       let at      := raised_offset v;
       let tasks   := load_word v run_open_tasks;
+      let turns   := load_word v run_turns;
+      let open    := load_word v run_open_node;
       let _       := resume v;
       let _       := store_word v run_open_tasks 0;
-      let _       := evaluate b v (deferred_group b binding) take_consume;
-      let _       := store_word v run_open_tasks tasks;
+      let _       := store_word v run_turns      0;
+      let _       := store_word v run_open_node  0;
+      let _       := match inner with
+        | 0 -> evaluate b v group take_consume
+        | _ -> finish_turns b v inner site;
+      let _ := store_word v run_open_node  open;
+      let _ := store_word v run_turns      turns;
+      let _ := store_word v run_open_tasks tasks;
       match failure with
         | 0 -> 0
         | _ -> raise v failure at
-    )
+  )
+
+let finish_turns : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v inner at -> (
+    let next := resume_pause b v inner at;
+    match paused v next with
+      | true  -> finish_turns b v next at
+      | false -> next
+  )
 
 // Whether a paused task still keeps value, see awaits_loan.
 let pause_keeps : bytes -> bytes -> u32 -> u32 -> bool :=

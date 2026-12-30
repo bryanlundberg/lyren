@@ -156,18 +156,24 @@ let lower_steps :
   )
 
 // Both a cancelled child and a parent whose child failed must run the
-// work before propagating the exit. Only a point inside the first
-// binding of this defer can receive cancellation here.
+// work before propagating the exit. The word after the handoff table
+// identifies the function lowering the work, even across nested calls.
 let unwind_after : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b work past mark limit at -> (
-    let next  := next_sibling b work;
-    let entry := match local_count g with
-      | 0 -> 0
-      | n -> local_entry g (n - 1);
-    let _ := bind_element g b work next;
-    // Neither cancellation nor a failure of the enclosing task scope
-    // initialized the protected result. Its error words can still
-    // belong to a sibling. Leave all other owners on the unwind stack.
+    let next   := next_sibling b work;
+    let count  := local_count g;
+    let before := pause_register g 8;
+    let outer  := load_word g generate_handoff_end;
+    let _      := store_word g generate_handoff_end (load_word g 92);
+    let _      := bind_element g b work next;
+    let _      := store_word g generate_handoff_end outer;
+    // When resuming the work itself the protected result already
+    // exists and must unwind. Otherwise its words can still belong
+    // to a failed sibling. Leave all other owners on the unwind stack.
+    let entry := match true with
+      | _ when count = 0 -> 0
+      | _ when before < pause_register g 8 -> 0
+      | _                                  -> local_entry g (count - 1);
     let saved := match entry with
       | 0 -> 0
       | _ -> unwind_action g entry;

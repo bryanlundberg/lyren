@@ -199,10 +199,11 @@ sequentially).
   before returning ([task_races.lyr](../.x/tests/evaluation/units/task_races.lyr),
   [task_results.lyr](../.x/tests/evaluation/units/task_results.lyr)). Pausing inside
   [delayed cleanup](../elaborate/results.md#delayed-cleanup) keeps the pause in the
-  first binding; cancellation restores frames outside-in so inner scopes release before
-  delayed work runs with outer bindings live, and a parent encountering a failed child
-  while yielding or awaiting runs that cleanup immediately. No binding takes the
-  interrupted result on either exit, and a sibling's error remains with the parent even
-  when the interrupted body could have raised the same type
+  binding for the protected body or the work itself. Cancellation restores frames
+  outside-in. It starts untouched work after releasing the inner scope or finishes
+  the paused work before releasing the saved outcome. A parent encountering a failed
+  child while yielding or awaiting runs that cleanup immediately. A sibling's error
+  remains with the parent even when the interrupted body could raise the same type
   ([RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr),
-  [803–815](../.x/tests/evaluation/units/deferred_owners.lyr)).
+  [803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
+  [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).

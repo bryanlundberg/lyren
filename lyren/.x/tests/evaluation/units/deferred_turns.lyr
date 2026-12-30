@@ -1,0 +1,653 @@
+// RUN.UNIT - chapters 26, 28 and 29. A turn inside deferred work must
+// finish before a pending outcome leaves the scope.
+
+// Both the body and its deferred work give their turn.
+let cleanup_resumes := (
+  id := "RUN.UNIT.891",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The losing child starts its work under cancellation.
+let cancel_during_body := (
+  id := "RUN.UNIT.892",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// After the first cleanup log only the remaining work is due.
+let cancel_during_work := (
+  id := "RUN.UNIT.893",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The work can be the only suspension holding the result.
+let immediate_body := (
+  id := "RUN.UNIT.894",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        f
+
+    let main :=
+      | () ->
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cancellation at the first turn must finish both steps.
+let two_turns := (
+  id := "RUN.UNIT.895",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "more"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "more", "cleanup", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cancellation at the second turn must not repeat the first.
+let second_turn := (
+  id := "RUN.UNIT.896",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "more"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "more", "cleanup", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// When no result exists both cleanups precede the input drop.
+let two_pending := (
+  id := "RUN.UNIT.897",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          give_turn ()
+          log "outer"
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "outer", "closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The inner scope drops its withheld result before the outer work.
+let inner_result := (
+  id := "RUN.UNIT.898",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          give_turn ()
+          log "outer"
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "outer", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A task and a local future can both be finishing.
+let two_cleanups := (
+  id := "RUN.UNIT.899",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := with scope
+          let t := spawn (future (keep (file 3)))
+          (join (t, future (keep (file 4)))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "start",
+      "start",
+      "cleanup",
+      "cleanup",
+      "returned",
+      "closed 4",
+      "closed 3",
+    ),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failed sibling interrupts a local future during its work.
+let sibling_failed := (
+  id := "RUN.UNIT.900",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let y := (
+            join (
+              future (keep (file 3)),
+              future (
+                give_turn ();
+                fail true;
+                u32 4
+              )
+            )
+          ).await
+          u32 1
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failed local future interrupts a task during its work.
+let task_interrupted := (
+  id := "RUN.UNIT.901",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let y := with scope
+            let t := spawn (future (keep (file 3)))
+            (
+              join (
+                t,
+                future (
+                  give_turn ();
+                  fail true;
+                  u32 4
+                )
+              )
+            ).await
+          u32 1
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A pending failure reaches the attempt after the work.
+let body_failed := (
+  id := "RUN.UNIT.902",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        fail true
+        f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let y := keep (file 3)
+          u32 1
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "cleanup", "closed 3", "returned"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A sibling runs between the logs when cancellation has not started.
+let ordinary_turn := (
+  id := "RUN.UNIT.903",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              log "other";
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "other", "cleanup", "returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A single turn needs no log from the work.
+let single_turn := (
+  id := "RUN.UNIT.904",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log :=
+      | f ->
+        let _ := with defer
+          give_turn ()
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "returned", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The declared row must allow suspension inside the work.
+let missing_turn_effect := (
+  id := "RUN.UNIT.905",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / log :=
+      | f ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "cleanup"
+        give_turn ()
+        f
+
+    let main :=
+      | () ->
+        let x := file 3
+        let y := keep x
+        log "returned"
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 11, text := "log"),
+    message := "The cleanup can give its turn.",
+  ),
+)

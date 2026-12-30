@@ -135,11 +135,13 @@ with the children block as frame.
   unfinished rounds to the enclosing queue.
 - **Delayed cleanup & descriptor close.** For [delayed
   cleanup](../elaborate/results.md#delayed-cleanup), [locals.lyr](locals.lyr) emits
-  next-binding work before testing cancellation `w` and the scope's failure flag (so
-  cancellations cross the first implicit `attempt`); neither exit drops the
-  uninitialized result (whose words can hold a sibling's error), and move flags stay in
-  the frame until the protected body ends
-  ([RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr)).
+  next-binding work before testing cancellation `w` and the scope's failure flag.
+  An interruption in the body leaves the result uninitialized. Its words can hold
+  a sibling's error. A resume point in the work means the result is live and
+  unwinds after the work. The resumed turn finishes with cancellation masked.
+  Subsequent turns in this work yield only when the caller can still poll
+  ([RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
+  [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
   Fixed-descriptor close pushes `(fd, destructor)` onto the unwind stack, running once
   on return/request/failure/cancel while preserving pending errors/results
   ([EFF.HOST.075–076](../.x/tests/effects/host/cleanup.lyr)).

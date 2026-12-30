@@ -139,10 +139,9 @@ let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
           | _ when outer = 0          -> 0
           | _ when paused             -> remember_pause e outer frame (scope_floor e)
           | _                         -> 0;
-        // A cancelled frame has no continuation and may already be propagating
-        // a sibling's failure. Its cleanup may log, but cannot ask a handler
-        // for anything else. The implicit attempt hides its fail effect, so
-        // check the error type of that attempt as well.
+        // A cancelled frame may already be propagating a sibling's failure.
+        // A turn in the work can finish under the cancellation mask. Check
+        // the error type as well, since the implicit attempt hides fail.
         let unsafe_cancel := match paused with
           | false -> false
           | true  -> (
@@ -152,8 +151,10 @@ let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
               | _ when opposite (
                 type_kind e (resolve e (type_second e sty)) = type_never
               ) -> true
-              | _ when after = 0 -> false
-              | _                -> 0 < after - effect_log
+              | _ when after = 0            -> false
+              | _ when after = effect_async -> false
+              | _ when after = effect_async + effect_log -> false
+              | _                                        -> 0 < after - effect_log
           );
         match true with
           | _ when elaborate_failed e -> 0
@@ -280,11 +281,13 @@ let attempt_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when holds_lost e (names_of left) -> unsupported e missing_effect_set at
       | _ when unknown_failure e (type_second e (resolve e ty)) ->
         unsupported e missing_effect_set at
-      // Cancellation skips the protected result, including any owner.
-      // The work itself must finish before the pending exit is visible.
-      | _ when row_has left effect_async -> match first with
-        | false -> unsupported e missing_effect_set at
-        | true  -> ty
+      | _ when row_has left effect_async -> match true with
+        | _ when first -> ty
+        | _ when node_fact b scope = cleanup_exit -> unsupported e missing_effect_set at
+        | _ when opposite (type_kind e (resolve e (type_second e ty)) = type_never) ->
+          unsupported e missing_effect_set at
+        | _ when cleanup_turns b e held -> ty
+        | _                             -> unsupported e missing_effect_set at
       | _ when node_fact b scope = cleanup_exit -> (
         let error := resolve e (type_second e (resolve e ty));
         match type_kind e error = type_never with
@@ -293,6 +296,53 @@ let attempt_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _                                       -> ty
   )
+
+// A turn needs no external wake. Only admit work whose pauses we
+// know how to finish when its parent no longer polls the child.
+let cleanup_turns : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> true
+    | _ -> (
+      let safe := match node_kind b node with
+        | 8  -> cleanup_turns b e (first_child b node)
+        | 10 -> cleanup_turns b e (first_child b node)
+        | 7  -> cleanup_step  b e (first_child b node)
+        | _  -> false;
+      match safe with
+        | false -> false
+        | true  -> cleanup_turns b e (next_sibling b node)
+    )
+
+let cleanup_step : bytes -> bytes -> u32 -> bool :=
+  | b e head -> (
+    let arg := next_sibling b head;
+    let i   := meaning_mark e head - declared_mark - 1;
+    match true with
+      | _ when opposite (node_kind b head = tree_name) -> false
+      | _ when arg = 0                -> false
+      | _ when 0 < next_sibling b arg -> false
+      | _ when writes_text (word_code b head) -> match true with
+        | _ when opposite (node_kind b arg = tree_text) -> false
+        | _ when 0 < first_child b arg -> false
+        | _                            -> prelude_head b e head (word_code b head)
+      | _ when i < declaration_count e ->
+        gives_cleanup_turn b (request_head b e i) arg
+      | _                              -> false
+  )
+
+let gives_cleanup_turn : bytes -> u32 -> u32 -> bool :=
+  | b head arg -> match true with
+    | _ when head = 0 -> false
+    | _ when opposite (node_kind b arg = tree_group) -> false
+    | _ when 0 < first_child b arg -> false
+    | _ -> (
+      let name := match node_fact b head = word_request with
+        | true  -> first_child b head
+        | false -> head;
+      match asked_operation (node_fact b name) with
+        | op_give_turn -> true
+        | _            -> false
+    )
 
 let transfer_steps : bytes -> u32 -> bool :=
   | b steps -> match node_fact b steps = cleanup_prefix with

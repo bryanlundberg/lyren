@@ -330,15 +330,20 @@ fail with a `bool` or a `u32`, the original payload still reaches the correspond
 the entire error, including a sum, as [EFF.FAIL.297](../.x/tests/effects/failure/sums.lyr)
 shows.
 
-A protected rest may suspend when the cleanup is pure or only logs.
-Its result or error can carry an owner. On cancellation the protected
-rest has supplied neither, so only its live locals need destruction.
+A protected rest may suspend when the cleanup is pure, only logs, or
+consists of direct `give_turn ()` calls and optional literal log messages.
+Its result or error can carry an owner. Cancellation inside the rest
+finds no result yet. Cancellation inside the cleanup finds the saved
+outcome and must discharge it once the work finishes. A cleanup gets
+ordinary turns until cancellation. Then it finishes any remaining
+turns immediately, starting at the interrupted call.
 The [evaluator](../interpret/ownership.md#turns-of-children)
 and [generator](../generate/turns.md#children-that-pause) run the work of
 each active scope before the winner of a race or a sibling's failure is
 visible. Neither an unstarted child nor a child cancelled before registration
-has that cleanup. See [RUN.UNIT.331–342 and 367](../.x/tests/evaluation/units/cancellation.lyr)
-and [RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr).
+has that cleanup. See [RUN.UNIT.331–342 and 367](../.x/tests/evaluation/units/cancellation.lyr),
+[803–815](../.x/tests/evaluation/units/deferred_owners.lyr)
+and [891–905](../.x/tests/evaluation/units/deferred_turns.lyr).
 
 At each suspension the checker remembers which owners and fields the
 innermost cleanup could find missing. A deferred read or move must be valid
@@ -369,8 +374,8 @@ checker reports unsupported `effects` in these cases, see
 | What | Why |
 | --- | --- |
 | An unknown failure type or a single anonymous sum payload | Cleanup cannot distinguish it from the sum that `attempt` builds |
-| An `e` that may suspend | A suspended cleanup would need its own cancellation state |
-| A rest that may suspend and work with effects beyond `log` | The cleanup must preserve the outstanding failure |
+| An `e` that may suspend outside the sequence above | The parent cannot wait for an external wake during cancellation |
+| A rest that may suspend and work that can fail or request other effects | The cleanup must preserve the outstanding failure |
 | A non-resuming request outside the direct case above | It passes every `attempt` |
 | A fallible `e` before such a request | Its failure would replace the pending request |
 | A rest or an `e` with the effects of a callback | They may be any of these |
