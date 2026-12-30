@@ -1,0 +1,38 @@
+// A row plan gives the participating width of the tree, the number
+// of shared tiles and whether to loop. LocalSize remains 64. Compare
+// synchronization counts first and break ties by shared storage.
+// A second tile costs 256 bytes and avoids waiting after each read.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.spirv.plan
+
+let {pub} rows : bytes -> u32 -> (u32, u32, bool) :=
+  | b op -> match plan.fast b with
+    | true  -> choose op 64 6 true
+    | false -> match plan.a b with
+      | n when 64 < n -> choose op 64 6 true
+      | n             -> fit op n 1 0
+
+// Only integer sums may drop additions of positive zero. For one
+// chunk, no carry, loop header or padded high subtree is needed.
+let fit : u32 -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | op n width depth -> match width < n with
+    | true  -> fit op n (2 * width) (depth + 1)
+    | false -> choose op width depth false
+
+// With one tile each stage publishes and then waits again to reuse
+// it, except for the last read of a finished tree. The extra carry
+// broadcast in a looped scan is the same for both candidates.
+let choose : u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | op width depth looped -> match depth with
+    | 0 -> (1, 0, false)
+    | _ -> (
+      let waits := match op with
+        | 2 when looped -> 2 * depth
+        | _             -> 2 * depth - 1;
+      let tiles := match depth < waits with
+        | true  -> 2
+        | false -> 1;
+      (width, tiles, looped)
+    )

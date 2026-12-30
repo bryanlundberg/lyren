@@ -10,13 +10,15 @@ let env.package.spirv.integers.(
 )
 
 let env.package.spirv.workgroup.(
-  width, row, lane, left_tile, synchronize, shared, share, padded,
+  width, row, lane, left_tile, right_tile, synchronize, shared, share, padded,
   write_if, begin, finish, multiply, plus,
 )
 
 let env.package.spirv.plan
 
 let env.package.spirv.offload
+
+let env.package.spirv.schedule
 
 // Read a peer in the same row and group. A missing peer gives zero.
 let {pub} exchange : bytes -> u32 :=
@@ -31,24 +33,33 @@ let {pub} exchange : bytes -> u32 :=
 
 let {pub} rows : bytes -> u32 -> u32 :=
   | b op -> (
-    let n      := lit b (plan.a b);
-    let y      := row b;
-    let start  := multiply b y n;
-    let i      := lane b;
-    let stride := lit b width;
-    let h      := begin b n;
-    let x      := add b (h + 1) i;
-    let valid  := less b x n;
-    let at     := add b start x;
-    let item   := match op with
+    let (span, _, looped) := schedule.rows b op;
+    let n     := lit b (plan.a b);
+    let y     := row b;
+    let start := multiply b y n;
+    let i     := lane b;
+    let h     := match looped with
+      | true  -> begin b n
+      | false -> 0;
+    let x := match looped with
+      | true  -> add b (h + 1) i
+      | false -> i;
+    let valid := less b x n;
+    let at    := add b start x;
+    let item  := match op with
       | 8  -> select b valid (offload.term b 3 x (padded b 0 at valid)) zero
       | 9  -> select b valid (offload.term b 3 (sub b n x) 0) zero
       | 10 -> select b valid (offload.term b 3 (sub b n x) 0) zero
       | _  -> padded b 0 at valid;
     match op = plan.scan with
       | false -> (
-        let _   := finish b h stride (plus b (h + 2) item);
-        let sum := tree b i (h + 2) 32;
+        let initial := match looped with
+          | false -> item
+          | true  -> (
+            let _ := finish b h (lit b width) (plus b (h + 2) item);
+            h + 2
+          );
+        let sum := tree b i initial (span / 2) left_tile;
         let out := match op with
           | 10 -> add b sum (padded b 0 zero (equal b y zero))
           | _  -> sum;
@@ -58,48 +69,53 @@ let {pub} rows : bytes -> u32 -> u32 :=
         write_if b k y (equal b i zero) out
       )
       | true  -> (
-        let local := prefix b i item 1;
-        let value := plus b (h + 2) local;
-        let _     := write_if b 1 at valid value;
-        let _     := share b left_tile i value;
-        let _     := synchronize b;
-        let carry := shared b left_tile (lit b 63);
-        let _     := synchronize b;
-        finish b h stride carry
+        let local := prefix b i item 1 span left_tile;
+        match looped with
+          | false -> write_if b 1 at valid local
+          | true  -> (
+            let value := plus b (h + 2) local;
+            let _     := write_if b 1 at valid value;
+            // Six prefix stages end on the right tile. Publish
+            // the carry on the left, then protect its next use.
+            let _     := share b left_tile i value;
+            let _     := synchronize b;
+            let carry := shared b left_tile (lit b 63);
+            let _     := synchronize b;
+            finish b h (lit b width) carry
+          )
       )
   )
 
-// After publishing, wait for every peer to finish reading before any
-// lane can overwrite its slot. Both barriers are outside selections.
-let peer : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b i value other reuse -> (
-    let _    := share b left_tile i value;
-    let _    := synchronize b;
-    let word := shared b left_tile other;
-    let _    := match reuse with
-      | true  -> synchronize b
-      | false -> 0;
-    word
+// The next publication goes to the other tile. Its barrier orders
+// every read of this tile before its next write. One stage uses
+// just the left tile. No stage reads a lane after a divergent exit.
+let peer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b tile i value other -> (
+    let _ := share b tile i value;
+    let _ := synchronize b;
+    shared b tile other
   )
 
-let tree : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i value distance -> match distance with
+let next_tile : u32 -> u32 :=
+  | tile -> left_tile + right_tile - tile
+
+let tree : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i value distance tile -> match distance with
     | 0 -> value
     | _ -> (
       let other := flip b i (lit b distance);
-      let word  := peer b i value other (1 < distance);
-      let next  := plus b value word;
-      tree b i next (distance / 2)
+      let word  := peer b tile i value other;
+      tree b i (plus b value word) (distance / 2) (next_tile tile)
     )
 
-let prefix : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i value distance -> match distance with
-    | 64 -> value
-    | _  -> (
+let prefix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i value distance span tile -> match distance with
+    | _ when distance = span -> value
+    | _ -> (
       let step   := lit b distance;
       let active := at_least b i step;
       let other  := select b active (sub b i step) zero;
-      let word   := peer b i value other true;
+      let word   := peer b tile i value other;
       let next   := select b active (plus b value word) value;
-      prefix b i next (distance * 2)
+      prefix b i next (distance * 2) span (next_tile tile)
     )

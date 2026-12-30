@@ -64,9 +64,9 @@ operation needs synchronization across workgroups.
 - [Exchange](collectives.lyr) reads lane `lane XOR mask` in the same group
   and row. A missing peer reads as zero.
 - One group owns a whole row for sums and inclusive scans. A sum accumulates
-  every 64th element per lane and combines partials at XOR distances 32
-  through 1. Only lane zero writes the result. A scan combines successively
-  longer prefixes at distances 1 through 32 and adds the carry from the
+  every 64th element per lane and combines partials at decreasing XOR
+  distances down to 1. Only lane zero writes the result. A scan combines successively
+  longer prefixes at doubling distances and adds the carry from the
   previous chunk. Lane 63 supplies the next carry.
 - [Matrix multiplication](matrix.lyr) loads an 8 × 8 tile of each input
   per step of the inner dimension. Lane (i,j) computes one result using two
@@ -77,6 +77,34 @@ operation needs synchronization across workgroups.
   operations are addition, subtraction, multiplication, bitwise AND, OR and
   XOR. Native float operations are addition, subtraction, multiplication
   and division. Memory still uses scalar loads and stores with guarded tails.
+
+### Row schedules
+
+[The planner](schedule.lyr) compares the number of barriers, breaking
+ties by shared storage. With one shared array a reduction of depth d
+needs 2d − 1 barriers. Alternating two arrays takes d. The first stage
+writes the left array. After every publication, all lanes synchronize
+before reading. The following stage writes the other array. Its barrier
+also orders the preceding reads before the next overwrite. A one-stage
+tree therefore needs only one array. A row of one integer needs none.
+
+For up to 64 integers, remove the loop and round the active width up
+to a power of two. All 64 lanes still participate. For a longer scan
+each chunk ends on the right array after six stages. Lane 63 publishes
+the carry along with its peers on the left. Two more barriers order
+that broadcast and the first publication of the next chunk. Native
+floating point retains its original loop and addition order.
+
+For example, compare `KP sum 4 65535 1 sum` and `KP scan 4 65535 1 sum`
+on [these functions](../../tests/compiler/coda/graph/modules/gpu_team.coda).
+Validate for Vulkan 1.1 and count `OpControlBarrier` in the disassembly.
+The sum went from 11 barriers to 2 and the scan from 14 to 2. On an
+Apple M4 Max with MoltenVK, median time per submission went from 453
+to 329 µs and 247 to 192 µs respectively. Measure 14 alternating rounds
+of 12 submissions after three warmups, waiting for queue idle each time.
+Use a separate recording for each shader, with no transfers in the timed
+region. At 64 words and 8,192 rows the sum was about 157 µs in both and
+the scan went from 168 to 171 µs. These timings depend on the device.
 
 ## Recognizing a loop
 
