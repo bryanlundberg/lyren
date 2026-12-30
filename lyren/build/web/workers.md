@@ -42,6 +42,13 @@ module locally. Both additions still reach the mutex and the result is
 the same. The [browser tests](promises.md#test-browser-io) run this example
 with and without isolation.
 
+With isolation, the tests also run
+[two writers and a reader](../../../tests/compiler/schedules/pairs.lyr)
+on three Workers. Each writer adds a number to the first field and twice
+that number to the second. The reader must see a consistent pair even if
+it asks for the lock between the two stores. Expect `value (true, (31, 62))`
+both with `Atomics.waitAsync` and with the timer fallback.
+
 To use Workers, serve the example from a secure context such as HTTPS or localhost.
 Enable [cross-origin isolation](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated)
 for the page and its workers. For a same-origin example, serve these headers

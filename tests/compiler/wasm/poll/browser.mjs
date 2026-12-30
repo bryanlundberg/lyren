@@ -13,6 +13,15 @@ const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
 serve('step', '--wasm-core', 'tests/compiler/wasm/core/step.lyr')
 serve('locks', '--wasm-poll', 'tests/compiler/wasm/poll/workers.lyr', true)
+const pairs = readFileSync('tests/compiler/schedules/pairs.lyr', 'utf8')
+writeFileSync(dir + '/pairs.lyr', `let env.core.(
+  bool.(bool, decide_bool, false), effect.(state), mem.(mut, ref), num.(u32),
+  result.(err, ok), task.(async, future, scope, spawn),
+)
+` + pairs)
+serve('pairs', '--wasm-poll', dir + '/pairs.lyr', true)
+const pause = `addEventListener('message', ${pausePair}, { once: true })\n`
+files.set('/pairs.worker.js', pause + files.get('/pairs.worker.js'))
 for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jspi']) {
   const parallel = name === 'parallel'
   const target = name === 'jspi' ? '--wasm-jspi' : '--wasm-poll'
@@ -51,6 +60,67 @@ function serve(name, target, source, parallel = false) {
   ])
   for (const suffix of parallel ? ['.js', '.wasm', '.worker.js'] : ['.js', '.wasm']) {
     files.set('/' + name + suffix, readFileSync(path + suffix))
+  }
+}
+
+// The first task writes a pair. Stop between its stores until the reader
+// and the other writer have both queued on the real lock.
+function pausePair(event) {
+  event.stopImmediatePropagation()
+  const { gate, first, timers } = event.data
+  if (timers) Atomics.waitAsync = undefined
+  function advance() {
+    Atomics.add(gate, 0, 1)
+    Atomics.notify(gate, 0)
+  }
+  function until(n) {
+    for (;;) {
+      const count = Atomics.load(gate, 0)
+      if (count >= n) return
+      if (Atomics.wait(gate, 0, count, 5000) === 'timed-out') {
+        throw new Error('Pair stalled at step ' + count)
+      }
+    }
+  }
+  if (first) {
+    const exchange = Atomics.exchange
+    Atomics.exchange = (...args) => {
+      Atomics.exchange = exchange
+      const old = exchange(...args)
+      advance()
+      until(3)
+      return old
+    }
+  } else {
+    until(1)
+    // Count the first suspension in each Worker, even if its timer retries.
+    const [target, key] = timers ? [globalThis, 'setTimeout'] : [Atomics, 'waitAsync']
+    const wait = target[key]
+    target[key] = (...args) => {
+      target[key] = wait
+      const queued = wait(...args)
+      if (timers || queued.async) advance()
+      return queued
+    }
+  }
+}
+
+// Send a separate test message before the generated host starts its handshake.
+async function runContendedPair(timers) {
+  const { run } = await import('/pairs.js')
+  const gate = new Int32Array(new SharedArrayBuffer(4))
+  const Original = Worker
+  let started = 0
+  globalThis.Worker = class extends Original {
+    constructor(...args) {
+      super(...args)
+      this.postMessage({ gate, timers, first: started++ === 0 })
+    }
+  }
+  try {
+    return [await run({ maxWorkers: 3 }), Atomics.load(gate, 0)]
+  } finally {
+    globalThis.Worker = Original
   }
 }
 
@@ -105,6 +175,12 @@ for (const engine of [chromium, firefox, webkit]) {
     for (const maxWorkers of [0, 1, 3]) {
       assert.equal(await runLocks({ maxWorkers }), expected)
       assert.deepEqual(children, Array(maxWorkers).fill('/locks.worker.js'))
+      children.length = 0
+    }
+    for (const timers of [false, true]) {
+      const pair = await page.evaluate(runContendedPair, timers)
+      assert.deepEqual(pair, ['value (true, (31, 62))\n', 3])
+      assert.deepEqual(children, Array(3).fill('/pairs.worker.js'))
       children.length = 0
     }
     const step = await page.evaluate(async () => {
