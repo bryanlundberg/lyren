@@ -507,14 +507,14 @@ cmp "$dir/model" "$dir/eval"
 cmp "$dir/model" "$dir/native"
 ```
 
-[refused_modules.lyr](refused_modules.lyr) puts a filter in the place of `optimize` or of the
-lowerer that refuses each module. The program has to come out without Coda then, for a
-module of `next_coda`, for one of `lift` and for a profile with `optimize`, which says
-`Plain`. A filter is asked once for each of them. `log_checks` there builds six units that
-share the [log of `optimize`](../../../coda/graph/memo.md), also at the same time and behind a
-log that was cut off, changed or is of another tool. Each program has to be the one of an empty
-directory. It also puts an `optimize` there that stops before or within the bytes for the log,
-and lyr has to ask again without one.
+[refused_modules.lyr](refused_modules.lyr) replaces `optimize` or the lowerer with a
+filter that refuses every module. A program must still build from `next_coda` or `lift`,
+and a profile must report `Plain`. Each asks the filter once. Six builds share the
+[optimization log](../../../coda/graph/memo.md), even concurrently or with a truncated,
+altered or foreign log. Each must match a fresh build. If the filter stops before or
+during the log, lyr must try again without it. A unit at all three parser limits must
+give 42 through direct Coda, the generator and the evaluator. One extra byte, token or
+node must give N21, N22 or N23 respectively.
 
 [library_words.lyr](library_words.lyr) writes modules into a copy of the library. A program
 has to find what it names there however the source writes it, and must not meet a mistake in
