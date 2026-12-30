@@ -160,10 +160,9 @@ try {
   }
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
-  const serial = [['callbacks', 10000], ['timers', 20]]
+  const serial = [['callbacks', 10000], ['timers', 20], ['sync', 10000]]
   if (hosts && priorStack && stack) {
-    const baseline = await previous(priorStack, stack, hosts)
-    pairs.push([baseline, stack, [...serial, ['sync', 10000]]])
+    pairs.push([await previous(priorStack, stack, hosts), stack])
   }
   const scopes = await build('scopes', 'workers')
   const mutex = await build('workers', 'workers')
@@ -186,7 +185,6 @@ try {
     if (stack) cases.push({ ...controls, guest: stack })
     await compare(cases)
   }
-  if (stack) await compare([{ guest: stack, task: 'sync', count: 10000, workers: 0 }])
   for (const count of [1, 16]) {
     await compare([0, 1].map(limit =>
       ({ guest: scopes, task: 'scopes', count, limit, workers: limit })))

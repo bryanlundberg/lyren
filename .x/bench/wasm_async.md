@@ -192,6 +192,31 @@ control was slightly slower in the third pair. Node 26.8.2 gave the same
 counts. The JSPI driver grew by 155 bytes. The 151-byte Wasm module,
 declarations and poll builds matched byte for byte.
 
+### Synchronous poll callbacks
+
+The poll host and the Worker parent queue a microtask for a primitive
+reply. Delivering it inline would let a later reply beat an already
+fulfilled Promise in a [race](../../tests/compiler/wasm/poll/imports.mjs).
+Objects and functions still go through `await` because either can have
+a `then` method.
+
+Use the [build recipe](#promise-imports-through-coda) with `5558824a34`
+as the trusted prior checkout. Replace the last command with the
+[`--hosts` comparison](#repeated-callback-names). The `sync` rows cover
+10,000 numeric replies. On the [same platform](#callbacks), three paired
+runs gave these medians. The separate Promise counts include the harness.
+
+| Host | Previous medians (ms) | Updated medians (ms) | Promises before → after |
+| --- | ---: | ---: | ---: |
+| Poll | 18.676, 85.741, 23.207 | 18.556, 36.713, 20.038 | 53,138 → 23,138 |
+| Worker parent | 22.090, 22.097, 22.066 | 22.359, 22.147, 22.239 | 93,154 → 63,154 |
+
+Poll timings varied widely and the Worker parent was 0.050–0.269 ms
+slower. No child started. Counts for the ready Promise control
+(`callbacks`) stayed at 53,138 and 93,154 respectively. Node 26.8.2
+reproduced all counts. Each parent script grew by 375 bytes. Wasm,
+declarations, the child script and JSPI matched byte for byte.
+
 ### Waiting for the next reply
 
 When a poll waits for any reply with no timer and an empty queue, the

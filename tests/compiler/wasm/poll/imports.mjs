@@ -98,6 +98,16 @@ let sample : u32 -> u32 / async, io
         'log three\nlog one\nlog two\nvalue (10, 20, 30)\n')
       // Only the first reply can block. The Worker parent uses its own signal.
       if (!workers) assert.equal(listen.mock.callCount(), 1)
+
+      // A plain value must not overtake an earlier fulfilled Promise.
+      // A function can itself be a thenable.
+      const mixed = { sample(n) {
+        if (n === 1) return Promise.resolve(11)
+        if (n === 2) return 22
+        return Object.assign(() => assert.fail(), { then(resolve) { resolve(33) } })
+      } }
+      assert.equal(await run({ wasm: bytes(name), imports: mixed }),
+        'log one\nlog two\nlog three\nvalue (11, 22, 33)\n')
     })
 
     test(mode + ' counts queued replies towards the next event loop turn', async () => {
@@ -285,6 +295,11 @@ let read_file : ref string -> result string u32 / async, fs.read
     assert.equal(await run({ wasm: bytes('contest'), imports }),
       'value (ok "won", ok "next")\n')
     assert.equal(loser.aborted, true)
+
+    // An earlier fulfilled Promise still wins against a synchronous reply.
+    imports.read_file = path => path === 'a' ? Promise.resolve('first') : 'last'
+    imports.fetch_text = () => 'second'
+    assert.equal(await run({ wasm: bytes('contest'), imports }), output)
   })
 
   test('a custom host can return a full u32, independently of the status', async () => {

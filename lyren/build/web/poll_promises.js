@@ -11,9 +11,19 @@ function isByteArray(value) {
   return typedArrayName.call(value) === 'Uint8Array'
 }
 
+function observe(task, target) {
+  // Only objects and functions can be thenables. Keep the same microtask
+  // order as await so a primitive cannot pass an earlier ready Promise.
+  if (task !== null && (typeof task === 'object' || typeof task === 'function')) {
+    observePromise(task, target)
+  } else {
+    queueMicrotask(() => target.finish?.(true, task))
+  }
+}
+
 // The application may keep a Promise pending indefinitely. The only link
 // back to the run is target.finish, cleared on request or timer cancellation.
-async function observe(task, target) {
+async function observePromise(task, target) {
   let value
   try {
     value = await task
