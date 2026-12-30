@@ -464,8 +464,8 @@ MEM.ALLOC.794 in [builders.lyr](../.x/tests/ownership/allocation/builders.lyr).
   hides the input. The walk has the bounds of one over a pattern, and one that runs out
   reads too (MEM.ALLOC.821). A destructuring pattern reads.
 - A provider named only as `alloc p` of a scope that the clause runs itself stays unread
-  where it calls a callee that selects another arena (below) on `()` (MEM.ALLOC.813,
-  879). A clause value reads it, and so does any other argument for now (880).
+  where it calls a callee that selects another arena (below) on `()` or other locals
+  (MEM.ALLOC.813, 879, 880). A clause value reads it, and so does a call as argument.
 - Only an argument that brought an arena makes the checker read the callee.
 
 ## Callees that select a provider

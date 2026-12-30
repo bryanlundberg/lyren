@@ -114,11 +114,11 @@ let arm_bodies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Whether a scope with alloc name serves nothing from that provider: its body applies
-// a function of the unit, or a local that a plain binding gives one, to () alone, and
-// each clause of that function takes it and serves its whole body from an arena of the
-// top level, see clauses_select. By chapter 25 such a call selects that arena for all
-// that it makes. Any other argument might ask the scope to serve it. Only the head of
-// an application has a mark to read, so the guards look at the shape first.
+// a function of the unit, or a local that a plain binding gives one, to arguments made
+// before the scope, see made_earlier, and each clause of that function takes them all
+// and serves its whole body from an arena of the top level, see clauses_select. By
+// chapter 25 such a call selects that arena for all that it makes. Only the head of an
+// application has a mark to read, so the guards look at the shape first.
 let serves_nothing : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e scope name -> match node_is b scope 28 with
     | false -> false
@@ -127,20 +127,48 @@ let serves_nothing : bytes -> bytes -> u32 -> u32 -> bool :=
       let alloc   := first_child b handler;
       let input   := next_sibling b alloc;
       let call    := unwrapped b (scope_body_of b scope);
-      let unit    := second_child b call;
+      let given   := second_child b call;
       match true with
-        | _ when node_is_not b handler tree_apply               -> false
+        | _ when node_is_not b handler tree_apply -> false
+        | _ when node_is_not b call tree_apply    -> false
         | _ when opposite (meaning_mark e alloc = prelude_mark) -> false
         | _ when opposite (word_code b alloc = word_alloc)      -> false
         | _ when opposite (is_named b input name)               -> false
-        | _ when node_is_not b call tree_apply -> false
-        | _ when node_is_not b unit tree_group -> false
-        | _ when 0 < first_child b unit        -> false
-        | _ when 0 < next_sibling b unit       -> false
+        | _ when opposite (made_earlier b e given name clauses_most) -> false
         | _ -> (
           let found := named_declaration b e (bound_handler b e (first_child b call));
+          let count := count_arguments b given 0;
           match clauses_of b e found with
             | 0      -> false
-            | clause -> clauses_select b e 0 clause 1 clauses_most
+            | clause -> clauses_select b e 0 clause count clauses_most
         )
     )
+
+// Whether the arguments from this one on, so many at most, were made before the scope
+// that they run in and name no name: each is () or a local name of another binding, so
+// the scope serves none of them. A call or a constructor there would ask the scope, and
+// the callee may keep what it is given, as in the attack serves_nothing_argument.
+let made_earlier : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e argument name left -> match true with
+    | _ when argument = 0 -> true
+    | _ when left = 0     -> false
+    | _ -> (
+      let node := unwrapped b argument;
+      let made := match true with
+        | _ when node_is b node tree_group    -> first_child b node = 0
+        | _ when node_is_not b node tree_name -> false
+        | _ when is_named b node name         -> false
+        | _                                   -> local_meaning e node;
+      match made with
+        | false -> false
+        | true  -> made_earlier b e (next_sibling b argument) name (left - 1)
+    )
+
+// Whether the check marked a name with the binder of a local.
+let local_meaning : bytes -> u32 -> bool :=
+  | e node -> (
+    let mark := meaning_mark e node;
+    match mark with
+      | 0 -> false
+      | _ -> mark < declared_mark
+  )
