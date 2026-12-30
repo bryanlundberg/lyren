@@ -213,10 +213,11 @@ The parent reads one required result per check in the old order, regardless
 of completion order. A refusal before the handoff stands for that filter.
 See [CI](../../../.x/ci/README.md#keep-a-run-short) for the measurement.
 
-The list is empty again. A [split move](../../../coda/graph/tails.md#repeated-literals)
-in `next_generate` used to fill the graph within six bytes of its limit. Reading the
-answer needed twelve more bytes. Now the next request can drop the functions that
-nobody calls and both lowerers take the result.
+One line stands there since 30 December 2026. With the usual work the last run of
+`s390x_linux` on the lifted module of `lsp_check` has to choose the stack for the whole
+module ([whole.lyr](../../../coda/machine/whole.lyr), `last_part`). For the checker
+of #7639 that cost 33,135,942 thousand units of 33,136,585 left, and each B0 byte
+more costs about 30. The optimized module still fits. Drop the line once that end fits.
 
 The tools here come from `filter`, so they have no
 budget for a [wide request](../../../coda/graph/groups.md#a-wide-request), and a module that

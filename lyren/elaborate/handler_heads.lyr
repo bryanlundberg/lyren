@@ -22,9 +22,10 @@ let bound_handler : bytes -> bytes -> u32 -> u32 :=
       | _ when 0 < mark                 -> syntax_node_base + (mark - 1) * 20
       | _ when 0 < found                -> binding_name e (found - 1)
       | _                               -> 0;
-    let value := match binder with
+    let binding := match binder with
       | 0 -> 0
-      | _ -> bound_value b binder (binding_from b e (binder + 20) call bound_nodes);
+      | _ -> binding_from b e binder (binder + 20) call bound_nodes;
+    let value := bound_value b binder binding;
     match true with
       | _ when value = 0 -> call
       | _ when opposite (elaborate_step e 0) -> call
@@ -37,20 +38,26 @@ let bound_handler : bytes -> bytes -> u32 -> u32 :=
       | _                                    -> call
   )
 
-// So many nodes at most stand between the name of a binding and the binding.
-let bound_nodes := 64
+// So many nodes at most stand between the name of a binding and the binding: those of
+// its type and its value.
+let bound_nodes := 4096
 
-// The first binding from node on before the use, or zero. The parse filter makes the
-// node of a binding after those of its pattern, its type and its value, see
-// finish_binding in clauses.lyr, so the walk from the name of a binding meets that
-// binding first, unless the value holds one, and is then no name and no call.
-let binding_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node use left -> match true with
-    | _ when opposite (0 < left)           -> 0
-    | _ when opposite (node < use)         -> 0
-    | _ when opposite (elaborate_step e 0) -> 0
-    | _ when node_is b node tree_binding   -> node
-    | _ -> binding_from b e (node + 20) use (left - 1)
+// The binding from node on before the use whose first pattern is name, or zero. The
+// parse filter makes the node of a binding after those of its pattern, its type and
+// its value, see finish_binding in clauses.lyr, so the walk from the name meets that
+// binding behind any that the value holds, as a clause of a local may.
+let binding_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e name node use left -> (
+    let binds := match node_is b node tree_binding with
+      | true  -> first_child b (first_child b node) = name
+      | false -> false;
+    match true with
+      | _ when opposite (0 < left)           -> 0
+      | _ when opposite (node < use)         -> 0
+      | _ when opposite (elaborate_step e 0) -> 0
+      | _ when binds -> node
+      | _            -> binding_from b e name (node + 20) use (left - 1)
+  )
 
 // The value of a plain binding whose only pattern is name, after its type if it writes
 // one, or zero.
