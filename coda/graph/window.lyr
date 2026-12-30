@@ -45,11 +45,41 @@ let ask : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
       let (a, c) := match gap with
         | 0 -> (right, left)
         | _ -> (left, right);
-      match affine.difference b (affine.address b x) (affine.address b a) with
+      let delta := affine.difference b (affine.address b x) (affine.address b a);
+      let next  := match delta with
         | affine.unknown    -> join a c y 2 gap seen
         | affine.fixed step -> match reaches b a c x y step gap with
           | true  -> proved
-          | false -> join a c y step gap seen
+          | false -> join a c y step gap seen;
+      match gap with
+        | 0 -> next
+        | _ -> match stand.meaning_of c with
+          | stand.known -> next
+          | stand.other_value ->
+            remaining b x y (notes.least b a) (stand.definition b c) next
+    )
+
+// For x = start + step, step <= last < y - start is enough only if
+// start < y. A zero gap asks for that strict comparison in either order.
+let remaining : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
+  | b x y last at seen -> match stand.is_operation b at 2 with
+    | false -> seen
+    | true  -> (
+      let end   := cells.load b (at + 2) |> stand.resolve b;
+      let start := cells.load b (at + 4) |> stand.resolve b;
+      let delta := affine.difference b (affine.address b x) (affine.address b start);
+      let fits  := match delta with
+        | affine.unknown    -> false
+        | affine.fixed step -> match last < step with
+          | true  -> false
+          | false -> end = y;
+      let need := need_right (start, 0);
+      match fits with
+        | false -> seen
+        | true  -> match seen with
+          | proved             -> proved
+          | need_left (m, gap) -> finish need (m = start) (gap = 1)
+          | _                  -> need
     )
 
 // Try at most the last two checked comparisons on the current path.
@@ -71,16 +101,31 @@ let {pub} checked : bytes -> u32 -> u32 -> search -> bool :=
 // Either endpoint can show the wrap, even if the other was computed
 // before the guard that supplies its bound.
 let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b a c x y step gap ->
-    match affine.difference b (affine.address b y) (affine.address b c) with
+  | b a c x y step gap -> (
+    let upper := affine.address b y;
+    let (base, scale, offset) := upper;
+    // A hoisted y = n - d may predate the guard that makes n >= d.
+    let low   := notes.least b y;
+    let least := match scale with
+      | 1 when 0 < base -> (
+        let n := notes.least b (base - 1);
+        let d := 0 - offset;
+        match true with
+          | _ when n < d       -> low
+          | _ when low < n - d -> n - d
+          | _                  -> low
+      )
+      | _               -> low;
+    match affine.difference b upper (affine.address b c) with
       | affine.unknown    -> false
       | affine.fixed back -> match true with
-        | _ when notes.least b y < back -> false
-        | _ when step = back            -> gap = 1
-        | _ when back < step -> match notes.greatest b x < step with
+        | _ when least < back -> false
+        | _ when step = back  -> gap = 1
+        | _ when back < step  -> match notes.greatest b x < step with
           | true  -> true
           | false -> 4294967295 - step < notes.least b a
-        | _                  -> true
+        | _                   -> true
+  )
 
 // A strict comparison contributes a gap of one, a weak one zero.
 // With x = a + step we need a total gap greater than step.
