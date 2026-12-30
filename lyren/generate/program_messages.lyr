@@ -63,19 +63,26 @@ let send_ready : bytes -> u32 -> u32 :=
     let called := block_word m request 7;
     match waits_to_send called with
       | false -> answer_net m request 0 0 0
-      | true  -> settle_net m request (line_admit (message_end called)
-        (line_command called))
+      | true  -> settle_net m request (worker_line m called 0 0)
   )
 
-let line_admit : u32 -> u32 -> u32 :=
-  | number rights -> match line_stands number with
-    | false -> 0 - 9
-    | true  -> (
-      let _      := line_lock number;
-      let answer := line_grant number rights;
-      let _      := line_unlock number;
-      answer
-    )
+// The generator supplies worker_line. Only a program asking for a pair
+// reaches this entry. The take passes a vec handle in place of a byte address.
+let line_transfer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m called at count -> (
+    let number := message_end called;
+    match line_stands number with
+      | false -> 0 - 9
+      | true  -> (
+        let _      := line_lock number;
+        let answer := match line_command called with
+          | 5 -> line_publish m number at count
+          | 6 -> line_take_text m at number
+          | n -> line_grant number n;
+        let _ := line_unlock number;
+        answer
+      )
+  )
 
 // Bit zero grants a send, bit one a receive. Finish needs the first only
 // until the seal is set. No right excludes the other direction.
@@ -183,16 +190,6 @@ let line_charge : u32 -> u32 :=
     | 0 -> 1
     | _ -> count
 
-let line_offer : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m number at count -> match line_stands number with
-    | false -> 0 - 9
-    | true  -> (
-      let _      := line_lock number;
-      let answer := line_publish m number at count;
-      let _      := line_unlock number;
-      answer
-    )
-
 // A buffered publication changes the tail only once. A larger text uses
 // the same area as scratch while Q is empty. No source address survives a poll.
 let line_publish : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -246,21 +243,14 @@ let receive_ready : bytes -> u32 -> u32 :=
   | m request -> (
     let called := block_word m request 7;
     match line_command called with
-      | 6 -> line_accept m request (message_end called)
+      | 6 -> (
+        let answer := worker_line m called (block_word m request 9) 0;
+        match nothing_yet answer with
+          | true  -> wait_ready m request
+          | false -> settle_net m request answer
+      )
       | _ -> pour_octets m request
   )
-
-let line_accept : bytes -> u32 -> u32 -> u32 :=
-  | m request number -> match line_stands number with
-    | false -> settle_net m request (0 - 9)
-    | true  -> (
-      let _      := line_lock number;
-      let answer := line_take_text m (block_word m request 9) number;
-      let _      := line_unlock number;
-      match nothing_yet answer with
-        | true  -> wait_ready m request
-        | false -> settle_net m request answer
-    )
 
 let line_take_text : bytes -> u32 -> u32 -> u32 :=
   | m vec number -> (

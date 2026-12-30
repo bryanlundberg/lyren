@@ -39,7 +39,8 @@ let away_point := 65538
 // 1 while the innermost scope states a number of workers.
 let away_register := 2760
 
-// 1 if some task may leave, so that the program needs threads.
+// 1 if some task may leave. 2 includes the native message protocol, which
+// requires shared storage even if every task stays on this worker.
 let asks_register := 2764
 
 let home_register := 2768
@@ -242,14 +243,16 @@ let settle_leaving : bytes -> u32 -> u32 :=
         | false -> false;
       match leaves with
         | false -> settle_leaving g (index + 1)
-        | true  -> enable_workers g
+        | true  -> enable_workers g 1
     )
 
-let enable_workers : bytes -> u32 :=
-  | g -> (
+let enable_workers : bytes -> u32 -> u32 :=
+  | g mode -> (
     let _ := set_pause_register g 32 1;
     let _ := note_awaited g;
-    set_pause_register g asks_register 1
+    match mode < pause_register g asks_register with
+      | true  -> 0
+      | false -> set_pause_register g asks_register mode
   )
 
 // A function whose tasks lie in the machine binds more variables, and has more rules for
@@ -336,6 +339,7 @@ let emit_workers_end : bytes -> u32 :=
     let _ := match asks_workers g with
       | true  -> emit_text g "1\n"
       | false -> emit_text g "0\n";
+    let _ := emit_line_driver g;
     let _ := emit_text g "\nlet workers_end :=\n  | (";
     match asks_workers g with
       | false -> (
@@ -348,4 +352,14 @@ let emit_workers_end : bytes -> u32 :=
       )
       | true  ->
         emit_text g "m : bytes) : u32 -> stop_workers m (word_at m machine_loop_base)\n"
+  )
+
+// Keep the protocol out of ordinary TCP programs. Pulling all its branches
+// through Coda exhausts the optimizer on tests/compiler/program/talking.lyr.
+let emit_line_driver : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\nlet worker_line : bytes -> u32 -> u32 -> u32 -> u32 :=\n";
+    match pause_register g asks_register with
+      | 2 -> emit_text g "  | m number at count -> line_transfer m number at count\n"
+      | _ -> emit_text g "  | _ _ _ _ -> 0 - 9\n"
   )
