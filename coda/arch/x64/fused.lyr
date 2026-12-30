@@ -1,5 +1,5 @@
 // Groups of instructions that each define one value and share an x86-64 instruction.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -39,40 +39,54 @@ let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
 
 let reader : bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
   | b at stop v i many to -> (
-    let count := lasts.of b v - i;
-    let next  := code.after b at;
+    let last  := lasts.of b v;
+    let count := last - i;
     let base  := cells.load b (at + 2);
     match count with
-      | 2 when next < stop -> combine_load b at next v count many to
-      | 3 when constants.is_known b base ->
-        past_xor b at next stop v count many to
-      | 4 when constants.is_known b base ->
-        past_xor b at next stop v count many to
-      | _                                -> (at, 0, to)
-  )
-
-// A fixed address survives an independent xor and its optional literal.
-// Neither instruction can trap, change memory or spend units.
-let past_xor :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
-  | b at next stop v count many to -> (
-    let middle := match count with
-      | 3 -> next
-      | _ when next = stop               -> stop
-      | _ when code.operation b next = 0 -> code.after b next
-      | _                                -> stop;
-    match middle with
-      | _ when middle = stop -> (at, 0, to)
-      | _ when code.operation b middle = 10 -> (
-        let use := code.after b middle;
+      | _ when count < 2 -> (at, 0, to)
+      | _ when 5 < count -> (at, 0, to)
+      | _ when actions.takes_spare b base -> (at, 0, to)
+      | _ when address_survives b base last count -> (
+        let use := find_reader b (code.after b at) stop v (count - 2);
         match use with
           | _ when use = stop -> (at, 0, to)
-          | _ when cells.load b (middle + 2) = v -> (at, 0, to)
-          | _ when cells.load b (middle + 4) = v -> (at, 0, to)
-          | _ -> combine_load b at use v count many to
+          | _                 -> combine_load b at use v count many to
       )
-      | _                                   -> (at, 0, to)
+      | _                                         -> (at, 0, to)
   )
+
+// An adjacent reader uses the address at the load itself. Across any other
+// instruction the allocator must already keep the address live until the reader.
+let address_survives : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b base last count -> match count with
+    | 2 -> true
+    | _ when constants.is_known b base -> true
+    | _ when lasts.of b base < last    -> false
+    | _                                -> true
+
+// The last use is the only use if no earlier instruction reads the load
+// and the reader takes it just once. Never move a fault past another effect.
+let find_reader : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v left -> match left with
+    | 0                -> at
+    | _ when at = stop -> stop
+    | _ when independent b at v ->
+      find_reader b (code.after b at) stop v (left - 1)
+    | _                         -> stop
+
+let independent : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.form b at with
+    | words.literal -> code.type b at < 2
+    | words.pair    -> match code.operation b at |> words.arithmetic_of with
+      | words.div_u -> false
+      | words.div_s -> false
+      | words.rem_u -> false
+      | words.rem_s -> false
+      | _ -> match v with
+        | _ when cells.load b (at + 2) = v -> false
+        | _ when cells.load b (at + 4) = v -> false
+        | _                                -> true
+    | _             -> false
 
 let combine_load :
   bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
@@ -88,11 +102,11 @@ let combine_load :
           | _ when other = v                 -> (at, 0, to)
           | _ when values.is_unread b result -> (at, 0, to)
           | _ when constants.is_known b other -> (at, 0, to)
-          | _ when actions.takes_spare b base -> (at, 0, to)
           | _ when values.register b base = values.target b result -> (at, 0, to)
           | _ -> (
             let d     := values.target b result;
-            let ready := before_use b (code.after b at) use (v + 1) to
+            let step  := lasts.of b v - count + 2;
+            let ready := before_use b (code.after b at) use (v + 1) step to
               |> values.bring b other d;
             let (from, start) := actions.reach_at b at many ready;
             let end := encoder.operation_with b op (code.type b use) d from start
@@ -124,7 +138,14 @@ let either : bytes -> u32 -> u32 -> u32 :=
       | _            -> v
   )
 
-let before_use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v to -> match at with
+// Variable shifts and high products borrow fixed registers. Update their
+// live mask and record each new occupant just as the block walk does.
+let before_use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v step to -> match at with
     | _ when at = stop -> to
-    | _ -> compute.instruction b at v to |> before_use b (code.after b at) stop (v + 1)
+    | _ -> (
+      let _    := products.set_live b step;
+      let next := compute.instruction b at v to;
+      let _    := products.note_range b v (v + 1);
+      before_use b (code.after b at) stop (v + 1) (step + 1) next
+    )
