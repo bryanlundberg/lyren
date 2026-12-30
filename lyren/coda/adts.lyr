@@ -5,6 +5,18 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// A bare constructor uses the checked arrow of this occurrence. Its
+// result type distinguishes a prelude tag from a declaration index.
+let prelude_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match word_code b node with
+    | 1  -> lower_ctor_value e f 1 (coda_node_type b e node) at
+    | 69 -> lower_ctor_value e f 1 (coda_node_type b e node) at
+    | 70 -> lower_ctor_value e f 0 (coda_node_type b e node) at
+    | 2  -> lower_none b e f node at
+    | 3  -> ir_vlist_one e f (emit_const32 e f 1 at) at
+    | 4  -> ir_vlist_one e f (emit_const32 e f 0 at) at
+    | _  -> (unsupported e missing_expression at, 0)
+
 // Lower `none` for an option type: (tag = 0, zeroed payload words).
 let lower_none : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
@@ -34,14 +46,17 @@ let lower_some : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       let (vs, vc) := lower_expr b e f arg false;
       match ir_blk_ended f (ir_cur_blk f) with
         | true  -> (0, 0)
-        | false -> (
-          let tag   := emit_const32 e f 1 at;
-          let out_s := ir_vlist_start f;
-          let _     := ir_vlist_push e f tag at;
-          let _     := ir_vlist_push_range e f vs vc at;
-          (out_s, 1 + vc)
-        )
+        | false -> some_words e f vs vc at
     )
+
+let some_words : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vs vc at -> (
+    let tag   := emit_const32 e f 1 at;
+    let out_s := ir_vlist_start f;
+    let _     := ir_vlist_push e f tag at;
+    let _     := ir_vlist_push_range e f vs vc at;
+    (out_s, 1 + vc)
+  )
 
 // Lower `ok e` (is_ok = true, tag 1) or `err e` (is_ok = false, tag 0).
 let lower_result_ctor :
@@ -59,25 +74,29 @@ let lower_result_ctor :
         let (vs, vc) := lower_expr b e f arg false;
         match ir_blk_ended f (ir_cur_blk f) with
           | true  -> (0, 0)
-          | false -> (
-            let tag := match is_ok with
-              | true  -> emit_const32 e f 1 at
-              | false -> emit_const32 e f 0 at;
-            let out_s := ir_vlist_start f;
-            let _     := ir_vlist_push e f tag at;
-            match is_ok with
-              | true  -> (
-                let _  := ir_vlist_push_range e f vs vc at;
-                let ec := coda_push_zero_words e f (type_second e ty) at;
-                (out_s, 1 + vc + ec)
-              )
-              | false -> (
-                let oc := coda_push_zero_words e f (type_first e ty) at;
-                let _  := ir_vlist_push_range e f vs vc at;
-                (out_s, 1 + oc + vc)
-              )
-          )
+          | false -> result_words e f ty vs vc is_ok at
       )
+
+let result_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f ty vs vc is_ok at -> (
+    let tag := match is_ok with
+      | true  -> emit_const32 e f 1 at
+      | false -> emit_const32 e f 0 at;
+    let out_s := ir_vlist_start f;
+    let _     := ir_vlist_push e f tag at;
+    match is_ok with
+      | true  -> (
+        let _  := ir_vlist_push_range e f vs vc at;
+        let ec := coda_push_zero_words e f (type_second e ty) at;
+        (out_s, 1 + vc + ec)
+      )
+      | false -> (
+        let oc := coda_push_zero_words e f (type_first e ty) at;
+        let _  := ir_vlist_push_range e f vs vc at;
+        (out_s, 1 + oc + vc)
+      )
+  )
 
 // A bare constructor is either a sum value or a function of its payload.
 let lower_constructor : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -124,12 +143,18 @@ let lower_payload_ctor :
 let inline_constructor :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f ty index pvs pvc at -> (
-    let tag   := emit_const32 e f (coda_ctor_tag e ty index) at;
-    let out_s := ir_vlist_start f;
-    let _     := ir_vlist_push e f tag at;
-    let first := first_constructor e (type_second e ty);
-    let pc    := coda_push_sum_payloads e f ty first index pvs pvc at;
-    (out_s, 1 + pc)
+    let kind := type_kind e ty;
+    match true with
+      | _ when kind = type_option -> some_words e f pvs pvc at
+      | _ when kind = type_result -> result_words e f ty pvs pvc (index = 1) at
+      | _ -> (
+        let tag   := emit_const32 e f (coda_ctor_tag e ty index) at;
+        let out_s := ir_vlist_start f;
+        let _     := ir_vlist_push e f tag at;
+        let first := first_constructor e (type_second e ty);
+        let pc    := coda_push_sum_payloads e f ty first index pvs pvc at;
+        (out_s, 1 + pc)
+      )
   )
 
 let coda_push_sum_payloads :
