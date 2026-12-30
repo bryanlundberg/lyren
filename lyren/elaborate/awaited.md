@@ -214,6 +214,12 @@ allow its effects, see
 A [local](local_types.lyr) that generalizes its inputs also generalizes this
 row. Its parameters cannot escape into the surroundings, see
 [INF.NAME.233–236](../.x/tests/inference/names/locals.lyr).
+Chapter 10 generalizes only a binding that may be used again. A local that runs once,
+as `mapped := | f -> map f xs` that gives `xs` to `map`, is one value, so it takes its
+letters once at the binding, as one use would, and its uses share them. Then
+`mapped (| x -> x + bonus)` fixes what `f` gives, and a second call uses a moved value,
+as with `(f : u32 -> u32)` written, see
+[INF.NAME.600–609](../.x/tests/inference/names/once_locals.lyr).
 Repeated calls of the same input, as in `twice := | f x -> f (f x)`, share
 one row in `(a -> a / e) -> a -> a / e`. Each call still counts, so a callback
 that can run only once is rejected. See
