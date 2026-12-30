@@ -63,9 +63,17 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }) {
       reader = source.getReader()
     }
     // A losing race leaves this pull pending, including any bytes already copied.
-    let batch, used = 0
+    let batch, used = 0, reads = 0
     for (;;) {
       if (!bytes) {
+        // Empty or coalesced chunks can keep a single reply in the microtask
+        // queue. Give timers a turn even before the guest can resume.
+        if (reads === 256) {
+          await nextTurn(lifetime)
+          if (end) return empty
+          reads = 0
+        }
+        reads++
         const result = await reader.read()
         if (end) return empty
         if (result.done) close()

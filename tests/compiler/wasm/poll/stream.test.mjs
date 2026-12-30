@@ -60,6 +60,33 @@ for (const [mode, host] of [['single', raw], ['workers', parallel]]) {
   })
 }
 
+for (const [name, run, adapt, chunk] of [
+  ['empty text chunks', read, textChunks, new Uint8Array()],
+  ['coalesced bytes', parallel.read,
+    open => parallel.byteChunks(open, { coalesce: true }), Uint8Array.of(42)],
+]) {
+  test('a run can stop within one reply of ' + name, async () => {
+    const stop = new AbortController()
+    const reason = new Error('stop reading')
+    let pulls = 0, stream, cancelled
+    const open = () => {
+      stream = new ReadableStream({
+        pull(controller) {
+          if (++pulls === 1) setImmediate(() => stop.abort(reason))
+          if (pulls > 1024) controller.close()
+          else controller.enqueue(chunk)
+        },
+        cancel(error) { cancelled = error },
+      })
+      return stream
+    }
+    await assert.rejects(run(adapt(open), stop.signal, assert.fail), e => e === reason)
+    assert.ok(pulls <= 1024)
+    assert.equal(cancelled, reason)
+    assert.equal(stream.locked, false)
+  })
+}
+
 test('binary streams preserve every byte and reuse a bounded guest vector', async () => {
   const input = Buffer.alloc(100003)
   for (let i = 0; i < input.length; i++) input[i] = i % 256

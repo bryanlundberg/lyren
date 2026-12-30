@@ -27,6 +27,11 @@ function interruptible(task, signal) {
     .finally(() => signal.removeEventListener('abort', abort))
 }
 
+function nextTurn(signal) {
+  if (typeof setImmediate === 'function') return new Promise(r => setImmediate(r))
+  return timeout(0, signal)
+}
+
 // Ready Promises can keep a run in the microtask queue indefinitely. Give
 // timers, input and worker messages a turn without advancing the guest clock.
 function suspender(signal) {
@@ -36,8 +41,7 @@ function suspender(signal) {
     if (++resumes < 16) return ready
     resumes = 0
     return Promise.resolve(ready).then(async value => {
-      if (typeof setImmediate === 'function') await new Promise(r => setImmediate(r))
-      else await timeout(0, signal)
+      await nextTurn(signal)
       signal?.throwIfAborted()
       return value
     })

@@ -148,6 +148,18 @@ for (const engine of [chromium, firefox, webkit]) {
         return ready || reads > 256 ? new Uint8Array() : chunk
       } } })
       if (!ready || reads > 256) throw new Error('Reached EOF before the page timer ran')
+      // A single coalesced reply can itself take many immediately ready reads.
+      let yielded = false, pulls = 0
+      const tiny = bytes.byteChunks(() => new ReadableStream({
+        pull(controller) {
+          if (++pulls === 1) setTimeout(() => { yielded = true }, 0)
+          if (pulls > 1024) controller.close()
+          else controller.enqueue(Uint8Array.of(42))
+        },
+      }), { coalesce: true })
+      const total = await bytes.run({ imports: { read_chunk: tiny } })
+      if (!yielded) throw new Error('Reached EOF before the page timer ran')
+      if (total !== 'value ok 1024\n') throw new Error('Lost coalesced bytes')
       const copy = await import('/write.js')
       let size = 0, writes = 0, closed = false
       const output = new WritableStream({
