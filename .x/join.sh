@@ -278,12 +278,19 @@ function exists(path, row) {
     return 1
 }
 
-# Whether the first declaration of a file is an import, other than of words of S0.
-function starts_import(path, row, state) {
-    while ((state = (getline row < path)) > 0)
-        if (row ~ /^let / && row !~ /^let env[.](memory :=|core[.]|s0[.])/) break
+# Read each import header while checking that the source exists.
+# Keep resolution until every variant has been chosen.
+function scan(path, row, state, n) {
+    if (path in header_count) return 1
+    while ((state = (getline row < path)) > 0) {
+        if (row !~ /^let / || row ~ /^let env[.](memory :=|core[.]|s0[.])/) continue
+        if (row !~ /^let ([{][^}]*[}] )?env[.]/) break
+        header_row[path, ++n] = whole(path, row)
+    }
     close(path)
-    return state > 0 && row ~ /^let ([{][^}]*[}] )?env[.]/
+    if (state < 0) return 0
+    header_count[path] = n + 0
+    return 1
 }
 
 # Return the file of the module that this row of a file imports, or nothing.
@@ -337,13 +344,12 @@ function choose(path) {
 }
 
 # Follow imports in dependency order. C0 supplies core and s0 without files.
-function follow(path, row, rows, i, n, file, own, around, found) {
+function follow(path, row, rows, i, n, file, own, around, found, r) {
     own = owner_of[path]
     around = scope_of[path]
-    while ((getline row < path) > 0) {
-        if (row !~ /^let / || row ~ /^let env[.](core|s0)[.]/) continue
-        if (row !~ /^let ([{][^}]*[}] )?env[.]/) break
-        n = split(flat(whole(path, row)), rows, "\n")
+    if (!scan(path)) return
+    for (r = 1; r <= header_count[path]; r++) {
+        n = split(flat(header_row[path, r]), rows, "\n")
         for (i = 1; i <= n; i++) {
             row = rows[i]
             sub(/env[.]package/, "env." own, row)
@@ -358,7 +364,6 @@ function follow(path, row, rows, i, n, file, own, around, found) {
             unit[++units] = file
         }
     }
-    close(path)
 }
 
 # An import with the lines that its list takes, without comments and blanks.
@@ -400,28 +405,23 @@ function flat(text, open, front, list, i, c, depth, part, rows, start) {
     return rows
 }
 
-# Put a file into the arguments, or the files that a list names in place of the
-# list. Say which list names a file that is not there.
+# Expand nested lists. A missing source or list names its parent.
 function expand(path, list, row, state) {
-    if (list != "" && path != "--" && !exists(path)) {
-        print ".x/join.sh: " list " names " path ", which cannot be read" \
-            > "/dev/stderr"
-        failed = 1
-        exit 1
-    }
-    if (path !~ /[.]files$/) {
+    if (path ~ /[.]files$/) {
+        opened[++lists] = path
+        while ((state = (getline row < path)) > 0)
+            if (row != "" && row !~ /^\/\//) expand(row, path)
+        close(path)
+        if (state >= 0) return
+    } else if (list == "" || path == "--" || scan(path)) {
         given[++givens] = path
         return
     }
-    opened[++lists] = path
-    while ((state = (getline row < path)) > 0)
-        if (row != "" && row !~ /^\/\//) expand(row, path)
-    close(path)
-    if (state < 0) {
-        print ".x/join.sh: cannot read " path > "/dev/stderr"
-        failed = 1
-        exit 1
-    }
+    if (list != "") path = list " names " path ", which cannot be read"
+    else path = "cannot read " path
+    print ".x/join.sh: " path > "/dev/stderr"
+    failed = 1
+    exit 1
 }
 
 # Follow the multiline strings of a file through a row. Behind it, depth of them
@@ -518,7 +518,7 @@ BEGIN {
     }
     # Every listed path is known before the first import is followed.
     for (i = 1; i < ARGC; i++) choose(ARGV[i])
-    modular = starts_import(ARGV[ARGC - 1])
+    modular = scan(ARGV[ARGC - 1]) && header_count[ARGV[ARGC - 1]] > 0
     for (i = 1; i < ARGC; i++) {
         if (ARGV[i] == "--") {
             for (j = i + 1; j < ARGC; j++) follow(ARGV[j])
