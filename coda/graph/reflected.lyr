@@ -95,8 +95,8 @@ let collect : bytes -> u32 -> u32 -> u32 -> bool :=
     )
 
 // The denominator is twice an odd scale (three for any square).
-// Count odd endpoint coefficients and active axes. The parity of
-// scale*c + q*d is independent of the choice of scale.
+// Only odd steps need an even endpoint coefficient to cancel the
+// two. There scale*c + q*d has the same parity as c + q.
 let factors : bytes -> u32 -> (u32, u32, u32) :=
   | b k -> match k with
     | _ when k = load b (plan + 6) -> (1, 0, 0)
@@ -105,8 +105,8 @@ let factors : bytes -> u32 -> (u32, u32, u32) :=
       let c := load4 b (coefficients + 4 * k);
       match load4 b (squares + 4 * k) with
         | 0 when c = 0 -> (scale, odd, used)
-        | 0            -> (scale, odd + c % 2, used + 1)
-        | q            -> (3, odd + (c + q * stride b k) % 2, used + 1)
+        | 0            -> (scale, odd + c * stride b k % 2, used + 1)
+        | q            -> (3, odd + (c + q) * stride b k % 2, used + 1)
     )
 
 let debit : u32 -> u32 -> u32 -> u32 :=
@@ -144,8 +144,8 @@ let capacity : bytes -> u32 -> u32 -> u32 :=
     )
 
 // For E = a + last and T = E^2 - a(last + d), six times the
-// mean square is 2T + dE. Store the coefficients of E and T.
-// If every endpoint coefficient is even, halve before emitting.
+// mean square is 2T + dE. Store the coefficients of E and T for
+// odd steps. Even steps use the integral midpoint and its spread.
 // The lost high bit of the half is immaterial: volume * E is
 // twice the sum of this index over the rectangle, even on wrap.
 let prepare : bytes -> u32 -> u32 -> bool -> u32 :=
@@ -155,42 +155,31 @@ let prepare : bytes -> u32 -> u32 -> bool -> u32 :=
       let p := coefficients + 4 * k;
       let t := squares + 4 * k;
       let q := load4 b t;
-      let c := scale * load4 b p + q * stride b k;
-      let _ := match early with
-        | true  -> store4 b p (signed_half c)
-        | false -> (
-          let _ := store4 b p c;
-          store4 b t (q + q)
-        );
-      prepare b (k + 1) scale early
+      let d := stride b k;
+      let c := scale * load4 b p;
+      let w := match d % 2 with
+        | 0 -> match early with
+          | true  -> c
+          | false -> c + c
+        | _ -> match early with
+          | true  -> signed_half (c + q * d)
+          | false -> c + q * d;
+      let z := match early with
+        | true  -> q
+        | false -> q + q;
+      let _    := store4 b p w;
+      let _    := store4 b t z;
+      let rest := prepare b (k + 1) scale early;
+      match d with
+        | 1                -> rest
+        | _ when d % 2 = 0 -> rest + (d / 2) * (d * z - w)
+        | _                -> rest + d * (d * z - w)
     )
 
 let first : bytes -> u32 -> u32 :=
   | b k -> match get (b, starts + k) with
     | 0 -> node b 0 0 0
     | v -> input b (v - 1)
-
-// Return E = a + last and, for a square, the first excluded point
-// beyond last. For unit step that point is just the upper bound.
-let endpoints : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b k m a q -> (
-    let one := node b 0 1 0;
-    match stride b k with
-      | 1 -> (
-        let n := input b (load b (axis k + 2));
-        (pair b 1 a (pair b 2 n one), n)
-      )
-      | d when q = 0 -> (
-        let step := node b 0 d 0;
-        let span := pair b 3 (pair b 2 m one) step;
-        (pair b 1 (pair b 1 a a) span, 0)
-      )
-      | d -> (
-        let step  := node b 0 d 0;
-        let after := pair b 1 a (pair b 3 m step);
-        (pair b 2 (pair b 1 a after) step, after)
-      )
-  )
 
 let weighted : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b sum c v -> match c with
@@ -235,18 +224,55 @@ let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// Step 2h gives midpoint x = a + h(m - 1). Opposite deviations
+// cancel, and three times the mean square is 3x^2 + h^2(m^2 - 1).
+// Write x = y - h to share y = a + h*m. The constant h(2qh - c)
+// is already in the sum from prepare. Here c includes the scale.
+let centered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k m sum c q -> (
+    let h := stride b k / 2;
+    let y := weighted b (first b k) h m;
+    match q with
+      | 0 -> weighted b sum c y
+      | _ -> (
+        let w    := weighted b (node b 0 (c - 6 * q * h) 0) (3 * q) y;
+        let next := pair b 1 sum (pair b 3 y w);
+        weighted b next (q * h * h) (pair b 3 m m)
+      )
+  )
+
+// For an odd step d > 1 use y = E + d = a + after. The constant
+// from expanding c E + q T is d(qd - c), again folded by prepare.
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k m sum c q -> (
+    let a     := first b k;
+    let d     := stride b k;
+    let after := weighted b a d m;
+    let y     := pair b 1 a after;
+    match q with
+      | 0 -> weighted b sum c y
+      | _ -> (
+        let w    := weighted b (node b 0 (c - 2 * q * d) 0) q y;
+        let next := pair b 1 sum (pair b 3 y w);
+        weighted b next (0 - q) (pair b 3 a after)
+      )
+  )
+
 let add_axis : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k m sum -> (
     let c := load4 b (coefficients + 4 * k);
     let q := load4 b (squares + 4 * k);
     let j := partner b k (k + 1) q;
     match q with
-      | 0 when c = 0     -> sum
-      | _ when j < 65535 -> paired b k j q sum
+      | 0 when c = 0              -> sum
+      | _ when j < 65535          -> paired b k j q sum
+      | _ when stride b k % 2 = 0 -> centered b k m sum c q
+      | _ when 1 < stride b k     -> shifted b k m sum c q
       | _ -> (
-        let a := first b k;
-        let (e, after) := endpoints b k m a q;
-        let next := weighted b sum c e;
+        let a     := first b k;
+        let after := input b (load b (axis k + 2));
+        let e     := pair b 1 a (pair b 2 after (node b 0 1 0));
+        let next  := weighted b sum c e;
         match q with
           | 0 -> next
           | _ -> (
@@ -294,9 +320,9 @@ let {pub} find : bytes -> u32 -> u32 -> u32 :=
         match ready with
           | false -> 65535
           | true  -> (
-            let early := odd = 0;
-            let _     := prepare b 0 scale early;
-            total b 0 (node b 0 1 0) (node b 0 0 0) scale early
+            let early  := odd = 0;
+            let offset := prepare b 0 scale early;
+            total b 0 (node b 0 1 0) (node b 0 offset 0) scale early
           )
       )
   )

@@ -107,13 +107,15 @@ In [rising_sums.coda](modules/rising_sums.coda), one interval adds even powers a
 
 ## Runtime starts
 
-For affine sums over several axes, halve even coefficients up front when possible. Otherwise check the [reflection bound](../../../../coda/graph/reduction.md#reflected-indices) before halving a product (compare `near`, `far`, and `wide` in [field_actions.txt](field_actions.txt)).
+For affine sums over several axes, use integral midpoints for even steps and halve even coefficients up front on odd steps when possible. Otherwise check the [reflection bound](../../../../coda/graph/reduction.md#reflected-indices) before halving a product (compare `near`, `far`, and `wide` in [field_actions.txt](field_actions.txt)).
 
 Compare [quadratic_sums.coda](modules/quadratic_sums.coda) with its [closed forms](modules/quadratic_sums_closed.coda). The [shared division](../../../../coda/graph/reduction.md#squares-on-independent-axes) uses a common upper bound in `shifted` and a common start in `reverse`. Equal intervals cancel in `equal`. Check the bias in `opposite` and `weighted`, steps 2 and 3 in `steps`, and the inactive middle index in `passive`.
 
 For `near`, the estimate `6 * 63² * 23 * 62² = 2,105,443,368` fits. At starts 0 and bounds 63 the numerator for `far` reaches `2,183,942,250`. Keep separate sums for `far` and full-width `wide`. [Slot actions](slot_actions.txt) run small originals and check the largest domains on the closed code. [Step counts](remaining_steps.txt) include both fallbacks.
 
 With full-width bounds, `halved` sums `i(i + 1) - j(j + 1)` using the common upper bound. Removing the linear term in `j` in `uneven` forces separate sums. In `overflow` the combined endpoint coefficient `3(2³¹ - 1) + 1` wraps before halving. Check the most negative even coefficient in `linear` and the parity of `c + q d` at steps 2 and 3 in `stride_half`. None of the four eligible cases needs a signed shift.
+
+With steps 2 and 4, `middle` adds `i² + i - j² - j + 7`. Both linear coefficients are odd. Check the integral midpoints with odd starts and keep the bias outside the division. In `landing`, step 2 admits `2i² - 3i` and step 3 admits `j - j²`. Removing `+ j` in `unmatched` forces separate sums at the same bounds. Include a last step past the bound, an empty inner axis and a wrapping volume in [slot actions](slot_actions.txt).
 
 [variable_sums.coda](modules/variable_sums.coda) (args: starts, bounds, seed) matches [variable_sums_closed.coda](modules/variable_sums_closed.coda) on small intervals and unbounded finite differences at the lower endpoint on long intervals (including sign-bit crossings):
 

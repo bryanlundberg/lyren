@@ -47,10 +47,16 @@ For a nonempty axis with last point `l`, set `E = a + l`. Expanding the sum of `
 
 Let `r = 3` for a quadratic update and `r = 1` for an affine one. With `T = E² - a(l + d)` each axis contributes `A E + 2q T` to the sum before scaling by `V / (2r)`, where `A = r c + q d`. Choose the same division for all axes.
 
-- When all `A` are even, use `(A/2) E + q T` directly. Halving the wrapped signed word can change the exact half by a multiple of `2^31`. But `V E` is twice the sum of the index over the rectangle, so that difference vanishes modulo `2^32`. This needs no bound on the numerator. Keep `q` intact since doubling it first could lose a bit.
+- Cancel the two before emission if every odd-step axis has even `c + q`. On such axes `A` is even, so use `(A/2) E + q T`. Halving the wrapped signed word can change the exact half by a multiple of `2^31`. Since `V E` is twice the sum of the index over the rectangle, that difference vanishes modulo `2^32`. Keep `q` intact since doubling it first could lose a bit. Even steps always have an integral midpoint, so they impose no parity condition.
 - Otherwise halve the full product by signed shift only under the signed bound above. For squares reserve a factor of three and charge `2|q_k|(u_k - 1)²` alongside each linear term. Require `u_k - 1 ≤ 65535` before squaring. This proves the final numerator fits even when individual endpoint operations wrap.
 
-An empty axis makes the volume zero in either case. For squares divide by three by multiplying by `2863311531`, its inverse modulo `2^32`. With halved coefficients this can precede multiplication by the volume. Add the bias after division so a single product with `V` covers both the bias and the terms in the indices.
+For step `2h` the midpoint is `x = a + h(m - 1)`. The deviations from `x` sum to zero and three times the mean square is `3x² + h²(m² - 1)`. Use weights `w = r c` and `t = q` when cancelling the two, or double both for the signed shift. Writing `y = a + h m` gives
+
+`w x + t(3x² + h²(m² - 1)) = y(w - 6ht + 3ty) + th²m² + h(2ht - w)`.
+
+For odd `d > 1`, take `w,t` as the weights of `E,T` above. Use `u = a + d m` and `y = a + u` to get `w E + t T = y(w - 2dt + ty) - t a u + d(dt - w)`. In both expansions the final term is constant. Sum these constants across axes at compile time, keeping them inside the division.
+
+An empty axis makes the volume zero in either case. For squares divide by three by multiplying by `2863311531`, its inverse modulo `2^32`. With early cancellation this can precede multiplication by the volume. Add the source bias after division so a single product with `V` covers both the bias and the terms in the indices.
 
 At unit stride `T(a,n) = (a + n - 1)² - an`. Two axes with opposite coefficients of `T` and a common start or bound `z'` can share a product. With remaining endpoints `x,y`, their difference in `T` is `(x - y)(x + y + z' - 2)`. Their endpoint sums differ by `x - y`. Move the combined endpoint coefficient to the second axis and keep both lengths in the volume. See the [quadratic tests](../../tests/compiler/coda/graph/forward.md#runtime-starts).
 
