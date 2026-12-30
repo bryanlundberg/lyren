@@ -12,39 +12,34 @@ let operator_text : bytes -> bytes -> u32 -> u32 -> u32 :=
     let node    := split_at b root offset 0;
     let guarded := in_guard b root offset 0;
     match source_byte b offset with
-      | 37 -> (
-        let _ := put_text out "Integers have no %, since it would not say how the " 0;
-        let _ := put_text out "division rounds. Write mod" 0;
-        let _ := put_operands out b node " ";
-        let _ := put_text out " to round down, or rem" 0;
-        let _ := put_operands out b node " ";
-        put_text out " to round toward zero" 0
-      )
+      | 37 -> put_rounding out b node
+        "Integers have no %, since it would not say how the division rounds. Write mod "
+        " to round down, or rem "
       | 40 -> (
         let _ := put_text out "Integers have no / and no %. Write div or mod to " 0;
         put_text out "round down, or quot or rem to round toward zero" 0
       )
-      | 47 -> (
-        let _ := put_text out "Integers have no /, since it would not say how it " 0;
-        let _ := put_text out "rounds. Write div" 0;
-        let _ := put_operands out b node " ";
-        let _ := put_text out " to round down, or quot" 0;
-        let _ := put_operands out b node " ";
-        put_text out " to round toward zero" 0
-      )
-      | 33 -> (
-        let _ := put_text out "There is no !=. Write " 0;
-        put_equality out b node guarded true
-      )
-      | _  -> (
-        let _ := put_text out "There is no ==. Write " 0;
-        put_equality out b node guarded false
-      )
+      | 47 -> put_rounding out b node
+        "Integers have no /, since it would not say how it rounds. Write div "
+        " to round down, or quot "
+      | c  -> put_equality out b node guarded (c = 33)
+  )
+
+let put_rounding : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | out b node lead next -> (
+    let _ := put_text out lead 0;
+    let _ := put_sides out b node " ";
+    let _ := put_text out next 0;
+    let _ := put_sides out b node " ";
+    put_text out " to round toward zero" 0
   )
 
 // An equality is a condition in a guard. A value needs decide_bool to give a bool.
 let put_equality : bytes -> bytes -> u32 -> bool -> bool -> u32 :=
   | out b node guarded negated -> (
+    let _ := put_text out (match negated with
+      | true  -> "There is no !=. Write "
+      | false -> "There is no ==. Write ") 0;
     let _ := match guarded with
       | true  -> 0
       | false -> put_text out "decide_bool (" 0;
@@ -58,12 +53,6 @@ let put_equality : bytes -> bytes -> u32 -> bool -> bool -> u32 :=
     match guarded with
       | true  -> 0
       | false -> put_byte out 41
-  )
-
-let put_operands : bytes -> bytes -> u32 -> bytes -> u32 :=
-  | out b node between -> (
-    let _ := put_byte out 32;
-    put_sides out b node between
   )
 
 // Both sides of an infix expression, or x and y if one of them is too long to read or
@@ -208,21 +197,23 @@ let proof_text :
     match proves with
       | false -> 0
       | true  -> match in_guard b root offset 0 with
-        | true  -> (
-          let _ := put_text out ", and a guard may not fail. " 0;
-          put_text out "Test it in one before this" 0
-        )
+        | true  -> guard_failure out
         | false -> (
-          let _ := put_text out ". Test it in a guard" 0;
-          let _ := match named with
-            | true  -> guard_text out b text node kind limit ty
-            | false -> 0;
-          let _ := put_text out ". If the function should fail instead, " 0;
-          let _ := put_text out "write / fail " 0;
-          let _ := put_text out (open_failure kind) 0;
+          let slice := match kind with
+            | bounded_index -> guarded_slice b text root node held
+            | _             -> 0;
+          let _ := match slice with
+            | 0 -> ordinary_guard out b text node kind limit ty named
+            | _ -> slice_guard out b node slice;
+          let hint := ". If the function should fail instead, write / fail ";
+          let _    := put_text out hint 0;
+          let _    := put_text out (open_failure kind) 0;
           put_text out " behind the result type" 0
         )
   )
+
+let guard_failure : bytes -> u32 :=
+  | out -> put_text out ", and a guard may not fail. Test it in one before this" 0
 
 // The first bound of a range, which starts where the range does, or the node itself.
 let lower_bound : bytes -> u32 -> u32 :=
@@ -247,10 +238,7 @@ let range_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
       | true  -> "Nothing shows that this range ends within the elements"
       | false -> "Nothing shows that this range starts before its end") 0;
     match in_guard b root offset 0 with
-      | true  -> (
-        let _ := put_text out ", and a guard may not fail. " 0;
-        put_text out "Test it in one before this" 0
-      )
+      | true  -> guard_failure out
       | false -> (
         let _ := put_text out ". Test it in a guard. If the function should " 0;
         put_text out "fail instead, write / fail bounds behind the result type" 0
@@ -399,6 +387,69 @@ let name_from : bytes -> u32 -> u32 :=
         | _ when lex_name_end b before = before     -> i
         | _                                         -> name_from b before
     )
+
+// A predicate that takes the slice returns a bool. Its body supplies
+// no comparison at the read. Show one for a literal index on a name.
+let guarded_slice : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b text root index held -> match node_kind b index with
+    | 2 when short_operand b index -> match true with
+      | _ when part_is text held "bytes"      -> predicate_read b root index 0 0
+      | _ when part_starts text held "slice " -> predicate_read b root index 0 0
+      | _                                     -> 0
+    | _                            -> 0
+
+// Keep the guard of the innermost clause on the way to the index.
+let predicate_read : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node index guard steps -> (
+    let at    := node_start b index;
+    let parts := inner_parts b node at;
+    let (child, taken) := holding b parts at (steps + 1);
+    match child with
+      | 0 -> 0
+      | _ when node_kind b node = 13 ->
+        predicate_read b child index (sibling_before b parts child) taken
+      | _ when node_kind b node = tree_index ->
+        match first_child b child = index with
+          | true  -> predicate_name b guard parts
+          | false -> 0
+      | _                                    -> predicate_read b child index guard taken
+  )
+
+let predicate_name : bytes -> u32 -> u32 -> u32 :=
+  | b guard name -> match guard with
+    | 0 -> 0
+    | _ when node_kind b guard = tree_guard -> (
+      let call  := first_child b guard;
+      let input := right_side b call;
+      match true with
+        | _ when opposite (node_kind b call = tree_apply) -> 0
+        | _ when opposite (node_kind b name = tree_name)  -> 0
+        | _ when opposite (short_operand b name)          -> 0
+        | _ when input = 0                -> 0
+        | _ when 0 < next_sibling b input -> 0
+        | _ when same_text b input name   -> name
+        | _                               -> 0
+    )
+    | _                                     -> 0
+
+let slice_guard : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out b index slice -> (
+    let lead := ". A call returning bool gives no length bound. Write when ";
+    let _    := put_text out lead 0;
+    let _    := put_operand out b index true "";
+    let _    := put_text out " < slice.len " 0;
+    put_operand out b slice true ""
+  )
+
+let ordinary_guard :
+  bytes -> bytes -> bytes -> u32 -> proof_kind -> (u32, u32) -> (u32, u32) -> bool ->
+    u32 :=
+  | out b text node kind limit ty named -> (
+    let _ := put_text out ". Test it in a guard" 0;
+    match named with
+      | true  -> guard_text out b text node kind limit ty
+      | false -> 0
+  )
 
 // A guard that proves the place. An index of a signed type could be negative, so none
 // is short enough for it.
