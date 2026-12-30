@@ -133,6 +133,18 @@ let construction : bytes -> u32 -> u32 -> u32 :=
     )
     | _ -> 0
 
+// Earlier steps may pause or fail before there is an owner to
+// transfer. Only the final expression can give the body its value.
+let final_construction : bytes -> u32 -> u32 -> u32 :=
+  | b body owner -> (
+    let place := input_place b body;
+    let tail  := match node_detail b place with
+      | 0 when node_kind b place = tree_sequence ->
+        last_sibling b (first_child b place)
+      | _                                        -> body;
+    construction b tail owner
+  )
+
 // A single clause that returns a fresh construction transfers its
 // cleanup to the caller. Treat calls of that function as constructions.
 // A higher-order use has no such site and fails check_owner_sites.
@@ -163,14 +175,7 @@ let returns_owner : bytes -> u32 -> u32 -> bool -> bool :=
         let pats   := first_child b clause;
         let result := given_type b (next_sibling b (first_child b arrow)) 0;
         let body   := last_sibling b pats;
-        // Earlier steps may pause or fail before there is an owner to
-        // transfer. Only the final expression can give this call its value.
-        let place := input_place b body;
-        let tail  := match node_detail b place with
-          | 0 when node_kind b place = tree_sequence ->
-            last_sibling b (first_child b place)
-          | _                                        -> body;
-        let value := construction b tail owner;
+        let value  := final_construction b body owner;
         match true with
           | _ when arrow = 0 -> false
           | _ when opposite (same_owner b result owner)    -> false
@@ -224,15 +229,25 @@ let plan_arm_constructions : bytes -> u32 -> u32 -> u32 :=
 // A temporary may go directly to drop or to a function that owns it.
 let plan_explicit : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b unit call name owner nominal -> (
-    let head  := first_child b call;
-    let arg   := next_sibling b head;
-    let value := construction b arg owner;
+    let head := first_child b call;
+    let arg  := next_sibling b head;
+    // Only a fresh result belongs to a future (word 20) here. A local
+    // would be a capture, with cleanup even before the first poll.
+    let delayed := match node_kind b head with
+      | 1 when nominal -> denoted_word b head = 20
+      | _              -> false;
+    let value := match delayed with
+      | true  -> final_construction b arg owner
+      | false -> construction b arg owner;
     match value with
       | 0 -> 0
       | _ -> (
-        let action := match node_kind b head = tree_select with
+        let target := match node_kind b head = tree_select with
           | true  -> counted_target b head arg
           | false -> cleanup_target b unit call name nominal;
+        let action := match target with
+          | 0 when delayed -> cleanup_holder
+          | _              -> target;
         match action with
           | 0 -> 0
           | _ -> (
