@@ -441,7 +441,7 @@ let add_files : surroundings -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
       let next   := line_end lines i + 1;
       let owner  := column lines i;
       let module := column lines (stop lines i + 1);
-      match find_module around owner module with
+      match find_module exact_path around owner module with
         | no_module -> add_files around files lines next rows count
         | two_files (first, second, source) -> (
           let _ := refuse_twice first second source;
@@ -475,11 +475,17 @@ let package_folder := (
   | no_folder
 )
 
+// The S0 linker supplies a literal path. A full import gives names instead.
+let module_spelling := (
+  | exact_path
+  | import_names
+)
+
 // The module text is in the file text.lyr or in text/text.lyr. A module with
 // variants has neither, since a target of a build chooses one. But a file that is in
 // a variant takes the others from there.
-let find_module : surroundings -> u32 -> u32 -> found_module :=
-  | around owner module -> (
+let find_module : module_spelling -> surroundings -> u32 -> u32 -> found_module :=
+  | spelling around owner module -> (
     let surroundings (dir, owners, front, _) := around;
     let key    := cat (literal "member\t") owner (literal "\t");
     let folder := match dir with
@@ -490,7 +496,9 @@ let find_module : surroundings -> u32 -> u32 -> found_module :=
       | _                                             -> in_folder 0;
     let chosen := find_variant dir folder (variant_in around owner) module;
     match chosen with
-      | no_module -> read_text dir folder module
+      | no_module -> match spelling with
+        | exact_path   -> read_text  dir folder module
+        | import_names -> read_names dir folder module
       | _         -> chosen
   )
 
@@ -516,12 +524,17 @@ let read_text : u32 -> package_folder -> u32 -> found_module :=
       let nested := cat module (literal "/") (append (basename module) suffix);
       let flat   := read_module dir folder (append module suffix);
       let inner  := read_module dir folder nested;
-      match flat with
-        | module_file (first, _, _) -> match inner with
-          | module_file (second, _, source) -> two_files (first, second, source)
-          | _                               -> flat
-        | _                         -> inner
+      combine_files flat inner
     )
+
+let combine_files : found_module -> found_module -> found_module :=
+  | earlier later -> match earlier with
+    | no_module           -> later
+    | two_files (_, _, _) -> earlier
+    | module_file (first, _, _) -> match later with
+      | no_module -> earlier
+      | module_file (second, _, source) -> two_files (first, second, source)
+      | two_files (_, _, _)             -> later
 
 // The installed library overlays the full packages on std/next. Keep the
 // same priority as moving_module in the workspace. In particular cmp.lyr
@@ -566,7 +579,17 @@ let folder_of : bytes -> bytes -> u32 -> package_folder :=
 
 let read_module : u32 -> package_folder -> u32 -> found_module :=
   | dir folder leaf -> (
-    let (shown, path) := match folder with
+    let (shown, path) := module_location dir folder leaf;
+    let source := match path with
+      | 0 -> 0
+      | _ -> optional path;
+    match source with
+      | 0 -> no_module
+      | _ -> module_file (shown, leaf, source)
+  )
+
+let module_location : u32 -> package_folder -> u32 -> (u32, u32) :=
+  | dir folder leaf -> match folder with
       | no_folder -> (0, 0)
       | in_folder front -> (
         let shown := append front leaf;
@@ -575,14 +598,7 @@ let read_module : u32 -> package_folder -> u32 -> found_module :=
       | in_scope front  -> (
         let scope := cat dir (literal "/") (append front (literal "x"));
         (append front leaf, path_in_scope scope (slice leaf 2 (length leaf)))
-      );
-    let source := match path with
-      | 0 -> 0
-      | _ -> optional path;
-    match source with
-      | 0 -> no_module
-      | _ -> module_file (shown, leaf, source)
-  )
+      )
 
 let count_lines : u32 -> u32 :=
   | h -> line_feeds (buffer h) 0 (length h) 0

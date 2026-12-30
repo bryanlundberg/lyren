@@ -1,0 +1,99 @@
+// Invert the common spellings from write_name in unit.lyr. There is no
+// directory listing operation in the driver. Probe only names that map back
+// to the requested component. Never give a keyword to a generated header.
+let read_names : u32 -> package_folder -> u32 -> found_module :=
+  | dir folder path -> match folder with
+    | no_folder -> no_module
+    | _         -> name_parts dir folder path 0 0 no_module
+
+// Walk only directories that exist, so absent alternatives do not multiply
+// across components. The prefix includes its final slash.
+let name_parts :
+  u32 -> package_folder -> u32 -> u32 -> u32 -> found_module -> found_module :=
+  | dir folder path start prefix seen -> (
+    let b    := buffer path;
+    let end  := component_end b start;
+    let part := slice path start end;
+    match end - start with
+      | 0 -> seen
+      | _ when reserved b start (end - start) -> seen
+      | _ -> (
+        let place := spelling_place (dir, folder, path, end, prefix);
+        let exact := try_part place part seen;
+        let alt   := dash_part part;
+        let more  := try_part place alt exact;
+        let bare  := bare_part part;
+        match bare with
+          | 0 -> more
+          | _ -> (
+            let hit := try_part place bare more;
+            try_part place (dash_part bare) hit
+          )
+      )
+  )
+
+let spelling_place := new (u32, package_folder, u32, u32, u32)
+
+let try_part : spelling_place -> u32 -> found_module -> found_module :=
+  | (spelling_place (dir, folder, path, end, prefix)) part seen -> match part with
+    | 0 -> seen
+    | _ -> match seen with
+      | two_files (_, _, _) -> seen
+      | _ -> (
+        let here := append prefix part;
+        match end = length path with
+          | true  -> combine_files seen (read_text dir folder here)
+          | false -> descend_part dir folder path end here seen
+      )
+
+let descend_part :
+  u32 -> package_folder -> u32 -> u32 -> u32 -> found_module -> found_module :=
+  | dir folder path end here seen -> (
+    let next := append here (literal "/");
+    let (_, parent) := module_location dir folder next;
+    match parent with
+      | 0 -> seen
+      | _ -> match path_status parent with
+        | present_path -> name_parts dir folder path (end + 1) next seen
+        | _            -> seen
+  )
+
+// Remove an underscore only when the forward mapping would put it back.
+// This includes a leading decimal digit or mark and a trailing keyword escape.
+let bare_part : u32 -> u32 :=
+  | part -> (
+    let n := length part;
+    let b := buffer part;
+    match n with
+      | 1 -> 0
+      | _ when get (b, 0) = 95     -> (
+        let tail := slice part 1 n;
+        match same (module_names tail) part with
+          | true  -> tail
+          | false -> 0
+      )
+      | _ when get (b, n - 1) = 95 -> match reserved b 0 (n - 1) with
+        | true  -> slice part 0 (n - 1)
+        | false -> 0
+      | _                          -> 0
+  )
+
+// A dash and an underscore have the same spelling in a module name. Keep
+// the literal spelling first for a stable E59 when both files exist.
+let dash_part : u32 -> u32 :=
+  | part -> (
+    let b := buffer part;
+    match dash_underscores b 0 with
+      | 0 -> 0
+      | _ -> record_bytes b 0 (length part)
+  )
+
+let dash_underscores : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0  -> 0
+    | 95 -> (
+      let _ := put (b, i, 45);
+      let _ := dash_underscores b (i + 1);
+      1
+    )
+    | _  -> dash_underscores b (i + 1)

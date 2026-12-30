@@ -89,6 +89,22 @@ same names with the same types. A build with two files for one module stops with
 an import finds both `text.lyr` and `text/text.lyr` in the same directory.
 The second file in that case is `text/text.lyr`.
 
+In the [full dialect](next.md#modules-and-files), an import uses the names
+derived from the path. For each directory and the file, the driver tries
+the literal spelling and these alternatives:
+
+- A keyword takes a trailing underscore. `env.match_` finds `match.lyr`.
+  A literal `env.match` is an error in the import.
+- An initial digit or combining mark takes a leading underscore.
+  `env._2nd` finds `2nd.lyr`.
+- A dash becomes an underscore. `env.my_lib` finds `my-lib.lyr`. If
+  `my_lib.lyr` also exists, the import gives E59.
+
+The driver tries all underscores in a component as dashes together, including
+after removing a leading escape. It does not enumerate mixtures of dashes
+and underscores or arbitrary punctuation. Name those files explicitly in
+the [command](next.md#modules-and-files).
+
 The installed standard library combines two source roots. As in a workspace,
 a module from `std/next` takes precedence over a separate library package.
 For example, `env.std.cmp` loads the installed `cmp.lyr`, even though the

@@ -32,7 +32,8 @@ relative to `lyren/build/`.
    `plans.lyr`, `optimize.lyr`, `workspace.lyr`, `single.lyr`,
    `cli/pool.lyr`, `lint_tasks.lyr`, `lint_groups.lyr`, `rules.lyr`
 6. `packages.lyr`, `toolchain.lyr`, `cli/runtime.lyr`, `cli/editor.lyr`,
-   `cli/unit.lyr`, `cli/links.lyr`, `cli/named.lyr`, `cli/joined.lyr`, `cli/next.lyr`,
+   `cli/unit.lyr`, `cli/spellings.lyr`, `cli/links.lyr`,
+   `cli/named.lyr`, `cli/joined.lyr`, `cli/next.lyr`,
    `cli/proofs.lyr`, `cli/kept.lyr`, `cli/program.lyr`, `cli/lanes.lyr`, `cli/steps.lyr`,
    `cli/profile.lyr`, `syntax/reorder.lyr`, `syntax/names.lyr`, the lint, fmt, docs
    and fuzz command modules,
