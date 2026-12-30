@@ -36,6 +36,30 @@ uses an earlier write. In `ahead`, fusion would read the next word
 before it was written. The trapping `overflow` case must still trap
 at the same step. Suite 52 also checks these [instruction counts](../../tests/compiler/coda/graph/remaining_steps.txt).
 
+## When to keep a map separate
+
+The [target profiles](vectors.md#target-profiles) use `plan` in place of
+`fuse`. Both require the same legality proof. Counting down still favors
+fusion so that `hoist` can replace a pair of reductions with the
+[integer formula](reduction.md#two-accumulators-and-products).
+
+For a constant trip count from zero up to 65,535, consider a map with a
+single header input next to a loop with carried state. Combining the two
+can lose SIMD. Estimate the map work W in units of six bytes of body code,
+up to 512 units. Discount two operations for common addresses and forwarding
+if fused. A separate vector map pays 16 units of setup, three units of
+control per group, and a scalar tail. The other loop costs the same either
+way. Keep the map separate only when its [cost](tiles.lyr) wins strictly
+and the [loop vectorizer](abreast.lyr) recognizes it. This is a local
+estimate. The writer still checks capacity and generates the usual guards.
+
+For example, `mapped` in [scheduling.coda](../../tests/compiler/coda/graph/modules/scheduling.coda)
+updates words before summing them. `report fuse` joins the loops.
+`report plan vec_wasm` leaves the update in lanes and the sum scalar.
+In [siblings.coda](../../tests/compiler/coda/graph/modules/siblings.coda),
+`plan inputs share loads hoist` still combines the two reductions of
+`totals` and removes the long loop.
+
 ## Replay
 
 With the tools from [Try it](../README.md#try-it) and the same shell,

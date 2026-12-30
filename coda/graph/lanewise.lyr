@@ -29,6 +29,10 @@ let env.package.graph.fast
 
 let env.package.graph.abreast
 
+let env.package.graph.affine
+
+let env.package.graph.tiles
+
 // The stores of a round wait for its next load or for its end, so that one test can ask for
 // a NaN in all that they write, see vectors.md. Four bytes for each: address and vector.
 let waiting_count := abreast.table_end
@@ -54,13 +58,14 @@ let each_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b found k first -> match k with
     | _ when k = found -> 0
     | _ -> (
-      let h := cells.load b (ahead.rows + 2 * k);
-      let _ := fast.begin_moves b k;
-      let _ := abreast.looks b h (places.block_room + k + 1);
-      let _ := ask_rounds  b h first;
-      let _ := ask_streams b h first;
-      let _ := head b h first;
-      let _ := turn b h first;
+      let h      := cells.load b (ahead.rows + 2 * k);
+      let _      := fast.begin_moves b k;
+      let _      := abreast.looks b h (places.block_room + k + 1);
+      let copies := factor b h;
+      let _      := ask_rounds  b h first;
+      let _      := ask_streams b h first;
+      let _      := head b h first copies;
+      let _      := turn b h first copies;
       each_loop b found (k + 1) (first + 4)
     )
 
@@ -192,45 +197,122 @@ let shape_of : u32 -> u32 :=
 let lanes : bytes -> u32 :=
   | b -> 16 / cells.load b abreast.width
 
-let head : bytes -> u32 -> u32 -> u32 :=
-  | b h first -> (
+// Keep the portable writer for unknown lengths, alias tests or large
+// bodies. Two small blocks leave ample room in the 2048-value reserve
+// even with four copies. Charge streams, carried inputs and temporaries
+// against the target budget. These estimates never discharge a guard.
+let factor : bytes -> u32 -> u32 :=
+  | b h -> match stand.marked_loops b with
+    | 5 -> 1
+    | target -> (
+      let latch  := cells.load b even.latch;
+      let size   := flow.ending b latch - flow.start b latch;
+      let inputs := fast.inputs_of b h;
+      match true with
+        | _ when 0 < cells.load b abreast.test_count -> 1
+        | _ when 2 < inputs -> 1
+        | _ when 96 < size  -> 1
+        | _ when 96 < flow.ending b h - flow.start b h -> 1
+        | _ -> (
+          let work  := size / 6;
+          let live  := inputs + cells.load b abreast.stream_count + work / 2;
+          let n     := length b h;
+          let width := lanes b;
+          match target with
+            | 37 -> tiles.copies n width work live 20 2
+            | 38 -> tiles.copies n width work live 10 2
+            | _  -> tiles.copies n width work live 20 4
+        )
+    )
+
+// Substitute only the initial edge. An upper bound would overestimate
+// the benefit for a short loop with a dynamic limit.
+let length : bytes -> u32 -> u32 :=
+  | b h -> (
+    let edge := affine.entry b h (rings.way_in b h);
+    let (a, _, lo) := match cells.load b even.from with
+      | v when v = even.nothing -> (0, 0, 0)
+      | v -> affine.form b v |> affine.incoming b edge;
+    let (c, _, hi) := cells.load b even.to |> affine.form b |> affine.incoming b edge;
+    match true with
+      | _ when 0 < a + c       -> 0
+      | _ when hi < lo         -> 0
+      | _ when 65535 < hi - lo -> 0
+      | _                      -> hi - lo
+  )
+
+let head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first copies -> (
     // The addresses of the first round no longer stand for this round.
     let _    := rings.clear_values b fast.moved 2;
     let _    := fast.open_like b h;
     let left := rounds b;
-    let some := annex.pair b 16 (annex.number b (lanes b - 1)) left;
+    let some := annex.pair b 16 (annex.number b (lanes b * copies - 1)) left;
     let _    := fast.back_or b h some;
     annex.edge_alone b (first + 3)
   )
 
-let turn : bytes -> u32 -> u32 -> u32 :=
-  | b h first -> (
-    let n     := cells.load b even.latch;
-    let list  := flow.start b n;
-    let v     := flow.first_value b h;
-    let count := fast.inputs_of b h;
-    let _     := annex.put_cell b 0;
-    let _     := cells.store b waiting_count 0;
-    let _     := each_step b (code.after_list b list) (flow.first_value b n);
-    let _     := write_waiting b;
-    let _     := each_next b v count;
-    let _     := annex.put_cell b 23;
-    fast.edge b (first + 2) v count
+let turn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first copies -> (
+    let _ := annex.put_cell b 0;
+    let _ := cells.store b waiting_count 0;
+    let _ := groups b (cells.load b even.latch) 0 copies;
+    let _ := each_next b (flow.first_value b h) (fast.inputs_of b h) (copies * lanes b);
+    let _ := annex.put_cell b 23;
+    fast.edge b (first + 2) (flow.first_value b h) (fast.inputs_of b h)
   )
 
-let each_next : bytes -> u32 -> u32 -> u32 :=
-  | b v left -> match left with
+// Finish a vector's stores before the next vector loads. Every stream
+// advances by its element size, so the next vector starts 16 bytes on.
+// Keep one base per stream to avoid a chain of dependent increments.
+let groups : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n k copies -> (
+    let start := flow.start b n |> code.after_list b;
+    let _     := each_step b start (flow.first_value b n);
+    let _     := write_waiting b;
+    match k + 1 = copies with
+      | true  -> match k with
+        | 0 -> 0
+        | _ -> offsets b 0 0
+      | false -> (
+        let _ := offsets b 0 (k + 1);
+        groups b n (k + 1) copies
+      )
+  )
+
+// The first access number is dead after pairing. Save the first
+// address there, then restore it before advancing the header inputs
+// since an address can itself be a carried pointer.
+let offsets : bytes -> u32 -> u32 -> u32 :=
+  | b i k -> match i = cells.load b abreast.stream_count with
+    | true  -> 0
+    | false -> (
+      let row := abreast.stream i;
+      let v   := cells.load b row;
+      let _   := match k with
+        | 1 -> cells.store b (row + 2) (fast.now b v)
+        | _ -> 0;
+      let base := cells.load b (row + 2);
+      let x    := match k with
+        | 0 -> base
+        | _ -> annex.pair b 1 base (annex.number b (16 * k));
+      let _ := fast.move b v x;
+      offsets b (i + 1) k
+    )
+
+let each_next : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v left width -> match left with
     | 0 -> 0
     | _ -> (
       let _ := match even.change_of b v 0 with
         | even.by n -> match n with
           | 0 -> 0
           | _ -> (
-            let gain := annex.number b (n * lanes b);
+            let gain := annex.number b (n * width);
             annex.pair b 1 (fast.now b v) gain |> fast.move b v
           )
         | _         -> 0;
-      each_next b (v + 1) (left - 1)
+      each_next b (v + 1) (left - 1) width
     )
 
 let each_step : bytes -> u32 -> u32 -> u32 :=

@@ -47,3 +47,37 @@ let gcd : u32 -> u32 -> u32 :=
   | x y -> match y with
     | 0 -> x
     | _ -> gcd y (x % y)
+
+// Compare an independent map followed by a scalar recurrence with the
+// same map in its scalar body. Allow two operations for forwarding and
+// common addresses. The recurrence and its control cost cancel out.
+// The caller bounds both the trip count and the size of the map.
+let {pub} keep_map : u32 -> u32 -> bool :=
+  | n work -> match work < 3 with
+    | true  -> false
+    | false -> 16 + (n / 4 + n % 4) * (work + 3) < n * (work - 2)
+
+// Each group still performs each vector operation, in order. Only the
+// loop test and back edge are shared. Price a scalar remainder in full
+// and charge half the body per copy for code size. Ties keep less code.
+// n <= 65535, work <= 16, lanes in {2,4}, budget <= 32.
+let {pub} copies : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | n lanes work live budget cap -> (
+    let pair := better n lanes work live budget 1 2;
+    match cap with
+      | 2 -> pair
+      | _ -> better n lanes work live budget pair 4
+  )
+
+let better : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | n lanes work live budget old k -> match true with
+    | _ when budget < live * k -> old
+    | _ when price n lanes work k < price n lanes work old -> k
+    | _                                                    -> old
+
+let price : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | n lanes work k -> (
+    let width := lanes * k;
+    let tail  := n % width;
+    n / width * (k * work + 3) + tail * (work + 3) + (k - 1) * ((work + 1) / 2)
+  )

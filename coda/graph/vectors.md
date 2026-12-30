@@ -376,7 +376,7 @@ the loop.
 
 No lane reads or writes what its round did not. This pass and the next one are not among those
 of `all`, since [some lowerers](#the-other-tools) refuse vectors. A producer that knows better writes
-`all lanes` or `bare lanes`, as `lyr` does for x86-64 and aarch64 and for components.
+`all lanes` or `bare lanes`, optionally with a [profile](#target-profiles).
 
 When [copying a loop](fast.lyr), `ahead`, `abreast` and `across` give new numbers
 only to its own inputs and results. The next loop can read those same values from
@@ -386,6 +386,46 @@ the next block in module order bounds each slice. At the last block the function
 value count does. The [lane analysis](alike.lyr) uses the same slices for its kinds.
 The vector loop must also forget addresses computed for the first round before
 writing code that will run on every round.
+
+### Target profiles
+
+Append a target to `all lanes` or `bare lanes`. The request expands to
+[plan](fusion.md#when-to-keep-a-map-separate) and a target pass in place
+of `fuse` and `abreast`. Each has a distinct word and number so a resumed
+request and a [memo](memo.md) retain the choice. The original lists still
+use one vector per test. These profiles only change CPU and Wasm code.
+
+| Target | Pass | Pressure budget | Maximum vectors per test |
+| --- | --- | ---: | ---: |
+| `aarch64` | `vec_a64` | 20 | 2 |
+| `x64` | `vec_x64` | 10 | 2 |
+| `wasm` | `vec_wasm` | 20 | 4 |
+
+The [native program builder](../../lyren/cli/program.lyr) requests
+`bare lanes aarch64` for macOS and `all lanes x64` for Linux on x86-64.
+The Wasm profile is explicit. All keep 128-bit vectors. Four i32 or two
+f64 lanes form a vector. On a 64-word in-place multiply, two vectors
+per test reduced time on an M4 Max. Four did better in V8.
+
+The [writer](lanewise.lyr) prices copies only for a known initial count
+up to 65,535, at most two header inputs, both blocks at most 96 bytes
+each and no alias tests. It estimates pressure per copy from the input
+and stream counts plus half the body size in six-byte units. The budgets
+are heuristic. The [cost comparison](tiles.lyr) counts vector work,
+shared loop control, the full scalar remainder and a code size penalty.
+A tie favors fewer copies. The full group must fit at run time.
+
+The addresses in each stream advance by one element per lane. Form
+each address from the first vector's address plus 16 bytes per copy.
+Flush all stores before each new group of loads, including when the
+address is a carried pointer. Advance the original loop inputs by the
+total lanes covered. The old scalar loop executes any remainder.
+
+[Suite 52](../../tests/compiler/coda/graph/forwarding.txt) compares
+`all lanes wasm` on [scheduling.coda](../../tests/compiler/coda/graph/modules/scheduling.coda)
+to the [expected graph](../../tests/compiler/coda/graph/modules/scheduling_less.coda).
+`update` takes four vectors per test. `walk` takes two and finishes three
+scalar rounds. `vary` keeps a single vector for its dynamic count.
 
 ### Loops around others
 

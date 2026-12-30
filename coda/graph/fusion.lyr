@@ -24,6 +24,8 @@ let env.package.graph.analyses
 
 let env.package.graph.tiles
 
+let env.package.graph.abreast
+
 let env.package.graph.number.(misses)
 
 let env.package.graph.graft.(number_of, set_number)
@@ -32,22 +34,22 @@ let env.package.graph.pen.(cell)
 
 let accesses := analyses.scratch
 
-let {pub} function : bytes -> u32 -> u32 -> u32 :=
-  | b reached count -> match true with
+let {pub} function : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b reached count choose -> match true with
     | _ when reached < 6                 -> 0
     | _ when get (b, places.threads) = 1 -> 0
     | _ when rings.find b reached count < 2 -> 0
-    | _                                     -> seek b reached 1
+    | _                                     -> seek b choose reached 1
 
-let seek : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
+let seek : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b choose reached k -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let h := flow.nth b reached k;
       match header b h with
-        | 0    -> seek b reached (k + 1)
-        | step -> match pair b h step with
-          | 0 -> seek b reached (k + 1)
+        | 0    -> seek b choose reached (k + 1)
+        | step -> match pair b choose h step with
+          | 0 -> seek b choose reached (k + 1)
           | _ -> 1
     )
 
@@ -129,8 +131,8 @@ let test : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                            -> 0
   )
 
-let pair : bytes -> u32 -> u32 -> u32 :=
-  | b h op -> (
+let pair : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b choose h op -> (
     let next := load b (out b h);
     let end  := flow.ending b next;
     match rings.way_in b h with
@@ -140,16 +142,16 @@ let pair : bytes -> u32 -> u32 -> u32 :=
         match true with
           | _ when misses (load b entry = 23) -> 0
           | _ when rings.is_header b next     ->
-            check b h op (entry + 2) next (out b h)
+            check b choose h op (entry + 2) next (out b h)
           | _ when 0 < load b (flow.start b next) -> 0
           | _ when misses (only b next)           -> 0
           | _ when misses (load b end = 23)       -> 0
-          | _ -> check b h op (entry + 2) next (end + 2)
+          | _ -> check b choose h op (entry + 2) next (end + 2)
       )
   )
 
-let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h op first via second -> (
+let check : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b choose h op first via second -> (
     let g := load b second;
     match true with
       | _ when h = g -> 0
@@ -170,9 +172,38 @@ let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             match true with
               | _ when misses (safe b h h memory) -> 0
               | _ when misses (safe b h g memory) -> 0
+              | _ when separate b choose h g op x -> 0
               | _                                 -> combine b h g via second x y op
           )
       )
+  )
+
+// An accumulator can keep the fused loop scalar. Price the map only
+// after the legality checks, using the same recognizer as its writer.
+// Countdowns stay together so hoist can recognize paired closed forms.
+let separate : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b choose h g op x -> match choose with
+    | false -> false
+    | true  -> match true with
+      | _ when op = 2 -> false
+      | _ when load4 b places.memory = 65536 -> false
+      | _ when misses (literal b x 0)        -> false
+      | _ when misses (bounded b h op)       -> false
+      | _ when load b (flow.start b h) = 1 -> match load b (flow.start b g) with
+        | 1 -> false
+        | _ -> map_wins b h (h + 1)
+      | _ when load b (flow.start b g) = 1 -> map_wins b g (h + 1)
+      | _                                  -> false
+
+let map_wins : bytes -> u32 -> u32 -> bool :=
+  | b h stamp -> (
+    let n    := stand.word_of b (limit b h);
+    let work := (back b h - begin b (body b h)) / 6;
+    match true with
+      | _ when 65535 < n  -> false
+      | _ when 512 < work -> false
+      | _ when misses (tiles.keep_map n work) -> false
+      | _                                     -> abreast.looks b h stamp
   )
 
 // An intervening block can only repeat the initial literal.
