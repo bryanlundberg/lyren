@@ -8,7 +8,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.analyses
 
-let env.package.graph.cells.(load, load4, store, store4)
+let env.package.graph.cells.(clear, load, load4, store, store4)
 
 let env.package.graph.code
 
@@ -26,14 +26,15 @@ let env.package.graph.stand
 
 // The first four cells hold the next temporary, remaining visits,
 // final result and axis count. Each axis holds its index, bound
-// and a cached triangular sum shared by all uses of that index.
+// and its first five power sums. Nine 16-byte rows end at +152.
+// The 64 pending factors end at +412, below the first temporary.
 // Values 0..127 name the original function. Each temporary occupies
 // eight bytes, including a slot for the value number at emission.
 // Even the row for 319 ends within the 3064 scratch bytes.
 let plan := analyses.scratch
 
 let axis : u32 -> u32 :=
-  | k -> 6 * k + plan + 8
+  | k -> 16 * k + plan + 8
 
 let row : u32 -> u32 :=
   | v -> 8 * v + plan + 56
@@ -62,6 +63,7 @@ let {pub} find : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when misses (plain b (code.after_list b (flow.start b 0)) at) -> false
         | _ -> (
           let _ := store b (plan + 6) (count / 2 - 1);
+          let _ := clear b (axis 0) (axis 9);
           header b (at + 2) 0 0
         )
     )
@@ -118,7 +120,6 @@ let header : bytes -> u32 -> u32 -> u32 -> bool :=
               | true  -> (
                 let first := at + 10;
                 let _     := store4 b (axis k) (i + 65536 * n);
-                let _     := store b (axis k + 4) 0;
                 edges b h parent k first (code.after_edge b first) (load b (at + 6))
               )
           )
@@ -228,15 +229,16 @@ let triangle : bytes -> u32 -> bool -> u32 :=
       | false -> pair b 3 (pair b 12 n one) (pair b 9 last one)
   )
 
-// Multiply by the trip counts of dimensions independent of a term.
-let repeat : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b mask k v -> match mask with
+// Multiply by each included power sum, or by the trip count at degree zero.
+let repeat : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mask k powers v -> match mask with
     | 0 -> v
     | _ -> (
       let next := match mask % 2 with
         | 0 -> v
-        | _ -> input b (load b (axis k + 2)) |> pair b 3 v;
-      repeat b (mask / 2) (k + 1) next
+        | _ when powers % 8 = 0 -> input b (load b (axis k + 2)) |> pair b 3 v
+        | _                     -> moment b k (powers % 8) |> pair b 3 v;
+      repeat b (mask / 2) (k + 1) (powers / 8) next
     )
 
 // A dense row-major index visits 0..volume-1 exactly once. This shortcut
@@ -281,6 +283,8 @@ let other_side : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A term carries the mask of its axes and its sum over just those
 // axes. Addition extends both sums to their union. A product of
 // terms with disjoint axes factors into the product of their sums.
+// On overlap, record the need to expand at axis 8. Still collect the
+// union of all axes, so entirely unused dimensions multiply only once.
 // Mask 65535 rejects unsupported terms, including carried sums.
 // Bound visits even for a shared expression with many paths.
 let term : bytes -> u32 -> (u32, u32) :=
@@ -291,42 +295,142 @@ let term : bytes -> u32 -> (u32, u32) :=
       let d := stand.definition b v;
       match true with
         | _ when v < flow.first_value b 1 -> (0, input b v)
-        | _ when d = 0        -> coordinate b v 0
+        | _ when d = 0 -> match coordinate b v 0 with
+          | 65535 -> (65535, 0)
+          | k     -> (number.power k, moment b k 1)
         | _ when load b d = 0 -> (0, input b v)
         | _ when 3 < load b d -> (65535, 0)
         | _ -> (
           let (a, x) := term b (load b (d + 2));
           let (c, y) := term b (load b (d + 4));
           let both := number.common a c;
+          let used := a + c - both;
           match load b d with
-            | _ when a = 65535 -> (65535, 0)
-            | _ when c = 65535 -> (65535, 0)
-            | 3 when 0 < both  -> (65535, 0)
-            | 3                -> (a + c, pair b 3 x y)
+            | _ when a = 65535           -> (65535, 0)
+            | _ when c = 65535           -> (65535, 0)
+            | _ when 0 < load b (axis 8) -> (used,  0)
+            | 3 when 0 < both -> (
+              let _ := store b (axis 8) 1;
+              (used, 0)
+            )
+            | 3  -> (used, pair b 3 x y)
             | op -> (
-              let u := repeat b (c - both) 0 x;
-              let w := repeat b (a - both) 0 y;
-              (a + c - both, pair b op u w)
+              let u := repeat b (c - both) 0 0 x;
+              let w := repeat b (a - both) 0 0 y;
+              (used, pair b op u w)
             )
         )
     )
 
-let coordinate : bytes -> u32 -> u32 -> (u32, u32) :=
+let coordinate : bytes -> u32 -> u32 -> u32 :=
   | b v k -> match k with
-    | _ when k = load b (plan + 6) -> (65535, 0)
-    | _ when load b (axis k) = v   -> (
-      let sum := match load b (axis k + 4) with
-        | 0 -> (
-          let n := load b (axis k + 2);
-          let (_, upper) := expression_bits.of_value b n;
-          let t := triangle b (input b n) (upper < 65537);
-          let _ := store b (axis k + 4) t;
-          t
-        )
-        | t -> t;
-      (number.power k, sum)
-    )
+    | _ when k = load b (plan + 6) -> 65535
+    | _ when load b (axis k) = v   -> k
     | _                            -> coordinate b v (k + 1)
+
+// Sum x^degree for 0 <= x < n in the word ring. The triangular
+// number is T = n(n-1)/2. The remaining denominators 3 and 15 are
+// odd, so division is multiplication by an inverse, also after wrap.
+// Axis 8 represents one complete, proved dense enumeration.
+let moment : bytes -> u32 -> u32 -> u32 :=
+  | b k degree -> (
+    let p := axis k + 2 + 2 * degree;
+    match load b p with
+      | 0 -> (
+        let bound := load b (axis k + 2);
+        let n     := match k with
+          | 8 -> bound
+          | _ -> input b bound;
+        let t := match degree with
+          | 1 -> 0
+          | _ -> moment b k 1;
+        let result := match degree with
+          | 1 when k = 8 -> triangle b n true
+          | 1 -> (
+            let (_, upper) := expression_bits.of_value b bound;
+            triangle b n (upper < 65537)
+          )
+          | 3 -> pair b 3 t t
+          | 5 -> (
+            let a    := pair b 3 t (node b 0 4 0);
+            let c    := pair b 2 a (node b 0 1 0);
+            let cube := moment b k 3;
+            pair b 3 cube (pair b 3 c (node b 0 2863311531 0))
+          )
+          | d -> (
+            let one    := node b 0 1 0;
+            let a      := pair b 2 (pair b 1 n n) one;
+            let factor := match d with
+              | 2 -> node b 0 2863311531 0
+              | _ -> (
+                let c := pair b 2 (pair b 3 t (node b 0 6 0)) one;
+                pair b 3 c (node b 0 4008636143 0)
+              );
+            pair b 3 t (pair b 3 a factor)
+          );
+        let _ := store b p result;
+        result
+      )
+      | v -> v
+  )
+
+// If factors share an axis, distribute their products. One base-eight
+// digit per axis counts occurrences in the current monomial. Do not
+// treat a linearized index and one of its own axes as independent.
+// Each multiplication saves a remaining factor and the previous link.
+// The decreasing visit budget gives every link a fresh row, so both
+// sides of an addition can consume the same tail independently.
+let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v link degrees coefficient -> match load b (plan + 2) with
+    | 0    -> 65535
+    | left -> (
+      let _     := store b (plan + 2) (left - 1);
+      let count := load b (plan + 6);
+      let d     := stand.definition b v;
+      let kind  := match true with
+        | _ when v < flow.first_value b 1 -> 0
+        | _ when d = 0 -> match coordinate b v 0 with
+          | 65535 -> 65535
+          | k     -> 4 + k
+        | _ -> match load b d with
+          | 1 when dense b v (count - 1) 65536 -> 12
+          | op when op < 4 -> op
+          | _              -> 65535;
+      match kind with
+        | 65535 -> 65535
+        | 3     -> (
+          let p := plan + 152 + 4 * left;
+          let _ := store4 b p (load b (d + 4) + 65536 * link);
+          expand b (load b (d + 2)) left degrees coefficient
+        )
+        | op when op - 1 < 2 -> (
+          let x := expand b (load b (d + 2)) link degrees coefficient;
+          let y := expand b (load b (d + 4)) link degrees coefficient;
+          match true with
+            | _ when x = 65535 -> 65535
+            | _ when y = 65535 -> 65535
+            | _                -> pair b op x y
+        )
+        | atom -> (
+          let (unit, scale) := match atom with
+            | 0 -> (0, pair b 3 coefficient (input b v))
+            | _ -> (number.power (3 * (atom - 4)), coefficient);
+          let powers := degrees + unit;
+          let fits   := match unit with
+            | 0 -> true
+            | _ -> degrees / unit % 8 < 5;
+          match true with
+            | _ when misses fits -> 65535
+            | _ when 0 < link    -> (
+              let p := plan + 152 + 4 * link;
+              expand b (load b p) (load b (p + 2)) powers scale
+            )
+            | _ when powers < 16777216     ->
+              repeat b (load b (axis 8)) 0 powers scale
+            | _ when 0 < powers % 16777216 -> 65535
+            | _ -> pair b 3 scale (moment b 8 (powers / 16777216))
+        )
+    )
 
 let build : bytes -> u32 -> u32 -> bool :=
   | b op v -> (
@@ -336,15 +440,26 @@ let build : bytes -> u32 -> u32 -> bool :=
     let _     := store b (plan + 2) 64;
     let (used, total) := match dense b v (count - 1) 65536 with
       | true  -> (
-        let volume := repeat b all 0 (node b 0 1 0);
+        let volume := repeat b all 0 0 (node b 0 1 0);
         (all, triangle b volume true)
       )
       | false -> term b v;
-    match used with
+    let part := match used with
+      | 65535 -> 65535
+      | _ when load b (axis 8) = 0 -> total
+      | _ -> (
+        let _      := store b (plan + 2) 64;
+        let _      := store b (axis 8) used;
+        let one    := node b 0 1 0;
+        let volume := repeat b all 0 0 one;
+        let _      := store b (axis 8 + 2) volume;
+        expand b v 0 0 one
+      );
+    match part with
       | 65535 -> false
       | _     -> (
+        let sum  := repeat b (all - used) 0 0 part;
         let seed := input b (load b (flow.ending b 0 + 8));
-        let sum  := repeat b (all - used) 0 total;
         let _    := store b (plan + 4) (pair b op seed sum);
         load b plan < 320
       )

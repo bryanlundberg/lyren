@@ -53,7 +53,7 @@ the other factor. The identity holds modulo 2³², including at zero.
 Extending a term to another axis multiplies its sum by that axis's
 length. Extend both sides of an addition or subtraction to their union.
 For multiplication the product of sums is exact when the masks are
-disjoint. Refuse a shared axis or any use of a carried sum inside a term.
+disjoint. Reject any use of a carried sum inside a term.
 
 A row-major index built from the actual inner bounds enumerates the
 integers from zero up to the volume N, exclusive. The sum is T(N).
@@ -63,7 +63,28 @@ Test the bound by dividing the remaining capacity at each axis.
 For a larger or unknown volume, use the per-axis sums. Shifting a
 wrapped product would lose a bit.
 
-Limit the input to 128 values and the traversal to 64 term visits.
+When a product shares an axis, collect the axes used by the entire
+term. Distribute products over additions and subtractions. Each pending
+factor links to the rest of the product, so both branches of a sum see
+the same factors. A monomial has a coefficient and one exponent per
+axis, each at most five. Its sum is the coefficient times the product
+of the individual power sums. Multiply by a length for exponent zero.
+Apply lengths of axes absent from the whole term only once at the end.
+
+For x from zero to n exclusive, substitute n - 1 in the
+[polynomial sums](#polynomial-sums) below. With T = T(n) from this
+section, the sums for degrees two to five are
+
+    T(2n - 1) / 3
+    T²
+    T(2n - 1)(6T - 1) / 15
+    T²(4T - 1) / 3
+
+Cache each computed power sum by axis and degree. A proved dense index
+may serve as a single axis of length N. Reject a monomial that also
+uses a component of this index, since the two are dependent.
+
+Limit the input to 128 values and each of the two traversals to 64 visits.
 Plan the arithmetic in [scratch space](analyses.lyr) before marking
 the function for replacement. Exhausting the temporary rows leaves
 the ordinary loop optimizations available. See the [examples and

@@ -410,6 +410,22 @@ Use the [exact output](modules/box_sums_closed.coda) for large unsigned
 inputs. The [edits](forwarding.txt) exercise the [proof conditions](../../../../coda/graph/reduction.md#rectangular-nests).
 Compare the [values](field_actions.txt) and [instruction counts](remaining_steps.txt).
 
+In [box_powers](modules/box_powers.coda), `fifth` sums the fifth power
+of the dense index. Substituting one component for the last factor
+invalidates independence. The sum in `mixed` subtracts
+`i⁴j³ - j⁵ + (i - j)²` from its seed at each point. For lengths m and n
+and power sums S from zero to the length exclusive, subtract
+
+    S₄(m) S₃(n) - m S₅(n) + n S₂(m) - 2 S₁(m) S₁(n) + m S₂(n)
+
+For m = 4 and n = 5 this gives 4670. Check the large inputs against the
+[closed form](modules/box_powers_closed.coda). An independent check uses
+the forward differences of xᵈ at zero. Multiply each difference of order
+r by the binomial coefficient C(n, r + 1), then add in unbounded arithmetic
+before reducing to a word. Refuse a sixth power. The `powers_budget`
+edit makes a fourth power of a difference and exhausts the distribution
+budget even though the individual degrees fit.
+
 ## Calls through parameters
 
 In [propagated_stores](modules/propagated_stores.coda), `relay` calls
