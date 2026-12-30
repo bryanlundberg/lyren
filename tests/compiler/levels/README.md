@@ -82,6 +82,12 @@ Substitution can keep the inner type in both examples. TYP.LEVEL.019
 uses `a -> (u32 -> (u32 -> u32))` to keep a comparison pending for
 the enclosing arrow. It still stops at `same` on line 25.
 
+The [constant result checks](replay.lyr) build two independent blocks
+of 256 arrows returning `type 1000000000`. The offsets have equal digits
+in different records. At depth 3,072 the two types agree. Changing only
+the innermost input gives E38 at that depth. The other controls distinguish
+two constant levels in a pair and two level variables in a function.
+
 Each of these changes made the replay fail as shown.
 
 | Change | Failure |

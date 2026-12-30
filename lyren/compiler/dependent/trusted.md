@@ -506,11 +506,11 @@ the same variable. When both are primitive types (`nat`, `usage`, `u32`,
 `bool`), their tags decide equality. Neither case needs a key or bindings.
 
 For matching binders, `convertible` tail-calls [`direct_binder`](kernel_calls.lyr).
-With older domains, the stack check and `same_input` suffice for identical
-primitive results, two [copies](arena.lyr) of the respective domains or
-a shared result. In an ordered graph each copy must precede its own key
-and a shared result must precede both keys. Under renamings, `compare_open`
-opens schemas and uses both environments.
+With older domains, the stack check and `same_input` suffice for matching
+primitives, equal [constant universes](terms.lyr), two [copies](arena.lyr)
+of the respective domains or a shared result. In an ordered graph each
+copy must precede its key and a shared result must precede both keys.
+Under renamings, `compare_open` opens schemas and uses both environments.
 
 In the [closed arrows](#rechecking-closed-terms) with n = 1,024 and
 lag 2, comparing the last two types reaches `nat -> bool` and `bool`
