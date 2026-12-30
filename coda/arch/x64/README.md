@@ -120,6 +120,8 @@ the word.
 An i32 has zeros above it in every register and slot. So an operation that takes the
 result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr). A shift of 64 bits to
 the right by 32 or more leaves zeros there as well, so the `wrap` behind it needs no code.
+An `and` that keeps the lowest one or two bytes, or the lower half of a word, is one move
+that extends with zeros.
 
 When [values](values.lyr) or [moves](moves.lyr) brings an i32 to a register, a
 32-bit load restores those zeros. Between low registers it saves the REX prefix.
