@@ -558,3 +558,78 @@ let abandoned_work := (
     native := pass,
   ),
 )
+
+// More races than there are text records. No cancelled waiter keeps its string.
+let cancelled_arguments := (
+  id := "EFF.HANDLE.884",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : string -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) s
+      )
+      | s x -> (x, s)
+
+    let read : u32 -> u32 / ask :=
+      | n -> ask "read ${n}"
+
+    let many : u32 -> u32 / (async, ask) :=
+      | n -> match n with
+        | 0 -> read 4
+        | _ -> (
+          let _ := (race (future (read 1), future (read 2), future (u32 2))).await;
+          many (n - 1)
+        )
+
+    let main :=
+      | () -> with give 3
+        many 300
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(3, 4)",
+    native := pass,
+  ),
+)
+
+// Evaluate the argument once before waiting. Replace the two inputs together.
+let waiting_argument := (
+  id := "EFF.HANDLE.885",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give :
+      u32 -> u32 -> (() -> u32 / (ask, e)) -> (u32, u32, u32) / (async, log, e) :=
+      | s t (ask n k) -> (
+        log "start ${n}";
+        give_turn ();
+        k (s + 1) (t + 2) (n + s + t)
+      )
+      | s t x -> (x, s, t)
+
+    let input :=
+      | () ->
+        log "argument"
+        u32 2
+
+    let main :=
+      | () ->
+        let (n, s, t) := with give 3 4
+          let (a, b) := (join (future (ask 1), future (ask (input ())))).await
+          a + b
+        log "end ${n} ${s} ${t}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start 1", "argument", "start 2", "end 20 5 8"),
+    native := pass,
+  ),
+)

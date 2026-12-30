@@ -662,4 +662,5 @@ handle that the next future would have taken stays with the caller. See
 [failure handlers](lowering.md).
 
 A synchronous destructor or deferred descriptor close cannot pause in a handler.
-See [handler inputs shared by children](../elaborate/handlers.md#turns-of-a-clause).
+Children can [share copyable handler inputs](../elaborate/handlers.md#turns-of-a-clause)
+across turns when all the operations return. Moved inputs cannot be shared.

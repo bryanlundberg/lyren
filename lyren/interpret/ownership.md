@@ -382,12 +382,20 @@ a pause in the work after `k` keeps the active call and the older work
 separate. Cancellation unwinds that call before discarding the rest.
 See [EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr).
 
+When children share a handler with copyable inputs, the first pause
+keeps the previous inputs apart from the request's arguments. A queued
+request keeps its own arguments and takes the next inputs only when it
+reaches the head. Cancellation restores the inputs of an active answer
+or drops a waiter's arguments. A scope body waiting for its turn drives
+the tasks of that scope. See [EFF.HANDLE.877–883](../.x/tests/effects/handlers/requests.lyr).
+
 A turn is `unsupported` elsewhere:
 
 - in other arguments, in a guard, in an index or traced write, or during
   synchronous destruction or a deferred descriptor close,
-- when a child would suspend holding [an enclosing handler's
-  inputs](../elaborate/handlers.md#turns-of-a-clause),
+- when a child would suspend with [an enclosing handler's
+  inputs](../elaborate/handlers.md#turns-of-a-clause) that move or
+  also serve a non-returning operation,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 

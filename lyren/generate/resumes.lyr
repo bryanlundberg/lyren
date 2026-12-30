@@ -44,8 +44,11 @@ let emit_resumes : bytes -> bytes -> u32 :=
   | g b -> match pause_register g 32 with
     | 0 -> 0
     | _ -> (
-      let _ := visit_points g b false 0;
-      let _ := clause_points g false 0;
+      let _      := visit_points g b false 0;
+      let queued := clause_points g b false 0;
+      let _      := match queued with
+        | 0 -> 0
+        | _ -> emit_request_queue g;
       let _ := emit_text g "\nlet resume :=\n  | (m : bytes) (f w : u32) : ";
       let _ := emit_text g "(u32, u32, u32) -> (\n";
       let _ := match load_word g generate_call_rooms with
@@ -58,7 +61,7 @@ let emit_resumes : bytes -> bytes -> u32 :=
         | true  -> emit_text g "loop_moved m w, 0, 0)";
       let _ := emit_text g "\n      | _ -> match block_word m f 0 with";
       let _ := visit_points g b true 0;
-      let _ := clause_points g true 0;
+      let _ := clause_points g b true 0;
       emit_runtime_points g
     )
 
@@ -84,14 +87,82 @@ let mark_host_answers : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       mark_host_answers g b key index (i + 1)
     )
 
+// When several operations use one set of inputs, any clause that
+// pauses can make a caller of any of those operations wait.
+let mark_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name index -> match true with
+    | _ when opposite (generation_typing g) -> 0
+    | _ when name = 0 -> 0
+    | _ -> (
+      let _ := match prelude_code b name = word_lost with
+        | true  -> 0
+        | false -> match find_asked g b name with
+          | 0 -> 0
+          | n -> mark_answer g b (n - 1) index;
+      mark_requests g b (next_sibling b name) index
+    )
+
+let answer_inputs : bytes -> u32 -> u32 :=
+  | g row -> load_word g (row + 20) % 65536
+
+let answer_queue : bytes -> u32 -> u32 :=
+  | g row -> load_word g (row + 20) / 65536
+
+// Only links that actually need a queue grow. A moved input cannot
+// be recovered on cancellation. A non-returning request has no turn
+// at which it could wait for the inputs.
+let prepare_answers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g call start states before left at -> match true with
+    | _ when generation_failed g -> 0
+    | _ when generation_typing g -> 0
+    | _ when states = 0          -> 0
+    | _ when opposite (schedules_children g (load_word g 92 - 1)) -> 0
+    | _ when opposite (pausing_answer g call start)               -> 0
+    | _ when holds_owner states -> lacking g lacking_expression at
+    | _ when 0 < left           -> lacking g lacking_expression at
+    | _ -> (
+      let slot := link_inputs + unwind_count g - before;
+      let _    := queue_answers g call start slot;
+      let _    := push_unwind g 0 0 at;
+      let _    := push_unwind g 0 0 at;
+      push_unwind g 0 0 at
+    )
+
+let pausing_answer : bytes -> u32 -> u32 -> bool :=
+  | g call i -> match i = answer_register g 1 with
+    | true  -> false
+    | false -> (
+      let row    := answer_row i;
+      let pauses := match true with
+        | _ when load_word g row = settled_row -> false
+        | _ when load_word g (row + 4) = call  -> may_pause g (load_word g (row + 8))
+        | _                                    -> false;
+      match pauses with
+        | true  -> true
+        | false -> pausing_answer g call (i + 1)
+    )
+
+let queue_answers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g call i slot -> match i = answer_register g 1 with
+    | true  -> 0
+    | false -> (
+      let row := answer_row i;
+      let _   := match true with
+        | _ when load_word g row = settled_row -> 0
+        | _ when load_word g (row + 4) = call  ->
+          store_word g (row + 20) (slot * 65536 + answer_inputs g row)
+        | _                                    -> 0;
+      queue_answers g call (i + 1) slot
+    )
+
 // Ordinary points end at 65535 and the runtime uses 65536 through
 // 65541. One more point per answer row distinguishes the state to put
 // back or the type of the value to pass on to older work.
 let clause_point : u32 -> u32 :=
   | row -> 65542 + (row - answer_row 0) / 24
 
-let clause_points : bytes -> bool -> u32 -> u32 :=
-  | g dispatch i -> match i = answer_register g 1 with
+let clause_points : bytes -> bytes -> bool -> u32 -> u32 :=
+  | g b dispatch i -> match i = answer_register g 1 with
     | true  -> 0
     | false -> (
       let row     := answer_row i;
@@ -111,7 +182,15 @@ let clause_points : bytes -> bool -> u32 -> u32 :=
           emit_text g " m f w"
         )
         | _               -> emit_clause_resume g row i index waiting;
-      clause_points g dispatch (i + 1)
+      let queued := match true with
+        | _ when waiting -> 0
+        | _ when opposite (index < left_answer) -> 0
+        | _ when answer_queue g row = 0         -> 0
+        | _ -> (
+          let _ := emit_queued_answer g b row i dispatch;
+          1
+        );
+      queued + clause_points g b dispatch (i + 1)
     )
 
 let emit_clause_resume : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
@@ -151,18 +230,26 @@ let leave_answer : bytes -> u32 -> u32 -> u32 :=
       | _ -> emit_text g "\n      let _ := provider_select m own;";
     let _ := emit_text g "\n      let _ := set_word m 36 top;";
     let _ := emit_clause_pause g row index false;
-    match load_word g (row + 20) with
+    match answer_inputs g row with
       | 0 -> emit_text g "\n      (status, value, second)"
       | n -> emit_replaced g index (n - 1)
   )
 
-// Save just the link or the unstarted tail of the list. A cancelled
-// clause has dropped the inputs that it took. Clear the call number
-// so that closing the link cannot destroy those inputs a second time.
+// Save just the link or the unstarted tail of the list. A shared link
+// keeps its old inputs until replacement. For a private link, clear
+// the call number after cancellation so inputs cannot drop twice.
 let emit_clause_pause : bytes -> u32 -> u32 -> bool -> u32 :=
   | g row index waiting -> match may_pause g index with
     | false -> 0
     | true  -> (
+      let _ := match true with
+        | _ when waiting                -> 0
+        | _ when answer_queue g row = 0 -> 0
+        | _ -> (
+          let _ := emit_text g "\n      let _ := block_put m link ";
+          let _ := emit_decimal g (answer_queue g row);
+          emit_text g " (match status with | 3 -> 1 | _ -> 0);"
+        );
       let _ := emit_text g "\n      match status with\n        | 3 -> (";
       let _ := emit_text g "\n          let f := frame_new m 1 ";
       let _ := emit_decimal g (clause_point row);
@@ -174,10 +261,127 @@ let emit_clause_pause : bytes -> u32 -> u32 -> bool -> u32 :=
       let _ := emit_text g "\n        | 1 -> ";
       let _ := match true with
         | _ when waiting -> emit_text g "(let _ := settle_free m later; (1, 0, 0))"
+        | _ when 0 < answer_queue g row     -> emit_text g "(1, 0, 0)"
         | _ when load_word g (row + 20) = 0 -> emit_text g "(1, 0, 0)"
         | _ -> emit_text g "(let _ := block_put m link 1 0; (1, 0, 0))";
       emit_text g "\n        | _ -> "
     )
+
+// A second range of points retries a request before the clause starts.
+// Its frame holds previous, next, link and the request's argument words.
+let emit_queued_answer : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b row i dispatch -> (
+    let point     := clause_point row + generate_answer_limit;
+    let slot      := answer_queue g row;
+    let key       := load_word g row;
+    let operation := match key < asked_base with
+      | true  -> key
+      | false -> find_known g b key 0 - 1;
+    let words := function_words g b operation;
+    match dispatch with
+      | true  -> (
+        let _ := emit_text    g "\n        | ";
+        let _ := emit_decimal g point;
+        let _ := emit_text    g " -> answer_";
+        let _ := emit_decimal g i;
+        let _ := emit_text    g " m (word_at m 36) (block_word m f 3) f w";
+        request_words g words 0 true
+      )
+      | false -> (
+        let _ := emit_text    g "\nlet answer_";
+        let _ := emit_decimal g i;
+        let _ := emit_text    g " :=\n  | (m : bytes) (top link f w";
+        let _ := emit_members g 1 (words + 1);
+        let _ := emit_text g " : u32) : (u32, u32, u32) -> match request_turn m link ";
+        let _ := emit_decimal g slot;
+        let _ := emit_text    g " f w with\n    | 1 -> (";
+        let outer := enter_row g (instance_row g operation);
+        let _     := drop_request_words g b (first_input g b (operation + 1)) 1;
+        let _     := enter_row g outer;
+        let _     := emit_text g "(1, 0, 0))\n    | 3 -> (3, f, 0)";
+        let _     := emit_text g "\n    | 2 -> (\n      let p := frame_new m ";
+        let _     := emit_decimal g (words + 2);
+        let _     := emit_byte    g 32;
+        let _     := emit_decimal g point;
+        let _     := emit_text    g " 0;\n      let _ := queue_request m link ";
+        let _     := emit_decimal g slot;
+        let _     := emit_text    g " p;";
+        let _     := request_words g words 0 false;
+        let _     := emit_text g "\n      (3, p, 0)\n    )\n    | _ -> ";
+        let _     := emit_answer g b row words;
+        emit_byte g 10
+      )
+  )
+
+// Before the clause starts, its arguments still belong to the waiter.
+// A request may take strings, including those inside a product.
+let drop_request_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b pattern first -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let (_, ty) := typed_input g b pattern;
+      let _ := drop_request_words g b (next_sibling b pattern) (first + words_of ty);
+      match owned ty with
+        | false -> 0
+        | true  -> (
+          let _ := emit_text g "\n      let _ := ";
+          let _ := emit_undoing g (drop_action g ty) first;
+          emit_text g ";\n      "
+        )
+    )
+
+let request_words : bytes -> u32 -> u32 -> bool -> u32 :=
+  | g words i reading -> match i = words with
+    | true  -> 0
+    | false -> (
+      let _ := match reading with
+        | true  -> emit_text g " (block_word m f "
+        | false -> emit_text g "\n      let _ := block_put m p ";
+      let _ := emit_decimal g (4 + i);
+      let _ := match reading with
+        | true  -> emit_byte g 41
+        | false -> (
+          let _ := emit_byte g 32;
+          let _ := emit_variable g (i + 1);
+          emit_byte g 59
+        );
+      request_words g words (i + 1) reading
+    )
+
+// Return zero to enter, one to cancel, two to enqueue a new caller,
+// three to wait again. Only the oldest request can take free inputs.
+let emit_request_queue : bytes -> u32 :=
+  | g -> (
+    let _ := emit_section g
+      "\nlet queue_request :=\n  | (m : bytes) (link slot f : u32) : u32 -> (\n"
+      "    let last := block_word m link (slot + 2);\n"
+      "    let _ := block_put m f 1 last;\n    let _ := block_put m f 2 0;\n"
+      "    let _ := block_put m f 3 link;\n    let _ := match last with\n";
+    let _ := emit_section g
+      "      | 0 -> block_put m link (slot + 1) f\n      | _ -> block_put m last 2 f;\n"
+      "    block_put m link (slot + 2) f\n  )\n\nlet request_turn :=\n"
+      "  | (m : bytes) (link slot f w : u32) : u32 -> (\n"
+      "    let busy := block_word m link slot;\n    match f with\n";
+    let _ := emit_section g
+      "      | 0 -> match busy + block_word m link (slot + 1) with\n"
+      "        | 0 -> 0\n        | _ -> 2\n      | _ -> (\n"
+      "        let before := block_word m f 1;\n        let next := block_word m f 2;\n"
+      "        match w with\n          | 0 when 0 < busy + before -> 3\n";
+    let _ := emit_section g
+      "          | _ -> (\n            let _ := match before with\n"
+      "              | 0 -> block_put m link (slot + 1) next\n"
+      "              | _ -> block_put m before 2 next;\n"
+      "            let _ := match next with\n";
+    let _ := emit_section g
+      "              | 0 -> block_put m link (slot + 2) before\n"
+      "              | _ -> block_put m next 1 before;\n"
+      "            let _ := block_drop m f;\n"
+      "            ";
+    let _ := match waits_for_times g with
+      | true  -> emit_text g "loop_moved m w"
+      | false -> emit_byte g 119;
+    emit_text g "\n          )\n      )\n  )\n"
+  )
 
 // Use the same decision for each reserved point and the declarations
 // behind it. A nested join also needs its own polling loop.

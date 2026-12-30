@@ -12,7 +12,8 @@
 //   1    the number of the call of ANSWERS in the program
 //   2    the provider that serves the function with the handler
 //   3    the words of the inputs s, which each answer replaces, then those that f and g
-//        hold
+//        hold. A shared link with pausing clauses ends with a busy flag,
+//        the first and last waiting request, see resumes.lyr.
 //
 // S0 calls a function by its name. So each operation has a function in the program that
 // looks for the innermost link whose handler answers it, and calls f or g there:
@@ -29,14 +30,15 @@
 // where no link is left, see host.lyr.
 //
 // The link owns what the inputs of the handler own while c () runs. A clause takes them
-// and gives the ones for the next request. Cancellation during the clause leaves
-// the link empty, marked by a zero call number, see resumes.lyr.
+// and gives the ones for the next request. Cancelling an answer with moved
+// inputs leaves the link empty, marked by a zero call number.
 //
 // The table at generate_answer_base starts with the number of calls of ANSWERS, that of
 // the rows and 1 once the program needs links. Each row has six words: the operation,
 // the call, the function that answers, where the words that it holds start in the link
 // and how many there are, and how many the inputs of the handler have, plus one, or
-// zero for a handler without inputs. An operation is the number of its declaration. One
+// zero for a handler without inputs. The upper half of this last word gives
+// the queue offset, or zero. An operation is the number of its declaration. One
 // of the host may have several, so its code from asked_base on stands for it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -199,9 +201,11 @@ let lower_answers : bytes -> bytes -> u32 -> (u32, u32) :=
     let _      := match ends_draft g with
       | true  -> 0
       | false -> set_answer_register g 0 call;
-    let first := input_after b (next_sibling b run) inputs;
-    let more  := wait_functions g b asked first call states before;
-    let link  := open_link g b call before states at;
+    let first     := input_after b (next_sibling b run) inputs;
+    let start_row := answer_register g 1;
+    let more      := wait_functions g b asked first call states before asked;
+    let _         := prepare_answers g call start_row states before left at;
+    let link      := open_link g b call before states at;
     let (ty, operand) := match left with
       | 0 -> lower g b run
       | _ -> lower_answered g b node link call kept inputs words at;
@@ -252,24 +256,25 @@ let waiting_region : bytes -> u32 -> u32 -> u32 :=
 // The words that each function holds wait behind the inputs. An operation that main
 // never asks for is no declaration here, and nothing calls its function. Return what
 // the functions may give the next inputs beside what the inputs reach already.
-let wait_functions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b asked clause call states before -> match true with
+let wait_functions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b asked clause call states before all -> match true with
     | _ when asked = 0           -> 0
     | _ when generation_failed g -> 0
     | _ when prelude_code b asked = word_lost ->
-      wait_functions g b (next_sibling b asked) clause call states before
+      wait_functions g b (next_sibling b asked) clause call states before all
     | _ -> (
       let found   := find_asked g b asked;
       let reached := match found with
         | 0 -> 0
-        | _ -> wait_function g b (found - 1) clause call states before;
-      let next := next_sibling b asked;
-      let more := wait_functions g b next (next_sibling b clause) call states before;
+        | _ -> wait_function g b (found - 1) clause call states before all;
+      let next  := next_sibling b asked;
+      let later := next_sibling b clause;
+      let more  := wait_functions g b next later call states before all;
       union_of reached more
     )
 
-let wait_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b operation clause call states before -> (
+let wait_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b operation clause call states before all -> (
     let at    := node_start b clause;
     let place := unwind_count g - before + link_inputs;
     let (ty, operand) := clause_value g b clause;
@@ -282,14 +287,9 @@ let wait_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let index := shape_code g known - 1;
         let given := function_type g b index at;
-        // An answer takes the inputs until it returns. Another child
-        // could need them meanwhile, or survive a cancelled answer.
-        let _ := match true with
-          | _ when states = 0 -> 0
-          | _ when schedules_children g (load_word g 92 - 1) ->
-            refuse_pause g index pause_gives at
-          | _                                                -> 0;
-        let _      := mark_answer g b operation index;
+        let _     := match states with
+          | 0 -> mark_answer g b operation index
+          | _ -> mark_requests g b all index;
         let _      := note_call g index at;
         let _      := mark_callee g index;
         let held   := push_words g known operand 0 0 at;
@@ -556,7 +556,19 @@ let emit_answers : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let row := answer_row i;
       let _   := match load_word g row = operation with
         | true  -> match load_word g (row + 8) < left_answer with
-          | true  -> emit_answer g b row words
+          | true  -> (
+            let _ := emit_text g "\n    | ";
+            let _ := emit_decimal g (load_word g (row + 4));
+            let _ := emit_text g " -> ";
+            match answer_queue g row with
+              | 0 -> emit_answer g b row words
+              | _ -> (
+                let _ := emit_text    g "answer_";
+                let _ := emit_decimal g i;
+                let _ := emit_text    g " m top link 0 0";
+                emit_members g 1 (words + 1)
+              )
+          )
           | false -> emit_left g row words
         | false -> 0;
       emit_answers g b operation words (i + 1)
@@ -568,13 +580,11 @@ let emit_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b row words -> (
     let index  := load_word g (row + 8);
     let held   := load_word g (row + 16);
-    let states := load_word g (row + 20);
+    let states := answer_inputs g row;
     let inputs := match states with
       | 0 -> 0
       | _ -> states - 1;
-    let _ := emit_text g "\n    | ";
-    let _ := emit_decimal g (load_word g (row + 4));
-    let _ := emit_text g " -> (";
+    let _ := emit_byte g 40;
     let _ := enter_answer g index;
     let _ := emit_text g "\n      let (status, value, second) := ";
     let _ := emit_callee g b index;

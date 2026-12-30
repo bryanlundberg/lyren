@@ -435,3 +435,213 @@ let failure_left := (
     native := pass,
   ),
 )
+
+// The second child takes the input that the first one gave back.
+let shared_turns := (
+  id := "EFF.HANDLE.877",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let main :=
+      | () -> with give 3
+        let (a, b) := (join (future (ask 1), future (ask 2))).await
+        a + b
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(10, 5)",
+    native := pass,
+  ),
+)
+
+// The second request by the first child cannot pass an older one.
+let first_request_first := (
+  id := "EFF.HANDLE.878",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let twice :=
+      | () ->
+        let x := ask 1
+        let y := ask 2
+        x * 10 + y
+
+    let main :=
+      | () -> with give 3
+        let (a, b) := (join (future (twice ()), future (ask 3))).await
+        a * 10 + b
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(477, 6)",
+    native := pass,
+  ),
+)
+
+// Cancel the active and the waiting request. The parent still has its input.
+let cancel_both_requests := (
+  id := "EFF.HANDLE.879",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let main :=
+      | () -> with give 3
+        let a := (race (future (ask 1), future (ask 2), future (u32 2))).await
+        a + ask 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(9, 4)",
+    native := pass,
+  ),
+)
+
+// Cancelling a waiter leaves the winner's replacement in the handler.
+let cancel_waiting_request := (
+  id := "EFF.HANDLE.880",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let main :=
+      | () -> with give 3
+        let a := (race (future (ask 1), future (ask 2))).await
+        a + ask 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(12, 5)",
+    native := pass,
+  ),
+)
+
+// Even a clause without a turn waits for the other operation's replacement.
+let wait_across_operations := (
+  id := "EFF.HANDLE.881",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let now : () -> u32 / now
+
+    let give : u32 -> (() -> u32 / (ask, now, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k)  -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s (now () k) -> k (s + 2) s
+      | s x -> (x, s)
+
+    let main :=
+      | () -> with give 3
+        let (a, b) := (join (future (ask 1), future (now ()))).await
+        a + b
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(8, 6)",
+    native := pass,
+  ),
+)
+
+// A submitted task and a local future use the same handler.
+let submitted_request := (
+  id := "EFF.HANDLE.882",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let main :=
+      | () -> with give 3
+        with scope
+          let t := spawn (future (ask 1))
+          let (a, b) := (join (t, future (ask 2))).await
+          a + b
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(10, 5)",
+    native := pass,
+  ),
+)
+
+// The scope body gives the submitted task a turn while waiting for its input.
+let parent_request := (
+  id := "EFF.HANDLE.883",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let main :=
+      | () -> with give 3
+        with scope
+          let t := spawn (future (ask 1))
+          give_turn ()
+          let n := ask 2
+          n + t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(10, 5)",
+    native := pass,
+  ),
+)

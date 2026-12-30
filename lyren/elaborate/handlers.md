@@ -371,15 +371,24 @@ The point number is 65542 plus the answer row index for either kind of pause.
 The row identifies the clause or the type of the work to resume.
 See [EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr).
 
-Each child can install a handler with inputs of its own. A handler
-around several children can answer without state across a pause.
-If it takes state, a suspended answer would leave the other children
-without inputs. Cancellation could even destroy the state that the
-parent still needs. For example, in EFF.HANDLE.867, moving `with give 3`
-around `(join (future (ask 1), future (ask 2))).await` would allow
-both requests to take the same input.
+Each child can install a handler of its own. For a handler around several
+children, stateless answers can pause independently. With copyable inputs,
+one clause at a time takes the inputs. Other requests evaluate their
+arguments once and wait in arrival order, even across different operations.
+When the clause gives the next inputs to `k`, the oldest waiter can use
+them on its next turn. For example, in [EFF.HANDLE.877](../.x/tests/effects/handlers/requests.lyr)
+the two requests take 3 and 4 in turn, answer 4 and 6, and leave 5.
 
-The evaluator reports `unsupported` if a child suspends with an enclosing
-handler's inputs. The generator conservatively refuses a handler with
-inputs and a pausing clause when its computation can schedule children.
+Cancelling a clause before `k` leaves the previous inputs available.
+Effects that the clause has performed still stand. Cancelling a waiting
+request removes it and drops its arguments. See [EFF.HANDLE.884–885](../.x/tests/effects/handlers/meetings.lyr)
+for string cleanup and the order of evaluation.
+
+In generated code the link keeps its last inputs, a busy flag and both
+ends of the queue. A waiter uses the point of its answer row plus
+`generate_answer_limit`, separately from a pause inside the clause.
 The [queue analysis](../generate/queues.lyr) follows calls through helpers.
+The generator still reports `unsupported` for a shared pausing handler
+with inputs that own storage or with a non-returning operation. A moved
+input may already have been destroyed, and a non-returning request
+cannot wait for the input while it unwinds.
