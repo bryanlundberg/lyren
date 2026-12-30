@@ -466,10 +466,12 @@ The row of `with h (body)` is what evaluating `h` requests, what the body reques
 
 The [library](../../std/next/handlers.md) has three operations with a parameter each and
 their handlers. `state.run s` starts with the state `s` and gives the value of the
-computation with the last state. `reader.give r` answers `ask ()` with `r`, and
+computation with the last state. `state.staged` runs a computation on a copy of the
+state and puts the copy in its place once the computation has ended. `reader.give r` answers `ask ()` with `r`, and
 `reader.within f` answers with `f` of the answer around it. `writer.collect` gives the
 value with a list of all that the computation tells, the first one first. For values
-`s`, `t` and `r`, a function `f` that ends and an expression `x` without these requests:
+`s`, `t`, `r` and `c`, a function `f` that ends, a computation `m` that ends and an
+expression `x` without these requests:
 
 ```text
 run s (x)                      = (x, s)
@@ -479,6 +481,8 @@ run s (get ())                 = (s, s)
 put (get ())                   = ()
 f (get ()) (get ())            = (let s := get (); f s s)
 update f                       = put (f (get ()))
+staged (m)                     = m
+staged (put s; fail c)         = fail c
 
 give r (x)                     = x
 give r (ask ())                = r

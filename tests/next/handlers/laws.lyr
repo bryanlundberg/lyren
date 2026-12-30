@@ -1,10 +1,11 @@
 // The laws of env.std.state, env.std.reader and env.std.writer as equations between
 // computations. main writes each law that held and fails at one that did not.
 let env.core.(
-  effect.(fail),
+  effect.(attempt, fail),
   failure.(oom),
   mem.(alloc),
-  num.(u64),
+  num.(u8, u64),
+  result.(err, ok),
 )
 let env.demo.laws.(equals, law, then)
 let env.std.io.(println)
@@ -13,7 +14,7 @@ let env.std.list.(fold, list)
 
 let env.std.reader.(ask, give, within)
 
-let env.std.state.(get, put, run, update)
+let env.std.state.(get, put, run, staged, update)
 
 let env.std.writer.(collect, tell)
 
@@ -92,6 +93,18 @@ let main :=
       )
       |> law "update f = put (f (get ()))"
       |> println
+    states (| () -> with staged (add_two ()))
+      |> equals (states add_two)
+      |> law "staged m = m"
+      |> println
+    ended (
+      | () -> with staged
+        put 5
+        fail (u8 7)
+    )
+      |> equals (ended (| () -> fail (u8 7)))
+      |> law "staged (put s; fail c) = fail c"
+      |> println
     answers ask
       |> equals 3
       |> law "give r ask = r"
@@ -142,6 +155,25 @@ let states : (() -> u64 / (get u64, put u64)) -> u64 :=
     let (x, s) := with run 3
       body ();
     then s x
+  )
+
+// Two requests of each kind, so a body that runs twice or on another state shows.
+let add_two : () -> u64 / get u64, put u64 :=
+  | () -> (
+    update next_one;
+    update next_one;
+    get () * 10
+  )
+
+let next_one : u64 -> u64 :=
+  | n -> n + 1
+
+// The state behind a computation that may fail, and how it ended.
+let ended : (() -> u64 / (get u64, put u64, fail u8)) -> u64 :=
+  | body -> states (
+    | () -> match with (attempt u8) (body ()) with
+      | ok x  -> x
+      | err _ -> 90
   )
 
 let answers : (() -> u64 / ask u64) -> u64 :=

@@ -38,6 +38,7 @@ calls of `run` have a state each, and nothing outside of them has one.
 | `state.put s` | `()`, and `s` is the state |
 | `state.update f` | `()`, and `f` of the state is the state |
 | `with state.run s` | The value of its block and the last state, from `s` on |
+| `with state.staged` | The value of its block. If the block does not end, the state is what it was before |
 | `reader.ask ()` | The value that the caller gave |
 | `with reader.give r` | The value of its block, where `ask ()` is `r` |
 | `with reader.within f` | The value of its block, where `ask ()` is `f` of the answer outside |
@@ -53,7 +54,13 @@ calls of `run` have a state each, and nothing outside of them has one.
   `string` and a box are rejected where somebody gives them to `run` or `give`, and a
   loan is unsupported there. `tell` gives its value away, so it takes a `string`, too.
 - **What a failure does.** It leaves the handlers, and their states and lists end with
-  them. With the state outside of `attempt` the last state stays.
+  them. With the state outside of `attempt` the last state stays, even if the
+  computation was half done. With `staged` inside of `attempt` it does not: the block of
+  `staged` works on a copy, which becomes the state once that block has ended. An
+  operation that never resumes leaves the block as a failure does.
+- **What `staged` takes back.** Only the state of its type. What the block printed, told
+  or wrote into a [cell](../../.x/spec/21-resources.md#sharing-and-asynchronous-work) stays.
+  If an outer `staged` fails, what an inner one left goes, too.
 - **Storage.** Only `collect` allocates, two slots for each item. `tell` promises an
   answer, so a list without room waits until the computation has ended and then
   `collect` fails with `oom`.
@@ -63,17 +70,20 @@ calls of `run` have a state each, and nothing outside of them has one.
 
 The [chapter](../../.x/spec/28-computation.md#handlers-of-the-library) has the laws.
 [laws.lyr](../../../tests/next/handlers/laws.lyr) checks them, in the evaluator and
-natively. Four short programs show how it looks:
+natively. Six short programs show how it looks:
 
 | Program | What it does |
 | --- | --- |
 | [tickets.lyr](../../../tests/next/handlers/tickets.lyr) | The numbers above |
+| [purse.lyr](../../../tests/next/handlers/purse.lyr) | An order that is paid as a whole or not at all, with `staged` and without |
+| [drafts.lyr](../../../tests/next/handlers/drafts.lyr) | `staged` in `staged`, and an operation that never resumes |
 | [prices.lyr](../../../tests/next/handlers/prices.lyr) | A tax rate that only the innermost function asks for |
 | [steps.lyr](../../../tests/next/handlers/steps.lyr) | The steps of a greatest common divisor, beside the result |
 | [greeting.lyr](../../../tests/next/handlers/greeting.lyr) | An operation of the program itself with two handlers |
 
 The [transcript](../../../tests/next/handlers/transcript.txt) has their output, that of
 [a full arena](../../../tests/next/handlers/full.lyr), a question that
-[nobody answers](../../../tests/next/handlers/unanswered.lyr) and a state that is
-[a loan](../../../tests/next/handlers/lent.lyr). The evaluator stops at a list of about
-a dozen items, whoever makes it. A native program goes on.
+[nobody answers](../../../tests/next/handlers/unanswered.lyr), a state that is
+[a loan](../../../tests/next/handlers/lent.lyr) and a `staged` in a function that
+[only reads](../../../tests/next/handlers/only_read.lyr). The evaluator stops at a list
+of about a dozen items, whoever makes it. A native program goes on.
