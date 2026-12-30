@@ -30,14 +30,58 @@ let added : bytes -> u32 -> u32 -> u32 -> u32 :=
     ((mod sums 65521 << 16) | mod more 65521)
   )
 
-// A slice of sixteen lets all the loads share one length check.
-// The high sum needs the old low sum sixteen times, then each byte
-// with weights 16 down to 1. In each group of four, falling supplies
-// weights 4, 3, 2 and 1. Add 12, 8, 4 and 0 per byte in successive
-// groups through prefix. Its lanes are at most 12 * 255 each.
+// Count the old low sum 64 times and each byte from 64 times down to
+// once. Within a group of four, falling supplies weights 4, 3, 2, 1.
+// The prefix counts later groups. Each byte in the first half sees
+// eight more groups. Each 16-bit prefix lane holds at most
+// 2 * (15 + ... + 1) * 255 = 61,200. Sum the lanes in a full word.
 let run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | data at low high when at < 4294967232 ∧ at + 63 < slice.len data -> (
+    let part := data[at..at + 64];
+    let (ea, oa, pa) := pair part[0..32];
+    let (eb, ob, pb) := pair part[32..64];
+    let prefix := pa + pb + 8 * (ea + oa);
+    let evens  := ea + eb;
+    let odds   := oa + ob;
+    let more   := high + (low << 6) + (both_lanes prefix << 2) + falling evens odds;
+    run data (at + 64) (low + both_lanes (evens + odds)) more
+  )
+  | data at low high -> thirty_two data at low high
+
+let thirty_two : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | data at low high when at < 4294967264 ∧ at + 31 < slice.len data -> (
+    let part := data[at..at + 32];
+    let (evens, odds, prefix) := pair part;
+    let more := high + (low << 5) + (both_lanes prefix << 2) + falling evens odds;
+    sixteen data (at + 32) (low + both_lanes (evens + odds)) more
+  )
+  | data at low high -> sixteen data at low high
+
+// Combine two four-group blocks. The first sees four later groups.
+let pair : bytes -> (u32, u32, u32) :=
+  | part when 31 < slice.len part -> (
+    let (ea, oa, pa) := block part[0..16];
+    let (eb, ob, pb) := block part[16..32];
+    let prefix := pa + pb + 4 * (ea + oa);
+    let evens  := ea + eb;
+    let odds   := oa + ob;
+    (evens, odds, prefix)
+  )
+  | _                             -> (0, 0, 0)
+
+let sixteen : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | data at low high when at < 4294967280 ∧ at + 15 < slice.len data -> (
     let part := data[at..at + 16];
+    let (evens, odds, prefix) := block part;
+    let more := high + (low << 4) + (both_lanes prefix << 2) + falling evens odds;
+    eight data (at + 16) (low + both_lanes (evens + odds)) more
+  )
+  | data at low high -> eight data at low high
+
+// One block of four groups. Each group contributes twice to each
+// lane, once from its even bytes and once from its odd ones.
+let block : bytes -> (u32, u32, u32) :=
+  | part when 15 < slice.len part -> (
     let (even0, odd0) := lanes part[0] part[1] part[2] part[3];
     let (even1, odd1) := lanes part[4] part[5] part[6] part[7];
     let (even2, odd2) := lanes part[8] part[9] part[10] part[11];
@@ -45,13 +89,11 @@ let run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let prefix := 3 * (even0 + odd0) + 2 * (even1 + odd1) + even2 + odd2;
     let evens  := even0 + even1 + even2 + even3;
     let odds   := odd0 + odd1 + odd2 + odd3;
-    let more   := high + (low << 4) + (both_lanes prefix << 2) + falling evens odds;
-    run data (at + 16) (low + both_lanes (evens + odds)) more
+    (evens, odds, prefix)
   )
-  | data at low high -> eight data at low high
+  | _                             -> (0, 0, 0)
 
-// A full run of 5,552 has no tail. For a shorter run, take eight
-// more bytes if available and then at most seven single bytes.
+// At most fifteen bytes remain. Take eight, then up to seven singles.
 let eight : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | data at low high when at < 4294967288 ∧ at + 7 < slice.len data -> (
     let part := data[at..at + 8];
@@ -64,19 +106,23 @@ let eight : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   )
   | data at low high -> rest data at low high
 
-// Keep even and odd positions in separate pairs of 16-bit lanes.
+// Form the little-endian word before separating even and odd positions
+// so the native compiler can combine the four adjacent loads.
 let lanes : u8 -> u8 -> u8 -> u8 -> (u32, u32) :=
-  | a b c d -> (u32 a | (u32 c << 16), u32 b | (u32 d << 16))
+  | a b c d -> (
+    let w := u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24);
+    (w & 0x00ff00ff, (w >> 8) & 0x00ff00ff)
+  )
 
 // In the upper lane, multiply positions 0 and 2 by 4 and 2 and
-// positions 1 and 3 by 3 and 1. With at most four groups the lower
-// lane holds at most 3 * 4 * 255 and cannot carry into the answer.
+// positions 1 and 3 by 3 and 1. With at most sixteen groups the lower
+// lane holds at most 3 * 16 * 255 and cannot carry into the answer.
 let falling : u32 -> u32 -> u32 :=
   | even odd -> (even * 0x40002 + odd * 0x30001) >> 16
 
-// The sum of the two halves of a word, each below 2^15.
+// The two prefix lanes can sum to more than 65,535.
 let both_lanes : u32 -> u32 :=
-  | x -> (x + (x << 16)) >> 16
+  | x -> (x & 65535) + (x >> 16)
 
 let rest : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | data at low high when at < slice.len data -> (

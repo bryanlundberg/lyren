@@ -61,12 +61,16 @@ and two more account for the first byte of a five-byte group.
 [The streaming test](../../../tests/next/checksum/eights.lyr) checks
 every index against two separate four-byte updates.
 `adler32` adds 5,552 bytes before it takes a remainder,
-the most for which no sum passes 32 bits. A step borrows a slice of 16
-bytes and keeps even and odd positions in separate pairs of 16-bit lanes.
-The high sum counts a byte once for each low sum that includes it, from
-16 times down to once. A shorter tail can still take eight bytes at once.
-[The boundary test](../../../tests/next/checksum/lanes.lyr) starts both
-halves at 65,520 and checks continuation after a full run.
+the most for which no sum passes 32 bits. A step borrows a slice of 64
+bytes. It reads each group of four as a little-endian word and keeps
+even and odd positions in separate pairs of 16-bit lanes. The high sum
+counts a byte once for each low sum that includes it, from 64 times down
+to once. Each group counts the groups that follow it. Their contributions
+fit in each lane separately, so add the two halves in a full word.
+A shorter tail can still take 32, 16 and 8 bytes at a time.
+[The boundary test](../../../tests/next/checksum/lanes.lyr) checks every
+weight for 16, 32 and 64 bytes, starts both halves at 65,520 and checks
+continuation after a full run.
 
 The [suite](spec.lyr) compares both sums with Python's `zlib`,
 from each of the first places of a row to each one behind, and joins the sums of two
