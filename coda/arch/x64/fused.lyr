@@ -1,0 +1,130 @@
+// Groups of instructions that each define one value and share an x86-64 instruction.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+let env.package.machine.lasts
+
+let env.package.machine.widths.(eight, four, width)
+
+let env.package.arch.encoder
+
+let env.package.arch.values
+
+let env.package.arch.products
+
+let env.package.arch.compute
+
+let env.package.arch.actions
+
+// Return the next instruction, the number consumed and the end of the code.
+// A count of zero leaves the instruction to the ordinary lowerer.
+let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match code.operation b at |> words.action_of with
+    | words.load32 -> reader b at stop v i four  to
+    | words.load64 -> reader b at stop v i eight to
+    | _ -> match products.can_fuse_mul b at stop v with
+      | false -> (at, 0, to)
+      | true  -> (
+        let _ := products.set_live b (i + 2);
+        (code.after b (code.after b at), 2, products.both_products b at v to)
+      )
+
+let reader : bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
+  | b at stop v i many to -> (
+    let count := lasts.of b v - i;
+    let next  := code.after b at;
+    let base  := cells.load b (at + 2);
+    match count with
+      | 2 when next < stop -> combine_load b at next v count many to
+      | 3 when constants.is_known b base ->
+        past_xor b at next stop v count many to
+      | 4 when constants.is_known b base ->
+        past_xor b at next stop v count many to
+      | _                                -> (at, 0, to)
+  )
+
+// A fixed address survives an independent xor and its optional literal.
+// Neither instruction can trap, change memory or spend units.
+let past_xor :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
+  | b at next stop v count many to -> (
+    let middle := match count with
+      | 3 -> next
+      | _ when next = stop               -> stop
+      | _ when code.operation b next = 0 -> code.after b next
+      | _                                -> stop;
+    match middle with
+      | _ when middle = stop -> (at, 0, to)
+      | _ when code.operation b middle = 10 -> (
+        let use := code.after b middle;
+        match use with
+          | _ when use = stop -> (at, 0, to)
+          | _ when cells.load b (middle + 2) = v -> (at, 0, to)
+          | _ when cells.load b (middle + 4) = v -> (at, 0, to)
+          | _ -> combine_load b at use v count many to
+      )
+      | _                                   -> (at, 0, to)
+  )
+
+let combine_load :
+  bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
+  | b at use v count many to -> (
+    let result := v + count - 1;
+    match code.type b use with
+      | _ when 1 < code.type b use -> (at, 0, to)
+      | _ -> (
+        let op    := code.operation b use |> words.arithmetic_of;
+        let other := beside b use v op;
+        let base  := cells.load b (at + 2);
+        match other with
+          | _ when other = v                 -> (at, 0, to)
+          | _ when values.is_unread b result -> (at, 0, to)
+          | _ when constants.is_known b other -> (at, 0, to)
+          | _ when actions.takes_spare b base -> (at, 0, to)
+          | _ when values.register b base = values.target b result -> (at, 0, to)
+          | _ -> (
+            let d     := values.target b result;
+            let ready := before_use b (code.after b at) use (v + 1) to
+              |> values.bring b other d;
+            let (from, start) := actions.reach_at b at many ready;
+            let end := encoder.operation_with b op (code.type b use) d from start
+              |> values.keep b result d;
+            (code.after b use, count, end)
+          )
+      )
+  )
+
+// Return v itself when the load cannot be the memory source.
+let beside : bytes -> u32 -> u32 -> words.arithmetic -> u32 :=
+  | b at v op -> match op with
+    | words.add -> either b at v
+    | words.sub -> match cells.load b (at + 4) with
+      | _ when cells.load b (at + 4) = v -> cells.load b (at + 2)
+      | _                                -> v
+    | words.and -> either b at v
+    | words.or  -> either b at v
+    | words.xor -> either b at v
+    | _         -> v
+
+let either : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match x with
+      | _ when x = v -> y
+      | _ when y = v -> x
+      | _            -> v
+  )
+
+let before_use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v to -> match at with
+    | _ when at = stop -> to
+    | _ -> compute.instruction b at v to |> before_use b (code.after b at) stop (v + 1)
