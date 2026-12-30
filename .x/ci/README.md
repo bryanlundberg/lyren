@@ -219,6 +219,15 @@ The 147 jobs that passed or failed gave 7,514 observations in job ID order.
 The new rows for `std#gzip`, `std#pack` and `std#write` are steps of the
 [workspace](../../.config.lyr). Leave out these runs next time too.
 
+A later sample of 50 runs through
+[52568595519](https://github.com/ubugeeei-prod/lyren/actions/runs/52568595519)
+gave 5,837 observations from 142 jobs. After adding `room` and suites 92
+and 93, the renewal on 30 December used 50 completed runs from
+[52747260265](https://github.com/ubugeeei-prod/lyren/actions/runs/52747260265)
+through [52750179125](https://github.com/ubugeeei-prod/lyren/actions/runs/52750179125).
+The 147 jobs gave 7,058 observations in job ID order. Leave these runs
+out of the next renewal.
+
 ### Check the fetcher
 
 Use a private directory on `PATH` with a test double for `gh`. Return one run
