@@ -11,11 +11,13 @@ Continue in the Bash session from [the vector example](compute.md#a-vector-and-a
 with `coda_asm`, `compile_spirv`, `spirv-val` and the host available.
 Build [product.lyr](product.lyr), which writes a request,
 [pipeline.lyr](pipeline.lyr), which makes two synchronous GPU calls, and
-[repeat.lyr](repeat.lyr), which reuses one plan, and [tune.lyr](tune.lyr),
+[repeat.lyr](repeat.lyr), which reuses one plan,
+[alternate.lyr](alternate.lyr), which alternates a scan and sum, and
+[tune.lyr](tune.lyr),
 which selects a subgroup sum or a device search.
 
 ```bash
-for tool in product pipeline repeat tune; do
+for tool in product pipeline repeat alternate tune; do
   case $(uname -sm) in
     'Linux x86_64')
       "$lyr" build "//std/shader:$tool" --profile release
@@ -141,7 +143,7 @@ printf '%s\n' 0 1 2147483648 4294967295 99 > "$D/words"
 The first call times the tree and each supported subgroup variant on
 enumerated Vulkan devices, including software implementations. It can
 also [split wide rows](#split-wide-rows) across workgroups. Only
-one logical device and one recording are live at a time. For each
+one logical device and at most two recordings are live at a time. For each
 candidate the host warms up three times and takes the median of five
 submissions, including host copies and the wait for queue completion.
 It checks each result against a CPU sum modulo 2³² and verifies that the
@@ -230,18 +232,21 @@ first sweep gave 427 and 368 µs. On SwiftShader the forced split lost all
 ### Repeated calls
 
 The host opens the device on the first nonempty launch in a session.
-It keeps one recording with its pipeline, command buffer and up to four
-mapped buffers. Reuse requires identical shader bytes, push constant,
-workgroup counts and binding sizes in order. Each request still reads
-and checks the record. A change releases the old recording before
-allocating another. This applies to both `--run` and `--typed`.
+It keeps the two most recently used recordings on that device. Reuse
+requires identical shader bytes, push constant, workgroup counts, binding
+sizes in order and split schedule. Each request still reads and checks
+the record. A third distinct call evicts the least recently used entry.
+Switching devices releases both. This applies to `--run` and `--typed`.
 
 The queue finishes before the host reads or replaces any data. The
 buffers are host coherent. Every submission refreshes the entire contents
 of each binding, including zeroes for a write-only output. No data is
-implicitly carried to the next call. With the record limits, one recording
-holds at most 16 MiB of buffer payload and a 4 MiB shader copy, plus
-driver storage and alignment. Empty calls need no device.
+implicitly carried to the next call. The two recordings together may
+hold up to 16 MiB of buffer payload (including padding and partial sums)
+and 4 MiB of shader copies, plus driver storage and alignment. A larger
+pair falls back to one recording. On a setup allocation failure with a
+spare, the host releases it and tries setup once more. It never retries
+a submission. Empty calls need no device.
 
 Run [repeat.lyr](repeat.lyr) to change the inputs of a four-word sum
 32 times. It checks every result before requesting the next one.
@@ -261,6 +266,33 @@ machine this took 57.25 ms with a fresh device per call and 31.18 ms
 with reuse. Changing the count in `repeat.lyr` to 128 and rebuilding
 gave 144.15 and 44.67 ms. At one call both took about 24.6 ms. These
 measurements include process and pipe costs.
+
+### Alternating kernels
+
+After preparing the four-word shaders above, run 32 rounds of scan then
+sum. The example checks every prefix and sum with changing inputs. Suite 3
+also verifies both request streams and stops on a stale prefix or sum.
+
+```bash
+"$D/vulkan" --run "$D/alternate" "$D/scan.gpu" "$D/sum.gpu" > "$D/out"
+printf 'ok\n' | cmp - "$D/out"
+cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
+  tests/compiler/coda/spirv/cache.c $(pkg-config --libs vulkan) -o "$D/cache"
+tail -c +65 "$D/scan.gpu" > "$D/scan.spv"
+tail -c +65 "$D/sum.gpu" > "$D/sum.spv"
+"$D/cache" "$D/scan.spv" "$D/sum.spv"
+```
+
+The replay expects two module creations for 64 submissions. It checks
+output sentinels, eviction after changing one binding size, memory limits
+and cleanup. Four injected errors on stderr are expected. They exercise
+one successful recovery, persistent memory pressure and a device error.
+
+To compare hosts, warm each command once and alternate order for 16 pairs.
+On one M2 Max with MoltenVK the median process time fell from 79.91 to
+58.87 ms (32 rounds) and from 174.07 to 103.22 ms (128 rounds). Edit the
+initial count in a private copy to change the rounds. A single round took
+42.55 and 42.77 ms. Both hosts compiled both shaders in that case.
 
 ## Offload an ordinary loop
 

@@ -8,13 +8,24 @@
 #include <string.h>
 #include <vulkan/vulkan.h>
 
-#define CHECK(call) do {                                     \
+#define CHECK_OR(call, failure) do {                         \
   VkResult r = (call);                                       \
   if (r != VK_SUCCESS) {                                     \
     fprintf(stderr, "%s returned %d\n", #call, r);            \
-    return 1;                                                 \
+    return failure;                                           \
   }                                                          \
 } while (0)
+#define CHECK(call) CHECK_OR(call, 1)
+
+// Only allocation failures during setup can retry without a spare.
+// A failed creation must not leave an undefined handle for discard.
+static int setup_error(VkResult result) {
+  return result == VK_ERROR_OUT_OF_HOST_MEMORY ||
+         result == VK_ERROR_OUT_OF_DEVICE_MEMORY ? -1 : 1;
+}
+
+#define SETUP(call) CHECK_OR(call, setup_error(r))
+#define CREATE(slot, call) CHECK_OR(call, ((slot) = VK_NULL_HANDLE, setup_error(r)))
 
 struct binding {
   uint32_t *data;
@@ -41,7 +52,7 @@ static int buffer(VkPhysicalDevice gpu, VkDevice device, VkBuffer *buf,
     .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
     .size = bytes, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
   };
-  CHECK(vkCreateBuffer(device, &info, NULL, buf));
+  CREATE(*buf, vkCreateBuffer(device, &info, NULL, buf));
   VkMemoryRequirements req;
   vkGetBufferMemoryRequirements(device, *buf, &req);
   VkPhysicalDeviceMemoryProperties props;
@@ -55,10 +66,10 @@ static int buffer(VkPhysicalDevice gpu, VkDevice device, VkBuffer *buf,
       .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
       .allocationSize = req.size, .memoryTypeIndex = i,
     };
-    CHECK(vkAllocateMemory(device, &alloc, NULL, memory));
-    CHECK(vkBindBufferMemory(device, *buf, *memory, 0));
+    CREATE(*memory, vkAllocateMemory(device, &alloc, NULL, memory));
+    SETUP(vkBindBufferMemory(device, *buf, *memory, 0));
     void *ptr;
-    CHECK(vkMapMemory(device, *memory, 0, bytes, 0, &ptr));
+    SETUP(vkMapMemory(device, *memory, 0, bytes, 0, &ptr));
     *mapped = ptr;
     return 0;
   }
@@ -66,7 +77,7 @@ static int buffer(VkPhysicalDevice gpu, VkDevice device, VkBuffer *buf,
   return 1;
 }
 
-// A session owns one device and one cached command buffer. All work
+// A session owns one device and up to two command buffers. All work
 // completes before a binding can be refreshed or its storage reclaimed.
 struct recording {
   uint32_t *shader;
@@ -93,7 +104,7 @@ struct gpu_session {
   uint32_t family;
   VkDevice device;
   VkQueue queue;
-  struct recording last;
+  struct recording last, previous;
   // Only the single-dispatch experiment supplies a timeout. An outstanding
   // fence keeps the whole session alive until the host process exits.
   const uint32_t *timeout_ms;
@@ -167,7 +178,10 @@ static int open_device(struct gpu_session *s, VkPhysicalDevice gpu) {
 }
 
 static void discard(VkDevice device, struct recording *p) {
-  if (!p->shader) return;
+  if (!p->shader) {
+    *p = (struct recording){0};
+    return;
+  }
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
   for (uint32_t i = 0; i < p->count + (p->chunk != 0); ++i) {
@@ -184,6 +198,7 @@ static void discard(VkDevice device, struct recording *p) {
 }
 
 static void release_device(struct gpu_session *s) {
+  discard(s->device, &s->previous);
   discard(s->device, &s->last);
   if (s->device) vkDestroyDevice(s->device, NULL);
   s->gpu = VK_NULL_HANDLE;
@@ -204,16 +219,14 @@ static void close_device(struct gpu_session *s) {
 // A path or slot can point at different bytes on a later call. Compare
 // everything baked into the pipeline, descriptors and command buffer.
 // Read/write modes govern host I/O only. All bindings are storage buffers.
-static int matches(const struct recording *p, const uint32_t *shader,
-                   size_t length, uint32_t size, uint32_t groups,
-                   uint32_t height, uint32_t depth, uint32_t count,
-                   const struct binding *bindings, uint32_t chunk) {
-  if (!p->shader || p->length != length || p->size != size ||
-      p->groups != groups || p->height != height || p->depth != depth ||
-      p->count != count || p->chunk != chunk) return 0;
-  for (uint32_t i = 0; i < count; ++i)
-    if (p->words[i] != bindings[i].words) return 0;
-  return !memcmp(p->shader, shader, length);
+static int matches(const struct recording *p, const struct recording *key,
+                   const uint32_t *shader) {
+  return p->shader && p->length == key->length && p->size == key->size &&
+         p->groups == key->groups && p->height == key->height &&
+         p->depth == key->depth && p->count == key->count &&
+         p->chunk == key->chunk &&
+         !memcmp(p->words, key->words, sizeof(p->words)) &&
+         !memcmp(p->shader, shader, key->length);
 }
 
 static int pipelines(VkDevice device, struct recording *p, uint32_t passes) {
@@ -222,7 +235,7 @@ static int pipelines(VkDevice device, struct recording *p, uint32_t passes) {
     .codeSize = p->length, .pCode = p->shader,
   };
   VkShaderModule module;
-  CHECK(vkCreateShaderModule(device, &si, NULL, &module));
+  SETUP(vkCreateShaderModule(device, &si, NULL, &module));
   VkComputePipelineCreateInfo ci = {
     .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
     .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -241,7 +254,7 @@ static int pipelines(VkDevice device, struct recording *p, uint32_t passes) {
     if (status != VK_SUCCESS) break;
   }
   vkDestroyShaderModule(device, module, NULL);
-  CHECK(status);
+  SETUP(status);
   return 0;
 }
 
@@ -265,32 +278,35 @@ static int record(struct gpu_session *s) {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
     .bindingCount = count, .pBindings = slots,
   };
-  CHECK(vkCreateDescriptorSetLayout(device, &set_info, NULL, &p->layout));
+  CREATE(p->layout, vkCreateDescriptorSetLayout(device, &set_info, NULL, &p->layout));
   VkPipelineLayoutCreateInfo pi = {
     .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
     .setLayoutCount = 1, .pSetLayouts = &p->layout, .pushConstantRangeCount = 1,
     .pPushConstantRanges = (VkPushConstantRange[]){{compute, 0, 4}},
   };
-  CHECK(vkCreatePipelineLayout(device, &pi, NULL, &p->pipeline_layout));
+  CREATE(p->pipeline_layout,
+         vkCreatePipelineLayout(device, &pi, NULL, &p->pipeline_layout));
   uint32_t passes = p->chunk ? 2 : 1;
-  if (pipelines(device, p, passes)) return 1;
+  int result = pipelines(device, p, passes);
+  if (result) return result;
   VkDescriptorPoolCreateInfo pool_info = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
     .maxSets = passes, .poolSizeCount = 1,
     .pPoolSizes = (VkDescriptorPoolSize[]){{storage, count * passes}},
   };
-  CHECK(vkCreateDescriptorPool(device, &pool_info, NULL, &p->pool));
+  CREATE(p->pool, vkCreateDescriptorPool(device, &pool_info, NULL, &p->pool));
   VkDescriptorSetAllocateInfo ai = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
     .descriptorPool = p->pool, .descriptorSetCount = passes,
     .pSetLayouts = (VkDescriptorSetLayout[]){p->layout, p->layout},
   };
   VkDescriptorSet sets[2];
-  CHECK(vkAllocateDescriptorSets(device, &ai, sets));
+  SETUP(vkAllocateDescriptorSets(device, &ai, sets));
   for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
     size_t bytes = storage_bytes(p, i);
-    if (buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes,
-               &p->mapped[i])) return 1;
+    result = buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes,
+                    &p->mapped[i]);
+    if (result) return result;
   }
   for (uint32_t pass = 0; pass < passes; ++pass) {
     for (uint32_t i = 0; i < count; ++i) {
@@ -309,19 +325,19 @@ static int record(struct gpu_session *s) {
   VkCommandPoolCreateInfo cp = {
     .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = s->family,
   };
-  CHECK(vkCreateCommandPool(device, &cp, NULL, &p->commands));
+  CREATE(p->commands, vkCreateCommandPool(device, &cp, NULL, &p->commands));
   VkCommandBufferAllocateInfo ca = {
     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = p->commands,
     .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1,
   };
   VkCommandBuffer cmd;
-  CHECK(vkAllocateCommandBuffers(device, &ca, &cmd));
+  SETUP(vkAllocateCommandBuffers(device, &ca, &cmd));
   p->cmd = cmd;
 
   VkCommandBufferBeginInfo begin = {
     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
   };
-  CHECK(vkBeginCommandBuffer(cmd, &begin));
+  SETUP(vkBeginCommandBuffer(cmd, &begin));
   vkCmdPushConstants(cmd, p->pipeline_layout, compute, 0, 4, &p->size);
   for (uint32_t pass = 0; pass < passes; ++pass) {
     int more = pass + 1 < passes;
@@ -339,7 +355,7 @@ static int record(struct gpu_session *s) {
                               : VK_PIPELINE_STAGE_HOST_BIT,
                          0, 1, &barrier, 0, NULL, 0, NULL);
   }
-  CHECK(vkEndCommandBuffer(cmd));
+  SETUP(vkEndCommandBuffer(cmd));
   return 0;
 }
 
@@ -374,6 +390,54 @@ static int submit_timed(struct gpu_session *s, const VkSubmitInfo *submit) {
   return 0;
 }
 
+// Count padded inputs and private partials against the same payload
+// limit as the original four host bindings.
+static uint64_t payload(const struct recording *p) {
+  uint64_t bytes = 0;
+  for (uint32_t i = 0; i < p->count + (p->chunk != 0); ++i)
+    bytes += storage_bytes(p, i);
+  return bytes;
+}
+
+static int fits(const struct recording *a, const struct recording *b) {
+  return a->length + b->length <= 4 * 1024 * 1024 &&
+         payload(a) + payload(b) <= 16 * 1024 * 1024;
+}
+
+static int prepare(struct gpu_session *s, const struct recording *key,
+                   const uint32_t *shader) {
+  struct recording *p = &s->last, *other = &s->previous;
+  if (matches(p, key, shader)) return 0;
+  if (matches(other, key, shader)) {
+    struct recording temp = *p;
+    *p = *other;
+    *other = temp;
+    return 0;
+  }
+
+  discard(s->device, other);
+  if (fits(p, key)) {
+    *other = *p;
+  } else {
+    discard(s->device, p);
+  }
+  for (;;) {
+    *p = *key;
+    p->shader = malloc(key->length);
+    int result = -1;
+    if (p->shader) {
+      memcpy(p->shader, shader, key->length);
+      result = record(s);
+      if (!result) return 0;
+    }
+    discard(s->device, p);
+    if (result > 0 || !other->shader) return 1;
+    // No command was submitted. Release the one remaining recording
+    // before trying again with the original single-recording footprint.
+    discard(s->device, other);
+  }
+}
+
 // Preserve the caller's initial contents even for write-only and inactive
 // lanes. The coherent mappings are idle before every host read or write.
 static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
@@ -404,23 +468,13 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
     if (partials > s->limits.maxComputeWorkGroupCount[1] ||
         partials > s->limits.maxStorageBufferRange / 4 / chunk) return 1;
   }
-  if (!matches(p, shader, length, size, groups, height, depth, count, bindings,
-               chunk)) {
-    discard(s->device, p);
-    p->shader = malloc(length);
-    if (!p->shader) return 1;
-    memcpy(p->shader, shader, length);
-    p->length = length;
-    p->size = size;
-    p->groups = groups;
-    p->height = height;
-    p->depth = depth;
-    p->count = count;
-    p->chunk = chunk;
-    if (chunk) p->words[2] = partials;
-    for (uint32_t i = 0; i < count; ++i) p->words[i] = bindings[i].words;
-    if (record(s)) { discard(s->device, p); return 1; }
-  }
+  struct recording key = {
+    .length = length, .size = size, .groups = groups, .height = height,
+    .depth = depth, .count = count, .chunk = chunk,
+  };
+  if (chunk) key.words[2] = partials;
+  for (uint32_t i = 0; i < count; ++i) key.words[i] = bindings[i].words;
+  if (prepare(s, &key, shader)) return 1;
 
   for (uint32_t i = 0; i < count; ++i) {
     if (!i && chunk && partials * chunk != p->words[0]) {

@@ -9,7 +9,7 @@
 // the operations to a table of results.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get4, put4, size)
+let env.s0.mem.(alloc, bytes, get4, put, put4, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -70,8 +70,9 @@ let build_tools : bytes -> u32 :=
     let grid := "DG 3 2 1 6,6,6 square 1:0:1:3:0 0:0:1:3:0 mix 2:0:2:1:0 x,y\n";
     let _    := observe dir (append_bytes dir "transpose") "" 0 grid;
     let _    := build_tool dir (graph_file "team.lyr") "team";
-    let _    := check_session dir;
-    let _    := check_repeat  dir;
+    let _    := check_session   dir;
+    let _    := check_repeat    dir;
+    let _    := check_alternate dir;
     let _    := build_tool dir (graph_file "operand_places.lyr") "operand_places";
     let _    := build_tool dir (graph_file "numbers.lyr")        "numbers";
     let _    := build_tool dir (graph_file "floats.lyr")         "floats";
@@ -121,6 +122,14 @@ let check_repeat : bytes -> u32 :=
     observe dir exe replies 1 (slice requests 0 50)
   )
 
+let pair_input : bytes -> u32 -> u32 -> u32 :=
+  | calls at n -> (
+    let _ := put4 (calls, at + 9, n);
+    let _ := put4 (calls, at + 13, n + 1);
+    let _ := put4 (calls, at + 17, 4294967295);
+    put4 (calls, at + 21, n * n)
+  )
+
 let series : bytes -> bytes -> u32 -> u32 :=
   | calls replies k -> match k with
     | 32 -> 0
@@ -129,14 +138,55 @@ let series : bytes -> bytes -> u32 -> u32 :=
       let at  := k * 25;
       let _   := put4 (calls, at + 1, 16);
       let _   := put4 (calls, at + 5, 4);
-      let _   := put4 (calls, at + 9, n);
-      let _   := put4 (calls, at + 13, n + 1);
-      let _   := put4 (calls, at + 17, 4294967295);
-      let _   := put4 (calls, at + 21, n * n);
+      let _   := pair_input calls at n;
       let sum := get4 (calls, at + 9) + get4 (calls, at + 13)
         + get4 (calls, at + 17) + get4 (calls, at + 21);
       let _ := put4 (replies, 5 * k + 1, sum);
       series calls replies (k + 1)
+    )
+
+// Each four-word scan reply becomes the next request. Generate prefixes
+// by addition to check the independent closed forms in the example.
+let check_alternate : bytes -> u32 :=
+  | dir -> (
+    let _        := build_tool dir "lyren/std/shader/alternate.lyr" "alternate";
+    let exe      := append_bytes dir "alternate";
+    let requests := alloc (32 * 50);
+    let replies  := alloc (32 * 22);
+    let _        := scan_pairs requests replies 0;
+    let out      := append_bytes requests (octets "ff 6f 6b 0a");
+    let _        := observe dir exe replies 0 out;
+    let _        := put4 (replies, 23, get4 (replies, 1));
+    let _        := observe dir exe replies 1 (slice requests 0 75);
+    let _        := put4 (replies, 23, 31);
+    let _        := put4 (replies, 40, get4 (replies, 18));
+    observe dir exe replies 1 (slice requests 0 100)
+  )
+
+let scan_pairs : bytes -> bytes -> u32 -> u32 :=
+  | calls replies k -> match k with
+    | 32 -> 0
+    | _  -> (
+      let n  := 32 - k;
+      let at := k * 50;
+      let _  := put4 (calls, at + 1, 16);
+      let _  := put4 (calls, at + 5, 16);
+      let _  := pair_input calls at n;
+      let _  := put (calls, at + 25, 1);
+      let _  := put4 (calls, at + 26, 16);
+      let _  := put4 (calls, at + 30, 4);
+      let _  := scan_prefixes calls replies at (22 * k) 0 0 0;
+      scan_pairs calls replies (k + 1)
+    )
+
+let scan_prefixes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | calls replies at to i prefix total -> match i with
+    | 16 -> put4 (replies, to + 18, total)
+    | _  -> (
+      let sum := prefix + get4 (calls, at + 9 + i);
+      let _   := put4 (replies, to + 1  + i, sum);
+      let _   := put4 (calls,   at + 34 + i, sum);
+      scan_prefixes calls replies at to (i + 4) sum (total + sum)
     )
 
 // The program has to name a row with a wrong number, also if only the upper
