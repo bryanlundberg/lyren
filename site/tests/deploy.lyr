@@ -9,7 +9,7 @@ let env.site.tools.deploy.(production, check, build_command, deploy_command)
 let env.site.tools.deploy_files.(preflight, file_issue, wasm_header)
 let env.site.tools.ssg_io.(stop_build, load, save)
 let env.site.tools.ssg_io.(join, scratch, program)
-let env.deps.driver.native.host.(arg, no_args)
+let env.deps.driver.native.host.(append_bytes, arg, no_args)
 let env.site.tests.frame_io.(expect_frame)
 let env.std.infra.site.(desired)
 let env.std.infra.stack.(resource, service, binding, worker, version_metadata)
@@ -20,6 +20,8 @@ let main :=
   | () -> (
     let _ := connections ();
     let _ := stacks ();
+    let _ := fields ();
+    let _ := host_lengths ();
     let _ := manifest ();
     let _ := artifacts ();
     preflight ()
@@ -85,6 +87,53 @@ let stacks : () -> u32 :=
       worker (app, "./worker.js", "2026-12-01", [version, key])] "wrong asset binding";
     let _ := expect (production ()) [entry, bundle, meta] "missing custom domain";
     expect (production ()) [domain, bundle, entry, meta, domain] "duplicate resource"
+  )
+
+// Exercise the general stack checker independently of production names.
+let fields : () -> u32 :=
+  | () -> (
+    let _ := field "app-2" "_V2" "./dir/a.js" "2000-02-29" "a.b" "/*" "";
+    let _ := field "app.2" "_V2" "./dir/a.js" "2000-02-29" "a.b" "/*"
+      "invalid worker name";
+    let _ := field "app" "2_V" "./a" "2000-02-29" "a.b" "/*" "invalid binding";
+    let _ := field "app" "_V2" "./dir/.a" "2000-02-29" "a.b" "/*"
+      "invalid worker path";
+    let _ := field "app" "_V2" "./a" "1900-02-29" "a.b" "/*"
+      "invalid compatibility date";
+    let _ := field "app" "_V2" "./a" "2024-04-31" "a.b" "/*"
+      "invalid compatibility date";
+    let _ := field "app" "_V2" "./a" "2024-02-29" "a-.b" "/*" "invalid domain";
+    let _ := field "app" "_V2" "./a" "2024-02-29" "app"  "/*" "invalid domain";
+    field "app" "_V2" "./a" "2024-02-29" "a.b" "/dir/*/more"
+      "invalid or duplicate worker-first pattern"
+  )
+
+let field : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | name key entry date dns pattern issue -> (
+    let app     := service name;
+    let version := binding key;
+    let files   := binding "ASSETS";
+    let items   := [
+      worker (app, entry, date, [version, files]),
+      version_metadata version,
+      assets (files, "./public", [pattern]),
+      custom_domain (dns, app),
+    ];
+    same (validate items) issue
+  )
+
+// Three 63-byte labels, three dots and 61 bytes fill a domain.
+let host_lengths : () -> u32 :=
+  | () -> (
+    let last   := "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz123456789";
+    let label  := append_bytes last  "ab";
+    let next   := append_bytes label ".";
+    let domain := append_bytes next (append_bytes next (append_bytes next last));
+    let _      := field label "V" "./w" "2024-01-01" domain "/*" "";
+    let _      := field (append_bytes label "c") "V" "./w" "2024-01-01" domain "/*"
+      "invalid worker name";
+    field label "V" "./w" "2024-01-01" (append_bytes domain "c") "/*"
+      "invalid domain"
   )
 
 // A negative production control must first pass the general infra rules.

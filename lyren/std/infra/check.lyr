@@ -1,7 +1,8 @@
 // Check a single-site stack without I/O. An empty result means success.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(bytes, size)
+let env.std.infra.rules.fields
 let env.package.infra.stack.(resource, binding, worker, assets)
 let env.package.infra.stack.(version_metadata, custom_domain)
 let env.package.infra.stack.(find_name, binding_name, service_name)
@@ -41,10 +42,10 @@ let duplicate : resource -> [resource] -> bool :=
 let check_one : [resource] -> resource -> bytes :=
   | all item -> match item with
     | worker (app, main, date, needs) -> match true with
-      | _ when valid_host (service_name app) 0 0 true -> entry all main date needs
-      | _                                             -> "invalid worker name"
+      | _ when fields.host (service_name app) true -> entry all main date needs
+      | _                                          -> "invalid worker name"
     | version_metadata key -> binding_error (binding_name key)
-    | assets (key, directory, patterns) -> match path directory false with
+    | assets (key, directory, patterns) -> match fields.path directory false with
       | false -> "invalid asset path"
       | true  -> match routes patterns with
         | true  -> binding_error (binding_name key)
@@ -52,14 +53,14 @@ let check_one : [resource] -> resource -> bytes :=
     | custom_domain (dns, target) ->
       match equal (service_name target) (find_name all 2) with
         | false -> "unknown worker"
-        | true  -> match valid_host dns 0 0 false with
+        | true  -> match fields.host dns false with
           | true  -> ""
           | false -> "invalid domain"
 
 let entry : [resource] -> bytes -> bytes -> [binding] -> bytes :=
-  | all main date needs -> match path main false with
+  | all main date needs -> match fields.path main false with
       | false -> "invalid worker path"
-      | true  -> match valid_date date with
+      | true  -> match fields.date date with
         | true  -> imports all needs
         | false -> "invalid compatibility date"
 
@@ -86,26 +87,17 @@ let provides : [resource] -> bytes -> bool :=
       | false -> equal name (find_name items 1)
 
 let binding_error : bytes -> bytes :=
-  | s -> match identifier s 0 with
+  | s -> match fields.identifier s with
     | true  -> ""
     | false -> "invalid binding"
-
-let identifier : bytes -> u32 -> bool :=
-  | s i -> match true with
-    | _ when i = size s          -> 0 < i
-    | _ when get (s, i) = 95     -> identifier s (i + 1)
-    | _ when letter (get (s, i)) -> identifier s (i + 1)
-    | _ when i = 0               -> false
-    | _ when digit (get (s, i))  -> identifier s (i + 1)
-    | _                          -> false
 
 let routes : [bytes] -> bool :=
   | patterns -> match patterns with
     | [] -> true
     | [first, ..rest] -> match true with
-      | _ when includes rest first -> false
-      | _ when path first true     -> routes rest
-      | _                          -> false
+      | _ when includes rest first    -> false
+      | _ when fields.path first true -> routes rest
+      | _                             -> false
 
 let includes : [bytes] -> bytes -> bool :=
   | items s -> match items with
@@ -113,116 +105,3 @@ let includes : [bytes] -> bytes -> bool :=
     | [first, ..rest] -> match equal s first with
       | true  -> true
       | false -> includes rest s
-
-// Local paths start with ./, worker-first prefixes with / and end in /*.
-let path : bytes -> bool -> bool :=
-  | s pattern -> match true with
-    | _ when size s < 2 -> false
-    | _ when pattern    -> match get (s, 0) with
-      | 47 -> part s 1 true true
-      | _  -> false
-    | _ when get (s, 0) = 46 -> match get (s, 1) with
-      | 47 -> part s 2 true false
-      | _  -> false
-    | _                      -> false
-
-let part : bytes -> u32 -> bool -> bool -> bool :=
-  | s i first pattern -> match i = size s with
-    | true  -> match pattern with
-      | true  -> false
-      | false -> match first with
-        | true  -> false
-        | false -> true
-    | false -> match get (s, i) with
-      | 42 when first -> match pattern with
-        | true  -> i + 1 = size s
-        | false -> false
-      | 47 when first -> false
-      | 47            -> part s (i + 1) true pattern
-      | 46 when first -> false
-      | 46            -> part s (i + 1) false pattern
-      | 45            -> part s (i + 1) false pattern
-      | 95            -> part s (i + 1) false pattern
-      | _ when letter (get (s, i)) -> part s (i + 1) false pattern
-      | _ when digit (get (s, i))  -> part s (i + 1) false pattern
-      | _                          -> false
-
-let valid_host : bytes -> u32 -> u32 -> bool -> bool :=
-  | s i n single -> match true with
-    | _ when 253 < size s -> false
-    | _ when 63 < n       -> false
-    | _ when i = size s -> match true with
-      | _ when n = 0               -> false
-      | _ when get (s, i - 1) = 45 -> false
-      | _ when single              -> true
-      | _                          -> n < i
-    | _ -> match get (s, i) with
-      | 46 when single              -> false
-      | 46 when n = 0               -> false
-      | 46 when get (s, i - 1) = 45 -> false
-      | 46            -> valid_host s (i + 1) 0 single
-      | 45 when n = 0 -> false
-      | 45            -> valid_host s (i + 1) (n + 1) single
-      | _ when digit (get (s, i)) -> valid_host s (i + 1) (n + 1) single
-      | _ when lower (get (s, i)) -> valid_host s (i + 1) (n + 1) single
-      | _                         -> false
-
-let valid_date : bytes -> bool :=
-  | s -> match true with
-    | _ when size s < 10    -> false
-    | _ when 10 < size s    -> false
-    | _ when date_chars s 0 -> (
-      let year  := digits s 0 * 100 + digits s 2;
-      let month := digits s 5;
-      let day   := digits s 8;
-      match true with
-        | _ when year = 0 -> false
-        | _ when day = 0  -> false
-        | _               -> day < days year month + 1
-    )
-    | _                     -> false
-
-let date_chars : bytes -> u32 -> bool :=
-  | s i -> match i with
-    | 10 -> true
-    | 4  -> match get (s, i) = 45 with
-      | true  -> date_chars s 5
-      | false -> false
-    | 7  -> match get (s, i) = 45 with
-      | true  -> date_chars s 8
-      | false -> false
-    | _ when digit (get (s, i)) -> date_chars s (i + 1)
-    | _                         -> false
-
-let days : u32 -> u32 -> u32 :=
-  | year month -> match month with
-    | 0 -> 0
-    | 2 when year % 400 = 0 -> 29
-    | 2 when year % 100 = 0 -> 28
-    | 2 when year % 4   = 0 -> 29
-    | 2                 -> 28
-    | 4                 -> 30
-    | 6                 -> 30
-    | 9                 -> 30
-    | 11                -> 30
-    | _ when month < 13 -> 31
-    | _                 -> 0
-
-let digits : bytes -> u32 -> u32 :=
-  | s i -> (get (s, i) - 48) * 10 + (get (s, i + 1) - 48)
-
-let digit : u32 -> bool :=
-  | c -> match c < 48 with
-    | true  -> false
-    | false -> c < 58
-
-let letter : u32 -> bool :=
-  | c -> match true with
-    | _ when c < 65 -> false
-    | _ when c < 91 -> true
-    | _             -> lower c
-
-let lower : u32 -> bool :=
-  | c -> match c < 97 with
-    | true  -> false
-    | false -> c < 123
