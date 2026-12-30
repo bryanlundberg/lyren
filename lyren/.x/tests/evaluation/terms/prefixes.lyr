@@ -1,0 +1,236 @@
+// RUN.EVAL - chapter 2, Positional application, and chapter 28, Functions: a
+// prefix evaluates the callee and then the arguments that it is given, once and in
+// source order, when it is made. Its later calls take the kept values and evaluate
+// none of them again. A clause that makes the same call when it runs evaluates them
+// at each call, and a failure in an argument leaves the prefix unmade. This is the
+// computation_strict scenario of lyren/.x/tests/computation/README.md, whose S0
+// program is strict.lyr there.
+
+// R148, Partial application keeps the supplied arguments: noisy runs twice when the
+// prefix is made and never for its two calls.
+let prefix_evaluates_once := (
+  id := "RUN.EVAL.082",
+  law := "R148",
+  source := raw """
+    let env.core.effect.(log)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "supplied ${n}";
+        n
+      )
+
+    let add3 : u32 -> u32 -> u32 -> u32 :=
+      | x y z -> x + y + z
+
+    let main : () -> u32 / log :=
+      | () -> (
+        let prefix := add3 (noisy 1) (noisy 2);
+        log "made";
+        prefix 3 + prefix 4
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("supplied 1", "supplied 2", "made"),
+    native := pass,
+  ),
+)
+
+// A run claims a trace or a value. Both calls add the kept 1 and 2.
+let prefix_value := (
+  id := "RUN.EVAL.083",
+  law := "R148",
+  source := raw """
+    let env.core.effect.(log)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "supplied ${n}";
+        n
+      )
+
+    let add3 : u32 -> u32 -> u32 -> u32 :=
+      | x y z -> x + y + z
+
+    let main : () -> u32 / log :=
+      | () -> (
+        let prefix := add3 (noisy 1) (noisy 2);
+        log "made";
+        prefix 3 + prefix 4
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "13", native := pass),
+)
+
+// A clause delays its body, so a clause that makes the same call evaluates the
+// arguments at each of its calls and none before them.
+let clause_evaluates_each_call := (
+  id := "RUN.EVAL.084",
+  source := raw """
+    let env.core.effect.(log)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "supplied ${n}";
+        n
+      )
+
+    let add3 : u32 -> u32 -> u32 -> u32 :=
+      | x y z -> x + y + z
+
+    let main : () -> u32 / log :=
+      | () -> (
+        let again :=
+          | z -> add3 (noisy 1) (noisy 2) z;
+        log "made";
+        again 3 + again 4
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("made", "supplied 1", "supplied 2", "supplied 1", "supplied 2"),
+    native := pass,
+  ),
+)
+
+// R148, The callee is evaluated before the arguments of the prefix.
+let callee_before_arguments := (
+  id := "RUN.EVAL.085",
+  law := "R148",
+  source := raw """
+    let env.core.effect.(log)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "supplied ${n}";
+        n
+      )
+
+    let add3 : u32 -> u32 -> u32 -> u32 :=
+      | x y z -> x + y + z
+
+    let chosen : () -> (u32 -> u32 -> u32 -> u32) / log :=
+      | () -> (
+        log "callee";
+        add3
+      )
+
+    let main : () -> u32 / log :=
+      | () -> (
+        let prefix := chosen () (noisy 1) (noisy 2);
+        log "made";
+        prefix 3 + prefix 4
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("callee", "supplied 1", "supplied 2", "made"),
+    native := pass,
+  ),
+)
+
+// R148, A failure in the first argument skips the second one and the prefix: noisy
+// never runs and made is never logged.
+let failing_argument := (
+  id := "RUN.EVAL.086",
+  law := "R148",
+  source := raw """
+    let env.core.effect.(log)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "supplied ${n}";
+        n
+      )
+
+    let refused : u32 -> u32 / fail string :=
+      | _ -> fail "refused"
+
+    let add3 : u32 -> u32 -> u32 -> u32 :=
+      | x y z -> x + y + z
+
+    let made : u32 -> u32 / log, fail string :=
+      | z -> (
+        log "start";
+        let prefix := add3 (refused 1) (noisy 2);
+        log "made";
+        prefix z
+      )
+
+    let main : () -> string / log :=
+      | () -> match with attempt (made 3) with
+        | ok _  -> "ok"
+        | err s -> s
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("start",),
+    native := pass,
+  ),
+)
+
+// The failure reaches the attempt as its payload.
+let failing_argument_value := (
+  id := "RUN.EVAL.087",
+  law := "R148",
+  source := raw """
+    let env.core.effect.(log)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "supplied ${n}";
+        n
+      )
+
+    let refused : u32 -> u32 / fail string :=
+      | _ -> fail "refused"
+
+    let add3 : u32 -> u32 -> u32 -> u32 :=
+      | x y z -> x + y + z
+
+    let made : u32 -> u32 / log, fail string :=
+      | z -> (
+        log "start";
+        let prefix := add3 (refused 1) (noisy 2);
+        log "made";
+        prefix z
+      )
+
+    let main : () -> string / log :=
+      | () -> match with attempt (made 3) with
+        | ok _  -> "ok"
+        | err s -> s
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "\"refused\"", native := pass),
+)
