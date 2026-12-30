@@ -93,11 +93,12 @@ counterexamples](../../tests/compiler/coda/graph/forward.md#rectangular-sums).
 ## Strictly nested bounds
 
 The same [header and latch checks](box_sums.lyr) also admit
-`0 ≤ k < j < i < n` and chains of two to eight indices. Every inner
-bound must name the immediately enclosing index. Keep mixed domains
-and non-unit steps as loops. The bound is fixed for each invocation of
-the inner loop, so the same termination argument applies. There is no
-dense row-major shortcut when row lengths vary.
+`0 ≤ k < j < i < n` and nests of two to eight indices. Each bound can
+be fixed or name any enclosing index directly. These dependencies form
+a forest. Each fixed bound starts a tree, and an index used as a bound
+is the parent of that axis. Every bound is fixed for one invocation
+of its loop, so the same termination argument applies. Require unit
+steps and disable the dense row-major shortcut when row lengths vary.
 
 Expand each monomial from the innermost variable out. In the binomial
 basis, multiplying by x and summing over x have simple coefficient rules.
@@ -105,10 +106,27 @@ basis, multiplying by x and summing over x have simple coefficient rules.
     x C(x,r) = r C(x,r) + (r+1) C(x,r+1)
     sum C(x,r) for 0 ≤ x < n = C(n,r+1)
 
-Start at C(x,0) with coefficient one. Multiply by the index once per
-occurrence, then sum once per level. Reject a monomial when its degree
-plus the depth exceeds eight. Coefficients are words, including those
-that wrap. Keep the seed outside all sums.
+Visit children before their parent. A leaf starts at C(x,0) with
+coefficient one. At a parent start with the product of its children's
+polynomials. For each occurrence of its index multiply by that index,
+then sum once. The [coefficient rows](binomial.lyr) use word arithmetic.
+
+Two children with the same parent use the same bound x. To multiply
+their sums, count pairs of subsets of an x-element set by the size of
+their union. For each k from max(i,j) to i+j the product C(x,i) C(x,j)
+contributes
+
+    C(k,i) C(i,k-j) C(x,k)
+
+Choose the union, the first set within it, then which k-j members of
+the first set are missing from the second. The coefficient only reads
+indices at most k, so writing from high to low needs no extra row.
+
+Reject a monomial if the total exponent plus the number of axes in
+any one tree exceeds eight. Multiply each tree's result at its own
+bound. An isolated axis can use the rectangular power sums. Keep the
+seed outside the product. Reserve 40 bytes per coefficient row and
+18 per root for cached basis terms in the existing scratch space.
 
 For C(n,r) let F(n,r) be the falling product of r consecutive integers
 starting at n, divided by the largest power of two in r!. The remaining
@@ -122,7 +140,7 @@ losing high bits to a shift after overflow, pair adjacent factors.
 The odd member of each pair contributes directly. The even members
 halved are consecutive integers starting at floor(n/2). Their remaining
 divisor is precisely the power of two in m!. For n < r a factor is zero.
-Cache F(n,r) across monomials at the same outer bound.
+Cache F(n,r) across monomials of the same root.
 See the [tests](../../tests/compiler/coda/graph/forward.md#strictly-nested-sums).
 
 ## Polynomial sums

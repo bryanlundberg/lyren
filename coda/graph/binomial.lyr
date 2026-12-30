@@ -1,0 +1,111 @@
+// Exact polynomial sums in the binomial basis for box_sums. Row k
+// holds nine coefficients and the degree. A fresh row of degree zero
+// is the empty product. Every attached child contributes a sum with
+// zero constant term and increases the degree bound by at least one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.analyses
+
+let env.package.graph.cells.(clear, copy, load, load4, store, store4)
+
+let {pub} row : u32 -> u32 :=
+  | k -> analyses.scratch + 416 + 40 * k
+
+let {pub} reset : bytes -> u32 -> u32 :=
+  | b count -> clear b (row 0) (row count)
+
+let {pub} degree : bytes -> u32 -> u32 :=
+  | b k -> load b (row k + 36)
+
+// Multiply the product of the children by x to the given power,
+// then sum over x. Reserve one degree for the summation itself.
+let {pub} summed : bytes -> u32 -> u32 -> u32 :=
+  | b k power -> (
+    let d := degree b k;
+    let p := row k;
+    match d + power + 1 with
+      | n when 8 < n -> 9
+      | n -> (
+        let _ := match d with
+          | 0 -> store4 b p 1
+          | _ -> 0;
+        let _ := raise b p d power;
+        let _ := store b (p + 36) n;
+        n
+      )
+  )
+
+let raise : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p d power -> match power with
+    | 0 -> change b p (d + 1) false
+    | _ -> (
+      let _ := change b p (d + 1) true;
+      raise b p (d + 1) (power - 1)
+    )
+
+// Multiplication by x takes C(x,k) to k C(x,k) + (k+1) C(x,k+1).
+// Summing for x below the next bound raises k by one. Both operations
+// have zero constant term. Descend so the lower coefficient is intact.
+let change : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b at k times -> match k with
+    | 0 -> store4 b at 0
+    | _ -> (
+      let p := at + 4 * k;
+      let c := load4 b (p - 4);
+      let v := match times with
+        | true  -> k * (load4 b p + c)
+        | false -> c;
+      let _ := store4 b p v;
+      change b at (k - 1) times
+    )
+
+// Siblings share a variable. Multiply their polynomials before
+// summing over it. A parent needs at least one further summation.
+let {pub} attach : bytes -> u32 -> u32 -> bool :=
+  | b child parent -> (
+    let a := row parent;
+    let c := row child;
+    let d := degree b parent;
+    let n := d + degree b child;
+    match true with
+      | _ when 7 < n -> false
+      | _ when d = 0 -> (
+        let _ := copy b c (c + 40) a;
+        true
+      )
+      | _ -> (
+        let _ := product b a c n;
+        let _ := store b (a + 36) n;
+        true
+      )
+  )
+
+// C(x,i) C(x,j) counts two subsets. If their union has size k,
+// choose that union, its i-element subset, then the k-j members
+// of the first subset missing from the second. Neither input can
+// have index above k. The descending write can reuse the first row.
+let product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b a c k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let _ := pairs b a c k k k 0 |> store4 b (a + 4 * k);
+      product b a c (k - 1)
+    )
+
+let pairs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b a c k i j v -> match true with
+    | _ when i = 0     -> v
+    | _ when j = 0     -> pairs b a c k (i - 1) k v
+    | _ when i + j < k -> pairs b a c k (i - 1) k v
+    | _ -> (
+      let term := load4 b (a + 4 * i) * load4 b (c + 4 * j);
+      let next := v + term * choose k i * choose i (k - j);
+      pairs b a c k i (j - 1) next
+    )
+
+// The arguments are at most seven. Every intermediate fits in a word.
+let choose : u32 -> u32 -> u32 :=
+  | n r -> match r with
+    | 0 -> 1
+    | _ -> choose (n - 1) (r - 1) * n / r

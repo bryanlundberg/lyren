@@ -1,5 +1,5 @@
-// Sum a pure i32 expression over independent unsigned intervals or a
-// strict chain of indices. Follow edges, independently of block order.
+// Sum a pure i32 expression over nested unsigned intervals with fixed
+// or enclosing index bounds. Follow edges, independently of block order.
 // A header takes (index, sum). Its true edge enters the next loop
 // with (0, sum), or evaluates the innermost update. Its false edge
 // forwards the sum to the enclosing latch or returns it.
@@ -7,6 +7,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.analyses
+
+let env.package.graph.binomial
 
 let env.package.graph.cells.(clear, load, load4, store, store4)
 
@@ -22,17 +24,24 @@ let env.package.graph.number.(misses)
 
 let env.package.graph.pen
 
+let env.package.graph.places
+
 let env.package.graph.stand
 
 // The first four cells hold the next temporary, remaining visits,
 // final result and axis count. Each axis holds its index, bound
-// and its first five power sums. Nine 16-byte rows end at +152.
-// The 64 pending factors end at +412. A strict chain uses +416..451
-// for nine coefficients and +456..473 for nine cached basis terms.
+// and its first five power sums. The last cell in each 16-byte
+// row holds the parent axis plus one, or zero for a fixed bound.
+// The last cell of axis 8 marks a dependence. Rows end at +152,
+// pending factors at +412, eight binomial rows at +736 and eight
+// caches of nine basis terms at +880, before the first temporary.
 // Values 0..127 name the original function. Each temporary occupies
 // eight bytes, including a slot for the value number at emission.
-// Even the row for 319 ends within the 3064 scratch bytes.
-let plan := analyses.scratch
+// Rows 128..375 fit in the 3064 scratch bytes. The next row
+// would overlap the module's function positions at places.starts.
+let plan  := analyses.scratch
+
+let limit := (places.starts - plan - 56) / 8
 
 let axis : u32 -> u32 :=
   | k -> 16 * k + plan + 8
@@ -91,23 +100,22 @@ let latch : bytes -> u32 -> u32 -> bool :=
           | _                         -> false
     )
 
-// The second axis selects the domain. Each subsequent bound must
-// follow the same rule. A strict bound always names the preceding IV.
-let strict : bytes -> bool :=
-  | b -> load b (axis 1 + 2) = load b (axis 0)
+// An inner limit can name any earlier axis. Every dependence
+// points outward, so a reverse walk visits children before parents.
+let dependent : bytes -> bool :=
+  | b -> load b (axis 8 + 14) = 1
 
 let bound : bytes -> u32 -> u32 -> bool :=
-  | b k n -> match k with
-    | 1 when n = load b (axis 0) -> true
-    | _ when 1 < k -> match strict b with
-      | true  -> n = load b (axis (k - 1))
-      | false -> fixed b n
-    | _            -> fixed b n
-
-let fixed : bytes -> u32 -> bool :=
-  | b n -> match n < flow.first_value b 1 with
-    | true  -> true
-    | false -> stand.is_i32_literal b n
+  | b k n -> match true with
+    | _ when n < flow.first_value b 1 -> true
+    | _ when stand.is_i32_literal b n -> true
+    | _ -> match coordinate b n 0 with
+      | p when p < k -> (
+        let _ := store b (axis k + 14) (p + 1);
+        let _ := store b (axis 8 + 14) 1;
+        true
+      )
+      | _            -> false
 
 let header : bytes -> u32 -> u32 -> u32 -> bool :=
   | b edge parent k -> (
@@ -193,8 +201,8 @@ let update : bytes -> u32 -> u32 -> u32 -> bool :=
 // partially analyzed sum. Saturating the temporary count rejects it.
 let node : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b op x y -> match load b plan with
-    | 320 -> 0
-    | v   -> (
+    | v when v = limit -> 0
+    | v -> (
       let p := row v;
       let _ := store b p op;
       let _ := store4 b (p + 2) (x + 65536 * y);
@@ -409,7 +417,7 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 65535 -> 65535
           | k     -> 4 + k
         | _ -> match load b d with
-          | 1 when strict b -> 1
+          | 1 when dependent b                 -> 1
           | 1 when dense b v (count - 1) 65536 -> 12
           | op when op < 4 -> op
           | _              -> 65535;
@@ -442,43 +450,12 @@ let expand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
               let p := plan + 152 + 4 * link;
               expand b (load b p) (load b (p + 2)) powers scale
             )
-            | _ when strict b    -> chain b powers scale
+            | _ when dependent b -> forest b powers scale
             | _ when powers < 16777216     ->
               repeat b (load b (axis 8)) 0 powers scale
             | _ when 0 < powers % 16777216 -> 65535
             | _ -> pair b 3 scale (moment b 8 (powers / 16777216))
         )
-    )
-
-// For a strict chain 0 <= j < i < n, and similarly at greater depth,
-// collect the coefficients of C(x,k) from the innermost loop out.
-// Multiplication by x takes C(x,k) to k C(x,k) + (k+1) C(x,k+1).
-// Summing for x below the next bound raises k by one. Both operations
-// have zero constant term. Descend so the lower coefficient is intact.
-let change : bytes -> u32 -> bool -> u32 :=
-  | b k times -> match k with
-    | 0 -> store4 b (plan + 416) 0
-    | _ -> (
-      let p := plan + 416 + 4 * k;
-      let c := load4 b (p - 4);
-      let v := match times with
-        | true  -> k * (load4 b p + c)
-        | false -> c;
-      let _ := store4 b p v;
-      change b (k - 1) times
-    )
-
-let coefficients : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b left powers degree -> match left with
-    | 0                 -> degree
-    | _ when degree = 8 -> 9
-    | _ -> (
-      let unit  := number.power (3 * (left - 1));
-      let times := 0 < powers / unit % 8;
-      let _     := change b (degree + 1) times;
-      match times with
-        | true  -> coefficients b left (powers - unit) (degree + 1)
-        | false -> coefficients b (left - 1) powers (degree + 1)
     )
 
 // Scale the falling product by removing every two in k! before
@@ -518,17 +495,17 @@ let inverse : u32 -> u32 :=
     | 6 -> 2767867813
     | _ -> 4076810227
 
-let basis : bytes -> u32 -> u32 :=
-  | b k -> (
-    let p := plan + 456 + 2 * k;
+let basis : bytes -> u32 -> u32 -> u32 :=
+  | b root k -> (
+    let p := plan + 736 + 18 * root + 2 * k;
     match load b p with
       | 0 -> (
-        let n := input b (load b (axis 0 + 2));
+        let n := input b (load b (axis root + 2));
         let v := match k with
-          | 2 -> moment b 0 1
+          | 2 -> moment b root 1
           | _ when k % 2 = 1 -> (
             let x := pair b 2 n (node b 0 (k - 1) 0);
-            basis b (k - 1) |> pair b 3 x
+            basis b root (k - 1) |> pair b 3 x
           )
           | _                -> falling b n k;
         let _ := store b p v;
@@ -537,28 +514,53 @@ let basis : bytes -> u32 -> u32 :=
       | v -> v
   )
 
-let evaluate : bytes -> u32 -> u32 -> u32 :=
-  | b k sum -> match k with
+let evaluate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b root k sum -> match k with
     | 1 -> sum
-    | 9 -> 65535
-    | _ -> match load4 b (plan + 416 + 4 * k) with
-      | 0 -> evaluate b (k - 1) sum
+    | _ -> match load4 b (binomial.row root + 4 * k) with
+      | 0 -> evaluate b root (k - 1) sum
       | c -> (
         let x    := node b 0 (c * inverse k) 0;
-        let part := pair b 3 (basis b k) x;
-        pair b 1 part sum |> evaluate b (k - 1)
+        let part := pair b 3 (basis b root k) x;
+        pair b 1 part sum |> evaluate b root (k - 1)
       )
 
-// Each chain sums at least twice, so the first possible term is C(n,2).
-let chain : bytes -> u32 -> u32 -> u32 :=
+// At a fixed bound the tree is independent of all remaining axes.
+// Use the existing power sums for isolated axes. Other roots have
+// at least two summations, so C(n,2) is their first possible term.
+let forest : bytes -> u32 -> u32 -> u32 :=
   | b powers scale -> (
-    let _ := clear b (plan + 416) (plan + 452);
-    let _ := store4 b (plan + 416) 1;
-    let k := coefficients b (load b (plan + 6)) powers 0;
-    match evaluate b k (node b 0 0 0) with
-      | 65535 -> 65535
-      | sum   -> pair b 3 scale sum
+    let count := load b (plan + 6);
+    let _     := binomial.reset b count;
+    collect b powers count scale
   )
+
+let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b powers left total -> match left with
+    | 0 -> total
+    | _ -> (
+      let k        := left - 1;
+      let exponent := powers / number.power (3 * k) % 8;
+      let parent   := load b (axis k + 14);
+      let degree   := match parent + binomial.degree b k with
+        | 0 -> 0
+        | _ -> binomial.summed b k exponent;
+      match degree with
+        | 9 -> 65535
+        | 0 -> (
+          let v := match exponent with
+            | 0 -> input b (load b (axis k + 2))
+            | _ -> moment b k exponent;
+          pair b 3 total v |> collect b powers k
+        )
+        | _ when parent = 0 -> (
+          let v := evaluate b k degree (node b 0 0 0);
+          pair b 3 total v |> collect b powers k
+        )
+        | _ -> match binomial.attach b k (parent - 1) with
+          | false -> 65535
+          | true  -> collect b powers k total
+    )
 
 let rectangle : bytes -> u32 -> u32 :=
   | b v -> (
@@ -590,10 +592,10 @@ let build : bytes -> u32 -> u32 -> bool :=
   | b op v -> (
     let _     := store b plan 128;
     let _     := store b (plan + 2) 64;
-    let total := match strict b with
+    let total := match dependent b with
       | false -> rectangle b v
       | true  -> (
-        let _ := clear b (plan + 456) (plan + 474);
+        let _ := clear b (plan + 736) (plan + 880);
         expand b v 0 0 (node b 0 1 0)
       );
     match total with
@@ -601,7 +603,7 @@ let build : bytes -> u32 -> u32 -> bool :=
       | sum   -> (
         let seed := input b (load b (flow.ending b 0 + 8));
         let _    := store b (plan + 4) (pair b op seed sum);
-        load b plan < 320
+        load b plan < limit
       )
   )
 

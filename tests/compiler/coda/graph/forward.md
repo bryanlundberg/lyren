@@ -433,7 +433,7 @@ In [chain_sums](modules/chain_sums.coda), `pairs` adds i² + j for
 0 ≤ j < i < n. This has the shape i times the inner bound plus j, but
 the variable row lengths leave gaps. The `box_limit` edit of `patch`
 also has a strict inner bound. Keep the running sum out of every bound
-and every term. Only a complete chain admits the
+and every term. An inner bound can skip a level in the
 [binomial calculation](../../../../coda/graph/reduction.md#strictly-nested-bounds).
 
 For 0 ≤ k < j < i < n, `power` subtracts i j² k². Its five factors and
@@ -446,6 +446,19 @@ bounds by enumerating subsets for n from zero to eight. For each r,
 multiply the r-th forward difference at zero by C(n,r), using unbounded
 integers. Add the terms before reducing to a word. The [step counts](remaining_steps.txt)
 include two sizes of the same three-level loop.
+
+In [forest_sums](modules/forest_sums.coda), both j and k run below i
+in `forked`. The term subtracted for each i is i times the square of
+the sum of squares below i. In `slab` the independent axis j runs below
+m, and k still runs below i. The `chain_mixed`, `chain_partial` and
+`chain_skip` edits now exercise independent axes and shared bounds.
+
+The five axes of `groups` form two independent trees, each of degree
+eight including its sums. For i < m sum i² l³ with l and the unused
+axis both below i. For j < n sum j² k⁴ with k below j. Multiply these
+two sums before adding m. Use the same forward differences as above
+for each tree separately to check the [wide results](modules/forest_sums_closed.coda).
+Attaching another child to either saturated tree must keep the loops.
 
 ## Calls through parameters
 
