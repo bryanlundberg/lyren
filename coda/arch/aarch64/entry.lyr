@@ -64,8 +64,14 @@ let {pub} exits : bytes -> u32 -> u32 :=
 let answer : bytes -> u32 -> u32 -> u32 :=
   | b n to -> encoder.literal b 0 n 0 to |> jumps.to_known b branches.jump tables.leave
 
+// A mixed module keeps the internal function. Its ordinary entry
+// needs at least eleven instructions plus one load per argument.
+// A direct entry needs four plus the loads and the copied body.
+// Each paired load leaves room for one more instruction.
+let {pub} mixed := 0
+
 // Return the address of the return instruction if the whole entry
-// can move. The caller limits how many instructions may be copied.
+// can move. Packed modules have a fixed limit on the body instead.
 let {pub} direct : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f stop limit -> (
     let list    := names.code b f |> code.inputs  b;
@@ -77,9 +83,10 @@ let {pub} direct : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < names.frame b f  -> 0
       | _ when bank.passing < count -> 0
       | _ when cells.load b results = 1 -> match cells.load b (results + 2) with
-        | t when t < 2 -> match integers b list count with
-          | false -> 0
-          | true  -> body b start stop limit
+        | t when t < 2 -> match pairs b list count 0 with
+          | 65535                -> 0
+          | n when limit = mixed -> body b start stop (7 + n)
+          | _                    -> body b start stop limit
         | _            -> 0
       | _                               -> 0
   )
@@ -106,9 +113,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
       | _ -> (
         let saved := encoder.move b 16 1 to;
-        let ready := match count with
-          | 0 -> saved
-          | _ -> encoder.move b inputs 0 saved |> take b list 0 count;
+        let ready := arguments b list count saved;
         inline_words b start end ready
           |> encoder.store b 0 16 0
           |> encoder.literal b 0 0 0
@@ -116,16 +121,40 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Both word widths use the argument registers. Taking those inputs
-// leaves x16 alone and reads all the inputs before the result store.
-let integers : bytes -> u32 -> u32 -> bool :=
-  | b list left -> match left with
-    | 0 -> true
-    | _ when cells.load b (list + 2 * left) < 2 -> integers b list (left - 1)
-    | _                                         -> false
+// Two consecutive i64 types occupy the cells 1, 1. Reading an
+// entire slot for an i32 would also read its unspecified high half.
+let paired : bytes -> u32 -> u32 -> bool :=
+  | b list left -> match 1 < left with
+    | false -> false
+    | true  -> cells.load4 b (list + 2 * (left - 1)) = 65537
 
-// The ordinary entry takes at least eleven instructions plus the
-// argument loads. This one takes five plus the loads and the body.
+// Check the signature and count pairs in the same order as emission.
+let pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list left n -> match left with
+    | 0 -> n
+    | _ when paired b list left                 -> pairs b list (left - 2) (n + 1)
+    | _ when cells.load b (list + 2 * left) < 2 -> pairs b list (left - 1) n
+    | _                                         -> 65535
+
+// All arguments are integers passed in x0..x14. Load the last ones
+// first, so x0 remains the input pointer until the final load.
+// Neither load writes back the address. Read every input before the
+// result store, even when the caller uses the same slots for both.
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list left to -> match left with
+    | 0 -> to
+    | _ when paired b list left -> (
+      let k := left - 2;
+      encoder.load_two b k (k + 1) 0 k to |> arguments b list k
+    )
+    | _ -> (
+      let k    := left - 1;
+      let next := match cells.load b (list + 2 * left) with
+        | 0 -> encoder.load_half b k 0 (2 * k) to
+        | _ -> encoder.load b k 0 k to;
+      arguments b list k next
+    )
+
 // Stop at the return and reject every branch, memory access and
 // instruction that could touch x16, the stack or a saved register.
 let body : bytes -> u32 -> u32 -> u32 -> u32 :=

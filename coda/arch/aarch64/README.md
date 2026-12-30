@@ -218,9 +218,9 @@ An exported function has an [entry](entry.lyr) with the type
 The ordinary entry keeps x29 on its frame so a trap can reset the stack.
 It saves each pair of x19 to x28 changed by the module. A program saves all pairs.
 For [integer leaves](../../../tests/compiler/coda/machine/README.md#direct-entries)
-the entry can use x16 and copy up to six operations, or up to 64 when
-[exports.lyr](exports.lyr) can keep only entries. A masked i32 input can
-use a smaller [lookup in two registers](lookups.lyr).
+the entry can use x16 and copy seven operations plus one per paired
+load, or 64 when [exports.lyr](exports.lyr) can keep only entries.
+A masked i32 input can use a smaller [lookup in two registers](lookups.lyr).
 
 ## Object file
 

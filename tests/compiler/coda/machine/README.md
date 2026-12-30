@@ -333,28 +333,27 @@ the entry. It refuses a file that needs a function of the system.
 
 [entry_words](../graph/modules/entry_words.coda) checks both the public
 object and the choice made by the [entry writer](../../../../coda/arch/aarch64/entry.lyr).
-The ordinary entry needs at least eleven instructions plus the argument
-loads for one integer result. A direct entry needs at most five plus those
-loads and the copied instructions. Require a frameless function, integer
-arguments that fit in registers, one integer result and a return after at
-most six [register operations](../../../../coda/arch/aarch64/encoder.lyr).
-In a mixed module the internal entry stays in place for calls and references.
+For one integer result, the ordinary entry needs at least eleven
+instructions plus one load per argument. A direct entry uses four plus
+its loads and the copied [operations](../../../../coda/arch/aarch64/encoder.lyr).
+Require a frameless function taking only integers in registers. Save the
+result pointer in x16 and load from the last argument back to x0, keeping
+the input address until the last load. Pair adjacent i64 slots.
 
-In [entries.txt](entries.txt) replace the copy with an unknown instruction.
-It must run for `echo`, `six` and `scaled`. The public caller supplies
-a nonzero upper half for `echo`. Reading the three arguments of `scaled`
-overwrites x1, so the entry needs a separate result pointer before the
-first load. In [objects.txt](objects.txt) check both halves of every result.
+In [entries.txt](entries.txt) break the copy for `echo`, `six`, `seven`
+and `scaled`. The eighth operation in `eight` would grow the entry.
+A paired load saves one instruction, so `paired` can copy eight but
+`nine` must call. In [objects.txt](objects.txt), `woven` needs two
+pairs around an i32 whose upper half must disappear before extension.
 
-The seventh instruction in `seven` would grow the entry. In `far` the
-load refers to a literal by distance. In `checked` a branch can leave
-through the trap handler. In `forward` the tail jump must still reach
-the internal entry of `six`. All four keep the ordinary entry.
+In `far` a load refers to a literal by distance. In `checked` a branch
+can reach the trap handler. In `forward` the tail jump must still reach
+the internal entry of `six`. All three keep the ordinary entry.
 
 In [packed_entries](../graph/modules/packed_entries.coda) every export
 returns after at most 64 register operations. There are no relocations.
 The writer can build the entries behind the original code, then move
-them over it. Fall back to the six-operation rule if any export fails
+them over it. Fall back to the mixed module rule if any export fails
 or if the buffer lacks space for the temporary copies. No register
 operation can branch to an internal function or a shared exit.
 
@@ -367,8 +366,8 @@ the mixed module above intact.
 [compared_entries](../graph/modules/compared_entries.coda) uses `cmp`
 with registers, a literal and a page count, and `cmn` with 4095.
 The flags survive until `cset` or `csel`. Check both halves of the
-selected word and the zero upper half of each predicate. The seven
-operations of `longer` require the whole module to qualify.
+selected word and the zero upper half of each predicate. Breaking the
+first word of the packed entries must break `clipped`.
 
 Four [edits](entries.txt) ask about `cmp sp, #0`, `cmp sp, x16`,
 `cset w16, lo` and `csel x2, x16, x3, lt`. Accepting one would end
@@ -398,7 +397,8 @@ functions, effects and uses of the original input keep the usual path.
   for both. In `raw`, 7 and −1 differ by the contribution of bit 31.
 
 The [entry edits](entries.txt) break ordinary inline copies. Only
-`mixed` and `raw` should then fail. The [object calls](objects.txt)
+`mixed`, `raw` and `tie` should then fail. In `tie` both candidates
+need twelve instructions, so keep the copy. The [object calls](objects.txt)
 also check that negative i32 values have a zero upper word.
 
 ## Wrong lowerers
