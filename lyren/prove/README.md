@@ -71,7 +71,9 @@ A step has a number and names earlier steps alone.
   one value for each component before the first of several arms. So all arms speak of the
   same values, and behind `(_, 0) -> 0` the arm `(a, b) -> div a b` divides by a number
   that is not zero. This holds for tuples and for tuples in them. The payload of an
-  option in such a tuple is a number too, but a tuple in an option is not taken apart.
+  option or a result is some value of its type and is taken apart in the same way, as in
+  `some (_, 0)`. Each side of a result has a payload of its own. A value has 64 steps,
+  and behind them a payload is not taken apart.
 - **The state of a loop.** A round may begin with the state of any `next`, so only its
   type is known. The clauses of the loop run in order on that one state, and each knows
   that the earlier ones did not match, as an arm does. This ends with the last clause:

@@ -60,7 +60,7 @@ let take_apart : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         | 0 -> match note_of e node with
           | 0     -> step
           | state -> state
-        | _ when type_kind e ty = type_product -> some_components e p ty 8
+        | _ when type_kind e ty = type_product -> some_components e p ty (room_from p) 8
         | _                                    -> step
   )
 
@@ -81,7 +81,7 @@ let know_state : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ when ty = 0    -> 0
       | _ when opposite (node_kind b clauses = tree_clauses) -> 0
       | _ -> (
-        let state := some_state e p (resolve e ty) |> note e clauses;
+        let state := some_state e p (resolve e ty) (room_from p) |> note e clauses;
         let body  := next_sibling b (first_child b (first_child b clauses));
         match node_with b body tree_match match_of_clauses with
           | false -> 0
@@ -89,38 +89,47 @@ let know_state : bytes -> bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-let some_state : bytes -> bytes -> u32 -> u32 :=
-  | e p ty -> match type_kind e ty = type_product with
-    | true  -> some_components e p ty 8
-    | false -> value_of_type e p ty |> steps.as_result p
+let some_state : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e p ty room -> match type_kind e ty = type_product with
+    | true  -> some_components e p ty room 8
+    | false -> value_within e p ty room |> steps.as_result p
 
 // The components may be results, which the program knows better than these steps do. One
 // of a refined type is a value of its carrier. The name that takes it says the condition.
-let some_components : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e p ty depth -> match depth with
+let some_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e p ty room depth -> match depth with
     | 0 -> steps.add_unread p
     | _ -> (
       let held  := carrier_of e (type_first e ty);
       let tail  := type_second e ty;
       let first := match type_kind e held = type_product with
-        | true  -> some_components e p held (depth - 1)
-        | false -> some_state e p held;
+        | true  -> some_components e p held room (depth - 1)
+        | false -> some_state e p held room;
       let rest := match tail with
         | 0 -> 0
-        | _ -> some_components e p tail (depth - 1);
+        | _ -> some_components e p tail room (depth - 1);
       steps.add_pair p first rest
     )
 
 // Some value of a type, with what the type alone says of it.
 let value_of_type : bytes -> bytes -> u32 -> u32 :=
-  | e p ty -> match true with
+  | e p ty -> value_within e p ty (room_from p)
+
+// A type may name another one many times, as in option (option t, option t), and there
+// are only so many steps for all of a function. So behind this step no payload is taken
+// apart any more. All the parts of one value share this room.
+let room_from : bytes -> u32 :=
+  | p -> steps.count p + 64
+
+let value_within : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e p ty room -> match true with
     | _ when type_kind e ty = type_fin    -> read_fin p (index_of e ty)
     | _ when 0 < value_form e ty          -> some_number e p ty
     | _ when is_measured e ty             -> some_length e p ty
     | _ when 0 < case_count e ty          -> some_part   e p ty
     | _ when type_kind e ty = type_bool   -> steps.add_flag p
-    | _ when type_kind e ty = type_option -> some_outcome e p ty
-    | _ when type_kind e ty = type_result -> some_outcome e p ty
+    | _ when type_kind e ty = type_option -> some_outcome e p ty room
+    | _ when type_kind e ty = type_result -> some_outcome e p ty room
     | _                                   -> steps.add_unread p
 
 // Give each integer of a tuple its own step. Keep the shape of read_product so
@@ -311,8 +320,8 @@ let read_pattern : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
         let _ := know_inputs b e p argument;
         steps.add_unread p
       )
-      | 1 -> read_named_pattern b e p head value
-      | 9 -> read_components b e p (first_child b head) value
+      | 1 -> read_named_pattern   b e p head value
+      | 9 -> read_product_pattern b e p head value
       | _ when numeral_node b head -> match gives_integer b e head with
         | true  -> (
           let step := steps.step_of p value;
@@ -329,27 +338,32 @@ let read_pattern : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
       | _                          -> steps.add_unread p
   )
 
-// An option or a result is its side and then its payload. Both sides are possible, so a
-// proof may refute what stands in an arm for one of them.
-let some_outcome : bytes -> bytes -> u32 -> u32 :=
-  | e p ty -> (
-    let side  := steps.add_below p 2;
-    let held  := resolve e (type_first e ty);
-    let other := match type_kind e ty = type_result with
-      | true  -> resolve e (type_second e ty)
-      | false -> held;
-    steps.add_pair p side (some_payload e p held other)
+// An option or a result is its side and then a payload for each side, of which the one
+// that is not there is any value. Both sides are possible, so a proof may refute what
+// stands in an arm for one of them. A guard on a name that some, ok or err binds speaks
+// of the same number as the body and as the other arms.
+let some_outcome : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e p ty room -> (
+    let side     := steps.add_below p 2;
+    let first    := some_payload e p (type_first e ty) room;
+    let payloads := match first with
+      | 0 -> 0
+      | _ when type_kind e ty = type_option -> steps.add_pair p first 0
+      | _ -> some_payload e p (type_second e ty) room |> steps.add_pair p first;
+    steps.add_pair p side payloads
   )
 
-// The payload of integers is some number of their type, so that a guard on a name that
-// some, ok or err binds speaks of the same number as the body. The two payloads of a
-// result share one place, so that they must be of one type of number.
+// A payload may be a tuple or an option itself. A number always has room. Without room 0
+// says nothing at all, and each name takes some value of its own type.
 let some_payload : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e p held other -> match true with
-    | _ when value_form e held = 0 -> steps.add_unread p
-    | _ when opposite (value_form e held = value_form e other)   -> steps.add_unread p
-    | _ when opposite (state_count e held = state_count e other) -> steps.add_unread p
-    | _                                                          -> some_number e p held
+  | e p stated room -> (
+    let ty := carrier_of e stated;
+    match true with
+      | _ when 0 < value_form e ty           -> value_within e p ty room
+      | _ when room < steps.count p          -> 0
+      | _ when type_kind e ty = type_product -> some_components e p ty room 8
+      | _                                    -> value_within e p ty room
+  )
 
 // 0 for some and ok, 1 for none and err, and 2 for any other head of a pattern.
 let outcome_side : bytes -> bytes -> u32 -> u32 :=
@@ -371,14 +385,18 @@ let decision_side : bytes -> bytes -> u32 -> u32 :=
 let read_outcome :
   bytes -> bytes -> bytes -> u32 -> u32 -> steps.part -> u32 :=
   | b e p own argument value -> (
-    let (side, payload) := steps.components p value;
+    let (side, payloads) := steps.components p value;
     let there := takes_side p own (steps.step_of p side);
     match argument with
       | 0 -> there
       | _ -> (
-        let fits := read_pattern b e p argument payload |> both_told p there;
-        let _    := know_inputs b e p argument;
-        fits
+        let (first, second) := steps.components p payloads;
+        let payload := match own with
+          | 0 -> first
+          | _ -> second;
+        // The pattern comes last, so that a name keeps the value that it takes.
+        let _ := know_inputs b e p argument;
+        read_pattern b e p argument payload |> both_told p there
       )
   )
 
@@ -424,6 +442,22 @@ let name_anew : bytes -> bytes -> bytes -> u32 -> u32 :=
     | _ when gives_integer b e name -> note e name (some_value b e p name)
     | _ when binds_refined b e name -> know_input b e p name
     | _                             -> note e name 0
+
+// A refinement of the whole tuple holds for the value too. So if nothing is known of
+// the value, as of a payload of a result with another type on the other side, the names
+// in the pattern take the parts of some value that meets the condition.
+let read_product_pattern : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
+  | b e p head value -> (
+    let first := first_child b head;
+    match binds_refined b e head with
+      | false -> read_components b e p first value
+      | true  -> (
+        let step := match value with
+          | steps.unknown    -> input_value b e p head
+          | steps.known here -> know_refined b e p head here;
+        read_components b e p first (steps.known step)
+      )
+  )
 
 let read_components : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 :=
   | b e p pattern value -> match pattern with
