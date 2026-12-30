@@ -18,6 +18,8 @@ let env.package.machine.tables
 
 let env.package.machine.constants
 
+let env.package.machine.rotations
+
 let env.package.arch.forms
 
 let env.package.arch.encoder
@@ -227,7 +229,9 @@ let free_beside : u32 -> u32 :=
     | _ when x = bank.spare -> 16
     | _                     -> bank.spare
 
-// Group 2 of the processor uses extension 1 for ror.
+// Group 2 uses extensions 0 and 1 for rol and ror.
+let rotate_left  := 0
+
 let rotate_right := 1
 
 // The operands of the ordinary form can change sides. The upper bits of
@@ -236,9 +240,9 @@ let combine : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u3
   | b type op d x y to -> match type / 2 with
     | k when 0 < k -> (
       match op with
-        | words.or ->
-          values.bring b x d to
-            |> encoder.shift_number b rotate_right (type % 2) d k
+        | words.or -> match k with
+          | _ when k = rotations.by_left -> shift b (type % 2) rotate_left  d x y to
+          | _                            -> shift b (type % 2) rotate_right d x y to
         | _        -> scaled b (type % 2) k d x y to
     )
     | _ -> match is_known b x with
@@ -373,12 +377,22 @@ let shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       values.bring b x d to
         |> encoder.shift_number b op type d (constants.low b y % (32 * type + 32))
     | false -> (
-      let next := values.bring b x bank.spare to
-        |> products.save_live b encoder.rcx d 16
-        |> values.bring b y encoder.rcx
-        |> encoder.shift b op type bank.spare
-        |> values.move b d bank.spare;
-      products.load_live b encoder.rcx d 16 next
+      let count  := values.register b y;
+      let source := values.register b x;
+      let work   := match d with
+        | _ when d = encoder.rcx -> bank.spare
+        | _ when d = count -> match source with
+          | r when r = encoder.rcx -> bank.spare
+          | _                      -> d
+        | _                -> d;
+      let saved := products.save_live b encoder.rcx d count to;
+      let ready := match source with
+        | r when r = encoder.rcx ->
+          values.bring b x work saved |> values.bring b y encoder.rcx
+        | _ -> values.bring b y encoder.rcx saved |> values.bring b x work;
+      encoder.shift b op type work ready
+        |> values.move b d work
+        |> products.load_live b encoder.rcx d count
     )
 
 // Put a register aside for a moment if the function has it for values and does not
