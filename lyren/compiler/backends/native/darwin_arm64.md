@@ -145,8 +145,11 @@ unpaired register still uses STUR.
 
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
-in w(p mod 9), so at most nine positions are cached. Const pushes a
-known value. Arithmetic folds two constants, except for division and
+in w(p mod 9), so at most nine positions are cached. When two or three
+inputs are missing, LDP reads the highest two missing words below the
+cache. A single remaining word uses LDUR. Both use the depth checked
+at segment entry. Const pushes a known value.
+Arithmetic folds two constants, except for division and
 remainder by zero. A constant divisor of 2^n gives an unsigned shift
 or a low-bit mask. Division by one keeps the input and remainder by
 one gives zero. A factor of 2^n on either side of Mul gives a 32-bit
@@ -195,6 +198,8 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | 3, 4 | Exit 1 on Add with one input or Const and Call with no free operand |
 | 5 | Reject internal opcode 26 after Halt |
 | 6 | Read AB and write AB99876543210 across a register wrap, a spill and an odd tail |
+| 7 | Read `zAza!`, drop `!`, then write `R` from `122 - (65 - (122 - 97))` |
+| 8 | Read one byte, then trap on Swap with only one word |
 | B | Exit 0 after long forward and backward branches across 65,536 records |
 | C, D | Exit 0 at exactly 4,096 calls or 4,096 operands |
 | E | Exit 1 on Read with a full stack |

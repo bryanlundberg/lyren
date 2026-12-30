@@ -284,29 +284,36 @@ let push_entry : bytes -> u32 -> u32 -> u32 :=
     put (t, 2562, top + 1)
   )
 
-// Load memory slots with ldur until the top k positions are cached.
+// LDP or STP wP,wNext,[x20,#offset]. The signed seven-bit offset counts
+// words from position 64. Adjacent slots always use distinct registers,
+// including w8 and w0 at the wrap.
+let stack_pair : bytes -> u32 -> u32 -> u32 :=
+  | t op p -> (
+    let offset := (p + 64) % 128;
+    let second := (p + 1)  % 9;
+    gen (t, op + offset * 32768 + second * 1024 + p % 9)
+  )
+
+// Only load positions below the cache that the segment already checked.
 let ensure : bytes -> u32 -> u32 :=
   | t k -> (
     let low  := get (t, 2561);
     let held := get (t, 2562) - low;
-    match k < held + 1 with
-      | true  -> 0
-      | false -> (
+    match true with
+      | _ when k < held + 1 -> 0
+      | _ when k = held + 1 -> (
         let p := low - 1;
-        let n := gen (t, 3091202048 + slot_offset p + (640 + p % 9));
         let _ := put (t, 2576 + p, 1);
         let _ := put (t, 2561, p);
-        n + ensure t k
+        gen (t, 3091202048 + slot_offset p + (640 + p % 9))
       )
-  )
-
-// stp wP,wNext,[x20,#offset]. The signed seven-bit offset counts words
-// from position 64. Even at the register wrap the two slots are adjacent.
-let store_pair : bytes -> u32 -> u32 :=
-  | t p -> (
-    let offset := (p + 64) % 128;
-    let second := (p + 1)  % 9;
-    gen (t, 687866496 + offset * 32768 + second * 1024 + p % 9)
+      | _ -> (
+        let p := low - 2;
+        let _ := put (t, 2576 + p, 1);
+        let _ := put (t, 2577 + p, 1);
+        let _ := put (t, 2561, p);
+        stack_pair t 692060800 p + ensure t k
+      )
   )
 
 let flush_entries : bytes -> u32 -> u32 -> u32 :=
@@ -318,7 +325,7 @@ let flush_entries : bytes -> u32 -> u32 -> u32 :=
         | _ when get (t, 2576 + p) = 1 -> get (t, 2577 + p) = 1
         | _                            -> false;
       match pair with
-        | true  -> store_pair  t p + flush_entries t (p + 2) top
+        | true  -> stack_pair t 687866496 p + flush_entries t (p + 2) top
         | false -> store_entry t p + flush_entries t (p + 1) top
     )
 
