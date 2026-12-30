@@ -170,10 +170,17 @@ let synth_sum : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                              -> ty
   )
 
+// A rational can grow both its numerator and its denominator before
+// normalization, even when the final result is zero.
+let dynamic_digits : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty = type_rational with
+    | true  -> true
+    | false -> exact_type e ty
+
 // What an expression tells of the range of its number, ordered by rank:
 //   0  known when the program is built
 //   1  unread (a proof could still show nothing is requested)
-//   2  endless (may be any nat or int)
+//   2  endless (may be any nat, int or rational)
 //
 // The type of an operation on two operands, with the storage that its number may need.
 // A written row that leaves the request out is broken at the operation, as it is at a
@@ -186,9 +193,9 @@ let request_digits : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when rank = 0           -> false
       | _ when elaborate_failed e -> false
       | _ when is_open e found    -> false
-      | _ when opposite (exact_type e found) -> false
-      | _ when 0 < current_region e          -> false
-      | _ when opposite (tells_all e row)    -> false
+      | _ when opposite (dynamic_digits e found) -> false
+      | _ when 0 < current_region e              -> false
+      | _ when opposite (tells_all e row)        -> false
       | _ when row_has (body_effects e) effect_alloc -> false
       | _ when row_has row effect_alloc              -> leaves_out e failure_oom
       | _                                            -> true;
@@ -196,11 +203,11 @@ let request_digits : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when rank = 0           -> 0
       | _ when elaborate_failed e -> 0
       | _ when is_open e found    -> ask_width e found fixed_width
-      | _ when opposite (exact_type e found) -> 0
-      | _ when 0 < current_region e          -> unsupported e missing_region at
-      | _ when opposite ruled                -> add_effect_word e (unplaced_row e)
-      | _ when rank = 1 -> unsupported e missing_effect_set at
-      | _               -> reject_rule e rule_effect at;
+      | _ when opposite (dynamic_digits e found) -> 0
+      | _ when 0 < current_region e              -> unsupported e missing_region at
+      | _ when opposite ruled -> add_effect_word e (unplaced_row e)
+      | _ when rank = 1       -> unsupported e missing_effect_set at
+      | _                     -> reject_rule e rule_effect at;
     ty
   )
 
@@ -214,6 +221,15 @@ let unplaced_row : bytes -> u32 :=
 // The state of a local whose value has a known range, beside those of zero_state.
 let known_range := 3
 
+// A quotient of constants can be materialized along with a sum or product.
+let digit_operation : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_infix with
+    | false -> false
+    | true  -> match operation_of (node_detail b node) with
+      | arithmetic -> true
+      | dividing   -> true
+      | _          -> false
+
 // The range of a number that an expression gives, which is known only if those of both
 // operands are. entered counts the declarations on the way, as for written_number.
 let range_of : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -223,7 +239,7 @@ let range_of : bytes -> bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when opposite (has_room e (node_start b node)) -> 1
       | _ when numeral_node b node    -> 0
-      | _ when arithmetic_node b node -> (
+      | _ when digit_operation b node -> (
         let first := range_of b e left entered;
         newer first (range_of b e (next_sibling b left) entered)
       )
@@ -276,7 +292,7 @@ let range_of_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let found  := resolve e ty;
     let counts := match is_open e found with
       | true  -> true
-      | false -> exact_type e found;
+      | false -> dynamic_digits e found;
     match true with
       | _ when elaborate_failed e -> 1
       | _ when 0 < state          -> 1
@@ -286,5 +302,8 @@ let range_of_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let note_range : bytes -> u32 -> u32 -> u32 :=
   | e index range -> match range with
+    | _ when elaborate_failed e -> 0
     | 0 -> note_zero e (index + 1) known_range
-    | _ -> 0
+    | 2 when type_kind e (resolve e (binding_type e index)) = type_rational ->
+      note_zero e (index + 1) 1
+    | _                                                                     -> 0

@@ -19,6 +19,12 @@ A `rational` is exact and of any size. `+`, `-`, `*`, the comparisons and
 A division of floating numbers has no such condition, since IEEE gives it a result. The
 evaluator prints a rational as `3/10` and a whole one as `2`.
 
+At each sum, difference, product and quotient, check the
+[bound on the intermediate digits](../.x/spec/15-numeric.md#decimal-and-storage).
+A general `rational` input can require `alloc, fail oom` even when the
+result simplifies to zero. A quotient of numerals has a known bound.
+The divisor check still applies independently.
+
 No conversion leads from a rational to another number type or back. `f64 x` for a rational
 `x` is a type error, since a resolved rational needs an explicit approximation.
 [std](../std/next/num/rational.lyr) has a record of its own for approximations.

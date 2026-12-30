@@ -116,7 +116,7 @@ These files follow.
 | | [wide.lyr](wide.lyr) reads integer operands and patterns. At an integer type, a point or exponent is allowed when the exact magnitude fits two words. The reader checks every discarded bit before applying the sign. It shares the `option u4` [digit reader](../std/num/words/hex.lyr) with [names.lyr](names.lyr). |
 | | [helpers.lyr](helpers.lyr) lists the functions that the operations of long integers call, and writes each once. |
 | | [bounds.lyr](bounds.lyr) writes those that add, subtract and multiply. |
-| | [floats.lyr](floats.lyr) rounds the numerals of an `f32` and an `f64` with [literals.lyr](../interpret/literals.lyr) of the evaluator, which joins after it, and lowers `+`, `-`, `*`, `/`, `fma`, the root of an `f64` as one lane of `simd.sqrt`, the orders, `ieee.equal` and `bits.equal`. `bits.u64 x` and its siblings give the variables of the number another type. |
+| | [floats.lyr](floats.lyr) rounds the numerals of an `f32` and an `f64` with [literals.lyr](../interpret/literals.lyr) of the evaluator, which joins after it, and lowers `+`, `-`, `*`, `/`, `fma`, one lane of `simd.sqrt` in either format, the orders, `ieee.equal` and `bits.equal`. `bits.u64 x` and its siblings give the variables of the number another type. |
 | | [division.lyr](division.lyr) lowers `div`, `mod`, `quot` and `rem` of integers. |
 | | [overflow.lyr](overflow.lyr) lowers `checked.add`, `overflowing.add` and `saturating.add` of integers and the same forms of `sub` and `mul`. |
 | | [cells.lyr](cells.lyr) lowers `cell e`, `cell.get`, `cell.set`, `cell.replace` and the loans of a cell, and writes the helpers they call. |

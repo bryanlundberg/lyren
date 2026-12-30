@@ -151,3 +151,32 @@ unsigned width hold one more bit failed `signed_low`, `fraction` and
 checks the two lines
 `decimals: 28 cases and 10 in other modes, 1000 drawn, 421 past their precision`
 and `integers: 40 cases, 400 drawn, 104 in range`.
+
+## Numeric profile observations
+
+Each row of [numeric.jsonl](../../../lyren/.x/tests/numeric.jsonl) has a
+separate observation. The [profile](../../../lyren/.x/spec/15-numeric.md)
+specifies the results. Diagnostic wording belongs to the CLI transcript.
+
+| Row | Observation |
+| --- | --- |
+| `numeric_zero` | [RUN.NUM.577](../../../lyren/.x/tests/evaluation/numbers/widths_arbitrary.lyr) rejects `u0`. |
+| `numeric_signed` | [Signed one-bit cases](decimals.lyr) accept −1 and 0 and reject −2 and 1. |
+| `numeric_limit` | [RUN.NUM.575](../../../lyren/.x/tests/evaluation/numbers/widths_arbitrary.lyr) evaluates `u65535 1`. |
+| `numeric_large` | [RUN.NUM.576](../../../lyren/.x/tests/evaluation/numbers/widths_arbitrary.lyr) rejects `u65536`. |
+| `numeric_decimal` | [Decimal rounding](decimals.lyr) carries 9.995 to 10.00, outside precision 3. |
+| `numeric_tiny` | [The exact subnormal](bits.lyr) has word 1 and no flags. |
+| `numeric_payload` | [A bit copy](../../next/floats/strict_single.lyr) keeps 0x7fc00025. |
+| `numeric_nan` | [Addition](../../next/floats/strict_single.lyr) yields 0x7fc00000. |
+| `numeric_finite` | [TYP.ARITH.057](../../../lyren/.x/tests/types/arithmetic/conversions.lyr) rejects conversion of a known infinity. |
+| `numeric_intermediate` | [An unbounded product](../../next/floats/intermediate.lyr) fails the pure signature. [A bounded one](../../next/floats/bounded.lyr) needs no allocation. |
+| `numeric_fused` | [The square of 4097](../../next/floats/strict_single.lyr) gives 0 after separate subtraction and 1 with explicit fusion. |
+
+The [binary32](../../next/floats/strict_single.lyr) and
+[binary64](../../next/floats/strict_double.lyr) programs repeat the same
+operations at compile time and at run time. The
+[transcript](../../next/floats/transcript.txt) compares each result with
+the expected words in both the evaluator and native code. In order, the
+pairs exercise separate and fused arithmetic, a tie at 1, division by 10,
+negative zero, the least subnormal, overflow and the one-lane root of 2.
+The wider literal formats remain [syntax observations](bits.lyr).
