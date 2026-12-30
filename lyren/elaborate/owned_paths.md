@@ -20,7 +20,13 @@ usage errors for a second move and an unused payload.
 
 [owned_locals.lyr](owned_locals.lyr) recognizes a unary function with a
 written signature and one unguarded clause returning a direct construction.
-The caller acquires the owner when the call succeeds. Passing the function
+The constructor may be the last expression of a sequence, including after
+a suspension. The result type is read separately from the effect row.
+The caller acquires the owner only when the call succeeds.
+[RUN.UNIT.829–838](../.x/tests/evaluation/units/factories.lyr) cancel or
+fail before construction and after the transfer. They also check the drop
+effects and the order of cleanup in a task and a local future.
+Passing the function
 as a value, returning a local through an arbitrary expression and returning
 an owner from `main` have no such plan.
 

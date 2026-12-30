@@ -1,0 +1,400 @@
+// RUN.UNIT - 26, Exit paths. Before the final construction the caller
+// owns nothing. On return it takes the duty to run the destructor.
+
+// The caller acquires the value after the factory finishes its work.
+let returned := (
+  id := "RUN.UNIT.829",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let main :=
+      | () ->
+        let y := keep (u32 3)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "returned", "closed 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A local inside the factory ends before the caller gets the result.
+let nested := (
+  id := "RUN.UNIT.830",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        let old := file 6
+        give_turn ()
+        file f
+
+    let main :=
+      | () ->
+        let y := keep (u32 3)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 6", "cleanup", "returned", "closed 3"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The losing child has no result while the factory is suspended.
+let cancelled_before := (
+  id := "RUN.UNIT.831",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let use : u32 -> u32 / async, log :=
+      | n ->
+        let f := keep n
+        log "got ${n}"
+        give_turn ()
+        n
+
+    let main :=
+      | () ->
+        let answer := (race (future (use 3), future (u32 4))).await
+        log "won ${answer}"
+        answer
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "won 4"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// After the handoff, cancellation closes the task's local.
+let cancelled_after := (
+  id := "RUN.UNIT.832",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let use : u32 -> u32 / async, log :=
+      | n ->
+        let f := keep n
+        log "got ${n}"
+        give_turn ()
+        n
+
+    let main :=
+      | () -> with scope
+        let t      := spawn (future (use 3))
+        let answer := (
+          race (
+            t,
+            future (
+              give_turn ();
+              u32 4
+            )
+          )
+        ).await
+        log "won ${answer}"
+        answer
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "got 3", "closed 3", "won 4"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A resumed child closes its local before winning the race.
+let won := (
+  id := "RUN.UNIT.833",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let use : u32 -> u32 / async, log :=
+      | n ->
+        let f := keep n
+        log "got ${n}"
+        give_turn ()
+        n
+
+    let main :=
+      | () ->
+        let answer := (
+          race (
+            future (use 3),
+            future (
+              give_turn ();
+              give_turn ();
+              u32 4
+            )
+          )
+        ).await
+        log "won ${answer}"
+        answer
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "got 3", "closed 3", "won 3"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The task and the local future each take one result.
+let joined := (
+  id := "RUN.UNIT.834",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let use : u32 -> u32 / async, log :=
+      | n ->
+        let f := keep n
+        log "got ${n}"
+        give_turn ()
+        n
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (use 3))
+        let (x, y) := (join (t, future (use 4))).await
+        x + y
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "got 3", "cleanup", "got 4", "closed 3", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure before construction leaves the caller with nothing to close.
+let failed_before := (
+  id := "RUN.UNIT.835",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail true
+        file f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let y := keep (u32 3)
+          log "made"
+          u32 1
+        log "after"
+        u32 0
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure in the caller closes the result before leaving the attempt.
+let failed_after := (
+  id := "RUN.UNIT.836",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let y := keep (u32 3)
+          fail true
+          u32 1
+        log "after"
+        u32 0
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "closed 3", "after"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A second explicit drop still needs an owner.
+let used_twice := (
+  id := "RUN.UNIT.837",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async, log :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        file f
+
+    let main :=
+      | () ->
+        let y := keep (u32 3)
+        drop y
+        drop y
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 19, text := "y"),
+    message := "The first drop took the returned file.",
+  ),
+)
+
+// The caller must account for the effect of closing its result.
+let omitted_effect := (
+  id := "RUN.UNIT.838",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : u32 -> file / async :=
+      | f ->
+        give_turn ()
+        file f
+
+    let silent : () -> u32 / async :=
+      | () ->
+        let y := keep (u32 3)
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 16, text := "u32"),
+    message := "Dropping the file requires log in the caller.",
+  ),
+)
