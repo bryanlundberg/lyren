@@ -78,12 +78,14 @@ let answer : bytes -> u32 -> bytes -> u32 :=
     let budget  := decimal_at input 0;
     let entries := table_for input files n;
     let linked  := "linked/";
-    let _       := add_files entries linked root width files n;
-    let limit   := add_notes entries (end + 1) last 1;
-    let tags    := ("profile", "package", "library", "binary", "suite");
-    let seen    := add_graph entries rows end [] (0, "") root_rows tags;
-    let _       := protect_program entries rows end;
-    let (pending, tally) := weigh entries budget seen;
+    let fits  := index_files entries linked root width files n budget (end + 1 = last);
+    let limit := add_notes entries (end + 1) last 1;
+    let tags  := ("profile", "package", "library", "binary", "suite");
+    let seen  := add_graph entries rows end [] (0, "") root_rows tags;
+    let _     := protect_program entries rows end;
+    let (pending, tally) := match fits with
+      | true  -> (0, empty)
+      | false -> weigh entries budget seen;
     let current := start_release tally;
     let mode    := order_for tally budget;
     let (valid, result) := match mode with
@@ -125,8 +127,36 @@ let table_for : bytes -> u32 -> u32 -> table :=
     table (input := input, cells := alloc space, rows := rows)
   )
 
-let add_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | entries linked root width at n -> (
+let index_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | entries linked root width files n budget no_notes -> (
+    let table (input := input, rows := slots, ..) := entries;
+    let covered := match true with
+      | _ when budget < slots / 2 -> false
+      | _ when no_notes           -> inside_budget input root width files n budget
+      | _                         -> false;
+    match covered with
+      | true  -> true
+      | false -> add_files entries linked root width files n budget true
+  )
+
+// Without use notes a fitting listing needs no file index either.
+// Try this walk only when there is room for one KiB per listing row.
+// The first deficit sends the complete listing through the normal walk.
+let inside_budget : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | input root width at n left -> match at < n with
+    | false -> true
+    | true  -> (
+      let (_, stop, kib) := line_at input root width at n;
+      match left < kib with
+        | true  -> false
+        | false -> inside_budget input root width (stop + 1) n (left - kib)
+    )
+
+// Counting even the files that turn out to be foreign gives an upper
+// bound. If they all fit, neither the release order nor the exact total
+// is needed. A deficit sticks even if a later subtraction wraps.
+let add_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | entries linked root width at n left fits -> (
     let table (input := input, ..) := entries;
     match at with
       | _ when at < n -> (
@@ -134,9 +164,12 @@ let add_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := match start with
           | 0 -> 0
           | _ -> add_file entries linked start stop kib;
-        add_files entries linked root width (stop + 1) n
+        let next := match left < kib with
+          | true  -> false
+          | false -> fits;
+        add_files entries linked root width (stop + 1) n (left - kib) next
       )
-      | _             -> 0
+      | _             -> fits
   )
 
 let line_at : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
