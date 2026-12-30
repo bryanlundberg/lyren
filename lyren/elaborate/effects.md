@@ -146,8 +146,9 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   [handlers of a program](handlers.md). A known value that is no handler, as `u32 3` in
   `with (u32 3) (e)`, is a type error at it. An `alloc p` scope has the
   type and effects of `e`, see storage. An `attempt` scope gives
-  `result t e`. A sequence discards that of any element but the last, and
-  of the last before a trailing semicolon. [Results](results.md#kept-scopes)
+  `result t e`. A nonfinal sequence step must give `()`, including the
+  step before a trailing semicolon. Handle the result or explicitly discard
+  it with `let _ := with attempt (e);`. [Results](results.md#kept-scopes)
   says when a scope anywhere else is supported. `attempt e` handles the failures
   of [one type](results.md#one-failure-of-several). A body whose effects
   hold an effect variable is unsupported too, since the variable may
