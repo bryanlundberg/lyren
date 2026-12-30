@@ -322,10 +322,10 @@ constructor applies, `none`, `some 3` or `some (some 3)`, a result as `ok 7` or 
 "zero"`, a tuple as its parts between parentheses, `(74, (true, ()))` or `(3,)`, a
 record with its name and labels, `point (x 3, y 4)`, an array as its literal, and a sum
 in slots as its constructors apply, `cons (1, cons (2, nil))`, also in a part, as in
-`some (cons (4, nil))`, if each field is a number or a bool in one word or the sum
-itself, but only after a success. Another type has no report yet, so `V` leaves such a
-`result` unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests `G`,
-`H` and `A` print no value, and their programs are the same as before `V` existed.
+`some (cons (4, nil))`, if each field is the sum itself or copies, as a number, a record
+or a str does, but only after a success. `V` leaves the result of another type
+unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests `G`, `H` and
+`A` print no value, and their programs are the same as before `V` existed.
 
 The evaluator's [panic-free fallback](../.x/tests/execution/interpret/panic_free_fallback.lyr)
 matches an option of a word, and its `payload none` reports `value 0`

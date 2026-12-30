@@ -112,7 +112,9 @@ live is a fault. At the end the result must own every live slot exactly
 once after a success, and no slot may be live after a failure. A fault
 prints its reason and traps. The final check walks the result as a claim.
 It accounts for each handle, including two sharing the same slot, without
-printing release events. Then the machine prints `heap` with the number of heap
+printing release events. A block of words that copy, as a record or a str in a slot,
+stays readable for the report of the value and no longer counts as live, see
+`left_block`. Then the machine prints `heap` with the number of heap
 grants, and `success`, `fail oom`, after a division by zero `fail zero_divisor`, after an
 index past the end `fail bounds`, after a shift by the width or more
 `fail invalid_shift`, after a conversion of a number that does not fit

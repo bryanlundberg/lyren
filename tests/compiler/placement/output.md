@@ -7,6 +7,7 @@ octets.
 
 | Program | Shows | Observed |
 | --- | --- | --- |
+| debug_fields | A list of records, whose words lie in blocks, that goes in and comes out. | `log value cons (finding (line 1, width 9), cons (...))`, then `value 13` |
 | debug_order | A number in a pipe, a pair and nested arrays, between `log` and `println`. | six entries, then `value 6` |
 | debug_owner | A string that goes in and comes out, its loan, a box and its loan. | six entries, one drop, then the string and 7 |
 | debug_parts | A tuple and a record that hold a list, which `main` gives in a tuple. | `log value (cons (1, cons (2, nil)), 3)`, the record's entry, then both as the value |
