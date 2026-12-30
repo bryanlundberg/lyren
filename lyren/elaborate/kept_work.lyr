@@ -148,9 +148,7 @@ let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
             let sty := noted_type e scope;
             match true with
               | _ when sty = 0 -> true
-              | _ when opposite (
-                type_kind e (resolve e (type_second e sty)) = type_never
-              ) -> true
+              | _ when opposite (cleanup_failure_type e sty) -> true
               | _ when after = 0            -> false
               | _ when after = effect_async -> false
               | _ when after = effect_async + effect_log -> false
@@ -162,6 +160,16 @@ let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
             unsupported e missing_effect_set (node_start b work)
           | _                    -> synth_sequence b e (next_sibling b work) 0 expected
       )
+  )
+
+// A scalar error can be held while the remaining children unwind.
+let cleanup_failure_type : bytes -> u32 -> bool :=
+  | e result -> (
+    let kind := type_kind e (resolve e (type_second e result));
+    match true with
+      | _ when kind = type_never -> true
+      | _ when kind = type_bool  -> true
+      | _                        -> kind = type_u32
   )
 
 let cancel_stride := 1024
@@ -284,7 +292,7 @@ let attempt_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when row_has left effect_async -> match true with
         | _ when first -> ty
         | _ when node_fact b scope = cleanup_exit -> unsupported e missing_effect_set at
-        | _ when opposite (type_kind e (resolve e (type_second e ty)) = type_never) ->
+        | _ when opposite (cleanup_failure_type e (resolve e ty)) ->
           unsupported e missing_effect_set at
         | _ when cleanup_turns b e held -> ty
         | _                             -> unsupported e missing_effect_set at
@@ -321,7 +329,25 @@ let cleanup_step : bytes -> bytes -> u32 -> bool :=
       | _ when opposite (node_kind b head = tree_name) -> false
       | _ when arg = 0                -> false
       | _ when 0 < next_sibling b arg -> false
-      | _ when writes_text (word_code b head) -> match true with
+      | _ when prelude_head b e head word_fail -> (
+        let value := unwrapped b arg;
+        match node_kind b value with
+          | 1 -> true
+          | 2 -> true
+          | 7 -> (
+            let name := first_child b value;
+            let num  := next_sibling b name;
+            match true with
+              | _ when num = 0                -> false
+              | _ when 0 < next_sibling b num -> false
+              | _ when opposite (unshadowed_head b e name) -> false
+              | _ when node_kind b num = tree_number ->
+                scalar_named b e name = prim type_u32
+              | _                                    -> false
+          )
+          | _ -> false
+      )
+      | _ when writes_text (word_code b head)  -> match true with
         | _ when opposite (node_kind b arg = tree_text) -> false
         | _ when 0 < first_child b arg -> false
         | _                            -> prelude_head b e head (word_code b head)

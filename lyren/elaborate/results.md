@@ -330,13 +330,20 @@ fail with a `bool` or a `u32`, the original payload still reaches the correspond
 the entire error, including a sum, as [EFF.FAIL.297](../.x/tests/effects/failure/sums.lyr)
 shows.
 
-A protected rest may suspend when the cleanup is pure, only logs, or
-consists of direct `give_turn ()` calls and optional literal log messages.
+A protected rest may suspend when the cleanup is pure, logs or fails
+with a single `bool` or `u32` error. The work itself may yield in a
+sequence of direct `give_turn ()` calls, literal log messages and a
+direct failure with a scalar name or literal.
 Its result or error can carry an owner. Cancellation inside the rest
 finds no result yet. Cancellation inside the cleanup finds the saved
 outcome and must discharge it once the work finishes. A cleanup gets
 ordinary turns until cancellation. Then it finishes any remaining
 turns immediately, starting at the interrupted call.
+After a successful race report, the first failure of mandatory work
+replaces the selected success. The remaining work still runs and the
+race drops the withheld winner. An earlier failure keeps its payload.
+See [RUN.UNIT.906–920](../.x/tests/evaluation/units/cleanup_failures.lyr)
+and [921–936](../.x/tests/evaluation/units/cleanup_turns.lyr).
 The [evaluator](../interpret/ownership.md#turns-of-children)
 and [generator](../generate/turns.md#children-that-pause) run the work of
 each active scope before the winner of a race or a sibling's failure is
@@ -375,7 +382,7 @@ checker reports unsupported `effects` in these cases, see
 | --- | --- |
 | An unknown failure type or a single anonymous sum payload | Cleanup cannot distinguish it from the sum that `attempt` builds |
 | An `e` that may suspend outside the sequence above | The parent cannot wait for an external wake during cancellation |
-| A rest that may suspend and work that can fail or request other effects | The cleanup must preserve the outstanding failure |
+| Other cleanup errors or effects when the rest may suspend | A race saves one scalar error until its losers finish |
 | A non-resuming request outside the direct case above | It passes every `attempt` |
 | A fallible `e` before such a request | Its failure would replace the pending request |
 | A rest or an `e` with the effects of a callback | They may be any of these |

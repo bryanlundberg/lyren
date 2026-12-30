@@ -207,3 +207,9 @@ sequentially).
   ([RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr),
   [803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
+  A race holds the selected value apart from the losing slots until their
+  work ends. [deliver_winner](joins.lyr) drops it on a new cleanup failure.
+  [poll_work](pauses.lyr) saves the continuation before polling a parent
+  queue so a failing task still leaves the remaining work to run
+  ([906–920](../.x/tests/evaluation/units/cleanup_failures.lyr),
+  [921–936](../.x/tests/evaluation/units/cleanup_turns.lyr)).

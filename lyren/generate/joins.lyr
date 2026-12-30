@@ -528,23 +528,35 @@ let emit_group_runtime : bytes -> u32 :=
     let _ := match pause_register g mixed_register with
       | 0 -> emit_text g " let block:=block_new m (count+3);\n"
       | _ -> emit_text g " let block:=block_zeros m (count+4);\n";
-    let _ := emit_section g
+    let fallible := load_word g (generate_handoff_end + 4);
+    let _        := emit_section g
       " let _:=block_put m block 0 65536;\n let _:=block_put m block 1 word;\n"
       " let _:=block_put m block 2 count;\n block)\n\nlet join_free:=\n"
       " |(m:bytes)(block i reverse:u32):u32->match i<block_word m block 2 with\n"
-      " |false->block_drop m block\n |true->(\n";
+      "";
+    // Mode 2 keeps the winning child in its original slot. Empty slots
+    // belong to losers already released by that pass.
+    let _ := match fallible with
+      | 0 -> emit_text g " |false->block_drop m block\n |true->(\n"
+      | _ -> emit_section g
+        " |false->(match reverse with |2->0 |_->block_drop m block)\n"
+        " |true->match reverse with\n |2 when i+3=block_word m block 1->"
+        "join_free m block (i+1) 2\n |0 when block_word m block (i+3)=0->"
+        "join_free m block (i+1) 0\n |_->(\n";
     // Before its first poll the nested group is still a product of
     // captures. After a pause its slots close in argument order.
     let _ := emit_section g
-      " let slot:=match reverse with\n |0->i+3\n |_->block_word m block 2+2-i;\n"
+      " let slot:=match reverse with\n |1->block_word m block 2+2-i\n |_->i+3;\n"
       " let child:=block_word m block slot;\n let _:=match block_word m child 1 with\n"
       " |0 when 16<block_word m child 3->join_free m (block_word m child 0) 0 1\n"
       " |2->(match block_word m child 6 with\n |0->drop_child_result m child\n";
-    emit_section g
-      " |_->0)\n |_->(\n let (_,_,_):=child_run m child 1;\n 0);\n"
-      " let _:=block_drop m child;\n"
-      " join_free m block (i+1) reverse)\n"
-      ""
+    let _ := emit_text g " |_->0)\n |_->(\n let (_,_,_):=child_run m child 1;\n 0);\n";
+    let _ := emit_text g " let _:=block_drop m child;\n";
+    let _ := match fallible with
+      | 0 -> 0
+      | _ -> emit_text g
+        " let _:=match reverse with\n |2->block_put m block slot 0\n |_->0;\n";
+    emit_text g " join_free m block (i+1) reverse)\n"
   )
 
 // Keep the transfer helpers out of units with only flat groups. Host
@@ -608,8 +620,16 @@ let emit_rounds_runtime : bytes -> u32 :=
         " |0->block_put m block (block_word m block 2+3) 0\n"
         " |_->0;\n"
         "";
+    let _ := match load_word g (generate_handoff_end + 4) with
+      | 0 -> emit_text g
+        " let ended:=match w with\n |0->join_round m block 0 0\n |_->1;\n"
+      | _ -> emit_section g
+        " let ended:=match (match w with |0->join_round m block 0 0 |_->1) with\n"
+        " |0 when 2<block_word m block 1->(\n"
+        " let _:=set_word m machine_cleanup 1;\n"
+        " let _:=join_free m block 0 2;\n race_failure m)\n |polled->polled;\n";
     emit_section g
-      " let ended:=match w with\n |0->join_round m block 0 0\n |_->1;\n"
+      ""
       " match ended with\n |1->(\n let rev:=match w with\n |2->1\n |_->0;\n"
       " let _:=join_free m block 0 rev;\n (1,0,0))\n"
       " |_->(ended,block,0))\n"

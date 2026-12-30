@@ -160,20 +160,82 @@ let lower_steps :
 // identifies the function lowering the work, even across nested calls.
 let unwind_after : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b work past mark limit at -> (
-    let next   := next_sibling b work;
-    let count  := local_count g;
-    let before := pause_register g 8;
-    let outer  := load_word g generate_handoff_end;
-    let _      := store_word g generate_handoff_end (load_word g 92);
-    let _      := bind_element g b work next;
-    let _      := store_word g generate_handoff_end outer;
+    let next     := next_sibling b work;
+    let count    := local_count g;
+    let before   := pause_register g 8;
+    let outer    := load_word g generate_handoff_end;
+    let ty       := marked_type g b (second_child b work);
+    let fallible := match is_outcome ty with
+      | false -> false
+      | true  -> opposite (part_type g ty 1 = type_never);
+    // Save a sibling's failure before the implicit attempt can replace
+    // its payload. A resume inside work makes its own save in go_on.
+    let pending       := load_word g task_awaited_count;
+    let interruptible := match past < before with
+      | true  -> true
+      | false -> mark < pending;
+    let saved_work := match true with
+      | _ when opposite fallible      -> 0
+      | _ when opposite interruptible -> 0
+      | _ -> (
+        let _     := store_word g (generate_handoff_end + 4) 1;
+        let saved := fresh_variable g at;
+        let _     := emit_binding g saved;
+        let _     := match past < before with
+          | true  -> emit_text g "save_work m (w"
+          | false -> emit_text g "save_work m (0";
+        let _ := pass_task_list g mark mark pending limit 0 true at;
+        let _ := emit_text g ");";
+        saved
+      );
+    let old   := load_word g (generate_handoff_end + 8);
+    let queue := load_word g (generate_handoff_end + 12);
+    let _     := store_word g (generate_handoff_end + 12) 0;
+    let _     := match fallible with
+      | false -> store_word g (generate_handoff_end + 8) 0
+      | true  -> store_word g (generate_handoff_end + 8) (load_word g 92);
+    let _       := store_word g generate_handoff_end (load_word g 92);
+    let _       := bind_element g b work next;
+    let polled  := load_word g (generate_handoff_end + 12);
+    let _       := store_word g (generate_handoff_end + 12) queue;
+    let _       := store_word g generate_handoff_end outer;
+    let _       := store_word g (generate_handoff_end + 8) old;
+    let inside  := before < pause_register g 8;
+    let restore := match inside with
+      | true  -> fallible
+      | false -> 0 < saved_work;
+    let _ := match true with
+      | _ when generation_failed g -> 0
+      | _ when opposite restore    -> 0
+      | _ -> (
+        let _ := reserve_wildcard g at;
+        let _ := emit_on_line g 0 "let _ := restore_work m ";
+        let _ := match inside with
+          | true  -> emit_text     g "prior"
+          | false -> emit_variable g saved_work;
+        let _ := match past < pause_register g 8 with
+          | true  -> emit_text g " w "
+          | false -> emit_text g " 0 ";
+        let _ := emit_variable g (local_operand g count);
+        emit_byte g 59
+      );
+    // A new queue failure during the work also has a protected
+    // result. Check it before suppressing an uninitialized result.
+    let _ := match polled with
+      | 0 -> 0
+      | _ -> (
+        let (status, _) := begin_step g at;
+        let _ := emit_text     g "work_report m ";
+        let _ := emit_variable g polled;
+        end_step g status at
+      );
     // When resuming the work itself the protected result already
     // exists and must unwind. Otherwise its words can still belong
     // to a failed sibling. Leave all other owners on the unwind stack.
     let entry := match true with
       | _ when count = 0 -> 0
-      | _ when before < pause_register g 8 -> 0
-      | _                                  -> local_entry g (count - 1);
+      | _ when inside    -> 0
+      | _                -> local_entry g (count - 1);
     let saved := match entry with
       | 0 -> 0
       | _ -> unwind_action g entry;

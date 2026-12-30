@@ -314,9 +314,17 @@ let meet_queue : bytes -> bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 :=
       | _ when reaches_scope g scope   -> 0
       | _ when pause_register g 28 = 0 -> 0
       | _                              -> note_awaited_scope g scope at;
-    let _ := match nested_queue g with
-      | true  -> emit_text g "; queue_turn m "
-      | false -> emit_text g "; tasks_turn m ";
+    let _ := match true with
+      | _ when load_word g generate_handoff_end = load_word g 92 -> (
+        let _ := store_word g (generate_handoff_end + 4) 1;
+        let _ := store_word g (generate_handoff_end + 12) (pause_register g 28);
+        let _ := store_word g (generate_handoff_end + 16) 1;
+        match nested_queue g with
+          | true  -> emit_text g "; work_turn m 1 "
+          | false -> emit_text g "; work_turn m 0 "
+      )
+      | _ when nested_queue g -> emit_text g "; queue_turn m "
+      | _                     -> emit_text g "; tasks_turn m ";
     let _ := emit_variable g (pause_register g 28);
     let _ := emit_text g " s v t)";
     match true with
@@ -474,9 +482,21 @@ let emit_task_list : bytes -> u32 :=
       "      let task := block_word m list i;\n      match block_word m task 1 with\n"
       "        | 2 -> task\n        | _ -> race_ready m list (i + 1)\n    )\n\n"
       "let race_close :=\n  | (m : bytes) (list won : u32) : (u32, u32, u32) -> (\n"
+      "";
+    let fallible := load_word g (generate_handoff_end + 4);
+    let _        := match fallible with
+      | 0 -> 0
+      | _ -> emit_text g
+        "    let _ := match won with | 0 -> 0 | _ -> set_word m machine_cleanup 1;\n";
+    let _ := emit_text g
       "    let _ := race_cancel m list won 3;\n    let _ := block_drop m list;\n";
+    let _ := emit_text g "    match won with\n      | 0 -> (1, 0, 0)\n";
+    let _ := match fallible with
+      | 0 -> 0
+      | _ -> emit_text g
+        "      | _ when race_failure m=1->(let _:=drop_task_result m won;(1,0,0))\n";
     let _ := emit_section g
-      "    match won with\n      | 0 -> (1, 0, 0)\n      | _ -> task_pair m won\n"
+      "      | _ -> task_pair m won\n"
       "  )\n\nlet race_cancel :=\n  | (m : bytes) (list won i : u32) : u32 -> "
       "match i = block_word m list 1 with\n    | true -> 0\n    | false -> (\n"
       "      let task := block_word m list i;\n      let _ := match task = won with\n";

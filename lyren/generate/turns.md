@@ -142,6 +142,14 @@ with the children block as frame.
   Subsequent turns in this work yield only when the caller can still poll
   ([RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
+  For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
+  a successful race leaves the winner in its slot during a first pass over
+  the losers. Only the first cleanup failure can replace that success.
+  The two words at `machine_cleanup` hold the decision and scalar payload.
+  For a task that fails during a [cleanup turn](../.x/tests/evaluation/units/cleanup_turns.lyr),
+  the queue holds the reason and payload in a block until the work ends.
+  The following turn skips polling that failed queue. [tasks.lyr](tasks.lyr)
+  restores the original failure before unwinding the protected result.
   Fixed-descriptor close pushes `(fd, destructor)` onto the unwind stack, running once
   on return/request/failure/cancel while preserving pending errors/results
   ([EFF.HOST.075–076](../.x/tests/effects/host/cleanup.lyr)).

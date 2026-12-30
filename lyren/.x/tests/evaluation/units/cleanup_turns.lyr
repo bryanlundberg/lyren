@@ -1,0 +1,625 @@
+// RUN.UNIT - chapters 26, 28 and 29. A selected success waits for
+// all mandatory cleanup. The first failure takes precedence.
+
+// The work yields before the winner reports.
+let during_cleanup := (
+  id := "RUN.UNIT.921",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err true",
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The peer fails while cleanup is paused.
+let already_failed := (
+  id := "RUN.UNIT.922",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              fail false;
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err false",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The first failure survives an outer cleanup after a turn.
+let outer_work := (
+  id := "RUN.UNIT.923",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "outer"
+          fail false
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "outer", "closed 3", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An interrupted body starts the work under cancellation.
+let number := (
+  id := "RUN.UNIT.924",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail u32 :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail (u32 7)
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 7",
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The work alone keeps the result across a turn.
+let finished_body := (
+  id := "RUN.UNIT.925",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (race (future (keep (file 3)), future (file 4))).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "closed 3", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The losing task is interrupted during the work itself.
+let two_tasks := (
+  id := "RUN.UNIT.926",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := with scope
+          let t := spawn (future (keep (file 3)))
+          let u := spawn (
+            future (
+              give_turn ();
+              file 4
+            )
+          )
+          (race (t, u)).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "closed 3", "closed 4"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failed scope keeps its error through a turn in the work.
+let scope_turn := (
+  id := "RUN.UNIT.927",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let t := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            fail true
+          give_turn ()
+          t.await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err false",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Ordinary resumption can fail after the work starts.
+let normal_turn := (
+  id := "RUN.UNIT.928",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := keep (file 3)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err true",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The saved body failure survives a pause in cleanup.
+let ordinary_failure := (
+  id := "RUN.UNIT.929",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        fail false
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              give_turn ();
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err false",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The error from the other child still owns its box.
+let saved_box := (
+  id := "RUN.UNIT.930",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : file -> file / async, log, fail bool :=
+      | f ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail true
+        give_turn ()
+        f
+
+    let main :=
+      | () -> with attempt
+        let y := (
+          race (
+            future (keep (file 3)),
+            future (
+              give_turn ();
+              fail (box (u32 9));
+              file 4
+            )
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inr (inl (box 9)))",
+    drops := ("drop", "end"),
+    destroys := ("file", "box"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A new child failure waits for the rest of the work.
+let during_turn := (
+  id := "RUN.UNIT.931",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let _ := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+            fail true
+          u32 6
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A saved box unwinds after the work that woke the failing task.
+let stored_box := (
+  id := "RUN.UNIT.932",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let _ := spawn (
+            future (
+              give_turn ();
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+            fail true
+          give_turn ()
+          box (u32 6)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The second turn cannot abandon the final log.
+let last_turn := (
+  id := "RUN.UNIT.933",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let _ := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+            give_turn ()
+            log "last"
+            fail true
+          u32 6
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after", "last"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Ordinary cleanup still gives the queue a turn.
+let queue_turn := (
+  id := "RUN.UNIT.934",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let _ := spawn (
+            future (
+              log "peer";
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+          u32 6
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer", "after", "returned"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A nested queue can fail during work too.
+let nested_queue := (
+  id := "RUN.UNIT.935",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := (
+          join (
+            future (
+              with scope
+                let _ := spawn (
+                  future (
+                    fail false;
+                    u32 5
+                  )
+                )
+                let _ := with defer
+                  log "cleanup"
+                  give_turn ()
+                  log "after"
+                  fail true
+                u32 6
+            ),
+            future (u32 2)
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An earlier task failure masks later turns in the work.
+let earlier_task := (
+  id := "RUN.UNIT.936",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let t := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+            fail true
+          give_turn ()
+          t.await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    native := pass,
+    heap := "0",
+  ),
+)

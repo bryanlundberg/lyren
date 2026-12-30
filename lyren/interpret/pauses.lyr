@@ -280,9 +280,11 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
       match step_of v pause with
         | 1  -> resume_sequence b v pause at
         | 2  -> (
-          let given   := resume_pause b v (value_third v pause) at;
           let binding := value_first v pause;
-          let result  := match true with
+          let given   := match work_binding b binding with
+            | true  -> poll_work b v 0 (value_third v pause) at
+            | false -> resume_pause b v (value_third v pause) at;
+          let result := match true with
             | _ when paused v given -> given
             | _ when 0 < protected_rest b binding ->
               caught b v given 0 result_rethrown (node_start b binding)
@@ -478,6 +480,44 @@ let work_binding : bytes -> u32 -> bool :=
     | 22 -> node_with b (second_child b binding) 28 scope_works
     | _  -> false
 
+// Pause the work before polling the enclosing queue. If the queue
+// fails, its failure must wait for the remainder of this cleanup.
+let poll_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v body inner at -> (
+    let scope  := load_word v run_open_tasks;
+    let turns  := load_word v run_turns;
+    let open   := load_word v run_open_node;
+    let drives := match true with
+      | _ when scope = 0          -> false
+      | _ when turns = turns_body -> true
+      | _                         -> turns = turns_nested;
+    let _ := match drives with
+      | false -> 0
+      | true  -> (
+        let _ := store_word v run_turns turns_task;
+        store_word v run_open_node body
+      );
+    let result := match inner with
+      | 0 -> evaluate b v body take_consume
+      | _ -> resume_pause b v inner at;
+    match drives with
+      | false -> result
+      | true  -> (
+        let _ := store_word v run_open_node open;
+        let _ := store_word v run_turns     turns;
+        match paused v result with
+          | false -> result
+          | true  -> (
+            let _ := wait_for_tasks b v scope until_round at;
+            match true with
+              | _ when run_failed v         -> 0
+              | _ when run_halted v         -> finish_work b v 0 result at
+              | _ when turns = turns_nested -> result
+              | _                           -> poll_work b v 0 result at
+          )
+      )
+  )
+
 let drop_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v pause base at -> (
     let _     := restore_rows v (value_second v pause) at;
@@ -521,9 +561,15 @@ let finish_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := store_word v run_open_node  open;
       let _ := store_word v run_turns      turns;
       let _ := store_word v run_open_tasks tasks;
-      match failure with
-        | 0 -> 0
-        | _ -> raise v failure at
+      match true with
+        | _ when failure = 0  -> 0
+        | _ when run_failed v -> 0
+        | _ -> (
+          let later := raised v;
+          let _     := resume v;
+          let _     := drop_value b v later site;
+          raise v failure at
+        )
   )
 
 let finish_turns : bytes -> bytes -> u32 -> u32 -> u32 :=
