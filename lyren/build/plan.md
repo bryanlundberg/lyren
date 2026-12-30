@@ -37,6 +37,13 @@ segments are invalid. Only a member path may be exactly `.`, which a
 standalone package uses. A source is `NAME.lyr` or a
 [variant](packages.md#modules) `NAME.VARIANT.lyr`, so `a.b.c.lyr` is invalid.
 
+The [full-dialect path scanner](visits/visits.lyr) reads the member, source
+and variant directory fields directly in the graph buffer. It stops at the
+first invalid segment or the field delimiter. A delimiter must lie inside the
+graph, before the owner table. The planner quotes the whole field on error.
+[Suite 9](../../tests/compiler/workspace/build.lyr) checks the order of
+refusals and that dots in a directory do not count against the file name.
+
 The [visit table](visits/visits.lyr) uses one byte per node. An unseen node
 becomes active (0 → 1) before the walk visits its dependencies. It becomes
 complete (1 → 2) when they have places in the plan. A later visit to 1 reports
