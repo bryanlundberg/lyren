@@ -8,7 +8,8 @@ and the providers of a machine and prints a value,
 word](arrays.md#elements-of-less-than-a-word),
 [runtime_vecs.lyr](runtime_vecs.lyr) and [runtime_turns.lyr](runtime_turns.lyr) for
 [vecs](vecs.md),
-[runtime_counts.lyr](runtime_counts.lyr) for [counted owners](counts.md), and
+[runtime_counts.lyr](runtime_counts.lyr) for [counted owners](counts.md),
+[runtime_marks.lyr](runtime_marks.lyr) for printing reordering marks, and
 [runtime_utf8.lyr](runtime_utf8.lyr), which finds where octets stop being UTF-8. It
 checks a first group of 16 octets. If all are ASCII, it takes two groups
 at a time while at least 32 octets remain. Each read fits both the borrowed

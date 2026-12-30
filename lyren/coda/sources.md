@@ -2,6 +2,11 @@
 
 [Checked next-dialect terms in Coda](README.md#files)
 
+The printer shares [runtime_marks.lyr](../generate/runtime_marks.lyr) with the
+observer. Both consume validated text. Joining the UTF-8 scanner and pattern
+search here exhausted the wide C0 instruction table after
+[#8228](https://github.com/ubugeeei-prod/lyren/pull/8228).
+
 [coda.files](coda.files) lists the sources in binding order:
 
 1. [memory.lyr](memory.lyr) sets the 10 MiB arena budget.

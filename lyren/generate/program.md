@@ -50,7 +50,7 @@ Join [program.lyr](program.lyr), [program_machine.lyr](program_machine.lyr),
 [native backends](../compiler/backends/native/), runtime.lyr,
 runtime_texts.lyr, runtime_integers.lyr, runtime_quotients.lyr, runtime_elements.lyr,
 runtime_vecs.lyr, runtime_turns.lyr, [runtime_counts.lyr](runtime_counts.lyr),
-runtime_utf8.lyr,
+runtime_marks.lyr, runtime_utf8.lyr,
 the files of [floats.files](floats.files) if the first
 line of the program says `with floats`, those of [workers.files](workers.files) if it
 ends in `workers`, and the program, and build a
