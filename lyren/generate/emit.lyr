@@ -9,18 +9,19 @@ let generation_quiet : bytes -> bool :=
   | g -> load_word g 44 = 1
 
 let emit_byte : bytes -> u32 -> u32 :=
-  | g c -> (
-    let used := load_word g 12;
-    let laid := load_word g (generate_part_base + 12);
-    match true with
-      | _ when generation_quiet g  -> 0
-      | _ when generation_failed g -> 0
-      | _ when used + laid = generate_output_limit -> exceeded g exceeded_output 0
-      | _ -> (
-        let _ := put (g, generate_output_base + used, c);
-        store_word g 12 (used + 1)
-      )
-  )
+  | g c -> match true with
+    | _ when generation_quiet g  -> 0
+    | _ when generation_failed g -> 0
+    | _ -> (
+      let used := load_word g 12;
+      let laid := load_word g (generate_part_base + 12);
+      match used + laid = generate_output_limit with
+        | true  -> exceeded g exceeded_output 0
+        | false -> (
+          let _ := put (g, generate_output_base + used, c);
+          store_word g 12 (used + 1)
+        )
+    )
 
 let emit_from : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g text i stop -> match i < stop with
@@ -36,37 +37,38 @@ let emit_from : bytes -> bytes -> u32 -> u32 -> u32 :=
 // It has a body of its own instead of a call of emit_all. More than a thousand places
 // call it, and Coda would write the call of emit_all with its six words into each.
 let emit_text : bytes -> bytes -> u32 :=
-  | g text -> (
-    let used := load_word g 12;
-    let laid := load_word g (generate_part_base + 12);
-    let stop := size text;
-    match true with
-      | _ when generation_quiet g  -> 0
-      | _ when generation_failed g -> 0
-      | _ when generate_output_limit < used + stop + laid ->
-        emit_from g text 0 stop
-      | _ -> (
-        let _ := store_word g 12 (used + stop);
-        copy_between text g 0 (generate_output_base + used) stop
-      )
-  )
+  | g text -> match true with
+    | _ when generation_quiet g  -> 0
+    | _ when generation_failed g -> 0
+    | _ -> (
+      let used := load_word g 12;
+      let laid := load_word g (generate_part_base + 12);
+      let stop := size text;
+      match generate_output_limit < used + stop + laid with
+        | true  -> emit_from g text 0 stop
+        | false -> (
+          let _ := store_word g 12 (used + stop);
+          copy_between text g 0 (generate_output_base + used) stop
+        )
+    )
 
 // A part of a text, by the same rule.
 let emit_all : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g from start stop -> (
-    let used := load_word g 12;
-    let laid := load_word g (generate_part_base + 12);
-    let end  := used + stop - start;
-    match true with
-      | _ when opposite (start < stop)            -> 0
-      | _ when generation_quiet g                 -> 0
-      | _ when generation_failed g                -> 0
-      | _ when generate_output_limit < end + laid -> emit_from g from start stop
-      | _ -> (
-        let _ := store_word g 12 end;
-        copy_between from g start (generate_output_base + used) (stop - start)
-      )
-  )
+  | g from start stop -> match true with
+    | _ when opposite (start < stop) -> 0
+    | _ when generation_quiet g      -> 0
+    | _ when generation_failed g     -> 0
+    | _ -> (
+      let used := load_word g 12;
+      let laid := load_word g (generate_part_base + 12);
+      let end  := used + stop - start;
+      match generate_output_limit < end + laid with
+        | true  -> emit_from g from start stop
+        | false -> (
+          let _ := store_word g 12 end;
+          copy_between from g start (generate_output_base + used) (stop - start)
+        )
+    )
 
 // With overlapping ranges the destination must start at or below the source.
 // A move upwards starts at the other end, in move_up.
@@ -146,20 +148,30 @@ let s0_letters : bytes -> u32 -> u32 -> bool :=
 // A resume point repeats the suffix of its function, including whitespace.
 // Limit its indentation to one run of spaces even deep in an old group.
 let emit_spaces : bytes -> u32 -> u32 :=
-  | g count -> match true with
-    | _ when count < 17 -> emit_all g "                " 0 count
-    | _ when goes_on g  -> emit_all g "                " 0 16
-    | _ -> (
-      let _ := emit_all g "                " 0 16;
-      emit_spaces g (count - 16)
-    )
+  | g count -> (
+    let take := match count < 17 with
+      | true  -> count
+      | false -> 16;
+    let _ := emit_all g "                " 0 take;
+    match true with
+      | _ when count < 17 -> 0
+      | _ when goes_on g  -> 0
+      | _                 -> emit_spaces g (count - 16)
+  )
 
 // Statements of a function body start four spaces in, and every group the
 // function left open adds four more. extra indents an arm or its body.
 let emit_line : bytes -> u32 -> u32 :=
   | g extra -> (
-    let _ := emit_byte g 10;
-    emit_spaces g (4 + extra + load_word g 40 * 4)
+    let count := 4 + extra + load_word g 40 * 4;
+    let take  := match count < 17 with
+      | true  -> count + 1
+      | false -> 17;
+    let _ := emit_all g "\n                " 0 take;
+    match true with
+      | _ when count < 17 -> 0
+      | _ when goes_on g  -> 0
+      | _                 -> emit_spaces g (count - 16)
   )
 
 // A new line that starts with text.
@@ -209,34 +221,35 @@ let emit_named : bytes -> u32 -> u32 -> u32 :=
 // Near the limit keep the byte path so that even the final prefix and the
 // first failure are the same. A longer number also takes that path.
 let emit_variable_name : bytes -> u32 -> u32 :=
-  | g number -> (
-    let used := load_word g 12;
-    let laid := load_word g (generate_part_base + 12);
-    let fits := match number < 100 with
-      | true  -> used + laid + 3 < generate_output_limit + 1
-      | false -> false;
-    match true with
-      | _ when generation_quiet g  -> 0
-      | _ when generation_failed g -> 0
-      | _ when fits -> (
-        let at := generate_output_base + used;
-        let _  := put (g, at, 118);
-        match number < 10 with
-          | true  -> (
-            let _ := put (g, at + 1, 48 + number);
-            store_word g 12 (used + 2)
-          )
-          | false -> (
-            let _ := put (g, at + 1, 48 + number / 10);
-            let _ := put (g, at + 2, 48 + number % 10);
-            store_word g 12 (used + 3)
-          )
-      )
-      | _ -> (
-        let _ := emit_byte g 118;
-        emit_decimal g number
-      )
-  )
+  | g number -> match true with
+    | _ when generation_quiet g  -> 0
+    | _ when generation_failed g -> 0
+    | _ -> (
+      let used := load_word g 12;
+      let laid := load_word g (generate_part_base + 12);
+      let fits := match number < 100 with
+        | true  -> used + laid + 3 < generate_output_limit + 1
+        | false -> false;
+      match fits with
+        | true  -> (
+          let at := generate_output_base + used;
+          let _  := put (g, at, 118);
+          match number < 10 with
+            | true  -> (
+              let _ := put (g, at + 1, 48 + number);
+              store_word g 12 (used + 2)
+            )
+            | false -> (
+              let _ := put (g, at + 1, 48 + number / 10);
+              let _ := put (g, at + 2, 48 + number % 10);
+              store_word g 12 (used + 3)
+            )
+        )
+        | false -> (
+          let _ := emit_byte g 118;
+          emit_decimal g number
+        )
+    )
 
 // Whether an operand is the first word of a literal that is a str, where its text
 // starts. The second word, how long it is, is that of literal_number.
