@@ -241,6 +241,8 @@ let keep : u32 -> slice u8 -> mut {r} (vec u8) -> () / alloc, state r, fail prob
 // for i + 16 and for all 12 bytes. Only the prefix before the first
 // invalid group reaches keep. That group stays for read_end, including
 // any padding. A short block goes through read_singles.
+// Extract the bytes before writing them so the twelve consecutive
+// stores can share one base address in native code.
 let read_groups :
   u32 -> u32 -> ref (array u32 256) -> bytes -> mut {s} (array u8 768) ->
     (u32, u32) / state s :=
@@ -253,18 +255,22 @@ let read_groups :
     let (w0, w1, w2, w3) := (src[i + 12], src[i + 13], src[i + 14], src[i + 15]);
     let z := pack map[z0] map[z1] map[z2] map[z3];
     let w := pack map[w0] map[w1] map[w2] map[w3];
-    part[to] := octet (x >> 16);
-    part[to + 1] := octet (x >> 8);
-    part[to + 2] := octet x;
-    part[to + 3] := octet (y >> 16);
-    part[to + 4] := octet (y >> 8);
-    part[to + 5] := octet y;
-    part[to + 6] := octet (z >> 16);
-    part[to + 7] := octet (z >> 8);
-    part[to + 8] := octet z;
-    part[to + 9] := octet (w >> 16);
-    part[to + 10] := octet (w >> 8);
-    part[to + 11] := octet w;
+    let (xh, xm, xl) := unpack x;
+    let (yh, ym, yl) := unpack y;
+    let (zh, zm, zl) := unpack z;
+    let (wh, wm, wl) := unpack w;
+    part[to] := xh;
+    part[to + 1] := xm;
+    part[to + 2] := xl;
+    part[to + 3] := yh;
+    part[to + 4] := ym;
+    part[to + 5] := yl;
+    part[to + 6] := zh;
+    part[to + 7] := zm;
+    part[to + 8] := zl;
+    part[to + 9] := wh;
+    part[to + 10] := wm;
+    part[to + 11] := wl;
     match ((x | y) | (z | w)) < 16777216 with
       | true  -> read_groups (i + 16) (to + 12) map src part
       | false -> match 0 with
@@ -294,9 +300,16 @@ let read_singles :
 // Four values of six bits fit below 2^24. An invalid table entry is all
 // ones in u32 (0xffffffff). Even after the largest shift (18), bit 31 stays
 // set, so one comparison of the OR of several words detects any invalid sign.
-// Put the low digit first so each following OR can absorb a shift.
+// Form two independent pairs, low digit first in each so the OR
+// can absorb the shift. Join them at the twelve-bit boundary.
 let pack : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | a b c d -> (d | (c << 6) | (b << 12) | (a << 18))
+  | a b c d -> (
+    let high := b | (a << 6);
+    d | (c << 6) | (high << 12)
+  )
+
+let unpack : u32 -> (u8, u8, u8) :=
+  | n -> (octet (n >> 16), octet (n >> 8), octet n)
 
 let octet : u32 -> u8 :=
   | n -> u8 (n & 255)
