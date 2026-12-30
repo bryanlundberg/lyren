@@ -15,7 +15,7 @@ let joined_source : bytes -> u32 :=
     | true  -> load_word files 4
     | false -> (
       let b := whole_unit files;
-      let n := cut_text b (cut_of files b);
+      let n := cut_unit files b;
       record_bytes b (files_end files 0) n
     )
 
@@ -24,8 +24,9 @@ let joined_source : bytes -> u32 :=
 let joined_whole_root : bytes -> u32 :=
   | files -> (
     let b := whole_unit files;
-    let _ := find_library b 0 false;
-    let n := cut_text b library_goes;
+    let n := match find_library b 0 false with
+      | true  -> text_without b library_goes
+      | false -> unit_end b 0;
     record_bytes b (files_end files 0) n
   )
 
@@ -35,7 +36,7 @@ let joined_parts : bytes -> bytes :=
     | true  -> files
     | false -> (
       let b := whole_unit files;
-      let _ := cut_text b (cut_of files b);
+      let _ := cut_unit files b;
       written_parts files b (alloc (files_end files 0)) 0
     )
 
@@ -50,20 +51,24 @@ let long_unit := 98304
 // What goes. That of the library is each declaration that nothing names, and the comments
 // between the others go with it.
 let unit_cut := (
-  | nothing_goes
   | library_goes
   | comments_go
 )
 
-let cut_of : bytes -> bytes -> unit_cut :=
+// Only library rows consult the names of declarations. With no such row,
+// long units still drop whole comment lines but need no name tables or scan.
+let cut_unit : bytes -> bytes -> u32 :=
   | files b -> (
     let rows  := files_end files 0;
     let found := find_library b 0 false;
+    let end   := unit_end b 0;
     match true with
-      | _ when long_unit < unit_end b 0 - rows + 1 -> comments_go
-      | _ when load_word files (rows - 8) = 1      -> nothing_goes
-      | _ when found -> library_goes
-      | _            -> nothing_goes
+      | _ when long_unit < end - rows + 1     -> match found with
+        | true  -> text_without b comments_go
+        | false -> cut_files b (alloc 0) comments_go 0 (load_word b 0)
+      | _ when load_word files (rows - 8) = 1 -> end
+      | _ when found -> text_without b library_goes
+      | _            -> end
   )
 
 // Keep all of the library in a unit that is not long, for a test that tells which
@@ -238,12 +243,6 @@ let first_let : bytes -> u32 -> u32 -> u32 :=
 
 // Write the unit without what goes over itself. Give where it ends then. The rows tell
 // where each file stands.
-let cut_text : bytes -> unit_cut -> u32 :=
-  | b cut -> match cut with
-    | nothing_goes -> unit_end b 0
-    | library_goes -> text_without b cut
-    | comments_go  -> text_without b cut
-
 let text_without : bytes -> unit_cut -> u32 :=
   | b cut -> (
     let words := alloc word_flags;
@@ -292,7 +291,6 @@ let cut_file : bytes -> bytes -> unit_cut -> u32 -> u32 -> u32 :=
         | with_code    -> match cut with
           | comments_go  -> write_lines b start end n
           | library_goes -> write_part b b start end n
-          | nothing_goes -> write_part b b start end n
   )
 
 let write_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -326,9 +324,21 @@ let write_lines : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A line break or the padding of whole_unit ends a truncated sequence.
 let valid_comment : bytes -> u32 -> u32 -> bool :=
   | b i end -> match true with
-    | _ when i = end          -> true
-    | _ when get (b, i) < 128 -> valid_comment b (i + 1) end
-    | _ -> (
+    | _ when i = end     -> true
+    | _ when i + 3 < end -> (
+      let word := load_word b i;
+      let low  := word / 128 % 2 + word / 32768 % 2;
+      let high := word / 8388608 % 2 + word / 2147483648;
+      match low + high with
+        | 0 -> valid_comment b (i + 4) end
+        | _ -> comment_scalar b i end
+    )
+    | _                  -> comment_scalar b i end
+
+let comment_scalar : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match get (b, i) < 128 with
+    | true  -> valid_comment b (i + 1) end
+    | false -> (
       let next := lex_sequence_end b i;
       match true with
         | _ when next = i   -> false
