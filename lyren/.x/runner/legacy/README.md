@@ -152,6 +152,8 @@ never counts as covered, whatever an adapter answers;
 On Darwin, join the unit as the
 [runner recipe](../../../../tests/corpus/README.md#native-conformance-runner)
 does and build it with [the process linker](../../../build/native_darwin.md#process-boundary).
-macOS has no `/usr/bin/sha256sum` or `/usr/bin/timeout`, so a private
-copy that skips them checks everything but the digests, which the Linux
-jobs check.
+For `--rows` and `--verify`, put the directory of a compatible `sha256sum`
+on `PATH` if it is outside the system directories. For example, when
+macOS provides it in `/sbin`, check the digests and policies with
+`PATH="/sbin:$PATH" "$work/runner" "$work" --verify`. An adapter run
+also needs GNU `timeout`. Leave that run to Linux if it is unavailable.

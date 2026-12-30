@@ -75,33 +75,29 @@ limit. A valid source above that limit is unsupported by that scanner.
 
 ## Native conformance runner
 
-Use Linux x86-64 and a fresh private directory. The runner uses the
-repository root as its working directory. The commands below use Bash
-brace expansion to list the source files in compilation order.
+Use Linux x86-64 and a fresh private directory. Run these commands in Bash
+from the repository root after `./x boot` so the joiner can lower the full
+modules. The runner uses that root as its working directory.
 
-```
+```bash
+set -eo pipefail
 work=$(mktemp -d)
-seed=lyren/bootstrap/b0/native/linux0.static
-c=lyren/bootstrap/c0/core
-n=lyren/compiler/backends/native
-"$seed" < "$c/compiler.b0" > "$work/c0"
-chmod 700 "$work/c0"
-bash .x/join.sh "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr "$n/process_entry.lyr" | "$work/c0" | "$seed" > "$work/bind"
-cat "$n"/{linux_x64,lower_entry}.lyr | "$work/c0" | "$seed" > "$work/lower"
-chmod 700 "$work/lower"
-bash .x/join.sh "$n"/{process_table,linux_{x64,code,records,segments,threads,files,process}}.lyr | "$work/c0" | "$work/lower" > "$work/link"
-chmod 700 "$work/bind" "$work/link"
-bash .x/join.sh "$n"/{process,host_process}.lyr lyren/build/native/host.lyr \
-  lyren/lsp/{common,json}.lyr .x/audit.lyr tests/corpus/{compare,request,verify}.lyr \
-  lyren/.x/runner/legacy/{cases,ids,rows}.lyr tests/corpus/run.lyr |
-  "$work/bind" | "$work/link" > "$work/runner"
+bash .x/first_stage.sh "$work"
+source .x/first_stage.sh
+{
+  bash .x/join.sh -- tests/corpus/programs.lyr
+  bash .x/join.sh lyren/lsp/{common,json}.lyr .x/audit.lyr \
+    tests/corpus/{compare,request,verify}.lyr \
+    lyren/.x/runner/legacy/{cases,ids,rows}.lyr tests/corpus/run.lyr
+} | dense | "$work/bind" | "$work/link" > "$work/runner"
 chmod 700 "$work/runner"
 "$work/runner" "$work" --verify
 ```
 
-C0 reads at most 122,879 bytes, and the unit fits.
-[join.sh](../../.x/join.sh) empties the lines that hold only a comment. Every
-line break stays, so C0's diagnostics still name the right lines.
+The first join leaves the module with the native imports open. The second
+appends the older sources in one scope. Like the binder itself, this unit
+uses `dense` to fit the first C0's 122,879-byte limit. Keep strings on one
+physical line in the joined S0.
 
 Every run first writes `$work/rows`: the manifest, then the rows of the
 [legacy cases](../../lyren/.x/runner/legacy/README.md) that left it,
@@ -109,8 +105,10 @@ whose decoded sources it writes beside them. The audit, the policies and
 the adapter read those rows. `--rows` stops after checking them.
 
 Build the adapter above in the same directory. Pass its absolute path
-after `--adapter`. The runner uses GNU find, sha256sum and timeout in
-/usr/bin. Each child receives an empty environment. Use a trusted adapter
+after `--adapter`. The runner
+[looks up](../../lyren/build/native/README.md#programs-of-the-system)
+`cat`, GNU `find`, `sha256sum` and `timeout` before starting them.
+Each child receives an empty environment. Use a trusted adapter
 and protect the scratch directory, which holds the latest request,
 response and stderr. The time limit defaults to ten seconds per case.
 Set `--timeout SECONDS` before the adapter command to override it.
