@@ -275,6 +275,18 @@ and all readers and writers of that binding, across jobs as well.
 - Once a write is injective, an identical access can touch that word only
   in the same invocation. Disjoint intervals and distinct residues modulo
   the common stride gcd also establish independence.
+- For equal strides solve `sx*dx + sy*dy + sz*dz = offset2 - offset1`
+  for a nonzero vector from the second invocation to the writer. The
+  [Coda solver](../graph/displacements.lyr) takes the largest stride
+  first. Its residual must fit the sum of the remaining axis spans.
+  Use the [same progression test](../graph/bounds.lyr) as CPU vector
+  dependence checks to find the first candidate, then test at most one
+  more per axis. An unfinished branch leaves the result unknown unless
+  another yields a witness. This needs no table of points.
+- For example, `AG 64 65 1 8320 copy 0:0:1:128:0 0:64:1:128:0` touches
+  opposite halves of each row. No `dx` in −63..63 can make
+  `dx + 128*dy = 64`. Offsets 63 and 65 collide in the current and
+  next rows respectively. All three exceed the enumeration limit.
 - For up to 4,096 points and a footprint of up to 65,536 stride units,
   record owners and compare them exactly in at most 128 KiB of scratch.
   Very sparse views of at most 128 points can use pairwise comparison.

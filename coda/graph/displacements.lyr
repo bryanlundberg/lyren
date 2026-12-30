@@ -1,0 +1,96 @@
+// Equal strides in two views of the same box. Each axis gives
+// (signed stride, extent - 1), with zero stride on a singleton and
+// nonzero stride otherwise. Both the absolute offset difference and
+// the sum of absolute spans must be below 2^30. Check before calling.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.package.graph.bounds.(first_hit, lesser)
+
+let {pub} magnitude : u32 -> u32 :=
+  | s -> match s < 2147483648 with
+    | true  -> s
+    | false -> 0 - s
+
+let stride : (u32, u32) -> u32 :=
+  | x -> (
+    let (s, _) := x;
+    magnitude s
+  )
+
+let span : (u32, u32) -> u32 :=
+  | x -> (
+    let (s, n) := x;
+    magnitude s * n
+  )
+
+// Solve sx*dx + sy*dy + sz*dz = gap for a nonzero displacement in
+// the difference box. Every such vector is realizable at two points.
+// Return 0 for none, 1 with a witness, 2 when the search was cut.
+let {pub} between : u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) ->
+    (u32, u32, u32, u32) :=
+  | gap x y z -> solve gap x y z false
+
+// Put the largest stride first. Undo each permutation on return.
+let solve : u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> bool ->
+    (u32, u32, u32, u32) :=
+  | gap x y z moved -> match true with
+    | _ when stride x < stride y -> (
+      let (k, a, b, c) := solve gap y x z moved;
+      (k, b, a, c)
+    )
+    | _ when stride x < stride z -> (
+      let (k, a, b, c) := solve gap z y x moved;
+      (k, c, b, a)
+    )
+    | _ when stride x = 0 -> match gap with
+      | 0 when moved -> (1, 0, 0, 0)
+      | _            -> (0, 0, 0, 0)
+    | _                   -> project gap x y z moved
+
+// As dx runs in order of decreasing contribution, gap - sx*dx
+// increases by |sx|. The other two axes can cover at most +/-rest.
+// Shift that interval to 1..reach. The progression spans less than
+// 2^31 and no translate by 2^32 can intersect the shifted interval.
+let project : u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> bool ->
+    (u32, u32, u32, u32) :=
+  | gap x y z moved -> (
+    let rest  := span y + span z;
+    let bias  := rest + 1;
+    let reach := rest + bias;
+    let first := gap + bias - span x;
+    let last  := gap + bias + span x;
+    match first_hit first last (stride x) reach with
+      | 0   -> (0, 0, 0, 0)
+      | hit -> (
+        let (s, n) := x;
+        let count := 0 - n + (hit - first) / stride x;
+        let room  := lesser (last - hit) (reach - hit);
+        visit s count (hit - bias) room y z moved 2
+      )
+  )
+
+// Visit at most two candidates per axis. A missed branch only
+// proves absence when the other branch was also fully explored.
+let visit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> bool ->
+    u32 -> (u32, u32, u32, u32) :=
+  | s count gap room y z moved left -> match left with
+    | 0 -> (2, 0, 0, 0)
+    | _ -> (
+      let next := match count with
+        | 0 -> moved
+        | _ -> true;
+      let (k, a, b, _) := solve gap y z (0, 0) next;
+      let step := magnitude s;
+      match k with
+        | 1 when s = step -> (1, 0 - count, a, b)
+        | 1               -> (1, count, a, b)
+        | _ when room < step -> (k, 0, 0, 0)
+        | _ -> (
+          let more := visit s (count + 1) (gap + step) (room - step) y z
+            moved (left - 1);
+          let (status, _, _, _) := more;
+          match status with
+            | 0 -> (k, 0, 0, 0)
+            | _ -> more
+        )
+    )

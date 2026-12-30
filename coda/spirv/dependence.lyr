@@ -8,6 +8,8 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
+let env.package.graph.displacements.(between, magnitude)
+
 let env.package.spirv.grid
 
 let env.package.spirv.views
@@ -62,11 +64,6 @@ let gcd : u32 -> u32 -> u32 :=
     | 0 -> a
     | _ -> gcd b (a % b)
 
-let magnitude : u32 -> u32 :=
-  | x -> match x < 2147483648 with
-    | true  -> x
-    | false -> 0 - x
-
 let stride : bytes -> u32 -> u32 -> u32 :=
   | b i axis -> magnitude (views.step b i axis)
 
@@ -120,20 +117,22 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                     -> 1
   )
 
-let identical : bytes -> u32 -> u32 -> bool :=
-  | b i j -> match grid.offset b i - grid.offset b j with
-    | 0 when views.step b i 0 = views.step b j 0 ->
+let same_steps : bytes -> u32 -> u32 -> bool :=
+  | b i j -> match views.step b i 0 = views.step b j 0 with
+    | true  ->
       match views.step b i 1 = views.step b j 1 with
         | true  -> views.step b i 2 = views.step b j 2
         | false -> false
-    | _                                          -> false
+    | false -> false
 
 // Every difference between two addresses is the difference of the
 // offsets modulo the gcd of all active strides. Overlapping intervals
 // can still be independent, for example even and odd fields of a record.
 let compare : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i j n -> match identical b i j with
-    | true  -> 0
+  | b i j n -> match grid.offset b i = grid.offset b j with
+    | true  -> match same_steps b i j with
+      | true  -> 0
+      | false -> exact b i j n
     | false -> (
       let (a, c) := views.footprint b i;
       let (d, e) := views.footprint b j;
@@ -147,13 +146,30 @@ let compare : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                  -> 0
     )
 
+// The footprint check bounds each span and offset below 2^30.
+// Writers with a zero stride on an active axis already failed pair.
+// For equal strides, solve for writer coordinates minus the other's.
+let axis : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i k -> (views.step b i k, grid.dimension b k - 1)
+
+let exact : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i j n -> match same_steps b i j with
+    | false -> enumerate b i j n
+    | true  -> (
+      let gap := grid.offset b j - grid.offset b i;
+      let (k, _, _, _) := between gap (axis b i 0) (axis b i 1) (axis b i 2);
+      match k with
+        | 2 -> enumerate b i j n
+        | _ -> k
+    )
+
 // Compress a written footprint by its stride gcd. For modest domains
 // record each owner in a table of at most 128 KiB after the value facts.
 // A sparse, tiny domain can use the quadratic comparison instead. Never
 // use absence of a witness on just a prefix as evidence of independence.
 let owners := places.other_code + 1500000
 
-let exact : bytes -> u32 -> u32 -> u32 -> u32 :=
+let enumerate : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i j n -> match period b i with
     | 0 -> 1
     | g -> (
