@@ -119,6 +119,24 @@ test "$(grep -c '^selected device' "$D/timing")" = 1
 cat "$D/timing"
 ```
 
+On a fresh search the host computes one reference sum per row. For a
+width of one, the input words are already the answers. Check both paths.
+In the five-word case the first row wraps to one and the second starts
+at the sixth word.
+
+```bash
+{ echo 'DP tune 5 2 1 sum'; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" > "$D/two_rows.gpu"
+echo '4294967295 2 0 0 0 1 2 3 4 5' |
+  "$D/vulkan" "$D/two_rows.gpu" > "$D/out"
+printf '1\n15\n' | cmp - "$D/out"
+
+{ echo 'DP tune 1 5 1 sum'; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" > "$D/single_words.gpu"
+printf '%s\n' 0 1 2147483648 4294967295 99 > "$D/words"
+"$D/vulkan" "$D/single_words.gpu" < "$D/words" | cmp - "$D/words"
+```
+
 The first call times the tree and each supported subgroup variant on
 enumerated Vulkan devices, including software implementations. Only
 one logical device and one recording are live at a time. For each

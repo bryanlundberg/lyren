@@ -115,7 +115,18 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
       vkEnumeratePhysicalDevices(s->instance, &count, devices) != VK_SUCCESS)
     goto done;
   memcpy(source, b[0].data, 4 * words);
-  for (uint32_t i = 0; i < words; ++i) expected[i / width] += source[i];
+  // dispatch checked that each row has exactly width words.
+  // Keep one wrapping sum local so the inner loop can vectorize.
+  if (width == 1) {
+    memcpy(expected, source, 4 * words);
+  } else {
+    for (uint32_t row = 0; row < rows; ++row) {
+      const uint32_t *input = source + row * width;
+      uint32_t sum = 0;
+      for (uint32_t j = 0; j < width; ++j) sum += input[j];
+      expected[row] = sum;
+    }
+  }
 
   uint64_t best = 0;
   uint32_t device = 0, plan = 0;
