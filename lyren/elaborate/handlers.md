@@ -265,6 +265,16 @@ of `get` has an unknown there, as for any type parameter, and `meet_around` of
 [entries.lyr](entries.lyr) gives it the parameter from the row around the call as soon
 as the call adds its effects. Where two rows meet, `meet_entries` does the same.
 
+The functions for the operation clauses of `ANSWERS` represent the handler's
+own clauses. Their requests go outward. Keep the entries of the handler's
+result row for those clauses, even though each internal function has no
+written row. With one `get u32`, the [doubling
+clause](../../tests/next/handlers/entry_double.lyr) can add `c + c` after
+`let c := get ()`. Neither operand tells the type. A [function inside that
+clause](../../tests/next/handlers/entry_inner.lyr) has its own row. The
+rule for [operations](../.x/spec/28-computation.md#operations-of-a-program)
+still needs a unique entry when no argument or expected type fixes it.
+
 The evaluator finds the handler of a request by the operation alone. So `get u32` and
 `get string` never stand in one row that somebody answers, and no letter hides one of
 them beside the other. Both are `unsupported`. They may stand in rows that are apart, as
