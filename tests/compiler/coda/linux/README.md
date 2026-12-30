@@ -305,6 +305,11 @@ of it.
 NAME | OLD => NEW | MODULE | REQUEST | END
 ```
 
+On x86-64 the stub of [short_check](../graph/modules/owing.coda) can reach
+the handler with a short jump. `debt_of_check_lost` clears the debt when
+recording the stub, before the lowerer chooses the jump. Losing that last
+unit changes fuel exhaustion to a trap.
+
 In [debts](../graph/modules/debts.coda), `fifteen` leaves 15 units for `many`.
 Check 15 can pay. Check 16 cannot, and on x86-64 its stub still reaches the first
 jump with a short displacement. Landing six bytes earlier reloads the first debt,
