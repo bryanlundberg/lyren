@@ -1,0 +1,357 @@
+// The functions of Coda that stops.lyr cuts out of one that can stop, and those that
+// find a place to go on by its number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Write what each call does if it has stopped, and give it the address of the state
+// behind the own one. Return the bytes of the own state.
+let st_fill_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f owner frame k most -> match k < load_word f st_site_off with
+    | false -> round_up most 8
+    | true  -> (
+      let site   := st_site_rows + 16 * k;
+      let id     := load_word f site;
+      let behind := load_word f (site + 4);
+      let call   := load_word f (site + 12) |> ir_inst_row;
+      let args   := ir_vlist_start f;
+      let count  := load_word f (call + 16);
+      let _      := ir_vlist_push_range e f (load_word f (call + 12)) count 0;
+      let _      := ir_vlist_push e f (load_word f st_below_off) 0;
+      let _      := match id = st_turn_id with
+        | true  -> 0
+        | false -> (
+          let _ := store_word f (call + 12) args;
+          store_word f (call + 16) (count + 1)
+        );
+      let point := st_next e f st_point_off st_name_limit;
+      let there := st_point_rows + 8 * point;
+      let name  := st_fn_base + st_next e f st_seg_off (st_again_base - st_fn_base);
+      let _     := store_word f there name;
+      let _     := store_word f (there + 4) owner;
+      let _     := store_word f ir_cur_blk_off (load_word f (site + 8));
+      let _     := store_word f (site + 8) name;
+      let state := load_word f st_state_off;
+      let _     := emit_store32 e f state (emit_const32 e f point 0) 0;
+      let row   := st_block behind;
+      let end   := st_save e f state (load_word f (row + 8)) (load_word f (row + 12))
+        frame;
+      let _ := st_return_waits e f;
+      st_fill_sites e f owner frame (k + 1) (larger most end)
+    )
+
+// Leave with st_waits and zeros.
+let st_return_waits : bytes -> bytes -> u32 :=
+  | e f -> (
+    let start := load_word f ir_fres_start_off;
+    let count := load_word f ir_fres_count_off;
+    let first := emit_const32 e f st_waits 0;
+    let zeros := load_word f ir_vid_count_off;
+    let _     := st_zeros e f (start + 1) (count - 1);
+    let out   := ir_vlist_start f;
+    let _     := ir_vlist_push e f first 0;
+    let _     := ir_vlist_push_seq e f zeros (count - 1) 0;
+    ir_end_return f out count
+  )
+
+let st_zeros : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := eff_zero_word e f (ir_atype_get f at) 0;
+      st_zeros e f (at + 1) (count - 1)
+    )
+
+let st_save : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f state vs count off -> match count with
+    | 0 -> off
+    | _ -> (
+      let vid   := ir_vlist_at f vs;
+      let type  := st_type f vid;
+      let place := round_up off (st_width type);
+      let addr  := heap_addr_at e f state place 0;
+      let _     := match type with
+        | 0 -> emit_store32 e f addr vid 0
+        | 1 -> emit_store64 e f addr vid 0
+        | 2 -> emit_store32 e f addr (emit_unary e f op_bits vid 0) 0
+        | 3 -> emit_store64 e f addr (emit_unary e f op_bits vid 0) 0
+        | _ -> unsupported e missing_memory (load_word f ir_place_off);
+      st_save e f state (vs + 1) (count - 1) (place + st_width type)
+    )
+
+let st_width : u32 -> u32 :=
+  | type -> match type % 2 with
+    | 0 -> 4
+    | _ -> 8
+
+// The functions that go on behind each call of the one at hand.
+let st_write_again : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f frame own k -> match k < load_word f st_site_off with
+    | false -> 0
+    | true  -> (
+      let _ := st_again_one b e o f frame own (st_site_rows + 16 * k);
+      st_write_again b e o f frame own (k + 1)
+    )
+
+let st_again_one : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f frame own site -> (
+    let behind := load_word f (site + 4);
+    let after  := ir_blk_row behind;
+    let count  := load_word f (after + 4);
+    let state  := st_enter_plain e f 2;
+    let given  := match load_word f site = st_turn_id with
+      | true  -> state + 1
+      | false -> (
+        let args := ir_vlist_start f;
+        let _    := ir_vlist_push e f (heap_addr_at e f state own 0) 0;
+        let _    := ir_vlist_push e f (state + 1) 0;
+        let id   := st_poll e f (load_word f site);
+        let got  := emit_call e f id args 2 count 0;
+        let stop := ir_new_block e f 0 0 0;
+        let on   := ir_new_block e f 0 0 0;
+        let _    := st_end_waits e f got stop on 0 0;
+        let _    := ir_enter_block f stop;
+        let _    := st_return_waits e f;
+        let _    := ir_enter_block f on;
+        got
+      );
+    let live := st_block behind;
+    let kept := load_word f (live + 12);
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f 0     kept  0;
+    let _    := ir_vlist_push_seq e f given count 0;
+    let _    := ir_vlist_push e f state 0;
+    let _    := st_load e f state (load_word f (live + 8)) kept frame args;
+    let _ := ir_end_tail f (st_fn_base + load_word f live - 1) args (kept + count + 1);
+    st_add_plain b e o f (load_word f (site + 8))
+  )
+
+// Read the saved values back into places of the list of values that wait for them.
+let st_load : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f state vs count off to -> match count with
+    | 0 -> 0
+    | _ -> (
+      let type  := st_type f (ir_vlist_at f vs);
+      let place := round_up off (st_width type);
+      let addr  := heap_addr_at e f state place 0;
+      let word  := match type % 2 with
+        | 0 -> emit_load32 e f addr 0
+        | _ -> emit_load64 e f addr 0;
+      let value := match type / 2 with
+        | 0 -> word
+        | _ -> emit_unary e f op_from_bits word 0;
+      let _ := ir_vlist_set f to value;
+      st_load e f state (vs + 1) (count - 1) (place + st_width type) (to + 1)
+    )
+
+// Begin a function whose inputs are i32. The results are those of the one at hand.
+let st_enter_plain : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> (
+    let start := load_word f ir_atype_count_off;
+    let _     := st_push_i32 e f count;
+    let blk   := ir_new_block e f start count 0;
+    let _     := store_word f ir_emit_count_off 0;
+    let _     := store_word f st_count_off 0;
+    let _     := ir_enter_block f blk;
+    ir_blk_args_vstart f blk
+  )
+
+let st_push_i32 : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f coda_i32 0;
+      st_push_i32 e f (count - 1)
+    )
+
+let st_add_plain : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match elaborate_failed e with
+    | true  -> 0
+    | false -> w2_add_func b e o f id
+
+// The functions of the blocks that begin one.
+let st_write_segments :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f id own k count -> match true with
+    | _ when elaborate_failed e   -> 0
+    | _ when opposite (k < count) -> 0
+    | _ -> (
+      let blk := st_list_at f k;
+      let n   := load_word f (st_block blk);
+      let _   := match n with
+        | 0 -> 0
+        | _ -> (
+          let name := st_segment f id blk;
+          let _    := store_word f ir_emit_count_off 0;
+          let _    := ir_enter_block f blk;
+          let _    := st_take_blocks e f id n 0 count;
+          let _    := st_give_inputs e f blk own;
+          st_add_plain b e o f name
+        );
+      st_write_segments b e o f id own (k + 1) count
+    )
+
+let st_segment : bytes -> u32 -> u32 -> u32 :=
+  | f id blk -> match blk = load_word f st_entry_off with
+    | true  -> id
+    | false -> st_fn_base + load_word f (st_block blk) - 1
+
+// Take the blocks of function n, in which a jump to another function is a call.
+let st_take_blocks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id n k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk := st_list_at f k;
+      let row := ir_blk_row blk;
+      let _   := match load_word f (st_block blk + 4) = n with
+        | false -> 0
+        | true  -> (
+          let _ := match load_word f (st_block blk) with
+            | 0 -> ir_enter_block f blk
+            | _ -> 0;
+          st_leave_block e f id row
+        );
+      st_take_blocks e f id n (k + 1) count
+    )
+
+let st_leave_block : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id row -> (
+    let x    := load_word f (row + 24);
+    let at   := load_word f (row + 28);
+    let more := load_word f (row + 32);
+    match load_word f (row + 20) with
+      | 2 when st_leads f x -> st_tail_to e f row (st_segment f id x)
+        (load_word f (st_block x + 8)) (load_word f (st_block x + 12)) at more
+      | 3 -> (
+        let _ := st_leave_cases e f id at more;
+        st_leave_edge e f id (row + 36)
+      )
+      | 4 -> st_tail_to e f row x 0 0 at more
+      | 6 -> unsupported e missing_memory (load_word f ir_place_off)
+      | _ -> 0
+  )
+
+let st_leads : bytes -> u32 -> bool :=
+  | f blk -> 0 < load_word f (st_block blk)
+
+let st_leave_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f id at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := st_leave_edge e f id (ir_case_row at + 4);
+      st_leave_cases e f id (at + 1) (count - 1)
+    )
+
+// An edge of a choice, which cannot call, goes to a block that does.
+let st_leave_edge : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id edge -> (
+    let to := load_word f edge;
+    match st_leads f to with
+      | false -> 0
+      | true  -> (
+        let blk := ir_new_block e f 0 0 0;
+        let _   := ir_enter_block f blk;
+        let _   := st_tail_to e f (ir_blk_row blk) (st_segment f id to)
+          (load_word f (st_block to + 8)) (load_word f (st_block to + 12))
+          (load_word f (edge + 4)) (load_word f (edge + 8));
+        let _ := store_word f edge blk;
+        let _ := store_word f (edge + 4) 0;
+        store_word f (edge + 8) 0
+      )
+  )
+
+// End the block with a call of a function that takes over the state.
+let st_tail_to : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row id live kept at count -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push_range e f live kept  0;
+    let _    := ir_vlist_push_range e f at   count 0;
+    let _    := ir_vlist_push e f (load_word f st_state_off) 0;
+    let _    := store_word f (row + 20) end_tail;
+    let _    := store_word f (row + 24) id;
+    let _    := store_word f (row + 28) args;
+    store_word f (row + 32) (kept + count + 1)
+  )
+
+// The inputs of such a function are the values that its first block needs, those that this
+// takes and the state. What stands for them until then gets their numbers in st_alias.
+let st_give_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f blk own -> (
+    let row   := ir_blk_row blk;
+    let live  := load_word f (st_block blk + 8);
+    let kept  := load_word f (st_block blk + 12);
+    let given := load_word f (row + 4);
+    let list  := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f live kept 0;
+    let _     := ir_vlist_push_seq e f (load_word f (row + 8)) given 0;
+    let _     := ir_vlist_push e f (load_word f st_state_off) 0;
+    let count := kept + given + 1;
+    let start := load_word f ir_atype_count_off;
+    let _     := st_type_list e f list (kept + given);
+    let _     := ir_push_atype e f coda_i32 0;
+    let first := ir_alloc_vids e f count    0;
+    let _     := match 128 < count with
+      | true  -> exhausted e limit_bindings (load_word f ir_place_off)
+      | false -> 0;
+    let _ := store_word f st_from_off  list;
+    let _ := store_word f st_count_off count;
+    let _ := store_word f st_first_off first;
+    let _ := store_word f row start;
+    let _ := store_word f (row + 4) count;
+    let _ := store_word f (row + 8) first;
+    let _ := st_prepend_place e f blk (load_word f st_below_off) own;
+    st_prepend_place e f blk (load_word f fr_fvid_off) 8
+  )
+
+let st_prepend_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk vid off -> (
+    let word := ir_alloc_vids e f 1 0;
+    let _ := ir_prepend_inst e f blk op_add (load_word f st_state_off) word 0 vid 1 0;
+    ir_prepend_inst e f blk op_const32 off 0 0 word 1 0
+  )
+
+let st_type_list : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let type := st_type f (ir_vlist_at f at);
+      let _    := match type < 5 with
+        | true  -> ir_push_atype e f type 0
+        | false -> unsupported e missing_memory (load_word f ir_place_off);
+      st_type_list e f (at + 1) (count - 1)
+    )
+
+// Give the values that come in through the inputs their numbers, and every literal its
+// own, since the function that makes one is not always the one that reads it.
+let st_alias : bytes -> u32 :=
+  | f -> match st_stops f with
+    | false -> 0
+    | true  -> (
+      let _ := st_number_literals f (load_word f ir_inst_count_off);
+      st_alias_from f (load_word f st_from_off) (load_word f st_first_off)
+        (load_word f st_count_off)
+    )
+
+let st_number_literals : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let op  := load_word f (row + 4);
+      let _   := match true with
+        // The place of an operation that is gone.
+        | _ when op = 0 -> 0
+        | _ when w2_is_literal op ->
+          store_word f (ir_vnum_base + load_word f (row + 20) * 4) (2 * idx + 1)
+        | _                       -> 0;
+      st_number_literals f (idx - 1)
+    )
+
+let st_alias_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f at vid count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let number := load_word f (ir_vnum_base + vid * 4);
+      let _      := store_word f (ir_vnum_base + ir_vlist_at f at * 4) number;
+      st_alias_from f (at + 1) (vid + 1) (count - 1)
+    )

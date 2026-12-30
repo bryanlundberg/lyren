@@ -1,0 +1,410 @@
+// The tasks of join and race on one worker, see suspension.md. The function that waits for
+// them polls each one in the order of the product, and then gives its own turn. The state
+// of a child lies behind its own one, as that of a function that it calls does:
+//
+//   turn   poll each child that is not done   a failure, or a result for race   clean, leave
+//          all are done                       the results                       go on
+//          give the turn                      a cancellation                    clean, leave
+//
+// What is left of the children goes in their order: one that waits gets a cancellation, and
+// the result of one that is done is dropped. One that never began owns nothing.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The first word of a child: none ran yet, it waits, its result is there, or it is gone.
+// The two words behind it are those of its handlers and of its provider, and its result
+// begins at 16.
+let turn_waits  := 1
+
+let turn_done   := 2
+
+let turn_gone   := 3
+
+let turn_result := 16
+
+let turn_group :
+  bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b e f group joins node at -> match node_kind b group = tree_tuple with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> (
+      let base  := load_word f st_child_off;
+      let mark  := dr_mark f;
+      let _     := turn_children b e f (first_child b group) at;
+      let count := load_word f st_child_off - base;
+      let res   := match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> turn_loop b e f (st_child_rows + base * 28, count) joins
+          (coda_node_type b e node) at;
+      let _ := store_word f st_child_off base;
+      res
+    )
+
+let turn_children : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f part at -> match true with
+    | _ when part = 0 -> 0
+    | _ when opposite (ir_goes_on e f)          -> 0
+    | _ when node_kind b part = tree_assignment -> unsupported e missing_expression at
+    | _ -> (
+      let child := match future_work b part with
+        | 0 -> turn_value b e f part at
+        | _ -> turn_made b e f (unwrapped b part) at;
+      let _ := turn_keep b e f child at;
+      turn_children b e f (next_sibling b part) at
+    )
+
+// The function of a child, its input if there is one, and its type.
+let turn_made : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b e f lam at -> (
+    let (vs, _) := lower_lambda_env b e f lam at;
+    let tag := cl_register_lambda_ex b e f lam true at;
+    let row := cl_entry_row tag;
+    (cl_fn_base + tag, ir_vlist_at f vs, load_word f (row + 24), load_word f (row + 8))
+  )
+
+let turn_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b e f part at -> (
+    let (vs, _) := lower_expr b e f part false;
+    let ty := resolve e (coda_node_type b e part);
+    match true with
+      | _ when elaborate_failed e -> (0, 0, 0, 0)
+      | _ when opposite (type_kind e ty = type_arrow) ->
+        (unsupported e missing_expression at, 0, 0, 0)
+      | _ when eff_word_has_fail e f (type_effects e ty) at ->
+        (unsupported e missing_effect_set at, 0, 0, 0)
+      | _ ->
+        (cl_disp_fn_base + cl_register_dispatch e f ty 1 at, ir_vlist_at f vs, 1, ty)
+  )
+
+let turn_keep :
+  bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e f (id, input, inputs, ty) at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let row := st_child_rows + 28 * st_next e f st_child_off st_child_limit;
+      let own := type_second e (resolve e ty);
+      let _   := store_word f row id;
+      let _   := store_word f (row + 4)  input;
+      let _   := store_word f (row + 8)  inputs;
+      let _   := store_word f (row + 12) own;
+      let _   := store_word f (row + 16) (type_effects e (resolve e ty));
+      let fc  := turn_row b e f row at;
+      let (room, _) := fr_room_bytes_align e f own eff_call_row_base fc at;
+      let _ := match room with
+        | 0 -> 0
+        | _ -> unsupported e missing_memory at;
+      let slot := fr_alloc_slot e f (turn_result + heap_type_bytes e f own at) 8 at;
+      let _    := store_word f (row + 20) slot;
+      let _    := emit_store32 e f slot (emit_const32 e f 0 at) at;
+      turn_note e f slot at
+    )
+
+// Collect the failures of a child.
+let turn_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f row at -> eff_collect_row b e f (load_word f (row + 16)) eff_call_row_base at
+
+// Keep the handlers and the provider of the code that runs now, in which the child begins or
+// has stopped.
+let turn_note : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f slot at -> (
+    let link := emit_load32 e f (link_word e f at) at;
+    let _    := emit_store32 e f (heap_addr_at e f slot 4 at) link at;
+    match fr_has_scopes f with
+      | false -> 0
+      | true  -> (
+        let own := emit_load32 e f (emit_scope_word e f at) at;
+        emit_store32 e f (heap_addr_at e f slot 8 at) own at
+      )
+  )
+
+// What the code around the children had goes to the last slot.
+let turn_loop :
+  bytes -> bytes -> bytes -> (u32, u32) -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b e f (first, count) joins ty at -> (
+    let around := fr_alloc_slot e f 12 4 at;
+    let _      := turn_note e f around at;
+    let _      := turn_places e f first count (load_word f st_below_off) at;
+    let _      := st_wait_for e f (turn_needs e f first count);
+    let start  := load_word f ir_atype_count_off;
+    let words  := coda_flatten_type e f ty at;
+    let head   := ir_new_block e f 0 0 at;
+    let done   := match joins with
+      | true  -> ir_new_block e f 0     0     at
+      | false -> ir_new_block e f start words at;
+    let stop := ir_new_block e f 0 0 at;
+    let all  := (first, count, around);
+    let _    := ir_end_jump f head 0 0;
+    let _    := ir_enter_block f head;
+    let _    := turn_polls b e f all 0 joins done at;
+    let _    := match joins with
+      | true  -> turn_ask e f first count stop done at
+      | false -> ir_end_jump f stop 0 0;
+    let _    := ir_enter_block f stop;
+    let _    := store_word f eff_call_row_base (load_word f st_cancel_off);
+    let gone := emit_call e f st_turn_id 0 0 1 at;
+    let _    := st_mark e f 1 0 0 gone;
+    let end  := ir_new_block e f 0 0 at;
+    let _    := ir_end_test e f gone end 0 0 head 0 0;
+    let _    := ir_enter_block f end;
+    let _    := turn_clean b e f all 0 at;
+    let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+    let _    := ir_enter_block f done;
+    match joins with
+      | true  -> turn_results e f first count 0 0 at
+      | false -> (
+        let vs := ir_vlist_start f;
+        let _  := ir_vlist_push_seq e f (ir_blk_args_vstart f done) words at;
+        (vs, words)
+      )
+  )
+
+// The state of each child begins where that of the one before it ends.
+let turn_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row left place at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _    := store_word f (row + 24) place;
+      let next := match true with
+        | _ when left = 1 -> place
+        | _ when opposite (turn_stops e f row) -> place
+        | _ -> (
+          let id   := st_room_base + st_index e f (load_word f row);
+          let room := emit_call e f id 0 0 1 at;
+          let _    := st_set_type f room coda_i32;
+          emit_binary e f op_add place room at
+        );
+      turn_places e f (row + 28) (left - 1) next at
+    )
+
+let turn_stops : bytes -> bytes -> u32 -> bool :=
+  | e f row -> mask_has (effect_bits (load_word f (row + 16))) effect_async
+
+// A name for the states of all children together, or st_turn_id if none has one.
+let turn_needs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row left -> match left with
+    | 0 -> st_turn_id
+    | _ -> (
+      let later := turn_needs e f (row + 28) (left - 1);
+      match turn_stops e f row with
+        | false -> later
+        | true  -> st_need_both e f (load_word f row) later
+    )
+
+let turn_polls :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b e f all i joins done at -> (
+    let (first, count, _) := all;
+    match true with
+      | _ when elaborate_failed e   -> 0
+      | _ when opposite (i < count) -> 0
+      | _ -> (
+        let _ := turn_poll b e f all (first + 28 * i) joins done at;
+        turn_polls b e f all (i + 1) joins done at
+      )
+  )
+
+let turn_poll :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b e f all row joins done at -> (
+    let (_, _, around) := all;
+    let slot  := load_word f (row + 20);
+    let ty    := load_word f (row + 12);
+    let begin := ir_new_block e f 0 0 at;
+    let again := ir_new_block e f 0 0 at;
+    let next  := ir_new_block e f 0 0 at;
+    let fc    := turn_row b e f row at;
+    let start := load_word f ir_atype_count_off;
+    let (cs, cn, words) := match fc with
+      | 0 -> (start, 0, coda_flatten_type e f ty at)
+      | _ -> (
+        let (cs, cn) := eff_row_cols e f ty eff_call_row_base fc at;
+        (cs, cn, 1 + cn)
+      );
+    let types := match fc with
+      | 0 -> start
+      | _ -> (
+        let own := load_word f ir_atype_count_off;
+        let _   := ir_push_atype e f coda_i32 at;
+        let _   := st_copy_types e f cs cn at;
+        own
+      );
+    let got   := ir_new_block e f types words at;
+    let state := emit_load32 e f slot at;
+    let cases := ir_case_start f;
+    let _     := ir_push_case  e f     0     begin 0    0 at;
+    let _     := ir_push_case  e f     1     again 0    0 at;
+    let _     := ir_end_switch f state cases 2     next 0 0;
+    let _     := ir_enter_block f begin;
+    let _     := turn_enter e f slot at;
+    let args  := ir_vlist_start f;
+    let _     := match load_word f (row + 8) with
+      | 0 -> 0
+      | _ -> ir_vlist_push e f (load_word f (row + 4)) at;
+    let _ := match turn_stops e f row with
+      | false -> 0
+      | true  -> ir_vlist_push e f (load_word f (row + 24)) at;
+    let given := ir_vlist_start f - args;
+    let made  := emit_call e f (load_word f row) args given words at;
+    let _     := st_jump e f got made words at;
+    let _     := ir_enter_block f again;
+    let _     := match turn_stops e f row with
+      | false -> ir_end_trap f
+      | true  -> (
+        let _ := turn_enter e f slot at;
+        st_jump e f got (turn_resume e f row 0 words at) words at
+      );
+    let _     := ir_enter_block     f got;
+    let first := ir_blk_args_vstart f got;
+    let _     := turn_note  e f slot   at;
+    let _     := turn_enter e f around at;
+    let _     := match fc with
+      | 0 -> 0
+      | _ -> turn_split b e f all row fc (first, cs, cn) next at;
+    let (vs, vc) := match fc with
+      | 0 -> (
+        let own := ir_vlist_start f;
+        let _   := ir_vlist_push_seq e f first words at;
+        (own, words)
+      )
+      | _ -> eff_unpack_cols e f ty (first + 1) cs cn at;
+    let _ := match joins with
+      | true  -> (
+        let _ := turn_become e f slot turn_done at;
+        let _ := heap_store_value e f ty slot turn_result vs at;
+        ir_end_jump f next 0 0
+      )
+      | false -> (
+        let _ := turn_become e f slot turn_gone at;
+        let _ := turn_clean b e f all 0 at;
+        ir_end_jump f done vs vc
+      );
+    ir_enter_block f next
+  )
+
+let turn_enter : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f slot at -> (
+    let link := emit_load32 e f (heap_addr_at e f slot 4 at) at;
+    let _    := emit_store32 e f (link_word e f at) link at;
+    match fr_has_scopes f with
+      | false -> 0
+      | true  -> emit_scope_store e f
+        (emit_load32 e f (heap_addr_at e f slot 8 at) at) at
+  )
+
+let turn_become : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f slot what at -> emit_store32 e f slot (emit_const32 e f what at) at
+
+// Poll a child again, or cancel it. It gives its results.
+let turn_resume : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row cancel words at -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push e f (load_word f (row + 24)) at;
+    let _    := ir_vlist_push e f (emit_const32 e f cancel at) at;
+    emit_call e f (st_poll e f (load_word f row)) args 2 words at
+  )
+
+// Take the ways of a child that has no result, and go on in the block for one that has.
+let turn_split :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32, u32) -> u32 ->
+    u32 -> u32 :=
+  | b e f all row fc (tag, cs, cn) next at -> (
+    let base  := load_word f ir_scratch_top_off;
+    let slot  := load_word f (row + 20);
+    let ok    := ir_new_block e f 0 0 at;
+    let wait  := ir_new_block e f 0 0 at;
+    let _     := store_word f ir_scratch_top_off (base + fc);
+    let cases := ir_case_start f;
+    let _     := eff_alloc_fail_blks e f base 0 fc at;
+    let _     := ir_push_case e f st_waits wait 0 0 at;
+    let _     := ir_end_switch f tag cases (fc + 1) ok 0 0;
+    let _     := turn_fails b e f all row base (tag + 1, cs, cn) 0 at;
+    let _     := store_word f ir_scratch_top_off base;
+    let _     := ir_enter_block f wait;
+    let _     := turn_become e f slot turn_waits at;
+    let _     := ir_end_jump f next 0 0;
+    ir_enter_block f ok
+  )
+
+let turn_fails :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32, u32) -> u32 ->
+    u32 -> u32 :=
+  | b e f all row base cols i at -> match i < turn_row b e f row at with
+    | false -> 0
+    | true  -> (
+      let (tag, cs, cn) := cols;
+      let ty := load_word f (eff_call_row_base + i * 4);
+      let _  := ir_enter_block f (load_word f (ir_scratch_base + (base + i) * 8));
+      let _  := match link_is_exit e f ty with
+        | true  -> ir_end_trap f
+        | false -> (
+          let (vs, vc) := eff_unpack_cols e f ty tag cs cn at;
+          let _ := turn_become e f (load_word f (row + 20)) turn_gone at;
+          let _ := turn_clean b e f all 0 at;
+          eff_raise_error e f ty vs vc at
+        );
+      turn_fails b e f all row base cols (i + 1) at
+    )
+
+let turn_clean : bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b e f all i at -> (
+    let (first, count, around) := all;
+    match i < count with
+      | false -> 0
+      | true  -> (
+        let row  := first + 28 * i;
+        let slot := load_word f (row + 20);
+        let ty   := load_word f (row + 12);
+        let wait := ir_new_block e f 0 0 at;
+        let drop := ir_new_block e f 0 0 at;
+        let next := ir_new_block e f 0 0 at;
+        let fc   := turn_row b e f row at;
+        let (_, cn) := eff_row_cols e f ty eff_call_row_base fc at;
+        let state := emit_load32 e f slot at;
+        let cases := ir_case_start f;
+        let _     := ir_push_case  e f     turn_waits wait 0    0 at;
+        let _     := ir_push_case  e f     turn_done  drop 0    0 at;
+        let _     := ir_end_switch f state cases      2    next 0 0;
+        let _     := ir_enter_block f wait;
+        let _     := match turn_stops e f row with
+          | false -> 0
+          | true  -> (
+            let _ := turn_enter e f slot at;
+            let _ := turn_resume e f row 1 (1 + cn) at;
+            turn_enter e f around at
+          );
+        let _ := ir_end_jump f next 0 0;
+        let _ := ir_enter_block f drop;
+        let _ := match dr_type_owns e f ty at with
+          | false -> 0
+          | true  -> (
+            let (vs, vc) := heap_load_value e f ty slot turn_result at;
+            dr_drop_value e f ty vs vc at
+          );
+        let _ := ir_end_jump f next 0 0;
+        let _ := ir_enter_block f next;
+        turn_clean b e f all (i + 1) at
+      )
+  )
+
+// Go on to `stop` if a child waits, or else to `done`.
+let turn_ask : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row left stop done at -> match left with
+    | 0 -> ir_end_jump f done 0 0
+    | _ -> (
+      let next  := ir_new_block e f 0 0 at;
+      let state := emit_load32 e f (load_word f (row + 20)) at;
+      let one   := emit_const32 e f turn_waits at;
+      let _ := ir_end_test e f (emit_binary e f op_eq state one at) stop 0 0 next 0 0;
+      let _ := ir_enter_block f next;
+      turn_ask e f (row + 28) (left - 1) stop done at
+    )
+
+let turn_results : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f row left acc_s acc_c at -> match left with
+    | 0 -> ir_finish_parts e f acc_s acc_c
+    | _ -> (
+      let (vs, vc) := heap_load_value e f (load_word f (row + 12))
+        (load_word f (row + 20)) turn_result at;
+      let merged := ir_collect_part e f acc_s acc_c vs vc at;
+      turn_results e f (row + 28) (left - 1) merged (acc_c + vc) at
+    )

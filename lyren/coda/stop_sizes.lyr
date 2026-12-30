@@ -1,0 +1,356 @@
+// How large the states of stops.lyr are, and the functions that find by the number of a
+// place who goes on there. Both need all functions of the module.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Give failures of a cancellation a type that no failure of the program has, as
+// link_name_lost does for an operation that never comes back. attempt does not catch it.
+let st_prepare : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> match st_on f with
+    | false -> 0
+    | true  -> (
+      let label := future_node b e tree_group 0 0;
+      let made  := new_type e type_product (prim type_unit) 0 label 0;
+      let place := link_lost_rows + 8 * load_word f link_lost_off;
+      let _     := store_word f place 0;
+      let _     := store_word f (place + 4) (payload_name made);
+      let _     := store_word f link_lost_off (load_word f link_lost_off + 1);
+      store_word f st_cancel_off made
+    )
+
+// A row whose function can stop ends with that failure.
+let st_end_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f word row_base at count -> match st_on f with
+    | false -> count
+    | true  -> match mask_has (effect_bits word) effect_async with
+      | false -> count
+      | true  -> match count < eff_row_limit with
+        | false -> exhausted e limit_bindings at
+        | true  -> (
+          let _ := store_word f (row_base + count * 4) (load_word f st_cancel_off);
+          count + 1
+        )
+
+// Stop once, and go on at the next poll.
+let st_turn : bytes -> bytes -> u32 -> (u32, u32) :=
+  | e f at -> match st_on f with
+    | false -> (0, 0)
+    | true  -> (
+      let _ := store_word f eff_call_row_base (load_word f st_cancel_off);
+      eff_call_nontail_fail e f st_turn_id 0 0 (prim type_unit) 1 at
+    )
+
+let st_note_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty at vid -> match st_stops f with
+    | false -> vid
+    | true  -> (
+      let start := load_word f ir_atype_count_off;
+      let count := coda_flatten_type e f ty at;
+      let _     := st_note_from f vid start count;
+      let _     := store_word f ir_atype_count_off start;
+      vid
+    )
+
+// What the state of the function holds: its own bytes, and behind them the state of the one
+// that it waits for. A call that takes over begins at the front.
+let st_need_all : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id own -> (
+    let row   := st_function e f id;
+    let used  := load_word f st_used_off;
+    let count := load_word f ir_fres_count_off;
+    let _     := store_word f (row + 4)  own;
+    let _     := store_word f (row + 8)  used;
+    let _     := store_word f (row + 12) count;
+    let _     := store_word f st_used_off (used + count);
+    let _     := match used + count < st_kept_limit with
+      | false -> exhausted e limit_steps (load_word f ir_place_off)
+      | true  -> st_keep_types f (load_word f ir_fres_start_off) used count;
+    let _ := st_need_sites e f id own 0;
+    let _ := st_need_waits e f id own 0;
+    st_need_tails e f id 0
+  )
+
+let st_keep_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f start kept count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_half f (st_kept_types + 2 * kept) (ir_atype_get f start);
+      st_keep_types f (start + 1) (kept + 1) (count - 1)
+    )
+
+// The row of a function that can stop, which may come later.
+let st_function : bytes -> bytes -> u32 -> u32 :=
+  | e f id -> match st_size_row f id (load_word f st_size_off) with
+    | 0   -> (
+      let row := st_size_rows + 20 * st_next e f st_size_off st_name_limit;
+      let _   := store_word f row id;
+      row
+    )
+    | row -> row
+
+// A name for two states, one behind the other.
+let st_need_both : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f callee other -> (
+    let id := st_group_base + st_next e f st_group_off st_name_limit;
+    let _  := st_function e f id;
+    let _  := st_need_add e f id 8 callee other;
+    id
+  )
+
+let st_need_add : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id base callee other -> (
+    let row := st_need_rows + 16 * st_next e f st_need_off st_need_limit;
+    let _   := store_word f row id;
+    let _   := store_word f (row + 4) base;
+    let _   := store_word f (row + 8) callee;
+    store_word f (row + 12) other
+  )
+
+// The function at hand waits for a group.
+let st_wait_for : bytes -> bytes -> u32 -> u32 :=
+  | e f id -> (
+    let row := st_next e f st_wait_off st_child_limit;
+    store_word f (st_wait_rows + 4 * row) id
+  )
+
+let st_need_waits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f id own k -> match k < load_word f st_wait_off with
+    | false -> 0
+    | true  -> (
+      let _ := st_need_add e f id own (load_word f (st_wait_rows + 4 * k)) st_turn_id;
+      st_need_waits e f id own (k + 1)
+    )
+
+let st_need_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f id own k -> match k < load_word f st_site_off with
+    | false -> 0
+    | true  -> (
+      let _ := st_need_add e f id own (load_word f (st_site_rows + 16 * k)) st_turn_id;
+      st_need_sites e f id own (k + 1)
+    )
+
+let st_need_tails : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id k -> match k < load_word f st_list_off with
+    | false -> 0
+    | true  -> (
+      let row := ir_blk_row (st_list_at f k);
+      let _   := match load_word f (row + 20) with
+        | 4 -> st_need_add e f id 0 (load_word f (row + 24)) st_turn_id
+        | _ -> 0;
+      st_need_tails e f id (k + 1)
+    )
+
+let st_size_row : bytes -> u32 -> u32 -> u32 :=
+  | f id k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let row := st_size_rows + 20 * (k - 1);
+      match load_word f row = id with
+        | true  -> row
+        | false -> st_size_row f id (k - 1)
+    )
+
+// Once all functions are there, emit those that poll again.
+let st_finish : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let _ := st_settle b e f (load_word f st_size_off);
+      st_add_polls b e o f 0
+    )
+
+// Grow each state until all have room. Without a function that waits for itself this ends
+// after as many turns as there are functions.
+let st_settle : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f turns -> match st_grow f (load_word f st_need_off) most_word with
+    | last when last = most_word -> 0
+    | last -> match turns with
+      | 0 -> unsupported e missing_memory (match inst_decl_of_fn f last with
+        | own when own < elaborate_declaration_limit ->
+          node_start b (declaration_value e own)
+        | _                                          -> 0)
+      | _ -> st_settle b e f (turns - 1)
+
+// A function whose state has grown, one with a name if there is one.
+let st_grow : bytes -> u32 -> u32 -> u32 :=
+  | f k last -> match k with
+    | 0 -> last
+    | _ -> (
+      let row  := st_need_rows + 16 * (k - 1);
+      let own  := st_size_row f (load_word f row) (load_word f st_size_off) + 4;
+      let need := load_word f (row + 4) + st_size f (load_word f (row + 8)) +
+        st_size f (load_word f (row + 12));
+      match load_word f own < need with
+        | false -> st_grow f (k - 1) last
+        | true  -> (
+          let _  := store_word f own need;
+          let id := load_word f row;
+          match true with
+            | _ when last = most_word -> st_grow f (k - 1) id
+            | _ when inst_decl_of_fn f last < elaborate_declaration_limit ->
+              st_grow f (k - 1) last
+            | _ -> st_grow f (k - 1) id
+        )
+    )
+
+let st_size : bytes -> u32 -> u32 :=
+  | f id -> match st_size_row f id (load_word f st_size_off) with
+    | 0   -> 0
+    | row -> load_word f (row + 4)
+
+let st_add_polls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f k -> match k < load_word f st_size_off with
+    | false -> 0
+    | true  -> (
+      let row := st_size_rows + 20 * k;
+      let _   := match load_word f (row + 12) with
+        | 0     -> 0
+        | count -> (
+          let _ := st_add_poll b e o f row k count;
+          st_add_room b e o f k (load_word f (row + 4))
+        );
+      st_add_polls b e o f (k + 1)
+    )
+
+let st_add_poll : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f row k count -> (
+    let _     := ir_reset f;
+    let _     := store_word f ir_fres_count_off count;
+    let _     := st_push_kept e f (load_word f (row + 8)) count;
+    let state := st_enter_plain e f 2;
+    let point := emit_load32 e f state 0;
+    let args  := ir_vlist_start f;
+    let _     := ir_vlist_push_seq e f state 2 0;
+    let cases := ir_case_start f;
+    let trap  := ir_new_block e f 0 0 0;
+    let _     := st_meet f row (k + 1);
+    let _     := st_add_places e f (k + 1) args 0;
+    let _     := match ir_case_start f - cases with
+      | 0 -> ir_end_trap f
+      | n -> (
+        let _ := ir_end_switch f point cases n trap 0 0;
+        let _ := ir_enter_block f trap;
+        ir_end_trap f
+      );
+    st_add_last b e o f (st_again_base + k)
+  )
+
+let st_add_last : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match elaborate_failed e with
+    | true  -> 0
+    | false -> ir_add_func b e o f id
+
+// The function that tells the bytes of a state.
+let st_add_room : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f k size -> (
+    let _ := ir_reset f;
+    let _ := store_word f ir_fres_count_off 1;
+    let _ := st_push_i32    e f 1;
+    let _ := st_enter_plain e f 0;
+    let _ := ir_end_return f (ir_vlist_push e f (emit_const32 e f size 0) 0) 1;
+    st_add_last b e o f (st_room_base + k)
+  )
+
+// Mark a function and those that take over its state.
+let st_meet : bytes -> u32 -> u32 -> u32 :=
+  | f row mark -> match true with
+    | _ when row = 0 -> 0
+    | _ when load_word f (row + 16) = mark -> 0
+    | _ -> (
+      let _ := store_word f (row + 16) mark;
+      st_meet_tails f (load_word f row) mark (load_word f st_need_off)
+    )
+
+let st_meet_tails : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f id mark k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let row := st_need_rows + 16 * (k - 1);
+      let _   := match true with
+        | _ when opposite (load_word f row = id) -> 0
+        | _ when 0 < load_word f (row + 4)       -> 0
+        | _ -> st_meet f
+          (st_size_row f (load_word f (row + 8)) (load_word f st_size_off)) mark;
+      st_meet_tails f id mark (k - 1)
+    )
+
+let st_push_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f kept count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f (load_half f (st_kept_types + 2 * kept)) 0;
+      st_push_kept e f (kept + 1) (count - 1)
+    )
+
+// A case for each place in a function with the mark.
+let st_add_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f mark args k -> match k < load_word f st_point_off with
+    | false -> 0
+    | true  -> (
+      let row := st_point_rows + 8 * k;
+      let own := st_size_row f (load_word f (row + 4)) (load_word f st_size_off);
+      let _   := match load_word f (own + 16) = mark with
+        | false -> 0
+        | true  -> (
+          let from := ir_cur_blk f;
+          let blk  := ir_new_block e f 0 0 0;
+          let _    := ir_push_case e f k blk 0 0 0;
+          let _    := ir_enter_block f blk;
+          let _    := ir_end_tail f (load_word f row) args 2;
+          store_word f ir_cur_blk_off from
+        );
+      st_add_places e f mark args (k + 1)
+    )
+
+// Call main until it does not stop. Its state lies in the frame of the caller.
+let st_call_main : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id args_s args_c cs cn at -> match st_size f id with
+    | 0    -> emit_call e f id args_s args_c (1 + cn) at
+    | room -> (
+      let state := fr_alloc_slot e f room 8 at;
+      let args  := ir_vlist_start f;
+      let _     := ir_vlist_push_range e f args_s args_c at;
+      let _     := ir_vlist_push e f state at;
+      let first := emit_call e f id args (args_c + 1) (1 + cn) at;
+      let start := load_word f ir_atype_count_off;
+      let _     := ir_push_atype e f coda_i32 at;
+      let _     := st_copy_types e f cs cn at;
+      let turn  := ir_new_block e f start (1 + cn) at;
+      let more  := ir_new_block e f 0 0 at;
+      let done  := ir_new_block e f 0 0 at;
+      let _     := st_jump e f turn first (1 + cn) at;
+      let _     := ir_enter_block     f turn;
+      let given := ir_blk_args_vstart f turn;
+      let _     := st_end_waits e f given more done 0 0;
+      let _     := ir_enter_block f more;
+      let again := ir_vlist_start f;
+      let _     := ir_vlist_push e f state at;
+      let _     := ir_vlist_push e f (emit_const32 e f 0 at) at;
+      let later := emit_call e f (st_poll e f id) again 2 (1 + cn) at;
+      let _     := st_jump e f turn later (1 + cn) at;
+      let _     := ir_enter_block f done;
+      given
+    )
+
+// The function that polls this one again.
+let st_poll : bytes -> bytes -> u32 -> u32 :=
+  | e f id -> st_again_base + st_index e f id
+
+let st_index : bytes -> bytes -> u32 -> u32 :=
+  | e f id -> (st_function e f id - st_size_rows) / 20
+
+let st_jump : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk vid count at -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f vid count at;
+    ir_end_jump f blk args count
+  )
+
+let st_copy_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f (ir_atype_get f from) at;
+      st_copy_types e f (from + 1) (count - 1) at
+    )

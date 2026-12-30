@@ -1,0 +1,258 @@
+=== task_rounds
+// Each round polls every child that is not done, in the order of the product.
+let give_turn : () -> () / async
+
+let step : string -> u32 -> u32 / async, log :=
+  | name n -> (
+    log "${name} ${n}";
+    match n with
+      | 0 -> u32 7
+      | _ -> (
+        give_turn ();
+        step name (n - 1)
+      )
+  )
+
+let main :=
+  | () -> (join (future (step "a" 2), future (step "b" 0), future (step "c" 1))).await
+
+=== task_race
+// The first result ends the race. A child that never began writes nothing.
+let give_turn : () -> () / async
+
+let slow : u32 -> u32 / async, log :=
+  | n -> (
+    log "slow";
+    give_turn ();
+    log "never";
+    n
+  )
+
+let main :=
+  | () -> (
+    race (
+      future (slow 1),
+      future (
+        log "quick";
+        u32 2
+      ),
+      future (slow 3)
+    )
+  ).await
+
+=== task_turns
+// A loop with an await under a join and a race. Every turn cancels a child that holds two
+// boxes at one of its points, and takes both blocks back.
+let give_turn : () -> () / async
+
+let hold : u32 -> u32 / alloc, fail oom, async :=
+  | n -> (
+    let a := box n;
+    let _ := match n & 1 with
+      | 0 -> give_turn ()
+      | _ -> ();
+    let b := box (n + 1);
+    give_turn ();
+    let box x := a;
+    let box y := b;
+    x + y
+  )
+
+let other : u32 -> u32 / async :=
+  | n -> (
+    let _ := match n & 3 with
+      | 0 -> give_turn ()
+      | _ -> ();
+    n & 7
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let won    := (race (future (hold n), future (other n))).await;
+      let (a, b) := (join (future (hold n), future (other n))).await;
+      turn (n - 1) ((sum + won + a + b) & 65535)
+    )
+
+let main :=
+  | () -> turn 30 0
+
+=== task_loop
+// The state of a loop is as large after ten million turns as after one.
+let give_turn : () -> () / async
+
+let add : u32 -> u32 -> u32 / async :=
+  | n sum -> (
+    give_turn ();
+    sum + (n & 3)
+  )
+
+let turn : u32 -> u32 -> u32 / async :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let next := add n sum;
+      turn (n - 1) next
+    )
+
+let main :=
+  | () -> (
+    let (sum, seven) := (join (future (turn 30 0), future (u32 7))).await;
+    sum + seven
+  )
+
+=== task_fails
+// A failure ends the join. The children that wait run their work of defer and drop what
+// they hold, in the order of the product, and what is done goes back too.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let read : u32 -> file / async, log :=
+  | n ->
+    let _ := with defer
+      log "left ${n}"
+    give_turn ()
+    file n
+
+let hold : u32 -> u32 / async, log :=
+  | n -> (
+    let f := file n;
+    give_turn ();
+    log "never";
+    n
+  )
+
+let lose : u32 -> u32 / async, fail u32 :=
+  | n -> (
+    give_turn ();
+    fail n
+  )
+
+let main :=
+  | () -> (
+    let r := with attempt (
+      let _ := (
+        join (
+          future (file 1),
+          future (read 2),
+          future (lose 3),
+          future (hold 4)
+        )
+      ).await;
+      u32 0
+    );
+    log "after";
+    r
+  )
+
+=== task_values
+// What lives over a stop: words of each width, places that change and a text.
+let give_turn : () -> () / async
+
+let half : u32 -> f64 -> (u64, i64, f64) / async, fail u8 :=
+  | n x -> (
+    let a := 5000000000 + u64 n;
+    let b := i64 (-7);
+    give_turn ();
+    let y := x * f64 2.0;
+    let _ := match n & 1 with
+      | 0 -> give_turn ()
+      | _ -> fail (u8 1);
+    (a, b, y)
+  )
+
+let place : string -> (u32, u32, string, option u32) / async, state :=
+  | s -> (
+    let xs : array u32 4 := mut [1, 2, 3, 4];
+    let c : cell u32 := cell 7;
+    let kept := some (u32 6);
+    give_turn ();
+    xs[3] := 9;
+    cell.set c (cell.get c + 1);
+    give_turn ();
+    xs[0] := xs[0] + xs[3];
+    (xs[0], cell.get c, s, kept)
+  )
+
+let main :=
+  | () -> (
+    let odd  := with attempt (
+      (join (future (half 5 (f64 1.0)), future (place "one"))).await
+    );
+    let even := with attempt (
+      (join (future (half 4 (f64 1.5)), future (place "two"))).await
+    );
+    let first  := match odd with
+      | ok _  -> u8 0
+      | err n -> n;
+    (first, even)
+  )
+
+=== task_callees
+// A function value that stops, one that does not, and a group in a function that another
+// group waits for.
+let give_turn : () -> () / async
+
+let twice : (u32 -> u32 / async) -> u32 -> u32 / async :=
+  | f n -> (
+    let a := f n;
+    give_turn ();
+    a + f (n + 1)
+  )
+
+let both : u32 -> u32 / async :=
+  | n -> (
+    let slow   := | (x : u32) -> (
+      give_turn ();
+      x * n
+    );
+    let (a, b) := (
+      join (future (twice (| x -> x * n) 4), future (twice slow 5))
+    ).await;
+    a * 100 + b
+  )
+
+let main :=
+  | () -> (
+    race (
+      future (both 3),
+      future (
+        let (a, b) := (join (future (both 1), future (both 2))).await;
+        give_turn ();
+        a + b
+      )
+    )
+  ).await
+
+=== task_handlers
+// Each child has the handlers of its own code, also behind a turn of another one.
+let give_turn : () -> () / async
+
+let ask : u32 -> u32 / ask
+
+let put : u32 -> (() -> r / (ask, e)) -> r / e :=
+  | s (ask n k) -> k (s + 10) (n + s)
+  | _ x         -> x
+
+let read : u32 -> u32 / ask, async :=
+  | n -> (
+    let a := ask n;
+    give_turn ();
+    a * 100 + ask n
+  )
+
+let main :=
+  | () -> with (put 5) (
+    let (a, b) := (
+      join (
+        future (with (put 1) (read 2)),
+        future (with (put 3) (read 4))
+      )
+    ).await;
+    (a, b, ask 1)
+  )

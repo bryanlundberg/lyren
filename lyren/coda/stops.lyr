@@ -1,0 +1,552 @@
+// Functions that can stop, see suspension.md. The lowering writes one as if each call that
+// it waits for came back at once. Here its blocks are cut behind such a call:
+//
+//   f(inputs, s) -> results            the first poll, with the address of its state
+//   st_<n>(values, results, s)         goes on behind a call, by a tail call
+//   st_<n>(s, cancel) -> results       a later poll at such a place
+//
+// The first word of the results of such a function is a number for its failure. It is
+// st_waits if the function has stopped. A state begins with the number of the place. The
+// frame of the function follows, then the values that live over the call, and then the
+// state of the function that it waits for.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let st_waits := 255
+
+// What the count of the arguments of such a call has on top until the cut.
+let st_marked  := 65536
+
+let st_fn_base := 3980000
+
+// The names of the states of groups.
+let st_group_base := 3998000
+
+// The functions that poll again, one for each function that can stop.
+let st_again_base := 3990000
+
+// The functions that tell how large the state of another one is.
+let st_room_base := 3995000
+
+// give_turn itself. No module has it, since the cut takes its calls out.
+let st_turn_id := 3999999
+
+let st_table   := link_arena_total
+
+// 1 if the program has tasks beside each other.
+let st_mode_off := st_table
+
+// 1 if the function at hand can stop.
+let st_fn_off := st_table + 4
+
+// The type of the failure that a cancellation is.
+let st_cancel_off := st_table + 8
+
+// The values with the address of the state and with that of the next one.
+let st_state_off := st_table + 12
+
+let st_below_off := st_table + 16
+
+let st_list_off  := st_table + 20
+
+let st_site_off  := st_table + 24
+
+let st_point_off := st_table + 28
+
+let st_used_off  := st_table + 36
+
+let st_seg_off   := st_table + 40
+
+let st_size_off  := st_table + 44
+
+let st_need_off  := st_table + 48
+
+// The entry of the function that goes out: where its own values are in the list of
+// values, how many there are, and the first value of its block.
+let st_from_off  := st_table + 52
+
+let st_count_off := st_table + 56
+
+let st_first_off := st_table + 60
+
+// The block that the function at hand begins with.
+let st_entry_off := st_table + 64
+
+// The children of join and race that the code at hand waits for, how many such groups
+// the function has, and how many there are in the module.
+let st_child_off := st_table + 32
+
+let st_wait_off  := st_table + 68
+
+let st_group_off := st_table + 72
+
+// The number of functions when the search for shared blocks began.
+let st_before_off := st_table + 76
+
+let st_name_limit := 1024
+
+let st_types_base := st_table + 80
+
+let st_list_base  := st_types_base + 2 * ir_vid_limit
+
+// A place to stop: the function that is called, the block behind it, the block that
+// stops, and the call.
+let st_site_rows := st_list_base + 4 * ir_block_limit
+
+// A block: the number of its function plus one if it begins one, that of the function
+// that has it, and the values that it needs, as a range of the list of values.
+let st_block_rows := st_site_rows + 16 * st_name_limit
+
+// A place among all functions: the function that polls there, and the one that it is in.
+let st_point_rows := st_block_rows + 16 * ir_block_limit
+
+// The types of the results of all functions that can stop.
+let st_kept_types := st_point_rows + 8 * st_name_limit
+
+let st_kept_limit := 8192
+
+// A function, the bytes of its state, the types of its results, how many there are, and
+// the last function whose poll can meet it.
+let st_size_rows := st_kept_types + 2 * st_kept_limit
+
+// The row of a function, the bytes in front, and one or two functions whose states lie
+// behind them.
+let st_need_rows  := st_size_rows + 20 * st_name_limit
+
+let st_need_limit := 4 * st_name_limit
+
+// A child of a group: its function, the input of that, whether there is one, the type of
+// its result, its row, and the values with the addresses of its slot and of its state.
+let st_child_rows  := st_need_rows + 16 * st_need_limit
+
+let st_child_limit := 256
+
+// The groups of the function at hand, by the names of their states.
+let st_wait_rows := st_child_rows + 28 * st_child_limit
+
+// A byte for each value in each block.
+let st_live_base   := st_wait_rows + 4 * st_child_limit
+
+let st_live_bytes  := 2097152
+
+let st_arena_total := st_live_base + st_live_bytes
+
+let st_reset : bytes -> u32 :=
+  | f -> clear_words f st_table st_types_base
+
+// Only a program that waits for tasks beside each other needs states. Any other one runs
+// each future on the stack of who awaits it.
+let st_begin_mode : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match true with
+    | _ when opposite (node < last)   -> 0
+    | _ when st_awaits_group b e node -> store_word f st_mode_off 1
+    | _                               -> st_begin_mode b e f (node + 20) last
+
+// A command whose tasks wait for the clock or a peer has a way of its own, see timers.lyr.
+let st_only_turns : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f index -> match true with
+    | _ when opposite (is_command f)                -> true
+    | _ when opposite (index < declaration_count e) -> true
+    | _ when st_asks_host b e index                 -> false
+    | _                                             -> st_only_turns b e f (index + 1)
+
+let st_asks_host : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
+    let row := inst_last_effects e (declaration_type e index);
+    match request_head b e index with
+      | 0 -> false
+      | _ when opposite (mask_has (effect_bits row) effect_async) -> false
+      | head -> match asked_operation (word_code b head) with
+        | op_none      -> false
+        | op_give_turn -> false
+        | _            -> true
+  )
+
+// The results of join and race are new values and no parts of one.
+let st_gives_all : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match st_on f with
+    | false -> false
+    | true  -> st_awaits_group b e node
+
+let st_awaits_group : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 26 -> match task_argument b e (first_child b node) word_join with
+      | 0 -> 0 < task_argument b e (first_child b node) word_race
+      | _ -> true
+    | _  -> false
+
+// The part of a row that says that a function can stop.
+let st_stopping : bytes -> u32 -> u32 :=
+  | f word -> match st_on f with
+    | false -> 0
+    | true  -> match mask_has (effect_bits word) effect_async with
+      | true  -> effect_async
+      | false -> 0
+
+let st_is_cancel : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> match st_on f with
+    | false -> false
+    | true  -> coda_same_type e ty (load_word f st_cancel_off)
+
+let st_on : bytes -> bool :=
+  | f -> st_mode f = 1
+
+let st_mode : bytes -> u32 :=
+  | f -> load_word f st_mode_off
+
+let st_leave : bytes -> u32 :=
+  | f -> store_word f st_fn_off 0
+
+// Note whether the function at hand can stop, which its row tells.
+let st_begin : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> match true with
+    | _ when opposite (st_on f) -> count
+    | _ when eff_find_fn_tag e f (load_word f st_cancel_off) 0 count = 0 -> count
+    | _ -> (
+      let _ := clear_words f st_types_base st_list_base;
+      let _ := store_word f st_wait_off 0;
+      let _ := store_word f st_state_off (ir_alloc_vids e f 1 0);
+      let _ := store_word f st_below_off (ir_alloc_vids e f 1 0);
+      let _ := store_word f st_fn_off 1;
+      count
+    )
+
+// The last instruction calls a function whose row stands in eff_call_row_base. Keep the
+// types of what it gives, and mark it if that function can stop.
+let st_mark : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f count cs cn vid -> match st_stops f with
+    | false -> vid
+    | true  -> (
+      let _    := st_set_type f vid coda_i32;
+      let _    := st_note_from f (vid + 1) cs cn;
+      let row  := ir_inst_row (load_word f ir_inst_count_off);
+      let mark := match st_calls_one e f count with
+        | false -> 0
+        | true  -> st_marked;
+      let _ := store_word f (row + 16) (load_word f (row + 16) + mark);
+      vid
+    )
+
+let st_set_type : bytes -> u32 -> u32 -> u32 :=
+  | f vid type -> store_half f (st_types_base + 2 * vid) (type + 1)
+
+let st_note_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vid at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := st_set_type f vid (ir_atype_get f at);
+      st_note_from f (vid + 1) (at + 1) (count - 1)
+    )
+
+let st_stops : bytes -> bool :=
+  | f -> load_word f st_fn_off = 1
+
+let st_calls_one : bytes -> bytes -> u32 -> bool :=
+  | e f count -> match count with
+    | 0 -> false
+    | _ -> (
+      let own := load_word f (eff_call_row_base + (count - 1) * 4);
+      match coda_same_type e own (load_word f st_cancel_off) with
+        | true  -> true
+        | false -> st_calls_one e f (count - 1)
+    )
+
+// The frame of a function that stops lies in its state.
+let st_finalize : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f fn_id at -> match true with
+    | _ when 0 < load_word f fr_in_off    -> unsupported e missing_memory at
+    | _ when 0 < load_word f fr_tused_off -> unsupported e missing_memory at
+    | _ when 8 < load_word f fr_align_off -> unsupported e missing_memory at
+    | _ -> (
+      let _ := store_word f fr_any_frame_off 1;
+      let _ := ir_use_memory f at;
+      fr_record_func e f fn_id 0 (load_word f fr_stage_off) at
+    )
+
+let st_add_func : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> (
+    let count := load_word f ir_emit_count_off;
+    let _     := store_word f st_list_off 0;
+    let _     := store_word f st_site_off 0;
+    let _     := clear_words f st_block_rows (st_block_rows + 16 * ir_block_limit);
+    let entry := load_word f ir_emit_base;
+    let _     := store_word f st_entry_off entry;
+    let _     := st_set_type f (load_word f st_below_off) coda_i32;
+    let _     := st_set_type f (load_word f fr_fvid_off)  coda_i32;
+    let _     := st_cut_blocks e f 0 count;
+    let _     := st_lead e f entry;
+    let _     := st_share_blocks e f;
+    let _     := st_find_live    e f;
+    let frame := 8 + round_up (load_word f fr_used_off) 8;
+    let own   := st_fill_sites e f id frame 0 frame;
+    let _     := st_need_all e f id own;
+    let _     := st_write_again b e o f frame own 0;
+    st_write_segments b e o f id own 0 (load_word f st_list_off)
+  )
+
+let st_cut_blocks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk := load_word f (ir_emit_base + k * 4);
+      let row := ir_blk_row blk;
+      let _   := st_note_from f (load_word f (row + 8)) (load_word f row)
+        (load_word f (row + 4));
+      let _ := st_cut_block e f blk 0 (load_word f (row + 12));
+      st_cut_blocks e f (k + 1) count
+    )
+
+let st_cut_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk before idx -> match idx with
+    | 0 -> st_list_add e f blk
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let row  := ir_inst_row idx;
+      let next := load_word f row;
+      let op   := load_word f (row + 4);
+      match true with
+        | _ when opposite (op = op_call) -> (
+          let _ := st_infer f row op;
+          st_cut_block e f blk idx next
+        )
+        | _ when load_word f (row + 16) < st_marked -> st_cut_block e f blk idx next
+        | _ -> (
+          let behind := st_cut_here e f blk idx row;
+          st_cut_block e f behind 0 next
+        )
+    )
+
+let st_list_add : bytes -> bytes -> u32 -> u32 :=
+  | e f blk ->
+    store_word f (st_list_base + 4 * st_next e f st_list_off ir_block_limit) blk
+
+// Take one more row of a table.
+let st_next : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f counter limit -> (
+    let n := load_word f counter;
+    match n < limit with
+      | false -> (
+        let _ := exhausted e limit_steps (load_word f ir_place_off);
+        0
+      )
+      | true  -> (
+        let _ := store_word f counter (n + 1);
+        n
+      )
+  )
+
+// End the block with the call. What it gives goes to the block behind, unless the call
+// has stopped.
+let st_cut_here : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk idx row -> (
+    let vid    := load_word f (row + 20);
+    let count  := load_word f (row + 24);
+    let start  := load_word f ir_atype_count_off;
+    let _      := st_push_types e f vid count;
+    let behind := ir_new_block e f start count 0;
+    let stop   := ir_new_block e f 0     0     0;
+    let own    := ir_blk_row blk;
+    let after  := ir_blk_row behind;
+    let given  := load_word f (after + 8);
+    let _      := store_word f (after + 8)  vid;
+    let _      := store_word f (row   + 20) given;
+    let _      := st_note_from f given start count;
+    let _      := store_word f (after + 12) (load_word f row);
+    let _      := match load_word f row with
+      | 0 -> 0
+      | _ -> store_word f (after + 16) (load_word f (own + 16));
+    let _    := st_copy_end f own after 20;
+    let _    := store_word f (own + 16) idx;
+    let _    := store_word f row 0;
+    let _    := store_word f (row + 16) (load_word f (row + 16) - st_marked);
+    let id   := load_word f (row + 8);
+    let site := st_site_rows + 16 * st_next e f st_site_off st_name_limit;
+    let _    := store_word f site id;
+    let _    := store_word f (site + 4)  behind;
+    let _    := store_word f (site + 8)  stop;
+    let _    := store_word f (site + 12) idx;
+    let _    := match id = st_turn_id with
+      | false -> 0
+      | true  -> (
+        let _ := store_word f (row + 4) op_const32;
+        store_word f (row + 8) st_waits
+      );
+    let _    := store_word f ir_cur_blk_off blk;
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f given count 0;
+    let _    := st_end_waits e f given stop behind args count;
+    let _    := st_list_add e f blk;
+    let _    := st_list_add e f stop;
+    behind
+  )
+
+// Go to `stop` if a poll has stopped.
+let st_end_waits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f given stop behind args count -> (
+    let test := emit_binary e f op_eq given (emit_const32 e f st_waits 0) 0;
+    ir_end_test e f test stop 0 0 behind args count
+  )
+
+let st_push_types : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vid count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f (st_type f vid) 0;
+      st_push_types e f (vid + 1) (count - 1)
+    )
+
+// The type of a value, or a number that no type has.
+let st_type : bytes -> u32 -> u32 :=
+  | f vid -> load_half f (st_types_base + 2 * vid) - 1
+
+let st_copy_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f from to at -> match at < 48 with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (to + at) (load_word f (from + at));
+      let _ := store_word f (from + at) 0;
+      st_copy_end f from to (at + 4)
+    )
+
+// What an operation gives has the type that this tells. A call has told the types of its
+// results already.
+let st_infer : bytes -> u32 -> u32 -> u32 :=
+  | f row op -> (
+    let a    := load_word f (row + 8);
+    let vid  := load_word f (row + 20);
+    let type := match op with
+      | 2 -> 1
+      | 25 when a = rt_long_divide -> 1
+      | 31                 -> 1
+      | 34                 -> 2
+      | 35                 -> 3
+      | 43                 -> st_type f a
+      | 44                 -> st_type f a - 2
+      | 45                 -> st_type f a + 2
+      | 46                 -> 3
+      | 47                 -> 2
+      | 61                 -> 0
+      | 66                 -> 0
+      | 99                 -> st_type f a
+      | _ when op - 3 < 13 -> st_type f a
+      | _ when op - 21 < 2 -> 1
+      | _ when op < 31     -> 0
+      | _ when op - 36 < 4 -> st_type f a
+      | _ when op - 40 < 3 -> 0
+      | _ when op - 48 < 4 -> a
+      | _                  -> 0 - 2;
+    match load_word f (row + 24) with
+      | 0 -> 0
+      | n -> st_same_type f vid n type
+  )
+
+let st_same_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vid count type -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := st_set_type f vid type;
+      st_same_type f (vid + 1) (count - 1) type
+    )
+
+// Let a function begin with the block.
+let st_lead : bytes -> bytes -> u32 -> u32 :=
+  | e f blk -> match load_word f (st_block blk) with
+    | 0 -> store_word f (st_block blk)
+      (st_next e f st_seg_off (st_again_base - st_fn_base) + 1)
+    | _ -> 0
+
+let st_block : u32 -> u32 :=
+  | blk -> st_block_rows + 16 * blk
+
+// Each block behind a call begins a function, and so does each one that two of them
+// reach. Then every block has one function. Such a block takes those behind it from the
+// function that met it first, so the search begins again.
+let st_share_blocks : bytes -> bytes -> u32 :=
+  | e f -> (
+    let _ := st_lead_sites e f 0;
+    st_share_again e f
+  )
+
+let st_lead_sites : bytes -> bytes -> u32 -> u32 :=
+  | e f k -> match k < load_word f st_site_off with
+    | false -> 0
+    | true  -> (
+      let _ := st_lead e f (load_word f (st_site_rows + 16 * k + 4));
+      st_lead_sites e f (k + 1)
+    )
+
+let st_share_again : bytes -> bytes -> u32 :=
+  | e f -> (
+    let _ := store_word f st_before_off (load_word f st_seg_off);
+    let _ := st_forget_owners f 0;
+    let _ := st_own_from e f 0;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when st_all_owned f     -> 0
+      | _                         -> st_share_again e f
+  )
+
+let st_all_owned : bytes -> bool :=
+  | f -> load_word f st_seg_off = load_word f st_before_off
+
+let st_forget_owners : bytes -> u32 -> u32 :=
+  | f k -> match k < load_word f st_list_off with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (st_block (st_list_at f k) + 4) 0;
+      st_forget_owners f (k + 1)
+    )
+
+let st_list_at : bytes -> u32 -> u32 :=
+  | f k -> load_word f (st_list_base + 4 * k)
+
+let st_own_from : bytes -> bytes -> u32 -> u32 :=
+  | e f k -> match k < load_word f st_list_off with
+    | false -> 0
+    | true  -> (
+      let blk := st_list_at f k;
+      let own := load_word f (st_block blk);
+      let _   := match own with
+        | 0 -> 0
+        | _ -> (
+          let _ := store_word f (st_block blk + 4) own;
+          st_own_next e f blk own
+        );
+      st_own_from e f (k + 1)
+    )
+
+let st_own_next : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f blk own -> (
+    let row := ir_blk_row blk;
+    match load_word f (row + 20) with
+      | 2 -> st_own_one e f (load_word f (row + 24)) own
+      | 3 -> (
+        let _ := st_own_one e f (load_word f (row + 36)) own;
+        st_own_cases e f (load_word f (row + 28)) (load_word f (row + 32)) own
+      )
+      | _ -> 0
+  )
+
+let st_own_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f at count own -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := st_own_one e f (load_word f (ir_case_row at + 4)) own;
+      st_own_cases e f (at + 1) (count - 1) own
+    )
+
+let st_own_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f blk own -> (
+    let row := st_block blk;
+    let has := load_word f (row + 4);
+    match true with
+      | _ when opposite (st_all_owned f) -> 0
+      | _ when 0 < load_word f row       -> 0
+      | _ when has = own                 -> 0
+      | _ when 0 < has -> st_lead e f blk
+      | _ -> (
+        let _ := store_word f (row + 4) own;
+        st_own_next e f blk own
+      )
+  )

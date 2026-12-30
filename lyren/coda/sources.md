@@ -12,7 +12,7 @@ functions too. The line `--used` in [coda.files](coda.files) and
 [parts.files](parts.files) lists the sources of both filters in binding order. Behind them
 stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `coda_finish`:
 
-1. [memory.lyr](memory.lyr) sets the 10 MiB arena budget.
+1. [memory.lyr](memory.lyr) sets the 13 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
    the room for frames, and validates and buffers names.
 3. [subst.lyr](subst.lyr) substitutes types, indices, effects and known callees per
@@ -136,6 +136,12 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     [link_requests.lyr](link_requests.lyr) their requests. [link_exits.lyr](link_exits.lyr)
     has the requests that never come back, and [link_work.lyr](link_work.lyr) the work
     behind `k`. [futures.lyr](futures.lyr) makes functions of futures.
+    [stops.lyr](stops.lyr) cuts [functions that can stop](suspension.md#states-on-one-worker),
+    [stop_values.lyr](stop_values.lyr) finds what lives over a stop,
+    [stop_code.lyr](stop_code.lyr) writes the parts and the second polls,
+    [stop_sizes.lyr](stop_sizes.lyr) the sizes of the states, and
+    [stop_calls.lyr](stop_calls.lyr) the calls of function values and the work of `defer`.
+    [turns.lyr](turns.lyr) polls the children of `join` and `race`.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

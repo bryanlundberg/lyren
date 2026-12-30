@@ -5,8 +5,9 @@
 
 This proposal uses the [storage design](programs.md) for places, drops,
 instances and failures. Program mode already handles [provider scopes](providers.md),
-`attempt`, [handlers](links.md) and [futures](#futures-without-a-state) that need no state.
-Suspended states and the worker policy below are proposed for `next_coda`. The available
+`attempt`, [handlers](links.md), [futures](#futures-without-a-state) that need no state, and
+`join` and `race` with [states](#states-on-one-worker). Scopes with `spawn`, requests of the
+host and the worker policy below are proposed for `next_coda`. The available
 [thread operations](#6-workers) depend on the target.
 
 ## 1. Two mechanisms
@@ -138,9 +139,9 @@ loop and waits for the host if nothing is ready.
 
 ### Futures without a state
 
-Program mode refuses `join`, `race`, `spawn` and a wait for a time, so no task runs
-beside another one and nothing can happen between a stop and the next poll. Such a program
-needs no state. [futures.lyr](futures.lyr) rewrites the tree and the types before the
+Program mode refuses `spawn` and a wait for a time. In a program that awaits no `join` and
+no `race`, no task runs beside another one, and nothing can happen between a stop and the
+next poll. Such a program needs no state. [futures.lyr](futures.lyr) rewrites the tree and the types before the
 lowering, and [future_programs.txt](../../tests/compiler/coda/next/future_programs.txt)
 compares the results with the evaluator:
 
@@ -158,6 +159,42 @@ the [JSPI test](../../tests/compiler/wasm/poll/jspi.test.mjs).
 
 A future with a name keeps the limits of a function value. It is refused if it owns what
 it names, if it can fail, or if it leaves the function whose places it names.
+
+### States on one worker
+
+If a program awaits a `join` or a `race`, every function with `async` in its row can stop.
+[stops.lyr](stops.lyr) cuts it once its blocks are written, so the lowering itself knows no
+points:
+
+- Such a function has one more failure, the cancellation, which no source can name and no
+  `attempt` takes. So a call of it goes through the edge that a failure takes, and a
+  cancellation at a point drops what is live there. The number 255 in place of that of a
+  failure says that the function has stopped.
+- Its last input is the address of its state: the number of the point, its frame, what
+  lives over the point, and behind them the state of the function that it waits for. A
+  [byte for each value and block](stop_values.lyr) says what lives.
+- Each block behind a call that can stop becomes a [function](stop_code.lyr), and so does
+  one that two of these reach. One of them goes to the next by a tail call, so a loop with
+  an `await` runs in one frame.
+- To poll again is one more function for each one that can stop, with a `switch` over the
+  number of the point. It takes 1 to cancel. One that can end in a tail call of another
+  answers for the points of that one too.
+- The [size](stop_sizes.lyr) of a state is known when all functions are written. So code
+  that places one state behind another asks a function without inputs for it, which
+  `optimize` puts in place. A state that would hold itself is refused.
+
+[turns.lyr](turns.lyr) keeps a word for each child, then its handlers, its provider and its
+result. Each turn polls the children that are not done in the order of the product. Then
+the function gives its own turn, so one round of a group is one turn of who waits for it.
+What is left of the children after a failure, a result of `race` or a cancellation goes in
+their order: one that waits is cancelled, the result of one that is done is dropped, and one
+that never began owns nothing.
+
+[`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
+[task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
+turns, drops and cleanups with the evaluator. Refused are a child that owns what it names,
+a group that is not awaited where it stands, a group in a group, and work of a `defer` that
+gives turns.
 
 ## 4. Scopes and cancellation
 
@@ -345,8 +382,8 @@ these on x86-64 Linux, so its suites say what to expect.
 | --- | --- | --- |
 | 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
-| 9, begun | States, `await`. Now [without a state](#futures-without-a-state) | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
-| 10 | `join`, `race`, scopes on one worker, cancellation | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
+| 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
+| 10, begun | `join`, `race`, scopes on one worker, cancellation. Now `join` and `race` that are awaited in place, and cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
 | 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |

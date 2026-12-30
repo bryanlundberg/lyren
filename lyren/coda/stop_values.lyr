@@ -1,0 +1,165 @@
+// Which values live behind a place where a function stops, see stops.lyr. A block needs
+// from the ones before it those that it reads, and those that the blocks behind it need,
+// but for what it makes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// A block needs the value.
+let st_needs := 1
+
+// It makes the value itself, so the blocks in front do not have to.
+let st_makes := 2
+
+let st_find_live : bytes -> bytes -> u32 :=
+  | e f -> (
+    let wide := round_up (load_word f ir_vid_count_off) 4;
+    let all  := wide * load_word f ir_blk_count_off;
+    match st_live_bytes < all with
+      | true  -> exhausted e limit_steps (load_word f ir_place_off)
+      | false -> (
+        let _ := clear_words f st_live_base (st_live_base + all);
+        let _ := st_read_blocks f wide 0;
+        let _ := st_flow f wide;
+        st_list_live e f wide 0
+      )
+  )
+
+let st_read_blocks : bytes -> u32 -> u32 -> u32 :=
+  | f wide k -> match k < load_word f st_list_off with
+    | false -> 0
+    | true  -> (
+      let blk := st_list_at f k;
+      let row := ir_blk_row blk;
+      let set := st_live_base + blk * wide;
+      let _   := w2_no_readers f (load_word f ir_vid_count_off);
+      let _   := st_read_insts f (load_word f (row + 12));
+      let _   := w2_read_end f row;
+      let _   := st_set_read f set (load_word f ir_vid_count_off);
+      let _   := st_set_range f set (load_word f (row + 8)) (load_word f (row + 4));
+      let _   := st_set_made f set (load_word f (row + 12));
+      st_read_blocks f wide (k + 1)
+    )
+
+let st_read_insts : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let _   := w2_read_inst f row (load_word f (row + 4)) 1;
+      st_read_insts f (load_word f row)
+    )
+
+let st_set_read : bytes -> u32 -> u32 -> u32 :=
+  | f set vid -> match vid with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word f (ir_vnum_base + 4 * (vid - 1)) with
+        | 0 -> 0
+        | _ -> put (f, set + vid - 1, st_needs);
+      st_set_read f set (vid - 1)
+    )
+
+let st_set_made : bytes -> u32 -> u32 -> u32 :=
+  | f set idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let _   := st_set_range f set (load_word f (row + 20)) (load_word f (row + 24));
+      st_set_made f set (load_word f row)
+    )
+
+let st_set_range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f set vid count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (f, set + vid, st_makes);
+      st_set_range f set (vid + 1) (count - 1)
+    )
+
+let st_flow : bytes -> u32 -> u32 :=
+  | f wide -> match st_flow_back f wide (load_word f st_list_off) false with
+    | true  -> st_flow f wide
+    | false -> 0
+
+let st_flow_back : bytes -> u32 -> u32 -> bool -> bool :=
+  | f wide k changed -> match k with
+    | 0 -> changed
+    | _ -> (
+      let blk  := st_list_at f (k - 1);
+      let row  := ir_blk_row blk;
+      let more := match load_word f (row + 20) with
+        | 2 -> st_join_live f wide blk (load_word f (row + 24)) 0 changed
+        | 3 -> st_join_cases f wide blk (load_word f (row + 28))
+          (load_word f (row + 32))
+          (st_join_live f wide blk (load_word f (row + 36)) 0 changed)
+        | _ -> changed;
+      st_flow_back f wide (k - 1) more
+    )
+
+let st_join_cases : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | f wide blk at count changed -> match count with
+    | 0 -> changed
+    | _ -> st_join_live f wide blk (load_word f (ir_case_row at + 4)) 0 changed
+      |> st_join_cases f wide blk (at + 1) (count - 1)
+
+let st_join_live : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | f wide blk next i changed -> match true with
+    | _ when opposite (i < wide) -> changed
+    | _ when load_word f (st_live_base + next * wide + i) = 0 ->
+      st_join_live f wide blk next (i + 4) changed
+    | _ -> st_join_byte f wide blk next i changed
+      |> st_join_byte f wide blk next (i + 1)
+      |> st_join_byte f wide blk next (i + 2)
+      |> st_join_byte f wide blk next (i + 3)
+      |> st_join_live f wide blk next (i + 4)
+
+let st_join_byte : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | f wide blk next i changed -> match true with
+    | _ when opposite (get (f, st_live_base + next * wide + i) = st_needs) -> changed
+    | _ when 0 < get (f, st_live_base + blk * wide + i) -> changed
+    | _ -> (
+      let _ := put (f, st_live_base + blk * wide + i, st_needs);
+      true
+    )
+
+// Each block that begins a function gets the list of what it needs. The address of the
+// state and what comes from it are made anew in each function, as a literal is.
+let st_list_live : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f wide k -> match k < load_word f st_list_off with
+    | false -> 0
+    | true  -> (
+      let blk   := st_list_at f k;
+      let row   := st_block blk;
+      let start := ir_vlist_start f;
+      let _     := store_word f (row + 8) start;
+      let _     := match load_word f row with
+        | 0 -> 0
+        | _ -> st_list_set e f (st_live_base + blk * wide) 0;
+      let _ := store_word f (row + 12) (ir_vlist_start f - start);
+      st_list_live e f wide (k + 1)
+    )
+
+let st_list_set : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f set vid -> match vid < load_word f ir_vid_count_off with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when opposite (get (f, set + vid) = st_needs) -> 0
+        | _ when vid = load_word f st_state_off           -> 0
+        | _ when vid = load_word f st_below_off           -> 0
+        | _ when vid = load_word f fr_fvid_off            -> 0
+        | _ when st_makes_literal f vid (load_word f ir_inst_count_off) -> 0
+        | _ -> ir_vlist_push e f vid 0;
+      st_list_set e f set (vid + 1)
+    )
+
+let st_makes_literal : bytes -> u32 -> u32 -> bool :=
+  | f vid idx -> match idx with
+    | 0 -> false
+    | _ -> (
+      let row := ir_inst_row idx;
+      match vid - load_word f (row + 20) < load_word f (row + 24) with
+        | true  -> w2_is_literal (load_word f (row + 4))
+        | false -> st_makes_literal f vid (idx - 1)
+    )
