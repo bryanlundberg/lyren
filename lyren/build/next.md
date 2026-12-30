@@ -490,7 +490,12 @@ lyren/compiler/examples/next/frames.lyr:12:5  error[N41] Nothing shows that this
   = help: Allow more with --stack, or nest fewer calls.
 ```
 
-`--stack` alone selects the generator. With [`--frame-room KIB`](../coda/recursion.md)
+For recursion beside frames, `--stack KIB` alone lets the direct compiler
+try KIB minus 64 KiB for cycles. The lowerer checks the machine stack against
+the full limit. If that fails, the generator tries the same limit. Limits below
+128 KiB and plain modules without guaranteed frame charges use the generator.
+
+With [`--frame-room KIB`](../coda/recursion.md)
 the direct compiler reserves that much for recursion instead of 8 MiB.
 The physical bound must still fit. A refusal stops the build.
 

@@ -4,9 +4,8 @@
 //
 // --stack KIB of lyr build and lyr exec --native is a contract. The lowerer finds how deep
 // the stack of the program can get at most, see ../../coda/machine/README.md, and a unit
-// gets no program unless that fits. The generator counts the frames of a program in its
-// module. --stack alone selects the generator. With --frame-room the
-// direct compiler must account for frames and meet that same contract.
+// gets no program unless that fits. A plain module may omit frame charges, so
+// --stack alone requires the generator unless next_coda requests a checked retry.
 // Neither option permits a fallback to link, which finds no bound.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -158,12 +157,32 @@ let coda_target :
       | direct_object marked -> (
         let input  := [marked, image];
         let result := match kib with
-          | 0 -> direct_program plain input
+          | 0 -> ordinary_program plain framed input stack
           | _ -> direct_program framed [sep_u32 kib, ..input];
         match result with
           | direct_skipped why   -> direct_skipped why
           | direct_object module -> lowered_coda target module stack log
       )
+
+// Only recursion beside frames warrants a second request. With --stack we
+// leave 32 KiB for the system and 32 KiB for calls outside cycles. The
+// caller ensures at least 64 KiB remain for the first check. The lowerer
+// still checks the machine frames against the full limit.
+let ordinary_program : bytes -> bytes -> [u32] -> u32 -> direct_result :=
+  | plain framed input stack -> (
+    let result := direct_program plain input;
+    match result with
+      | direct_object _ -> match stack with
+        | 0 -> result
+        | _ -> direct_skipped direct_stack
+      | direct_skipped why -> match why with
+        | direct_refused (_, reply) -> match starts reply "unsupported recursion@" with
+          | false -> result
+          | true  -> match stack with
+            | 0 -> direct_program (deep_request plain) input
+            | _ -> direct_program framed [sep_u32 (stack - 64), ..input]
+        | _ -> result
+  )
 
 // A frame request cannot fall back to a generator with a fixed capacity.
 let frame_refusal : bytes -> direct_reason -> u32 :=
