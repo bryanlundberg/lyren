@@ -260,9 +260,9 @@ once on early exit. None of these operations needs a collection.
 
 ## Items in place
 
-These operations of `env.std.vec` change the items of a vec, and only `grow`,
-`insert`, `split_off` and `extend` ask for storage. `xs` is the row of items, `xs ++ ys` one row behind the other, o an order and f a
-test. The items that `retain` leaves out are dropped, and every other one is still there
+Of these operations of `env.std.vec` only `grow`, `insert`, `split_off` and `extend`
+ask for storage. `xs` is the row of items, `xs ++ ys` one row behind the other, o an
+order and f a test. The items that `retain` leaves out are dropped, and the rest remain
 once. `chunks n xs` and `runs s xs` are the slices that `look_chunks n` and `look_runs s`
 give, one behind the other, `join` puts the items of such a row into one, and g is a
 function of a place. A law with an arrow says what two vecs hold after the call.
@@ -289,6 +289,9 @@ split_off (len xs) (xs ++ ys) zs -> xs and zs ++ ys
 split_off n xs zs -> xs and zs, if n is larger than len xs
 extend xs zs -> [] and zs ++ xs
 ```
+
+Both [searches](../../std/next/vec.md#finding-the-first-equal-item) borrow x and xs.
+`search_pure` requires a pure order and may visit different items for the same answer.
 
 Any other place that the vec does not have changes nothing. An order that contradicts
 itself gives some permutation, and the call still ends.

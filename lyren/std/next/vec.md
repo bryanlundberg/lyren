@@ -82,6 +82,7 @@ value ()
 | `is_sorted order xs` | Whether no item comes before its neighbor on the left |
 | `bound test xs` | How many items pass, where those that do stand before those that do not |
 | `search order x xs` | `found i` with the first place of an item equal to `x`, or `gap i` with the place where `x` belongs |
+| `search_pure order x xs` | The same place as `search` for a pure order |
 
 | Function | Change |
 | --- | --- |
@@ -117,16 +118,18 @@ value ()
   end, so `look_chunks 0` gives `start`.
 - `look_chunks` and `look_runs` need items that a [slice](../../elaborate/slices.md) can
   hold: numbers and what is made of them, and texts. No slice holds vecs or boxes yet.
-- `sort` and `search` take an [order](README.md#orders) of loans. `search` and `bound`
-  ask for items that stand in that order. Any others give some place, and an order that
-  contradicts itself gives the items in some order. Each is still there once.
+- `sort`, `search` and `search_pure` take an [order](README.md#orders) of loans.
+  Both searches need items sorted by that order. For `bound`, the items that pass
+  must come first. Otherwise each operation gives some place.
+  A sort with a contradictory order still keeps each item once.
 - `vec.append part xs` of the prelude adds the items of a slice, if they copy, and
   `extend` those of a vec, which gives them away. Both ask for all slots at once.
   `vec.push` gives an item back with the cause of the refusal and `insert` without it,
   since a type cannot name `alloc_error` yet.
 
-`search` and `bound` take at most one step per binary digit of the length to find
-the boundary. If an item stands there, `search` compares it again for equality.
+Both searches and `bound` take at most one step per binary digit of the length
+to find the boundary. If an item stands there, both searches compare it again
+for equality.
 `insert` and `remove` move each item behind the place by one, all in one step of the
 [prelude](../../elaborate/vecs.md), `vec.turn`. `swap_remove` moves one item. For the
 sorts, [steps](../../../tests/next/vecs/steps.lyr) counts how often 2,000 items are
@@ -244,6 +247,40 @@ returned the same first line as the corresponding baseline.
 | `rem (seed >> 8) 3 + 100000` | 21.30 (18.58–40.36) | 19.33 (17.82–25.29) | 474.8 → 418.1 |
 | `rem n 128 + 100000` | 20.15 (18.73–52.14) | 18.39 (16.92–54.16) | 465.1 → 410.8 |
 | `rem n 300000` | 56.66 (53.59–168.55) | 49.68 (47.13–118.67) | 482.3 → 433.0 |
+
+### Choosing a search for a pure order
+
+Use `vec.search_pure order x xs` for unpredictable queries with a cheap, pure
+order. Its order has type `ref a -> ref a -> ordering`. Both searches borrow
+the key and vec, allocate nothing and return the first matching index or the
+insertion place. Keep `search` for a few repeated keys or for comparisons that
+[log](../../../tests/next/vecs/pure_effect.lyr) or fail. It accepts pure orders too.
+
+For a width of `w > 0`, `search_pure` probes the lower middle at offset
+`(w - 1) >> 1`. Only a smaller item moves the start past the probe. Either
+way the next width is `w >> 1`. With an even width, keeping the start keeps
+the probe in the range. Equality therefore never skips an earlier match.
+The final check distinguishes a match from a gap, including a gap at the end.
+
+To compare the two, build the original as above. Build this copy with the
+same compiler and run the two executables in alternating order.
+
+```bash
+sed 's/vec\.search /vec.search_pure /' .x/bench/std/search.lyr > .work/search_pure.lyr
+"$(cat .work/boot-path)" build --dialect full .work/search_pure.lyr --out .work/pure_run
+```
+
+On the same M5, both builds used Coda and returned the same output for each
+input. Each cell gives the median and range in ms for two million queries
+over 100,000 items, from 21 pairs after one warmup pair. To vary the input,
+replace the expression for `x` in both copies.
+
+| Query | `search` | `search_pure` |
+| --- | ---: | ---: |
+| Original | 132.71 (126.21–147.94) | 59.21 (55.71–77.97) |
+| `rem (seed >> 8) 1024 + 100000` | 66.61 (63.87–79.37) | 51.55 (50.02–61.07) |
+| `rem (seed >> 8) 3` | 19.19 (17.95–21.80) | 53.22 (50.56–63.89) |
+| `rem n 128 + 100000` | 17.79 (16.15–23.26) | 34.05 (31.00–50.77) |
 
 ## Copies of one item
 

@@ -214,14 +214,26 @@ let {pub} search :
   (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> place / diverge, e :=
   | order x xs -> (
     let i := first_from order x (vec.view xs) 0 (vec.len xs);
-    match i < vec.len xs with
-      | true  -> (
-        match order xs[i] x with
-          | equal -> found i
-          | _     -> gap i
-      )
-      | false -> gap i
+    place_at order x xs i
   )
+
+// Halve the width at every boundary probe. The order must be pure
+// because these probes can visit different items from those of search.
+let {pub} search_pure :
+  (ref a -> ref a -> ordering) -> ref a -> ref (vec a) -> place / diverge :=
+  | order x xs -> (
+    let i := uniform_from order x (vec.view xs) 0 (vec.len xs);
+    place_at order x xs i
+  )
+
+let place_at :
+  (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> u32 -> place / e :=
+  | order x xs i when i < vec.len xs -> (
+    match order xs[i] x with
+      | equal -> found i
+      | _     -> gap i
+  )
+  | _ _ _ i -> gap i
 
 // Track the start and size in one borrowed slice. Left halves the size.
 // Right subtracts one before halving. Going right twice therefore leaves
@@ -259,6 +271,26 @@ let first_from :
       )
       | false -> from
   )
+
+// The next width is independent of the comparison. If the width is even
+// and the probe is at least x, keep that probe in the next range.
+let uniform_from :
+  (ref a -> ref a -> ordering) -> ref a -> ref (slice a) -> u32 -> u32 ->
+    u32 / diverge :=
+  | order x xs start width when 0 < width -> (
+    let half := width >> 1;
+    let mid  := start + ((width - 1) >> 1);
+    let cut  := mid + 1;
+    match mid < slice.len xs with
+      | true  -> (
+        let next := match order xs[mid] x with
+          | less -> cut
+          | _    -> start;
+        uniform_from order x xs next half
+      )
+      | false -> start
+  )
+  | _ _ _ start _ -> start
 
 // Let the items at two places trade them. Nothing happens where one has no item.
 let {pub} swap : u32 -> u32 -> mut (vec a) -> () / state :=

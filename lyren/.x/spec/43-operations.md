@@ -631,12 +631,12 @@ defines the observations independently of diagnostic wording.
 
 ## Orders and monoids
 
-An order `o` answers `less`, `equal` or `greater`, and a monoid has `combine` and a value
-`empty ()`. The [modules](../../std/next/README.md#orders) run these laws:
+An [order](../../std/next/README.md#orders) gives `less`, `equal` or `greater`. A monoid has `combine` and `empty ()`.
 
 ```text
 reversed (reversed o) = o
 then r (then p o) = then (then r p) o
+vec.search_pure o x xs = vec.search o x xs for pure o and xs sorted by o
 combine (empty ()) x = x
 combine x (empty ()) = x
 combine (combine x y) z = combine x (combine y z)
