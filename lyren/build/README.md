@@ -155,11 +155,11 @@ lyr compiles with the packaged `c0_wide`, C0 with
 [room for more source](../bootstrap/c0/core/README.md#units-with-more-tokens). A
 library goes through the `library` filter, which has the same limits. A target
 is one unit: its own source, those of its dependencies and, for a suite, the
-test runtime.
+test runtime. The [suite reader](../test/README.md) takes up to 1,000,000 bytes.
 
 | Limit of a target | Past it |
 | --- | --- |
-| 1,600,000 bytes of sources with their comments | A message without a place, or `T1` for a file suite |
+| 1,800,000 bytes including comments and input records | A message without a place, or `T1` for a file suite |
 | 425,982 tokens | `E5` |
 | 16,384 different names, with those of its locals and labels | `E3` |
 | 555,000 instructions before C0 removes unreachable code | `E6` |
