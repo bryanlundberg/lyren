@@ -74,8 +74,23 @@ the budget if the result is 1 and issue the next positive ticket.
 The driver lifts this program with `ES`, preserving `spend` for the
 [five-billion-instruction budget](../../lyren/build/web/poll.md#long-running-loops).
 The adapter requires `read`, `write` and `spend`. It answers
-`unsupported control` if any is absent. Direct file calls and worker
-builds can still wait within a function and use the stacked emitter.
+`unsupported control` if any is absent. Direct file calls can still
+wait within a function and use the stacked emitter.
+
+### Callbacks on a Worker parent
+
+For `--workers`, the [driver](../../lyren/cli/poll.lyr) asks the generator
+for `W` first. Only that program records whether any task can leave.
+If all tasks stay local and the program has poll imports, the driver
+tries `S` with the private `worker` request. A refusal keeps the original
+`W` program, as does a task that might leave.
+
+This request uses the control adapter and preserves the
+[Worker exports](../../lyren/build/web/workers.md#supply-a-host).
+It requires memory and adds three independent mutable globals for the
+snapshot fields. No operation 3 can occur, so these globals start at
+zero and the guest never reads them. The live ticket, pending reply and
+fuel remain private. Without memory the compiler answers `unsupported memory`.
 
 ## Refusals
 

@@ -96,8 +96,9 @@ let main : u32 -> u32 :=
     let _ := room_inputs.choose b sizes count;
     let _ := truths.choose b sizes count;
     match first with
-      | 112 -> polled_module b count main_name 0
-      | 99  -> polled_module b count main_name 1
+      | 112 -> polled_module b count main_name 0 0
+      | 99  -> polled_module b count main_name 1 0
+      | 119 -> polled_module b count main_name 1 1
       | _   -> command b count adapts main_name
   )
 
@@ -130,7 +131,7 @@ let command : bytes -> u32 -> bool -> u32 -> u32 :=
 let page := 65536
 
 // The line `adapter` in front of the module asks for one that an adapter can make a
-// component of. The lines poll and control select the two adapters in poll.md. With
+// component of. The lines poll, control and worker select the hosts in poll.md. With
 // `front` the first 12 bytes of the memory are free for the host, and the module exports only
 // what a command needs. Return the first byte of the module.
 let behind_request : u32 -> u32 :=
@@ -139,6 +140,7 @@ let behind_request : u32 -> u32 :=
     | 99  -> rest_of "control\n" 1
     | 102 -> rest_of "front\n"   1
     | 112 -> rest_of "poll\n"    1
+    | 119 -> rest_of "worker\n"  1
     | _   -> first
 
 let rest_of : bytes -> u32 -> u32 :=
@@ -192,18 +194,22 @@ let emit_module :
 
 // The functions for `read` and `write` stand behind those of the module and `poll` is the
 // last one. The host calls one `poll` after another, and the memory stays between them.
-let polled_module : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b count main_name control -> (
+let polled_module : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count main_name control parent -> (
     let _      := must_need_nothing b;
     let reads  := setting.has_read  b;
     let writes := setting.has_write b;
     let _      := match control with
       | 1 when reads * writes * setting.has_spend b = 0 ->
         setting.unsupported "control"
-      | _                                               -> 0;
+      | _ when parent = 1 -> match cells.load4 b places.memory with
+        | 0 -> setting.unsupported "memory"
+        | _ -> 0
+      | _                 -> 0;
     let helpers  := reads + reads * writes;
     let imported := host_type.number b (reads + writes);
-    let _        := setting.globals b + poll_host.globals b control |> pool.choose b;
+    let snapshot := setting.globals b + poll_host.globals b control;
+    let _        := snapshot + 3 * parent |> pool.choose b;
     let writer   := match reads with
       | 0 -> 0
       | _ -> imported + count + 1;
@@ -234,10 +240,16 @@ let polled_module : bytes -> u32 -> u32 -> u32 -> u32 :=
     let exports := plain_memory b tables;
     let _       := maybe_room_global b (setting.has_room b) (pool.section + 1)
       |> spend_global b (setting.has_spend b) control
-      |> poll_host.global_entries b control
+      |> poll_host.global_entries b control parent
       |> pool.globals b;
     let defined := count + helpers + 1;
-    let filling := binary.number b 1 (setting.checked exports)
+    // Keep the Worker host shape even though no operation 3 can occur.
+    // Snapshot fields must be independent of the private poll state.
+    let filling := binary.number b (1 + 4 * parent) (setting.checked exports)
+      |> maybe_export b parent "memory" 2 0
+      |> maybe_export b parent "pc" 3 snapshot
+      |> maybe_export b parent "sp" 3 (snapshot + 1)
+      |> maybe_export b parent "rp" 3 (snapshot + 2)
       |> write_export b "poll" 0 (imported + defined - 1);
     let codes := setting.checked filling |> table.elements b;
     let _     := wasm.bodies b (imports.stop b) sizes codes

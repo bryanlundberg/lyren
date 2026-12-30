@@ -81,6 +81,12 @@ handles also stay local. The parent handles timers through the same
 also handles all [Promise imports](promises.md), including [file
 reads](files.md). An import can use the same callback with or without workers.
 
+If the compiler finds no task that can leave, it can
+[compile Promise callbacks through Coda](../../../coda/graph/poll.md#callbacks-on-a-worker-parent).
+The generated JS, worker script and declarations stay the same. Setting
+`maxWorkers: 0` at run time keeps all tasks local but cannot change which
+module the compiler built.
+
 Each task sent to a Worker gets a fresh Wasm instance and a private 17-page
 memory snapshot including both stacks. The host shares the compiled module
 and a separate table of lock records. No Wasm heap pointer is shared.
@@ -150,6 +156,10 @@ For other operations return zero unless the table specifies another reply.
 | 9 | Try to reserve state word `a` for request `b`. Return 0, 1 or 3 as below. |
 | 10 | Wait while the same request is busy. The guest retries operation 9 on resume. |
 | 11 | Release state word `a` with mode `b` and notify waiters. |
+
+Only operation 3 requests a snapshot. A module that keeps all tasks on the
+parent still exports the four fields. Its memory can be smaller because
+Coda omits the interpreter stacks. Use the actual buffer length.
 
 Copy `memory.buffer.slice(0)` and the values of mutable globals `pc`,
 `sp` and `rp` **inside** operation 3. Transfer the copy with the compiled

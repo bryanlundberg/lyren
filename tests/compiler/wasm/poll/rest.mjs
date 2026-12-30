@@ -7,6 +7,14 @@ import { pathToFileURL } from 'node:url'
 
 const heartbeat = 'tests/compiler/wasm/poll/heartbeat.lyr'
 
+function countWorkers(t) {
+  let count = 0
+  function started() { count++ }
+  process.on('worker', started)
+  t.after(() => process.off('worker', started))
+  return () => count
+}
+
 async function frames(run, wasm) {
   const seen = []
   const imports = { async next_frame(n) { seen.push(n); return Number(n < 3) } }
@@ -35,18 +43,61 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     await frames(host.run, wasm)
   })
 
+  test('callbacks that stay on the parent keep the Worker exports', async t => {
+    build(heartbeat, 'parentOnly', '--js', null, true)
+    build(heartbeat, 'parentRaw', '--types', null, true)
+    const wasm = bytes('parentOnly')
+    assert.deepEqual(bytes('parentRaw'), wasm)
+    const output = []
+    let id
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(wasm), { env: {
+      control(op, a) {
+        if (op === 14) id = a
+        assert.notEqual(op, 3)
+        return op === 17 ? id : 0
+      },
+      write(byte) { output.push(byte) },
+    } })
+    assert.ok(exports.memory instanceof WebAssembly.Memory)
+    const ticket = exports.poll(0)
+    assert.ok(ticket > 0)
+    // The reserved snapshot fields must not alias the suspended guest.
+    for (const [i, key] of ['pc', 'sp', 'rp'].entries()) {
+      assert.ok(exports[key] instanceof WebAssembly.Global)
+      exports[key].value = i + 1
+    }
+    assert.equal(exports.poll(ticket), 0)
+    assert.equal(Buffer.from(output).toString(), 'value 0\n')
+    const { run } = await import(pathToFileURL(file('parentOnly.js')))
+    const threads = countWorkers(t)
+    await frames(run, wasm)
+    assert.equal(threads(), 0)
+    assert.ok(wasm.length < 50000, `${wasm.length} bytes`)
+  })
+
+  test('a callback followed by offload keeps the Worker snapshot', async t => {
+    build('tests/compiler/wasm/poll/scopes.lyr', 'withChild', '--js', null, true)
+    const { run } = await import(pathToFileURL(file('withChild.js')))
+    const threads = countWorkers(t)
+    const options = { wasm: bytes('withChild'), imports: { rounds: () => 3 } }
+    assert.equal(await run({ ...options, maxWorkers: 0 }), 'value 3\n')
+    assert.equal(threads(), 0)
+    assert.equal(await run({ ...options, maxWorkers: 1 }), 'value 3\n')
+    assert.equal(threads(), 1)
+  })
+
   test('a unit that Coda refuses gets the machine of a test', async () => {
     const tools = file('tools')
     cpSync(installed, tools, { recursive: true })
     rmSync(tools + '/compile_wasi')
     writeFileSync(tools + '/compile_wasi',
       '#!/bin/sh\ncat > /dev/null\necho unsupported size\nexit 1\n', { mode: 0o755 })
-    function refused(source, name) {
+    function refused(source, name, workers = false) {
       // Another source, for the cache does not know the tool by its bytes.
       writeFileSync(file(name + '.lyr'), readFileSync(source, 'utf8') + '// refused\n')
       execFileSync(resolve(tools, 'lyr'), [
-        'build', '--dialect', 'full', '--wasm-poll', '--js', file(name + '.lyr'),
-        '--out', file(name + '.wasm'),
+        'build', '--dialect', 'full', '--wasm-poll', ...(workers ? ['--workers'] : []),
+        '--js', file(name + '.lyr'), '--out', file(name + '.wasm'),
       ])
       return bytes(name)
     }
@@ -54,15 +105,20 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     assert.ok(slow.length > 20 * bytes('app').length)
     assert.equal(await run({ wasm: slow }), 'value 42\n')
 
-    build(heartbeat, 'fast', '--js')
-    const fallback = refused(heartbeat, 'fallback')
-    assert.ok(fallback.length > 3 * bytes('fast').length)
-    for (const ext of ['.js', '.d.ts']) {
-      const expected = readFileSync(file('fast' + ext))
-      assert.deepEqual(readFileSync(file('fallback' + ext)), expected)
+    for (const workers of [false, true]) {
+      const fast = workers ? 'fastParent' : 'fast'
+      const slow = workers ? 'fallbackParent' : 'fallback'
+      build(heartbeat, fast, '--js', null, workers)
+      const fallback = refused(heartbeat, slow, workers)
+      assert.ok(fallback.length > 3 * bytes(fast).length)
+      const files = ['.js', '.d.ts']
+      if (workers) files.push('.worker.js')
+      for (const ext of files) {
+        assert.deepEqual(readFileSync(file(slow + ext)), readFileSync(file(fast + ext)))
+      }
+      const host = await import(pathToFileURL(file(fast + '.js')))
+      await frames(host.run, fallback)
     }
-    const host = await import(pathToFileURL(file('fast.js')))
-    await frames(host.run, fallback)
   })
 
   test('a direct file call after a callback waits for its own result', async () => {
@@ -80,12 +136,15 @@ let next_frame : u32 -> u32 / async, io
 
 let take_text : ref string -> result string u32 / fs.read
 `)
-    build(file('directAfter.lyr'), 'directAfter', '--js')
-    const host = await import(pathToFileURL(file('directAfter.js')))
     const imports = { next_frame: n => n + 1 }
     const readFile = async path => new TextEncoder().encode(path)
-    assert.equal(await host.run({ wasm: bytes('directAfter'), imports, readFile }),
-      'value (3, ok "hello.txt")\n')
+    for (const workers of [false, true]) {
+      const name = workers ? 'directParent' : 'directAfter'
+      build(file('directAfter.lyr'), name, '--js', null, workers)
+      const host = await import(pathToFileURL(file(name + '.js')))
+      assert.equal(await host.run({ wasm: bytes(name), imports, readFile }),
+        'value (3, ok "hello.txt")\n')
+    }
   })
 
   test('a named reply can fail the guest after a suspension', async () => {
@@ -132,17 +191,19 @@ let main :=
     }
   })
 
-  test('the control adapter refuses a guest without fuel accounting', () => {
+  test('both control adapters refuse guests without fuel accounting', () => {
     const tool = name => resolve(installed, name)
     const image = execFileSync(tool('c0_wide'), {
       input: 'let main := | (_ : u32) : u32 -> write (read 0)\n',
     })
     const input = Buffer.concat([Buffer.from('F'), image])
     const module = execFileSync(tool('lift'), { input })
-    const result = spawnSync(tool('compile_wasi'), [], {
-      input: Buffer.concat([Buffer.from('control\n'), module]), encoding: 'utf8',
-    })
-    assert.equal(result.status, 1)
-    assert.equal(result.stdout.trim(), 'unsupported control')
+    for (const adapter of ['control', 'worker']) {
+      const result = spawnSync(tool('compile_wasi'), [], {
+        input: Buffer.concat([Buffer.from(adapter + '\n'), module]), encoding: 'utf8',
+      })
+      assert.equal(result.status, 1)
+      assert.equal(result.stdout.trim(), 'unsupported control')
+    }
   })
 }

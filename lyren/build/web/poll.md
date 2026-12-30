@@ -356,9 +356,12 @@ the [fuel policy](#long-running-loops). When all tasks wait, the guest
 saves its frame and returns. The next poll takes the winning reply or
 advances the clock before resuming that frame.
 
+With [`--workers`](workers.md#which-tasks-leave-the-parent) the same
+optimization applies to these imports when no task can leave the parent.
 A synchronous file read can wait inside a function. Programs with such
-reads, builds with [`--workers`](workers.md) and units Coda declines use
-the [stacked emitter](../../compiler/backends/wasm/README.md#poll-module).
+reads, builds that may start a child, other Worker builds without poll
+imports and units Coda declines use the
+[stacked emitter](../../compiler/backends/wasm/README.md#poll-module).
 The same host and declaration files work with either implementation for
 the same mode and callback types.
 
