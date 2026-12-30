@@ -254,6 +254,21 @@ imported declarations and private names outside that rule a fresh `fn_<index>`.
 
 ## Forms for memory
 
+### Copies into a fresh array
+
+When an array literal takes a named copyable array as a row, the
+[lowerer](array_proofs.lyr) borrows that local through the store into
+the new row. It needs no intermediate frame slot. Each store precedes
+the next element, so subsequent writes to the source or a sibling cannot
+change the copy. Values with owned resources keep the usual move and
+cleanup path.
+
+For a range of a fixed array, the same file records which endpoints lie
+in the closed interval from zero to the length, and whether they are in
+order after any remaining checks. Both endpoints still run in source
+order. Slice and vec lengths remain dynamic. The [row tests](../../tests/compiler/coda/next/row_programs.txt)
+exercise both paths and the inclusive end of an empty range.
+
 ### Fixed array indices
 
 [Array lowering](arrays.lyr) carries a closed length as a number, a slice

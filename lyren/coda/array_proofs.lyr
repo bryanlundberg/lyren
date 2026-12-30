@@ -1,0 +1,92 @@
+// Facts from the checked array type and the destination of an element.
+// They are consumed here, before Coda loses the distinction between a
+// borrowed address, a copy and an owned value.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A fresh literal owns each row. For a copyable local array, borrow
+// the source up to the immediately following store. This store makes
+// the independent copy before the next element can change the source.
+// Keep moves, inflight cleanup and materialization of other values.
+let lower_array_item :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f item elem at -> match true with
+    | _ when coda_borrow_row b e f item elem at -> lower_lent b e f item false
+    | _                                         -> lower_expr b e f item false
+
+let coda_borrow_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f item elem at -> match true with
+    | _ when opposite (type_kind e elem = type_array) -> false
+    | _ when opposite (node_kind b item = tree_name)  -> false
+    | _ when coda_hands_on b e item at                -> false
+    | _ when opposite (copies_as_read e elem)         -> false
+    | _ when dr_type_owns e f elem at                 -> false
+    | _ -> match marked_meaning e item with
+      | means_local _    -> true
+      | means_declared _ -> false
+      | means_prelude    -> false
+      | means_nothing    -> false
+
+// The two endpoint proofs are independent. After the remaining
+// checks, a lower bound of zero or an upper bound equal to the array
+// length proves the order too. A closed length is below index_open,
+// so the inclusive upper bound fits even for a zero-byte element.
+let coda_range_facts : bytes -> u32 -> u32 -> indexed_extent -> (bool, bool, bool) :=
+  | b from to extent -> match extent with
+    | slice_extent _ -> (false, false, false)
+    | vec_extent     -> (false, false, false)
+    | array_extent n -> (
+      let inclusive := array_extent (n + 1);
+      let lo        := coda_fixed_index b from inclusive;
+      let hi        := coda_fixed_index b to   inclusive;
+      let ordered   := match true with
+        | _ when lo = 1     -> true
+        | _ when hi = n + 1 -> true
+        | _ when lo = 0     -> false
+        | _                 -> opposite (hi < lo);
+      (0 < lo, 0 < hi, ordered)
+    )
+
+// A literal strictly below the closed array length needs no run-time
+// guard. Keep evaluating the operand, even when the byte offset is zero.
+// Return the proven index plus one or zero for the checked path.
+let coda_fixed_index : bytes -> u32 -> indexed_extent -> u32 :=
+  | b node extent -> match extent with
+    | slice_extent _ -> 0
+    | vec_extent     -> 0
+    | array_extent len -> (
+      let whole := unwrapped b node;
+      match numeral_node b whole with
+        | false -> 0
+        | true  -> (
+          let (ok, low, high) := coda_parse_numeral b whole;
+          match true with
+            | _ when opposite ok -> 0
+            | _ when 0 < high    -> 0
+            | _ when low < len   -> low + 1
+            | _                  -> 0
+        )
+    )
+
+let lower_slice_bounds :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> (bool, bool, bool) ->
+    u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f (fv, fty) (tv, tty) (left, right, ordered) base len_v elem at -> (
+    let low := match left with
+      | true  -> fv
+      | false -> coda_check_bound e f fv fty len_v at;
+    let high := match right with
+      | true  -> tv
+      | false -> coda_check_bound e f tv tty len_v at;
+    let _ := match ordered with
+      | true  -> 0
+      | false -> (
+        let ok := emit_bool_not e f (emit_binary e f op_lt_u high low at) at;
+        eff_guard_failure e f ok (fixed_failure failure_bounds) at
+      );
+    let stride := heap_type_bytes e f elem at;
+    let nptr   := coda_elem_addr e f base low stride at;
+    let nlen   := emit_binary e f op_sub high low at;
+    coda_two_i32 e f nptr nlen at
+  )

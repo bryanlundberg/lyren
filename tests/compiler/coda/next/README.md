@@ -642,3 +642,13 @@ needed for the elements. Pass the least signed word to both exports.
 At length 2³¹ the unsigned comparison rejects it. At 2³¹ + 1 the
 additional sign check must reject it. The largest signed word succeeds
 in both cases. This distinguishes the two guards without a large allocation.
+
+### Rows and ranges
+
+In [row_loans](row_programs.txt), `a` and the two rows made from it
+hold distinct words. After two writes the sum is 5 + 7 + 30 + 0.
+[Direct row copies](../../../../lyren/coda/README.md#copies-into-a-fresh-array)
+and range proofs reduce the frame from 80 to 64 bytes and the run of
+`main` from 72 to 49 steps. The [cases](cases.txt) exercise the dynamic
+upper bound, a reversed range and a negative signed endpoint. A slice
+shorter than the written end must still fail.
