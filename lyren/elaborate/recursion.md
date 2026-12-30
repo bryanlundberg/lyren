@@ -455,3 +455,23 @@ member asks to be total, nothing depends on the closure. Such a group
 keeps `diverge` once it exceeds a limit, as if a loop had been found that
 shrinks no input, and a parser or an engine of many functions that call
 one another on is accepted.
+
+## Records that hold themselves
+
+`let rose := | a -> (value : a, below : option (rose a))` is a declaration, as
+[chapter 08](../.x/spec/08-recursion.md#inductive-declarations) takes a strictly positive
+field. Any use of `rose` is unsupported `recursion`: in a signature, a field or a payload,
+and to make a value. [Chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs)
+gives a handle to each recursive sum, and no sum is declared here. So it is open whether
+the record or the option asks for storage. A sum that recurs through such a record waits
+for the same decision.
+
+These declarations are unsupported `recursion` themselves:
+
+- a record that holds itself in line, as in `(self : bad a)`, which has no finite layout
+- a record in a group with other declarations
+- a record without type parameters that names itself
+
+See [own_records.lyr](own_records.lyr), the
+[cases](../.x/tests/types/matches/recursive_records.lyr) and the programs `records_*` in
+[tests/soundness](../../tests/soundness/README.md).

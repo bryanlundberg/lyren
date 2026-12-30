@@ -1,0 +1,128 @@
+// The declaration of a record with type parameters, see record_families.lyr. One of its
+// fields may hold the record itself, as below in
+//
+//   let rose := | a -> (value : a, below : option (rose a))
+//
+// Chapter 08 takes it, since below holds rose strictly positively. But chapter 25 gives
+// a place to the value of a recursive sum alone, and no sum is declared here. So nothing
+// says where a rose keeps another one, and which step asks for its storage. The
+// declaration stands, and each use of it is unsupported recursion. It has no first
+// field, as while its fields are being read, so nothing opens it or walks into it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// One where a field of the record being read holds the record itself.
+let record_met := 39136
+
+// The declaration index of a record with type parameters. As for a sum, its type
+// stands before its fields are read, and a field reads the parameters.
+let family_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index value -> (
+    let own   := sum_parameters b e (only_clause b value);
+    let at    := node_start b value;
+    let ty    := new_type e type_sum own index sum_fields at;
+    let _     := set_declaration e index 1 kind_sum ty;
+    let saved := load_word e 96;
+    let level := load_word e 100;
+    let _     := store_word e 96 (index + 1);
+    let _     := store_word e 100 (load_word e 48);
+    let _     := store_word e 80 0;
+    let met   := load_word e record_met;
+    let _     := store_word e record_met 0;
+    let mark  := binding_count e;
+    let first := record_fields b e (family_elements b value) mark 0 0;
+    let _     := fields_kept b e mark first;
+    let _     := pop_bindings b e mark;
+    let _     := closed_fields b e first;
+    let kept  := match load_word e record_met with
+      | 0 -> first
+      | _ -> endless_field b e index first;
+    let _ := store_word e record_met met;
+    let _ := store_word e 96         saved;
+    let _ := store_word e 100        level;
+    let _ := match ty with
+      | 0 -> 0
+      | _ -> store_word e (ty + 12) (kept * 4 + sum_fields);
+    let _ := close_group e index saved;
+    ty
+  )
+
+// A field that holds a loan or a cell is not read, as in the payload of a sum.
+let closed_fields : bytes -> bytes -> u32 -> u32 :=
+  | b e field -> match field with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let ty := field_type e field;
+      let at := node_start b (field_element e field);
+      match true with
+        | _ when holds_loan e ty              -> unsupported e missing_type_form at
+        | _ when holds_kind e ty type_cell    -> unsupported e missing_type_form at
+        | _ when holds_kind e ty type_mutex   -> unsupported e missing_type_form at
+        | _ when holds_kind e ty type_rw_lock -> unsupported e missing_type_form at
+        | _ when holds_stepped e ty           -> unsupported e missing_type_form at
+        | _                                   -> closed_fields b e (next_field e field)
+    )
+
+// The name of a record with type parameters makes a value from its fields. Each
+// use gives them unknowns of its own.
+let family_constructor : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> match lacks_place e index with
+    | true  -> unsupported e missing_recursion at
+    | false -> (
+      let own    := type_first e (declaration_type e index);
+      let given  := filled e own 0 at;
+      let made   := new_type e type_sum given index 0 at;
+      let record := new_type e type_record (fields_of e made) 0 0 at;
+      new_type e type_arrow record made 0 at
+    )
+
+// Whether a record is declared whose values have no place yet.
+let lacks_place : bytes -> u32 -> bool :=
+  | e index -> match family_record e index with
+    | true  -> declared_first e index = 0
+    | false -> false
+
+// A record that holds itself in line has no finite layout, so it is not read. Zero is
+// the first field of any other one that holds itself.
+let endless_field : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index field -> match field with
+    | 0 -> 0
+    | _ when holds_in_line e (field_type e field) index ->
+      unsupported e missing_recursion (node_start b (field_element e field))
+    | _ -> endless_field b e index (next_field e field)
+
+// An option, a result and a declared sum may leave the record out, and a box, a vec and a
+// function hold it elsewhere. Anything else counts as a part of the record.
+let holds_in_line : bytes -> u32 -> u32 -> bool :=
+  | e ty index -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    let sum  := match kind = type_sum with
+      | true  -> type_second e t + 1
+      | false -> 0;
+    match kind with
+      | _ when sum = index + 1            -> true
+      | _ when kind = type_option         -> false
+      | _ when kind = type_result         -> false
+      | _ when kind = type_box            -> false
+      | _ when kind = type_vec            -> false
+      | _ when kind = type_arrow          -> false
+      | _ when opposite (holds_part kind) -> false
+      | _ when opposite (descend e 0)     -> true
+      | _ -> (
+        let first := match sum with
+          | 0 -> holds_in_line e (type_first e t) index
+          | _ -> match family_record e (sum - 1) with
+            | true  -> holds_in_line e (type_first e t) index
+            | false -> false;
+        let second := match holds_second kind with
+          | true  -> holds_in_line e (type_second e t) index
+          | false -> false;
+        let _ := ascend e 0;
+        match first with
+          | true  -> true
+          | false -> second
+      )
+  )

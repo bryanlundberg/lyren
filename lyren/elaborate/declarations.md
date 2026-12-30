@@ -286,8 +286,8 @@ overload sets. The [other rules](rules.md) hold inside them.
   does. The name of another record is a type error, even if the labels agree. A
   field that holds a loan or a cell by its declaration is unsupported `type`, as
   in the payload of a sum, while an argument may be one, as in
-  `held (ref string)`. A field that holds the record itself is unsupported
-  `recursion`. [TYP.MATCH](../.x/tests/types/matches/families.lyr) shows each.
+  `held (ref string)`. [TYP.MATCH](../.x/tests/types/matches/families.lyr) shows each. A record
+  may [hold itself](recursion.md#records-that-hold-themselves).
 - **Record patterns.** A record pattern follows the declaration order as construction
   does, as [chapter 02](../.x/spec/02-language.md#labels-spread-and-assignment) asks of
   both: `(width := w, height := h)` gives every field of the subject's record, each

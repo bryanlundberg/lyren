@@ -5,11 +5,13 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// A record has no place for a value of its own type, so one that is recursive is
-// not read.
+// No rule says yet where a record in a group with other declarations keeps their values.
+// One that names only itself is read, see own_records.lyr.
 let raise_shape : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e index shape at -> match true with
-    | _ when family_record e index         -> unsupported e missing_recursion at
+    | _ when family_record e index -> match shape = sum_handle with
+      | true  -> store_word e record_met 1
+      | false -> unsupported e missing_recursion at
     | _ when shape - 1 < sum_shape e index -> 0
     | _ -> (
       let first := sum_record e index / 4 * 4;
@@ -251,10 +253,11 @@ let applied_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> 0;
     let known := declaration_kind e index = kind_sum;
     let _     := match true with
-      | _ when elaborate_failed e -> 0
-      | _ when opposite known     -> unsupported e missing_recursion at
-      | _ when state = 1          -> meet_sum e index at
-      | _                         -> 0;
+      | _ when elaborate_failed e  -> 0
+      | _ when opposite known      -> unsupported e missing_recursion at
+      | _ when state = 1           -> meet_sum e index at
+      | _ when lacks_place e index -> unsupported e missing_recursion at
+      | _                          -> 0;
     match elaborate_failed e with
       | true  -> 0
       | false -> (
@@ -454,61 +457,6 @@ let sum_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := settle_inputs e index;
     let _ := close_group e index saved;
     ty
-  )
-
-// The declaration index of a record with type parameters. As for a sum, its type
-// stands before its fields are read, and a field reads the parameters.
-let family_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index value -> (
-    let own   := sum_parameters b e (only_clause b value);
-    let at    := node_start b value;
-    let ty    := new_type e type_sum own index sum_fields at;
-    let _     := set_declaration e index 1 kind_sum ty;
-    let saved := load_word e 96;
-    let level := load_word e 100;
-    let _     := store_word e 96 (index + 1);
-    let _     := store_word e 100 (load_word e 48);
-    let _     := store_word e 80 0;
-    let mark  := binding_count e;
-    let first := record_fields b e (family_elements b value) mark 0 0;
-    let _     := fields_kept b e mark first;
-    let _     := pop_bindings b e mark;
-    let _     := closed_fields b e first;
-    let _     := store_word e 96  saved;
-    let _     := store_word e 100 level;
-    let _     := match ty with
-      | 0 -> 0
-      | _ -> store_word e (ty + 12) (first * 4 + sum_fields);
-    let _ := close_group e index saved;
-    ty
-  )
-
-// A field that holds a loan or a cell is not read, as in the payload of a sum.
-let closed_fields : bytes -> bytes -> u32 -> u32 :=
-  | b e field -> match field with
-    | 0 -> 0
-    | _ when elaborate_failed e -> 0
-    | _ -> (
-      let ty := field_type e field;
-      let at := node_start b (field_element e field);
-      match true with
-        | _ when holds_loan e ty              -> unsupported e missing_type_form at
-        | _ when holds_kind e ty type_cell    -> unsupported e missing_type_form at
-        | _ when holds_kind e ty type_mutex   -> unsupported e missing_type_form at
-        | _ when holds_kind e ty type_rw_lock -> unsupported e missing_type_form at
-        | _ when holds_stepped e ty           -> unsupported e missing_type_form at
-        | _                                   -> closed_fields b e (next_field e field)
-    )
-
-// The name of a record with type parameters makes a value from its fields. Each
-// use gives them unknowns of its own.
-let family_constructor : bytes -> u32 -> u32 -> u32 :=
-  | e index at -> (
-    let own    := type_first e (declaration_type e index);
-    let given  := filled e own 0 at;
-    let made   := new_type e type_sum given index 0 at;
-    let record := new_type e type_record (fields_of e made) 0 0 at;
-    new_type e type_arrow record made 0 at
   )
 
 // Checking a sum checks its constructors. Until then a constructor holds its
