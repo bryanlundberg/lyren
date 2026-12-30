@@ -84,7 +84,7 @@ These files follow.
 | | [applications.lyr](applications.lyr) lowers constructors, calls and integer types. [calls.lyr](calls.lyr) tells which calls cannot fail and need no check. |
 | | [handlers.lyr](handlers.lyr) lowers handler values, scopes, also those of a function that takes the body, bindings with a handler and `alloc.in`, installs and restores providers and runs what `attempt` protects. A signature may write the types `attempt e` and `attempt` of such values, see `written_selector`. |
 | | [functions.lyr](functions.lyr) loads the table, types and emits functions and provides `generate_unit`. |
-| | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. [shown_sums.lyr](shown_sums.lyr) prints one of a sum in slots, alone or in a part, also for `debug`. |
+| | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. [shown_sums.lyr](shown_sums.lyr) prints one of a sum in slots, alone, in a part or in another sum, also for `debug`. |
 | | [passes.lyr](passes.lyr) lowers a function again when something that it read of another one has changed. [drafts.lyr](drafts.lyr) keeps the text that it writes meanwhile and decides whether the program can take it. |
 | | [recursion.lyr](recursion.lyr) finds the functions that call each other and writes each such group as one S0 function. |
 | | [instances.lyr](instances.lyr) finds or makes the instance of a generic function that a call needs. [uses.lyr](uses.lyr) reads the indexes and braces that a use gives its parameters, and [applied_results.lyr](applied_results.lyr) what the argument after a call that gives an arrow tells it, as `u32 2` of `(compose f g) (u32 2)`. |
@@ -322,7 +322,7 @@ constructor applies, `none`, `some 3` or `some (some 3)`, a result as `ok 7` or 
 "zero"`, a tuple as its parts between parentheses, `(74, (true, ()))` or `(3,)`, a
 record with its name and labels, `point (x 3, y 4)`, an array as its literal, and a sum
 in slots as its constructors apply, `cons (1, cons (2, nil))`, also in a part, as in
-`some (cons (4, nil))`, if each field is the sum itself or owns at most texts, as a
+`some (cons (4, nil))`, if each field is a sum or owns at most texts, as a
 number, a record or a string does, but only after a success. `V` leaves the result of
 another type unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests
 `G`, `H` and `A` print no value, and their programs are the same as before `V` existed.
