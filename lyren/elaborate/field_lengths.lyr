@@ -106,14 +106,73 @@ let read_field : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := use_field b e node;
     match lasting_field b e node with
       | false -> some_value b e p node
-      | true  -> match find_field b e node (load_word e field_count) with
-        | 0     -> (
-          let step := some_value b e p node;
-          let _    := keep_field_length e node step;
-          step
-        )
-        | known -> known
+      | true  -> match held_part b e p node with
+        | steps.known step -> know_refined b e p node step
+        | steps.unknown    -> read_kept_field b e p node
   )
+
+// The part that a field is of what the local holds. So r.under is the number that the
+// program made r with, and the one that a pattern for r gives a name. A local of which
+// nothing is known takes some value of its type here, see held_whole.
+let held_part : bytes -> bytes -> bytes -> u32 -> steps.part :=
+  | b e p node -> (
+    let receiver := unwrapped b (first_child b node);
+    let ty       := marked_type b e receiver |> shared_type e;
+    match true with
+      | _ when ty = 0 -> steps.unknown
+      | _ when opposite (is_record e ty) -> steps.unknown
+      | _ -> (
+        let whole := match node_kind b receiver = tree_name with
+          | true  -> steps.known (held_whole b e p receiver)
+          | false -> held_part b e p receiver;
+        next_sibling b (first_child b node) |> part_named b e p whole (fields_of e ty)
+      )
+  )
+
+let held_whole : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p name -> (
+    let binder := local_binder e name;
+    let step   := match note_of e binder with
+      | 0     -> input_step b e p binder
+      | known -> known;
+    take_apart b e p name step |> note e binder
+  )
+
+// The part of the field with this label. One of which nothing is known is no part, since
+// each read of it would give another value.
+let part_named :
+  bytes -> bytes -> bytes -> steps.part -> u32 -> u32 -> steps.part :=
+  | b e p whole field label -> match field with
+    | 0 -> steps.unknown
+    | _ -> (
+      let (head, rest) := steps.components p whole;
+      match same_name b (field_name b (field_element e field)) label with
+        | false -> part_named b e p rest (next_field e field) label
+        | true  -> known_part p head
+    )
+
+let known_part : bytes -> steps.part -> steps.part :=
+  | p one -> match one with
+    | steps.unknown    -> steps.unknown
+    | steps.known step -> match says_nothing p step with
+      | true  -> steps.unknown
+      | false -> one
+
+let says_nothing : bytes -> u32 -> bool :=
+  | p step -> match steps.is_claim p step with
+    | true  -> false
+    | false -> match steps.value_kind p step with
+      | steps.unread -> true
+      | _            -> false
+
+let read_kept_field : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match find_field b e node (load_word e field_count) with
+    | 0     -> (
+      let step := some_value b e p node;
+      let _    := keep_field_length e node step;
+      step
+    )
+    | known -> known
 
 let lasting_field : bytes -> bytes -> u32 -> bool :=
   | b e node -> (

@@ -84,6 +84,8 @@ A step has a number and names earlier steps alone.
   and behind them no payload and no record is taken apart.
   The fields that a program gives a record are matched with those of its type by their
   labels. One that it leaves out takes a default, which is some value of its type here.
+  A local that no `mut` made, or a `ref` input, keeps its components while its clause is
+  read. So its patterns and a field such as `r.under` speak of the same numbers.
 - **The state of a loop.** A round may begin with the state of any `next`, so only its
   type is known. The clauses of the loop run in order on that one state, and each knows
   that the earlier ones did not match, as an arm does. This ends with the last clause:

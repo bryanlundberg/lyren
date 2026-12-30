@@ -48,7 +48,12 @@ computes and compares around it: `xs[n]` after `when n < 4`, `xs[i & 3]`,
 or `p.a.b` is one number there if `p` is a local that no `mut` made, or a `ref` input,
 and no `mut` loan lies on the path: nobody writes it while the clause reads it, as
 [field_lengths.lyr](field_lengths.lyr) says. So `xs[p.node]` after `when p.node < 4`
-needs no check. A numeral under its
+needs no check. That number is the one that the program made `p` with, and the one that
+a pattern for `p` gives a name. So the program may divide by `r.under` after
+`let r := ratio (over := 9, under := 3)`, and in `match r` behind an arm for
+`(over := _, under := 0)`, see
+[field_of_record_twin](../../tests/soundness/numbers/field_of_record_twin.lyr) and its
+attacks. A numeral under its
 type, as `u32 3`, is that number there. A signed `n` also needs
 `n ≥ 0`. If the prover shows that every value which comes to the place is past the
 end, as in the arm for `false` of `match n < 4`, the index is a type error. Without a
