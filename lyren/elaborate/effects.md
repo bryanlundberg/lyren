@@ -246,6 +246,18 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   [boundaries](../.x/tests/effects/failure/boundaries.lyr) of EFF.FAIL hold
   these cases.
 
+## Callback effects
+
+For a primitive effect supplied by a named callback, `unlisted` can append two
+more fields, as in `unlisted	log	map	 / log	double	e`. The [checker](allowed.lyr)
+looks for one direct function input whose row is the same single parameter as
+the result row, and checks that the actual callback has that effect. It packs
+the argument position and row letter above the twenty bits of the effect name
+only when writing the reason. [Settlement](reasons.lyr) prints the name from
+that position at the call. The [diagnostic](../lsp/effects.lyr) keeps the
+signature and row repair even when the source is ambiguous. See the
+[paired examples](../../tests/next/refusals/callback/transcript.txt).
+
 ## Checks
 
 An index, a divisor, the count of a shift and a conversion to a narrower type are safe

@@ -239,3 +239,76 @@ let want_proof : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     let _ := defer b e (needs_proof place) operand;
     note_standing b e failure barred
   )
+
+// The checker records the call whose effect is absent. Only enrich this
+// reason after checking has finished. Keep the low twenty bits of the
+// effect name intact. In the high twelve bits put the written row letter
+// (seven bits) and the one-based argument position (five bits), or zero.
+// See print_unlisted. Do not infer attribution from the spelling of map.
+let unlisted_source : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
+    let told := load_word e told_call;
+    match true with
+      | _ when told = 0 -> name
+      | _ when opposite (name < effect_span) -> name
+      | _ -> (
+        let head  := syntax_node_base + (told - 1) * 20;
+        let index := meaning_mark e head - declared_mark - 1;
+        match index < declaration_count e with
+          | false -> name
+          | true  -> (
+            let sig  := declaration_signature b (declaration_name e index);
+            let ty   := declaration_type e index;
+            let hint := callback_source b e head ty sig name;
+            name + hint * 1048576
+          )
+      )
+  )
+
+// Use the declared arrow before row instantiation. A concrete effect
+// there, multiple callbacks or a composite row gives no unique source.
+let callback_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head ty sig name -> match sig with
+    | 0 -> 0
+    | _ -> (
+      let row  := last_row b (first_child b sig);
+      let slot := callback_slot e ty 1 0 0;
+      let arg  := nth_sibling b head (slot + 1);
+      match true with
+        | _ when slot = 0 -> 0
+        | _ when row = 0  -> 0
+        | _ when node_is_not b row tree_name -> 0
+        | _ when 0 < next_sibling b row      -> 0
+        | _ when opposite (node_end b row = node_start b row + 1) -> 0
+        | _ when arg = 0 -> 0
+        | _ when node_is_not b arg tree_name -> 0
+        | _ when opposite (row_has (latent_effects e (noted_type e arg)) name) -> 0
+        | _ -> (
+          let code := source_byte b (node_start b row);
+          match code - 97 < 26 with
+            | true  -> slot * 128 + code
+            | false -> 0
+        )
+    )
+
+// Return zero for no callback, or if two inputs could account for the row.
+let callback_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty i found letter -> match true with
+    | _ when 31 < i -> 0
+    | _ when opposite (type_kind e ty = type_arrow) -> 0
+    | _ -> (
+      let input := type_first  e ty;
+      let rest  := type_second e ty;
+      let (slot, row) := match type_kind e input with
+        | 10 when 0 < found -> (0, 0)
+        | 10                -> (i, type_effects e input)
+        | _                 -> (found, letter);
+      match true with
+        | _ when slot < found -> 0
+        | _ when type_kind e rest = type_arrow ->
+          callback_slot e rest (i + 1) slot row
+        | _ when opposite (type_effects e ty = row) -> 0
+        | _ when 0 < effect_bits row                -> 0
+        | _ when is_row (names_of row)              -> slot
+        | _                                         -> 0
+    )
