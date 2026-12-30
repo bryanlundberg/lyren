@@ -285,6 +285,37 @@ wide spread, with the updated middle half spanning 134.828–184.372 ms.
 Each parent grew by 186 bytes. Wasm, declarations and the child script
 matched byte for byte.
 
+### Forwarding requests on the Worker parent
+
+The [shared driver](../../lyren/build/web/poll_machine.js) reads the
+parent's callback handler once per instance. The parent forwards each
+byte through that local function. The child still rejects these operations.
+A [nested run](../../tests/compiler/wasm/poll/rest.mjs) checks that the
+parent resumes with its own reply before sending work to a child.
+
+Use `109e141487` as the prior checkout. Run the [binary transfer
+comparison](#binary-transfers) for the Worker build three times. For
+the other rows use the [default benchmark](#reproduce-the-measurements)
+in the order prior, updated, updated, prior, prior, updated. Each
+invocation uses a fresh Node process because both scripts
+changed and the paired text benchmark requires identical child scripts.
+
+These are medians in milliseconds on the [same platform](#callbacks).
+Only the [scopes and mutex](#workers) rows started children.
+
+| Worker build | Previous | Updated |
+| --- | ---: | ---: |
+| 1 MiB binary copy | 22.026, 22.517, 23.411 | 17.753, 18.546, 18.842 |
+| 10,000 replies of 1 KiB | 143.446, 140.882, 160.292 | 114.112, 121.845, 124.730 |
+| 10,000 short replies | 23.961, 23.878, 24.675 | 23.254, 42.582, 22.979 |
+| 16 scopes, one child | 30.712, 29.844, 38.477 | 29.616, 31.594, 31.164 |
+| Mutex, three children | 14.781, 13.930, 14.527 | 13.794, 15.139, 15.066 |
+
+The binary copy was also faster on Node 26.8.2 (24.326 to 19.265 ms).
+The second updated short run was slower and the child timings were mixed.
+Parent and child scripts each grew by 94 bytes. The single-threaded JS,
+Wasm and declarations matched byte for byte.
+
 ### Waiting for the next reply
 
 When a poll waits for any reply with no timer and an empty queue, the

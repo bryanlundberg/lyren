@@ -38,6 +38,8 @@ function park(words, index, request, signal) {
 // Each instance owns its stacks, poll tickets and fuel. Only the mutex
 // records are shared. A child starts with a fresh zero reply to operation 3.
 async function drive(module, host, snapshot) {
+  // Look up this parent's handler once, before any byte transfers.
+  const forward = host.control
   let pending, result
   // Bind operands only for suspensions. Capturing the parameters of control
   // in a closure can allocate a context even for an ordinary byte transfer.
@@ -66,7 +68,7 @@ async function drive(module, host, snapshot) {
       case 12: return snapshot ? 0 : host.available()
       case 13: result = [1, a, b]; break
       default:
-        if (!snapshot && op >= 14 && op <= 26) return host.control(op, a, b)
+        if (!snapshot && op >= 14 && op <= 26) return forward(op, a, b)
         throw new Error('Unknown Lyren worker operation ' + op)
     }
     return 0

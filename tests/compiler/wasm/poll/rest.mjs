@@ -79,10 +79,15 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     build('tests/compiler/wasm/poll/scopes.lyr', 'withChild', '--js', null, true)
     const { run } = await import(pathToFileURL(file('withChild.js')))
     const threads = countWorkers(t)
-    const options = { wasm: bytes('withChild'), imports: { rounds: () => 3 } }
-    assert.equal(await run({ ...options, maxWorkers: 0 }), 'value 3\n')
-    assert.equal(threads(), 0)
-    assert.equal(await run({ ...options, maxWorkers: 1 }), 'value 3\n')
+    const wasm = bytes('withChild')
+    // Suspend the parent while another instance handles the same import.
+    const imports = { async rounds() {
+      const local = { rounds: () => 2 }
+      assert.equal(await run({ wasm, imports: local, maxWorkers: 0 }), 'value 2\n')
+      assert.equal(threads(), 0)
+      return 3
+    } }
+    assert.equal(await run({ wasm, imports, maxWorkers: 1 }), 'value 3\n')
     assert.equal(threads(), 1)
   })
 
