@@ -625,3 +625,38 @@ let missing_header_words : bytes -> u32 -> u32 -> bytes :=
       | 45 when source_byte b (i + 1) - 48 < 10 ->
         "A negative number in a pattern needs parentheses, as in (-1)"
       | _                                       -> "Expected a clause header after |"
+
+// In a clause body a bare bar always starts a sibling clause. Offer
+// grouping only for a single apparent operand after a body on this line.
+// The missing nodes and the next declaration still belong to the parser.
+let possible_or : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | out b node parent depth -> match node_kind b parent with
+    | 13 when 1 < depth -> (
+      let patterns := first_child b parent;
+      let right    := first_child b patterns;
+      match true with
+        | _ when right = 0                -> false
+        | _ when 0 < next_sibling b right -> false
+        | _ when 1 < node_kind b right - tree_name -> false
+        | _ when source_byte b (node_start b right) = 95 ->
+          match node_end b right = node_start b right + 1 with
+            | true  -> false
+            | false -> or_sibling out b node parent depth
+        | _ -> or_sibling out b node parent depth
+    )
+    | _                 -> false
+
+let or_sibling : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | out b node parent depth -> match next_sibling b (first_child b parent) = node with
+    | false -> false
+    | true  -> (
+      let arms := load_word out (editor_path + (depth - 2) * 4);
+      let left := sibling_before b (first_child b arms) parent;
+      or_after_body b left (node_start b node)
+    )
+
+let or_after_body : bytes -> u32 -> u32 -> bool :=
+  | b left end -> match left with
+    | 0 -> false
+    | _ when node_kind b (arm_body b left) = 5 -> false
+    | _                                        -> one_line_text b (node_end b left) end
