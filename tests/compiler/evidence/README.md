@@ -94,8 +94,10 @@ Suite 92 runs [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theo
 
 For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form
 `p (d * n + k)`, check the recovered value, including a divisor
-and quotient above a limb and a sum of 7,315 products with wide
-coefficients. A closed remainder reports E37. An indivisible term
+and quotient above a limb and a sum of 10,626 products with wide
+coefficients. Also check the expansion of `1000000001 * (2*a + 3*b + 2*c + 5)`
+against independent coefficients. Increasing just the coefficient
+of `c` by one must give E38. A closed remainder reports E37. An indivisible term
 in an open sum, a square or a missing input reports E36.
 Check that an erased input can be recovered and that halving `2*m`
 uses a linear `m` once while halving `4*m` uses it twice.

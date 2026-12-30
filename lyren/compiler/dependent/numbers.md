@@ -201,11 +201,17 @@ probe chains can still take quadratic time in the number of pairs.
 
 ### Single multipliers and addition
 
-Multiplying a sum by a positive numeral changes only the coefficients.
-For one, reuse the sum. For larger numerals, link the terms in reverse
-order and take a single row of the expansion with the empty product.
-This visits each term a constant number of times even for products of
-higher degree. Multiplication by zero returns zero immediately.
+Multiplying a sum by zero returns zero and multiplying by one reuses
+the sum. For a larger numeral, link the terms in reverse order and
+scale only their coefficients. Start with the constant, if present.
+Prepending each product restores the original order.
+
+In a power of a sum, many products have the same coefficient. Keep
+the last two coefficients and their scaled values during this walk.
+This catches both runs and alternating counts without allocating a
+table or repeating the limb multiplication. Equal words denote the
+same small number or the same immutable list of limbs. Two different
+lists for the same number cost one more multiplication on a miss.
 
 Multiplying a sum by a single product adds the same multiset of
 factors to each term. Distinct products stay distinct, so no search
