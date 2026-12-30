@@ -41,7 +41,12 @@ the remaining even part. For `1 ± 2^k` add or subtract the shifted input
 from itself. For `-2^k` subtract the shifted input from zero. Negate at the
 operand width so an `i64` with low half `0xfffffffd` and high half zero
 stays distinct from `-3`. Multiplication by three uses one shifted add.
-Other low masks keep the two-word shift and subtract sequence.
+For an adjacent sum with a register and a single use of the product,
+[scales.lyr](scales.lyr) rewrites `z + x × (2^k - 1)` as `(z - x) + (x << k)`.
+For `z` minus the product, it adds first and subtracts the shifted word.
+The [tests](../../../tests/compiler/coda/graph/modules/low_ones_products.coda)
+keep the two-word product for reversed subtraction, another reader, a
+width change or an intervening instruction.
 
 A single-use negative power product in the same block can also reverse
 the [register add or subtract](scales.lyr) consuming it. Subtraction
