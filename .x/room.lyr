@@ -1,0 +1,159 @@
+// Tell how many instructions C0 still has for the largest filters:
+//
+//     ./x room
+//
+// C0 emits at most 555,000 for one unit, see lyren/bootstrap/c0/core/layout_wide.lyr, and
+// ends with E6@0 past that. Two changes that each fit can pass the limit together. So
+// this ends with 1 if fewer than margin are left, while the filter still builds. It takes
+// C0 and the lowerer from the last ./x boot, and the sources as they are now.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  fs,
+  host.(
+    command, exit, failure, io_error, print, print_error, program, reason, success,
+    tool, with_argument, with_output_to
+  ),
+  list.(cons, list, nil),
+  num.u32,
+  process, text,
+)
+
+let limit : u32 := 555000
+
+let margin : u32 := 8000
+
+let main :
+  () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | () -> match fs.read_to_string ".work/boot-path" with
+    | err _  -> refused "Run ./x boot first"
+    | ok lyr -> match text.cut_last "/" (string.view lyr) with
+      | none -> refused "Run ./x boot first"
+      | some (work, _) -> (
+        let work := "${work}";
+        match counter work with
+          | err why -> refused why
+          | ok _    -> tell_all work (filters ()) success
+      )
+
+let refused : ref string -> exit / io :=
+  | why -> (
+    let _ := print_error "room: ${why}.\n";
+    failure 1
+  )
+
+// .x/c0_count.lyr with the core and the limits of the wide C0.
+let counter :
+  ref string ->
+    result () string / async, fs.write, process, alloc, fail oom, diverge :=
+  | work -> (
+    let path := "${work}/room-count";
+    match process.pipe (counter_steps work path) with
+      | ok 0 -> (
+        match fs.set_permissions 448 path with
+          | ok _      -> ok ()
+          | err cause -> err "${path}: ${reason cause}"
+      )
+      | _    -> err "The counter does not build"
+  )
+
+let counter_steps :
+  ref string -> ref string -> list command / alloc, fail oom, diverge :=
+  | work path -> (
+    let core := "layout_wide lexer modules image signatures expressions variants emit";
+    let last := program "${work}/workspace-tools/filter" |> with_output_to path;
+    let unit := text.words core_file (joiner ()) core
+      |> with_argument "lyren/bootstrap/c0/core/clauses.lyr"
+      |> with_argument ".x/c0_count.lyr";
+    nil
+      |> before last
+      |> before (program "${work}/c0")
+      |> before unit
+  )
+
+let joiner : () -> command :=
+  | () -> tool "bash" |> with_argument ".x/join.sh"
+
+let core_file : command -> str -> command :=
+  | start name -> with_argument "lyren/bootstrap/c0/core/${name}.lyr" start
+
+let before : command -> list command -> list command / alloc, fail oom :=
+  | start rest -> cons (start, rest)
+
+// The filters that come nearest to the limit, and the list of each.
+let filters : () -> list (string, string) / alloc, fail oom :=
+  | () -> cons (
+    ("next_coda", "lyren/coda/coda.files"),
+    cons (
+      ("next_generate", "lyren/generate/generate.files"),
+      cons (("lsp_check", "lyren/elaborate/check.files"), nil),
+    ),
+  )
+
+let tell_all :
+  ref string -> list (string, string) -> exit ->
+    exit / async, io, process, alloc, fail oom, diverge :=
+  | work rest ended -> match rest with
+    | nil -> ended
+    | cons ((name, list), others) -> match tell work name list with
+      | true  -> tell_all work others ended
+      | false -> tell_all work others (failure 1)
+
+let tell :
+  ref string -> ref string -> ref string ->
+    bool / async, io, process, alloc, fail oom, diverge :=
+  | work name list -> match said (list_steps work list) |> first_number with
+    | some n -> compared name n
+    | none   -> warned "${name} passes a limit of C0 or does not join"
+
+let list_steps :
+  ref string -> ref string -> list command / alloc, fail oom :=
+  | work list -> (
+    let join := joiner ()
+      |> with_argument "--tools"
+      |> with_argument "${work}/workspace-tools"
+      |> with_argument list;
+    nil |> before (program "${work}/room-count") |> before join
+  )
+
+// The output of the last step, or an empty one if a step fails.
+let said : list command -> string / async, process, diverge :=
+  | steps -> match process.pipe_output steps with
+    | err _   -> ""
+    | ok done -> done.text
+
+let first_number : string -> option u32 :=
+  | answer -> match text.cut "\t" (string.view answer) with
+    | none -> none
+    | some (count, _) -> match u32.parse count with
+      | ok n  -> some n
+      | err _ -> none
+
+let compared : ref string -> u32 -> bool / io :=
+  | name n -> match n < limit with
+    | false -> warned "${name} passes the limit of C0"
+    | true  -> (
+      let free := limit - n;
+      let _    := print "${name}: ${n} of ${limit} instructions, ${free} free\n";
+      match free < margin with
+        | false -> true
+        | true  -> warned "${name} needs ${margin} free instructions, see ${guide}"
+    )
+
+let warned : ref string -> bool / io :=
+  | why -> (
+    let _ := print_error "room: ${why}.\n";
+    false
+  )
+
+let guide : string := "lyren/coda/README.md#room-for-next_coda"

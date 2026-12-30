@@ -61,6 +61,17 @@ Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-wa
 
 `printf W | cat - marked tree api.wit | next_coda` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
 
+## Room for next_coda
+
+C0 compiles `next_coda` as one unit, for which it emits at most [555,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
+
+```bash
+./x room
+# next_coda: 534771 of 555000 instructions, 20229 free
+```
+
+It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
+
 ## Refusals
 
 Constructs outside the fragment exit with status `1` and one `unsupported <reason>@<offset>` line (empty stdout). Partial applications refuse with `unsupported memory` if they would capture a fresh `ref`/`mut`/`slice` value (`add (box 40)`), an owned resource nobody would drop, or a multi-word [constant](constants.lyr) loan whose re-fill would differ (`lyr build` falls back to S0 where supported; Library mode has no fallback). Constant arrays have [static places](#lent-constants) so `sum table` works, while `add five` refuses.

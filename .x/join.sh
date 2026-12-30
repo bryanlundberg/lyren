@@ -23,11 +23,9 @@
 #
 # Every file is a module, so a header that names the module closes each file.
 # The files behind -- form the last module together, which stays open. Run this
-# from the root of the repository.
-#
-# An older unit has no -- and its last file imports nothing. It gets no headers
-# and all its names are in one scope. A file of it can already import names, as
-# in let env.path.(name), and that import goes.
+# from the root of the repository. An older unit has no -- and its last file imports
+# nothing. It gets no headers and all its names are in one scope. A file of it can
+# already import names, as in let env.path.(name), and that import goes.
 #
 # The path of a module follows from the member of .config.lyr that holds the
 # file, or else from the path of the file below the root. A .x directory is a
@@ -38,7 +36,8 @@
 #
 # FILE may also be a list, a file whose name ends in .files. Each of its lines
 # names a source or another list from the root of the repository, or starts with
-# // and is a comment. The sources of the list stand in its place, in its order.
+# // and is a comment. The sources of the list stand in its place, in its order. A line
+# --used in it empties each declaration that main does not reach, see .x/used.awk.
 #
 # A unit names the files of one tool, or only its last one. The modules that
 # a file imports from its package, another member or std, and those that these
@@ -407,6 +406,7 @@ function flat(text, open, front, list, i, c, depth, part, rows, start) {
 
 # Expand nested lists. A missing source or list names its parent.
 function expand(path, list, row, state) {
+    if (path == "--used") { used = "awk -f .x/used.awk"; return }
     if (path ~ /[.]files$/) {
         opened[++lists] = path
         while ((state = (getline row < path)) > 0)
@@ -505,6 +505,9 @@ function write_list(i, full) {
     if (full != "") print full needs "full" > list_to
     close(list_to)
 }
+
+# Write a part of the unit, or hand it to the program that empties what is unused.
+function put(part) { if (used) printf "%s", part | used; else printf "%s", part }
 
 # Files after -- stay open together. No module can come between them.
 BEGIN {
@@ -610,7 +613,7 @@ function check_paths(i) {
 END {
     if (failed) exit 1
     if (listing) exit
-    if (header != "") print header
+    if (header != "") put(header "\n")
     start_files("")
     if (!open) open = files + 1
     if (modular) check_paths()
@@ -649,15 +652,15 @@ END {
                 rc = lowered == "" ? (cmd | getline row) : (getline row < cmd)
                 if (rc <= 0) break
                 if (row == "\037") exit 1
-                if (row ~ /^[ \t]*\/\//) print ""
-                else print row
+                put(row ~ /^[ \t]*\/\// ? "\n" : row "\n")
             }
             if (rc < 0 || close(cmd) != 0) exit 1
         } else {
-            for (j = first[i]; j < first[i + 1]; j++) printf "%s", block[j]
+            for (j = first[i]; j < first[i + 1]; j++) put(block[j])
         }
-        if (modular && i < open) printf "\nlet env.module := env.%s\n\n", module[i]
+        if (modular && i < open) put("\nlet env.module := env." module[i] "\n\n")
     }
+    if (used && close(used) != 0) exit 1
     if (list_to != "") write_list()
 }
 ' "$@"

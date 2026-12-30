@@ -5,11 +5,9 @@
 The printer shares [runtime_marks.lyr](../generate/runtime_marks.lyr) with the
 observer. Both consume validated text. Joining the UTF-8 scanner and pattern
 search here exhausted the wide C0 instruction table after
-[#8228](https://github.com/ubugeeei-prod/lyren/pull/8228). Unused functions count there,
-as C0 drops them behind the check. So the checker's
-[declaring.lyr](../elaborate/declaring.lyr) and [proofs.lyr](../syntax/proofs.lyr) stay out
-too. With [c0_count.lyr](../../.x/c0_count.lyr) the unit had 543,829 of the
-[555,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens).
+[#8228](https://github.com/ubugeeei-prod/lyren/pull/8228), since C0 counts unused
+functions too. The line `--used` in [coda.files](coda.files) leaves them out of the unit
+now, see [Room for next_coda](README.md#room-for-next_coda).
 
 [coda.files](coda.files) lists the sources in binding order:
 
