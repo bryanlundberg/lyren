@@ -217,6 +217,39 @@ a test and on what holds for all terms here: a substitution keeps a type and an 
 | `verify_usage` and the rules below it | Does a body use an erased input nowhere, and one with `@ 1` or `@ q` at most once and at that usage, as far as the [normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) shows it? |
 | `verify_sum`, `derive_induction` | Is the sum well formed without a usage at a parameter, and has an induction one motive for each sum and one method for each constructor? |
 
+## Rechecking closed terms
+
+The [kernel](kernel.lyr) can reuse the type of a closed term and the
+judgment that a closed type is well formed. [The arena](arena.lyr)
+keeps these answers in separate tables. Only permanent records with
+an empty effective scope qualify. A scope can lose a newer binding
+only when the kernel has verified that children precede parents.
+
+The wide arena has 1,024 slots for derivations and 512 for formation.
+Each table checks the full term address. A formation result, a permanent
+type or a constant universe encoded by its level lasts for one recheck.
+A type in scratch space lasts only for the current round. The next
+declaration or argument can reuse those bytes.
+
+Each record occupies five words. Indexing by word address visits every
+slot in each power-of-two table. Indexing by byte address reached only
+one slot in four, even after multiplication by an odd number.
+
+The [closed arrows in suite 35](../../../tests/compiler/evidence/rows.lyr)
+start with `a0 := nat` and `a1 := bool`. Write `a[i]` for the type named
+by index i. For i from 2 through n the test defines
+`a[i] := a[max(0, i - lag)] -> a[i - 1]`. The identity on the last
+type must check. Returning its input at the preceding type must fail
+with E38 at x.
+
+At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
+derivation. With n = 1,024 and lag 80 it ran out during formation.
+To distinguish the costs on smaller inputs, count the calls to
+`derive_step` from `derive_closed` and to `verify_form_step` from
+`verify_form_closed` on the positive row. At n = 512 and lag 192 the
+first count fell from 57,665 to 512. At n = 768 and lag 80 the
+second fell from 90,347 to 768.
+
 ## Delayed unfolding
 
 When checking `f a b c`, the type of each argument must be known before
