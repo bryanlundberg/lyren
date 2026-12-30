@@ -145,33 +145,28 @@ let default_computation : bytes -> bytes -> u32 -> u32 -> bool :=
         | _                               -> false
     )
 
-// A block can return the computation through a local. Only now have all
-// uses had a chance to supply its width. Follow the mark of the final name,
-// not its spelling, to the initializer in this scope.
+// All uses have now had a chance to give the result a width. A block may
+// return the computation through several names, even across a shadowing let.
 let entry_value : bytes -> bytes -> u32 -> u32 :=
   | b e body -> match true with
     | _ when node_is_not b body tree_sequence -> body
     | _ when elaborate_failed e               -> 0
-    | _ -> (
-      let first := first_child b body;
-      let value := unwrapped b (last_sibling b first);
-      match node_is b value tree_name with
-        | false -> value
-        | true  -> returned_binding b first (meaning_mark e value)
-    )
+    | _ -> returned_value b e (unwrapped b (last_sibling b (first_child b body)))
 
-let returned_binding : bytes -> u32 -> u32 -> u32 :=
-  | b step mark -> match step with
-    | 0 -> 0
-    | _ -> (
-      let patterns := first_child b step;
-      match true with
-        | _ when node_is_not b step tree_binding ->
-          returned_binding b (next_sibling b step) mark
-        | _ when (first_child b patterns - syntax_node_base) / 20 + 1 = mark ->
-          unwrapped b (next_sibling b patterns)
-        | _ -> returned_binding b (next_sibling b step) mark
-    )
+// Each mark points back to a binder. Walk forward only as far as its use.
+// The next search ends inside that initializer, so the walks do not overlap.
+let returned_value : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> match true with
+    | _ when value = 0 -> 0
+    | _ when node_is_not b value tree_name -> value
+    | _ -> match meaning_mark e value with
+      | 0 -> 0
+      | mark when declared_mark - 1 < mark -> 0
+      | mark -> (
+        let name := syntax_node_base + (mark - 1) * 20;
+        let step := binding_from b e name (name + 20) value syntax_node_limit;
+        returned_value b e (bound_value b name step)
+      )
 
 // The word before .add, .sub or .mul in the head of a call, checked,
 // overflowing or saturating, or zero for any other head.

@@ -57,7 +57,7 @@ have the rules for [guards and patterns](guards.md) and for
   the sum is an octet. An open numeral usually defaults to `u32`, a
   [fraction](fractions.md) to `rational`. Comparisons and holes keep exact integers
   for whole numerals. The unit entry keeps exact sums, differences and products
-  of whole numerals returned directly or through a local.
+  of whole numerals returned directly or through local aliases.
   Thus both `1 - 2` and `(let n := 1 - 2; n)` give −1. Match arms there also keep
   exact arithmetic on whole numerals and their payloads. For `let f := | () ->
   4294967295`, `f () + 1` stays unsupported, while `f () + u32 1` has the width of that
