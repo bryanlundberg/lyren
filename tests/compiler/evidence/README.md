@@ -275,8 +275,9 @@ after the left sum has been encoded. The reference splits the left
 sum in two, so each product has a pair bound of at most 7 × 17 = 119,
 below the threshold of 128. An extra copy of a*b must give E38.
 
-For sums S of 12, 19, 24, 26, 27 and 28 distinct variables, compare `(S*S)*(S*S)` with
-`S*(S*(S*S))` and reject an extra unit. With 19 variables, S squared
+For sums S of 12, 19, 24, 26, 27, 28 and 29 distinct variables,
+compare `(S*S)*(S*S)` with `S*(S*(S*S))` and reject an extra unit.
+With 19 variables, S squared
 has 190 terms. Its square needs 18,145 pairs with repetition in place
 of 36,100 ordered pairs. Both sides have 7,315 multisets of size four.
 For 24 variables the left side squares a sum of 300 terms, giving
@@ -292,6 +293,13 @@ tails leaves room for the final multiplication. With the low bits of
 the record hash both the equation and its negative control reached E39.
 At 28 variables there are 31,465 products. A smaller table and
 checking space as each group is read let both sides finish.
+At 29 variables, the last multiplication on the right has a bound
+of 134,880 pairs but only 35,960 distinct products. Reserve triples
+as the products arrive. Check a leading unit on both sides, then
+drop it on the right. Both this and the trailing unit require building
+the list on its constant, without a second copy. Suite 92 checks
+nonzero constants in both factors, a literal with several limbs
+and the error on either side of an order proof.
 At 22 variables, add one eight times to the fourth power. Compare
 with adding eight once and reject adding nine. Both used to reach E39.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,
@@ -597,7 +605,10 @@ term and two each for the initial and trailing zeros. For d = 2,
 byte 4 leaves exactly 34 records. Copying the groups into links used
 to exhaust the space. For d = 8, byte 5 leaves exactly 52 records.
 Budgeting all six groups at degree eight would exceed that space.
-All six inputs must write K.
+Byte 6 tries to group the square of `x*x + y + z + 7` in 40 words.
+Eleven slots and ten triples would take 41. Check that the last
+coefficient, 49, cannot replace the last slot and that grouping
+returns control with the cursor unchanged. All seven inputs must write K.
 
 - **Equal.** Two trees are one number if and only if they agree at three drawn points
   modulo 65521.

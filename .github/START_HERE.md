@@ -560,10 +560,10 @@ at 14 and a potential carry at degree 16.
 When the degree bound leaves room, the checker reads the groups directly. The
 [arena](../lyren/compiler/dependent/arena.lyr) uses the high bits of the
 hash to share product tails. [The fourth power check](../tests/compiler/evidence/shared.lyr)
-now covers 28 variables and 31,465 distinct products. The table can
-shrink to one more slot than the pair bound. Each group checks its
-own space before the result can overwrite an unread triple. With 29
-variables the same comparison still runs out of space.
+now covers 29 variables and 35,960 distinct products. Reserve a triple
+only for a new product, and build the sum on a leading or trailing
+literal when no pair contributes a constant. With 30 variables the
+same comparison still runs out of space.
 
 [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse small closed
 motives and methods. Suite 35 tests two 80-addition folds and a step capturing an input.

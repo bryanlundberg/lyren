@@ -8,13 +8,15 @@ let env.package.dependent.arena.(first, load32, second, store32, tag_of)
 let env.package.dependent.arithmetic.(counted, merged, numeral, parts)
 let env.package.dependent.monomials.(degree, product_key, same_powers)
 
-// Keep 3*P words for triples at the high end. Prefer 2*P+1 slots,
-// but P+1 still guarantees a free slot for linear probing.
+// Prefer 2*P+1 slots. If 3*P words for triples would leave fewer
+// than P+1 slots, keep P+1 and check space as each group arrives.
+// Even if every pair differs, a probe can always reach an empty slot.
 let {super} accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b x y zero pairs room square -> (
-    let width := match pairs < room with
-      | true  -> 2 * pairs + 1
-      | false -> 5 * room - 3 * pairs;
+  | b x y tail pairs room square -> (
+    let width := match true with
+      | _ when pairs < room         -> 2 * pairs + 1
+      | _ when 4 * pairs < 5 * room -> 5 * room - 3 * pairs
+      | _                           -> pairs + 1;
     let base := arena.scratch_words b width;
     let end  := arena.blocks b;
     match base with
@@ -23,10 +25,11 @@ let {super} accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32
         let right := match square with
           | true  -> 0
           | false -> y;
-        let start := match pairs < 128 with
-          | true  -> collect b base width x right end
-          | false -> groups b base width x right pairs end;
-        build_groups b base start end zero
+        let start := match true with
+          | _ when pairs < 128      -> collect b base width x right end
+          | _ when room < pairs + 1 -> collect b base width x right end
+          | _                       -> groups b base width x right pairs end;
+        build_groups b base start end tail
       )
   )
 
@@ -34,7 +37,8 @@ let {super} accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32
 // diagonal with coefficient a, then uses 2*a for the rest of the row.
 let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b table width x y end -> match x with
-    | 0 -> end
+    | _ when end = 0 -> 0
+    | 0              -> end
     | _ -> (
       let (p, a, xs) := parts b x;
       let (inner, more) := match y with
@@ -48,7 +52,8 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let collect_row :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b table width inner p hash a more end -> match inner with
-    | 0 -> end
+    | _ when end = 0 -> 0
+    | 0              -> end
     | _ -> (
       let (q, c, ys) := parts b inner;
       let count := a * c;
@@ -184,12 +189,16 @@ let columns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Zero selects ordinary factor comparison. A nonzero key is the exact
 // exponent vector plus one. Read it only beside an occupied slot.
+// Only a new product needs another triple. Until collection finishes,
+// the table and triples are scratch, so return zero without committing
+// a partial sum if they meet. Packed rows already reserved every triple.
 let gather :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b table width i p q n end key -> (
     let slot  := table + 4 * i;
     let found := load32 b slot;
     match found with
+      | 0 when end < table + 4 * width + 12 -> 0
       | 0 -> (
         let at := end - 12;
         let _  := store32 b slot at;
@@ -220,6 +229,7 @@ let gather :
 // let the caller use ordinary multiplication. All inputs precede base.
 let build_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b base at end sum -> match at with
+    | 0 -> 0
     | _ when arena.failed b -> 0
     | _ when at = end       -> sum
     | _ -> (

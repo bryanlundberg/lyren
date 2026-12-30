@@ -100,7 +100,9 @@ separately so that no product is allocated while the table is live.
 For m and n nonconstant terms, allow one extra term per side for the
 constant. The bound P on pairs is `(m+1)*(n+1)`, or `(m+1)*(m+2)/2` for
 a square. Before multiplying, check by division that the available
-words in whole records cover at least `4*P+1` words.
+words in whole records cover at least `2*P+1` words. This bounds the
+number of visits and leaves room for a table of P+1 slots and at
+least P words for groups.
 
 Evaluate each sum at all ones, including its constant. The product of
 the totals is the sum of all the contributions. They are nonnegative,
@@ -118,14 +120,18 @@ coefficient there and twice that coefficient for the rest of the row.
 
 Grow one triple per distinct product downwards from the high end of
 the free space. Each triple holds the running coefficient and the first
-pair's two factor lists. Reserve 3P words for these triples. Give the
-table at the cursor up to 2P+1 of the remaining words. At least P+1
-slots fit, so linear probing always finds a free slot or a matching
+pair's two factor lists. Prefer a table of 2P+1 slots at the cursor.
+Shrink it as far as P+1 to leave 3P words for triples. With fewer
+than 4P+1 words, keep P+1 slots and rely on repeated products needing
+no new triple. Linear probing always finds a free slot or a matching
 product. A hash match still requires checking all factor counts.
+If a new triple would overlap the table, stop and use insertion.
+The cursor has not moved and no partial list escapes.
 
 For a pair bound of at least 128, try caching the factor counts as
-one word per term. Let d and e be the largest degrees on the left
-and right, each at least one. Assign each fresh variable a digit
+one word per term if the full table and all triples fit. Let d and e
+be the largest degrees on the left and right, each at least one.
+Assign each fresh variable a digit
 in base r = d+e+1 by record identity, using the same assignment on
 both sides. In a pair each exponent is at most d+e, so adding the
 two codes cannot carry between digits. The constant has code zero.
@@ -218,6 +224,14 @@ Budget one output record per address. Pop the cells to rebuild the
 sum with each original product and coefficient, allocating at most
 one record per step. A popped address is dead before allocation.
 Comparing one shared normal-form record with itself needs no term walk.
+
+When a literal is added on either side of a product of two sums,
+[check the factors and the literal](numbers.lyr) in source order.
+If either sum has zero constant, no pair contributes a constant.
+Build the result on the literal instead of copying the list to add
+it later. If both constants are positive, first multiply as usual
+so the final addition includes their product. Multiplying an order
+proof still yields a proof, so adding a numeral to it is a mismatch.
 
 For a variable or product x on the left of a sum, find its first match
 by conversion in one pass. If absent, put x in front of the original sum.

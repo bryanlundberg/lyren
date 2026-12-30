@@ -61,9 +61,9 @@ let {super} placed : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := probe b env term expected;
     // A pair has a pair type or a universe, so synthesis can be a tail call.
     match tag_of b term with
-      | 45 -> synthesize b env term expected false
+      | 45 -> synthesize b env term expected plain_value
       | _  -> (
-        let got := synthesize b env term expected false;
+        let got := synthesize b env term expected plain_value;
         let ty  := second b got;
         match tag_of b ty with
           | 29 -> choose b term got (domain_at b expected (third b ty)) (at_pos b term)
@@ -104,8 +104,17 @@ let {super} reached : bytes -> u32 -> bool :=
       | _                                                             -> true
   )
 
-let synthesize : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b env term expected more -> (
+// A call head can await another input. A product next to a literal
+// can build its sum on that numeral. Still visit the product itself,
+// with both its children, and check the literal in source order.
+let following := (
+  | plain_value
+  | in_call
+  | in_sum u32
+)
+
+let synthesize : bytes -> u32 -> u32 -> u32 -> following -> u32 :=
+  | b env term expected rest -> (
     let depth  := arena.enter b;
     let pos    := at_pos b term;
     let kind   := tag_of b term;
@@ -140,7 +149,9 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       )
       | _ when terms.scalar_type kind -> typed b term (universe b (terms.level b 0 0))
       | _ when kind - 7 < 2           -> typed b term (node b 6 pos 0 0 0)
-      | 10 -> call b env (first b term) (second b term) expected more
+      | 10 -> call b env (first b term) (second b term) expected (match rest with
+        | in_call -> true
+        | _       -> false)
       | 11 -> quantified b env term
       | 46 -> quantified b env term
       | 45 when tag_of b expected = 46 -> pairs.package b env term expected
@@ -154,8 +165,15 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | 83 -> typed b term expected
       | 27 -> clauses b env term expected
       | 44 -> paths.between b env (first b term) (second b term)
-      | 9  -> numbers.computed b env term
-      | 69 -> numbers.computed b env term
+      | 9  -> match tag_of b (first b term) with
+        | 69 when tag_of b (second b term) = 2 ->
+          product_operand b env term (first b term)
+        | 2 when tag_of b (second b term) = 69 ->
+          product_operand b env term (second b term)
+        | _                                    -> numbers.computed b env term
+      | 69 -> match rest with
+        | in_sum sum -> numbers.add_product b env term sum
+        | _          -> numbers.computed b env term
       | 70 -> numbers.compared b env term
       | _ when kind - 57 < 3 -> paths.no_value b term expected
       | 94 -> written_rows.codomain b env term
@@ -170,9 +188,15 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     arena.leave b result
   )
 
+let product_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env sum term -> (
+    let _ := probe b env term (nat b);
+    synthesize b env term (nat b) (in_sum sum)
+  )
+
 let call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b env head arg expected more -> (
-    let fn     := synthesize b env head 0 true;
+    let fn     := synthesize b env head 0 in_call;
     let ty     := second b fn;
     let _      := visit_argument b ty arg true;
     let result := match tag_of b ty with
