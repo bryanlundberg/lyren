@@ -261,11 +261,6 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [partial_programs.txt](partial_programs.txt),
    [long_programs.txt](long_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
-   `imported_loop` enters [a loop](../../../../lyren/coda/iterations.lyr)
-   in a closed module. `nested_loop` returns from an inner loop before its outer
-   `next`. `loop_turn` keeps a mutable place but drops a box each turn, and
-   `text_turn` replaces the text of the state. `loop_failure` fails while computing
-   a new state. The declared function in `named_next` is still a call.
    [exchange_programs.txt](exchange_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
@@ -277,6 +272,11 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
+   `imported_loop` enters [a loop](../../../../lyren/coda/iterations.lyr)
+   in a closed module. `nested_loop` returns from an inner loop before its outer
+   `next`. `loop_turn` keeps a mutable place but drops a box each turn, and
+   `text_turn` replaces the text of the state. `loop_failure` fails while computing
+   a new state. The declared function in `named_next` is still a call.
    The loops in [joined_programs.txt](joined_programs.txt) selected by
    [run_joined_turns](frames.lyr) also run for
    100,000 turns each in one page. In `joined_replaced` the right side of
@@ -475,6 +475,8 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    kind of place in `exchange_places`, the old array beside a write to its place in
    `exchange_arrays`, the order of the inputs and one that fails in `exchange_order`, and
    boxes and vecs that change hands in `exchange_owners`, also in 20,000 turns in one page.
+   In `restored_sibling` both boxes move before a branch writes one back.
+   Reading the other and two new boxes must give `(42, 29, 3, 5)` across both arms.
    In `inline_places` an arm writes into a generic sum, keeping the tag and
    its other fields. In `sole_place` the caller writes through a returned
    loan into a sum with no tag. In `outcome_places` the tuple is on opposite
