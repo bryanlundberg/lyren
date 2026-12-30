@@ -112,6 +112,9 @@ shift by a value needs cl. A division and `mul_high_u` need rax and rdx.
 [products.lyr](products.lyr) tracks which values live in rax, rcx and rdx across each
 block so those operations only put a register aside when its value outlives them, and
 fuses an adjacent 64-bit `mul` and `mul_high_u` on the same operands into one `mul`.
+If the next instruction XORs the halves and neither has a later use, the
+XOR reads rax and rdx before any saved register is restored. Only the result
+needs a move. See [product_xor](../../../tests/compiler/coda/graph/modules/product_xor.coda).
 A fused product can restore an i32 sum in rax or rdx with one 32-bit
 `lea` if both inputs outlive the sum in other registers in the same block.
 This preserves wrapping addition even when the sum addresses several loads.

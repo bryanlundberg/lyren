@@ -269,23 +269,69 @@ let restore : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       encoder.sum b 0 r x y to
     )
 
-// Lower a 64-bit mul + mul_high_u pair with a single mul instruction.
-let {pub} both_products : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at v to -> (
+let {pub} consume : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> (
+    let use := code.after b (code.after b at);
+    match reduces b use stop v (i + 3) with
+      | true  -> (
+        let _ := set_live b (i + 3);
+        (code.after b use, 3, both_products b at v true to)
+      )
+      | false -> (
+        let _ := set_live b (i + 2);
+        (use, 2, both_products b at v false to)
+      )
+  )
+
+let reduces : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b use stop v step -> match use with
+    | _ when use = stop -> false
+    | _ when is_wide_pair b use ->
+      match code.operation b use |> words.arithmetic_of with
+        | words.xor -> reads_both b use v step
+        | _         -> false
+    | _                         -> false
+
+let reads_both : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b use v step -> (
+    let x := cells.load b (use + 2);
+    let y := cells.load b (use + 4);
+    match x with
+      | _ when values.is_unread b (v + 2) -> false
+      | _ when step < lasts.of b v        -> false
+      | _ when step < lasts.of b (v + 1)  -> false
+      | _ when x = v     -> y = v + 1
+      | _ when x = v + 1 -> y = v
+      | _                -> false
+  )
+
+let both_products : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at v reduce to -> (
     let (v_lo, v_hi) := match code.operation b at |> words.arithmetic_of with
       | words.mul -> (v, v + 1)
       | _         -> (v + 1, v);
     let (a, c)       := ordered_mul b (cells.load b (at + 2)) (cells.load b (at + 4));
-    let r_lo := values.register b v_lo;
-    let r_hi := values.register b v_hi;
+    let (r_lo, r_hi) := match reduce with
+      | true  -> (values.register b (v + 2), 16)
+      | false -> (values.register b v_lo, values.register b v_hi);
     let (from, next) := outside b c to;
     let (ax, saved) := preserve b at encoder.rax r_lo r_hi next;
     let (dx, ready) := preserve b at encoder.rdx r_lo r_hi saved;
     let mult := ready
       |> values.bring b a encoder.rax
       |> encoder.multiply_whole b from;
-    let placed := place_both b v_lo v_hi r_lo r_hi mult;
+    let placed := match reduce with
+      | true  -> reduce_product b (v + 2) r_lo mult
+      | false -> place_both b v_lo v_hi r_lo r_hi mult;
     restore b encoder.rax r_lo r_hi ax placed |> restore b encoder.rdx r_lo r_hi dx
+  )
+
+let reduce_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b result d to -> (
+    let (x, y) := match d = encoder.rdx with
+      | true  -> (encoder.rdx, encoder.rax)
+      | false -> (encoder.rax, encoder.rdx);
+    encoder.operation b words.xor 1 x y to |> values.hand_over b result x
   )
 
 let place_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
