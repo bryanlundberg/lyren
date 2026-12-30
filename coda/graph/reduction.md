@@ -119,6 +119,24 @@ last:       → ^1(i + leading_zero_bytes(some))
 - Value `0` can be a scan limit ([sought_zero.coda](../../tests/compiler/coda/graph/modules/sought_zero.coda), [captured.lyr](../../tests/next/text/lines/captured.lyr)): `end = 10` tests `3`, never falling back to page size unless no limit value exists.
 - Full-dialect `p < room` + `base + room ≤ mem_size` proves 8-byte readability; otherwise single-test equality scans add `addr < mem_size - 7` (multi-test scans stay scalar). Startup costs ~40 ops; 30-byte scans take ~1/3 the ops.
 
+### Sixteen bytes in a vector
+
+`seek_x64` finds the same loops and lets [eight.lyr](eight.lyr) write four more blocks in front of those above:
+
+```text
+first (i):  end' = end - 15; room' = room - 15; mark = splat_byte(10)
+            ? (15 < end) { 0 ↦ ^first8(i), _ ↦ ^turn(i) }
+turn (i):   ? (i < end' && start + i < room') { 0 ↦ ^first8(i), _ ↦ ^vector }
+vector:     some = vbits.i8 (veq.i8 (load128(base + start + i), mark))
+            ? some { 0 ↦ ^turn(i + 16), _ ↦ ^last }
+last:       → ^1(i + lowest_bit(some))
+```
+
+- `some` has one exact bit per byte. `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each. Other processors take several for `vbits.i8`, so their lists keep `seek` until measured.
+- `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
+- The three tests of a JSON string take 37 instructions per 16 bytes, against 35 per 8. Twelve of them make the test vectors again each turn, since the x64 lowerer gives such literals no register. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
+- Each loop adds about 300 cells. A tiny module can exceed the growth limit of a pass, answers `too large` and keeps the loop as it is.
+
 ## Request size
 
 [credit.lyr](credit.lyr) charges groups upfront; `some` and `all` refund part for functions with `< 64` blocks (`work = cells + 16*blocks`): after group 1, up to `8/unit` off base price (functions `≤ 4,096` work); for `≤ 4,096` cells with no change, up to `12/unit` for skipped rewrite/verify (capped at half pass rate and half group price; refused rewrites refund 0; balance never increases).

@@ -138,3 +138,41 @@ An array of 30,000 fractions takes 12 % fewer instructions to read and write, an
 A program and what it needs of the library share
 [65,520 nodes](../../lyren/syntax/README.md#limits-and-cost). The reader takes about 1 %
 of them more than before.
+
+## Sixteen bytes at a time · 30 December 2026
+
+The reader looks for the end of a string byte by byte, and `seek` already let that loop
+[ask for eight of them](../../coda/graph/reduction.md#a-byte-that-a-loop-looks-for). For
+x86-64 `seek_x64` now
+[asks for sixteen first](../../coda/graph/reduction.md#sixteen-bytes-in-a-vector). The
+idea comes from
+[SIMD lexer pipelines](https://gist.github.com/mizchi/1ba06e646dbc6396a50798a2f9678d15),
+where long strings gain and short ones do not.
+
+`lyr build` made each program with `seek` and with `seek_x64` from the same sources. The
+machine was an Intel Xeon at 2.6 GHz with Linux and four processors. Fifteen pairs
+alternated which ran first, valgrind counted the instructions, and both programs printed
+the same text. An array of strings with plain letters is parsed again and again:
+
+| Strings | Instructions | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: | ---: |
+| 4 bytes | +1.5 % | 34.5 | 34.6 | +0.3 % |
+| 16 bytes | −2.5 % | 38.7 | 37.6 | −2.7 % |
+| 64 bytes | −8.4 % | 22.5 | 20.7 | −8.0 % |
+| 256 bytes | −22.0 % | 14.4 | 11.0 | −23.5 % |
+| 1,000 bytes | −29.8 % | 21.5 | 15.1 | −30.0 % |
+| 0 to 15 bytes, drawn | −0.8 % | 41.3 | 39.8 | −3.7 % |
+| 0 to 63 bytes, drawn | −5.3 % | 64.7 | 61.8 | −4.4 % |
+| 0 to 255 bytes, drawn | −12.0 % | 128.6 | 119.0 | −7.4 % |
+
+| Program | Instructions | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: | ---: |
+| `json_lines` | −3.4 % | 147.3 | 135.7 | −7.9 % |
+| `documents` | +0.2 % | 181.2 | 179.6 | −0.9 % |
+| [`rows`](std/README.md) | −0.6 % | 148.1 | 146.1 | −1.4 % |
+| `reads` | −5.1 % | 390.1 | 389.3 | −0.2 % |
+
+Less than 3 percent says nothing here. `samples` took 3 percent less time with the same
+number of instructions, only because its code stands elsewhere. For `json_lines` the
+instructions are those for its first 20,000 lines. The executables grow by 160 to 960
+bytes.

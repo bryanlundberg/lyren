@@ -47,6 +47,9 @@ let row_room         := 64
 
 let {pub} loop_count := rows + 4 * row_room
 
+// How many blocks each of them gets.
+let {pub} loop_blocks := loop_count + 2
+
 // What is known about the loop at hand. The counts of the rows below, the value that is
 // loaded and the one that the tests ask about, two bytes each.
 let {pub} limit_count := loop_count + 4
@@ -72,8 +75,8 @@ let {pub} tests  := limits + 6 * most_items
 // The most instructions of a loop, and one more for each block behind the first.
 let most_steps := 64
 
-// Four new blocks have fewer values than these.
-let most_values := 192
+// On the average a new block has fewer values than these.
+let most_values := 48
 
 // The loop goes on if the byte is not equal to the value of a test, or not below it, or
 // not equal to a number that stands in the row itself.
@@ -83,19 +86,26 @@ let {pub} below    := 1
 
 let {pub} numbered := 2
 
-// Return how many loops get the new blocks. A word may have bytes behind the one that ends
-// the loop, and nobody read those before. If another thread writes them meanwhile, that is
-// a race which the module did not have. So one with threads keeps its loops.
-let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values -> match get (b, places.threads) with
-    | 0 -> loops b reached count values
+// The blocks for a loop with eight bytes a turn, and with sixteen in front of them.
+let {pub} eight_blocks   := 4
+
+let {pub} sixteen_blocks := 8
+
+// Give each loop so many blocks, and return how many loops get them. A word may have
+// bytes behind the one that ends the loop, and nobody read those before. If another
+// thread writes them meanwhile, that is a race which the module did not have. So one with
+// threads keeps its loops.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values blocks -> match get (b, places.threads) with
+    | 0 -> loops b reached count values blocks
     | _ -> 0
 
-let loops : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values -> (
+let loops : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values blocks -> (
     let _     := cells.clear b ways (ways + 2 * count);
-    let found := each_block b reached count values 0 0;
-    let _     := cells.store b loop_count found;
+    let found := each_block b reached count values blocks 0 0;
+    let _     := cells.store b loop_count  found;
+    let _     := cells.store b loop_blocks blocks;
     match found with
       | 0 -> 0
       | _ -> (
@@ -104,12 +114,12 @@ let loops : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values k found -> match k with
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values blocks k found -> match k with
     | _ when k = reached      -> found
     | _ when found = row_room -> found
-    | _ when places.block_room < count + 4 * found + 4              -> found
-    | _ when places.value_room < values + most_values * (found + 1) -> found
+    | _ when places.block_room < count + blocks * (found + 1)                -> found
+    | _ when places.value_room < values + most_values * blocks * (found + 1) -> found
     | _ -> (
       let s    := flow.nth b reached k;
       let h    := header_of b s;
@@ -117,11 +127,11 @@ let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> false
         | _ -> looks b h s;
       match more with
-        | false -> each_block b reached count values (k + 1) found
+        | false -> each_block b reached count values blocks (k + 1) found
         | true  -> (
-          let _ := cells.store  b (ways + 2 * h)     (count + 4     * found);
-          let _ := cells.store4 b (rows + 4 * found) (h     + 65536 * s);
-          each_block b reached count values (k + 1) (found + 1)
+          let _ := cells.store  b (ways + 2 * h)     (count + blocks * found);
+          let _ := cells.store4 b (rows + 4 * found) (h     + 65536  * s);
+          each_block b reached count values blocks (k + 1) (found + 1)
         )
     )
 

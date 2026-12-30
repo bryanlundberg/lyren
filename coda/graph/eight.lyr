@@ -1,5 +1,11 @@
 // Write the function whose loops seek.lyr found. Its own blocks stay as they are, but
-// for the ways into those loops, and four new ones for each loop come behind them.
+// for the ways into those loops, and four new ones for each loop come behind them. With
+// `seek_x64` four more stand in front of these and ask for sixteen bytes at once:
+//
+//   first (i)     what stays the same: end - 15, room - 15 and a vector for each test
+//   turn (i)      i < end - 15 and p < room - 15, or the first block for eight bytes
+//   vector ()     if none of the sixteen leaves, jump turn (i + 16)
+//   last ()       jump h (i + how many of them stay)
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -29,9 +35,10 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
     | places.overflows -> to
     | places.fits -> (
       let found := cells.load b seek.loop_count;
+      let more  := cells.load b seek.loop_blocks * found;
       let _     := annex.lead b seek.ways at to;
       let _     := each_loop b found 0;
-      annex.finish b at to (annex.block_count b at + 4 * found)
+      annex.finish b at to (annex.block_count b at + more)
     )
 
 let each_loop : bytes -> u32 -> u32 -> u32 :=
@@ -42,11 +49,26 @@ let each_loop : bytes -> u32 -> u32 -> u32 :=
       let h   := row % 65536;
       let way := cells.load b (seek.ways + 2 * h);
       let _   := seek.looks b h (row / 65536);
-      let _   := cells.clear b moved (moved + 2 * cells.load b places.value_count);
-      let (ones, high) := start b h way;
-      let _ := turn b h way ones high;
+      let _   := match cells.load b seek.loop_blocks = seek.eight_blocks with
+        | true  -> words b h way
+        | false -> (
+          let _ := vectors b h way;
+          words b h (way + seek.eight_blocks)
+        );
       each_loop b found (k + 1)
     )
+
+// The four blocks with eight bytes a turn, from block way on.
+let words : bytes -> u32 -> u32 -> u32 :=
+  | b h way -> (
+    let _ := forget b;
+    let (ones, high) := start b h way;
+    turn b h way ones high
+  )
+
+// No value of the loop is known for the new i yet.
+let forget : bytes -> u32 :=
+  | b -> cells.clear b moved (moved + 2 * cells.load b places.value_count)
 
 // What does not change from one turn to the next. The limits and the tests keep theirs
 // in their rows. Return the word with a 1 in each byte, and that with a 128 there.
@@ -55,8 +77,8 @@ let start : bytes -> u32 -> u32 -> (u32, u32) :=
     let i    := open_with b;
     let ones := repeated b 1;
     let high := repeated b 128;
-    let _    := each_test  b ones 0;
-    let may  := each_limit b 0    0;
+    let _    := each_test b ones 0;
+    let may  := each_limit b 7 0 0;
     let _    := match may with
       | 0 -> jump b (way + 1) i
       | _ -> (
@@ -70,10 +92,11 @@ let start : bytes -> u32 -> u32 -> (u32, u32) :=
 let repeated : bytes -> u32 -> u32 :=
   | b n -> word b (16843009 * n) (16843009 * n)
 
-// Write each limit less seven. One that is not known has to be at least eight, or the
-// loop starts as before. Return the value that says so far whether it may start, or 0.
-let each_limit : bytes -> u32 -> u32 -> u32 :=
-  | b k may -> match k with
+// Write each limit less the bytes behind the first one of a turn, seven or fifteen. One
+// that is not known has to be greater than that, or the way goes on without this turn.
+// Return the value that says so far whether it may start, or 0.
+let each_limit : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b more k may -> match k with
     | _ when k = cells.load b seek.limit_count -> may
     | _ -> (
       let row := seek.limits + 6 * k;
@@ -81,19 +104,23 @@ let each_limit : bytes -> u32 -> u32 -> u32 :=
       let (known, limit) := known_end b end;
       match known with
         | true  -> (
-          let _ := number b (limit - 7) |> cells.store b (row + 4);
-          each_limit b (k + 1) may
+          let least := match end with
+            | _ when end = places.value_room -> limit - more
+            | _ when more < limit            -> limit - more
+            | _                              -> 0;
+          let _ := number b least |> cells.store b (row + 4);
+          each_limit b more (k + 1) may
         )
         | false -> (
-          let seven := number b 7;
-          let _     := pair b 2 end seven |> cells.store b (row + 4);
-          let more  := pair b 16 seven end |> both b may;
-          each_limit b (k + 1) more
+          let behind := number b more;
+          let _      := pair b 2 end behind |> cells.store b (row + 4);
+          let far    := pair b 16 behind end |> both b may;
+          each_limit b more (k + 1) far
         )
     )
 
 // The number of a limit if it is known now. The one without a value is the end of the
-// memory.
+// memory, which is 0 for the largest one. Less seven or fifteen it is right again.
 let known_end : bytes -> u32 -> (bool, u32) :=
   | b end -> match end with
     | _ when end = places.value_room -> (true, 65536 * cells.load4 b places.memory)
@@ -145,7 +172,7 @@ let turn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     jump b h to
   )
 
-// Whether all eight are inside of each limit.
+// Whether all bytes of a turn are inside of each limit.
 let each_bound : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h k may -> match k with
     | _ when k = cells.load b seek.limit_count -> may
@@ -196,3 +223,126 @@ let each_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> pair b 265 some here;
       each_byte b x ones high (k + 1) next
     )
+
+// The four blocks with sixteen bytes a turn. Those with eight stand behind them and take
+// what has fewer, and the loop itself takes the turn in which it ends, as before. Only a
+// target that collects the bits of a vector in one instruction gains by this.
+let vectors : bytes -> u32 -> u32 -> u32 :=
+  | b h way -> (
+    let _ := forget b;
+    wide_start b way |> wide_turn b h way
+  )
+
+// What does not change from one turn to the next. Return the vector that turns the
+// highest bit of each byte, or 0 if no test asks which one is less.
+let wide_start : bytes -> u32 -> u32 :=
+  | b way -> (
+    let i      := open_with b;
+    let turned := each_vector b 0 0;
+    let may    := each_limit b 15 0 0;
+    let _      := match may with
+      | 0 -> jump b (way + 1) i
+      | _ -> (
+        let _ := choose b may (way + seek.eight_blocks) i;
+        edge b (way + 1) i
+      );
+    turned
+  )
+
+// A number below 256 in each byte of a vector.
+let in_each_byte : bytes -> u32 -> u32 :=
+  | b n -> (
+    let four := 16843009 * (n % 256);
+    let _    := put_cell b 97;
+    let _    := two b four;
+    let _    := two b four;
+    let _    := two b four;
+    let _    := two b four;
+    annex.new_value b
+  )
+
+// The halves of a word in two cells.
+let two : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := put_cell b (n % 65536);
+    put_cell b (n / 65536)
+  )
+
+// Write the vector for each test. As with a word, a number above 255 can only end the
+// new loop too early.
+let each_vector : bytes -> u32 -> u32 -> u32 :=
+  | b k turned -> match k with
+    | _ when k = cells.load b seek.test_count -> turned
+    | _ -> (
+      let row := seek.tests + 6 * k;
+      let y   := cells.load b (row + 2);
+      let (all, next) := match cells.load b row with
+        | how when how = seek.below    -> (
+          let sign := match turned with
+            | 0 -> in_each_byte b 128
+            | _ -> turned;
+          (in_each_byte b (stand.word_of b y + 128), sign)
+        )
+        | how when how = seek.numbered -> (in_each_byte b y, turned)
+        | _ when stand.is_i32_literal b y -> (
+          stand.word_of b y |> in_each_byte b,
+          turned
+        )
+        | _                               -> (single b 72 y, turned);
+      let _ := cells.store b (row + 4) all;
+      each_vector b (k + 1) next
+    )
+
+// The three blocks of a turn.
+let wide_turn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h way turned -> (
+    let i   := open_with b;
+    let _   := cells.store b (moved + 2 * flow.first_value b h) i;
+    let may := each_bound b h 0 0;
+    let _   := choose b may (way + seek.eight_blocks) i;
+    let _   := edge_alone b (way + 2);
+    let _   := put_cell b 0;
+    let x   := cells.load b seek.address |> sum b h |> single b 98;
+    let low := match turned with
+      | 0 -> 0
+      | _ -> pair b 85 x turned;
+    let some := each_mask b x low 0 0 |> single b 96;
+    let on   := number b 16 |> pair b 1 i;
+    let _    := choose b some (way + 1) on;
+    let _    := edge_alone b (way + 3);
+    let _    := put_cell b 0;
+    let to   := lowest b some |> pair b 1 i;
+    jump b h to
+  )
+
+// All ones in each byte that leaves the loop. Two bytes without a sign compare as those
+// with one do once the highest bit of both is turned, which takes one instruction less.
+let each_mask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x low k some -> match k with
+    | _ when k = cells.load b seek.test_count -> some
+    | _ -> (
+      let row  := seek.tests + 6 * k;
+      let all  := cells.load b (row + 4);
+      let here := match cells.load b row = seek.below with
+        | true  -> pair b 91 low all
+        | false -> pair b 89 x   all;
+      let next := match some with
+        | 0 -> here
+        | _ -> pair b 84 some here;
+      each_mask b x low (k + 1) next
+    )
+
+// The number of the lowest 1 among sixteen bits, of which one is 1. That bit alone times
+// 0x09af has another number in bits 12 to 15 for each place, since 0x09af holds every row
+// of four bits once. It picks one of the sixteen halves of a byte in a word.
+let lowest : bytes -> u32 -> u32 :=
+  | b some -> (
+    let zero  := number b 0;
+    let alone := pair b 2 zero some |> pair b 8 some;
+    let row   := number b 2479 |> pair b 3  alone;
+    let four  := number b 10   |> pair b 12 row;
+    let place := number b 60 |> pair b 8 four |> single b 19;
+    let table := word b 3063108112 3447629903;
+    let half  := pair b 268 table place |> single b 274;
+    number b 15 |> pair b 8 half
+  )
