@@ -368,8 +368,9 @@ returns `err 16`. A call after close or abort returns `err 32`.
 
 If an active write loses a race or the run ends before close, the adapter
 signals cancellation to the opener, aborts the stream and releases its lock.
-Use the signal to stop pending I/O. A write may already have reached its
-destination, so the adapter never retries it.
+Use the signal to stop pending I/O. A deadline can win even after the stream
+accepted the bytes, before the guest took the reply. The adapter never
+retries those bytes. The next write returns `err 32`.
 
 ## Stop a run
 

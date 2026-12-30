@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { getEventListeners } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -105,8 +106,7 @@ test('writes and close apply backpressure', { timeout: 5000 }, async () => {
   assert.equal(stream.locked, false)
 })
 
-test('a lost race aborts the sink without retrying', { timeout: 15000 }, async () => {
-  const raced = await build('race', `let env.core.(
+const race = `let env.core.(
   num.(u32), result.(err, result), task.(async, future, race), text.(bytes),
 )
 
@@ -124,7 +124,10 @@ let main :=
     let answer := (race (first, timer)).await;
     (answer, send (bytes "b"))
   )
-`)
+`
+
+test('a lost race aborts the sink without retrying', { timeout: 15000 }, async () => {
+  const raced = await build('race', race)
   const started = Promise.withResolvers(), cancelled = Promise.withResolvers()
   const blocked = Promise.withResolvers()
   const stream = new WritableStream({
@@ -142,6 +145,52 @@ let main :=
   await cancelled.promise
   assert.equal(opens, 1)
   assert.equal(stream.locked, false)
+})
+
+for (const mode of ['poll', 'workers']) {
+  test(mode + ' stops a sink when a ready write loses at the deadline', async () => {
+    const flags = mode === 'poll' ? [] : ['--workers']
+    const raced = await build(mode + 'Deadline', race, flags)
+    for (const elapsed of [999, 1000]) {
+      let time = 0
+      const parts = []
+      const stream = new WritableStream({
+        write(chunk) {
+          parts.push(...chunk)
+          time = elapsed
+        },
+      })
+      const output = await raced.send(raced.byteSink(() => stream), {
+        now: () => time,
+        wait: () => new Promise(() => {}),
+      })
+      if (elapsed < 1000) {
+        assert.equal(output, 'value (ok 1, ok 1)\n')
+        assert.deepEqual(parts, [97, 98])
+      } else {
+        assert.equal(output, 'value (err 125, err 32)\n')
+        assert.deepEqual(parts, [97])
+      }
+      assert.equal(stream.locked, false)
+    }
+  })
+}
+
+test('successive writes drop old listeners but keep watching the run', async () => {
+  const run = new AbortController()
+  const lifetime = run.signal
+  const stream = new WritableStream()
+  const sink = host.byteSink(() => stream)
+  const signals = [lifetime, new AbortController().signal, new AbortController().signal]
+  for (const signal of signals) {
+    assert.equal(await sink.write(Uint8Array.of(1), { signal, lifetime }), 1)
+  }
+  assert.equal(getEventListeners(signals[1], 'abort').length, 0)
+  run.abort()
+  assert.equal(stream.locked, false)
+  for (const signal of signals) {
+    assert.equal(getEventListeners(signal, 'abort').length, 0)
+  }
 })
 
 test('overlapping calls are busy and an explicit close ends the sink', async () => {
