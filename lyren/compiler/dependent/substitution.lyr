@@ -126,14 +126,13 @@ let subst_checked : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> term
       | _ -> (
         let _ := arena.enter b;
-        // Applications have their own cache in the record. Binders need
-        // fresh keys. Neither uses the separate cell for shared terms.
+        // Applications and binders never use the separate cache cell.
         arena.leave b (match kind with
           | 10 -> subst_application b active term
-          | 11 -> rebind b active term kind
+          | 11 -> rebind_type b active term kind
           | 12 -> rebind b active term kind
           | 17 -> rebind b active term kind
-          | 46 -> rebind b active term kind
+          | 46 -> rebind_type b active term kind
           | _  -> (
             let key   := application_key b active;
             let found := arena.kept b term key kind;
@@ -357,25 +356,26 @@ let {super} project : bytes -> u32 -> u32 -> u32 :=
       | _ -> shared b 48 pair index 0
     | _  -> shared b 48 pair index 0
 
-// Freshen under each binder. A key holds the usage (0 = unrestricted),
+let rebind_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term kind -> match terms.primitive_fields b term with
+    | true  -> term
+    | false -> rebind b env term kind
+
+// A fresh key holds the usage (0 = unrestricted),
 // flags for braces and inferred erasure, and original spelling.
 let rebind : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term kind -> (
     let domain := subst b env (second b term);
     let old    := first b term;
-    let raw    := second b old;
-    let usage  := match raw with
-      | 0 -> 0
-      | _ -> subst b env raw;
-    let key  := fresh_key b env old usage;
-    let body := match arena.repeated_domain b term with
+    let usage  := opened b env (second b old);
+    let key    := fresh_key b env old usage;
+    let body   := match arena.repeated_domain b term with
       | true  -> domain
       | false -> rebind_body b env term key domain;
     node b kind 0 key domain body
   )
 
-// The key stands for the old variable in the body. The domain is the one after the
-// substitution.
+// The new key stands for the old variable at the substituted domain.
 let rebind_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env term key domain -> (
     let old   := first b term;

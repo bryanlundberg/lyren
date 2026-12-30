@@ -77,8 +77,10 @@ cases with larger blocks passed conversion but ran out of stack in kernel
 formation at the end of the source. Now only one frame waits for each
 domain check. Changing the innermost input requires E38 at x in either
 construction. With `a -> u32` or `a -> a` the inputs decide conversion.
-TYP.LEVEL.019 uses `a -> (u32 -> u32)` to keep a result comparison
-pending at every step. It still stops at `same` on line 25.
+Suite 35 also checks `a -> (u32 -> u32)` and `a -> (nat, usage)`.
+Substitution can keep the inner type in both examples. TYP.LEVEL.019
+uses `a -> (u32 -> (u32 -> u32))` to keep a comparison pending for
+the enclosing arrow. It still stops at `same` on line 25.
 
 Each of these changes made the replay fail as shown.
 

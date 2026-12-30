@@ -465,10 +465,10 @@ requires the original head, including any prefix, and the argument.
 The result slot must still be empty. [Replay](#delayed-unfolding)
 checks the attached evidence later.
 
-Opening a type with result `nat` or `usage` needs no binding. Neither
-type can mention the input. Even with no room for a new record, these
-two results still open. A result such as `forall (v @ p : nat) -> nat`
-needs the substitution and can run out of room. See the
+Opening `nat` or `usage` needs no binding, even in a full arena.
+Inside a substitution a [function or pair](terms.lyr) of primitive
+types with an empty usage or final label slot needs no fresh key.
+In `forall (v @ p : nat) -> nat`, p still needs substitution. See the
 [controls and mutations](../../../tests/compiler/evidence/usages.md#argument-bindings).
 
 ## Renaming under a binder
