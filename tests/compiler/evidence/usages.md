@@ -265,6 +265,26 @@ case `191`. Cases `192–193` change the first or second usage to the nearer key
 Case `194` gives both right binders the same key, so the nearer one wins.
 Case `195` leaves `p` free in the right copy. All four require inequality.
 
+Cases `196–204` alternate the usages in
+`(x @ p : a) -> a -> (y @ t : a) -> (z @ p : a) -> a`.
+Case `196` renames both usages and has room for just the same six records.
+Cases `197–200` repeat the first usage, swap the two, leave the second
+free or replace it with zero. Cases `201–202` capture the second key
+with the type parameter or the unmarked input before its first use.
+Case `203` changes the last mark. Case `204` ends in `bool` on the left
+and `nat` on the right. Those primitives differ even with no space left
+after opening the two usage binders.
+
+For the larger check use
+`let step := | (q t : usage) (a : type 0) (b : type 0) : type 0 -> ((x @ q : a) -> (y @ t : a) -> b)`.
+With the eight applications of `twice` around `(step q t a)` and
+`(step r s b)`, the same 256 declarations compare 1,024 marked inputs
+each. The export ends at `end 5457 260`. Changing the right result
+from `bool` to `u32` gives E38, as does replacing `r s` with `r r`.
+The checker tries one pair of usage keys first. If a second pair resolves
+to another shared variable, it checks the chain again from the start
+for capture. Other unresolved cases use ordinary conversion.
+
 ### Nested function types
 
 Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39@94`).

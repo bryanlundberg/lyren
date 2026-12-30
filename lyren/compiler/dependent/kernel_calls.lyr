@@ -8,7 +8,9 @@ let env.package.dependent.faces
 let env.package.dependent.kernel
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance, project)
-let env.package.dependent.terms.(fresh, primitive_type, same_constant_universe)
+let env.package.dependent.terms.(
+  both_primitive, fresh, primitive_type, same_constant_universe
+)
 
 // Only consecutive calls in the same scope can reuse the head check and
 // its derived type. Each argument and result gets its own scratch space.
@@ -200,32 +202,53 @@ let compare_direct : bytes -> u32 -> u32 -> bool :=
     same
   )
 
+let {super} chain_verdict := (
+  | chain_decided bool
+  | open_chain
+)
+
 // After same_input, opening two type parameters would give the same
 // fresh variable. Compare each arrow or pair in order. No later binder
 // can affect a primitive or a reference to that parameter unless it
 // captures the key. A miss leaves both environments for conversion.
-let {super} same_parameter_chain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+let {super} parameter_chain : bytes -> u32 -> u32 -> u32 -> u32 -> chain_verdict :=
   | b left x right y -> match tag_of b (second b x) with
     | 3 when tag_of b (second b y) = 3 -> (
       let p := first b x;
       let q := first b y;
       match tag_of b p with
-        | 1 when tag_of b q = 1 -> (
-          let (u, v) := outer_keys b left x right y;
-          same_chain b p (third b x) q (third b y) u v
-        )
-        | _                     -> false
+        | 1 when tag_of b q = 1 -> compare_chain b left x right y
+        | _                     -> open_chain
     )
-    | _                                -> false
+    | _                                -> open_chain
+
+// Try one usage first. On a miss, resolve a second distinct variable
+// and start over. Even a binder before its first use can capture it.
+let compare_chain : bytes -> u32 -> u32 -> u32 -> u32 -> chain_verdict :=
+  | b left x right y -> (
+    let p := first b x;
+    let q := first b y;
+    let (u, v) := outer_keys b left x right y 0 0;
+    match check_chain b p (third b x) q (third b y) (u, v, 0, 0) with
+      | chain_decided same -> chain_decided same
+      | open_chain -> match u with
+        | 0 -> open_chain
+        | _ -> (
+          let (r, s) := outer_keys b left x right y u v;
+          match r with
+            | 0 -> open_chain
+            | _ -> check_chain b p (third b x) q (third b y) (u, v, r, s)
+        )
+  )
 
 // Only a common variable can justify using these keys throughout the
 // chain. same_keys checks that no intervening binder captures them.
-let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b left x right y -> match left with
+let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b left x right y skip other -> match left with
     | 0 -> (0, 0)
     | _ -> (
-      let (u, a) := chain_usage b left (first b x) (third b x);
-      let (v, c) := chain_usage b right (first b y) (third b y);
+      let (u, a) := chain_usage b left (first b x) (third b x) skip;
+      let (v, c) := chain_usage b right (first b y) (third b y) other;
       match a with
         | 0 -> (0, 0)
         | _ when a = c -> match tag_of b a with
@@ -237,27 +260,38 @@ let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 // Resolve one usage per side, respecting shadowing by the type parameter.
 // Skip pair labels and stop before a new type parameter can start another
 // scan. Tails must be older even when the evidence is damaged.
-let chain_usage : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b env p x -> match tag_of b x with
-    | 11 when tag_of b (second b (first b x)) = 1 ->
+let chain_usage : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env p x skip -> match tag_of b x with
+    | 11 when new_usage b (second b (first b x)) skip ->
       match second b (first b x) with
         | key when key = p -> (0, 0)
         | key              -> (key, second b (faces.binding b env key))
     | kind when chain_step kind -> match third b x with
       | _ when tag_of b (second b x) = 3 -> (0, 0)
-      | tail when tail < x               -> chain_usage b env p tail
+      | tail when tail < x               -> chain_usage b env p tail skip
       | _                                -> (0, 0)
     | _                         -> (0, 0)
 
-let same_chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b p x q y u v -> match tag_of b x with
-    | kind when 0 < kind - tag_of b y -> false
-    | kind when chain_step kind -> match same_keys b kind p x q y u v with
-      | false -> false
+let new_usage : bytes -> u32 -> u32 -> bool :=
+  | b key skip -> match key = skip with
+    | true  -> false
+    | false -> tag_of b key = 1
+
+// As in compare_bodies, distinct primitive results stay distinct under
+// every substitution. Other misses still need ordinary conversion.
+let check_chain : bytes -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32) -> chain_verdict :=
+  | b p x q y keys -> match tag_of b x with
+    | kind when 0 < kind - tag_of b y -> match both_primitive kind (tag_of b y) with
+      | true  -> chain_decided false
+      | false -> open_chain
+    | kind when chain_step kind  -> match same_keys b kind p x q y keys with
+      | false -> open_chain
       | true  -> match same_leaf b p (second b x) q (second b y) with
-        | true  -> same_chain b p (third b x) q (third b y) u v
-        | false -> false
-    | _                         -> same_leaf b p x q y
+        | true  -> check_chain b p (third b x) q (third b y) keys
+        | false -> open_chain
+    | _ when same_leaf b p x q y -> chain_decided true
+    | _                          -> open_chain
 
 let same_leaf : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b p x q y -> match tag_of b x with
@@ -272,8 +306,10 @@ let chain_step : u32 -> bool :=
 
 // As in same_input, braces must agree and only pair labels are significant.
 // Require strictly older tails even on damaged evidence.
-let same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b form p x q y u v -> (
+let same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32) -> bool :=
+  | b form p x q y keys -> (
+    let (u, v, r, s) := keys;
     let left  := first b x;
     let right := first b y;
     match true with
@@ -281,18 +317,21 @@ let same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :
       | _ when right = q              -> false
       | _ when left = u               -> false
       | _ when right = v              -> false
+      | _ when left = r               -> false
+      | _ when right = s              -> false
       | _ when x < third b x + 1      -> false
       | _ when y < third b y + 1      -> false
       | _ when 0 < tag_of b left - 1  -> false
       | _ when 0 < tag_of b right - 1 -> false
       | _ when arena.braces b left = arena.braces b right ->
-        same_marks b form left right u v
+        same_marks b form left right keys
       | _                                                 -> false
   )
 
-let same_marks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b form p q u v -> match form with
+let same_marks : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> bool :=
+  | b form p q (u, v, r, s) -> match form with
     | 11 when second b p = u -> second b q = v
+    | 11 when second b p = r -> second b q = s
     | 11 -> same_usage b (second b p) (second b q)
     | _  -> substitution.same_labels b p q
 
