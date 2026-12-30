@@ -146,6 +146,7 @@ let {super} mismatch_place := (
   | whole_preview
   | input_depth  u32
   | first_depth  u32
+  | mixed_depth  u32
   | at_component u32
 )
 
@@ -153,6 +154,8 @@ let {super} show_location : mismatch_place -> u32 :=
   | whole_preview  -> print_text " Expected "
   | input_depth i  -> show_depth i " in the input types, expected "
   | first_depth i  -> show_depth i " in the first components, expected "
+  | mixed_depth i  ->
+    show_depth i " through input types and first components, expected "
   | at_component i -> (
     let _ := print_text " At component ";
     let _ := print_num i;
@@ -171,11 +174,11 @@ let show_depth : u32 -> bytes -> u32 :=
 let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
   | b expected actual budget -> match tag_of b expected with
-    | 11 when tag_of b actual = 11 -> nested_fields b expected actual budget 11
+    | 11 when tag_of b actual = 11 -> nested_fields b expected actual budget
     | 46 when tag_of b actual = 46 -> (
       let (i, p, x, q, y) := pair_difference b expected actual 1 0 0;
       match i with
-        | 0 -> nested_fields b expected actual budget 46
+        | 0 -> nested_fields b expected actual budget
         | _ when hidden_field b expected i x y (0 < p + q) budget ->
           (at_component i, p, x, q, y)
         | _ -> (whole_preview, 0, expected, 0, actual)
@@ -218,42 +221,43 @@ let hidden_type : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _                        -> false
 
 // A function or pair consumes one preview node before its first child.
-let nested_fields : bytes -> u32 -> u32 -> u32 -> u32 ->
+let nested_fields : bytes -> u32 -> u32 -> u32 ->
   (mismatch_place, u32, u32, u32, u32) :=
-  | b expected actual budget form -> (
-    let (i, _, x, _, y) := nested_difference b expected actual form 0;
-    match hidden_type b x y i budget with
-      | false -> (whole_preview, 0, expected, 0, actual)
-      | true  -> match form with
-        | 11 -> (input_depth i, 0, x, 0, y)
-        | _  -> (first_depth i, 0, x, 0, y)
+  | b expected actual budget -> (
+    let (depth, inputs, a, c) := nested_path b expected actual 0 0;
+    let (i, _, x, _, y)       := different_types b a c depth;
+    match i with
+      | 0 -> (whole_preview, 0, expected, 0, actual)
+      | _ when hidden_type b x y i budget -> match inputs with
+        | 0                 -> (first_depth i, 0, x, 0, y)
+        | _ when i = inputs -> (input_depth i, 0, x, 0, y)
+        | _                 -> (mixed_depth i, 0, x, 0, y)
+      | _                                 -> (whole_preview, 0, expected, 0, actual)
   )
 
-// A location describes a single direction throughout. Follow older nodes
-// with matching pair labels or matching visibility and no written usages.
-let nested_difference : bytes -> u32 -> u32 -> u32 -> u32 ->
-  (u32, u32, u32, u32, u32) :=
-  | b x y form depth -> match tag_of b x with
-    | _ when x = y -> (0, 0, 0, 0, 0)
-    | kind when kind = form -> (
+// Count function inputs separately so a mixed path never claims to
+// consist entirely of first components or entirely of input types.
+let nested_path : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b x y depth inputs -> match tag_of b x with
+    | _ when x = y -> (0, 0, x, y)
+    | kind when 0 < kind - tag_of b y -> (depth, inputs, x, y)
+    | kind when same_step b kind (first b x) (first b y) -> (
       let a := second b x;
       let c := second b y;
       match true with
-        | _ when 0 < tag_of b y - form -> different_types b x y depth
-        | _ when x < a + 1             -> (0, 0, 0, 0, 0)
-        | _ when y < c + 1             -> (0, 0, 0, 0, 0)
-        | _ when same_step b form (first b x) (first b y) ->
-          nested_difference b a c form (depth + 1)
-        | _                                               -> (0, 0, 0, 0, 0)
+        | _ when x < a + 1 -> (0, 0, x, y)
+        | _ when y < c + 1 -> (0, 0, x, y)
+        | _ when kind = 11 -> nested_path b a c (depth + 1) (inputs + 1)
+        | _                -> nested_path b a c (depth + 1) inputs
     )
-    | kind when formed kind -> different_types b x y depth
-    | _                     -> (0, 0, 0, 0, 0)
+    | kind when formed kind -> (depth, inputs, x, y)
+    | _                     -> (0, 0, x, y)
 
 let same_step : bytes -> u32 -> u32 -> u32 -> bool :=
   | b form p q -> match form with
     | 46 -> same_labels b p q
-    | _ when 0 < second b p + second b q -> false
-    | _                                  -> braces b p = braces b q
+    | 11 when second b p + second b q = 0 -> braces b p = braces b q
+    | _                                   -> false
 
 // Inspect saved normal forms only. Conversion after a rejection can fail
 // or allocate. Carry the two keys of a leading type field. Its uses can

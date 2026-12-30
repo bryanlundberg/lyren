@@ -116,6 +116,13 @@ depth separately from a position in a list. For example, the
 [repeated pair test](../../../tests/compiler/evidence/shared.lyr) gives
 `At depth 3072 in the first components, expected bool, found u32.`
 
+The printer also follows function inputs inside first components and
+first components inside function inputs. Each step still costs one node.
+For example, after 31 enclosing pairs, `bool -> nat` and `nat -> nat`
+both appear as `... -> ...`. The [level tests](../../../tests/compiler/levels/replay.lyr)
+expect `At depth 32 through input types and first components, expected bool, found nat.`
+The printer stops at different labels or visibility, or a written usage.
+
 ## Structures
 
 A pair type with labels is a structure: its data come first, and the laws about them are
