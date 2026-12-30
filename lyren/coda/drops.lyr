@@ -94,6 +94,7 @@ let dr_reset_module : bytes -> u32 :=
   | f -> (
     let _ := store_word f dr_fn_count_off 0;
     let _ := trail_reset f;
+    let _ := des_reset f;
     store_word f dr_fn_emit_off 0
   )
 
@@ -103,6 +104,7 @@ let dr_reset_fn : bytes -> u32 :=
     let _ := store_word f dr_count_off   0;
     let _ := store_word f dr_snap_sp_off 0;
     let _ := store_word f dr_taking_off  1;
+    let _ := des_leave f;
     store_word f dr_bind_owns_off 0
   )
 
@@ -182,7 +184,9 @@ let dr_bind_pattern_with :
     let _    := match owns with
       | true  -> store_word f dr_bind_owns_off 1
       | false -> store_word f dr_bind_owns_off 0;
+    let mark := dr_mark f;
     let used := coda_bind_pattern b e f pat ty vstart at;
+    let _    := des_sort f mark;
     let _    := store_word f dr_bind_owns_off prev;
     used
   )
@@ -221,6 +225,7 @@ let dr_overwrite_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
   | e f idx addr lhs_ty vs at -> (
     let row   := dr_entry_row idx;
     let state := load_word f (row + 20);
+    let _     := des_set_gone f row 0;
     match state with
       | 0 -> (
         let _ := coda_layout_store e f lhs_ty addr 0 vs at;
@@ -293,7 +298,12 @@ let dr_push_val : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f ty binder vs vc at -> match true with
       | _ when opposite (ir_goes_on e f)         -> 0
       | _ when opposite (dr_type_owns e f ty at) -> 0
-      | _ -> dr_push_raw e f dr_kind_val (resolve e ty) binder vs vc at
+      | _ -> (
+        let held := des_open e f ty;
+        match held = resolve e ty with
+          | false -> dr_push_val e f held binder vs vc at
+          | true  -> dr_push_raw e f dr_kind_val held binder vs vc at
+      )
 
 // Push an in-flight argument/element temporary onto the drop stack.
 let dr_push_inflight : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -322,6 +332,7 @@ let dr_push_raw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
         let _   := store_word f (row + 12) vs;
         let _   := store_word f (row + 16) vc;
         let _   := store_word f (row + 20) 1;
+        let _   := des_set_gone f row 0;
         let _   := store_word f (row + 24) 0;
         let _   := store_word f (row + 28) 0;
         let _   := store_word f dr_count_off (n + 1);
@@ -360,6 +371,7 @@ let dr_mark_moved : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let row   := dr_entry_row (found - 1);
         let state := load_word f (row + 20);
+        let _     := des_set_gone f row 1;
         match state with
           | 4 -> (
             let zero := emit_const32 e f 0 at;
@@ -460,7 +472,8 @@ let dr_copy_states_out : bytes -> u32 -> u32 -> u32 -> u32 :=
   | f base i count -> match i < count with
     | false -> 0
     | true  -> (
-      let _ := put (f, base + i, load_word f (dr_entry_row i + 20));
+      let row := dr_entry_row i;
+      let _   := put (f, base + i, load_word f (row + 20) + 16 * des_gone f row);
       dr_copy_states_out f base (i + 1) count
     )
 
@@ -468,7 +481,10 @@ let dr_copy_states_in : bytes -> u32 -> u32 -> u32 -> u32 :=
   | f base i count -> match i < count with
     | false -> 0
     | true  -> (
-      let _ := store_word f (dr_entry_row i + 20) (get (f, base + i));
+      let row  := dr_entry_row i;
+      let kept := get (f, base + i);
+      let _    := store_word f (row + 20) (kept % 16);
+      let _    := des_set_gone f row (kept / 16);
       dr_copy_states_in f base (i + 1) count
     )
 

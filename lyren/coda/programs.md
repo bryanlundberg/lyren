@@ -150,7 +150,19 @@ Unit/type-determined words preceding the user address (innermost to outermost, i
 
 Step 0 passes `lsp_settle` request [`E`](../elaborate/README.md) (exact partial moves, implicit loans, implicit args—currently omitted by [program.lyr](../cli/program.lyr) beyond [marks.lyr](../elaborate/marks.lyr)) into `next_coda` so lowering never re-derives ownership. Each scope tracks a reverse-drop list of request-owning values (and `defer` / destructor types; frame-only values need no entry unless containing owned fields): bindings, owned inputs (transferred on call), and pending temporaries push entries; moves/returns end entries (partial field moves keep remaining fields); branch-conditional moves add a join-block drop flag; assignments evaluate, store, then drop old if live and reset flag in place; `no_drop` suppresses / `into_inner` restores an entry; `with defer e` adds an exit action (suspending `e` becomes a [state point](suspension.md#4-scopes-and-cancellation)); unconsumed linear values at exit refuse the unit.
 
-Per-type drop functions run any destructor (taking live parts owned—never a holed loan—and returning/recording partial-consumption masks via [header](#headers) masks; destructors cannot fail/suspend and count in `D`), drop remaining fields in reverse order, and free the block. Destructor effects are not yet accepted by the [checker](../interpret/README.md).
+Per-type drop functions run any destructor (taking live parts owned—never a holed loan—and returning/recording partial-consumption masks via [header](#headers) masks; destructors cannot fail/suspend and count in `D`), drop remaining fields in reverse order, and free the block.
+
+### Destructors
+
+[destructors.lyr](destructors.lyr) finds the `drop` of each type that `new` makes. The parse filter plans the calls for a local or an input of such a type. An owner in an option, a result, a tuple, a box, a vec or a node has no name, so `rt_drop_<k>` of its type calls the destructor.
+
+- It takes the whole value. Inside of it, the type stands for what is under it, so its end gives those blocks back and never calls it again.
+- A pattern `file n` copies `n`. The whole ends with the scope of the arm. The checker lets no owner move out of there.
+- What a pattern does not name stays in the value until the names are gone.
+- A destructor can log, so its place is visible. A function with such an owner that is still live makes no tail call. The arguments that wait below the frame of a tail call would also lie where a destructor has its own. A loop that keeps such an owner over its last call is a recursion then.
+- A record or a sum with a destructor has planned calls only, since the checker takes no other ones.
+
+Refused with `unsupported memory` are an owner in the result or a failure of `main`, which is shown behind the last drop, one that a library gets from its host without making any, a type under `new` with an array or a cell in line, and one that is part of its own [cycle](#drops-without-recursion).
 
 ### Drops without recursion
 
@@ -164,7 +176,7 @@ A *container* is a block or a vec element. A *way* is a handle in it that leads 
 - Numbers use the bits that are 0 in each address. If there are more, the address moves up by 4 bits, which gives 64 numbers in the 4,096 pages of a program. A type with more ways is refused.
 - Owners outside of the cycle start one loop per field or vec element. Fields outside of the cycle drop via calls of bounded depth.
 
-Fields drop in the order of a recursive drop. Only the block of a last way goes back earlier, which no program sees. A destructor in a cycle has to run on the way down and to say which fields it took, for which the type needs a [header](#headers). Unlike the [generator](../generate/program.md) (which defers child drops until reuse), eager drops run destructors at `drop x` ([21](../.x/spec/21-resources.md#usage-and-lifetime)).
+Fields drop in the order of a recursive drop. Only the block of a last way goes back earlier, which no program sees. Owners with a [destructor](#destructors) in the containers end in this order too. A destructor of a type inside the cycle itself would have to run on the way down and to say which fields it took, for which the type needs a [header](#headers). It is refused. Unlike the [generator](../generate/program.md) (which defers child drops until reuse), eager drops run destructors at `drop x` ([21](../.x/spec/21-resources.md#usage-and-lifetime)).
 
 ## 6. Instances
 
@@ -202,7 +214,7 @@ Acceptance milestones (parts of 1, 2a, 3, 4 already run in [suite 75](../../test
 | 2b | Frame recursion | Deep array recursion takes failure edge without trapping |
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator |
-| 5 | Cyclic drops, destructors, `rc` (other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
+| 5 | Cyclic drops and [destructors](#destructors) (done), `rc` (other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
 | 6 | Strings (after `#3566` and [#3558](https://github.com/ubugeeei-prod/lyren/pull/3558)) | Same reuse/OOM criteria as step 4 |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.

@@ -1,0 +1,288 @@
+=== owner_orders
+// Owners in tuples, options, boxes, records and vecs end the last one first, and what a
+// pattern leaves in a value ends behind the names that it gives.
+let env.core.effect.(log)
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let open : u32 -> result file u32 :=
+  | 0 -> err 7
+  | n -> ok (file n)
+
+let main : () -> u32 / alloc, fail oom, log :=
+  | () -> (
+    let a := open 1;
+    let b := (some (open 2), box (open 3, box (open 4)));
+    let r := arena 200;
+    let c : vec (result file u32) := mut (vec.empty_in r ());
+    let _ := vec.push (open 5) c;
+    let _ := vec.push (open 6) c;
+    let _ := vec.push (open 7) c;
+    let d := (open 8, open 9, open 10);
+    let _ := open 11;
+    log "discarded";
+    let e := vec.pop c;
+    vec.truncate 1 c;
+    log "truncated";
+    let (_, f, _) := d;
+    let g := [open 12, open 0, open 13];
+    log "end";
+    1
+  )
+
+=== owner_moves
+// A value that a match, a call or an assignment takes over ends there, and only once.
+let env.core.effect.(log)
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let open : u32 -> result file u32 :=
+  | 0 -> err 7
+  | n -> ok (file n)
+
+let use : file -> u32 / log :=
+  | f -> (
+    log "use";
+    3
+  )
+
+let lent : ref (result file u32) -> u32 :=
+  | (ok (file n)) -> n
+  | (err n)       -> n + 100
+
+let known : u32 -> u32 / log :=
+  | n -> match open n with
+    | ok (file 1) -> 40
+    | ok (file 2) -> (
+      log "two";
+      50
+    )
+    | ok _        -> 60
+    | err n       -> n
+
+let taken : u32 -> u32 / log :=
+  | n -> match open n with
+    | ok f  -> use f
+    | err n -> n
+
+let early : u32 -> u32 / log :=
+  | n -> match open n with
+    | ok f -> (
+      drop f;
+      log "early";
+      60
+    )
+    | err n -> n
+
+let main : () -> u32 / log :=
+  | () -> (
+    let a := open 20;
+    let b := match a with
+      | ok f  -> some f
+      | err _ -> none;
+    let c := mut (left := open 21, right := open 22);
+    log "assign";
+    c.left := open 23;
+    let d := c.right;
+    let e := open 24;
+    let f := match lent (ref e) with
+      | 24 -> (
+        let inner := e;
+        log "inner";
+        lent (ref inner)
+      )
+      | _  -> 0;
+    log "arms";
+    f + known 0 + known 1 + known 2 + known 3 + taken 4 + early 5
+  )
+
+=== owner_calls
+// The owners of a function end behind its last call, also if that call finds arguments in
+// memory, and a destructor has a frame of its own there.
+let env.core.effect.(log)
+
+let file := new u32
+
+let total : ref {l} (array u32 4) -> u32 :=
+  | a -> a[0] + a[1] + a[2] + a[3]
+
+let drop : file -> () / log :=
+  | (file n) -> (
+    let a := mut [n, n, n, n];
+    a[1] := 7;
+    let sum := total a;
+    log "closed ${n} ${sum}"
+  )
+
+let open : u32 -> result file u32 :=
+  | 0 -> err 7
+  | n -> ok (file n)
+
+let show : (array u32 3, u32) -> u32 / log :=
+  | (a, k) -> (
+    log "show ${a[0]} ${a[1]} ${a[2]}";
+    a[1] + k
+  )
+
+let pass : (array u32 3, u32) -> u32 / log :=
+  | (a, k) -> (
+    let x := open k;
+    show ([a[2], 8, a[0]], k)
+  )
+
+let main : () -> u32 / log :=
+  | () -> (
+    let a := open 9;
+    pass ([1, 2, 3], 5)
+  )
+
+=== owner_lists
+// The owners of a list and of trees end in the order of a drop that calls itself: the
+// last part of a node first.
+let env.core.effect.(log)
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let open : u32 -> result file u32 :=
+  | 0 -> err 7
+  | n -> ok (file n)
+
+let files := (
+  | nil
+  | cons (result file u32, files)
+)
+
+let snoc := (
+  | none_yet
+  | then (box snoc, result file u32)
+)
+
+let tree := (
+  | leaf
+  | node (box tree, result file u32, box tree)
+)
+
+let build : (u32, u32) -> tree / alloc, fail oom, log, diverge :=
+  | (0, _) -> leaf
+  | (d, n) -> (
+    let l := box (build (d - 1, 2 * n));
+    let r := box (build (d - 1, 2 * n + 1));
+    node (l, open n, r)
+  )
+
+let count : u32 -> u32 / log :=
+  | 0 -> 0
+  | n -> (
+    let x := open n;
+    count (n - 1)
+  )
+
+let walk : (files, u32) -> u32 / log, diverge :=
+  | (nil, sum) -> sum
+  | (cons (ok (file n), rest), sum) -> walk (rest, sum + n)
+  | (cons (_, rest), sum) -> walk (rest, sum)
+
+let main : () -> u32 / alloc, fail oom, log, diverge :=
+  | () -> (
+    let a := cons (open 1, cons (open 2, cons (open 3, nil)));
+    let b := then (box (then (box none_yet, open 4)), open 5);
+    let c := build (3, 1);
+    let d := match cons (open 11, cons (open 12, cons (open 13, nil))) with
+      | cons (_, cons (x, _)) -> some x
+      | _                     -> none;
+    log "walk";
+    let e := walk (cons (open 21, cons (open 22, nil)), 0);
+    log "end";
+    e + count 3
+  )
+
+=== owner_failures
+// A failure ends the owners that it passes, and one in its payload when a handler has
+// looked at it.
+let env.core.effect.(log)
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let open : u32 -> result file u32 :=
+  | 0 -> err 7
+  | n -> ok (file n)
+
+let bad : u32 -> u32 / fail u32 :=
+  | n -> fail n
+
+let both : (result file u32, u32) -> u32 / log :=
+  | (_, n) -> n
+
+let early : u32 -> u32 / log, fail u32 :=
+  | n -> (
+    let x := open n;
+    both (open 4, bad 3)
+  )
+
+let deep : u32 -> u32 / log, fail (result file u32) :=
+  | n -> (
+    let a := open n;
+    let b := some (open 9);
+    fail (open 20)
+  )
+
+let main : () -> u32 / log :=
+  | () -> (
+    let a := open 1;
+    let b := with attempt (early 2);
+    log "early";
+    let c := with attempt (deep 8);
+    log "deep";
+    match (b, c) with
+      | (err n, err (ok (file m))) -> n * 100 + m
+      | _                          -> 0
+  )
+
+=== owner_blocks
+// What is under an owner goes back behind its destructor. The turns fit in one page.
+let file := new (u32, box u32)
+
+let name := new string
+
+let drop : file -> () :=
+  | _ -> ()
+
+let names := (
+  | nil
+  | cons (option file, names)
+)
+
+let open : u32 -> result file u32 / alloc, fail oom :=
+  | 0 -> err 7
+  | n -> (
+    let held := (n, box n);
+    ok (file held)
+  )
+
+let once : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let a := box (open n, name "n${n}");
+    let b := match open (n + 1) with
+      | ok f  -> cons (some f, cons (none, nil))
+      | err _ -> nil;
+    2
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> turn (n - 1) (sum + once n)
+
+let main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> turn 30 0
