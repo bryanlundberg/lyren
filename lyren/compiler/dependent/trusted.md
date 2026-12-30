@@ -273,18 +273,18 @@ still gives E38 at x.
 
 ## Delayed unfolding
 
-When checking `f a b c`, the type of each argument must be known before
-the next one checks. If the value of `f` is a lambda with more lambdas
-inside it, its body can wait. [check.lyr](check.lyr) tells
-[calls.lyr](calls.lyr) when another argument follows. A prefix (92)
-keeps the preceding head, the argument and the next lambda. At the last
-input the checker opens the body once with all the bindings, by key.
-The original occurrence still names `f` and the type of this use.
+In `f a b c`, [check.lyr](check.lyr) checks each argument before the
+next one. For nested lambdas, [calls.lyr](calls.lyr) can keep the head,
+argument and next lambda in a prefix (92). [Implicit inference](implicits.lyr)
+already has the explicit argument that follows the inferred levels and
+values. It can extend the prefix until that argument, instantiating each
+domain in turn. At the last input the checker opens the body once with
+all bindings, by key. The occurrence still names `f` and the type of this use.
 
-An escaping partial application gets a normal value. A function argument
-can expose a new call in the body, so the checker reduces that step
-immediately. An implicit input, a computed head or a choice of clauses
-also needs the ordinary path. An opaque name has no lambda to open.
+Escaping partial applications get normal values. A function argument can
+expose a new call, so the checker reduces that step immediately. Named
+arguments, computed heads and choices of clauses also use the ordinary
+path. An opaque name has no lambda to open.
 
 An induction over [nested types](sums.md#nested-types) is a function of its methods too.
 Each of them stays in the induction that comes out, so its call leaves no record (32) and

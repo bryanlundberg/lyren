@@ -250,7 +250,7 @@ Without the comparison of the parameters case 143 fails only at the
 declaration of `nil`. Several checks refuse case 146.
 
 [Record mutations](../../../lyren/compiler/dependent/tests/cases.records.lyr) must exit 1
-with E38 at the [listed position](damaged.lyr) and LF. Controls 31, 38 and 50 give K.
+with E38 at the [listed offset](damaged.lyr) and LF. 31, 38, 50 and 51 give K.
 
 | Byte | Evidence |
 | --- | --- |
@@ -293,16 +293,16 @@ with E38 at the [listed position](damaged.lyr) and LF. Controls 31, 38 and 50 gi
 | 45–46 | Change `p.1` to `p.2` on a neutral pair, or replace it with `(0, true).2` |
 | 47 | Use `(true, false)` as the domain of a function and its signature after deriving the pair's type |
 | 48–50 | In `t -> t`, put the shared type in the key's usage or first field, or leave both intact |
+| 51 | Keep the inferred level and type of the identity applied to true |
+| 52–54 | Supply true for its level, u32 for its type or false for its result |
 
-Case 0 starts from a rule `p k -> q k` for each k and a proof of `p k` for one k.
-It makes a new key for k and stores it in the older application `p k`.
-Substitution leaves a term alone that is older than the key it replaces, so the
-rule at 0 would still ask for `p k`. The kernel turns this shortcut off when it
-finds a term with a newer part. Without that the case gives K.
+Case 0 gives the k in `p k` a newer key. Substitution skips terms older
+than the key, so applying the rule `p k -> q k` at 0 would still ask for
+`p k`. The kernel disables this shortcut for terms with newer parts.
+Without this check the case gives K.
 
-Cases 32 and 33 give K if the kernel takes the type of an opaque definition that
-it has not verified yet, and cases 34 and 36 if it never verifies one. Case 37 gives K
-if a mark from before the check counts.
+Cases 32 and 33 give K if the kernel trusts opaque types too early, 34 and
+36 if it skips verification, and 37 if it trusts a mark from a previous check.
 
 The sums of cases 1 and 2 have no constructor of their own. Both cases give K if
 only the constructors of a sum have its family checked, and case 2 if a pair

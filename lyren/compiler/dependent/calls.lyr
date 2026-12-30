@@ -1,7 +1,6 @@
-// A transparent call can have more explicit inputs already on the way.
-// Save them until there is a use for the body. Only the call head in
-// check.lyr may hold such a prefix (92). A prefix holds its previous
-// head, an argument and the next lambda of the original clause.
+// Delay opening a transparent call while more arguments are on the way.
+// Only the head of a call in check.lyr or implicits.lyr may hold a prefix
+// (92). It holds its previous head, an argument and the next lambda.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -12,7 +11,7 @@ let env.package.dependent.nested_inductions.(keep_marks, takes_method)
 let env.package.dependent.substitution
 let env.package.dependent.trust
 let env.package.dependent.ledger
-let env.package.dependent.terms.(inserted_locals, typed)
+let env.package.dependent.terms.(implicit_input, inserted_locals, typed)
 
 let {super} supplied : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b env fn value more -> (
@@ -20,8 +19,8 @@ let {super} supplied : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     let head   := first b fn;
     match tag_of b head with
       | _ when takes_method b (clause b head) -> with_method b head value result more
-      | 12 -> reduce_call b env head value result more
-      | 92 -> reduce_call b env head value result more
+      | 12 -> reduce_call b env fn value result more
+      | 92 -> reduce_call b env fn value result more
       | _  -> (
         let term := substitution.apply b head value;
         let _    := ledger.application b value term;
@@ -53,19 +52,29 @@ let with_method : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 
 // Stop at a function argument. Substituting it can reveal another
 // redex, so compute it before accepting more inputs and keep the
-// resource boundary of higher-order calls. Stop at implicit inputs,
-// computed heads and partial applications that escape as well.
+// resource boundary of higher-order calls. Stop at computed heads and
+// partial applications that escape as well.
 let reduce_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b env head arg result more -> (
+  | b env fn arg result more -> (
+    let head := first b fn;
     let body := third b (clause b head);
     match tag_of b body with
       | _ when tag_of b arg = 12 -> finish b env head arg result body
-      | 12 when more -> match tag_of b result with
-        | 11 when arena.braces b (first b result) = 0 ->
-          typed b (node b 92 0 head arg body) result
-        | _ -> finish b env head arg result body
+      | 12 when more -> match follows b (second b fn) result with
+        | true  -> typed b (node b 92 0 head arg body) result
+        | false -> finish b env head arg result body
       | _            -> finish b env head arg result body
   )
+
+// At an inferred input, filled_call already holds the explicit argument
+// that follows the whole group. At a written input only another plain
+// argument can extend the prefix.
+let follows : bytes -> u32 -> u32 -> bool :=
+  | b ty result -> match implicit_input b ty with
+    | true  -> true
+    | false -> match tag_of b result with
+      | 11 -> arena.braces b (first b result) = 0
+      | _  -> false
 
 let clause : bytes -> u32 -> u32 :=
   | b head -> match tag_of b head with
