@@ -78,11 +78,13 @@ Each case changes one thing next to a scenario row.
 | [nesting_within](cases/nesting_within.lyr) | nesting | Four nested checks whose calls stand three operators deep are accepted. |
 | [nesting_deep](cases/nesting_deep.lyr) | nesting_within | Six whose calls stand four deep pass `limit depth` in the first reading, without a native trap, and are accepted in the second. |
 | [nesting_hidden](cases/nesting_hidden.lyr) | nesting | Seventeen that each give a local the name of the next one, which its value calls, are accepted. |
-| [ring](cases/ring.lyr) | nesting | Seventeen that call one another in a ring end with `limit nesting` in both readings. |
+| [ring](cases/ring.lyr) | nesting | Seventeen that call one another in a ring end with `limit nesting` in both readings. In a [third one](../../../lyren/elaborate/limits.md#a-third-reading) each waits for its check, and the ring is accepted. |
+| [ring_bound](cases/ring_bound.lyr) | ring | Where each signature binds a type parameter none of them waits, so the third reading ends with `limit nesting` too. |
+| [ring_wrong](cases/ring_wrong.lyr) | ring | The ninth gives a text where its signature says `u32`. A function that waited is still checked against its signature. |
 | [ring_local](cases/ring_local.lyr) | ring | A local of the last one with the name of the first makes no ring, and neither does a field with that of the second. |
 | [ring_inner](cases/ring_inner.lyr) | ring_local | A callee with a local of the same name leaves the local of its caller in place. |
 | [ring_constructor](cases/ring_constructor.lyr) | ring_local | An input and a local with the names of constructors are no uses of their sum, which leads back to the first function. |
-| [ring_deep](cases/ring_deep.lyr) | sums_deep | A ring of five whose calls stand eight sums deep ends with `limit depth`. |
+| [ring_deep](cases/ring_deep.lyr) | sums_deep | A ring of five whose calls stand eight sums deep ends both readings with `limit depth` and is accepted in the third. |
 | [bindings_within](cases/bindings_within.lyr) | bindings_past | 250 bindings by pattern in a row are accepted, since a run of them nests nothing. |
 | [bindings_past](cases/bindings_past.lyr) | bindings_within | 300 bind more names than the checker keeps: `limit bindings`, where it said unsupported `expression`. |
 | [questions_within](cases/questions_within.lyr) | questions_past | 1,024 calls of a generic function that waits each ask the end of `main` whether what they give may cross, and all are answered. |

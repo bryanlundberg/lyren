@@ -10,7 +10,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
 | `depth` | room for 24 more calls in a filter, and 48 levels of a type or a parameter summary |
 | `snapshots` | 4,096 bytes for branches and [loops](updates.md#loop-headers). A loop adds 28 bytes and two rows of one byte per name to the two rows of a match. Each saved state has a two-byte field mask in a parallel table. Loop arm binding-type deferral keeps 32 active bind rows and 64 deferred exit rows, pinning live writes into the header if either fills. |
-| `nesting` | 16 declarations checked within one another, also in a [second reading](#a-second-reading) |
+| `nesting` | 16 declarations checked within one another, also in a [second](#a-second-reading) and a [third reading](#a-third-reading) |
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
 | `resolutions` | 256 `default` calls in a unit |
 | `references` | 65,520 slots in the [group filter](recursion.md), one per possible tree node |
@@ -62,12 +62,12 @@ assumption. A change of order starts row inference again.
 
 S0 keeps allocations until the filter exits. The 7 MiB include 65,536 bytes
 for frames, 2,842,956 for the tree and spellings, 1,833,716 for the checker
-and at most 335,832 for the callee walk. Each pass clears the walk's header
+and at most 335,836 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 1,852,392 bytes for the image tags and spare room.
+`limit types`. This leaves 1,852,388 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands
@@ -88,9 +88,34 @@ the proof, see [proof_read_twice](../../tests/soundness/numbers/proof_read_twice
 
 Declarations that lead to one another form a group, and none of them can come before all
 others. So the first one that is reached is checked first and nests the checks of the
-others. A ring of 17 functions still ends with `limit nesting`, see
-[ring](../../tests/compiler/guards/cases/ring.lyr). In `lyr check` the group filter
-stops it before that, with `limit calls`.
+others. A ring of 14 small functions ends with `limit depth` in this reading too, and one
+of 17 with `limit nesting`.
+
+## A third reading
+
+A unit that ends the second reading with `limit nesting` or `limit depth` is read a third
+time, in the same order. This time the members of a group wait
+([#7636](https://github.com/ubugeeei-prod/lyren/issues/7636)): a use of a member whose
+check has not started takes its signature and leaves the body for later, and
+[callees.lyr](callees.lyr) starts the check of each member outside of all others. So a
+group nests nothing, whatever its size, and [ring](../../tests/compiler/guards/cases/ring.lyr)
+is accepted. The other two readings are as before, so a unit that either of them
+accepts gets the same answer as it did.
+
+Such a use is what a recursive use in the body of the function itself is, which also sees
+the signature alone. The member is one that its group has used, with all that this asks
+of it: a signature that gives a new arena is unsupported `region` there, and one that
+gives a function to run a limited number of times unsupported `recursion`.
+
+A group waits if each member is a function of the unit with a signature. A group with
+any other member, as a function whose clause writes its types, a value or a type, is
+checked as in the second reading, since such a member needs its uses inside the check of
+the first one. Not yet: a member whose signature binds a name, a type parameter as in
+`{a : type} -> a -> a` or a region as in `ref {s} t`, does not wait. Its body needs that
+name in scope, so its check reads the signature again and would give the function
+another type than its uses took. It is checked at its first use, inside its user, so
+[a ring of 17 of them](../../tests/compiler/guards/cases/ring_bound.lyr) still ends with
+`limit nesting`.
 
 ## Other walks
 

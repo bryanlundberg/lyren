@@ -457,10 +457,11 @@ let check_signature : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // scope floor above every local of the declaration that uses it. Its
 // written signature, if any, stands for it while its check runs, and
 // word 76 counts it from its first recursive use until that check ends.
-// The regions that it names end there too.
+// The regions that it names end there too. A member of a group that waited goes on
+// with the signature that its uses took, see takes_signature.
 let check_fresh : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (
-    let _                := set_declaration e index 1 0 0;
+    let _                := start_check e index;
     let floor            := scope_floor e;
     let bindings         := binding_count e;
     let saved_guard      := guard_floor e;
@@ -481,8 +482,7 @@ let check_fresh : bytes -> bytes -> u32 -> u32 :=
     let _                := store_word e 24 outside_guard;
     let _                := store_word e 64 saved_top;
     let _                := clear_words e 120 128;
-    let written          := written_type b e index;
-    let _                := set_declaration e index 1 (function_kind e index) written;
+    let written          := open_signature b e index;
     let (kind, found) := elaborate_awaiting b e index written;
     let ty := check_signature b e index kind found written |> entry_type b e index;
     let _  := settle_rows e ty saved_top (node_start b (declaration_name e index));
@@ -519,10 +519,14 @@ let first_function_type : bytes -> bytes -> u32 -> u32 :=
   | b e index -> match declaration_state e index with
     | 0 when node_kind b (declaration_value e index) = tree_clauses ->
       check_declaration b e index
+    | 4 -> check_declaration b e index
     | _ -> declaration_type e index
 
 // Check once on first use, with nested checks inside their caller.
-// State 1 marks a check in progress and 3 one that its group has used.
+// State 1 marks a check in progress and 3 one that its group has used. In a
+// third reading, see check_group, 4 marks a member of a group that waits for
+// its check and 6 one whose signature a use has taken. The check of each
+// starts outside of all others, where nothing nests.
 let check_declaration : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (
     let at     := node_start b (declaration_name e index);
@@ -547,6 +551,10 @@ let check_declaration : bytes -> bytes -> u32 -> u32 :=
           )
       )
       | 3 -> use_interface b e index
+      | 6 when 0 < nested -> declaration_type e index
+      | 4 when 0 < nested -> match takes_signature b e index with
+        | true  -> declaration_type e index
+        | false -> check_declaration b e index
       | _ when nested = elaborate_nesting_limit -> exhausted e limit_nesting at
       | _ when opposite (has_room e at)         -> 0
       | _ -> (

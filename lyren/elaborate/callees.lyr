@@ -5,6 +5,8 @@
 // nesting or, with larger functions, depth. Such a unit is read once more from the
 // start, and this time what a declaration names is checked before it. Then no check
 // nests another one, except within a group of declarations that refer to one another.
+// Where such a group still nests too deep, a third reading lets its members wait, see
+// check_group.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
@@ -116,6 +118,9 @@ let callee_room  := 73712
 
 let callee_size  := 335832
 
+// The word behind the walk, which is one in a reading that lets members wait.
+let callee_waits := callee_size
+
 // How to read a node: alone or with those behind it, and what its names are. A name in a
 // pattern may be a constructor, while a binding and an ascription always bind theirs.
 let read_uses     := 0
@@ -135,23 +140,36 @@ let callee_closed := 65535
 let callee_row : u32 -> u32 :=
   | index -> callee_rows + index * 10
 
-// Check a unit, see elaborate_unit, and again if its checks nest too deep.
+// Check a unit, see elaborate_unit, and again if its checks nest too deep. The second
+// reading has callees first, and the third one also lets the members of a group wait.
 let elaborate_nested : bytes -> bytes -> u32 -> u32 :=
   | b e root -> (
     let _     := store_word b 52 root;
     let found := check_rows b e root (alloc 0) 0;
-    let deep  := match verdict e = verdict_limit with
-      | false -> false
-      | true  -> match true with
-        | _ when verdict_detail e = limit_depth -> true
-        | _                                     -> verdict_detail e = limit_nesting;
-    match deep with
+    match nests_deep e with
       | false -> found
       | true  -> (
-        let _ := clear_words e traced_size recursive_size;
-        let _ := clear_reading b e;
-        check_rows b e root (alloc callee_size) 0
+        let walk  := alloc (callee_size + 4);
+        let again := read_again b e root walk 0;
+        match nests_deep e with
+          | false -> again
+          | true  -> read_again b e root walk 1
       )
+  )
+
+let nests_deep : bytes -> bool :=
+  | e -> match verdict e = verdict_limit with
+    | false -> false
+    | true  -> match true with
+      | _ when verdict_detail e = limit_depth -> true
+      | _                                     -> verdict_detail e = limit_nesting
+
+let read_again : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b e root walk waiting -> (
+    let _ := store_word walk callee_waits waiting;
+    let _ := clear_words e traced_size recursive_size;
+    let _ := clear_reading b e;
+    check_rows b e root walk 0
   )
 
 let check_callees : bytes -> bytes -> bytes -> u32 :=
@@ -262,15 +280,18 @@ let read_callee_names : bytes -> bytes -> bytes -> u32 :=
             let row   := callee_row index;
             let low   := load_half w (row + 2);
             let above := load_half w (row + 4);
+            let last  := load_word w 8 - 1;
             let _     := store_word w 12 above;
             let same  := low = load_half w row;
             let _     := match same with
               | false -> lead_back w above low
               | true  -> close_callees w index;
             match true with
-              | _ when opposite same      -> 0
-              | _ when elaborate_failed e -> 0
-              | _                         -> check_declaration b e index
+              | _ when opposite same                -> 0
+              | _ when elaborate_failed e           -> 0
+              | _ when last = index                 -> check_declaration b e index
+              | _ when load_word w callee_waits = 0 -> check_declaration b e index
+              | _                                   -> check_group b e w last index
           )
           | _ when opposite (entry < callee_scope) ->
             close_scope w (entry - callee_scope)
@@ -403,3 +424,126 @@ let close_callees : bytes -> u32 -> u32 :=
       | true  -> 0
       | false -> close_callees w first
   )
+
+// The members of a group that closed, from the last one reached down to the first. In
+// the third reading, where each of them may wait, each gets state 4. Its check starts
+// here and not at its first use, so the checks of the group no longer nest. Such a use
+// takes the signature as a use in the body of the function itself does, see
+// takes_signature. Word 76 counts the group throughout, since each member leads back to
+// itself. Any other group is checked as in the second reading: a member without a
+// signature needs its uses inside the check of the first one, see interfaces.lyr.
+let check_group : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w last first -> match all_wait b e w last first with
+    | false -> check_declaration b e first
+    | true  -> (
+      let _ := await_members e w last first;
+      let _ := store_word e 76 (load_word e 76 + 1);
+      let _ := check_members b e w last first;
+      store_word e 76 (load_word e 76 - 1)
+    )
+
+let all_wait : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e w index first -> match true with
+    | _ when opposite (may_wait b e index) -> false
+    | _ when index = first                 -> true
+    | _ -> all_wait b e w (load_half w (callee_row index + 6) - 1) first
+
+let await_members : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e w index first -> (
+    let _ := put (e, declaration_row index + 12, 4);
+    match index = first with
+      | true  -> 0
+      | false -> await_members e w (load_half w (callee_row index + 6) - 1) first
+  )
+
+let check_members : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w index first -> (
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> check_declaration b e index;
+    match index = first with
+      | true  -> 0
+      | false -> check_members b e w (load_half w (callee_row index + 6) - 1) first
+  )
+
+// Only a function of the unit with a signature waits: the forms that
+// elaborate_declaration reads before a set of clauses do not.
+let may_wait : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
+    let name  := declaration_name  e index;
+    let value := declaration_value e index;
+    match true with
+      | _ when 0 < declaration_state e index               -> false
+      | _ when declaration_kind e index = kind_constructor -> false
+      | _ when node_is_not b value tree_clauses            -> false
+      | _ when declaration_signature b name = 0            -> false
+      | _ when declares_primitive b name -> false
+      | _ when 0 < named_entries b name  -> false
+      | _ when 0 < declared_sort b name  -> false
+      | _ when foreign_body b e value    -> false
+      | _ when foreign_match b e value   -> false
+      | _ when 0 < declared_sum b value  -> false
+      | _                                -> family_elements b value = 0
+  )
+
+// The first use of a member that waits reads its signature in a scope of its own, as
+// check_fresh does, and the member has state 6 from then on. Its check reads no second
+// one: it goes on with this type, so what the check tells of it reaches every use. That
+// needs a signature which binds nothing, neither a type parameter nor a region, since
+// the body would have no such name in scope. A member with any other signature is
+// checked at this use, inside its user, as before.
+let takes_signature : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
+    let floor      := scope_floor e;
+    let bindings   := binding_count e;
+    let guard      := guard_floor e;
+    let parameters := load_word e 120;
+    let introduces := load_word e 124;
+    let storing    := load_word e 104;
+    let _          := store_word e 20  bindings;
+    let _          := store_word e 24  outside_guard;
+    let _          := store_word e 104 0;
+    let _          := clear_words e 120 128;
+    let side       := turn_side e gives_side;
+    let written    := written_type b e index;
+    let plain      := match true with
+      | _ when elaborate_failed e -> false
+      | _ when written = 0        -> false
+      | _ when opposite (binding_count e = bindings) -> false
+      | _                                            -> load_word e 120 = 0;
+    let _ := match plain with
+      | true  -> set_declaration e index 6 (function_kind e index) written
+      | false -> put (e, declaration_row index + 12, 0);
+    let _ := leave_input e side;
+    let _ := pop_bindings b e bindings;
+    let _ := store_word e 20  floor;
+    let _ := store_word e 24  guard;
+    let _ := store_word e 104 storing;
+    let _ := store_word e 120 parameters;
+    let _ := store_word e 124 introduces;
+    plain
+  )
+
+// A check starts without a type, unless a use took the signature.
+let start_check : bytes -> u32 -> u32 :=
+  | e index -> match declaration_state e index with
+    | 6 -> 0
+    | _ -> set_declaration e index 1 0 0
+
+// The signature of the declaration whose check starts, which stands for it from here
+// on. A member whose signature a use took is one that its group has used, state 3, so
+// what holds for a use in its own body holds for those uses, see close_signature and
+// state_arenas.
+let open_signature : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match declaration_state e index with
+    | 6 -> (
+      let taken := declaration_type e index;
+      let _     := set_declaration e index 3 (function_kind e index) taken;
+      let _     := store_word e 76 (load_word e 76 + 1);
+      taken
+    )
+    | _ -> (
+      let written := written_type b e index;
+      let _       := set_declaration e index 1 (function_kind e index) written;
+      written
+    )

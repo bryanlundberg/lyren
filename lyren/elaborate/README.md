@@ -181,7 +181,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six step
     its body leaves open.
 35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on,
     and [callees.lyr](callees.lyr) once more in
-    [another order](limits.md#a-second-reading) if they nest too deep.
+    [another order](limits.md#a-second-reading) if they nest too deep, and then
+    [with the members of a group waiting](limits.md#a-third-reading).
 36. [records.lyr](records.lyr) checks record declarations with field
     initializers, records by label, projections and what `default` runs.
     [record_literals.lyr](record_literals.lyr) constructs one from
