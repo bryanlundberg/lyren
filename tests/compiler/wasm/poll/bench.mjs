@@ -26,7 +26,7 @@ async function build(source, mode) {
   const wasm = readFileSync(path + '.wasm')
   const { run } = await import(pathToFileURL(path + '.js'))
   sizes(name, path, mode, wasm)
-  return { run, wasm, mode }
+  return { run, wasm, mode, name }
 }
 
 function sizes(name, path, mode, wasm) {
@@ -39,12 +39,11 @@ function sizes(name, path, mode, wasm) {
 async function previous(prefix, guest, hosts) {
   const files = [hosts ? '.wasm' : '.js', '.d.ts']
   if (guest.mode === 'workers') files.push('.worker.js')
-  const path = dir + '/heartbeat-' + guest.mode
   for (const ext of files) {
-    assert.deepEqual(readFileSync(prefix + ext), readFileSync(path + ext))
+    assert.deepEqual(readFileSync(prefix + ext), readFileSync(dir + '/' + guest.name + ext))
   }
   const wasm = hosts ? guest.wasm : readFileSync(prefix + '.wasm')
-  sizes('heartbeat-' + guest.mode + '-previous', prefix, guest.mode, wasm)
+  sizes(guest.name + '-previous', prefix, guest.mode, wasm)
   const { run } = hosts ? await import(pathToFileURL(prefix + '.js')) : guest
   return { ...guest, wasm, run }
 }
@@ -58,6 +57,12 @@ async function sample({ guest, count, workers, limit, task }) {
     options.imports = { next_frame(n) {
       calls++
       return Number(n + 1 < count)
+    } }
+  }
+  if (task === 'text') {
+    options.imports = { next_frame(n) {
+      calls++
+      return n % 2 ? 'Ω🍏' : '日'
     } }
   }
   if (task === 'callbacks' || task === 'timers') {
@@ -88,6 +93,9 @@ async function sample({ guest, count, workers, limit, task }) {
     const ms = performance.now() - begin
     if (task === 'mutex') {
       assert.equal(value, 'value ((31, 2, 3), (31, 5, 6))\n')
+    } else if (task === 'text') {
+      assert.equal(calls, count)
+      assert.equal(value, 'value "Ω🍏"\n')
     } else if (task === 'batch') {
       assert.equal(calls, count)
       assert.equal(peak, 3)
@@ -142,11 +150,22 @@ try {
   const poll = await build('heartbeat', 'poll')
   const parent = await build('heartbeat', 'workers')
   const pairs = []
+  const text = process.argv[2] === '--text'
   const hosts = process.argv[2] === '--hosts'
-  const [loop, worker, priorStack] = process.argv.slice(hosts ? 3 : 2)
-  if (hosts && !loop) throw new Error('Expected a previous poll build after --hosts')
+  const [loop, worker, priorStack] = process.argv.slice(hosts || text ? 3 : 2)
+  if ((hosts || text) && !loop) {
+    throw new Error('Expected a previous poll build after ' + process.argv[2])
+  }
+  const texts = []
   for (const [prefix, guest] of [[loop, poll], [worker, parent]]) {
+    const strings = await build('text', guest.mode)
+    const limit = guest.mode === 'workers' ? 1 : undefined
+    texts.push({ guest: strings, task: 'text', count: 10000, workers: 0, limit })
     if (!prefix) continue
+    if (text) {
+      pairs.push([await previous(prefix, strings, true), strings, [['text', 10000]]])
+      continue
+    }
     const baseline = await previous(prefix, guest, hosts)
     pairs.push([baseline, guest])
     if (hosts) {
@@ -185,6 +204,7 @@ try {
     if (stack) cases.push({ ...controls, guest: stack })
     await compare(cases)
   }
+  await compare(texts)
   for (const count of [1, 16]) {
     await compare([0, 1].map(limit =>
       ({ guest: scopes, task: 'scopes', count, limit, workers: limit })))

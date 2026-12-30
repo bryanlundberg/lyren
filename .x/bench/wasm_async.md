@@ -217,6 +217,40 @@ slower. No child started. Counts for the ready Promise control
 reproduced all counts. Each parent script grew by 375 bytes. Wasm,
 declarations, the child script and JSPI matched byte for byte.
 
+### UTF-8 replies
+
+Each poll host keeps one spare buffer per run. A reply owns its bytes
+until the guest releases it, so two ready replies cannot overwrite each
+other. The [tests](../../tests/compiler/wasm/poll/imports.mjs) cover
+overlap, shorter writes, empty strings and the 16 KiB reply limit.
+
+Follow the [build recipe](#promise-imports-through-coda) with `9c38a1b54d`
+as the trusted prior checkout. Use the current [text loop](../../tests/compiler/wasm/poll/text.lyr)
+in both builds. Set `src=$PWD/tests/compiler/wasm/poll/text.lyr` before
+changing directories, omit the assignment inside the subshell and replace
+the last command with the following.
+
+```bash
+echo '{"type":"module"}' > "$old/package.json"
+node tests/compiler/wasm/poll/bench.mjs --text "$old/loop" "$old/parent"
+```
+
+The `text` rows time 10,000 synchronous replies alternating between
+`日` and `Ω🍏`. These are three paired runs on the [same platform](#callbacks).
+The first Worker parent pair had a wide spread, with both upper quartiles
+above 120 ms. No child started.
+
+| Host | Previous medians (ms) | Updated medians (ms) |
+| --- | ---: | ---: |
+| Poll | 21.422, 21.178, 21.453 | 21.221, 20.330, 20.188 |
+| Worker parent | 34.942, 25.430, 24.993 | 29.103, 23.961, 23.854 |
+
+In a separate run, counting distinct buffers returned by `TextEncoder.encode`
+or passed to `encodeInto` gave 10,000 before and two after in each host
+on both Node 24 and 26. The second input needs a larger buffer. Each JS
+host grew by 649 bytes. Wasm, declarations and the child script matched
+byte for byte.
+
 ### Waiting for the next reply
 
 When a poll waits for any reply with no timer and an empty queue, the

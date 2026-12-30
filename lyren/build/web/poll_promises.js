@@ -83,6 +83,27 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     return lastName
   }
 
+  let encoder, spareText
+  function storeData(job, kind, value) {
+    if (value.length > maxReplyBytes) return false
+    if (kind === 2) {
+      job.data = new Uint8Array(value)
+      job.status = job.data.length
+      return true
+    }
+    // A text reply owns its bytes until release. Keep one spare per run.
+    // A UTF-16 code unit needs at most three UTF-8 bytes.
+    encoder ??= new TextEncoder()
+    const size = Math.min(maxReplyBytes, value.length * 3)
+    if (!spareText || spareText.length < size) spareText = new Uint8Array(size)
+    const { read, written } = encoder.encodeInto(value, spareText)
+    if (read !== value.length) return false
+    job.data = spareText
+    spareText = undefined
+    job.status = written
+    return true
+  }
+
   // The result tag is part of the call. Only result t u32 accepts an errno.
   function complete(job, value) {
     const errno = job.kind < 10 ? value?.errno : undefined
@@ -94,15 +115,9 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     job.status = 0
     if ((kind === 2 && isByteArray(value)) ||
         (kind === 3 && typeof value === 'string')) {
-      const data = kind === 2 || value.length > maxReplyBytes
-        ? value : new TextEncoder().encode(value)
-      if (data.length > maxReplyBytes) {
-        if (job.kind >= 10) throw new RangeError(job.name + ' returned too much data')
-        job.status = -27
-      } else {
-        job.data = kind === 2 ? new Uint8Array(data) : data
-        job.status = data.length
-      }
+      if (storeData(job, kind, value)) return
+      if (job.kind >= 10) throw new RangeError(job.name + ' returned too much data')
+      job.status = -27
     } else if ((kind === 1 && value === (value >>> 0)) ||
                (kind === 6 && value === (value | 0))) {
       job.word = value
@@ -164,6 +179,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     const job = jobs.get(id)
     jobs.delete(id)
     if (job.target) job.target.finish = undefined
+    if (job.data && job.kind % 10 === 3) spareText = job.data
     // A consumed reply already left the queue when the guest selected it.
     if (job.consumed) return
     // Even a ready reply may have lost a race before the guest took it.
@@ -295,7 +311,10 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
         if ('error' in job) throw job.error
         return job.status
       }
-      case 19: return jobs.get(a).data[b]
+      case 19: {
+        const job = jobs.get(a)
+        return b < job.status ? job.data[b] : 0
+      }
       case 20: release(a); break
       case 24: return b === 1 ? jobs.get(a).high : jobs.get(a).word
       default: throw new Error('Unknown Lyren import operation ' + op)

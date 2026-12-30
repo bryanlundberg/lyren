@@ -65,6 +65,37 @@ let main :=
       assert.deepEqual(calls, ['read_b', 'second', 'third', 'fourth'])
     })
 
+    test(mode + ' keeps overlapping and shorter UTF-8 replies separate', async () => {
+      const name = mode + 'Text'
+      writeFileSync(file(name + '.lyr'), `let env.core.(
+  num.(u32), task.(async, future, join), text.(string),
+)
+
+let main :=
+  | () -> (
+    let (a, b) := (join (future (word 0), future (word 1))).await;
+    let c := word 2;
+    (a, b, c, word 3)
+  )
+
+let word : u32 -> string / async, io
+`)
+      build(file(name + '.lyr'), name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const wasm = bytes(name)
+      // The first buffer would fit the second reply if reused too early.
+      const words = ['a🍏b', '日本語', 'x', '']
+      const imports = { word: n => words[n] }
+      assert.equal(await run({ wasm, imports }), 'value ("a🍏b", "日本語", "x", "")\n')
+
+      // Leave all guest text storage available to the reply at the limit.
+      let full = '🍏'.repeat(4096)
+      const edge = () => run({ wasm, imports: { word: n => n === 2 ? full : '' } })
+      assert.equal(await edge(), `value ("", "", "${full}", "")\n`)
+      full += 'x'
+      await assert.rejects(edge(), /word returned too much data/)
+    })
+
     test(mode + ' resumes simultaneous replies in settlement order', async t => {
       const name = mode + 'Replies'
       writeFileSync(file(name + '.lyr'), `let env.core.(
@@ -233,6 +264,8 @@ let sample : f32 -> f64 -> f64 / async, io
     imports.fetch_text = () => ({ errno: 404 })
     assert.equal(await start(imports), 'value (err 404, 13)\n')
     imports.fetch_text = () => 'a'.repeat(16385)
+    assert.equal(await start(imports), 'value (err 27, 13)\n')
+    imports.fetch_text = () => '🍏'.repeat(4096) + 'x'
     assert.equal(await start(imports), 'value (err 27, 13)\n')
     imports.fetch_text = () => 'ok'
     for (const invalid of [-1, 0x100000000, 1.5, true, { errno: 2 }]) {
