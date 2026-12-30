@@ -43,19 +43,25 @@ let lex_tail : bytes -> u32 -> u32 -> u32 :=
     | _ when 63 < source_byte b (i + 3) - 128 -> i
     | _                                       -> i + 4
 
-// The scalar value of a valid sequence from start to end.
+// Decode a validated two-, three- or four-byte sequence. The lexer
+// also calls this with an empty span on malformed input, and the editor
+// can pass a one-byte error token. Keep the old lead value in both
+// cases without reading a continuation byte.
 let lex_scalar : bytes -> u32 -> u32 -> u32 :=
   | b start end -> (
-    let lead := source_byte b start;
-    let bits := match end - start with
-      | 2 -> lead - 192
-      | 3 -> lead - 224
-      | _ -> lead - 240;
-    lex_continue b (start + 1) end bits
+    let lead  := source_byte b start;
+    let width := end - start;
+    match true with
+      | _ when 2 < width - 2 -> lead - 240
+      | _ -> (
+        let tail := source_byte b (start + 1) - 128;
+        match width with
+          | 2 -> (lead - 192) * 64 + tail
+          | 3 -> ((lead - 224) * 64 + tail) * 64 + source_byte b (start + 2) - 128
+          | _ -> (
+            let head := (lead - 240) * 64 + tail;
+            let body := head * 64 + source_byte b (start + 2) - 128;
+            body * 64 + source_byte b (start + 3) - 128
+          )
+      )
   )
-
-let lex_continue : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end value -> match i with
-    | _ when i < end ->
-      lex_continue b (i + 1) end (value * 64 + (source_byte b i - 128))
-    | _              -> value
