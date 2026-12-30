@@ -110,12 +110,19 @@ Exported [entries](entry.lyr) have signature `uint32_t name(const uint64_t *inpu
 | `1` | Trapped |
 | `2` | Out of stack room (256 KiB limit; interpreter reports `inconclusive room`, not a trap) |
 
-Standard entries save `x29` for trap unwinding and every modified pair in `x19`–`x28` (programs save all pairs). [Integer leaf direct entries](../../../tests/compiler/coda/machine/README.md#direct-entries) use `x16` and inline 7 ops (+1 per paired load, or 64 when [exports.lyr](exports.lyr) keeps only entries); masked `i32` inputs can use a 2-register [lookup](lookups.lyr).
+Standard entries save `x29` for trap unwinding and every modified pair in `x19`–`x28` (programs save all pairs). [Integer leaf direct entries](../../../tests/compiler/coda/machine/README.md#direct-entries) inline 7 ops plus one per paired load, or 64 when [exports.lyr](exports.lyr) keeps only entries. Masked `i32` inputs can use a 2-register [lookup](lookups.lyr).
+
+[Direct entries](entry.lyr) keep the C pointers in `x0` and `x1`.
+Rename the private body's first two registers to `x15` and `x16` in
+the loads, copied instructions and result store. Reject an original
+use of either scratch register. Only register fields move, including
+the accumulator of a multiply-add. Finish loading all inputs before
+writing the result so overlapping slots work.
 
 Once the inputs have been loaded, a copied low-mask product may use
 `x17` for `lsl tmp, x, #k` immediately followed by `sub d, tmp, x`.
 Both instructions count against the limit. They must agree on width and
-source, and neither may touch the result pointer in `x16`.
+source, and neither may use an original `x15` or `x16`.
 
 ## Object file
 

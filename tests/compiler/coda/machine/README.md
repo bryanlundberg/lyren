@@ -89,7 +89,7 @@ Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AA
 
 ### Direct entries
 
-[entry_words.coda](../graph/modules/entry_words.coda) checks [entry.lyr](../../../../coda/arch/aarch64/entry.lyr) and [encoder.lyr](../../../../coda/arch/aarch64/encoder.lyr). An ordinary integer entry needs `≥ 11` instructions + 1 load/arg; a direct entry uses `4` + loads + copied operations for frameless register-integer functions (saving result pointer in `x16`, loading last arg back to `x0`, pairing adjacent `i64` slots). [entries.txt](entries.txt) breaks inline copies for `echo`, `six`, `seven`, `scaled`, and `paired` (8 ops via paired load), while `eight`, `nine`, `far` (PC-relative literal), `checked` (trap branch), and `forward` (tail jump to `six`) keep ordinary entries; `woven` ([objects.txt](objects.txt)) pairs around an `i32` whose upper half must clear.
+[entry_words.coda](../graph/modules/entry_words.coda) checks [entry.lyr](../../../../coda/arch/aarch64/entry.lyr) and [encoder.lyr](../../../../coda/arch/aarch64/encoder.lyr). An ordinary integer entry needs at least 11 instructions plus one load per argument. A direct entry uses 3 plus loads and copied operations. [entries.txt](entries.txt) breaks inline copies for `echo`, `six`, `seven`, `scaled`, and `paired` (8 ops via paired load), while `eight`, `nine`, `far` (PC-relative literal), `checked` (trap branch), and `forward` (tail jump to `six`) keep ordinary entries. `woven` ([objects.txt](objects.txt)) pairs around an `i32` whose upper half must clear.
 
 [packed_entries.coda](../graph/modules/packed_entries.coda) tests modules where every export has `≤ 64` register operations and no relocations (built behind code and moved over it; falls back if any export fails or space lacks; tests reordered exports including 0-arg, `pairs` 8 ops, and word-0 corruption).
 
@@ -100,7 +100,13 @@ Six [edits](entries.txt) probe stack operands, a read or write of x16 and a cond
 `short_masks` fits three shift/subtract pairs and an add in seven words.
 `long_masks` needs eight and keeps a call. `wide_mask` shifts by 32.
 Four more edits use the same `below` test to reject pairs that read or
-write the result pointer, mix widths or disagree on the source.
+write the reserved register, mix widths or disagree on the source.
+
+[entry_fields.coda](../graph/modules/entry_fields.coda) checks `movk`,
+`ror`, `ubfx`, logical and add immediates, and a pair starting at
+argument 1. Six `rename_` edits stop at the start of `below` only for
+the expected encodings of `madd`, `ror` and `movk` or a refusal of
+`x15` or `x16` in each source position. The probe returns 5 on success.
 
 [shift_products.coda](../graph/modules/shift_products.coda) fits seven
 products in a direct entry. `short_masks` and `long_masks` use 63 in

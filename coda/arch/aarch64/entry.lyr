@@ -9,7 +9,7 @@
 // vector.
 //
 // The ordinary entry keeps x29 on its frame, see frame.lyr. Word 12 holds
-// the result pointer. An integer leaf can keep it in x16 instead.
+// the result pointer. A direct integer entry keeps it in x1.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -66,8 +66,8 @@ let answer : bytes -> u32 -> u32 -> u32 :=
 
 // A mixed module keeps the internal function. Its ordinary entry
 // needs at least eleven instructions plus one load per argument.
-// A direct entry needs four plus the loads and the copied body.
-// Each paired load leaves room for one more instruction.
+// A direct entry needs three plus the loads and the copied body.
+// Keep it strictly smaller. Each pair saves another load.
 let {pub} mixed := 0
 
 // Return the address of the return instruction if the whole entry
@@ -112,10 +112,9 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
           |> answer b 0
       )
       | _ -> (
-        let saved := encoder.move b 16 1 to;
-        let ready := arguments b list count saved;
+        let ready := arguments b list count 0 to;
         inline_words b start end ready
-          |> encoder.store b 0 16 0
+          |> encoder.store b 15 1 0
           |> encoder.literal b 0 0 0
           |> encoder.return b
       )
@@ -126,40 +125,71 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 let paired : bytes -> u32 -> u32 -> bool :=
   | b list left -> match 1 < left with
     | false -> false
-    | true  -> cells.load4 b (list + 2 * (left - 1)) = 65537
+    | true  -> cells.load4 b (list + 2) = 65537
 
 // Check the signature and count pairs in the same order as emission.
 let pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b list left n -> match left with
     | 0 -> n
-    | _ when paired b list left                 -> pairs b list (left - 2) (n + 1)
-    | _ when cells.load b (list + 2 * left) < 2 -> pairs b list (left - 1) n
-    | _                                         -> 65535
+    | _ when paired b list left          -> pairs b (list + 4) (left - 2) (n + 1)
+    | _ when cells.load b (list + 2) < 2 -> pairs b (list + 2) (left - 1) n
+    | _                                  -> 65535
 
-// All arguments are integers passed in x0..x14. Load the last ones
-// first, so x0 remains the input pointer until the final load.
-// Neither load writes back the address. Read every input before the
-// result store, even when the caller uses the same slots for both.
-let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b list left to -> match left with
+// Keep both C pointers in place. The private body's x0 and x1
+// become x15 and x16. Load in argument order and finish all loads
+// before storing the result, including when the slots overlap.
+let target : u32 -> u32 :=
+  | k -> match k < 2 with
+    | true  -> 15 + k
+    | false -> k
+
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b list left k to -> match left with
     | 0 -> to
-    | _ when paired b list left -> (
-      let k := left - 2;
-      encoder.load_two b k (k + 1) 0 k to |> arguments b list k
-    )
-    | _ -> (
-      let k    := left - 1;
-      let type := cells.load b (list + 2 * left);
-      fetch b k 0 k type to |> arguments b list k
-    )
+    | _ when paired b list left ->
+      encoder.load_two b (target k) (target (k + 1)) 0 k to
+        |> arguments b (list + 4) (left - 2) (k + 2)
+    | _ ->
+      fetch b (target k) 0 k (cells.load b (list + 2)) to
+        |> arguments b (list + 2) (left - 1) (k + 1)
+
+// Rename one five-bit register field. Reject any original use
+// of the two scratch registers. Zero propagates a refusal.
+let field : u32 -> u32 -> u32 :=
+  | unit w -> match w / unit % 32 with
+    | _ when w = 0 -> 0
+    | 15           -> 0
+    | 16           -> 0
+    | r            -> w + unit * (target r - r)
+
+// Only for the groups accepted by encoder.register_operation and
+// encoder.low_product. Preserve all immediates. Bit 23 distinguishes
+// wide moves from logical immediates and extract from bit fields.
+let renamed : u32 -> u32 :=
+  | w -> (
+    let d := field 1  w;
+    let x := field 32 d;
+    match w / 16777216 % 32 with
+      | 10 -> field 65536 x
+      | 11 -> field 65536 x
+      | 17 -> x
+      | 18 when w / 8388608 % 2 = 1 -> d
+      | 18 -> x
+      | 19 when w / 8388608 % 2 = 0 -> x
+      | 19 -> field 65536 x
+      | 26 -> field 65536 x
+      | 27 -> field 1024 x |> field 65536
+      | _  -> 0
+  )
 
 // Stop at the return and reject every branch, memory access and
-// instruction that could touch x16, the stack or a saved register.
+// instruction that could touch the scratch pair, stack or saved registers.
 let body : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop left -> match true with
     | _ when at < stop -> match cells.load4 b at with
       | w when w = encoder.return_word -> at
       | _ when left = 0                -> 0
+      | w when renamed w = 0           -> 0
       | w when encoder.register_operation w -> body b (at + 4) stop (left - 1)
       // x17 is free after argument loads. Accept its definition
       // and use together, charging both words against the copy limit.
@@ -176,7 +206,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 :=
 let inline_words : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at end to -> match at with
     | _ when at = end -> to
-    | _ -> encoder.word b (cells.load4 b at) to |> inline_words b (at + 4) end
+    | _ -> encoder.word b (renamed (cells.load4 b at)) to |> inline_words b (at + 4) end
 
 let take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b list k count to -> match k with
