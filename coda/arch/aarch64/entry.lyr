@@ -8,9 +8,9 @@
 // is its bits. The caller gets back how it rounds floats. No such function takes or gives a
 // vector.
 //
-// The entry keeps x29 on its frame, see frame.lyr. Word 12 has the place for the
-// results.
-let env.core.bool.(false, true)
+// The ordinary entry keeps x29 on its frame, see frame.lyr. Word 12 holds
+// the result pointer. A short integer leaf can keep it in x16 instead.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -69,17 +69,68 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b f to -> (
     let list    := names.code b f |> code.inputs  b;
     let results := names.code b f |> code.results b;
-    frame.open b frame.changed to
-      |> encoder.store b 1 29 place
-      |> encoder.sub_pages b 16 encoder.stack 64
-      |> encoder.store b 16 29 frame.limit
-      |> encoder.move b inputs 0
-      |> take b list 0 (cells.load b list)
-      |> jumps.to_function b branches.call f
-      |> encoder.load b 16 29 place
-      |> give b results 0 (cells.load b results)
-      |> answer b 0
+    let count   := cells.load b list;
+    let start   := jumps.function_place b f;
+    let end     := match true with
+      | _ when start = 0            -> 0
+      | _ when 0 < names.frame b f  -> 0
+      | _ when bank.passing < count -> 0
+      | _ when cells.load b results = 1 -> match cells.load b (results + 2) with
+        | t when t < 2 -> match integers b list count with
+          | false -> 0
+          | true  -> body b start to 6
+        | _            -> 0
+      | _                               -> 0;
+    match end with
+      | 0 -> (
+        frame.open b frame.changed to
+          |> encoder.store b 1 29 place
+          |> encoder.sub_pages b 16 encoder.stack 64
+          |> encoder.store b 16 29 frame.limit
+          |> encoder.move b inputs 0
+          |> take b list 0 count
+          |> jumps.to_function b branches.call f
+          |> encoder.load b 16 29 place
+          |> give b results 0 (cells.load b results)
+          |> answer b 0
+      )
+      | _ -> (
+        let saved := encoder.move b 16 1 to;
+        let ready := match count with
+          | 0 -> saved
+          | _ -> encoder.move b inputs 0 saved |> take b list 0 count;
+        inline_words b start end ready
+          |> encoder.store b 0 16 0
+          |> encoder.literal b 0 0 0
+          |> encoder.return b
+      )
   )
+
+// Both word widths use the argument registers. Taking those inputs
+// leaves x16 alone and reads all the inputs before the result store.
+let integers : bytes -> u32 -> u32 -> bool :=
+  | b list left -> match left with
+    | 0 -> true
+    | _ when cells.load b (list + 2 * left) < 2 -> integers b list (left - 1)
+    | _                                         -> false
+
+// The ordinary entry takes at least eleven instructions plus the
+// argument loads. This one takes five plus the loads and the body.
+// Stop at the return and reject every branch, memory access and
+// instruction that could touch x16, the stack or a saved register.
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop left -> match true with
+    | _ when at < stop -> match cells.load4 b at with
+      | w when w = encoder.return_word -> at
+      | _ when left = 0                -> 0
+      | w when encoder.register_operation w -> body b (at + 4) stop (left - 1)
+      | _                                   -> 0
+    | _                -> 0
+
+let inline_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end to -> match at with
+    | _ when at = end -> to
+    | _ -> encoder.word b (cells.load4 b at) to |> inline_words b (at + 4) end
 
 let take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b list k count to -> match k with

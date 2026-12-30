@@ -215,12 +215,12 @@ An exported function has an [entry](entry.lyr) with the type
 | 1 | The function reached a trap |
 | 2 | A call found no room, since the stack may grow by 256 KiB. The interpreter calls this `inconclusive room`, not a trap |
 
-The entry keeps x29 on its own frame. So a trap can leave from any depth by
-moving x29 to the stack pointer. The functions that it leaves do not restore their
-registers then, so the entry keeps them for the caller: each pair of x19 to x28 that
-some function of the module changes. Most small modules change none. This is known behind
-the last function, so the ways out stand there, and a trap gets to them through a jump
-in front of the first one. A program keeps all of them.
+The ordinary entry keeps x29 on its frame so a trap can reset the stack at any
+depth. It saves each pair of x19 to x28 changed anywhere in the module. Shared
+exits follow the last function. A program saves all pairs.
+For a [short integer leaf](../../../tests/compiler/coda/machine/README.md#direct-entries)
+the entry keeps the result pointer in x16 and copies up to six position-independent
+register operations. The internal address stays available to other callers.
 
 ## Object file
 

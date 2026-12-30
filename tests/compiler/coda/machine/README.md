@@ -329,6 +329,28 @@ halves of each result. [file.lyr](file.lyr) reads the file as its format says
 and refuses an unknown command and a wrong size. [start.lyr](start.lyr) calls
 the entry. It refuses a file that needs a function of the system.
 
+### Direct entries
+
+[entry_words](../graph/modules/entry_words.coda) checks both the public
+object and the choice made by the [entry writer](../../../../coda/arch/aarch64/entry.lyr).
+The ordinary entry needs at least eleven instructions plus the argument
+loads for one integer result. A direct entry needs at most five plus those
+loads and the copied instructions. Require a frameless function, integer
+arguments that fit in registers, one integer result and a return after at
+most six [register operations](../../../../coda/arch/aarch64/encoder.lyr).
+The internal entry stays in place for calls and references.
+
+In [entries.txt](entries.txt) replace the copy with an unknown instruction.
+It must run for `echo`, `six` and `scaled`. The public caller supplies
+a nonzero upper half for `echo`. Reading the three arguments of `scaled`
+overwrites x1, so the entry needs a separate result pointer before the
+first load. In [objects.txt](objects.txt) check both halves of every result.
+
+The seventh instruction in `seven` would grow the entry. In `far` the
+load refers to a literal by distance. In `checked` a branch can leave
+through the trap handler. In `forward` the tail jump must still reach
+the internal entry of `six`. All four keep the ordinary entry.
+
 ## Wrong lowerers
 
 Each line of [wrong.txt](wrong.txt) puts a mistake into the lowerer and runs a
