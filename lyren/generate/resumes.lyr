@@ -102,14 +102,14 @@ let mark_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
       mark_requests g b (next_sibling b name) index
     )
 
-// The last word holds the input width plus one, two bits for delivery
-// (zero for a private link, 1 or 2 for a box, 3 for copies) and the
+// The last word holds the input width plus one, three bits for delivery
+// (zero for a private link, 1, 2 or 4 for a box, 3 for copies) and the
 // queue slot in the high half.
 let answer_inputs : bytes -> u32 -> u32 :=
-  | g row -> load_word g (row + 20) % 16384
+  | g row -> load_word g (row + 20) % 8192
 
 let answer_delivery : bytes -> u32 -> u32 :=
-  | g row -> load_word g (row + 20) / 16384 % 4
+  | g row -> load_word g (row + 20) / 8192 % 8
 
 let answer_queue : bytes -> u32 -> u32 :=
   | g row -> load_word g (row + 20) / 65536
@@ -130,7 +130,7 @@ let prepare_answers :
       | 0    -> lacking g lacking_expression at
       | mode -> (
         let slot := link_inputs + unwind_count g - before;
-        let _    := queue_answers g call start (slot * 65536 + mode * 16384);
+        let _    := queue_answers g call start (slot * 65536 + mode * 8192);
         let _    := push_unwind g 0 0 at;
         let _    := push_unwind g 0 0 at;
         push_unwind g 0 0 at
@@ -138,10 +138,15 @@ let prepare_answers :
 
 let queue_delivery : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b states first -> match true with
-    | _ when opposite (holds_owner states)      -> 3
-    | _ when opposite (part_count g states = 1) -> 0
-    | _ when is_box (part_type g states 0)      -> box_delivery b first box_unchanged
-    | _                                         -> 0
+    | _ when opposite (holds_owner states)            -> 3
+    | _ when opposite (part_count g states = 1)       -> 0
+    | _ when opposite (is_box (part_type g states 0)) -> 0
+    | _ -> match box_delivery b g first box_unchanged with
+      | mode when mode = box_pending ->
+        match owned (box_held g (part_type g states 0)) with
+          | true  -> box_replaced
+          | false -> mode
+      | mode -> mode
 
 let pausing_answer : bytes -> u32 -> u32 -> bool :=
   | g call i -> match i = answer_register g 1 with
@@ -248,6 +253,10 @@ let leave_answer : bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> emit_text g "\n      let _ := provider_select m own;";
     let _ := emit_text g "\n      let _ := set_word m 36 top;";
+    let _ := match answer_delivery g row = box_pending with
+      | false -> 0
+      | true  -> emit_text g
+          "\n      let _ := release_input m (block_word m link 3) status value;";
     let _ := emit_clause_pause g row index false;
     match answer_inputs g row with
       | 0 -> emit_text g "\n      (status, value, second)"

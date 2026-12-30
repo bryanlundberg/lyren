@@ -409,6 +409,13 @@ moved before unwinding the calls inside out. Compare
 Success updates the queue with the new input, so a later cancellation
 can only restore the latest box. See [EFF.HANDLE.899](../.x/tests/effects/handlers/replacements.lyr).
 
+For a [pending replacement](../.x/tests/effects/handlers/pending.lyr)
+the queue keeps a hold on the original box. The hold lasts across repeated
+pauses. A cancelled product drops its completed components in the usual
+order. If one is the held input, its slot stays with the queue. Only a
+successful answer returning a distinct box releases that slot. The
+payload must have no ownership of its own.
+
 A turn is `unsupported` elsewhere:
 
 - in other arguments, in a guard, in an index or traced write, or during

@@ -663,4 +663,4 @@ handle that the next future would have taken stays with the caller. See
 
 A synchronous destructor or deferred descriptor close cannot pause in a handler.
 Children can [share returning handlers](../elaborate/handlers.md#turns-of-a-clause)
-with copyable inputs or one box still owned at every suspension.
+with copyable inputs or a box held by a saved frame or the handler itself.

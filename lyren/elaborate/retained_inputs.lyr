@@ -1,8 +1,8 @@
 // In the tree of ANSWERS the tail call k s x has become (s, x).
 // A shared box may pass straight through, or the clause can give
-// k (replace s n) x. In the latter case the execution layer must also
-// verify that the clause or a helper still owns the original
-// input at every suspension. Neither case permits another use or binding of s.
+// k (replace s n) x. A replacement either keeps its input live in a
+// frame or needs a hold on the last committed owner while work remains.
+// Neither case permits another use or binding of s.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -11,30 +11,85 @@ let box_unchanged := 1
 
 let box_replaced  := 2
 
+// A pass-through operation whose answer needs work. It needs a hold
+// only if another operation in this handler can replace the box.
+let box_waiting := 3
+
+// The answer itself still has work to do after the replacement.
+// Keep the committed state until both arguments of k are ready.
+let box_pending := 4
+
 // Zero rules out sharing. One replacement requires passing the real
 // input even when a different operation returns it directly.
-let box_delivery : bytes -> u32 -> u32 -> u32 :=
-  | b set mode -> match set with
+let box_delivery : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b env set mode -> match set with
+    | 0 when mode = box_waiting -> box_unchanged
     | 0 -> mode
     | _ when opposite (node_kind b set = tree_clauses) -> 0
-    | _ -> match passes_input b (first_child b set) with
+    | _ -> match passes_input b env (first_child b set) with
       | 0 -> 0
-      | 1 -> box_delivery b (next_sibling b set) mode
-      | _ -> box_delivery b (next_sibling b set) box_replaced
+      | 2 when mode = box_waiting  ->
+        box_delivery b env (next_sibling b set) box_pending
+      | 3 when mode = box_replaced ->
+        box_delivery b env (next_sibling b set) box_pending
+      | next when mode < next -> box_delivery b env (next_sibling b set) next
+      | _                     -> box_delivery b env (next_sibling b set) mode
 
-let passes_input : bytes -> u32 -> u32 :=
-  | b clause -> (
+let passes_input : bytes -> bytes -> u32 -> u32 :=
+  | b env clause -> (
     let patterns := first_child b clause;
     let name     := first_child b patterns;
     let result   := next_input b (last_sibling b patterns);
+    let answer   := next_sibling b result;
     match true with
       | _ when 0 < next_sibling b clause               -> 0
       | _ when opposite (node_kind b name = tree_name) -> 0
       | _ when result = 0 -> 0
       | _ when uses_input b (next_sibling b name) name result     -> 0
       | _ when uses_input b (next_sibling b patterns) name result -> 0
-      | _ when bare_input b name result -> box_unchanged
-      | _ -> replacement_call b name (input_place b result)
+      | _ when bare_input b name result -> match first_child b answer with
+        | 0 -> box_unchanged
+        | _ -> box_waiting
+      | _ when replacement_call b name (input_place b result) = 0 -> 0
+      | _ when 0 < first_child b answer -> box_pending
+      | _ -> input_delivery b env (input_place b result) 64
+  )
+
+// Only elide the hold along a chain of tail calls or final local
+// initializers. The execution layer still checks each saved frame.
+// Stop looking through helpers at a cycle or a long chain.
+let input_delivery : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b env call left -> match left with
+    | 0 -> box_pending
+    | _ -> (
+      let clause   := only_clause b (input_helper b env (first_child b call));
+      let patterns := first_child b clause;
+      let name     := first_child b patterns;
+      match true with
+        | _ when clause = 0 -> box_pending
+        | _ when opposite (node_kind b name = tree_name) -> box_pending
+        | _ -> after_input b env name (last_sibling b patterns) (left - 1)
+    )
+
+let after_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env name node left -> (
+    let first := first_child b node;
+    let next  := next_sibling b node;
+    match true with
+      | _ when 0 < next -> match uses_input b first name 0 with
+        | false -> after_input b env name next left
+        | true  -> match true with
+          | _ when 0 < next_sibling b next -> box_pending
+          | _ when 0 < first_child b next  -> box_pending
+          | _ when node_kind b node = tree_binding ->
+            after_input b env name (last_sibling b first) left
+          | _                                      -> box_pending
+      | _ -> match node_kind b node with
+        | 8 when input_place b node = first -> after_input b env name first left
+        | 10 when node_detail b node = 0    -> after_input b env name first left
+        | 7 when replacement_call b name node = box_replaced ->
+          input_delivery b env node left
+        | _                                                  -> box_replaced
   )
 
 let bare_input : bytes -> u32 -> u32 -> bool :=

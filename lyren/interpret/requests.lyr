@@ -348,13 +348,17 @@ let inherited_answers : u32 := value_answers + 768
 
 let replaceable_box : u32 := value_answers + box_replaced * 256
 
+let pending_box : u32 := value_answers + box_pending * 256
+
 let answer_kind : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v word set held -> match held with
     | 0 -> value_answers
     | _ when 0 < value_second v held -> value_answers
     | _ when opposite (value_kind v (value_first v held) = value_box) -> value_answers
     | _ when 0 < lost_among b (first_child b word) 0 -> value_answers
-    | _ -> value_answers + box_delivery b set box_unchanged * 256
+    | _ -> match box_delivery b v set box_unchanged with
+      | 4 when bears_resource v (value_first v (value_first v held)) -> replaceable_box
+      | mode -> value_answers + mode * 256
 
 // Only the frames already around a child are shared. A value_rest
 // queue saves copies on each pause. A retainable_box queue holds the
@@ -498,6 +502,11 @@ let start_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let box_input := match answer_mode v queue with
       | kind when kind = retainable_box  -> shared_value shared_unit
       | kind when kind = replaceable_box -> value_first v held
+      | kind when kind = pending_box     -> (
+        let box := value_first v held;
+        let _   := hold_answer_box v box at;
+        box
+      )
       | _                                -> 0;
     let all := match box_input with
       | 0 -> inputs_before v held given
@@ -554,9 +563,10 @@ let finish_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> result
     | q -> (
       let (later, value) := split_product v result at;
-      let _ := match answer_mode v q = replaceable_box with
-        | true  -> store_word v (q + 4) later
-        | false -> 0;
+      let _ := match answer_mode v q with
+        | mode when mode = replaceable_box -> store_word v (q + 4) later
+        | mode when mode = pending_box     -> store_word v (q + 4) later
+        | _                                -> 0;
       let _ := store_word v (frame + 20) later;
       value
     )
@@ -589,6 +599,12 @@ let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
       | _ when cancelled       -> drop_pause b v callee at
       | _ when paused v callee -> resume_pause b v callee at
       | _                      -> apply_node b v 0 open callee 0 at;
+    let queue := value_third v (frame + 32);
+    let _     := match true with
+      | _ when opposite (answer_mode v queue = pending_box) -> 0
+      | _ when paused v result -> 0
+      | _ -> release_answer_box b v (value_first v (value_first v queue))
+          result cancelled at;
     let _ := store_word v run_handlers handlers;
     let _ := store_word v 72 provider;
     let _ := store_word v run_open_tasks tasks;

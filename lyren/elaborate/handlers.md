@@ -442,9 +442,21 @@ The [generator](../generate/answer_boxes.lyr) checks one path of moves
 per clause, with at most one forwarding call per function and no cycle.
 Each suspension must either keep the first parameter live or pass it
 on at the recorded call. Cancellation follows those points, skipping
-tail calls that save no frame. A pause after the helper consumes the
-input or returns it to a pending answer remains
-[unsupported](../../tests/compiler/placement/futures.md).
+tail calls that save no frame.
+
+A helper can produce a replacement before its caller pauses again.
+The answer can also pause, as in `k (replace s n) (give_turn (); n)`.
+For a box with a copyable payload the handler then keeps its last
+committed slot live until both arguments are ready. A successful call
+releases the old box only if it returns a different one. Cancellation
+unwinds the provisional value with the other locals and restores the
+previous input. In [EFF.HANDLE.927](../.x/tests/effects/handlers/pending.lyr)
+the loser computes 7, but the next request still starts with 3 and
+adds 5. This does not make the moved input available to the clause
+again. See EFF.HANDLE.938 and the
+[placement traces](../../tests/compiler/placement/futures.md).
+For a payload with owners, recovery still requires the original box
+in a saved binding. Its contents could otherwise have moved out.
 
 In generated code the link keeps its last inputs, a busy flag and both
 ends of the queue. A waiter uses the point of its answer row plus

@@ -116,9 +116,36 @@ let initialize_box : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                                        -> fill_box b v payload provider at
   )
 
+let input_helper : bytes -> bytes -> u32 -> u32 :=
+  | b v head -> match lookup_declaration b v head with
+    | 0 -> 0
+    | i -> run_declaration_value v (i - 1)
+
+// A provisional move cannot destroy the last committed input of a
+// shared handler. The box itself stays live during all child turns.
+let hold_answer_box : bytes -> u32 -> u32 -> u32 :=
+  | v box at -> match get (v, box + 1) with
+    | 31   -> exceeded v exceeded_depth at
+    | held -> put (v, box + 1, held + 1)
+
+let release_answer_box : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v box result cancelled at -> (
+    let _ := put (v, box + 1, get (v, box + 1) - 1);
+    match true with
+      | _ when cancelled    -> 0
+      | _ when run_halted v -> 0
+      | _ when value_first v result = box -> 0
+      | _                                 -> drop_box b v box at
+  )
+
 // Destroy the payload of a box, then return its slot, as chapter 26 orders
 // them. The drop of the box itself is recorded with the second.
 let drop_box : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v value at -> match get (v, value + 1) with
+    | 0 -> release_box b v value at
+    | _ -> 0
+
+let release_box : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v value at -> (
     let resource := value_third v value;
     let live     := resource_state v resource = resource_live;

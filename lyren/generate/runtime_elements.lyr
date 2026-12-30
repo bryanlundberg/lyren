@@ -3,7 +3,7 @@
 // word, whose upper bits repeat the sign of a signed number. block_spot of the runtime
 // tells where a byte of the block lies. The machine goes on behind every block, so a
 // load of four bytes may take the two behind an element.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, put4)
 
@@ -160,4 +160,32 @@ let replace_box_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _   := block_put m target (first + i) (block_word m source i);
       let _   := block_put m source i old;
       replace_box_block m target first source i
+    )
+
+// The low three bits of a slot's last header byte belong to the
+// checking machine. A shared handler keeps its committed box live
+// while the two arguments of k are still being computed.
+let held_input : bytes -> u32 -> bool :=
+  | m handle -> 7 < get (m, slot_record handle + 3)
+
+let hold_input : bytes -> u32 -> u32 :=
+  | m handle -> (
+    let at := slot_record handle + 3;
+    match get (m, at) with
+      | state when 247 < state -> machine_full m "nested handler inputs"
+      | state -> put (m, at, state + 8)
+  )
+
+let release_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m handle status value -> match status with
+    | 3 -> 0
+    | _ when get (m, slot_record handle + 3) < 8 ->
+      machine_fault m "unheld handler input"
+    | _ -> (
+      let at := slot_record handle + 3;
+      let _  := put (m, at, get (m, at) - 8);
+      match status with
+        | 0 when value = handle -> 0
+        | 0 -> slot_drop m handle
+        | _ -> 0
     )
