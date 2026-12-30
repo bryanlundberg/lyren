@@ -62,11 +62,18 @@ or an answer by id.
 
 ## Controls
 
+In TYP.LEVEL.019, `large` applies `step` 256 times. Both sides apply
+`large` eight times, so deciding equality reaches 2,048 nested inputs.
+With [one frame per binder](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
+the original 512 inputs compare successfully and only the kernel runs
+out of stack, at the end of the program. The longer case still stops
+during conversion at `same` on line 17.
+
 Each of these changes made the replay fail as shown.
 
 | Change | Failure |
 | --- | --- |
-| Letting a walk go on until 4 calls are left instead of 40, too few to compare the 512 nested function types of levels_fuel | TYP.LEVEL.019 ends the checker without an answer |
+| Removing the 40-call reserve while comparing the 2,048 nested function types of levels_fuel | TYP.LEVEL.019 ends the checker without an answer |
 | Comparing universes in one direction only, which makes them cumulative | TYP.LEVEL.004 accepted |
 | Shifting a maximum as if it were a single level | TYP.LEVEL.012 rejected |
 | Reading E39 as a rejection in the replay | TYP.LEVEL.019 rejected instead of blocked |
