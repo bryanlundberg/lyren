@@ -55,12 +55,12 @@ have the rules for [guards and patterns](guards.md) and for
   type error at the numeral, as 300 would be in place of the 7. An operator
   on two open numerals leaves the type open, so in `let x : u8 := 255 + 1`
   the sum is an octet. An open numeral usually defaults to `u32`, a
-  [fraction](fractions.md) to `rational`. Comparisons, holes and arithmetic on
-  whole numerals alone returned directly by the unit entry keep exact integers.
-  Match arms there also keep exact arithmetic on whole numerals and their payloads.
-  Thus `let main := | () -> 1 - 2` gives −1 in the evaluator. The generator
-  cannot lower that exact result. For `let f := | () -> 4294967295` the sum `f
-  () + 1` remains unsupported, while `f () + u32 1` has the width of that
+  [fraction](fractions.md) to `rational`. Comparisons and holes keep exact integers
+  for whole numerals. The unit entry keeps exact sums, differences and products
+  of whole numerals returned directly or through a local.
+  Thus both `1 - 2` and `(let n := 1 - 2; n)` give −1. Match arms there also keep
+  exact arithmetic on whole numerals and their payloads. For `let f := | () ->
+  4294967295`, `f () + 1` stays unsupported, while `f () + u32 1` has the width of that
   operand. For a plain unannotated local bound to a numeral, the first width
   fixes the stored value. A later consuming use checked against another fixed
   integer width checks the original digits again. So 255 can pass to both a
