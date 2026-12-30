@@ -67,7 +67,7 @@ with `--allow-axioms package`. [`--verify-ledger`](../lyren/compiler/dependent/m
 replays the audit. Each audit [checks both sets against direct uses and seals in checked terms](../lyren/compiler/dependent/trusted.md#cross-checking-dependencies).
 [Boolean induction](../lyren/compiler/dependent/sums.md#booleans) supports decidable equality.
 The [first Lyren model](../lyren/compiler/dependent/judgments.md) checks dependent functions and booleans.
-See [#4838](https://github.com/ubugeeei-prod/lyren/issues/4838) for the remaining work.
+See [#4838](https://github.com/ubugeeei-prod/lyren/issues/4838) for the remaining work. [Laws and open goals](../lyren/.x/spec/55-laws-and-goals.md) proposes a gate for claims without a proof and `?name` for a term still to be written. Its [cases](../lyren/.x/tests/evidence/claims/proofs.lyr) stay pending until the owner decides.
 
 Observed on 25 December 2026 at `0a8ec7748`. Main moves every few minutes, so
 repeat an observation before you build on it. Each guide lists its gaps, usually under
