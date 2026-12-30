@@ -108,6 +108,12 @@ even with `--workers`. For example, a [mutex held in an
 release logs `closed 7` once before `after`. The weak handle can no longer
 be upgraded.
 
+In a [race between two Promise imports](../../../tests/compiler/wasm/poll/owner_race.lyr),
+each future holds the last strong reference to a different token. If the
+second reply arrives first, the run logs `closed 1` before `won`. Only the
+second weak handle still upgrades. Releasing the winner logs `closed 2`
+before `after`.
+
 The parent handles timers through the same
 `wait(seconds, nanos)` Promise hook as an ordinary poll build. The parent
 also handles all [Promise imports](promises.md), including [file

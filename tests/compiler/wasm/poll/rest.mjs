@@ -145,6 +145,38 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     })
   }
 
+  for (const workers of [false, true]) {
+    const name = workers ? 'workerRace' : 'localRace'
+    test(name + ' keeps only the winning owner across Promise replies', async t => {
+      build('tests/compiler/wasm/poll/owner_race.lyr', name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const wasm = bytes(name)
+      const threads = countWorkers(t)
+
+      async function race(winner) {
+        const loser = 3 - winner
+        const late = Promise.withResolvers()
+        let losingSignal
+        const imports = { pause(n, { signal }) {
+          if (n === winner) return new Promise(resolve => setImmediate(resolve))
+          assert.equal(n, loser)
+          losingSignal = signal
+          return late.promise
+        } }
+        const output = await run({ wasm, imports })
+        assert.equal(losingSignal.aborted, true)
+        late.reject(new Error('late reply'))
+        assert.equal(output,
+          `log closed ${loser}\nlog won\nlog closed ${winner}\nlog after\n` +
+          `value (${winner === 1}, ${winner === 2}, false)\n`)
+      }
+
+      // Overlap two runs of the same bytes with opposite winners.
+      await Promise.all([race(1), race(2)])
+      assert.equal(threads(), 0)
+    })
+  }
+
   test('a Worker parent can resume timers without any Promise imports', async t => {
     const values = 'tests/compiler/placement/values/'
     build(timer, 'parentTimer', '--js', null, true)
