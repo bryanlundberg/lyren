@@ -25,6 +25,23 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     return data
   }
 
+  // Tight loops often call the same import. Keep just its last UTF-8 name
+  // in this run, separate from the buffer used for arguments.
+  let nameBytes, lastName
+  function takeName() {
+    if (nameBytes?.length === bytes.length) {
+      let i = 0
+      while (i < bytes.length && bytes[i] === nameBytes[i]) i++
+      if (i === bytes.length) {
+        bytes.length = 0
+        return lastName
+      }
+    }
+    nameBytes = takeBytes()
+    lastName = decoder.decode(nameBytes)
+    return lastName
+  }
+
   // The result tag is part of the call. Only result t u32 accepts an errno.
   function complete(job, value) {
     const errno = job.kind < 10 ? value?.errno : undefined
@@ -164,7 +181,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     switch (op) {
       case 14: call = { id: a, kind: b, args: [] }; break
       case 15: bytes.push(a); break
-      case 21: call.name = decoder.decode(takeBytes()); break
+      case 21: call.name = takeName(); break
       case 22: call.args.push(decoder.decode(takeBytes())); break
       case 25: call.args.push(takeBytes()); break
       case 23:

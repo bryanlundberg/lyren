@@ -96,6 +96,37 @@ alone. The host checks that `.js`, `.d.ts` and any `.worker.js` match
 byte for byte before alternating the previous and current modules.
 If a check fails, check the two revisions and rebuild both hosts.
 
+### Repeated callback names
+
+Each poll run keeps the UTF-8 bytes and decoded name of its most recent
+callback. An exact match skips copying and decoding the name. Arguments,
+results and cancellation signals still belong to individual requests.
+On the loop above, 10,000 calls to `next_frame` needed one name decode
+instead of 10,000. The parent JS grew by 486 bytes in both builds.
+
+To compare JS hosts, follow the previous recipe with `prior` at
+`cb06f71396`. Replace the last benchmark command with the following.
+Only use a trusted checkout since Node imports the previous JS.
+
+```bash
+echo '{"type":"module"}' > "$old/package.json"
+node tests/compiler/wasm/poll/bench.mjs --hosts "$old/loop" "$old/parent"
+```
+
+This checks that the Wasm, declarations and any child script match
+byte for byte. Both drivers get the same Wasm bytes. On the machine
+[above](#callbacks) the paired samples gave these times in milliseconds.
+
+| Build | Calls | Previous | Current |
+| --- | --- | ---: | ---: |
+| Poll | 10,000 ready | 23.946 (22.447–27.765) | 20.348 (20.031–25.951) |
+| Poll | 20 timers | 23.162 (23.059–23.221) | 23.169 (23.060–23.401) |
+| Poll with Workers | 10,000 ready | 26.570 (26.341–27.585) | 25.174 (24.516–26.434) |
+| Poll with Workers | 20 timers | 23.343 (23.043–23.464) | 23.150 (22.912–23.889) |
+
+Alternating names miss on every call. A run with many different callbacks
+can pay the comparison cost without saving a decode.
+
 ### Where the ready loop spends CPU time
 
 To profile the poll build alone, use the [setup above](#reproduce-the-measurements)

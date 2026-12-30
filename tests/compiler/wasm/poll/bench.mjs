@@ -34,17 +34,18 @@ function sizes(name, path, mode, wasm) {
   console.log([name, wasm.length, js, child].join('\t'))
 }
 
-// Compare the previous poll build using the same host for both modules.
-function previous(prefix, guest) {
-  const files = ['.js', '.d.ts']
+// Vary either the guest or its JS host. Check the other artifacts first.
+async function previous(prefix, guest, hosts) {
+  const files = [hosts ? '.wasm' : '.js', '.d.ts']
   if (guest.mode === 'workers') files.push('.worker.js')
   const path = dir + '/heartbeat-' + guest.mode
   for (const ext of files) {
     assert.deepEqual(readFileSync(prefix + ext), readFileSync(path + ext))
   }
-  const wasm = readFileSync(prefix + '.wasm')
+  const wasm = hosts ? guest.wasm : readFileSync(prefix + '.wasm')
   sizes('heartbeat-' + guest.mode + '-previous', prefix, guest.mode, wasm)
-  return { ...guest, wasm }
+  const { run } = hosts ? await import(pathToFileURL(prefix + '.js')) : guest
+  return { ...guest, wasm, run }
 }
 
 async function sample({ guest, count, workers, limit, task }) {
@@ -108,8 +109,11 @@ try {
   const poll = await build('heartbeat', 'poll')
   const parent = await build('heartbeat', 'workers')
   const pairs = []
-  for (const [prefix, guest] of [[process.argv[2], poll], [process.argv[3], parent]]) {
-    if (prefix) pairs.push([previous(prefix, guest), guest])
+  const hosts = process.argv[2] === '--hosts'
+  const [loop, worker] = process.argv.slice(hosts ? 3 : 2)
+  if (hosts && !loop) throw new Error('Expected a previous poll build after --hosts')
+  for (const [prefix, guest] of [[loop, poll], [worker, parent]]) {
+    if (prefix) pairs.push([await previous(prefix, guest, hosts), guest])
   }
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')

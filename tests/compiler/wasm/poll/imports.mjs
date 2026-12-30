@@ -36,6 +36,35 @@ export function testImports({ build, bytes, file, lyr }) {
       }
     })
 
+    test(mode + ' distinguishes repeated names from text and similar names', async () => {
+      const name = mode + 'Names'
+      writeFileSync(file(name + '.lyr'), `let env.core.(
+  num.(u32), task.(async, future), text.(string),
+)
+
+let read_a : string -> u32 / async, io
+
+let read_b : string -> u32 / async, io
+
+let main :=
+  | () -> (
+    let a := (future (read_a "read_b")).await;
+    let b := read_a "second";
+    let c := read_b "third";
+    (a, b, c, read_a "fourth")
+  )
+`)
+      build(file(name + '.lyr'), name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const calls = []
+      const imports = {
+        read_a(text) { calls.push(text); return 1 },
+        read_b(text) { calls.push(text); return 2 },
+      }
+      assert.equal(await run({ wasm: bytes(name), imports }), 'value (1, 1, 2, 1)\n')
+      assert.deepEqual(calls, ['read_b', 'second', 'third', 'fourth'])
+    })
+
     test(mode + ' keeps both words of concurrent f64 replies per request', async () => {
       const name = mode + 'Samples'
       writeFileSync(file(name + '.lyr'), `let env.core.(
