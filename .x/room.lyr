@@ -44,7 +44,8 @@ let main :
         | some (work, _) -> measure "${work}/workspace-tools"
 
 let measure :
-  ref string -> exit / async, fs.write, io, process, alloc, fail oom, diverge :=
+  ref string ->
+    exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
   | tools -> match counter tools with
     | err why -> refused why
     | ok _    -> tell_all tools (filters ()) success
@@ -58,16 +59,36 @@ let refused : ref string -> exit / io :=
 // .x/c0_count.lyr with the core and the limits of the wide C0.
 let counter :
   ref string ->
-    result () string / async, fs.write, process, alloc, fail oom, diverge :=
+    result () string / async, fs.read, fs.write, process, alloc, fail oom, diverge :=
   | tools -> (
     let path := counter_path ();
-    match process.pipe (counter_steps tools path) with
-      | ok 0 -> (
-        match fs.set_permissions 448 path with
-          | ok _      -> ok ()
-          | err cause -> err "${path}: ${reason cause}"
-      )
-      | _    -> err "The counter does not build"
+    // Use the executable filter when available. Darwin boots emit an object.
+    let direct := fs.exists "${tools}/filter";
+    let last   := match direct with
+      | true  -> program "${tools}/filter" |> with_output_to path
+      | false -> program "${tools}/darwin_arm64" |> with_output_to "${path}.o";
+    match process.pipe (counter_steps tools last) with
+      | ok 0 when direct -> executable path
+      | ok 0             -> link_counter path
+      | _                -> err "The counter does not build"
+  )
+
+let executable :
+  ref string -> result () string / fs.write, alloc, fail oom :=
+  | path -> match fs.set_permissions 448 path with
+    | ok _      -> ok ()
+    | err cause -> err "${path}: ${reason cause}"
+
+let link_counter :
+  ref string -> result () string / async, fs.write, process, alloc, fail oom :=
+  | path -> (
+    let link := tool "cc"
+      |> with_argument "${path}.o"
+      |> with_argument "-o"
+      |> with_argument path;
+    match process.run link with
+      | ok 0 -> executable path
+      | _    -> err "The counter does not link"
   )
 
 // A checkout under test uses prepared tools and has no boot of its own.
@@ -76,10 +97,9 @@ let counter_path : () -> string :=
   | () -> ".work/room-count"
 
 let counter_steps :
-  ref string -> ref string -> list command / alloc, fail oom, diverge :=
-  | tools path -> (
+  ref string -> command -> list command / alloc, fail oom, diverge :=
+  | tools last -> (
     let core := "layout_wide lexer modules image signatures expressions variants emit";
-    let last := program "${tools}/filter" |> with_output_to path;
     let unit := text.words core_file (joiner ()) core
       |> with_argument "lyren/bootstrap/c0/core/clauses.lyr"
       |> with_argument ".x/c0_count.lyr";
