@@ -51,7 +51,7 @@ async function previous(prefix, guest, hosts) {
 
 async function sample({ guest, count, workers, limit, task }) {
   const { run, wasm, mode } = guest
-  let calls = 0
+  let calls = 0, active = 0, peak = 0
   const options = { wasm }
   if (mode === 'workers') options.maxWorkers = limit
   if (task === 'callbacks' || task === 'timers') {
@@ -59,6 +59,15 @@ async function sample({ guest, count, workers, limit, task }) {
       calls++
       if (task === 'timers') await new Promise(resolve => setTimeout(resolve, 1))
       return Number(n + 1 < count)
+    } }
+  }
+  if (task === 'batch') {
+    options.imports = { async next_frame(n) {
+      calls++
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return Number(n + 3 < count)
     } }
   }
   if (task === 'scopes') options.imports = { rounds() { calls++; return count } }
@@ -73,6 +82,10 @@ async function sample({ guest, count, workers, limit, task }) {
     const ms = performance.now() - begin
     if (task === 'mutex') {
       assert.equal(value, 'value ((31, 2, 3), (31, 5, 6))\n')
+    } else if (task === 'batch') {
+      assert.equal(calls, count)
+      assert.equal(peak, 3)
+      assert.equal(value, 'value ' + (count - 3) + '\n')
     } else {
       const result = task === 'scopes' ? count : count - 1
       assert.equal(calls, task === 'scopes' ? 1 : count)
@@ -87,12 +100,12 @@ async function sample({ guest, count, workers, limit, task }) {
 }
 
 // Hook a separate checked run after timing so the hook cannot affect the samples.
-async function countPromises(guest, count) {
+async function countPromises(guest, task, count) {
   const limit = guest.mode === 'workers' ? 1 : undefined
   let total = 0
   const stop = promiseHooks.onInit(() => { total++ })
   try {
-    await sample({ guest, task: 'callbacks', count, workers: 0, limit })
+    await sample({ guest, task, count, workers: 0, limit })
     return total
   } finally {
     stop()
@@ -127,7 +140,17 @@ try {
   const [loop, worker, priorStack] = process.argv.slice(hosts ? 3 : 2)
   if (hosts && !loop) throw new Error('Expected a previous poll build after --hosts')
   for (const [prefix, guest] of [[loop, poll], [worker, parent]]) {
-    if (prefix) pairs.push([await previous(prefix, guest, hosts), guest])
+    if (!prefix) continue
+    const baseline = await previous(prefix, guest, hosts)
+    pairs.push([baseline, guest])
+    if (hosts) {
+      // Both loops call next_frame. Check the host before reusing the
+      // previous driver with the same batch Wasm as the current driver.
+      const batch = await build('batch', guest.mode)
+      const script = source => readFileSync(dir + '/' + source + '-' + guest.mode + '.js')
+      assert.deepEqual(script('heartbeat'), script('batch'))
+      pairs.push([{ ...baseline, wasm: batch.wasm }, batch, [['batch', 9000]]])
+    }
   }
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
@@ -137,10 +160,13 @@ try {
   const scopes = await build('scopes', 'workers')
   const mutex = await build('workers', 'workers')
   console.log('task\tcount\tmode\tlimit\tthreads\tp25_ms\tmedian_ms\tp75_ms')
-  for (const [baseline, current] of pairs) {
+  const counts = []
+  const serial = [['callbacks', 10000], ['timers', 20]]
+  for (const [baseline, current, tasks = serial] of pairs) {
     const limit = current.mode === 'workers' ? 1 : undefined
-    for (const [task, count] of [['callbacks', 10000], ['timers', 20]]) {
+    for (const [task, count] of tasks) {
       const controls = { task, count, workers: 0, limit }
+      if (hosts && task !== 'timers') counts.push({ baseline, current, task, count })
       await compare([
         { ...controls, guest: baseline, label: current.mode + '-previous' },
         { ...controls, guest: current, label: current.mode + '-current' },
@@ -159,13 +185,12 @@ try {
   }
   await compare([0, 3].map(limit =>
     ({ guest: mutex, task: 'mutex', count: 1, limit, workers: limit })))
-  if (hosts) {
-    const count = 10000
-    console.log('mode\tcallbacks\tprevious_promises\tcurrent_promises')
-    for (const [baseline, current] of pairs) {
-      const before = await countPromises(baseline, count)
-      const after = await countPromises(current, count)
-      console.log([current.mode, count, before, after].join('\t'))
+  if (counts.length) {
+    console.log('task\tmode\tcallbacks\tprevious_promises\tcurrent_promises')
+    for (const { baseline, current, task, count } of counts) {
+      const before = await countPromises(baseline, task, count)
+      const after = await countPromises(current, task, count)
+      console.log([task, current.mode, count, before, after].join('\t'))
     }
   }
 } finally {

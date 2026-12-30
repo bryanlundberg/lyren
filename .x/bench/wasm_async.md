@@ -191,6 +191,38 @@ all three runs (0.008–0.507 ms more per run). No child started. The JS
 grew by 511 bytes per parent. Wasm, declarations and the child script
 matched byte for byte.
 
+### Overlapping callbacks
+
+The [batch loop](../../tests/compiler/wasm/poll/batch.lyr) joins three
+`next_frame` calls at a time. Each callback yields for one microtask.
+After 3,000 groups the guest must print `value 8997`. The benchmark checks
+9,000 calls, a peak of three in flight and zero child Workers per run.
+
+Use the [build recipe](#promise-imports-through-coda) with `b6ab5b573a`
+as the trusted prior checkout. Replace the final command with the
+[`--hosts` comparison](#repeated-callback-names). Look for the `batch`
+rows. The current compiler emits identical JS for the two loops in
+each mode. The benchmark checks this before passing the batch Wasm
+to both drivers. If the scripts differ, check the two callback signatures
+and rebuild both loops.
+
+An untimed poll can take a queued reply without registering another
+abort listener. The driver still counts the reply towards its next event
+loop turn and checks for cancellation before resuming. On the
+[same platform](#callbacks), the Promise counts included the callback
+and harness in a separate run after timing.
+
+| Host | Previous medians (ms) | Updated medians (ms) | Promises before → after |
+| --- | ---: | ---: | ---: |
+| Poll | 48.430, 34.964, 25.838, 27.797 | 50.423, 31.171, 25.784, 28.213 | 65,823 → 58,328 |
+| Worker parent | 56.723, 27.752, 27.798, 31.003 | 51.310, 26.796, 26.922, 31.608 | 101,839 → 70,344 |
+
+The first three pairs also ran the [JSPI control](#interruptible-waits).
+Both hosts were slower in the fourth pair. The Promise counts agreed
+across all four and in a separate run on Node 26.8.2.
+The poll scripts each grew by 384 bytes and the shared scheduling change
+added 321 bytes to JSPI. Wasm, declarations and child JS were unchanged.
+
 ### Where the ready loop spends CPU time
 
 To profile the poll build alone, use the [setup above](#reproduce-the-measurements)

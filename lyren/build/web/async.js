@@ -43,11 +43,18 @@ function nextTurn(signal) {
 // Ready Promises can keep a run in the microtask queue indefinitely. Give
 // timers, input and worker messages a turn without advancing the guest clock.
 function suspender(signal) {
-  let resumes = 0
+  let resumes = 0, settled
   return task => {
+    const yieldNow = ++resumes === 16
+    if (yieldNow) resumes = 0
+    // A queued reply or a lock that became free has no pending task.
+    // The driver still awaits and checks cancellation before resuming.
+    if (task === undefined) {
+      if (yieldNow) return nextTurn(signal)
+      return settled ??= Promise.resolve()
+    }
     const ready = signal ? interruptible(task, signal) : task
-    if (++resumes < 16) return ready
-    resumes = 0
+    if (!yieldNow) return ready
     return Promise.resolve(ready).then(async value => {
       await nextTurn(signal)
       signal?.throwIfAborted()

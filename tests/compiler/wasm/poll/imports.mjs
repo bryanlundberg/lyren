@@ -65,7 +65,7 @@ let main :=
       assert.deepEqual(calls, ['read_b', 'second', 'third', 'fourth'])
     })
 
-    test(mode + ' resumes simultaneous replies in settlement order', async () => {
+    test(mode + ' resumes simultaneous replies in settlement order', async t => {
       const name = mode + 'Replies'
       writeFileSync(file(name + '.lyr'), `let env.core.(
   effect.(log), num.(u32), task.(async, future, join),
@@ -92,8 +92,26 @@ let sample : u32 -> u32 / async, io
         })
         return promise
       } }
-      assert.equal(await run({ wasm: bytes(name), imports }),
+      const { signal } = new AbortController()
+      const listen = t.mock.method(signal, 'addEventListener')
+      assert.equal(await run({ wasm: bytes(name), imports, signal }),
         'log three\nlog one\nlog two\nvalue (10, 20, 30)\n')
+      // Only the first reply can block. The Worker parent uses its own signal.
+      if (!workers) assert.equal(listen.mock.callCount(), 1)
+    })
+
+    test(mode + ' counts queued replies towards the next event loop turn', async () => {
+      const name = mode + 'Batch'
+      build('tests/compiler/wasm/poll/batch.lyr', name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const stop = new AbortController()
+      const imports = { async next_frame(n) {
+        // The second turn (reply 32) falls in the middle of a batch.
+        if (n === 18) setImmediate(() => stop.abort())
+        return Number(n < 33)
+      } }
+      await assert.rejects(run({ wasm: bytes(name), imports, signal: stop.signal }),
+        reason => reason === stop.signal.reason)
     })
 
     test(mode + ' keeps both words of concurrent f64 replies per request', async () => {

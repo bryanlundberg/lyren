@@ -154,8 +154,10 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     const job = jobs.get(id)
     jobs.delete(id)
     if (job.target) job.target.finish = undefined
+    // A consumed reply already left the queue when the guest selected it.
+    if (job.consumed) return
     // Even a ready reply may have lost a race before the guest took it.
-    if (!job.consumed) queueMicrotask(() => job.controller.abort(signal?.reason))
+    queueMicrotask(() => job.controller.abort(signal?.reason))
     const index = ready.indexOf(job)
     if (index >= 0) ready.splice(index, 1)
   }
@@ -188,10 +190,11 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   }
 
   function suspend(seconds, nanos) {
-    // An untimed wait for any reply can take the first arrival directly.
-    // Later arrivals still queue in order until the guest polls again.
-    if (!timer && !ready.length && seconds === 0 && nanos >= 1_000_000_000) {
-      return new Promise(resolve => { receive = resolve })
+    // Untimed waits take replies in order. An existing reply needs no wait.
+    if (!timer && seconds === 0 && nanos >= 1_000_000_000) {
+      if (!ready.length) return new Promise(resolve => { receive = resolve })
+      winner = ready.shift().id
+      return
     }
     return waitForReply(seconds, nanos)
   }
