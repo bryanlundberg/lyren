@@ -3,7 +3,7 @@
 //
 //   mul y 4 / add x that      add x y, with k in the type of the operation
 //
-// Each sum in the same block can take y directly. The allocator still sees any
+// Sums before the next call can share y directly. The allocator still sees any
 // other reads of the product. The type of an operation is 0 or 1, and
 // two times k comes on top of that. This leaves the low bit for the width.
 //
@@ -17,6 +17,8 @@ let env.s0.mem.(bytes, put)
 let env.package.graph.places
 
 let env.package.graph.cells
+
+let env.package.graph.words
 
 let env.package.graph.code
 
@@ -113,7 +115,7 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       let list := flow.start b n;
       let from := code.after_list b list;
       let v    := flow.first_value b n + cells.load b list;
-      let _    := sums b from from (flow.ending b n) v;
+      let _    := sums b from from from (flow.ending b n) v;
       blocks b reached (k + 1)
     )
 
@@ -122,17 +124,22 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
 let {pub} address : u32 -> u32 :=
   | v -> places.homes + 1024 + 2 * v
 
-let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start at stop v -> match at with
+let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start since at stop v -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := match code.operation b at with
-        | 1  -> (let _ := candidate b v; sum b start at)
+      let op := code.operation b at;
+      let _  := match op with
+        | 1  -> (let _ := candidate b v; sum b start since at)
         | 3  -> candidate b v
         | 11 -> candidate b v
         | 9  -> rotations.join b start at
         | _  -> 0;
-      sums b start (code.after b at) stop (v + code.defined b at)
+      let next       := code.after b at;
+      let after_call := match words.leaves op with
+        | true  -> next
+        | false -> since;
+      sums b start after_call next stop (v + code.defined b at)
     )
 
 let candidate : bytes -> u32 -> u32 :=
@@ -140,10 +147,10 @@ let candidate : bytes -> u32 -> u32 :=
     | 1 -> cells.store b (address v) (tables.spot b v)
     | _ -> 0
 
-let sum : bytes -> u32 -> u32 -> u32 :=
-  | b start at -> (
-    let second := exponent b start at (at + 4);
-    let first  := exponent b start at (at + 2);
+let sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start since at -> (
+    let second := exponent b start since at (at + 4);
+    let first  := exponent b start since at (at + 2);
     match second with
       | 0 -> match first with
         | 0 -> carry b start at
@@ -187,12 +194,16 @@ let mark_carry : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The k of a product that is the operand at a place, or 0. The other operand is no literal,
 // and neither is what the product scales.
-let exponent : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b start at place -> (
+let exponent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start since at place -> (
     let v    := cells.load b place;
     let from := constants.definition b v;
+    // Keeping both the product and its input across a call can force a spill.
+    let earliest := match cells.load b (reads v) with
+      | 1 -> start
+      | _ -> since;
     match from with
-      | _ when from < start -> 0
+      | _ when from < earliest -> 0
       | _ when code.type b from < code.type b at -> 0
       | _ when code.type b at < code.type b from -> 0
       | _ when is_literal b (2 * at + 6 - place) -> 0

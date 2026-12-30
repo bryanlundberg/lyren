@@ -135,7 +135,10 @@ Program segments sit at [fixed addresses](layout.lyr) with unmapped guards below
 ### Scaled sums
 
 `add x (mul y 4)` is one `lea` when the product stands in the same block.
-Each sum can use the scale. Other readers still get the product.
+Sums can share a scale up to the next call. If another reader still needs
+the product, carrying its input over a call as well can force a spill.
+The [kept_counting case](../../../tests/compiler/coda/graph/modules/kept_counting.coda)
+keeps five products over a call while the fuel counter occupies r15.
 The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
 array of words has one for each element with a computed index. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
