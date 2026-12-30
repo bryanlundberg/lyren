@@ -222,6 +222,12 @@ Bytes 180–187 leave no room for a key (`K` when comparison matches expected, e
 
 [Record case 64](../../../lyren/compiler/dependent/tests/cases.records.lyr) compares `forall (p : type 0) -> p -> p -> p` with a `q`-bound copy in a full arena (equal). Cases 65–69 allow space and expect inequality: `65–66` free `p` in last input or result; `67–68` braces or written usage on last input; `69` last input keyed `q` capturing result. Case `70` compares `(p, p, p)` and `(q, q, q)` in a full arena; cases 71–79 expect inequality with space: `71–72` label middle/last component; `73–74` free `p` in middle/last; `75` inner pair keyed `q` capturing last use; `76–78` arrow inside pair, omitted component, or two arrows; `79` inner key with braces. Case `80` compares `p -> (nat, p -> bool)` with a `q`-bound copy in a full arena (each step same form; each leaf refers to its own parameter or the same primitive); cases `81–88` allow space and expect inequality (one change each): `81` pair->arrow; `82` first component `nat`->`usage`; `83` free `p` as last input; `84` result `bool`->`u32`; `85–86` capture `q` in pair or label its first component; `87` first input `q`->`bool`; `88` write usage on last input. Case `89` compares `p -> (p, p)` with a `q`-copy in a full arena (equal); case `90` keys the pair with `q`, capturing the final component (unequal). Case `91` compares `{x : p} -> (l : p, r : p)` with a `q`-copy in a full arena (renaming `x` stays equal); cases `92–95` change/drop the first or last label, and `96–98` remove braces, write a usage, or leave `p` free in the result (all unequal). Case `99` compares `{x @ 0 : p} -> (y @ 1 : p) -> p` with a `q`-copy in a full arena (equal); cases `100–105` omit, flip, or replace either usage with a variable, and `106` leaves `p` free (all unequal).
 
+Case `107` compares `forall (p : usage) -> forall (a : type 0) -> a -> (x @ p : a) -> a`
+with a renamed copy. Three records suffice to open the usage on both sides.
+Cases `108–112` allow space and expect inequality. The type parameter or the first
+input captures the renamed usage in `108–109`. In `110–112` the second input uses
+the free key `p`, an unrelated variable, or the literal zero.
+
 Larger check:
 
 ```lyren
@@ -233,6 +239,21 @@ let twice :=
 ```
 
 Define `grow a` as 8 nested applications of `twice` to `(step a)`, expand in `let left := forall (a : type 0) -> grow a (grow a a)` and `let right := forall (b : type 0) -> twice (grow b) b` (512 inputs each), and append `let f0 := | (x : left) : right -> x` through `f159`. Request `D` succeeds; replacing the final `b` in `right` with `bool` gives `E38` at `f0`'s returned `x`. Replacing `(a -> b)` with `(a, b)` (513-component pair) yields the same verdicts. For 256 arrows alternating with 256 pairs, use `(a -> (a, b))` in `step`, 7 applications of `twice` in `grow`, and `bool` as the final argument of both types in place of `a` and `b`: all 160 declarations check and export, and changing only the right result to `u32` gives `E38` at `f0`'s returned `x`. Repeating with `({x : a} -> (l : a, r : b))` or `((x @ 1 : a) -> (y @ 0 : a) -> b)` in `step` keeps both verdicts.
+
+To repeat a bound usage, keep `twice` and use this step:
+
+```lyren
+let step :=
+  | (q : usage) (a : type 0) (b : type 0) : type 0 -> ((x @ q : a) -> b)
+```
+
+Expand `grow q a` as eight nested applications of `twice` to `(step q a)` in
+`let left := forall (q : usage) -> forall (a : type 0) -> grow q a (grow q a bool)`.
+Use the same expansion with renamed parameters in
+`let right := forall (r : usage) -> forall (b : type 0) -> twice (grow r b) bool`.
+Declarations `f0` through `f159` check and export. Changing only the right result
+to `u32` gives `E38`. Binding `q t` and `r s` instead and using `grow s b` on the
+right also gives `E38`, since the two usages refer to different parameters.
 
 ### Nested function types
 

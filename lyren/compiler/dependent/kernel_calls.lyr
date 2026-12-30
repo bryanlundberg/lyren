@@ -203,25 +203,47 @@ let compare_direct : bytes -> u32 -> u32 -> bool :=
 // fresh variable. Compare each arrow or pair in order. No later binder
 // can affect a primitive or a reference to that parameter unless it
 // captures the key. A miss leaves both environments for conversion.
-let {super} same_parameter_chain : bytes -> u32 -> u32 -> bool :=
-  | b x y -> match tag_of b (second b x) with
+let {super} same_parameter_chain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b left x right y -> match tag_of b (second b x) with
     | 3 when tag_of b (second b y) = 3 -> (
       let p := first b x;
       let q := first b y;
       match tag_of b p with
-        | 1 when tag_of b q = 1 -> same_chain b p (third b x) q (third b y)
+        | 1 when tag_of b q = 1 -> (
+          let (u, v) := outer_keys b left p right q;
+          same_chain b p (third b x) q (third b y) u v
+        )
         | _                     -> false
     )
     | _                                -> false
 
-let same_chain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b p x q y -> match tag_of b x with
-    | kind when 0 < kind - tag_of b y    -> false
-    | kind when same_step b kind p x q y ->
+// Only the first binding on each side is known to win lookup. Its keys
+// can stand for corresponding usages if both map to the same variable
+// and neither the type parameter nor any later input shadows them.
+let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b left p right q -> match tag_of b left with
+    | 25 when tag_of b right = 25 -> (
+      let u := first b left;
+      let v := first b right;
+      match true with
+        | _ when u = p              -> (0, 0)
+        | _ when v = q              -> (0, 0)
+        | _ when 0 < tag_of b u - 1 -> (0, 0)
+        | _ when 0 < tag_of b v - 1 -> (0, 0)
+        | _ when 0 < tag_of b (second b left) - 1 -> (0, 0)
+        | _ when second b left = second b right   -> (u, v)
+        | _                                       -> (0, 0)
+    )
+    | _                           -> (0, 0)
+
+let same_chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p x q y u v -> match tag_of b x with
+    | kind when 0 < kind - tag_of b y -> false
+    | kind when same_step b kind p x q y u v ->
       match same_leaf b p (second b x) q (second b y) with
-        | true  -> same_chain b p (third b x) q (third b y)
+        | true  -> same_chain b p (third b x) q (third b y) u v
         | false -> false
-    | _                                  -> same_leaf b p x q y
+    | _                                      -> same_leaf b p x q y
 
 let same_leaf : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b p x q y -> match tag_of b x with
@@ -229,32 +251,35 @@ let same_leaf : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | kind when primitive_type kind -> tag_of b y = kind
     | _                             -> false
 
-let same_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b form p x q y -> match form with
-    | 11 -> same_keys b form p x q y
-    | 46 -> same_keys b form p x q y
+let same_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b form p x q y u v -> match form with
+    | 11 -> same_keys b form p x q y u v
+    | 46 -> same_keys b form p x q y u v
     | _  -> false
 
 // As in same_input, braces must agree and only pair labels are significant.
 // Require strictly older tails even on damaged evidence.
-let same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b form p x q y -> (
+let same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b form p x q y u v -> (
     let left  := first b x;
     let right := first b y;
     match true with
       | _ when left = p               -> false
       | _ when right = q              -> false
+      | _ when left = u               -> false
+      | _ when right = v              -> false
       | _ when x < third b x + 1      -> false
       | _ when y < third b y + 1      -> false
       | _ when 0 < tag_of b left - 1  -> false
       | _ when 0 < tag_of b right - 1 -> false
       | _ when arena.braces b left = arena.braces b right ->
-        same_marks b form left right
+        same_marks b form left right u v
       | _                                                 -> false
   )
 
-let same_marks : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b form p q -> match form with
+let same_marks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b form p q u v -> match form with
+    | 11 when second b p = u -> second b q = v
     | 11 -> same_usage b (second b p) (second b q)
     | _ when third b p + third b q + second b p + second b q = 0 -> true
     | _ -> substitution.same_labels b p q
