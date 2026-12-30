@@ -30,7 +30,10 @@ export async function run({ wasm, imports, signal } = {}) {
       bindings[name] = new WebAssembly.Suspending(async (...args) => {
         lifetime.throwIfAborted()
         const inputs = args.map((value, i) => fromWasm(tags[i + 1], value))
-        const reply = await suspend(call(...inputs, { signal: lifetime, lifetime }))
+        let reply = call(...inputs, { signal: lifetime, lifetime })
+        // A number needs only the scheduling and cancellation checkpoint.
+        if (typeof reply === 'number') await suspend()
+        else reply = await suspend(reply)
         lifetime.throwIfAborted()
         return toWasm(name, tags[0], reply)
       })

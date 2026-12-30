@@ -54,6 +54,12 @@ async function sample({ guest, count, workers, limit, task }) {
   let calls = 0, active = 0, peak = 0
   const options = { wasm }
   if (mode === 'workers') options.maxWorkers = limit
+  if (task === 'sync') {
+    options.imports = { next_frame(n) {
+      calls++
+      return Number(n + 1 < count)
+    } }
+  }
   if (task === 'callbacks' || task === 'timers') {
     options.imports = { async next_frame(n) {
       calls++
@@ -154,14 +160,15 @@ try {
   }
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
+  const serial = [['callbacks', 10000], ['timers', 20]]
   if (hosts && priorStack && stack) {
-    pairs.push([await previous(priorStack, stack, hosts), stack])
+    const baseline = await previous(priorStack, stack, hosts)
+    pairs.push([baseline, stack, [...serial, ['sync', 10000]]])
   }
   const scopes = await build('scopes', 'workers')
   const mutex = await build('workers', 'workers')
   console.log('task\tcount\tmode\tlimit\tthreads\tp25_ms\tmedian_ms\tp75_ms')
   const counts = []
-  const serial = [['callbacks', 10000], ['timers', 20]]
   for (const [baseline, current, tasks = serial] of pairs) {
     const limit = current.mode === 'workers' ? 1 : undefined
     for (const [task, count] of tasks) {
@@ -173,12 +180,13 @@ try {
       ])
     }
   }
-  for (const [task, count] of [['callbacks', 1], ['callbacks', 10000], ['timers', 20]]) {
+  for (const [task, count] of [['callbacks', 1], ...serial]) {
     const controls = { task, count, workers: 0 }
     const cases = [{ ...controls, guest: poll }, { ...controls, guest: parent, limit: 1 }]
     if (stack) cases.push({ ...controls, guest: stack })
     await compare(cases)
   }
+  if (stack) await compare([{ guest: stack, task: 'sync', count: 10000, workers: 0 }])
   for (const count of [1, 16]) {
     await compare([0, 1].map(limit =>
       ({ guest: scopes, task: 'scopes', count, limit, workers: limit })))

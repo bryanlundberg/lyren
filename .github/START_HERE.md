@@ -47,7 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-The [overlapping callback comparison](../.x/bench/wasm_async.md#overlapping-callbacks) against `b6ab5b573a` counted 31,495 fewer Promises for 9,000 calls on the Worker parent. After `./x boot`, run `node --test tests/compiler/wasm/poll/poll.test.mjs`. Next, measure synchronous JSPI replies. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+The [JSPI comparison](../.x/bench/wasm_async.md#synchronous-jspi-callbacks) against `e8929bceee` counted 52,499 fewer Promises for 10,000 numeric replies. After `./x boot`, run `node --test tests/compiler/wasm/poll/jspi.test.mjs`. Next, measure synchronous callbacks in both poll hosts. Keep callback lifetime and Worker startup pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.

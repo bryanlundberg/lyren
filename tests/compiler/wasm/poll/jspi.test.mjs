@@ -86,7 +86,9 @@ let exchange : u32 -> u32 / async, net
   const { run } = await import(pathToFileURL(file('words.js')))
   const wasm = readFileSync(file('words.wasm'))
   const call = exchange => run({ wasm, imports: { exchange } })
+  assert.equal(await call(n => n), 0xffffffff)
   assert.equal(await call(async n => n), 0xffffffff)
+  assert.equal(await call(n => ({ then(resolve) { resolve(n) } })), 0xffffffff)
   await assert.rejects(call(() => -1), RangeError)
   await assert.rejects(call(async () => '1'), TypeError)
   await assert.rejects(run({ wasm, imports: {} }), /Missing JSPI import exchange/)
@@ -156,6 +158,23 @@ test('abort interrupts an uncooperative callback and discards a late reply',
       reason => reason === stop.signal.reason)
     assert.equal(calls, 1)
   })
+
+test('numeric replies observe queued cancellation without an abort listener', async t => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  const stop = new AbortController()
+  const problem = new Error('stop after a numeric reply')
+  let listen, calls = 0
+  const imports = { next_frame(n, { signal }) {
+    listen ??= t.mock.method(signal, 'addEventListener')
+    assert.equal(n, calls++)
+    if (n === 16) queueMicrotask(() => stop.abort(problem))
+    return Number(n < 17)
+  } }
+  await assert.rejects(run({ wasm, imports, signal: stop.signal }), e => e === problem)
+  assert.equal(calls, 17)
+  assert.equal(listen.mock.callCount(), 0)
+})
 
 test('ready imports still let a timer cancel the loop', { timeout: 5000 }, async () => {
   const wasm = build('heartbeat', '--js')

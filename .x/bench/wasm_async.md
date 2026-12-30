@@ -165,6 +165,33 @@ The poll control ran without a signal. No child started.
 The JS for each host grew by 135 bytes. Wasm, declarations and the child
 script matched byte for byte.
 
+### Synchronous JSPI callbacks
+
+A [JSPI callback](../../lyren/build/web/jspi.md#supply-a-host) can return
+a number directly. The driver still yields and checks cancellation before
+passing the number to Wasm. It registers an abort listener for a Promise
+or thenable and skips that step for a number.
+
+Follow the [build recipe](#promise-imports-through-coda) and the
+[JSPI comparison](#interruptible-waits) with `e8929bceee` as the trusted
+prior checkout. Look for `sync` in the timings and Promise counts.
+The `callbacks` control returns the same numbers through ready Promises.
+The benchmark skips these JSPI comparisons if the engine lacks JSPI.
+
+On the [same platform](#callbacks), each pair used 10,000 calls. Each
+column of medians lists three runs in order. The Promise hook ran
+separately after timing and included the sample harness.
+
+| JSPI callback | Previous medians (ms) | Updated medians (ms) | Promises before → after |
+| --- | ---: | ---: | ---: |
+| Number | 13.787, 11.801, 10.939 | 10.152, 9.428, 9.103 | 73,140 → 20,641 |
+| Ready Promise | 17.935, 13.099, 11.078 | 17.610, 12.828, 11.092 | 73,140 → 73,140 |
+
+The numeric callback was faster in all three pairs. The ready Promise
+control was slightly slower in the third pair. Node 26.8.2 gave the same
+counts. The JSPI driver grew by 155 bytes. The 151-byte Wasm module,
+declarations and poll builds matched byte for byte.
+
 ### Waiting for the next reply
 
 When a poll waits for any reply with no timer and an empty queue, the
