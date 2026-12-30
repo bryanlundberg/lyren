@@ -41,9 +41,13 @@ no level. The same rule applies to the sort of an inferred type or family.
 A domain `type (max u v)` alone still fixes neither unknown. See the
 [level constraints](../../.x/tests/types/levels/constraints.lyr).
 
-For an index `n + k` with one unknown natural `n` and a numeral `k`,
-subtract `k` from the constant term of the actual index. For example,
-`p (n + 1)` against `p (a + 1000000000)` gives `n = a + 999999999`.
+For an index `d * n + k` with one unknown natural `n` and numerals
+`d > 0` and `k`, subtract `k` from the constant term of the actual
+index. Divide every remaining coefficient and the constant by `d`
+exactly. The result is unique since multiplication by a positive
+natural and addition of a constant are injective. Thus `p (n + 1)`
+against `p (a + 1000000000)` gives `n = a + 999999999`, and
+`p (2 * n)` against `p (2 * a + 2)` gives `n = a + 1`.
 The same rule applies to a natural endpoint of a path. The filled
 term must still check against the entire path, including its other
 endpoint. An unannotated `1000000000 = 1000000000` compares words
@@ -62,11 +66,10 @@ A filled type must inhabit its domain (E37). The argument is then checked agains
 filled domain (E37). An implicit input that no rule determines is never guessed: the
 argument reports E36. If the type of the argument's own input names it, the message has
 both types, as `Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value
-can make equal are E37 instead, as `n + 1` and 0 in
-`Expected vec u32 (n + 1), found vec u32 0`. The filled values become ordinary arguments
-of the call, so the kernel rechecks them with the call's other inputs. A level can no
-longer be passed positionally to an implicit `{u : level}`. Write `(u : level)` for
-that.
+can make equal are E37 instead, as `n + 1` and 0 or `2 * n` and 5.
+The kernel rechecks the filled values as ordinary arguments of the call.
+A level can no longer be passed positionally to an implicit `{u : level}`.
+Write `(u : level)` for that.
 
 ## Calls of neutral functions
 

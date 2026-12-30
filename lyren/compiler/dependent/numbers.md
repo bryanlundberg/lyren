@@ -340,6 +340,12 @@ addend is at most B² − 1. [Arithmetic](arithmetic.lyr) splits each limb
 into three digits of base 1,000 so that every partial sum fits in a word
 of 32 bits. Only the new, private lists of limbs may be reversed.
 
+[Inference](solutions.lyr) divides coefficients by a positive numeral d.
+Read the dividend from its high end. With remainder r below d and next
+limb a, the quotient digit of `r*B + a` is below B. Compare trial multiples
+of d one column at a time and subtract only the chosen one. An exact
+one-limb quotient needs no temporary limbs, even for a large divisor.
+
 | Function | Result |
 | --- | --- |
 | `numeral b n` | The numeral n |
@@ -362,10 +368,11 @@ of 32 bits. Only the new, private lists of limbs may be reversed.
 - **Integers.** There is no subtraction, and a proof has no negative factor.
 - **Facts.** A proof of `m = n` among the inputs does not make m and n one number. Use it
   with `elim`, or with a law such as `cong`.
-- **Inference.** An implicit natural can stand alone or have a constant
-  offset, as in `n + 2`. The actual sum must have at least that constant,
-  even for numerals spanning many limbs. No input is read off a product
-  or a sum with another unknown.
+- **Inference.** [Implicit inputs](implicits.md) admit a positive numeral
+  multiplier and a constant offset, as in `2 * n + 1`. The actual sum must
+  contain that much constant and the remaining coefficients must all divide
+  exactly, even across limbs. A variable factor, a square or a sum with
+  another unknown still supplies no input here.
 - **Limits.** A numeral is a list of limbs below 10^9 and has no largest value. If the
   arena has no room for one, that is the error E39 and never a smaller number. A
   comparison that needs more room than there is has no answer either.

@@ -92,6 +92,14 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 Suite 92 runs [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theorems](../../dependent/theorems/README.md) + [false claims](theorems.md)) together via [proofs.lyr](proofs.lyr) (`./replay LOWER0 DIR --only "35 92" 1` after [native build](../native/README.md#build); split due to C0 instruction limit, [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933)). [library.lyr](library.lyr) also tests [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) (hidden constants/coefficients in `E38`, swaps/rotations, neutral-application guard).
 
+For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form
+`p (d * n + k)`, check the recovered value, including a divisor
+and quotient above a limb and a sum of 7,315 products with wide
+coefficients. A closed remainder reports E37. An indivisible term
+in an open sum, a square or a missing input reports E36.
+Check that an erased input can be recovered and that halving `2*m`
+uses a linear `m` once while halving `4*m` uses it twice.
+
 ## Scheduling a stack program
 
 [stack_compiler.lyr](../../dependent/stack_compiler.lyr) checks `correct`, `scheduled_exchange` (commutative parent, `exchange` lemma even on underflow); [library.lyr](library.lyr) rejects [reversed operands](../../dependent/reject/stack_compiler.lyr) (`E38` at `correct`) and [unjustified exchange](../../dependent/reject/scheduled_exchange.lyr) (`E37` at law). The [expression compiler](../../../lyren/examples/compiler/) checks constant folding and rejects [swapped_fold](../../dependent/reject/swapped_fold.lyr) (`E38` at `step_sound`).

@@ -5,12 +5,14 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
-let env.package.dependent.arithmetic.(numeral)
+let env.package.dependent.arithmetic.(column, constant, counted, numeral, times_nat)
 let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
-let env.package.dependent.monomials.(copy_sum, sum_end)
+let env.package.dependent.monomials.(copy_sum, reversed, sum_end)
 let env.package.dependent.substitution.(convertible, instance, opened)
-let env.package.dependent.syntax.(compare_nat, finish_nat, pending_limb, split_nat)
+let env.package.dependent.syntax.(
+  compare_nat, finish_nat, limb, pending_limb, split_nat
+)
 let env.package.dependent.terms
 let env.package.dependent.terms.(
   carrier_at, fresh, implicit_input, rank_in, typed, universe
@@ -144,28 +146,140 @@ let {super} level_base : bytes -> u32 -> u32 :=
     | 15 -> first b rank
     | _  -> 0
 
-// Match only the key with coefficient one and a numeral after it.
-// Subtract k from the constant of the actual sum, preserving every
-// product. The resulting numeral may be zero, unlike a missing value.
+// Match scale * key + k with a positive numeral scale and a numeral k.
+// Subtract k from the constant part, then divide every coefficient.
 let matched_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b key domain actual -> match tag_of b (third b domain) with
-    | 2 when first b domain = key -> match first b (second b domain) with
-      | 1 -> without_offset b actual (first b (third b domain))
-      | _ -> 0
+    | 2 when first b domain = key -> (
+      let scale := first b (second b domain);
+      let k     := first b (third  b domain);
+      match scale with
+        | 0 -> 0
+        | _ -> without_offset b actual k scale
+    )
     | _                           -> 0
 
-let without_offset : bytes -> u32 -> u32 -> u32 :=
-  | b actual k -> (
+let without_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b actual k scale -> (
     let (tail, length) := sum_end b actual 0;
     match tag_of b tail with
       | 2 when tag_of b (second b tail) = 34 -> (
         let n := first b tail;
         match compare_nat b n k 0 with
           | 1 -> 0
-          | _ -> copy_sum b actual (numeral b (difference b n k 0 0)) length
+          | _ -> (
+            let delta := difference b n k 0 0;
+            match scale with
+              | 1 -> copy_sum b actual (numeral b delta) length
+              | _ -> divided_sum b scale actual delta
+          )
       )
       | _                                    -> 0
   )
+
+// A nonunit divisor rules out a final bare product. The remaining
+// cells all carry a positive coefficient and end in a numeral.
+let divided_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scale actual delta -> (
+    let (q, r) := divide b delta scale;
+    match r with
+      | 0 -> divided_terms b scale (reversed b actual 0) (numeral b q)
+      | _ -> 0
+  )
+
+let divided_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scale links sum -> match links with
+    | _ when arena.failed b -> 0
+    | 0 -> sum
+    | _ -> (
+      let cell := first b links;
+      let (q, r) := divide b (first b (second b cell)) scale;
+      match r with
+        | 0 -> divided_terms b scale (third b links) (counted b (first b cell) q sum)
+        | _ -> 0
+    )
+
+// A numeral below the constant cannot fit a sum. With one product,
+// the rest must also be a multiple of its coefficient.
+let {super} impossible_index : bytes -> u32 -> u32 -> bool :=
+  | b open n -> (
+    let k := constant b open;
+    match compare_nat b n k 0 with
+      | 1 -> true
+      | _ when tag_of b open = 68 -> match tag_of b (third b open) with
+        | 2 -> match first b (second b open) with
+          | d when 1 < d -> (
+            let (_, r) := divide b (difference b n k 0 0) d;
+            0 < r
+          )
+          | _            -> false
+        | _ -> false
+      | _                         -> false
+  )
+
+// Natural quotient and remainder for a positive divisor. For a single
+// quotient limb compare against the source directly, without building
+// any intermediate limbs on an exact match.
+let divide : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x d -> (
+    let (_, high) := split_nat b x;
+    match compare_nat b high d 0 with
+      | 1 -> divide_digit b x d
+      | _ -> divide_limbs b d (high_first b x 0) 0 0
+  )
+
+// Start with the highest limb. Never reverse shared suffixes.
+let high_first : bytes -> u32 -> u32 -> u32 :=
+  | b x pending -> match x with
+    | _ when arena.failed b -> 0
+    | 0 -> pending
+    | _ -> (
+      let (a, xs) := split_nat b x;
+      high_first b xs (pending_limb b a pending)
+    )
+
+// r < d, so the next digit fits in one limb even when d does not.
+let divide_limbs : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b d limbs q r -> match limbs with
+    | _ when arena.failed b -> (0, 0)
+    | 0 -> (q, r)
+    | _ -> (
+      let next := limb b (first b limbs) r;
+      let (digit, rem) := divide_digit b next d;
+      divide_limbs b d (second b limbs) (limb b digit q) rem
+    )
+
+let divide_digit : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x d -> match compare_nat b x d 0 with
+    | 1 -> (0, x)
+    | 0 -> (1, 0)
+    | _ when x < 1000000000 -> (x / d, x % d)
+    | _                     -> digit_of b x d 0 1000000000
+
+// low*d < x < high*d. Compare trial multiples without allocating.
+let digit_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x d low high -> match high - low with
+    | 1 -> (low, difference b x (times_nat b d low) 0 0)
+    | _ -> (
+      let mid := (low + high) / 2;
+      match compare_multiple b d mid x 0 0 with
+        | 0 -> (mid, 0)
+        | 1 -> digit_of b x d mid high
+        | _ -> digit_of b x d low mid
+    )
+
+// Compare d*m with x from the low end. Each higher column can
+// override the order of the lower ones, including the final carry.
+let compare_multiple : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d m x carry order -> match d with
+    | 0 -> compare_nat b carry x order
+    | _ -> (
+      let (a, ds) := split_nat b d;
+      let (c, xs) := split_nat b x;
+      let (digit, extra) := column a m carry;
+      let next := compare_nat b digit c order;
+      compare_multiple b ds m xs extra next
+    )
 
 // The inverse of terms.shift for one unknown u in u + n. Every summand
 // of the actual level must admit the same subtraction. This preserves
