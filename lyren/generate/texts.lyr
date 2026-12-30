@@ -20,12 +20,12 @@ let bound_member : bytes -> bytes -> u32 -> u32 :=
       | gives_owner  -> type_string
       | _            -> 0;
     match true with
-      | _ when opposite (node_kind b value = tree_select) -> 0
-      | _ when 0 < find_declared g b owner                -> 0
+      | _ when not_kind b value tree_select -> 0
+      | _ when 0 < find_declared g b owner  -> 0
       | _ when result = 0 -> 0
-      | _ when opposite (node_kind b after = tree_signature) -> value
-      | _ when reads_text b (first_child b after) result     -> value
-      | _                                                    -> 0
+      | _ when not_kind b after tree_signature           -> value
+      | _ when reads_text b (first_child b after) result -> value
+      | _                                                -> 0
   )
 
 // Whether a type is str -> u32 or str -> string as written, without an alias. Effects
@@ -50,42 +50,41 @@ let lower_text : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b node head -> (
     let argument := next_sibling b (first_child b node);
     let at       := node_start b node;
-    match text_member_of b (first_child b head) with
-      | counts_bytes  -> match arguments_left b argument with
-        | 1 -> (
+    let op       := text_member_of b (first_child b head);
+    let need     := match op with
+      | reads_byte   -> 2
+      | cuts_part    -> 3
+      | no_operation -> 0
+      | _            -> 1;
+    let ok := match need with
+      | 0 -> false
+      | _ -> arguments_left b argument = need;
+    match true with
+      | _ when need = 0    -> not_lowered g at
+      | _ when opposite ok -> failed_pair (lacking g lacking_input at)
+      | _ -> match op with
+        | counts_bytes  -> (
           let text := text_operand g b argument type_str;
           generated g type_word (text + 1)
         )
-        | _ -> failed_pair (lacking g lacking_input at)
-      | lends_text    -> match arguments_left b argument with
-        | 1 -> text_place g b type_str (text_operand g b argument type_string) at
-        | _ -> failed_pair (lacking g lacking_input at)
-      | gives_owner   -> match arguments_left b argument with
-        | 1 -> copied_text g b (text_operand g b argument type_str) at
-        | _ -> failed_pair (lacking g lacking_input at)
-      | reads_byte    -> match arguments_left b argument with
-        | 2 -> (
+        | lends_text    ->
+          text_place g b type_str (text_operand g b argument type_string) at
+        | gives_owner   -> copied_text g b (text_operand g b argument type_str) at
+        | reads_byte    -> (
           let (offset, text) := cut_operands g b node argument 1;
           let ty    := option_type g type_u8 lacking_expression at;
           let first := text_step g b 2 "text_byte m" text offset 1 at;
           generated g ty first
         )
-        | _ -> failed_pair (lacking g lacking_input at)
-      | cuts_part     -> match arguments_left b argument with
-        | 3 -> (
+        | cuts_part     -> (
           let (offset, text) := cut_operands g b node argument 2;
           let ty    := outcome_type g type_str type_word lacking_expression at;
           let first := text_step g b 3 "text_part m" text offset 2 at;
           generated g ty first
         )
-        | _ -> failed_pair (lacking g lacking_input at)
-      | gives_octets  -> match arguments_left b argument with
-        | 1 -> generated g type_bytes (text_operand g b argument type_str)
-        | _ -> failed_pair (lacking g lacking_input at)
-      | checks_octets -> match arguments_left b argument with
-        | 1 -> checked_octets g b argument at
-        | _ -> failed_pair (lacking g lacking_input at)
-      | no_operation  -> not_lowered g at
+        | gives_octets  -> generated g type_bytes (text_operand g b argument type_str)
+        | checks_octets -> checked_octets g b argument at
+        | no_operation  -> not_lowered g at
   )
 
 // A copy asks the provider for a slot, as box does, and fails with oom without one.
@@ -304,7 +303,7 @@ let hole_values : bytes -> bytes -> u32 -> u32 :=
 // A numeral reads the same at every type that holds it, so an int alone in a hole is a
 // word if it fits one.
 let shorten_numeral : bytes -> bytes -> u32 -> u32 :=
-  | g b node -> match node_kind b node = tree_number with
+  | g b node -> match is_kind b node tree_number with
     | false -> 0
     | true  -> match expected_type g b node = type_int with
       | false -> 0
@@ -410,7 +409,7 @@ let paired_texts : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b left left_type right_type -> (
     let right := sibling_of b left;
     let inner := unwrapped b left;
-    let plain := match node_kind b inner = tree_string with
+    let plain := match is_kind b inner tree_string with
       | true  -> child_of b inner = 0
       | false -> false;
     let _ := match true with

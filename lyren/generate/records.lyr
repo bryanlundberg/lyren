@@ -82,27 +82,19 @@ let infer_record : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let given := first_part b argument;
     let whole := siblings b given 0 = siblings b first 0;
     let entry := unwind_count g + 1;
-    let count := match whole with
-      | true  -> infer_fields g b row first given waits_as_words 0
-      | false -> infer_fields g b row first given waits_at_once  0;
-    let _  := guess_rest g b row (declared_meaning g index) at;
-    let ty := applied_at g b index row at;
+    let count := infer_fields g b row first given whole 0;
+    let _     := guess_rest g b row (declared_meaning g index) at;
+    let ty    := applied_at g b index row at;
     match true with
       | _ when whole               -> (ty, count)
       | _ when generation_failed g -> (ty, 0)
       | _                          -> (ty, finish_fields g b ty given entry)
   )
 
-// How the value of a field waits until all are there: each word in an entry of its own,
-// as lower_onto leaves it, or the value in one, as run_given does.
-let field_wait := (
-  | waits_as_words
-  | waits_at_once
-)
-
-// Return how many entries there are.
-let infer_fields : bytes -> bytes -> u32 -> u32 -> u32 -> field_wait -> u32 -> u32 :=
-  | g b row field given wait count -> match given with
+// Return how many entries there are. When as_words is true each word waits in an
+// entry of its own (lower_onto); when false each value waits in one (run_given).
+let infer_fields : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b row field given as_words count -> match given with
       | 0                -> count
       | _ when field = 0 -> lacking g lacking_expression (node_start b given)
       | _ when generation_failed g -> count
@@ -113,7 +105,7 @@ let infer_fields : bytes -> bytes -> u32 -> u32 -> u32 -> field_wait -> u32 -> u
         let _       := match known with
           | 0 -> expect_written g b row written value
           | _ -> expect g b value known;
-        let (found, more) := lower_given g b value wait;
+        let (found, more) := lower_given g b value as_words;
         let at := node_start b value;
         let _  := match true with
           | _ when generation_failed g -> 0
@@ -122,17 +114,16 @@ let infer_fields : bytes -> bytes -> u32 -> u32 -> u32 -> field_wait -> u32 -> u
           | _ -> lacking g lacking_instance at;
         let next  := next_sibling b field;
         let after := next_sibling b given;
-        infer_fields g b row next after wait (count + more)
+        infer_fields g b row next after as_words (count + more)
       )
-      | _ -> match wait with
-        | waits_as_words -> lacking g lacking_expression (node_start b given)
-        | waits_at_once  ->
-          infer_fields g b row (next_sibling b field) given wait count
+      | _ -> match as_words with
+        | true  -> lacking g lacking_expression (node_start b given)
+        | false -> infer_fields g b row (next_sibling b field) given as_words count
 
-let lower_given : bytes -> bytes -> u32 -> field_wait -> (u32, u32) :=
-  | g b value wait -> match wait with
-    | waits_as_words -> lower_onto g b value
-    | waits_at_once  -> (
+let lower_given : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
+  | g b value as_words -> match as_words with
+    | true  -> lower_onto g b value
+    | false -> (
       let (found, operand) := lower g b value;
       let _ := match generation_failed g with
         | true  -> 0
@@ -151,7 +142,7 @@ let applied_record : bytes -> bytes -> u32 -> u32 :=
   | g b node -> (
     let inner    := unwrapped b node;
     let head     := child_of b inner;
-    let declared := match node_kind b inner = tree_apply with
+    let declared := match is_kind b inner tree_apply with
       | true  -> find_declared g b (meant_head g b head)
       | false -> 0;
     let kind := match declared with
@@ -199,7 +190,7 @@ let given_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let sets_field : bytes -> u32 -> u32 -> bool :=
   | b field given -> match true with
     | _ when given = 0 -> false
-    | _ when opposite (node_kind b given = tree_assignment) -> false
+    | _ when not_kind b given tree_assignment -> false
     | _ -> same_spelling b (field_label b field) (first_child b given)
 
 // The explicit values run first and wait, one entry each. Then every field becomes
@@ -269,7 +260,7 @@ let name_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let omitted_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b field own -> (
     let at := node_start b field;
-    match node_kind b field = tree_assignment with
+    match is_kind b field tree_assignment with
       | false -> lacking g lacking_expression at
       | true  -> (
         let (found, operand) :=
@@ -349,7 +340,7 @@ let project_value : bytes -> bytes -> u32 -> (u32, u32) :=
     let atom  := first_child b node;
     let label := next_sibling b atom;
     let at    := node_start b node;
-    let plain := node_kind b atom = tree_name;
+    let plain := is_kind b atom tree_name;
     let named := match plain with
       | true  -> find_local g b atom
       | false -> 0;
