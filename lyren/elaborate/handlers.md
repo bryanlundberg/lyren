@@ -92,6 +92,13 @@ unit gets wrong.
   tells whose loan that is. It counts as one of every input, and a call that lends a
   local to such a function is unsupported. So is a group where more than 256 different
   calls wait.
+- A call without its last inputs, as `lookup key` for `lookup : str -> u32 -> u32 / missing`,
+  requests nothing yet. The function that it gives holds the loan and may leave in a tuple
+  or an answer, whose type shows no request. So it is unsupported if it lends what came
+  in or a place from around, as in
+  [lost_request_partly_given](../../tests/soundness/effects/lost_request_partly_given.lyr).
+  `lookup "kept"` passes, and so does `(stop text) 1` right in the computation of a
+  handler that answers it, since the last input comes at once.
 - What a request that comes back lends may have ended after `k`, so to name it there is
   rejected `region`. The work after `k` names nothing else of its clause whose type has
   room for a loan. See [settled.lyr](settled.lyr).

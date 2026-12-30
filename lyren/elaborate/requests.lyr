@@ -371,13 +371,17 @@ let lies_apart : bytes -> u32 -> u32 -> u32 :=
 // Whether a call may request an operation that never comes back with an input that
 // has room for a loan, which the arrows of its callee tell.
 let may_be_lost : bytes -> u32 -> bool :=
-  | e callee -> (
-    let f := resolve e callee;
+  | e callee -> match still_requests e callee with
+    | true  -> input_lends e callee
+    | false -> false
+
+// Whether a value is a function whose calls may request such an operation.
+let still_requests : bytes -> u32 -> bool :=
+  | e ty -> (
+    let f := resolve e ty;
     match type_kind e f = type_arrow with
       | false -> false
-      | true  -> match holds_lost e (names_of (last_effects e f)) with
-        | true  -> input_lends e f
-        | false -> false
+      | true  -> holds_lost e (names_of (last_effects e f))
   )
 
 // A request that never comes back leaves every frame up to its handler, so the
@@ -396,6 +400,11 @@ let may_be_lost : bytes -> u32 -> bool :=
 // its place, so the request passes there and the function lends those inputs. A call of
 // a function lends what goes into the inputs that the callee lends as a request at the
 // call would, see lent_requests.lyr.
+//
+// A call without its last inputs, as missing key for missing : str -> u32 -> a / missing,
+// requests nothing yet. It gives a function that holds the loan, and a tuple or an
+// answer may take that out to a place whose type shows no request. So there a loan that
+// came in is unsupported, unless the function gets its last input right where it stands.
 let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head base payload made -> (
     let name  := unwrapped b head;
@@ -426,9 +435,12 @@ let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let bodies := match decl with
           | 0 -> 1
           | _ -> load_word e crossing_open % 256;
+        let around := match still_requests e made with
+          | true  -> 1
+          | false -> bodies;
         let _ := match true with
-          | _ when answered_here b e head found -> note_answered e base floor at
-          | _ when bodies = 0 -> lend_arguments b e (callee, decl) payload 1
+          | _ when answered_here b e head found made -> note_answered e base floor at
+          | _ when around = 0 -> lend_arguments b e (callee, decl) payload 1
           | _ when loan_count e + lent_within b e payload 0 0 < base + 1 -> 0
           | _ -> if_lent e every reason_failure_loan (0, 0) at;
         made
@@ -471,19 +483,24 @@ let lend_locals :
 // right in the body of its computation, or each operation that never comes back of the
 // row of the callee, see lost_request. A clause value or a future between them may run
 // after the call, under another handler, so the request stands right in it only if
-// neither does.
-let answered_here : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head found -> (
+// neither does. If made still waits for its last input, the call around has to give it.
+let answered_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e head found made -> (
     let body   := load_word e elaborate_answered_body;
     let f      := resolve e (load_word  e elaborate_answered_handler);
     let comp   := resolve e (type_first e f);
     let asked  := names_of (last_effects e comp);
     let called := resolve e (declaration_type e (found - 1));
+    let waits  := still_requests e made;
+    let more   := match waits with
+      | true  -> still_requests e (type_second e (resolve e made))
+      | false -> false;
     match true with
       | _ when body = 0 -> false
+      | _ when more     -> false
       | _ when opposite (type_kind e f = type_arrow) -> false
       | _ when answers_lost e asked (names_of (last_effects e called)) ->
-        stands_right_in b e body head
+        stands_right_in b e body head waits
       | _                                                              -> false
   )
 
@@ -502,22 +519,30 @@ let answers_lost : bytes -> u32 -> u32 -> bool :=
 
 // Whether target is node, a later sibling of it or stands in one of them, outside of
 // every clause value and future. Only a node whose text holds the start of target is
-// entered, and each takes a step.
-let stands_right_in : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node target -> match true with
-    | _ when node = 0      -> false
-    | _ when node = target -> true
+// entered, and each takes a step. If target is the head of a call that waits for its last
+// input, a node counts only as the call of that call.
+let stands_right_in : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e node target waits -> match true with
+    | _ when node = 0 -> false
+    | _ when stands_as b node target waits -> true
     | _ when opposite (holds_start b node target) ->
-      stands_right_in b e (next_sibling b node) target
+      stands_right_in b e (next_sibling b node) target waits
     | _ when node_kind b node = 12 -> false
     | _ when node_kind b node = 7  ->
       match prelude_head b e (unwrapped b (first_child b node)) word_future with
         | true  -> false
         | false -> match elaborate_step e 0 with
-          | true  -> stands_right_in b e (first_child b node) target
+          | true  -> stands_right_in b e (first_child b node) target waits
           | false -> false
     | _ when opposite (elaborate_step e 0) -> false
-    | _ -> stands_right_in b e (first_child b node) target
+    | _ -> stands_right_in b e (first_child b node) target waits
+
+let stands_as : bytes -> u32 -> u32 -> bool -> bool :=
+  | b node target waits -> match waits with
+    | false -> node = target
+    | true  -> match node_kind b node with
+      | 7 -> first_child b (unwrapped b (first_child b node)) = target
+      | _ -> false
 
 let holds_start : bytes -> u32 -> u32 -> bool :=
   | b node target -> match node_start b target < node_start b node with

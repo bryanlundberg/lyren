@@ -222,6 +222,8 @@ attack now, and without them the checker accepts it:
 | `raise_rows` in [payloads.lyr](../../lyren/elaborate/payloads.lyr), for one of several failures | `text_beside_number_escapes`, `text_beside_number_moved` |
 | `end_waiting` in [lent_requests.lyr](../../lyren/elaborate/lent_requests.lyr), for a request that takes an input | `lost_request_by_itself`, `lost_request_by_group`, `lost_request_by_ring`, `lost_request_chosen_input` |
 | `end_waiting`, where nothing tells which input the request takes | `lost_request_by_new_name` |
+| `still_requests` in [requests.lyr](../../lyren/elaborate/requests.lyr), for a call without its last inputs | `lost_request_partly_given`, `lost_request_partly_given_by_group`, `lost_request_partly_requested` |
+| `stands_as` in [requests.lyr](../../lyren/elaborate/requests.lyr), for such a call below a handler that answers | `lost_request_answered_partly` |
 | `raise_arrow` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `returned_function_raises_local`, `given_function_raises_local`, `given_reader_raises_local` |
 | `copyable` in [copying.lyr](../../lyren/elaborate/copying.lyr), for a text literal | `literal_copied_then_owned`, `literal_matched_then_owned` |
 | `end_calls` in [calls.lyr](../../lyren/elaborate/calls.lyr), for a function that holds a literal | `literal_held_then_owned` |
