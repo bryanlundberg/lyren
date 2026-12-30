@@ -283,10 +283,10 @@ values. The prefix can continue through the next written arguments,
 but stops inside a new implicit lambda. The checker opens the body once with
 all bindings, by key. The occurrence still names `f` and the type of this use.
 
-Escaping partial applications get normal values. A function argument can
-expose a new call, so the checker reduces that step immediately. Named
-arguments, computed heads and choices of clauses also use the ordinary
-path. An opaque name has no lambda to open.
+Partial applications that escape get normal values. Function arguments, named
+arguments, computed heads and choices of clauses stop the prefix.
+A [neutral call](implicits.md#calls-of-neutral-functions) can delay opening
+its type. The kernel still sees every application.
 
 An induction over [nested types](sums.md#nested-types) is a function of its methods too.
 Each of them stays in the induction that comes out, so its call leaves no record (32) and

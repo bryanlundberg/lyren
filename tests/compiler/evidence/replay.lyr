@@ -41,6 +41,7 @@ let verify_part : bytes -> u32 -> u32 :=
     | 1 -> replay_damaged dir
     | 2 -> (
       let _ := verify_arguments dir;
+      let _ := neutral_arguments dir;
       verify_zero_inputs dir
     )
     | 3 -> (
@@ -127,6 +128,35 @@ let verify_arguments : bytes -> u32 :=
     let family := "let family := | (p : u32 -> type 0) (n : u32) -> p n ";
     let bad    := "let bad := | (p : u32 -> type 0) (x : family p 0) : family p 1 -> x";
     observe dir stage (append_bytes family bad) 1 "E38@119\n"
+  )
+
+// A call of a local or opaque function must use the opened domain at each
+// step. A partial call must have its remaining type when it leaves the head.
+let neutral_arguments : bytes -> u32 :=
+  | dir -> (
+    let check := append_bytes dir "evidence-check";
+    let plain := "let use := | (f : forall (a : type 0) -> a -> a -> a) ";
+    let part  := append_bytes plain ": (u32 -> u32) -> f u32 1";
+    let wrong := append_bytes plain ": (bool -> bool) -> f u32 1";
+    let _     := observe dir check part  0 "";
+    let _     := observe dir check wrong 1 "E38@74\n";
+    let _     := observe dir check (append_bytes plain ": u32 -> f u32 true 1")
+      1 "E37@69\n";
+    let inferred := "let use := | (f : forall {a : type 0} -> a -> a -> a) ";
+    let _        := observe dir check (append_bytes inferred ": u32 -> f 1 2") 0 "";
+    let _        := observe dir check (append_bytes inferred ": u32 -> f 1 true")
+      1 "E37@67\n";
+    let _ := observe dir check (append_bytes inferred ": bool -> f 1 2")
+      1 "E38@64\n";
+    let local := "let use := | (q : usage) ";
+    let usage := append_bytes local "(f : forall (p : usage) (x @ p : u32) -> u32) ";
+    let _     := observe dir check (append_bytes usage "(e @ q : u32) -> f q e") 0 "";
+    let _     := observe dir check (append_bytes usage "(e @ 0 : u32) -> f q e")
+      1 "E49@72\n";
+    let poly := "let f : forall (u : level) (a : type u) -> a -> a := opaque ";
+    let use  := append_bytes poly "| u a x -> x\nlet use : u32 := f ";
+    let _    := observe dir check (append_bytes use "0 u32 1") 0 "";
+    observe dir check (append_bytes use "1 u32 1") 1 "E37@94\n"
   )
 
 // Chapter 10, checking relevance. A written zero leaves no parameter. The

@@ -59,6 +59,28 @@ of the call, so the kernel rechecks them with the call's other inputs. A level c
 longer be passed positionally to an implicit `{u : level}`. Write `(u : level)` for
 that.
 
+## Calls of neutral functions
+
+Consider `f 1 2` with a local `f : ∀ {a : type 0} -> a -> a -> a`. The first
+argument fixes `a` as `u32`. Both arguments must check against `u32`, even
+though the second domain still says `a` in the signature. A partial call
+`f 1` must give the complete type `u32 -> u32`.
+
+When another argument follows, [calls.lyr](calls.lyr) can open just its
+domain. The head entry (105) holds the application, the next binder in
+the original signature and the bindings of earlier inputs. Its position
+word holds the opened domain. Both [written](check.lyr) and
+[inferred](implicits.lyr) arguments use this domain. Each application still
+goes to the ledger. The kernel derives its type independently.
+
+The next input must be explicit and have no written usage. Inference
+can read the rest of the signature and a usage can depend on an earlier
+input. If substitution turns a domain into an order, open the binder too
+so that its input becomes a proof. At any of these boundaries and at the
+last argument, apply all pending bindings to the remaining type.
+[Suite 20](../../../tests/compiler/evidence/replay.lyr) checks the domains,
+the result, a partial application, a usage and a level.
+
 ## Families of types
 
 An implicit input can be a family of types, or any other function. A call reads it off a

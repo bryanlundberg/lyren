@@ -1,6 +1,6 @@
-// Delay opening a transparent call while more arguments are on the way.
-// Only the head of a call in check.lyr or implicits.lyr may hold a prefix
-// (92). It holds its previous head, an argument and the next lambda.
+// Only the head of a call in check.lyr or implicits.lyr can wait for another
+// argument. A transparent function keeps the previous head, argument and
+// next lambda (92). A neutral call can wait to open the rest of its type (105).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -14,21 +14,73 @@ let env.package.dependent.ledger
 let env.package.dependent.terms.(implicit_input, inserted_locals, typed)
 
 let {super} supplied : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env fn value more -> match tag_of b (first b fn) with
+    | 12 -> transparent b env fn value more
+    | 92 -> transparent b env fn value more
+    | _  -> neutral b fn value more
+
+let transparent : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b env fn value more -> (
     let result := substitution.instance b (second b fn) value;
     let head   := first b fn;
-    match tag_of b head with
-      | _ when takes_method b (clause b head) -> with_method b head value result more
-      | 12 -> reduce_call b env fn value result more
-      | 92 -> reduce_call b env fn value result more
-      | _  -> (
-        let term := substitution.apply b head value;
-        let _    := ledger.application b value term;
-        let _    := match tag_of b (second b fn) with
-          | 17 when 0 < tag_of b result - 17 -> trust.instantiated b term
-          | _                                -> 0;
+    match takes_method b (clause b head) with
+      | true  -> with_method b head value result more
+      | false -> reduce_call b env fn value result more
+  )
+
+// A pending entry (105) holds the application, the next original binder
+// and the bindings so far. Its position word holds the opened domain.
+let {super} domain : bytes -> u32 -> u32 :=
+  | b fn -> match tag_of b fn with
+    | 105 -> arena.at_pos b fn
+    | _   -> second b (second b fn)
+
+// A neutral head stays an application. Record it at every step. Only its
+// type can wait, and a partial application needs the full remaining type.
+let neutral : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b fn value more -> (
+    let ty    := second b fn;
+    let next  := third b ty;
+    let names := match tag_of b fn with
+      | 105 -> third b fn
+      | _   -> 0;
+    let term  := substitution.apply b (first b fn) value;
+    let _     := ledger.application b value term;
+    let entry := match can_wait b next more with
+      | true  -> pending b term next (bind_argument b ty value names)
+      | false -> (
+        let result := match names with
+          | 0 -> substitution.instance b ty value
+          | _ -> substitution.subst b (bind_argument b ty value names) next;
         typed b term result
-      )
+      );
+    let _ := match tag_of b ty with
+      | 17 when 0 < tag_of b (second b entry) - 17 -> trust.instantiated b term
+      | _                                          -> 0;
+    entry
+  )
+
+// Inference can read the entire type. A written usage can depend on an
+// earlier argument. Open both before passing the entry to the caller.
+let can_wait : bytes -> u32 -> bool -> bool :=
+  | b next more -> match tag_of b next with
+    | 11 when more -> plain_input b (first b next)
+    | 17 when more -> plain_input b (first b next)
+    | _            -> false
+
+let plain_input : bytes -> u32 -> bool :=
+  | b key -> arena.braces b key + second b key = 0
+
+// When a domain becomes an order, rebind wraps its input as a proof.
+// Let it open the binder before substituting the next argument.
+let pending : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b term next names -> (
+    let raw := second b next;
+    let ty  := substitution.subst b names raw;
+    match tag_of b ty with
+      | 70 when 0 < tag_of b raw - 70 ->
+        typed b term (substitution.subst b names next)
+      | _                             -> node b 105 ty term next names
   )
 
 // A function of an induction over nested types takes its next method. Every method stays

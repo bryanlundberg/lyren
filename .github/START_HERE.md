@@ -569,9 +569,9 @@ variables the same comparison still runs out of space.
 motives and methods. Suite 35 tests two 80-addition folds and a step capturing an input.
 [Type comparisons](../lyren/compiler/dependent/specialize.md#sharing-during-checking)
 release scratch so Hall and interpolation export with their proofs.
-[Transparent calls](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
-can delay opening the body. Suite 20 checks even an unused argument.
-[Call replay](../lyren/compiler/dependent/kernel_calls.lyr) fits the
+Suite 20 checks [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
+and [neutral calls](../lyren/compiler/dependent/implicits.md#calls-of-neutral-functions).
+The CLI exports `followers.lyr`, `roots.lyr` and the
 [range proof and two transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set).
 
 For [nested function types](../tests/compiler/evidence/usages.md#nested-function-types)
