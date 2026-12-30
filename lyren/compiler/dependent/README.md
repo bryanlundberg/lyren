@@ -599,12 +599,12 @@ The [level replay](../../../tests/compiler/levels/README.md) checks each
 [level case](../../.x/tests/types/levels/README.md) that this fragment
 can state: the scenarios of chapter 11 and the cases next to them.
 
-A unit has at most 65,535 bytes, or 1,048,575 with
-[accepted modules](modules.md#checked-once) in front. The arena of 3,904,136 bytes holds
-up to 191,557 records between the source and the words at its end: the open blocks, the
-[goal probe](goals.md), the modules and 1,024 buckets for global names. The
-[goal reporter](goals.md) has one of 964,136 bytes with 44,557 records. Hash collisions
-compare the full spelling.
+A unit takes up to 65,535 bytes, 1,048,575 with [accepted modules](modules.md#checked-once)
+or 131,071 with the separator and [policy](modules.md#audit-request).
+The 3,904,136-byte arena holds up to 191,557 records between the source and the
+open blocks, [goal probe](goals.md), modules and 1,024 buckets for global names.
+The [goal reporter](goals.md) has 964,136 bytes with 44,557 records. Hash
+collisions compare the full spelling.
 
 The native CLI checker asks for 13 MiB. This gives each invocation 65 billion
 B0 steps. On reaching that limit, `lyr check` reports E39 at the last declaration

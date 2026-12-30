@@ -8,6 +8,7 @@ let env.s0.mem.(alloc, bytes, size, slice)
 // fit, so each group has a process of its own.
 let theorem_group := (
   | late_errors
+  | policy_units
   | number_units
   | power_units
   | system_units
@@ -17,6 +18,7 @@ let theorem_group := (
 let verify_theorems : bytes -> u32 :=
   | dir -> (
     let _ := run_group dir late_errors;
+    let _ := run_group dir policy_units;
     let _ := run_group dir number_units;
     let _ := run_group dir power_units;
     let _ := run_group dir system_units;
@@ -31,6 +33,7 @@ let run_group : bytes -> theorem_group -> u32 :=
         let cli := append_bytes dir "evidence-cli";
         let _   := match group with
           | late_errors  -> late_error dir cli
+          | policy_units -> policy_cases dir cli
           | number_units -> number_cases dir cli
           | power_units  -> power_cases dir cli
           | system_units -> system_cases dir cli
@@ -38,6 +41,43 @@ let run_group : bytes -> theorem_group -> u32 :=
         process_exit 0
       )
       | _ -> expect_exit pid 0 "theorems"
+  )
+
+// An audit or export fits exactly when the unit, space and policy do.
+// Check a grant at the far end. The policy must never enter the source.
+let policy_cases : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let pad   := fill_with (alloc 131042) " " 0 131042;
+    let unit  := append_bytes pad  "let ok : nat := axiom";
+    let allow := append_bytes unit " root.ok";
+    let deny  := append_bytes unit " root.no";
+    let audit := "L131063\n";
+    let emit  := "E131063\n";
+    let row   := "root.ok\tnat\troot.ok\t-\n";
+    let proof := "lyren export 1\nnat\naxiom 1 ok\nend 2 1\n";
+    let _     := policy_reply dir cli audit allow 0 row;
+    let _     := policy_reply dir cli emit  allow 0 proof;
+    let _     := policy_reply dir cli audit deny  1 "E69@131058\n";
+    let _     := policy_reply dir cli emit  (append_bytes unit  " ") 1 "E69@131058\n";
+    let _     := policy_reply dir cli audit (append_bytes allow "x") 1 "E39@0\n";
+    let _     := policy_reply dir cli "K1\nE131063\n" allow 1 "E69@0\n";
+    let _     := policy_reply dir cli "D" unit 1 "E39@65535\n";
+    let wrong := append_bytes pad "let mismatch : 1 = 2 := refl ";
+    let error := "E38@131066 Expected (1 = 2), found (1 = 1).\n";
+    let _     := policy_reply dir cli "E131070\n" wrong 1 error;
+    let short := "let ok := 1 ";
+    let _     := policy_reply dir cli "E\n" " " 1 "E69@0\n";
+    let _     := policy_reply dir cli "L11\n" "let ok := 1x" 1 "E69@0\n";
+    let _     := policy_reply dir cli "L11x" short 1 "E69@0\n";
+    policy_reply dir cli "E4294967307\n" short 1 "E39@131070\n"
+  )
+
+let policy_reply : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
+  | dir cli request source status expected -> (
+    let _    := require_row request (cli_status dir cli request source = status);
+    let text := read_text (append_bytes dir "stdout");
+    let _    := require_row request (size text = size expected);
+    require_row request (matches_at text 0 expected 0)
   )
 
 let number_cases : bytes -> bytes -> u32 :=

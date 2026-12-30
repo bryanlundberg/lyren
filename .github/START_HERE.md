@@ -572,7 +572,7 @@ release scratch for Hall, interpolation and folds. The CLI exports schedule,
 max_flow and reed_solomon by [reusing binders](../lyren/compiler/dependent/specialize.md#keeping-a-binder).
 Suite 20 checks [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
 and [their domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions).
-Other exports include monads, lists, stable, [locks](../lyren/compiler/dependent/pairs.md#structures) and the [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set).
+Other exports include monads, lists, stable, [locks](../lyren/compiler/dependent/pairs.md#structures), the [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set) and, with [longer fresh units](../lyren/compiler/dependent/modules.md#audit-request), menger and dilworth.
 
 For [nested function types](../tests/compiler/evidence/usages.md#nested-function-types)
 or [dependent pairs](../tests/compiler/evidence/usages.md#nested-pair-types),

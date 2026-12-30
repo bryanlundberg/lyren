@@ -4,13 +4,19 @@
 each in one unit with its dependencies. Both lists and trees import the same
 [sequence](../../dependent/theorems/sequence.lyr) module.
 
-For units above 65,535 bytes the suite first checks the shared modules.
+For ordinary checks above 65,535 bytes the suite first checks the shared modules.
 It gives [request K](../../../lyren/compiler/dependent/modules.md#checked-once)
 only the prefix already checked, through its last module header. Both the
 last proof and the false claim remain outside that prefix.
 For `locks` the 65,375-byte unit also checks on its own with request D.
 Its false claim brings the total to 65,674 bytes, so only the prefixed
 request reaches the last line in that case.
+
+The [audit and export](../../../lyren/compiler/dependent/modules.md#audit-request)
+requests check a fresh unit through an axiom near the end of a 131,071-byte
+payload. The report and export require the exact grant. A checked prefix,
+an extra byte and malformed counts fail. The [CLI tests](../../../lyren/build/tests/export.lyr)
+export both `menger` and `dilworth` with their imports.
 
 A claim from [reject](../../dependent/theorems/reject/) then goes behind the unit and
 must fail in its last line:
