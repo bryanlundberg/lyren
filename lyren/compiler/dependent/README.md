@@ -628,7 +628,12 @@ unchanged. Raw `D` and `T` replies and the
 Display uses ellipses for large terms, long names and long numerals.
 When both function types exhaust their 32 preview nodes on nested inputs,
 the mismatch can show the depth and the two types that differ there.
-Depth counts steps into input types. The printer follows only earlier
+Depth counts steps into input types. A universe needs two preview nodes,
+one for `type` and one for its level. When the level is hidden in an input
+or pair component, the printer can distinguish two constant levels without
+running conversion again. It skips an unnamed field of the same universe
+by comparing the numeric levels. If the differing digits would themselves
+be hidden by ellipses, it keeps the original previews. For inputs it follows earlier
 nodes with matching input visibility and no written usages. It keeps the
 original previews when it cannot distinguish the two forms without conversion.
 Conversion retains the full values. An expression nests 200 times at most, so 99 parentheses

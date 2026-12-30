@@ -9,10 +9,10 @@ let env.package.dependent.arena.(
   braces, first, load32, second, tag_of, third, zero_inferred
 )
 let env.package.dependent.display.(
-  display_type, show_argument, show_id, show_term, symbol
+  display_type, numeral_limbs, show_argument, show_id, show_term, symbol
 )
 let env.package.dependent.substitution.(same_labels)
-let env.package.dependent.syntax.(same_name)
+let env.package.dependent.syntax.(compare_nat, same_name, split_nat)
 let env.package.dependent.terms.(primitive_type)
 
 let {super} show : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -163,7 +163,12 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32,
   | b expected actual budget -> match tag_of b expected with
     | 11 when tag_of b actual = 11 -> (
       let (i, _, x, _, y) := input_difference b expected actual 0;
-      match i < budget with
+      // A universe spends one more node on type before showing the level.
+      let used := match i with
+        | 0 -> 0
+        | _ when closed_levels b x y -> i + 1
+        | _                          -> i;
+      match used < budget with
         | true  -> (0, 0, expected, 0, actual)
         | false -> (i, 0, x, 0, y)
     )
@@ -211,6 +216,7 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
         | 1 when a = left  -> c = right
         | 1 when c = right -> false
         | 1                -> a = c
+        | 3 when third b p = 0        -> same_universe b a c
         | kind when kind = tag_of b c -> primitive_type kind
         | _                           -> false;
       match true with
@@ -227,14 +233,24 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
     )
     | _                       -> different_types b x y i
 
-// Only closed levels with the same offset. Leave maxima and variables
-// to conversion, which already ran before the failure.
+// An unnamed field introduces no name to track. For a leading named type,
+// record its keys only when the offsets agree, even across separate records.
 let leading_type : bytes -> u32 -> u32 -> u32 -> bool :=
   | b i x y -> match i with
-    | 1 when closed_type b x -> match closed_type b y with
-      | true  -> second b (first b x) = second b (first b y)
-      | false -> false
-    | _                      -> false
+    | 1 -> same_universe b x y
+    | _ -> false
+
+let same_universe : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match closed_levels b x y with
+    | true  -> compare_nat b (second b (first b x)) (second b (first b y)) 0 = 0
+    | false -> false
+
+// Leave maxima and variables to conversion, which already ran before
+// the failure. A closed level is just its numeric offset.
+let closed_levels : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match closed_type b x with
+    | true  -> closed_type b y
+    | false -> false
 
 let closed_type : bytes -> u32 -> bool :=
   | b t -> match tag_of b t with
@@ -243,12 +259,35 @@ let closed_type : bytes -> u32 -> bool :=
 
 let different_types : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | b x y i -> match true with
+    | _ when closed_levels b x y     -> (
+      let a := second b (first b x);
+      let c := second b (first b y);
+      match different_numerals b a c numeral_limbs with
+        | true  -> (i, 0, x, 0, y)
+        | false -> (0, 0, 0, 0, 0)
+    )
     | _ when distinct_names b x y    -> (i, 0, x, 0, y)
     | _ when tag_of b x = tag_of b y -> (0, 0, 0, 0, 0)
     | _ when formed (tag_of b x)     -> match formed (tag_of b y) with
       | true  -> (i, 0, x, 0, y)
       | false -> (0, 0, 0, 0, 0)
     | _                              -> (0, 0, 0, 0, 0)
+
+// Follow show_nat from the low limbs. Differences behind two ellipses
+// would give the same numeral twice even in the focused diagnostic.
+let different_numerals : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y left -> match true with
+    | _ when x = y          -> false
+    | _ when x < 1000000000 -> true
+    | _ when y < 1000000000 -> true
+    | _ when left = 0       -> false
+    | _ -> (
+      let (a, xs) := split_nat b x;
+      let (c, ys) := split_nat b y;
+      match a = c with
+        | true  -> different_numerals b xs ys (left - 1)
+        | false -> true
+    )
 
 // A type that stays what it is at every value of its variables: a universe, a function
 // type, a path type, a pair type or a primitive type. Two of different forms never agree.
