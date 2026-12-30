@@ -112,7 +112,8 @@ shift by a value needs cl. A division and `mul_high_u` need rax and rdx.
 [products.lyr](products.lyr) tracks which values live in rax, rcx and rdx across each
 block so those operations only put a register aside when its value outlives them, and
 fuses an adjacent 64-bit `mul` and `mul_high_u` on the same operands into one `mul`.
-A function with one of these gives rax and rdx to other values last, see
+A function gives rax and rdx to other values last for a whole product or a division,
+and rcx last for a variable shift or rotation. See
 [the choice of spots](../../machine/README.md#how-a-spot-is-chosen).
 
 A word divided by a literal needs neither. The upper half of a product of 64 bits is
@@ -312,6 +313,9 @@ walk. An or of a left shift and a logical right shift of one word becomes
 `ror` by the count of the right shift. Both shifts must be in this block,
 used only here and have the width of the or. The literal counts, taken
 modulo that width, must add to it. A turn by one needs no immediate byte.
+On x86-64 those literal shifts can also meet in xor because their bits do not
+overlap. With counts `n` and `width - n`, or gives `rol` or `ror` by cl. At a
+multiple of the width both shifts give the whole word, so xor would give zero.
 
 ### Distances
 
