@@ -130,8 +130,8 @@ let serves_scope : bytes -> bytes -> u32 -> bool :=
     | ty -> type_kind e ty = type_alloc
 
 // A direct helper can put a box from the current arena into the caller's
-// vec, via one unguarded clause (vec.push (box e) xs; ()). Require the same
-// lifetime evidence as for a push at the call site.
+// vec, via (let _ := vec.push (box e) xs; ()). Discarding the result still
+// requires the same lifetime evidence as a push at the call site.
 let check_vec_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument end at -> (
     let region := current_region e;
@@ -148,9 +148,10 @@ let check_vec_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let patterns := first_child b clause;
         let input    := first_child b patterns;
         let body     := unwrapped b (next_sibling b patterns);
-        let call     := first_child b body;
-        let last     := next_sibling b call;
-        let call_hd  := first_child b (unwrapped b call);
+        let step     := first_child b body;
+        let last     := next_sibling b step;
+        let call     := discarded_step b step;
+        let call_hd  := first_child b call;
         let item     := next_sibling b call_hd;
         let made     := unwrapped b item;
         let target   := next_sibling b item;
@@ -158,9 +159,9 @@ let check_vec_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when input_name b input = 0           -> false
           | _ when 0 < next_sibling b input         -> false
           | _ when node_is_not b body tree_sequence -> false
-          | _ when node_is_not b (unwrapped b call) tree_apply -> false
-          | _ when opposite (unit_group b last)                -> false
-          | _ when 0 < next_sibling b last -> false
+          | _ when node_is_not b call tree_apply    -> false
+          | _ when opposite (unit_group b last)     -> false
+          | _ when 0 < next_sibling b last          -> false
           | _ when opposite (family_word b e call_hd = word_vec) -> false
           | _ when node_is_not b made tree_apply                 -> false
           | _ when opposite (meant_word b e (first_child b made) = word_box) -> false
@@ -176,6 +177,20 @@ let check_vec_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> check_kept b e argument region region
       | false -> unclear_region e reason_call_store at
   )
+
+// A wildcard binding discards only the result of the same eager call.
+// Do not look through a named binding, a pattern or a deferred body.
+let discarded_step : bytes -> u32 -> u32 :=
+  | b step -> match node_with b step tree_binding 0 with
+    | false -> unwrapped b step
+    | true  -> (
+      let head := first_child b step;
+      let name := first_child b head;
+      match true with
+        | _ when 0 < next_sibling b name  -> 0
+        | _ when selector_wildcard b name -> unwrapped b (declaration_body b head)
+        | _                               -> 0
+    )
 
 // The value in let x := v; or let x := mut v; for the binder x, or zero where the name
 // comes from anywhere else. The binding is the node behind its value.

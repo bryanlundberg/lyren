@@ -26,7 +26,14 @@ Proven escapes reject `region` (at the serving scope/call, extracting pattern, o
 
 ## A write that surely escapes
 
-When a record or mutated vec lacks a type-level region, writing it to an older place rejects `region` if: (1) the value is constructed around a fresh box/vec from the arena (following single-name `let`/sequential writes, e.g. `vec.push (with (alloc s) (box 1)) xs; cell.set c xs`, [MEM.ALLOC.151](../.x/tests/ownership/allocation/vec_regions.lyr)), and (2) the target still holds it when the arena ends ([MEM.ALLOC.220](../.x/tests/ownership/allocation/vec_fields.lyr); arena only lent to `alloc`/new vec). Similarly, calling a single unguarded clause `(vec.push (box e) xs; ())` rejects if `xs` outlives the current arena ([MEM.ALLOC.150, 876](../.x/tests/ownership/allocation/vec_regions.lyr)).
+When a record or mutated vec lacks a type-level region, writing it to an older place rejects `region` if: (1) the value is constructed around a fresh box/vec from the arena (following single-name `let`/sequential writes, e.g. `let _ := vec.push (with (alloc s) (box 1)) xs; cell.set c xs`, [MEM.ALLOC.151](../.x/tests/ownership/allocation/vec_regions.lyr)), and (2) the target still holds it when the arena ends ([MEM.ALLOC.220](../.x/tests/ownership/allocation/vec_fields.lyr); arena only lent to `alloc`/new vec).
+
+The [direct helper check](sure_regions.lyr) also follows a single unguarded
+clause `(let _ := vec.push (box e) xs; ())`. The wildcard discards the push
+result. On success the caller's vec still holds the box, so a call rejects
+if `xs` outlives the current arena. A helper that only allocates and drops a
+temporary box leaves the vec unchanged
+([MEM.ALLOC.150, 876](../.x/tests/ownership/allocation/vec_regions.lyr)).
 
 Both require a single unaliased name with only unconditional sequential writes before it (no branches, loans, or function/closure cell inputs; else `unsupported`, see [regions.md](../../tests/compiler/judgments/regions.md)). Proofs quantify over runs where the writes succeed (dead-arm writes also reject).
 
