@@ -36,7 +36,17 @@ gh workflow run resources.yml --ref BRANCH
 
 The runner first builds the pages, which takes most of the time. Then the
 browser starts without a window, with an empty profile in `DIR/browser` and with
-GNU `timeout`, which ends it after two minutes.
+GNU `timeout`, which ends it after two minutes. The suite finds `timeout`
+on the [runner's search path](../native/README.md#programs-by-name).
+
+To check that a browser path with spaces stays one argument, use a fresh
+directory for the suite and a link to the installed browser.
+
+```sh
+link=$(mktemp -d)
+ln -s "$(command -v google-chrome)" "$link/test browser"
+"$BUILD/replay" "$LOWER0" "$DIR" --only 61 4 "$link/test browser"
+```
 
 A check that fails names the page and the nodes that it looked for.
 
