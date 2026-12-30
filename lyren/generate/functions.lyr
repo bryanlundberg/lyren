@@ -81,7 +81,8 @@ let lower_function : bytes -> bytes -> u32 -> u32 :=
 // middle of its caller leaves the caller where it stopped.
 let lower_fresh : bytes -> bytes -> u32 -> u32 :=
   | g b index -> (
-    let rows    := enter_aliases g;
+    let rows    := aliases_around g;
+    let _       := store_word g (generate_alias_base + 4) (aliases_used g);
     let entries := load_word g generate_entry_floor;
     let steps   := steps_counted g;
     let lent    := enter_lent_call g 0;
@@ -90,7 +91,8 @@ let lower_fresh : bytes -> bytes -> u32 -> u32 :=
     let _       := leave_lent_call g lent;
     let _       := store_word g generate_entry_floor entries;
     let _       := set_pause_register g steps_register steps;
-    let _       := leave_aliases g rows;
+    let _       := store_word g generate_alias_base (aliases_around g);
+    let _       := store_word g (generate_alias_base + 4) rows;
     ty
   )
 
@@ -176,9 +178,10 @@ let clause_body : bytes -> bytes -> u32 -> u32 :=
       | _ when node_kind b body = tree_guard -> lacking g lacking_input at
       | _ -> (
         let stated  := written_result g b slot;
-        let written := match stated with
-          | 0 -> asked_result g b index
-          | _ -> stated;
+        let written := match true with
+          | _ when 0 < stated                -> stated
+          | _ when clause_type g b index = 0 -> 0
+          | _ -> load_word g (shape_of (clause_type g b index) + 8);
         let _     := store_word g 112 written;
         let _     := ask_failure g (written_failure g b slot);
         let _     := record_row g index;
@@ -200,28 +203,17 @@ let clause_body : bytes -> bytes -> u32 -> u32 :=
           | _ when is_task ty     -> lacking g lacking_expression (node_start b body)
           | _ when 0 < written    -> checked_type g b body ty written
           | _ when is_function ty -> chosen_function g b ty (node_start b body)
-          | _                     -> guessed_result g b index ty;
+          | _ -> (
+            let _ := match clause_type g b index with
+              | 0 -> 0
+              | _ -> guess_type g ty;
+            ty
+          );
         match true with
           | _ when opposite (is_arrow found) -> found
           | _ when ends_draft g              -> found
           | _ -> lacking g lacking_recursion (node_start b (declared_name g index))
       )
-  )
-
-// The type that an arrow asks of the clause of a value, or zero.
-let asked_result : bytes -> bytes -> u32 -> u32 :=
-  | g b index -> match clause_type g b index with
-    | 0 -> 0
-    | _ -> load_word g (shape_of (clause_type g b index) + 8)
-
-// The numerals of a clause and a text literal that it gives may take their type
-// from where its value goes, so the byte 125 notes it, see mismatched.
-let guessed_result : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b index ty -> (
-    let _ := match clause_type g b index with
-      | 0 -> 0
-      | _ -> guess_type g ty;
-    ty
   )
 
 // The result type that a clause writes, without the effects that follow it,

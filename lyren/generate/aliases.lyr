@@ -114,40 +114,25 @@ let fill_aliases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // A word that stands for a literal has its number, since a drop has no tree to read it
 // from.
 let aliased_word : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b operand -> match true with
-    | _ when operand - 1 < syntax_node_base - 1 -> variable_word g operand
-    | _ when is_table b operand ->
-      (alias_table, load_word g (find_table g operand 0 + 4))
-    | _ when starts_text g b operand ->
-      (alias_text, load_word g (text_record g operand + 4))
-    | _                              -> (alias_literal, literal_number g b operand)
+  | g b operand -> (
+    let table := match true with
+      | _ when operand < syntax_node_base -> false
+      | _ when is_constant operand        -> false
+      | _ when 0 < word_place operand     -> false
+      | _                                 -> node_kind b operand = tree_array;
+    match true with
+      | _ when operand - 1 < syntax_node_base - 1 -> variable_word g operand
+      | _ when table ->
+        (alias_table, load_word g (find_table g operand 0 + 4))
+      | _ when starts_text g b operand ->
+        (alias_text, load_word g (text_record g operand + 4))
+      | _                              -> (alias_literal, literal_number g b operand)
+  )
 
 let variable_word : bytes -> u32 -> (u32, u32) :=
   | g operand -> match is_alias operand with
     | true  -> (named_word g operand, load_word g (alias_record operand + 4))
     | false -> (operand, 0)
-
-let is_table : bytes -> u32 -> bool :=
-  | b operand -> match true with
-    | _ when operand < syntax_node_base -> false
-    | _ when is_constant operand        -> false
-    | _ when 0 < word_place operand     -> false
-    | _                                 -> node_kind b operand = tree_array
-
-// A function that is typed in the middle of another one has rows of its own. Return
-// where those of the other one start.
-let enter_aliases : bytes -> u32 :=
-  | g -> (
-    let around := aliases_around g;
-    let _      := store_word g (generate_alias_base + 4) (aliases_used g);
-    around
-  )
-
-let leave_aliases : bytes -> u32 -> u32 :=
-  | g around -> (
-    let _ := store_word g generate_alias_base (aliases_around g);
-    store_word g (generate_alias_base + 4) around
-  )
 
 // The rows of the function around a part and their regions, see parts.lyr.
 let keep_aliases : bytes -> bytes :=
@@ -178,8 +163,12 @@ let rename_aliases : bytes -> u32 -> u32 :=
     | true  -> (
       let record  := alias_record (alias_first + index);
       let operand := load_word g record;
-      let _       := match true with
-        | _ when operand = alias_lent -> rename_lent_alias g record
+      let cell    := match operand = alias_lent with
+        | true  -> new_number g (load_word g (record + 4))
+        | false -> 1;
+      let _ := match true with
+        | _ when cell = 0             -> store_word g record operand_left
+        | _ when operand = alias_lent -> store_word g (record + 4) cell
         | _ when is_late operand ->
           carry_late g (alias_first + index) (load_word g (record + 4))
         | _ when opposite (is_variable operand) -> 0
@@ -189,11 +178,6 @@ let rename_aliases : bytes -> u32 -> u32 :=
         ;
       rename_aliases g (index + 1)
     )
-
-let rename_lent_alias : bytes -> u32 -> u32 :=
-  | g record -> match new_number g (load_word g (record + 4)) with
-    | 0 -> store_word g record operand_left
-    | n -> store_word g (record + 4) n
 
 // Whether a word of a local did not go to the part.
 let left_behind : bytes -> u32 -> u32 -> bool :=

@@ -25,9 +25,6 @@ let type_left_base := 1073740288
 // and how many words the inputs of the handler have.
 let left_answer := 2147483648
 
-let is_left : u32 -> bool :=
-  | ty -> ty - type_left_base < generate_declaration_limit
-
 // Whether a call asks for an operation that never comes back and gives it all inputs.
 // Its result is whatever the place expects, so it needs no instance.
 let leaves_for_good : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -66,7 +63,7 @@ let lower_departure : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _ := emit_text g " m (word_at m 36) (word_at m 36)";
         let _ := emit_arguments g b (last - count) last;
         let _ := pop_unwind g count;
-        let _ := trim_lent_aliases g lent;
+        let _ := trim_lent_from g (lent / 4);
         let _ := mark_callee g operation;
         let _ := note_raised g (type_left_base + operation);
         let _ := note_never g;
@@ -209,9 +206,13 @@ let lower_answered :
 // as it left them.
 let answered_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g ty cause inputs at -> (
+    let gives := match true with
+      | _ when generation_failed g -> true
+      | _ when owned ty            -> owns_texts g ty
+      | _                          -> true;
     let given := match inputs with
-      | _ when generation_failed g         -> 0
-      | _ when opposite (gives_words g ty) -> lacking g lacking_handler at
+      | _ when generation_failed g -> 0
+      | _ when opposite gives      -> lacking g lacking_handler at
       | 0 -> ty
       | _ when ty = type_never -> lacking g lacking_handler at
       | _ -> (
@@ -222,11 +223,6 @@ let answered_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> outcome_type g given cause lacking_handler at
   )
-
-let gives_words : bytes -> u32 -> bool :=
-  | g ty -> match owned ty with
-    | true  -> owns_texts g ty
-    | false -> true
 
 let without_answered : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b name raised -> match name with
@@ -317,7 +313,7 @@ let first_left : bytes -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let ty := raised_at g raised index;
-      match is_left ty with
+      match ty - type_left_base < generate_declaration_limit with
         | true  -> ty
         | false -> first_left g raised (index + 1)
     )
@@ -333,20 +329,14 @@ let split_left : bytes -> u32 -> u32 :=
       )
   )
 
-// With several exits the error is a nest of results. Skip each err tag
-// and the first ok tag, if any, to fill in the current inputs of the link.
-let emit_left_offset : bytes -> u32 :=
+// What the program needs for them, behind its request_N. With several exits
+// left_offset skips each err tag and the first ok tag, if any.
+let emit_leaving : bytes -> u32 :=
   | g -> (
     let _ := emit_text g "\nlet left_offset :=\n  | (m : bytes) (i tags : u32)";
     let _ := emit_text g " : u32 -> match i = tags with\n    | true -> i";
     let _ := emit_text g "\n    | false -> match kept m i with\n      | 0 -> i + 1";
-    emit_text g "\n      | _ -> left_offset m (i + 1) tags\n"
-  )
-
-// What the program needs for them, behind its request_N.
-let emit_leaving : bytes -> u32 :=
-  | g -> (
-    let _ := emit_left_offset g;
+    let _ := emit_text g "\n      | _ -> left_offset m (i + 1) tags\n";
     let _ := emit_text g "\nlet request_left :=\n  | (m : bytes) (link _ : u32)";
     let _ := emit_text g " : (u32, u32, u32) -> ";
     let _ := emit_text g "failed_with m (immediate_base + link)\n";

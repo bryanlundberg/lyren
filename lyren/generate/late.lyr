@@ -64,11 +64,6 @@ let generate_lent_call := 58984
 // input of a full call in a retry run, else 0.
 let generate_lent_node := 58988
 
-let is_cell_read : u32 -> bool :=
-  | word -> match word = alias_read with
-    | true  -> true
-    | false -> word = alias_lent
-
 let enter_lent_call : bytes -> u32 -> u32 :=
   | g active -> (
     let saved :=
@@ -88,9 +83,6 @@ let leave_lent_call : bytes -> u32 -> u32 :=
 
 // Reclaim trailing alias_lent entries created for a completed call, stopping at
 // the saved alias mark or any non-alias_lent entry.
-let trim_lent_aliases : bytes -> u32 -> u32 :=
-  | g saved -> trim_lent_from g (saved / 4)
-
 let trim_lent_from : bytes -> u32 -> u32 :=
   | g floor -> (
     let used := aliases_used g;
@@ -104,61 +96,24 @@ let trim_lent_from : bytes -> u32 -> u32 :=
       )
   )
 
+// Set generate_lent_node to 1 when argument is a named storage place passed
+// directly to a non-storage `ref` input of a full call during a retry run.
 let enter_lent_arg : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | g b argument expected shared -> (
     let saved := load_word g generate_lent_node;
-    let next  := match lent_place_arg g b argument expected shared with
-      | true  -> 1
-      | false -> 0;
+    let (ty, _) := match true with
+      | _ when opposite (parts_early g) -> (0, 0)
+      | _ when opposite shared          -> (0, 0)
+      | _ when is_storage expected      -> (0, 0)
+      | _ when load_word g generate_lent_call = 0 -> (0, 0)
+      | _                                         -> named_place g b argument;
+    let next := match true with
+      | _ when opposite (is_storage ty) -> 0
+      | _ when is_slice (owned_in ty)   -> 0
+      | _                               -> 1;
     let _ := store_word g generate_lent_node next;
     saved
   )
-
-// Whether argument is a named storage place passed directly to a non-storage
-// `ref` input of a full call during a retry run.
-let lent_place_arg : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
-  | g b argument expected shared -> match true with
-    | _ when opposite (parts_early g) -> false
-    | _ when opposite shared          -> false
-    | _ when is_storage expected      -> false
-    | _ when load_word g generate_lent_call = 0 -> false
-    | _ -> (
-      let (ty, _) := named_place g b argument;
-      match is_storage ty with
-        | false -> false
-        | true  -> opposite (is_slice (owned_in ty))
-    )
-
-let read_place_words : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g ty record at -> (
-    let count := words_of (owned_in ty);
-    match true with
-      | _ when count = 0 -> 0
-      | _ when load_word g generate_lent_node = 1 -> lent_reads g record count at
-      | _ -> (
-        let (_, first) := read_stored g ty record at;
-        first
-      )
-  )
-
-// The words of the count cells from record on, read directly at the full call
-// that lends them as `ref`. Unlike late_reads, these survive later arguments.
-let lent_reads : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g record count at -> (
-    let first := make_aliases g count at;
-    let _     := match first with
-      | 0 -> 0
-      | _ -> read_lent g first record count;
-    first
-  )
-
-let read_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g number record count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let _ := set_alias g number alias_lent record (region_of g record);
-      read_lent g (number + 1) (record + 1) (count - 1)
-    )
 
 // Whether names for so many words on so many levels would end this run.
 let comes_late : bytes -> u32 -> u32 -> bool :=
@@ -184,22 +139,25 @@ let note_late : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The words of the count cells from record on, read by the next call.
-let late_reads : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g record count at -> (
+// tag is alias_read (tracked via note_late) or alias_lent (survives later arguments).
+let late_reads : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g record count tag at -> (
     let first := make_aliases g count at;
     let _     := match first with
       | 0 -> 0
-      | _ -> read_late g first record count;
-    let _ := note_late g first count at;
+      | _ -> read_late g first record count tag;
+    let _ := match tag = alias_read with
+      | true  -> note_late g first count at
+      | false -> 0;
     first
   )
 
-let read_late : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g number record count -> match count with
+let read_late : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g number record count tag -> match count with
     | 0 -> 0
     | _ -> (
-      let _ := set_alias g number alias_read record (region_of g record);
-      read_late g (number + 1) (record + 1) (count - 1)
+      let _ := set_alias g number tag record (region_of g record);
+      read_late g (number + 1) (record + 1) (count - 1) tag
     )
 
 let is_late : u32 -> bool :=
@@ -431,7 +389,7 @@ let without_names : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (names_row g operand (before + 1) count) -> operand
       | _ -> (
         let _ := undo_names g;
-        late_reads g (late_word g 36) count at
+        late_reads g (late_word g 36) count alias_read at
       )
   )
 

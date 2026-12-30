@@ -35,7 +35,7 @@ let end_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // to skip ending places early and keep local cells alive across a non-tail call.
 let read_ending_lent : bytes -> u32 -> u32 -> u32 -> bool :=
   | g entry top at -> (
-    let needed := count_ending_lent g entry top 0;
+    let needed := walk_ending_lent g entry top at false 0;
     let extra  := needed + undo_words (live_entries g entry 0) + 1;
     match true with
       | _ when needed = 0   -> true
@@ -43,67 +43,65 @@ let read_ending_lent : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when generate_variable_limit < load_word g 36 + extra + 1 -> false
       | _ when generate_level_limit < levels_taken g + extra        -> false
       | _ -> (
-        let _ := name_ending_lent g entry top at;
+        let _ := walk_ending_lent g entry top at true 0;
         true
       )
   )
 
-let count_ending_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g entry top count -> match true with
-    | _ when opposite (entry < top) -> count
-    | _ when 0 < ending_lent_cell g (unwind_operand g (entry + 1)) ->
-      count_ending_lent g (entry + 1) top (count + 1)
-    | _ -> count_ending_lent g (entry + 1) top count
-
-let name_ending_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g entry top at -> match entry < top with
-    | false -> 0
-    | true  -> (
-      let _ := name_ending_one g (unwind_operand g (entry + 1)) at;
-      name_ending_lent g (entry + 1) top at
-    )
-
-let name_ending_one : bytes -> u32 -> u32 -> u32 :=
-  | g operand at -> (
-    let cell := ending_lent_cell g operand;
-    match cell with
+// Walk (entry, top] looking for alias_lent operands whose cells are not proven
+// to come from a storage input that outlives this drop. When emit is false,
+// count them; when emit is true, materialize each into a fresh variable.
+let walk_ending_lent : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g entry top at emit count -> (
+    let live    := entry < top;
+    let operand := match live with
+      | true  -> unwind_operand g (entry + 1)
+      | false -> 0;
+    let is_lent := match is_alias operand with
+      | true  -> load_word g (alias_record operand) = alias_lent
+      | false -> false;
+    let raw := match is_lent with
+      | true  -> load_word g (alias_record operand + 4)
+      | false -> 0;
+    let cell := match raw with
       | 0 -> 0
+      | _ when input_place_cell g (local_floor g) raw -> 0
+      | _                                             -> raw;
+    let _ := match true with
+      | _ when opposite emit -> 0
+      | _ when cell = 0      -> 0
       | _ -> (
         let word := load_word g 36 + 1;
         let _    := read_records g cell 1 at;
         let _    := set_region g word (region_of g operand);
         set_alias g operand word 0 (region_of g operand)
-      )
+      );
+    let next := match cell with
+      | 0 -> count
+      | _ -> count + 1;
+    match live with
+      | false -> count
+      | true  -> walk_ending_lent g (entry + 1) top at emit next
   )
-
-let ending_lent_cell : bytes -> u32 -> u32 :=
-  | g operand -> match true with
-    | _ when opposite (is_alias operand) -> 0
-    | _ when opposite (load_word g (alias_record operand) = alias_lent) -> 0
-    | _ -> (
-      let cell := load_word g (alias_record operand + 4);
-      match input_place_cell g (local_floor g) cell with
-        | true  -> 0
-        | false -> cell
-    )
 
 // Whether cell variable `cell` lies in the word row of a storage input of this
 // function that is not owned by the current scope, so end_places cannot drop it.
 let input_place_cell : bytes -> u32 -> u32 -> bool :=
-  | g index cell -> match true with
-    | _ when opposite (index < load_word g generate_inputs) -> false
-    | _ when storage_input_holds g index cell               -> true
-    | _ -> input_place_cell g (index + 1) cell
-
-let storage_input_holds : bytes -> u32 -> u32 -> bool :=
   | g index cell -> (
-    let ty      := local_type    g index;
-    let operand := local_operand g index;
+    let live := index < load_word g generate_inputs;
+    let ty   := match live with
+      | true  -> local_type g index
+      | false -> 0;
+    let operand := match live with
+      | true  -> local_operand g index
+      | false -> 0;
     match true with
-      | _ when opposite (is_storage ty)       -> false
-      | _ when local_owns g index             -> false
-      | _ when opposite (is_variable operand) -> false
-      | _                                     -> cell - operand < words_of ty
+      | _ when opposite live            -> false
+      | _ when opposite (is_storage ty) -> input_place_cell g (index + 1) cell
+      | _ when local_owns g index       -> input_place_cell g (index + 1) cell
+      | _ when opposite (is_variable operand) -> input_place_cell g (index + 1) cell
+      | _ when cell - operand < words_of ty   -> true
+      | _                                     -> input_place_cell g (index + 1) cell
   )
 
 // Whether the function of a call may hold a loan of what ends here, as f and g do in
