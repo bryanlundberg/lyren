@@ -47,22 +47,7 @@ The instructions live in the repository under `.agents/skills/`.
    thread so this page stays useful after a handoff.
 
 ## Current handoff
-
-Observed on 30 December 2026 at `2626e01a6`. The Wasm async work through this
-checkout is merged: #7693, #7719, #7729, #7735, #7770, #7772 and #7777 cover
-Coda poll lowering, lazy Worker lock allocation, errno preservation, stream
-cancellation and invalid Worker messages/replies. A clean Linux x86-64
-checkout ran `./x boot --jobs 2` and the poll, Worker, Promise, stream and
-declaration suites: 153 tests passed. The declaration check requires the
-locked TypeScript dependency under `tests/compiler/wasm/poll`.
-
-Do not start another implementation from those branches. The remaining async
-questions are the callback lifetime and the 30-second Worker startup policy in
-[#6388](https://github.com/ubugeeei-prod/lyren/issues/6388); keep them pending
-until the design review records a decision. A new implementation should first
-reproduce a separate correctness or measurement gap on current `main`.
-
-
+Observed on 30 December 2026 at `2626e01a6`: Wasm async fixes #7693, #7719, #7729, #7735, #7770, #7772 and #7777 are merged; the clean poll/Worker/Promise/stream/declaration suite passed 153 tests. Keep the callback-lifetime and Worker-startup questions in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388) pending, and reproduce a separate gap on current `main` before implementing more.
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.
