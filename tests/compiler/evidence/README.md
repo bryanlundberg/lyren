@@ -472,9 +472,12 @@ Suite 92 runs [the library proofs](library.lyr) and the theorem rows
 Run both suites with `./replay LOWER0 DIR --only "35 92" 1` after the
 [native build](../native/README.md#build). Keeping the rows in one unit
 hit C0's instruction limit with one extra false claim.
-The first extension in `number_cases` takes its input directly so the
-extra claim also fits the local slots. See
-[#6933](https://github.com/ubugeeei-prod/lyren/issues/6933).
+See [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933).
+
+For units above 65,535 bytes the suite first checks the shared modules.
+It gives [request K](../../../lyren/compiler/dependent/modules.md#checked-once)
+only the prefix already checked, through its last module header. Both the
+last proof and the false claim remain outside that prefix.
 
 [theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md), each
 in one unit with its dependencies. Both lists and trees import the same
@@ -500,6 +503,7 @@ last line:
 | `reject/rsa` | E38 at a key of RSA for any two primes, which may be the same one |
 | `reject/lucas` | E38 at a prime n + 1 with one power n that is 1, without the condition about n / q |
 | `reject/roots` | E38 at a primitive root for any number, which may be no prime |
+| `reject/certificates` | E38 at a certificate used to prove primality of the next number |
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
 | `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
 | `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |

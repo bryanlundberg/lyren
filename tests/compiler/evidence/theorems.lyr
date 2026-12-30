@@ -2,7 +2,7 @@
 // the files that the last one needs. A false claim behind it must then fail in its last
 // line. The helpers come from binders.lyr and library.lyr.
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, slice)
+let env.s0.mem.(alloc, bytes, size, slice)
 
 // Each unit stays in the arena of the process that built it. All of them together do not
 // fit, so each group has a process of its own.
@@ -39,116 +39,132 @@ let run_group : bytes -> theorem_group -> u32 :=
 
 let number_cases : bytes -> bytes -> u32 :=
   | dir cli -> (
-    let cases   := extended (long_text "lyren/std/proof/numbers.lyr") "cases";
-    let laws    := extended cases "divisors";
-    let primes  := theorem dir cli laws "primes";
-    let _       := false_claim dir cli primes "primes" "exists_infinite_primes n\n";
-    let holes   := theorem dir cli laws "pigeonhole";
-    let _       := false_claim dir cli holes "pigeonhole" "fin_pigeonhole m n f\n";
-    let hashes  := theorem dir cli cases "merkle";
-    let _       := false_claim dir cli hashes "merkle" "one_tree (unmarked h) t u\n";
-    let sets    := extended cases "sets";
-    let pairing := theorem dir cli sets "hall";
-    let _       := false_claim dir cli pairing "hall" "hall r m n\n";
-    let covers  := theorem dir cli sets "konig";
-    let _       := false_claim dir cli covers "konig" "konig r m n\n";
-    let nexts   := extended covers "followers";
-    let routes  := theorem dir cli nexts "menger";
-    let _       := false_claim dir cli routes "menger" "menger r n a b\n";
-    let lines   := theorem dir cli nexts "dilworth";
-    let _       := false_claim dir cli lines "dilworth" "dilworth r n o\n";
-    let plans   := theorem dir cli (extended holes "sets") "schedule";
-    let _       := false_claim dir cli plans "schedule" "critical_path r n h\n";
-    let roots   := theorem dir cli laws "irrational";
-    let _       := false_claim dir cli roots "irrational" "irrational_sqrt_two m n\n";
-    let rests   := theorem dir cli holes "chinese";
-    let _       := false_claim dir cli rests "chinese" "solution m n a b\n";
-    let powers  := extended rests "powers";
-    let keys    := theorem dir cli (extended powers "fermat") "rsa";
-    let _       := false_claim dir cli keys "rsa" "rsa_key p q e h j\n";
-    let orders  := extended (extended powers "orders") "primes";
-    let proofs  := theorem dir cli orders "lucas";
-    let _       := false_claim dir cli proofs "lucas" "lucas n a\n";
-    let counts  := extended (extended primes "pigeonhole") "powers";
-    let pairs   := theorem dir cli (extended counts "fermat") "wilson";
-    let _       := false_claim dir cli pairs "wilson" "wilson n\n";
-    let factors := theorem dir cli primes "factors";
-    let _       := false_claim dir cli factors "factors" "factors_unique xs ys\n";
+    let cases  := arithmetic_modules 0;
+    let laws   := followed_by cases "divisors";
+    let first  := proof_pair dir cli laws "primes" "exists_infinite_primes n\n";
+    let primes := closed first "primes";
+    let holes  := proof_pair dir cli laws "pigeonhole" "fin_pigeonhole m n f\n";
+    let finite := closed holes "pigeonhole";
+    let _      := proof_pair dir cli cases "merkle" "one_tree (unmarked h) t u\n";
+    let _      := graph_cases dir cli cases;
+    let _      := proof_pair dir cli (followed_by finite "sets") "schedule"
+      "critical_path r n h\n";
+    let _      := proof_pair dir cli laws   "irrational" "irrational_sqrt_two m n\n";
+    let rests  := proof_pair dir cli finite "chinese"    "solution m n a b\n";
+    let powers := followed_by (closed rests "chinese") "powers";
+    let _      := proof_pair dir cli (followed_by powers "fermat") "rsa"
+      "rsa_key p q e h j\n";
+    let orders := followed_by (followed_by powers "orders") "primes";
+    let lucas  := proof_pair dir cli orders "lucas" "lucas n a\n";
+    let _      := certificate_cases dir cli (closed lucas "lucas");
+    let counts := followed_by (followed_by primes "pigeonhole") "powers";
+    let _ := proof_pair dir cli (followed_by counts "fermat") "wilson" "wilson n\n";
+    let _ := proof_pair dir cli primes "factors" "factors_unique xs ys\n";
     0
   )
+
+let arithmetic_modules : u32 -> bytes :=
+  | _ -> (
+    let numbers := closed (long_text "lyren/std/proof/numbers.lyr") "std.proof.numbers";
+    followed_by numbers "cases"
+  )
+
+// Both final units exceed 65535 bytes. Check the entire prefix first, then
+// give the driver request K only the bytes through its last module header.
+// Both the final proof and its false claim stay outside the accepted prefix.
+let graph_cases : bytes -> bytes -> bytes -> u32 :=
+  | dir cli cases -> (
+    let sets   := followed_by cases "sets";
+    let _      := proof_pair dir cli sets "hall"  "hall r m n\n";
+    let covers := proof_pair dir cli sets "konig" "konig r m n\n";
+    let nexts  := extended (closed covers "konig") "followers";
+    let _      := require_row "followers" (cli_status dir cli "D" nexts = 0);
+    let shared := closed nexts "followers";
+    let known  := after_modules shared;
+    let _      := requested_pair dir cli known shared "menger"   "menger r n a b\n";
+    let _      := requested_pair dir cli known shared "dilworth" "dilworth r n o\n";
+    0
+  )
+
+// Reuse the exact chain checked for lucas. The next request still has to
+// check both fermat and roots before certificates can import the two proofs.
+let certificate_cases : bytes -> bytes -> bytes -> u32 :=
+  | dir cli lucas -> (
+    let powers := followed_by lucas "fermat";
+    let roots  := requested_pair dir cli (after_modules lucas) powers "roots"
+      "primitive_root n\n";
+    let both := closed roots "roots";
+    let _    := requested_pair dir cli (after_modules both) both "certificates"
+      "certified n h).1\n";
+    0
+  )
+
+// extended supplies the LF that ends the last module header.
+let after_modules : bytes -> bytes :=
+  | shared -> append_bytes "K" (append_bytes (digits (size shared + 1)) "\nD")
 
 // What follows from fermat.lyr alone. number_cases has those that need more files.
 let power_cases : bytes -> bytes -> u32 :=
   | dir cli -> (
-    let numbers := long_text "lyren/std/proof/numbers.lyr";
-    let laws    := extended (extended numbers "cases") "divisors";
-    let powers  := theorem dir cli (extended laws "powers") "fermat";
-    let _       := false_claim dir cli powers "fermat" "pow_prime p\n";
-    let values  := extended (extended powers "residues") "polynomials";
-    let shares  := theorem dir cli values "shamir";
-    let _       := false_claim dir cli shares "shamir" "shamir n k x y h w).0\n";
-    let words   := theorem dir cli values "reed_solomon";
-    let place   := "reed_solomon n k m e x h w).0\n";
-    let _       := false_claim dir cli words "reed_solomon" place;
-    let units   := extended powers "orders";
-    let cyclic  := theorem dir cli (extended units "primes") "roots";
-    let _       := false_claim dir cli cyclic "roots" "primitive_root n\n";
-    let secrets := theorem dir cli (extended units "residues") "schnorr";
-    let place   := "pedersen p n g h o j u v no).0 m r k s e d\n";
-    let _       := false_claim dir cli secrets "schnorr" place;
+    let laws   := followed_by (arithmetic_modules 0) "divisors";
+    let powers := proof_pair dir cli (followed_by laws "powers") "fermat"
+      "pow_prime p\n";
+    let base   := closed powers "fermat";
+    let values := followed_by (followed_by base "residues") "polynomials";
+    let _      := proof_pair dir cli values "shamir" "shamir n k x y h w).0\n";
+    let place  := "reed_solomon n k m e x h w).0\n";
+    let _      := proof_pair dir cli values "reed_solomon" place;
+    let units  := followed_by base "orders";
+    let place  := "pedersen p n g h o j u v no).0 m r k s e d\n";
+    let _      := proof_pair dir cli (followed_by units "residues") "schnorr" place;
     0
   )
 
 let path_cases : bytes -> bytes -> u32 :=
   | dir cli -> (
     let path   := closed (read_text "lyren/std/proof/path.lyr") "std.proof.path";
-    let _      := path_pair dir cli path "logic"        "| i y -> h i)\n";
-    let _      := path_pair dir cli path "group"        "mul_inv_rev g a b\n";
-    let props  := path_pair dir cli path "propositions" "refl\n";
+    let _      := proof_pair dir cli path "logic"        "| i y -> h i)\n";
+    let _      := proof_pair dir cli path "group"        "mul_inv_rev g a b\n";
+    let props  := proof_pair dir cli path "propositions" "refl\n";
     let shared := closed props "propositions";
-    let kinds  := closed (extended shared "categories") "categories";
-    let _      := path_pair dir cli kinds "yoneda" "embedding c x y\n";
-    let free   := closed (extended kinds "adjoints") "adjoints";
-    let _      := path_pair dir cli free "monads" "refl\n";
-    let seq    := closed (extended "" "sequence") "sequence";
+    let kinds  := followed_by shared "categories";
+    let _      := proof_pair dir cli kinds "yoneda" "embedding c x y\n";
+    let free   := followed_by kinds "adjoints";
+    let _      := proof_pair dir cli free "monads" "refl\n";
+    let seq    := followed_by "" "sequence";
     let lists  := append_bytes free seq;
-    let _      := path_pair dir cli lists "lists" "fold_append a m f xs ys\n";
-    let middle := path_pair dir cli shared "excluded_middle" "by_contradiction p em\n";
+    let _      := proof_pair dir cli lists "lists" "fold_append a m f xs ys\n";
+    let middle := proof_pair dir cli shared "excluded_middle" "by_contradiction p em\n";
     let em     := closed middle "excluded_middle";
-    let _      := path_pair dir cli em "bernstein" "schroeder_bernstein f g em ha hb\n";
-    let _      := path_pair dir cli em "small"     "meet f\n";
-    let classes := path_pair dir cli shared "quotient" "refl\n";
-    let _       := path_pair dir cli seq    "trees"    "refl\n";
+    let _ := proof_pair dir cli em "bernstein" "schroeder_bernstein f g em ha hb\n";
+    let _ := proof_pair dir cli em "small"     "meet f\n";
+    let classes := proof_pair dir cli shared "quotient" "refl\n";
+    let _       := proof_pair dir cli seq    "trees"    "refl\n";
     let place   := "| (x y : a) (w : r x y) -> refl)\n";
-    refused_at_end dir cli "reject/lift" (extended classes "reject/lift") "E37@" place
+    refused_at_end dir cli "D" "reject/lift" (extended classes "reject/lift")
+      "E37@" place
   )
 
 // Run each false claim against the exact unit that just passed.
-let path_pair : bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir cli before name place -> (
-    let unit := theorem dir cli before name;
-    let _    := false_claim dir cli unit name place;
+let proof_pair : bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir cli before name place -> requested_pair dir cli "D" before name place
+
+let requested_pair : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir cli request before name place -> (
+    let unit := extended before name;
+    let _    := require_row name (cli_status dir cli request unit = 0);
+    let id   := append_bytes "reject/" name;
+    let _    := refused_at_end dir cli request id (extended unit id) "E38@" place;
     unit
   )
+
+let followed_by : bytes -> bytes -> bytes :=
+  | before name -> closed (extended before name) name
 
 // Close each dependency as the driver does. Keep the last file open so
 // the false claim sees precisely the names that its proof sees.
 let closed : bytes -> bytes -> bytes :=
   | unit name -> append_bytes unit (append_bytes "\nlet env.module := env." name)
-
-// Check the unit with this file at its end and return it for those that follow.
-let theorem : bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir cli before name -> (
-    let unit := extended before name;
-    let _    := require_row name (cli_status dir cli "D" unit = 0);
-    unit
-  )
-
-let false_claim : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir cli unit name place -> (
-    let id := append_bytes "reject/" name;
-    refused_at_end dir cli id (extended unit id) "E38@" place
-  )
 
 let extended : bytes -> bytes -> bytes :=
   | unit name -> (
@@ -178,14 +194,15 @@ let late_error : bytes -> bytes -> u32 :=
     let unit  := slice text 0 end;
     let _     := require_row "many proofs" (cli_status dir cli "D" unit = 0);
     let bad   := append_bytes unit "let last : 0 = 1 := refl\n";
-    let _     := refused_at_end dir cli "false claim" bad "E38@" "refl\n";
+    let _     := refused_at_end dir cli "D" "false claim" bad "E38@" "refl\n";
     let gap   := "let next : 0 = := refl\n";
     let late  := append_bytes unit gap;
-    let _     := refused_at_end dir cli "missing endpoint" late "E31@" ":= refl\n";
+    let _     := refused_at_end dir cli "D" "missing endpoint" late "E31@" ":= refl\n";
     let twice := append_bytes unit "let same1 := 1\n";
-    let _     := refused_at_end dir cli "second name" twice "E33@" "same1 := 1\n";
+    let _     := refused_at_end dir cli "D" "second name" twice "E33@" "same1 := 1\n";
     let both  := append_bytes bad gap;
-    refused_at_end dir cli "earlier mismatch" both "E38@" (append_bytes "refl\n" gap)
+    refused_at_end dir cli "D" "earlier mismatch" both "E38@"
+      (append_bytes "refl\n" gap)
   )
 
 let many_proofs : bytes -> u32 -> u32 -> u32 :=

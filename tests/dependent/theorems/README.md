@@ -29,6 +29,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [orders.lyr](orders.lyr) | powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
 | [lucas.lyr](lucas.lyr) | primes.lyr, chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
 | [roots.lyr](roots.lyr) | primes.lyr, fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
+| [certificates.lyr](certificates.lyr) | lucas.lyr, roots.lyr | For positive n, `n + 1` is prime if and only if it has a Lucas certificate |
 | [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next files share this |
 | [polynomials.lyr](polynomials.lyr) | residues.lyr | Polynomials modulo a prime: the quotient by a root, and one with given values (Lagrange interpolation). The next two files share this |
 | [shamir.lyr](shamir.lyr) | polynomials.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
@@ -48,8 +49,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [quotient.lyr](quotient.lyr) | propositions.lyr | A quotient that is a set, and maps out of it that compute |
 | [trees.lyr](trees.lyr) | sequence.lyr | Two maps of a tree after each other are the map of both functions, where a node has a list of trees |
 
-The proofs that follow [path.lyr](../../../lyren/std/proof/path.lyr) import
-their dependencies as [modules](../../../lyren/compiler/dependent/modules.md).
+The proofs import their dependencies as [modules](../../../lyren/compiler/dependent/modules.md).
+The table shows the main dependencies. Each file lists the names it uses.
 Check any one directly from the repository root. For example, checking lists
 also checks propositions, categories, adjunctions and the shared list.
 The tree proof imports the same list for its nested induction and proves
@@ -60,10 +61,13 @@ natural numbers, then carry propositions and finally equations of types.
 lyr check --dependent tests/dependent/theorems/lists.lyr
 lyr check --dependent tests/dependent/theorems/trees.lyr
 lyr check --dependent tests/dependent/theorems/quotient.lyr
+lyr check --dependent tests/dependent/theorems/menger.lyr
+lyr check --dependent tests/dependent/theorems/certificates.lyr
 ```
 
-The proofs that follow [numbers.lyr](../../../lyren/std/proof/numbers.lyr)
-still share one scope. Join those files in the order above.
+The proofs about numbers share [numbers.lyr](../../../lyren/std/proof/numbers.lyr)
+and [cases.lyr](cases.lyr). Both [Menger](menger.lyr) and [Dilworth](dilworth.lyr)
+use the same matching through [followers.lyr](followers.lyr).
 
 The [native test](../../compiler/evidence/theorems.lyr) closes imported modules
 with the same headers as the driver. It appends a false claim from
@@ -80,8 +84,9 @@ The checker must reject the claim on its last line.
   `a + p * q` for some `q`, and that `a ^ (p - 1)` is `1 + p * q` for another one.
 - **Certificates.** lucas.lyr and roots.lyr take a number d with `q * d = n` in place of
   `n / q`. The first shows that a certificate is right, and the second that each prime has
-  one. Together they are longer than a unit can be, so no theorem states both. The steps
-  for 65537 stand in a sum, so no conversion computes `3 ^ 32768`.
+  one. [certificates.lyr](certificates.lyr) pairs the two proofs over the same
+  witness type. The steps for 65537 stand in a sum, so no conversion computes
+  `3 ^ 32768`.
 - **Polynomials.** roots.lyr has no type for them. It takes the degree k and a
   function for the coefficients below the leading one, which is 1, and a law without
   differences for the quotient by `x - r`. Its theorem about roots is for a prime above k
