@@ -14,6 +14,8 @@ let env.package.lift.image
 
 let env.package.lift.imports
 
+let env.package.lift.runtime
+
 // Both tables are empty on entry and released before the first sweep.
 // One byte per record in the join rows, one head per bucket in the
 // value rows. The old function numbers still in ways are never read
@@ -22,11 +24,17 @@ let slots := 16384
 
 let {pub} targets : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i with
-    | _ when i = stop -> 0
+    | _ when i = stop ->
+      put (b, room.join_rows + image.operand b runtime.call_of_main, 2)
     | _ -> (
       let _ := match image.code_at b i with
-        | 14 -> put (b, room.join_rows + image.operand b i, 1)
-        | 12 -> put (b, room.join_rows + image.operand b i, 1)
+        | 14 -> (
+          let place := room.join_rows + image.operand b i;
+          match get (b, place) with
+            | 0 -> put (b, place, 1)
+            | _ -> 0
+        )
+        | 12 -> put (b, room.join_rows + image.operand b i, 2)
         | _  -> 0;
       targets b (i + 1) stop
     )
@@ -37,16 +45,44 @@ let {pub} release : bytes -> u32 -> u32 :=
     cells.clear b room.join_rows (room.join_rows + stop + stop % 2)
   )
 
-// A function number plus head_tag, or zero to keep this function.
+// Only ordinary calls (mark 1) may expand a constant in place. Entry
+// and tail targets (mark 2) always need a real function number. The
+// frame start and return have already been checked by the caller.
+let {pub} expanded := room.loop_tag + 1
+
+let constant : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match end - i with
+    | 6 -> complete b i end
+    | 8 when image.code_at b (i + 3) = 1 -> match image.code_at b (i + 4) - 5 < 3 with
+      | true  -> complete b i end
+      | false -> false
+    | _                                  -> false
+
+let complete : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match true with
+    | _ when get (b, room.join_rows + i) = 1 -> match image.code_at b (i + 2) with
+      | 1 when image.code_at b (end - 3) = 1 ->
+        match image.operand b (end - 3) + image.operand b i with
+          | 0 -> runtime.moves_frame b (end - 2)
+          | _ -> false
+      | _                                    -> false
+    | _                                      -> false
+
+// A tagged function number, an expansion, or zero to keep this function.
 // A missed bucket only costs an opportunity. Never trust a hash alone.
 let {pub} earlier : bytes -> u32 -> u32 -> u32 :=
   | b first end -> match end - first with
     | size when 64 < size -> 0
     | _ -> match imports.starting_at b first with
       | imports.at _    -> 0
-      | imports.nowhere -> match bucket b first first end 1 with
-        | 0    -> 0
-        | slot -> lookup b first end slot
+      | imports.nowhere -> choose b first end
+
+let choose : bytes -> u32 -> u32 -> u32 :=
+  | b first end -> match constant b first end with
+    | true  -> expanded
+    | false -> match bucket b first first end 1 with
+      | 0    -> 0
+      | slot -> lookup b first end slot
 
 let lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b first end slot -> match cells.load4 b slot with

@@ -56,6 +56,9 @@ with the entry, allocator and imports. With one more copy the image
 still fits but the module has too many names. Run this in its own
 child so the earlier images and modules no longer occupy the arena.
 
+A called leaf at the same limit computes zero by a wrapping product.
+Compare its output and charge with the independent B0 interpreter.
+
 ## Tables
 
 ```text

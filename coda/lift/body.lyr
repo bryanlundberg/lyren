@@ -593,7 +593,29 @@ let call : bytes -> u32 -> runtime.routine -> u32 :=
         let _       := values.literal b 4 |> out.pair b codes.add address;
         values.define b |> values.push b
       )
-      | runtime.function   -> functions.starting_at b (values.here b) to |> enter_call b
+      | runtime.function   -> match functions.expanded b to with
+        | true  -> expand b to
+        | false -> functions.starting_at b (values.here b) to |> enter_call b
+  )
+
+// Pay the call in the preceding segment, the whole leaf in its own
+// segment, then resume. Keep both frame checks even for a literal.
+let expand : bytes -> u32 -> u32 :=
+  | b to -> (
+    let size := 0 - image.operand b to;
+    let x    := image.operand b (to + 2);
+    let y    := image.operand b (to + 3);
+    let (word, extra) := match image.code_at b (to + 4) with
+      | 5 -> (x + y, 2)
+      | 6 -> (x - y, 2)
+      | 7 -> (x * y, 2)
+      | _ -> (x, 0);
+    let _ := segment b;
+    let _ := run b (2 * (1 + runtime.records_of runtime.move) + 2 + extra);
+    let _ := out.frame b codes.enter size;
+    let _ := values.literal b word |> values.push b;
+    let _ := out.frame b codes.leave size;
+    segment b
   )
 
 let offset : bytes -> u32 -> u32 :=

@@ -97,6 +97,13 @@ omitted records before that head. If another copy would exceed that count,
 keep it. The temporary tables reuse the empty value and join rows.
 The module still has to fit with all imports and helpers.
 
+On that same retry a called leaf can give its constant at the call site.
+Accept just a literal or two literals followed by an add, subtract or
+multiply, between matching frame moves. Keep the entry, imports, unused
+functions and every jump target numbered. [The walk](body.lyr) keeps
+both frame operations and pays the leaf's original records in a separate
+segment, between the caller's charge for the call and its continuation.
+
 In [the scratch space](room.lyr) each name has a function number.
 Only the 125 system names need separate slots for string numbers.
 For a defined function the [string sort](wire_tables.lyr) writes the
