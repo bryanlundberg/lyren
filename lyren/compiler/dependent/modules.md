@@ -206,6 +206,14 @@ behind the SHA-256 of `lyr` and of the checker. The next check takes the module 
 accepted if a file there has the same bytes, up to the last module, and names the
 same two programs. The name of that file is only a hash, so it counts for nothing.
 
+For both `check` and `types`, the [driver](../../cli/proofs.lyr) looks for missing
+core imports in each file when checking it. The full parser sees the current file
+and the headers of earlier modules. This preserves a module name like `path`
+that also spells a core word. Repeating all earlier bodies here could put the
+tree over a parser limit and hide E67 in a small final file. See
+[`wide_proof`](../../build/tests/single.lyr). The kernel still receives the joined
+unit. Audits still check words over the entire unit.
+
 The checker reads an accepted module again, but not the proofs in it. Of a
 [theorem](README.md#opaque-definitions) it reads the statement up to the next
 declaration. Every other definition can compute in a type, so it elaborates that one
