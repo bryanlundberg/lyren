@@ -1,0 +1,67 @@
+// The same million batches of 16 words, with and without retained capacity.
+let env.core.(
+  array.(vec),
+  effect.(diverge, log, state),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+
+let env.std.vec
+let env.std.host.(exit, failure, success)
+
+let r := arena 100000000
+
+let {pub} fresh : u32 -> u32 / alloc, state, diverge :=
+  | n -> separate n 0 7
+
+let {pub} reuse : u32 -> u32 / alloc, state, diverge :=
+  | n -> (
+    let xs : vec u32 := mut (vec.empty_in r ());
+    shared n 0 7 xs
+  )
+
+// Only publish a complete run. The expected sum comes from the flat sequence.
+let {pub} report : u32 -> exit / log :=
+  | sum when sum = 1690210823 -> (log "${sum}"; success)
+  | _                         -> failure 1
+
+let separate : u32 -> u32 -> u32 -> u32 / alloc, state, diverge :=
+  | 0 _ sum     -> sum
+  | n first sum -> (
+    let xs : vec u32 := mut (vec.empty_in r ());
+    match batch first sum xs with
+      | none      -> 0
+      | some next -> separate (n - 1) (first + 16) next
+  )
+
+let shared :
+  u32 -> u32 -> u32 -> mut (vec u32) -> u32 / alloc, state, diverge :=
+  | 0 _ sum _ -> sum
+  | n first sum xs -> (
+    vec.truncate 0 xs;
+    match batch first sum xs with
+      | none      -> 0
+      | some next -> shared (n - 1) (first + 16) next xs
+  )
+
+// Grow from the current capacity and read every word back in order.
+// A refused push leaves a short batch. Stop with zero so report rejects the run.
+let batch :
+  u32 -> u32 -> mut (vec u32) -> option u32 / alloc, state, diverge :=
+  | first sum xs -> (
+    fill 16 first xs;
+    match vec.len xs with
+      | 16 -> some (vec.look step sum xs)
+      | _  -> none
+  )
+
+let fill : u32 -> u32 -> mut (vec u32) -> () / alloc, state, diverge :=
+  | 0 _ _  -> ()
+  | n x xs -> (
+    vec.push x xs;
+    fill (n - 1) (x + 1) xs
+  )
+
+let step : u32 -> ref u32 -> u32 :=
+  | h x -> h * 31 + x

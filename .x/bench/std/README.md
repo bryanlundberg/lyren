@@ -44,10 +44,12 @@ its line only says that all of them passed.
 | `shelf` | 2,000 records in order, 1,000,000 times one more in its place and one out from anywhere, and every 1,000 times half of them to another row and back | `bound`, `insert`, `remove`, `split_off`, `extend` | `slices.BinarySearchFunc`, `Insert`, `Delete`, `append` | `partition_point`, `insert`, `remove`, `drain`, `extend` | `binary_search_by`, `insert`, `remove`, `drain`, `append` |
 | `finds` | A log of 100,000 lines and 7,000,000 bytes: the parts of its dates, the words that end with ed, the addresses, something that is not there, and every date in another order | `parse_in`, `first`, `after`, `groups_of`, `fold`, `occurs`, `replace` | `regexp` | | `Regex` |
 | `nodes` | A DAG of 8,192 six-word nodes in one `vec u32`: 2,000 evaluation sweeps, 1,600 structural hash sweeps, and 1,600 read-only verification sweeps through small bounds-guarded accessors | `vec`, `push`, bounds-guarded indexing | slice indexing | `Vec` indexing | `Array` indexing |
+| `fresh` | 1,000,000 new vecs of 16 words, each filled and read in order | `empty_in`, `push`, `look` | | `Vec::new`, `push`, `fold` | |
+| `reuse` | The same words in one vec, cleared between batches | `truncate`, `push`, `look` | | `clear`, `push`, `fold` | |
 
-All take the order or the test as a function, as programs with records do, and the
-maps of the other three hash as they do by default. Run the report
-from the root of the repository on Linux x86-64. `reads` writes `.work/reads.txt` there and
+Programs that compare or test items take the order or test as a function. The
+maps of the other three languages hash as they do by default. Run the report
+from the repository root on Linux x86-64 or Apple silicon. `reads` writes `.work/reads.txt` there and
 removes it again.
 
 ```sh
@@ -56,6 +58,12 @@ tools=$(dirname "$(cat .work/boot-path)")
 bash .x/join.sh -- .x/bench/report_imports.lyr lyren/build/native/records.lyr \
   .x/native_host.lyr .x/bench/record_answer.lyr .x/bench/std/report.lyr |
   "$tools/bind" | "$tools/link" > "$work/report"
+if [ "$(uname -s)" = Darwin ]; then
+  mv "$work/report" "$work/report.o"
+  /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+    -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -lSystem \
+    -o "$work/report" "$work/report.o"
+fi
 chmod 700 "$work/report"
 "$work/report" "$tools/lyr" "$work" 7
 ```
@@ -112,3 +120,30 @@ program, write it here, append its lowercase source stem followed by LF
 to the list and update the count in [library_entry](../core/programs.lyr).
 Check the [reader](../core/programs.lyr) from the root after boot with
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
+
+## The cost of growing a short vec
+
+[Fresh](fresh.lyr) and [reuse](reuse.lyr) share [one loop](batches.lyr)
+that pushes 16 consecutive words and folds them in order. Fresh starts
+each batch with zero capacity. Reuse truncates to zero length and keeps
+the previous capacity. The difference includes growth, copying, releasing
+storage and resetting the vec. It does not count calls to the allocator.
+
+Independently of the batches, start at 7 and replace the sum by
+`31 * sum + i` modulo 2^32 for each `i` from 0 through 15,999,999.
+Both programs require `1690210823` before printing a line. A short batch
+or a wrong sum ends the program with status 1, even with no other language
+in the report. [Check](check_batches.lyr) the empty input, one batch, two
+batches and a rejected sum with the first command below. The second command
+uses the report built above and a folder of optional ports.
+
+```sh
+"$tools/lyr" exec --dialect full .x/bench/std/check_batches.lyr
+"$work/report" "$tools/lyr" "$work" 7 "$others" lines fresh reuse search sweep
+```
+
+To time Lyren alone, build each program with
+`"$tools/lyr" build --dialect full .x/bench/std/fresh.lyr --out "$work/fresh"`,
+changing both names. Check the build log for `through Coda` before
+attributing a result to that backend. [The measurements](../containers.md#short-vecs)
+also compare text construction, search and filtering on the same host.

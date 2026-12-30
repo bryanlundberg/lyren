@@ -236,3 +236,31 @@ and the rest is where it was.
 What is left is the width of a line. The memory moves of Go and Rust ask the processor what
 it has and go in lines of 256 bits or more, three times as fast as those of 128. An x86-64
 program of Coda asks for nothing that its first processors did not have.
+
+## Short vecs
+
+On 30 December 2026 the [library probe](std/README.md#the-cost-of-growing-a-short-vec)
+ran five programs on an Apple M5 with macOS 26.6.2, one process at a time.
+Lyren at `e58dbcb7f4` with these cases built all five through Coda with
+`lyr build --dialect full`. The local Rust ports used rustc 1.100.0 with
+`-O`. Both sides printed the same first line on every run.
+
+After two warmups, each of 15 rounds started at the next program and
+alternated which language ran first for each pair. Times include process
+startup. The table gives the median and range in milliseconds. The last
+column gives the median instructions retired by Lyren in millions from
+seven separate runs with `/usr/bin/time -l`.
+
+| Program | Lyren (ms) | Rust (ms) | Lyren (M) |
+| --- | ---: | ---: | ---: |
+| `lines` | 37.5 (35.6–73.6) | 38.5 (35.6–78.1) | 569 |
+| `fresh` | 43.3 (40.6–69.4) | 77.1 (71.7–131.2) | 1,095 |
+| `reuse` | 23.6 (21.0–44.9) | 13.5 (10.9–24.3) | 481 |
+| `search` | 148.1 (142.9–310.0) | 24.7 (23.4–46.7) | 500 |
+| `sweep` | 24.7 (23.8–38.7) | 18.9 (16.6–26.1) | 298 |
+
+Keeping the capacity of one vec saved 46% of the median time in Lyren.
+Both programs reached a median peak RSS of 1,408 KiB. A million new vecs
+do not need to be live at once. The Rust ports used a common function for
+one batch with inlining disabled, a new `Vec` or `clear`, and 16 pushes
+without a reservation.
