@@ -551,7 +551,7 @@ function start_files(path) {
     }
 }
 
-FNR == 1 { start_files(FILENAME); top = 1; depth = 0 }
+FNR == 1 { start_files(FILENAME); top = 1; depth = parens = listed = 0 }
 
 # A comment leaves an empty line in its place.
 !depth && /^[ \t]*\/\// { $0 = "" }
@@ -562,10 +562,8 @@ FNR == 1 { start_files(FILENAME); top = 1; depth = 0 }
     $0 = ""
 }
 
-# An import of words of S0. In a file of the full dialect the checker reads it.
+# Leave imports of S0 words to the checker in files of the full dialect.
 top && /^let env[.](core|s0)[.]/ && !is_full(FILENAME) { listed = 1 }
-
-# Imports stand before the first declaration.
 top && !listed && /^let / {
     if ($0 !~ /^let ([{][^}]*[}] )?env[.]/) top = 0
     else if (modular) sub(/env[.]package/, "env." owner_of[FILENAME])
@@ -578,9 +576,11 @@ top && !listed && /^let / {
     }
 }
 
-# The list of an import can take more than one line.
+# Drop through the outer closing parenthesis, ignoring comments as whole does.
 listed {
-    if ($0 ~ /[)]/) listed = 0
+    sub(/\/\/.*/, "")
+    parens += gsub(/[(]/, "(") - gsub(/[)]/, ")")
+    if (parens <= 0) parens = listed = 0
     $0 = ""
 }
 
