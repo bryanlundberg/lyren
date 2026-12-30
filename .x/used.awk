@@ -1,4 +1,4 @@
-# Read a unit of S0 and write it with every declaration empty that main does not reach.
+# Read a unit of S0 and write it with every declaration empty outside the roots.
 # .x/join.sh starts this for a list with the line --used.
 #
 # Every word of a declaration that stays counts, so one more than needed can stay. The
@@ -20,7 +20,10 @@ index($0, "\"\"\"") {
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
     sub(/[^a-z0-9_].*/, "", name)
-    if (name == "env" || name == "" || name == "main") stay(count)
+    # bind_common in process_entry.lyr binds these five imports by name,
+    # even when main never calls them in a direct Mac filter.
+    if (name ~ /^(argc|arg_is|open_arg|select_output|process_exit)$/) stay(count)
+    else if (name == "env" || name == "" || name == "main") stay(count)
     else named[name] = named[name] " " count
 }
 

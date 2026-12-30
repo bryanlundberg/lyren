@@ -37,7 +37,7 @@
 # FILE may also be a list, a file whose name ends in .files. Each of its lines
 # names a source or another list from the root of the repository, or starts with
 # // and is a comment. The sources of the list stand in its place, in its order. A line
-# --used in it empties each declaration that main does not reach, see .x/used.awk.
+# --used keeps declarations reachable from main and process imports, see .x/used.awk.
 #
 # A unit names the files of one tool, or only its last one. The modules that
 # a file imports from its package, another member or std, and those that these
