@@ -32,6 +32,43 @@ n = 2³² − 1, where forming n + 1 first would wrap.
 
 This identity and the remainder above have [proofs](../rules/README.md#proved).
 
+## Rectangular nests
+
+[Hoist](box_sums.lyr) follows the edges of two to eight nested loops.
+Each header takes a zero-based index and a running sum. It tests the
+index against an invariant unsigned bound, increments by one on the
+back edge and passes the final sum to its parent. The index reaches
+the bound without wrapping. The loops may run zero times. Only the
+innermost loop adds or subtracts a term. The initial seed contributes
+once. Check every instruction for possible effects, even without users.
+A check must have been proved and removed by an earlier pass.
+
+Track the axes of each term with a bit mask. Sum an index over its own
+axis of length n using
+
+    T(n) = (n >> 1) * ((n - 1) | 1)
+
+For even n this halves n. For odd n it halves n - 1 and restores n as
+the other factor. The identity holds modulo 2³², including at zero.
+Extending a term to another axis multiplies its sum by that axis's
+length. Extend both sides of an addition or subtraction to their union.
+For multiplication the product of sums is exact when the masks are
+disjoint. Refuse a shared axis or any use of a carried sum inside a term.
+
+A row-major index built from the actual inner bounds enumerates the
+integers from zero up to the volume N, exclusive. The sum is T(N).
+When [known bits](expression_bits.lyr) prove N ≤ 65536, the product
+N(N - 1) fits in a word and a final logical shift gives the quotient.
+Test the bound by dividing the remaining capacity at each axis.
+For a larger or unknown volume, use the per-axis sums. Shifting a
+wrapped product would lose a bit.
+
+Limit the input to 128 values and the traversal to 64 term visits.
+Plan the arithmetic in [scratch space](analyses.lyr) before marking
+the function for replacement. Exhausting the temporary rows leaves
+the ordinary loop optimizations available. See the [examples and
+counterexamples](../../tests/compiler/coda/graph/forward.md#rectangular-sums).
+
 ## Polynomial sums
 
 The [analysis](recurrence.lyr) tracks a polynomial in i through degree

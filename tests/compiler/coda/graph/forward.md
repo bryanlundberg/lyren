@@ -393,6 +393,23 @@ the column by two up to the row index. Row 14 reaches 224. In `bypass`
 a second way into the body skips the guard. A nonzero input reaches
 the failing check at five.
 
+## Rectangular sums
+
+In [box_sums](modules/box_sums.coda), each axis of `box` is at most 15.
+The last index is 3374. Lowering the check by one must preserve its trap.
+Changing the row stride keeps the check provable but requires a different
+sum. In [nested_domains](modules/nested_domains.coda) only `volume`
+collapses. The length of each row in `triangle` depends on the outer loop.
+
+For a rectangle of size m by n, `patch` subtracts
+`(i + 2)(j - 1) + i` from its seed at each point. With T(k) = k(k - 1)/2
+the total subtracted is `(T(m) + 2m)(T(n) - n) + nT(m)`. An empty axis
+leaves the seed unchanged. In `grid`, compare T(mn) at volumes 65536
+and 65537. The second product overflows before division by two.
+Use the [exact output](modules/box_sums_closed.coda) for large unsigned
+inputs. The [edits](forwarding.txt) exercise the [proof conditions](../../../../coda/graph/reduction.md#rectangular-nests).
+Compare the [values](field_actions.txt) and [instruction counts](remaining_steps.txt).
+
 ## Calls through parameters
 
 In [propagated_stores](modules/propagated_stores.coda), `relay` calls

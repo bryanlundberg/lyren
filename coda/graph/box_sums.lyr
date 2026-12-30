@@ -1,0 +1,380 @@
+// Sum a pure i32 expression over a Cartesian product of unsigned
+// half-open intervals. Follow edges, independently of block order.
+// A header takes (index, sum). Its true edge enters the next loop
+// with (0, sum), or evaluates the innermost update. Its false edge
+// forwards the sum to the enclosing latch or returns it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.analyses
+
+let env.package.graph.cells.(load, load4, store, store4)
+
+let env.package.graph.code
+
+let env.package.graph.expression_bits
+
+let env.package.graph.flow
+
+let env.package.graph.number
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.pen
+
+let env.package.graph.stand
+
+// The first four cells hold the next temporary, remaining visits,
+// final result and axis count. Each axis holds its index, bound
+// and a cached triangular sum shared by all uses of that index.
+// Values 0..127 name the original function. Each temporary occupies
+// eight bytes, including a slot for the value number at emission.
+// Even the row for 319 ends within the 3064 scratch bytes.
+let plan := analyses.scratch
+
+let axis : u32 -> u32 :=
+  | k -> 6 * k + plan + 8
+
+let row : u32 -> u32 :=
+  | v -> 8 * v + plan + 56
+
+// Only total i32 operations can disappear. Even an unused check,
+// charge, call or other action in any visited block prevents folding.
+let plain : bytes -> u32 -> u32 -> bool :=
+  | b at end -> match at with
+    | _ when at = end -> true
+    | _ -> match load b at with
+      | op when op < 4     -> plain b (at + 6) end
+      | op when op - 8 < 6 -> plain b (at + 6) end
+      | 16                 -> plain b (at + 6) end
+      | _                  -> false
+
+let {pub} find : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f count values -> match true with
+    | _ when 12 < count - 6 -> false
+    | _ when count % 2 = 1  -> false
+    | _ when 128 < values   -> false
+    | _ when misses (load4 b (code.results b f) = 1) -> false
+    | _ -> (
+      let at := flow.ending b 0;
+      match true with
+        | _ when misses (load b at = 23) -> false
+        | _ when misses (plain b (code.after_list b (flow.start b 0)) at) -> false
+        | _ -> (
+          let _ := store b (plan + 6) (count / 2 - 1);
+          header b (at + 2) 0 0
+        )
+    )
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match stand.is_i32_literal b v with
+    | false -> false
+    | true  -> stand.word_of b v = n
+
+// An unsigned i < n with i starting at zero and incremented by one
+// exits at n, even when n is the largest word.
+let latch : bytes -> u32 -> u32 -> bool :=
+  | b end h -> match true with
+    | _ when misses (load b end = 23)                -> false
+    | _ when misses (load4 b (end + 2) = h + 131072) -> false
+    | _ -> (
+      let i := flow.first_value b h;
+      let d := stand.definition b (load b (end + 6));
+      match stand.is_operation b d 1 with
+        | false -> false
+        | true  -> match load b (d + 2) with
+          | x when x = i              -> literal b (load b (d + 4)) 1
+          | x when load b (d + 4) = i -> literal b x 1
+          | _                         -> false
+    )
+
+let header : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b edge parent k -> (
+    let h     := load b edge;
+    let start := flow.start       b h;
+    let at    := flow.ending      b h;
+    let i     := flow.first_value b h;
+    match true with
+      | _ when h = 0 -> false
+      | _ when misses (load b (edge + 2) = 2)           -> false
+      | _ when misses (literal b (load b (edge + 4)) 0) -> false
+      | _ when misses (load4 b start = 2)               -> false
+      | _ when 0 < load b (start + 4)          -> false
+      | _ when misses (plain b (start + 6) at) -> false
+      | _ when misses (load b at = 24)         -> false
+      | _ when misses (load b (at + 4) = 1)    -> false
+      | _ when 1 < load4 b (at + 6)            -> false
+      | _ -> (
+        match stand.definition b (load b (at + 2)) with
+          | d when misses (stand.is_operation b d 16) -> false
+          | d when misses (load b (d + 2) = i)        -> false
+          | d -> (
+            let n     := load b (d + 4);
+            let fixed := match n < flow.first_value b 1 with
+              | true  -> true
+              | false -> stand.is_i32_literal b n;
+            match fixed with
+              | false -> false
+              | true  -> (
+                let first := at + 10;
+                let _     := store4 b (axis k) (i + 65536 * n);
+                let _     := store b (axis k + 4) 0;
+                edges b h parent k first (code.after_edge b first) (load b (at + 6))
+              )
+          )
+      )
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h parent k first other key -> (
+    let (body, exit) := match key with
+      | 0 -> (other, first)
+      | _ -> (first, other);
+    let s     := flow.first_value b h + 1;
+    let n     := load b exit;
+    let end   := flow.ending b n;
+    let right := match parent with
+      | 0 -> match load4 b end with
+        | 65558 -> load b (end + 4) = s
+        | _     -> false
+      | _ -> match latch b end parent with
+        | false -> false
+        | true  -> load b (end + 8) = s;
+    match true with
+      | _ when misses right                -> false
+      | _ when 0 < load b (exit + 2)       -> false
+      | _ when 0 < load b (flow.start b n) -> false
+      | _ when misses (plain b (flow.start b n + 2) end) -> false
+      | _ when k + 1 = load b (plan + 6)                 -> update b body h s
+      | _ when misses (load b (body + 2) = 2)            -> false
+      | _ when misses (load b (body + 6) = s)            -> false
+      | _                                                -> header b body h (k + 1)
+  )
+
+let update : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b body h s -> (
+    let n  := load b body;
+    let at := flow.ending b n;
+    match true with
+      | _ when 0 < load b (body + 2)       -> false
+      | _ when 0 < load b (flow.start b n) -> false
+      | _ when misses (plain b (flow.start b n + 2) at) -> false
+      | _ when misses (latch b at h) -> false
+      | _ -> (
+        let d := stand.definition b (load b (at + 8));
+        match d with
+          | 0 -> false
+          | _ -> match load b d with
+            | 1 when load b (d + 2) = s -> build b 1 (load b (d + 4))
+            | 1 when load b (d + 4) = s -> build b 1 (load b (d + 2))
+            | 2 when load b (d + 2) = s -> build b 2 (load b (d + 4))
+            | _                         -> false
+      )
+  )
+
+// Build the expression before committing the rewrite. Never emit a
+// partially analyzed sum. Saturating the temporary count rejects it.
+let node : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> match load b plan with
+    | 320 -> 0
+    | v   -> (
+      let p := row v;
+      let _ := store b p op;
+      let _ := store4 b (p + 2) (x + 65536 * y);
+      let _ := store b (p + 6) 0;
+      let _ := store b plan (v + 1);
+      v
+    )
+
+let known : bytes -> u32 -> bool :=
+  | b v -> match v < 128 with
+    | true  -> false
+    | false -> load b (row v) = 0
+
+let input : bytes -> u32 -> u32 :=
+  | b v -> match stand.is_i32_literal b v with
+    | true  -> node b 0 (stand.word_of b v) 0
+    | false -> v
+
+let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> match known b y with
+    | false -> match op with
+      | 1 when known b x -> pair b op y x
+      | 3 when known b x -> pair b op y x
+      | _                -> node b op x y
+    | true  -> (
+      let n := load4 b (row y + 2);
+      match true with
+        | _ when known b x -> (
+          let (_, r, _) := number.pair op 0 (load4 b (row x + 2)) 0 n 0;
+          node b 0 r 0
+        )
+        | _ when op = 3    -> match n with
+          | 0 -> y
+          | 1 -> x
+          | _ -> node b op x y
+        | _ when n = 0     -> x
+        | _                -> node b op x y
+    )
+
+// Sum 0..n-1 in the word ring. Halve the even factor first unless
+// the entire product is known to fit. For n = 0 the zero factor wins.
+let triangle : bytes -> u32 -> bool -> u32 :=
+  | b n small -> (
+    let one  := node b 0 1 0;
+    let last := pair b 2 n one;
+    match small with
+      | true  -> pair b 12 (pair b 3 n last) one
+      | false -> pair b 3 (pair b 12 n one) (pair b 9 last one)
+  )
+
+// Multiply by the trip counts of dimensions independent of a term.
+let repeat : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b mask k v -> match mask with
+    | 0 -> v
+    | _ -> (
+      let next := match mask % 2 with
+        | 0 -> v
+        | _ -> input b (load b (axis k + 2)) |> pair b 3 v;
+      repeat b (mask / 2) (k + 1) next
+    )
+
+// A dense row-major index visits 0..volume-1 exactly once. This shortcut
+// requires an exact volume, not merely its residue modulo 2^32. Keep
+// the general calculation if the product might exceed 65536.
+let dense : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v k room -> (
+    let i := load b (axis k);
+    let n := load b (axis k + 2);
+    let (_, upper) := expression_bits.of_value b n;
+    match true with
+      | _ when room < upper -> false
+      | _ when k = 0        -> i = v
+      | _ -> match other_side b v 1 i with
+        | 65535 -> false
+        | x     -> match other_side b x 3 n with
+          | 65535            -> false
+          | u when upper = 0 -> dense b u (k - 1) room
+          | u                -> dense b u (k - 1) (room / upper)
+  )
+
+// Equal literals may be distinct definitions in different blocks.
+let other_side : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b value op v -> match stand.definition b value with
+    | d when misses (stand.is_operation b d op) -> 65535
+    | d -> (
+      let x := load b (d + 2);
+      let y := load b (d + 4);
+      match true with
+        | _ when x = v -> y
+        | _ when y = v -> x
+        | _ when stand.is_i32_literal b v -> (
+          let n := stand.word_of b v;
+          match true with
+            | _ when literal b x n -> y
+            | _ when literal b y n -> x
+            | _                    -> 65535
+        )
+        | _                               -> 65535
+    )
+
+// A term carries the mask of its axes and its sum over just those
+// axes. Addition extends both sums to their union. A product of
+// terms with disjoint axes factors into the product of their sums.
+// Mask 65535 rejects unsupported terms, including carried sums.
+// Bound visits even for a shared expression with many paths.
+let term : bytes -> u32 -> (u32, u32) :=
+  | b v -> match load b (plan + 2) with
+    | 0    -> (65535, 0)
+    | left -> (
+      let _ := store b (plan + 2) (left - 1);
+      let d := stand.definition b v;
+      match true with
+        | _ when v < flow.first_value b 1 -> (0, input b v)
+        | _ when d = 0        -> coordinate b v 0
+        | _ when load b d = 0 -> (0, input b v)
+        | _ when 3 < load b d -> (65535, 0)
+        | _ -> (
+          let (a, x) := term b (load b (d + 2));
+          let (c, y) := term b (load b (d + 4));
+          let both := number.common a c;
+          match load b d with
+            | _ when a = 65535 -> (65535, 0)
+            | _ when c = 65535 -> (65535, 0)
+            | 3 when 0 < both  -> (65535, 0)
+            | 3                -> (a + c, pair b 3 x y)
+            | op -> (
+              let u := repeat b (c - both) 0 x;
+              let w := repeat b (a - both) 0 y;
+              (a + c - both, pair b op u w)
+            )
+        )
+    )
+
+let coordinate : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v k -> match k with
+    | _ when k = load b (plan + 6) -> (65535, 0)
+    | _ when load b (axis k) = v   -> (
+      let sum := match load b (axis k + 4) with
+        | 0 -> (
+          let n := load b (axis k + 2);
+          let (_, upper) := expression_bits.of_value b n;
+          let t := triangle b (input b n) (upper < 65537);
+          let _ := store b (axis k + 4) t;
+          t
+        )
+        | t -> t;
+      (number.power k, sum)
+    )
+    | _                            -> coordinate b v (k + 1)
+
+let build : bytes -> u32 -> u32 -> bool :=
+  | b op v -> (
+    let count := load b (plan + 6);
+    let all   := number.power count - 1;
+    let _     := store b plan 128;
+    let _     := store b (plan + 2) 64;
+    let (used, total) := match dense b v (count - 1) 65536 with
+      | true  -> (
+        let volume := repeat b all 0 (node b 0 1 0);
+        (all, triangle b volume true)
+      )
+      | false -> term b v;
+    match used with
+      | 65535 -> false
+      | _     -> (
+        let seed := input b (load b (flow.ending b 0 + 8));
+        let sum  := repeat b (all - used) 0 total;
+        let _    := store b (plan + 4) (pair b op seed sum);
+        load b plan < 320
+      )
+  )
+
+// Only live nodes reach the output. Each definition is numbered
+// after its operands and emitted once. Preserve the entry prefix.
+let {pub} emit : bytes -> u32 -> u32 :=
+  | b to -> (
+    let start := pen.cell b 1 to |> pen.copy b (flow.start b 0) (flow.ending b 0);
+    let base  := start - 6 * flow.first_value b 1;
+    let (end, result) := emit_term b (load b (plan + 4)) base start;
+    pen.three b 22 1 result end
+  )
+
+let emit_term : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v base to -> match true with
+    | _ when v < 128                -> (to, v)
+    | _ when 0 < load b (row v + 6) -> (to, load b (row v + 6) - 1)
+    | _ -> (
+      let p  := row v;
+      let op := load b p;
+      let (where, x, y) := match op with
+        | 0 -> (to, load b (p + 2), load b (p + 4))
+        | _ -> (
+          let (next, u) := emit_term b (load b (p + 2)) base to;
+          let (end, w) := emit_term b (load b (p + 4)) base next;
+          (end, u, w)
+        );
+      let id := (where - base) / 6;
+      let _  := store b (p + 6) (id + 1);
+      (pen.three b op x y where, id)
+    )
