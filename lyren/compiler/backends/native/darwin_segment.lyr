@@ -252,19 +252,15 @@ let into_reg : bytes -> u32 -> u32 :=
     | 1 -> 0
     | _ -> gen_const t (p % 9) (constant_at t p)
 
-// stur of position p from its register, wzr or w9.
-let store_entry : bytes -> u32 -> u32 :=
-  | t p -> (
-    let base := 3087007744 + slot_offset p;
-    match get (t, 2576 + p) with
-      | 1 -> gen (t, base + 640 + p % 9)
-      | _ -> (
-        let k := constant_at t p;
-        match k with
-          | 0 -> gen (t, base + 671)
-          | _ -> gen_const t 9 k + gen (t, base + 649)
-      )
-  )
+// At most nine consecutive slots are live. A constant can therefore
+// use its own position's register without touching another value, even
+// the register consumed by a following Zero. Store zero straight from wzr.
+let for_store : bytes -> u32 -> (u32, u32) :=
+  | t p -> match get (t, 2576 + p) with
+    | 1 -> (p % 9, 0)
+    | _ -> match constant_at t p with
+      | 0 -> (31, 0)
+      | k -> (p % 9, gen_const t (p % 9) k)
 
 // Before a push, write the lowest slot back if all nine are in use.
 let reserve : bytes -> u32 :=
@@ -273,7 +269,8 @@ let reserve : bytes -> u32 :=
     match get (t, 2562) - low with
       | 9 -> (
         let _ := put (t, 2561, low + 1);
-        store_entry t low
+        let (r, n) := for_store t low;
+        n + gen (t, 3087008384 + slot_offset low + r)
       )
       | _ -> 0
   )
@@ -285,15 +282,10 @@ let push_entry : bytes -> u32 -> u32 -> u32 :=
     put (t, 2562, top + 1)
   )
 
-// LDP or STP wP,wNext,[x20,#offset]. The signed seven-bit offset counts
-// words from position 64. Adjacent slots always use distinct registers,
-// including w8 and w0 at the wrap.
-let stack_pair : bytes -> u32 -> u32 -> u32 :=
-  | t op p -> (
-    let offset := (p + 64) % 128;
-    let second := (p + 1)  % 9;
-    gen (t, op + offset * 32768 + second * 1024 + p % 9)
-  )
+// LDP or STP from x20. The signed seven-bit offset counts words from
+// position 64. Loads use distinct registers even at the w8 to w0 wrap.
+let stack_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t op p x y -> gen (t, op + (p + 64) % 128 * 32768 + y * 1024 + x)
 
 // Only load positions below the cache that the segment already checked.
 let ensure : bytes -> u32 -> u32 :=
@@ -313,37 +305,44 @@ let ensure : bytes -> u32 -> u32 :=
         let _ := put (t, 2576 + p, 1);
         let _ := put (t, 2577 + p, 1);
         let _ := put (t, 2561, p);
-        stack_pair t 692060800 p + ensure t k
+        stack_pair t 692060800 p (p % 9) ((p + 1) % 9) + ensure t k
       )
   )
 
+let adjust_top : bytes -> u32 -> u32 :=
+  | t top -> match top < 64 with
+    | true  -> gen (t, 3506438804 + (64 - top) * 4096)
+    | false -> match top with
+      | 64 -> 0
+      | _  -> gen (t, 2432696980 + (top - 64) * 4096)
+
+// Only a final store starting at x20 can also advance it. Use
+// str wX,[x20],#4 or stp wX,wY,[x20],#8 there.
 let flush_entries : bytes -> u32 -> u32 -> u32 :=
-  | t p top -> match p = top with
-    | true  -> 0
-    | false -> (
-      let pair := match true with
-        | _ when p + 1 = top           -> false
-        | _ when get (t, 2576 + p) = 1 -> get (t, 2577 + p) = 1
-        | _                            -> false;
-      match pair with
-        | true  -> stack_pair t 687866496 p + flush_entries t (p + 2) top
-        | false -> store_entry t p + flush_entries t (p + 1) top
+  | t p top -> match top - p with
+    | 0 -> adjust_top t top
+    | 1 -> (
+      let (r, n) := for_store t p;
+      match p with
+        | 64 -> n + gen (t, 3087025792 + r)
+        | _  -> n + gen (t, 3087008384 + slot_offset p + r) + adjust_top t top
+    )
+    | _ -> (
+      let (x, first)  := for_store t p;
+      let (y, second) := for_store t (p + 1);
+      match p with
+        | 64 when top = 66 -> first + second + gen (t, 679543424 + y * 1024 + x)
+        | _ -> (
+          let pair := stack_pair t 687866496 p x y;
+          first + second + pair + flush_entries t (p + 2) top
+        )
     )
 
-// Store every cached slot, move x20 to the virtual top and clear. An
-// empty cache at the base needs no code.
 let cache_flush : bytes -> u32 :=
   | t -> (
-    let top    := get (t, 2562);
-    let low    := get (t, 2561);
-    let stores := flush_entries t low top;
+    let stores := flush_entries t (get (t, 2561)) (get (t, 2562));
     let _      := cache_clear t;
-    let shift  := match top < 64 with
-      | true  -> gen (t, 3506438804 + (64 - top) * 4096)
-      | false -> match top with
-        | 64 -> 0
-        | _  -> gen (t, 2432696980 + (top - 64) * 4096);
-    stores + shift
+    stores
   )
 
 // Flush before a header, a checked op or any op that leaves the segment.
@@ -352,7 +351,7 @@ let cache_flush_if : bytes -> u32 -> u32 -> u32 :=
     | 0 -> match id with
       | _ when cached id -> 0
       // A register Zero consumes the top. Flushing the remaining slots
-      // only stores registers and uses w9 to materialize constants.
+      // never writes the register of that slot.
       | _ when register_zero id -> (
         let _ := put (t, 2562, get (t, 2562) - 1);
         cache_flush t

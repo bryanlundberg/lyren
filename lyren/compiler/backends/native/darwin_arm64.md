@@ -151,9 +151,11 @@ a segment or runs its own checks.
 It requires the deepest input below x20 and the highest transient peak
 above it, each at most 31 words. The depth also stays within 31 words
 of the segment's start, so every cached slot is within reach of a
-signed 9-bit LDUR or STUR offset. When flushing two adjacent register
-values, STP uses a signed 7-bit offset in words. A constant or a final
-unpaired register still uses STUR.
+signed 9-bit LDUR or STUR offset. When flushing two adjacent slots,
+STP uses a signed 7-bit offset in words. Constants use the register
+of their own slot or wzr for zero. A single slot uses STUR. If the
+final store starts at x20, post-indexed STP or STR advances x20 by
+eight or four bytes in the same instruction.
 
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
@@ -230,6 +232,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | Z | Eight bytes of 01 for products of EOF by 0, 1, 2, 3, 65536 and 2^31, including swapped operands |
 | a | A zero byte gives A and a nonzero byte gives B after Dup |
 | b | A zero byte jumps to an empty Zero and traps. A nonzero byte exits 0 |
+| c | Read A and write GFEDC, two zero bytes and BA across three flushes |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
