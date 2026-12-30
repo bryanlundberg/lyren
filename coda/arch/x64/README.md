@@ -134,7 +134,13 @@ Program segments sit at [fixed addresses](layout.lyr) with unmapped guards below
 
 ### Scaled sums
 
-[scales.lyr](scales.lyr) folds single-use same-block `add x (mul y {2,4,8})` (or equivalent shift) into one `lea`, cutting 6–8% off the [plane engine](../../../lyren/examples/realworld/physics/README.md). In the same pass, [rotations.lyr](../../machine/rotations.lyr) folds single-use same-block/same-width `or (shl x a) (shr_u x b)` where `(a + b) mod width == 0` into `ror` (by `b`; count 1 drops immediate byte).
+`add x (mul y 4)` is one `lea` when the product stands in the same block.
+Each sum can use the scale. Other readers still get the product.
+The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
+array of words has one for each element with a computed index. This took 6 % to 8 % off
+the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
+
+In the same pass, [rotations.lyr](../../machine/rotations.lyr) folds single-use same-block/same-width `or (shl x a) (shr_u x b)` where `(a + b) mod width == 0` into `ror` (by `b`; count 1 drops immediate byte).
 
 ### Comparison sums
 
