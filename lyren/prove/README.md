@@ -269,12 +269,7 @@ for its 16 steps and at least one solver step. The solver gets at most the steps
 of one search and never more than remain after that charge.
 
 A question that comes again before any fact changed takes the earlier answer and no
-steps. For example, after a store to `b[j + 7]`, a read of `b[j + 7]` on the same
-local array can share the proof. The reader looks back up to 32 steps for the
-same binder and fixed length. Two different arrays of the same length keep
-separate proofs for [the audit](../../tests/compiler/audit/README.md).
-
-If the limit cut a search short, a place that needs a proof can try the open
+steps. If the limit cut a search short, a place that needs a proof can try the open
 question again, including any operand whose exact value is still in doubt. After
 boot, check [both limits, the retry and the branch facts](tests/budget.lyr) with
 `"$(cat .work/boot-path)" exec lyren/prove/tests/budget.lyr < /dev/null`.
