@@ -64,10 +64,11 @@ or an answer by id.
 
 In TYP.LEVEL.019, `large` applies `step` 256 times. Both sides apply
 `large` eight times, so deciding equality reaches 2,048 nested inputs.
-With [one frame per binder](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
-the original 512 inputs compare successfully and only the kernel runs
-out of stack, at the end of the program. The longer case still stops
-during conversion at `same` on line 17.
+The [comparison](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
+and [kernel](../../../lyren/compiler/dependent/kernel.lyr) now both handle
+the original depth of 512. [Suite 35](../evidence/rows.lyr) checks equality
+there and changes the innermost input to require E38 at x. The longer
+case still stops during conversion at `same` on line 17.
 
 Each of these changes made the replay fail as shown.
 

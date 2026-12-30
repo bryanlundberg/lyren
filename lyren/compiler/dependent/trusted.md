@@ -251,6 +251,11 @@ by index i. For i from 2 through n the test defines
 type must check. Returning its input at the preceding type must fail
 with E38 at x.
 
+On a closed cache miss, `derive_closed` and `derive_step` pass control to
+`derive_binder` by tail calls. Only the binder keeps a frame while it
+derives the two sorts. It saves the result after checking both and taking
+their maximum. Open terms never enter this cache.
+
 At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
 derivation. With n = 1,024 and lag 80 it ran out during formation.
 To distinguish the costs on smaller inputs, count the calls to

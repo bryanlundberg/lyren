@@ -164,33 +164,40 @@ let verify_schema : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let {super} derive : bytes -> u32 -> u32 -> u32 :=
   | b scope term -> (
-    let _    := arena.enter b;
-    let mode := arena.memo_scope b scope (tag_of b term) term;
-    let res  := match mode with
-      | 0 -> derive_closed b term
-      | 1 -> derive_step b scope term
-      | _ -> derive_step b mode  term;
-    arena.leave b res
+    let _ := arena.enter b;
+    match arena.memo_scope b scope (tag_of b term) term with
+      | 0     -> derive_closed b term
+      | 1     -> arena.leave b (derive_step b scope term false)
+      | inner -> arena.leave b (derive_step b inner term false)
   )
 
 let derive_closed : bytes -> u32 -> u32 :=
   | b term -> match failed b with
-    | true  -> 0
-    | false -> (
-      let hit := arena.memo_derive_get b term;
-      match hit with
-        | 0 -> (
-          let res := derive_step b 0 term;
-          let _   := arena.memo_derive_save b term res;
-          res
-        )
-        | _ when hit < arena.sort_code -> hit
-        | _ -> universe b (terms.level b 0 (hit - arena.sort_code))
+    | true  -> arena.leave b 0
+    | false -> match arena.memo_derive_get b term with
+      | 0 -> derive_step b 0 term true
+      | hit when hit < arena.sort_code -> arena.leave b hit
+      | hit -> arena.leave b (universe b (terms.level b 0 (hit - arena.sort_code)))
+
+let derive_step : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b scope term save -> match tag_of b term with
+    | _ when failed b -> derived b term save 0
+    | 11              -> derive_binder b scope term save
+    | 46              -> derive_binder b scope term save
+    | _ when save     -> derived b term true (derive_other b scope term)
+    | _               -> derive_other b scope term
+
+// A closed miss owns the pending leave. All other callers keep their own guard.
+let derived : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b term save result -> match save with
+    | false -> result
+    | true  -> (
+      let _ := arena.memo_derive_save b term result;
+      arena.leave b result
     )
 
-let derive_step : bytes -> u32 -> u32 -> u32 :=
+let derive_other : bytes -> u32 -> u32 -> u32 :=
   | b scope term -> match tag_of b term with
-      | _ when failed b -> 0
       | 1 -> (
         let domain := assumption b scope term;
         match tag_of b domain with
@@ -209,8 +216,6 @@ let derive_step : bytes -> u32 -> u32 -> u32 :=
       | 7  -> node b 6 0 0 0 0
       | 8  -> node b 6 0 0 0 0
       | 10 -> derive_shared b scope term
-      | 11 -> derive_binder b scope term
-      | 46 -> derive_binder b scope term
       | 12 -> (
         let inner := binder_scope b scope term;
         let body  := derive b inner (third b term);
@@ -372,8 +377,8 @@ let bind_spine : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b ty arg env -> (third b ty, kernel_calls.bind_argument b ty arg env)
 
 // Pi and pair types inhabit the maximum of their two universes (spec 11).
-let derive_binder : bytes -> u32 -> u32 -> u32 :=
-  | b scope term -> (
+let derive_binder : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b scope term save -> (
     let domain := second b term;
     let left   := sort_rank b (derive b scope domain);
     let inner  := kernel_calls.extend_binder b scope term;
@@ -382,7 +387,7 @@ let derive_binder : bytes -> u32 -> u32 -> u32 :=
       | false -> match rows.asks b term with
         | true  -> rows.derive_codomain b inner (third b term)
         | false -> sort_rank b (derive b inner (third b term));
-    universe b (terms.maximum b left right)
+    derived b term save (universe b (terms.maximum b left right))
   )
 
 let {super} sort_rank : bytes -> u32 -> u32 :=
@@ -434,14 +439,14 @@ let verify_form_closed : bytes -> u32 -> u32 -> u32 :=
 
 let verify_form_step : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b scope kind term -> match kind with
-    | _ when rows.asks b term -> sort_rank b (derive_step b scope term)
+    | _ when rows.asks b term -> sort_rank b (derive_step b scope term false)
     | 11 -> (
       let inner := binder_scope b scope term;
       match arena.repeated_domain b term with
         | true  -> 0
         | false -> verify_formation b inner (third b term)
     )
-    | _  -> sort_rank b (derive_step b scope term)
+    | _  -> sort_rank b (derive_step b scope term false)
 
 // Pairing (spec 12). The components do not determine the fiber, so a pair
 // carries its type (x : a, b x), which must be well formed. The first
@@ -551,7 +556,7 @@ let {super} verify_open : bytes -> u32 -> u32 -> u32 :=
         let inner := kernel_calls.extend_binder b scope term;
         node b 17 0 (first b term) domain (verify_open b inner (third b term))
       )
-      | _                           -> derive_step b scope term;
+      | _                           -> derive_step b scope term false;
     arena.leave b result
   )
 
