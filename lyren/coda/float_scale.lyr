@@ -1,0 +1,138 @@
+// Emit the integer arithmetic of chapter 15. Each of the three scaled
+// integers has 784 bytes in the caller's frame. Groups of four decimal
+// digits fit a word even after multiplication by 5^8 and a carry.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// rt_scale_float(m, exponent + 1100, dest) -> digit count.
+// Start with the nonzero significand in base 10000, least group first.
+let emit_scale_float : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let x      := begin_digit_helper e f 3;
+    let exp    := x + 1;
+    let dest   := x + 2;
+    let radix  := emit_const64 e f 10000 0 0;
+    let zero   := emit_const64 e f 0     0 0;
+    let seed   := ir_new_i64_i32_block e f;
+    let batch  := ir_new_i32_block e f 2;
+    let unpack := ir_new_i32_block e f 2;
+    let _      := ir_end_jump f seed (dec_push_two e f x dest) 2;
+    let m      := digit_enter f seed;
+    let group  := emit_unary e f op_wrap (digit_op e f op_rem_u m radix) 0;
+    let _      := emit_store32 e f (m + 1) group 0;
+    let next   := digit_op e f op_div_u m radix;
+    let after  := digit_const e f op_add (m + 1) 4;
+    let more   := digit_op e f op_ne next zero;
+    let _      := ir_end_test e f more seed (dec_push_two e f next after) 2
+      batch (dec_push_two e f exp after) 2;
+    let _ := emit_digit_batches e f dest batch unpack;
+    let _ := emit_digit_unpack e f dest unpack;
+    host_print b e o f rt_scale_float
+  )
+
+// A negative exponent needs a factor of five per bit, with the decimal
+// point adjusted later. A positive one needs a factor of two per bit.
+let emit_digit_batches : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f dest batch unpack -> (
+    let step     := ir_new_i32_block e f 0;
+    let scan     := ir_new_i32_block e f 2;
+    let read     := ir_new_i32_block e f 0;
+    let tail     := ir_new_i32_block e f 0;
+    let save     := ir_new_i32_block e f 1;
+    let p        := digit_enter f batch;
+    let end      := p + 1;
+    let same     := digit_const e f op_eq p 1100;
+    let _        := ir_end_test e f same unpack (dec_push_two e f end end) 2 step 0 0;
+    let _        := ir_enter_block f step;
+    let negative := digit_const e f op_lt_u p 1100;
+    let short    := digit_const e f op_lt_u (digit_const e f op_sub p 1093) 23;
+    let small    := digit_choice e f negative 5 2;
+    let large    := digit_choice e f negative 390625 65536;
+    let factor   := host_either e f short small large;
+    let one      := digit_choice e f negative 1 (0 - 1);
+    let many     := digit_choice e f negative 8 (0 - 16);
+    let adjust   := host_either e f short one many;
+    let next     := digit_op e f op_add p adjust;
+    let zero     := emit_const32 e f 0 0;
+    let _        := ir_end_jump f scan (dec_push_two e f dest zero) 2;
+    let i        := digit_enter f scan;
+    let carry    := i + 1;
+    let _        := host_when e f (digit_op e f op_lt_u i end) read tail;
+    let _        := ir_enter_block f read;
+    let product  := digit_op e f op_mul (emit_load32 e f i 0) factor;
+    let _        := digit_jump e f save (digit_op e f op_add product carry);
+    let _        := ir_enter_block f tail;
+    let empty    := digit_op e f op_eq carry zero;
+    let _        := ir_end_test e f empty batch (dec_push_two e f next i) 2
+      save (ir_vlist_push e f carry 0) 1;
+    let a     := digit_enter f save;
+    let _     := emit_store32 e f i (digit_const e f op_rem_u a 10000) 0;
+    let after := digit_const e f op_add   i 4;
+    let rest  := digit_const e f op_div_u a 10000;
+    ir_end_jump f scan (dec_push_two e f after rest) 2
+  )
+
+// Replace each word by its four digits, then skip leading zeros.
+let emit_digit_unpack : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f dest unpack -> (
+    let trim := ir_new_i32_block e f 1;
+    let done := ir_new_i32_block e f 0;
+    let pos  := digit_enter f unpack;
+    let end  := pos + 1;
+    let back := digit_const e f op_sub pos 4;
+    let n    := emit_load32 e f back 0;
+    let _    := emit_four_digits e f back n 0;
+    let more := digit_op e f op_ne back dest;
+    let _    := ir_end_test e f more unpack (dec_push_two e f back end) 2
+      trim (ir_vlist_push e f end 0) 1;
+    let i    := digit_enter f trim;
+    let prev := digit_const e f op_sub i 1;
+    let d    := emit_load8 e f prev 0;
+    let _    := ir_end_test e f (digit_const e f op_eq d 0)
+      trim (ir_vlist_push e f prev 0) 1 done 0 0;
+    let _ := ir_enter_block f done;
+    let _ := emit_store8 e f i (emit_const32 e f 0 0) 0;
+    digit_return e f (digit_op e f op_sub i dest)
+  )
+
+let emit_four_digits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f dest n k -> match k with
+    | 3 -> emit_store8 e f (digit_const e f op_add dest k) n 0
+    | _ -> (
+      let digit := digit_const e f op_rem_u n 10;
+      let _     := emit_store8 e f (digit_const e f op_add dest k) digit 0;
+      emit_four_digits e f dest (digit_const e f op_div_u n 10) (k + 1)
+    )
+
+let digit_op : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f op a b -> emit_binary e f op a b 0
+
+let digit_const : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f op a n -> digit_op e f op a (emit_const32 e f n 0)
+
+// For a comparison giving 0 or 1, choose one of two constants.
+let digit_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f yes a b -> digit_const e f op_add (digit_const e f op_mul yes (a - b)) b
+
+let digit_jump : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f dest a -> ir_end_jump f dest (ir_vlist_push e f a 0) 1
+
+let digit_enter : bytes -> u32 -> u32 :=
+  | f block -> (
+    let _ := ir_enter_block f block;
+    ir_blk_args_vstart f block
+  )
+
+let digit_return : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> ir_end_return f (ir_vlist_push e f value 0) 1
+
+// One i64, then words, returning one word.
+let begin_digit_helper : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> (
+    let _ := ir_reset f;
+    let _ := ir_push_atype e f coda_i64 0;
+    let _ := ir_push_i32_n e f count;
+    let _ := store_word f ir_fres_start_off count;
+    let _ := store_word f ir_fres_count_off 1;
+    digit_enter f (ir_new_block e f 0 count 0)
+  )

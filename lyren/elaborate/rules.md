@@ -304,10 +304,10 @@ have the rules for [guards and patterns](guards.md) and for
   A field in a hole is read in place too, so `"${r.id} ${r.title}"`
   leaves `r` where it is. A hole's value renders as text, as
   [quotation and interpolation](../.x/spec/14-data.md#quotation-and-interpolation)
-  asks: an integer in decimal, as R220 renders a sum, a truth value as `true`
-  or `false`, and text as it is, as R221 renders a nested string. So a literal
-  whose holes hold integers, truth values or text, as `"n=${u8 255 + 1}"`,
-  `"ok=${true}"` or `"a${"b${1}"}"`, is a `string`, multiline ones included.
+  asks. See [chapter 15](../.x/spec/15-numeric.md#numbers-in-text) for
+  integers, strict `f32` and `f64`, and [fractions](fractions.md) for exact
+  decimals. Truth values give `true` or `false` and text keeps its bytes.
+  A literal such as `"a${"b${1}"}"` gives a `string`, even across lines.
   How any other type renders, such as a nominal handle, is not specified for
   this fragment, so its hole is unsupported once every part of the literal
   checks, and an error in a later part wins over it. A literal with holes makes new text

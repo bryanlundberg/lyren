@@ -78,5 +78,12 @@ joins no text keeps no such drops.
   so that one block holds exactly the text, including any minus sign.
   [The two paths](../../tests/compiler/coda/next/long_programs.txt) of
   `joined_decimal` check that the digits go back even if a later hole fails.
+- [Floating holes](float_text.lyr) share 2352 bytes per function for three
+  scaled integers and keep 25 bytes per hole until the string is built.
+  [Scaling](float_scale.lyr) writes the value and its rounding boundaries
+  in base ten. [Selection](float_cut.lyr) retains the shortest prefix
+  whose truncation or successor falls in the interval.
+  [Layout](float_layout.lyr) places the point or exponent.
+  [Exact decimal literals](exact_holes.lyr) supply static bytes directly.
 
 A library and World mode keep joined texts in the bump heap.

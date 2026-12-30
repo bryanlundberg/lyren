@@ -166,3 +166,13 @@ and has the least normal exponent, so `f64 5e-324` is
 `0x0.0000000000001p-1022`. The rest prints as `-0`, `inf`, `-inf` and `nan`.
 
 The [RUN.NUM cases](../.x/tests/evaluation/numbers/rounding.lyr) pin these.
+
+### Inside a text
+
+A [floating hole](float_text.lyr) takes the shortest decimal in its own
+format. Scale the significand and the midpoints on both sides to integers
+at a common decimal scale. At each precision, test the truncated prefix
+and its successor against the endpoints. The first precision that admits
+either gives the shortest length. Use the remaining digits to break a tie.
+The [examples](../../tests/next/floats/holes.lyr) cover both formats,
+both directions of a tie, subnormals and the two exponent transitions.

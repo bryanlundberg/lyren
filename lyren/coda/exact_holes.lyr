@@ -1,0 +1,86 @@
+// An exact decimal used in a hole has a known text, even when a local
+// names it. Record the numeral node with no runtime lanes. This does not
+// give general rational arithmetic a representation in Coda.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, put)
+
+let fr_flag_decimal := 5
+
+let decimal_binding : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e pat value ty -> match true with
+    | _ when type_kind e ty = type_rational -> match true with
+      | _ when 0 < next_sibling b pat             -> false
+      | _ when opposite (coda_binds_name b e pat) -> false
+      | _ -> decimal_constant b (unwrapped b value)
+    | _                                     -> false
+
+let decimal_constant : bytes -> u32 -> bool :=
+  | b node -> match numeral_node b node with
+    | false -> false
+    | true  -> (
+      let number := unsigned_number b node;
+      match source_byte b (node_start b number + 1) with
+        | 120 -> false
+        | _   -> opposite (is_char b number)
+    )
+
+let remember_decimal : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b f pat value -> (
+    let _ := ir_bind_node f pat (unwrapped b value) 0;
+    fr_set_bflag f pat fr_flag_decimal
+  )
+
+let lower_exact_hole :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match exact_hole_source b e f node with
+    | 0 -> (unsupported e missing_expression at, 0)
+    | source -> (
+      let number := unsigned_number b source;
+      let start  := node_start b number;
+      let end    := node_end   b number;
+      let (mark, places) := decimal_mark b start end 0 0;
+      let (up, down) := exponent_from b mark end;
+      let scale := down + places;
+      let size  := mark - start;
+      match true with
+        | _ when data_pool_limit < size + up + scale + 3 ->
+          (unsupported e missing_memory at, 0)
+        | _ -> (
+          let buf      := alloc (size * 2 + up + scale + 3);
+          let count    := decimal_source b buf start mark 0;
+          let negative := opposite (source = number);
+          let len      := exact_places buf 0 count up scale negative count - count;
+          let addr     := data_intern_bytes e f buf count len at;
+          (emit_const32 e f addr at, emit_const32 e f len at)
+        )
+    )
+
+let exact_hole_source : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match decimal_constant b node with
+    | true  -> node
+    | false -> match marked_meaning e node with
+      | means_local binder -> (
+        let (source, _) := ir_lookup_node f binder;
+        match fr_get_bflag f binder = fr_flag_decimal with
+          | true  -> source
+          | false -> 0
+      )
+      | _                  -> 0
+
+let decimal_mark : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i end after places -> match true with
+    | _ when i = end              -> (i, places)
+    | _ when source_byte b i = 46 -> decimal_mark b (i + 1) end 1 places
+    | _ when source_byte b i - 48 < 10 ->
+      decimal_mark b (i + 1) end after (places + after)
+    | _                                -> (i, places)
+
+let decimal_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b buf i end n -> match true with
+    | _ when i = end              -> n
+    | _ when source_byte b i = 46 -> decimal_source b buf (i + 1) end n
+    | _ -> (
+      let _ := put (buf, n, source_byte b i);
+      decimal_source b buf (i + 1) end (n + 1)
+    )

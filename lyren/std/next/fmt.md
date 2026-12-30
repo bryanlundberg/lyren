@@ -2,10 +2,12 @@
 
 [Library modules of the next dialect](README.md)
 
-The current dialect writes integers in decimal in `"${n}"`. For an
-`f64` use `"${f64.shown x}"` with `env.std.num.f64` in scope, or
-[`builder.add_f64`](builder.md) for a growing text. A direct float hole
-is [still pending](https://github.com/ubugeeei-prod/lyren/issues/7646).
+A hole `"${n}"` writes an integer in decimal. For a strict `f32` or `f64`
+it writes the shortest decimal that reads back at that precision.
+For example, `"${f32 0.1}"` gives `0.1`. A direct `f64` hole gives the
+same digits as `f64.shown`. For a growing text use
+[`builder.add_f64`](builder.md). A decimal literal with no type keeps
+its [exact digits](../../elaborate/fractions.md).
 The [full profile](../../.x/spec/15-numeric.md#numbers-in-text) specifies
 the digits for each type.
 

@@ -66,3 +66,13 @@ These stay unsupported and are never accepted with another meaning:
   the limitation, for such a declaration as an `unsupported declaration` at its name,
   as [constant_untyped](../../tests/next/rules/numbers/constant_untyped.lyr) shows. Use
   `lyr run --interpret` for both
+
+## Fractions in text
+
+A text hole leaves a decimal or quotient free to take its exact default.
+The [evaluator](../interpret/ratio_text.lyr) writes a terminating fraction
+in decimal and any other reduced fraction as numerator/denominator.
+For example, `1 / 8` gives `0.125` and `2 / 6` gives `1/3`.
+[Native holes](../coda/exact_holes.lyr) can copy a decimal literal's
+normalized digits, including through a local name. Computing a general
+rational in native code remains unsupported.
