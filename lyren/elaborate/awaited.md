@@ -367,7 +367,7 @@ parameter with the name of its input, and the later stages make an instance for 
 type. A function that hands its number on, as `let quad := | n m -> dbl (dbl n m) true`,
 hands on the width of its own call. See
 [INF.NAME.209–228](../.x/tests/inference/names/numbers.lyr) and
-[INF.NAME.619–633](../.x/tests/inference/names/widths.lyr).
+[INF.NAME.619–637](../.x/tests/inference/names/widths.lyr).
 
 | Uses of `dbl` | Verdict |
 | --- | --- |

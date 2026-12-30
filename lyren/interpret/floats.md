@@ -47,6 +47,11 @@ hundred numerals such as `1e-4965` or one of 40,000 digits fit in a run, and mor
 end with `limit 6`. The format that takes the literal does not matter: 150 such as
 `1e-4000` fit at `f32`.
 
+A run reads the digits of a literal once. Each use gets a copy of the exact value, since
+the calls of [one function](../elaborate/awaited.md#a-number-that-the-calls-fix) can round
+it to different formats, as
+[INF.NAME.634–637](../.x/tests/inference/names/widths.lyr) do.
+
 An integer written with a point or exponent can use the same two words as
 one written in digits when its magnitude is below 2^64. The evaluator checks
 that every bit below the units place is zero, including the bit that records
