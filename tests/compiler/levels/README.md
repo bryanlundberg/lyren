@@ -12,7 +12,9 @@ scan, the checker core, the specializer and the CLI entry, compiled by the
 Before the corpus replay, request D checks the level diagnostics for
 nested inputs, first components and flat tuples at the 32-node limit.
 It also distinguishes a later input from the result after a common prefix
-of arrows. These controls have no case IDs and do not enter the level listing.
+of arrows. The prefix may use the leading type parameter under different
+names. A free variable with the same spelling must stop the comparison.
+These controls have no case IDs and do not enter the level listing.
 
 [reader.lyr](reader.lyr) reads each shard as data and runs nothing. It
 takes line comments and products of the family's shape, token by token.
