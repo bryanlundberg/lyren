@@ -4,7 +4,7 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
 let env.package.dependent.arena.(at_pos, modules, print_num)
-let env.package.dependent.facts.(print_text)
+let env.package.dependent.facts.(pop_key, print_text, push_key)
 let env.package.dependent.arena.(
   braces, first, load32, second, tag_of, third, zero_inferred
 )
@@ -69,9 +69,8 @@ let show_word : bytes -> u32 -> u32 -> u32 :=
       show_word pool (place + 1) number
     )
 
-// An input prints as the source writes it: a type alone as in u32 -> b, a name with its
-// type as in (x : a) -> b, and an implicit input in braces. A function starts with a bar
-// and names each input, if only by _.
+// Inputs show a type, a name with its type or an implicit input in braces.
+// A function starts with a bar and names each input, if only by _.
 let {super} show_binder : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool p kind -> (
     let key := first b p;
@@ -85,7 +84,14 @@ let {super} show_binder : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0                -> show_unnamed b pool key (second b p)
       | _                -> show_named   b pool key (second b p);
     let _ := symbol pool 18 4;
-    show_term b pool (third b p)
+    show_under b pool key (third b p)
+  )
+
+let {super} show_under : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool key body -> (
+    let old := push_key pool key;
+    let _   := show_term b pool body;
+    pop_key pool old
   )
 
 let show_unnamed : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -124,18 +130,6 @@ let {super} show_usage : bytes -> bytes -> u32 -> u32 :=
       show_term b pool (second b key)
     )
 
-// The level of a free type letter is printed as ^a for a. No source
-// identifier starts with ^, so this cannot hide a written level.
-let {super} show_level_name : bytes -> u32 -> u32 :=
-  | b start -> (
-    let _ := write 94;
-    let c := get (b, start);
-    let _ := write c;
-    match 127 < c with
-      | true  -> write (get (b, start + 1))
-      | false -> 0
-  )
-
 // A parameter or type field can spell a primitive on the other side.
 // Keep any differing label. Only the binder's own key identifies a use.
 let {super} show_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -171,25 +165,31 @@ let {super} mismatch_place := (
 )
 
 let {super} show_location : mismatch_place -> u32 :=
-  | whole_preview  -> print_text " Expected "
-  | input_depth i  -> show_depth i " in the input types, expected "
-  | first_depth i  -> show_depth i " in the first components, expected "
-  | mixed_depth i  ->
-    show_depth i " through input types and first components, expected "
-  | result_depth i ->
-    show_depth i " through results and second components, expected "
-  | at_component i -> show_index " At component " i ", expected "
-  | result_component i -> show_index " At result component " i ", expected "
-  | at_input i         -> show_index " At input " i ", expected "
-  | after_inputs i     -> show_index " After "    i " inputs, expected "
+  | place -> match place with
+    | whole_preview -> print_text " Expected "
+    | _ -> (
+      let _ := match place with
+        | input_depth i      -> show_depth i " in the input types"
+        | first_depth i      -> show_depth i " in the first components"
+        | mixed_depth i      -> show_depth i " through input types and first components"
+        | result_depth i     -> show_depth i " through results and second components"
+        | at_component i     -> show_field " At component " i
+        | result_component i -> show_field " At result component " i
+        | at_input i         -> show_field " At input " i
+        | after_inputs i     -> show_index " After " i " inputs"
+        | _                  -> 0;
+      print_text ", expected "
+    )
+
+let show_field : bytes -> u32 -> u32 :=
+  | label i -> (let _ := print_text label; print_num i)
 
 let show_depth : u32 -> bytes -> u32 :=
   | i suffix -> show_index " At depth " i suffix
 
 let show_index : bytes -> u32 -> bytes -> u32 :=
   | prefix i suffix -> (
-    let _ := print_text prefix;
-    let _ := print_num i;
+    let _ := show_field prefix i;
     print_text suffix
   )
 

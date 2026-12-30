@@ -158,127 +158,56 @@ let {package} units : u32 -> u32 :=
     | _ when x < 240 -> 1
     | _              -> 2
 
+// Each line holds the two digits of the error code, a title and its hint.
+// Group nearby codes to bound the allocation for one diagnostic. Leave
+// the fallback separate for codes that the checker has not named.
 let {pub} dependent_advice : u32 -> (bytes, bytes) :=
-  | 30 -> (
-    "Invalid token",
-    "Check the source bytes and decimal literals."
-  )
-  | 31 -> (
-    "Expected a dependent declaration or expression",
-    "Use let id := | (a : type 0) (x : a) -> x."
-  )
-  | 32 -> (
-    "Unknown name",
-    join_hint
-      "Check the spelling."
-      " Only a sum can use itself, directly or through other declarations."
-  )
-  | 33 -> (
-    "Duplicate name",
-    "Give each declaration and each binder of a group a name of its own."
-  )
-  | 34 -> (
-    "Invalid universe level",
-    "Use a level literal or a declared level parameter before the ordinary inputs."
-  )
-  | 35 -> (
-    "Expected a type",
-    "Use a term whose type is a universe, for example u32 or type 0."
-  )
-  | 36 -> (
-    "Too many arguments or an undetermined input.",
-    join_hint
-      "Check which inputs remain after partial application."
-      " Write the type of an input that nothing determines, as in (x : a)."
-  )
-  | 37 -> (
-    "Argument type mismatch.",
-    "Check the argument against the domain after substituting earlier inputs."
-  )
-  | 38 -> (
-    "Declared result mismatch.",
-    "Check the body against its result type. The universe of type u is type (u + 1)."
-  )
-  | 39 -> (
-    "Dependent checker capacity exceeded",
-    "Reduce nesting or input size. This is a checker limit."
-  )
-  | 40 -> (
-    "Overlapping variable clauses",
-    join_hint
-      "Keep one clause per input."
-      " Aliases and different result types cannot distinguish clauses."
-  )
-  | 41 -> (
-    "Inputs are not statically disjoint",
-    join_hint
-      "Use u32 and bool at the first differing input."
-      " A type parameter cannot be a fallback."
-  )
-  | 42 -> (
-    "Unresolved overload",
-    "Supply the distinguishing input or annotate the function, for example bool -> u32."
-  )
-  | 43 -> (
-    "No matching overload",
-    join_hint
-      "Provide a statically known u32 or bool input."
-      " A result annotation cannot select a clause."
-  )
-  | 44 -> (
-    "Different clause arities",
-    "Declare the same number of inputs in each clause."
-  )
-  | 48 -> (
-    "Expected a usage",
-    "Write 0, 1 or the name of an earlier {q : usage} binder after @."
-  )
-  | 49 -> (
-    "Usage contract violated.",
-    "Use an @ 0 input only in types and an @ 1 input exactly once."
-  )
-  | 58 -> (
-    "Sum is not strictly positive",
-    join_hint
-      "Use the type only as a payload, in a pair or as the result of a function."
-      " Each use, also in a sum that needs it, takes its own parameters."
-  )
-  | 65 -> (
-    "Misplaced line",
-    "Start a step at the column of its block and go on with it further right."
-  )
-  | 68 -> (
-    "Cannot register this proof here",
-    join_hint
-      "Register it in the module defining the family or its first type argument."
-      " Otherwise remove the braces and pass the proof explicitly."
-  )
-  | 69 -> (
-    "Axiom not admitted",
-    join_hint "Give a proof or declare a typed, unregistered axiom."
-      " An audit must allow its exact qualified name with --allow-axioms."
-  )
-  | 70 -> (
-    "Number does not fit u32",
-    "Use at most 4294967295 for u32, or expect nat for a wider number."
-  )
-  | _  -> (
-    "Dependent check failed",
-    "Check this declaration."
+  | code -> find_advice (advice_rows code) code 0
+
+let find_advice : bytes -> u32 -> u32 -> (bytes, bytes) :=
+  | row code start -> match true with
+    | _ when start = size row -> ("Dependent check failed", "Check this declaration.")
+    | _ -> (
+      let end := separator row start 10;
+      let key := 10 * (get (row, start) - 48) + get (row, start + 1) - 48;
+      match key = code with
+        | false -> find_advice row code (end + 1)
+        | true  -> (
+          let mid   := separator row start 9;
+          let title := advice_part row (start + 2) (mid - start - 2);
+          (title, advice_part row (mid + 1) (end - mid - 1))
+        )
+    )
+
+let separator : bytes -> u32 -> u32 -> u32 :=
+  | row i ch -> match get (row, i) = ch with
+    | true  -> i
+    | false -> separator row (i + 1) ch
+
+let advice_part : bytes -> u32 -> u32 -> bytes :=
+  | row start n -> (
+    let part := alloc n;
+    let _    := copy_part row start part 0;
+    part
   )
 
-let join_hint : bytes -> bytes -> bytes :=
-  | a b -> (
-    let text := alloc (size a + size b);
-    let next := hint_part text a 0    0;
-    let _    := hint_part text b next 0;
-    text
-  )
+let copy_part : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | row start part i -> match i = size part with
+    | true  -> 0
+    | false -> (
+      let _ := put (part, i, get (row, start + i));
+      copy_part row start part (i + 1)
+    )
 
-let hint_part : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | dst src start i -> match i with
-      | _ when i = size src -> start + i
-      | _ -> (
-        let _ := put (dst, start + i, get (src, i));
-        hint_part dst src start (i + 1)
-      )
+let advice_rows : u32 -> bytes :=
+  | code -> match true with
+    | _ when code < 35 ->
+      "30Invalid token\tCheck the source bytes and decimal literals.\n31Expected a dependent declaration or expression\tUse let id := | (a : type 0) (x : a) -> x.\n32Unknown name\tCheck the spelling. Only a sum can use itself, directly or through other declarations.\n33Duplicate name\tGive each declaration and each binder of a group a name of its own.\n34Invalid universe level\tUse a level literal or a declared level parameter before the ordinary inputs.\n"
+    | _ when code < 40 ->
+      "35Expected a type\tUse a term whose type is a universe, for example u32 or type 0.\n36Too many arguments or an undetermined input.\tCheck which inputs remain after partial application. Write the type of an input that nothing determines, as in (x : a).\n37Argument type mismatch.\tCheck the argument against the domain after substituting earlier inputs.\n38Declared result mismatch.\tCheck the body against its result type. The universe of type u is type (u + 1).\n39Dependent checker capacity exceeded\tReduce nesting or input size. This is a checker limit.\n"
+    | _ when code < 45 ->
+      "40Overlapping variable clauses\tKeep one clause per input. Aliases and different result types cannot distinguish clauses.\n41Inputs are not statically disjoint\tUse u32 and bool at the first differing input. A type parameter cannot be a fallback.\n42Unresolved overload\tSupply the distinguishing input or annotate the function, for example bool -> u32.\n43No matching overload\tProvide a statically known u32 or bool input. A result annotation cannot select a clause.\n44Different clause arities\tDeclare the same number of inputs in each clause.\n"
+    | _ when code < 66 ->
+      "48Expected a usage\tWrite 0, 1 or the name of an earlier {q : usage} binder after @.\n49Usage contract violated.\tUse an @ 0 input only in types and an @ 1 input exactly once.\n58Sum is not strictly positive\tUse the type only as a payload, in a pair or as the result of a function. Each use, also in a sum that needs it, takes its own parameters.\n65Misplaced line\tStart a step at the column of its block and go on with it further right.\n"
+    | _ ->
+      "68Cannot register this proof here\tRegister it in the module defining the family or its first type argument. Otherwise remove the braces and pass the proof explicitly.\n69Axiom not admitted\tGive a proof or declare a typed, unregistered axiom. An audit must allow its exact qualified name with --allow-axioms.\n70Number does not fit u32\tUse at most 4294967295 for u32, or expect nat for a wider number.\n"

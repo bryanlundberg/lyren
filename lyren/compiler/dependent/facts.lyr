@@ -1,13 +1,14 @@
 // The editor and CLI share this view of the checked arena. No query here
 // changes a record.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.dependent.arena
-let env.package.dependent.arena.(first)
-let env.package.dependent.syntax.(identifier, same_bytes)
-let env.package.dependent.terms.(globals)
+let env.package.dependent.arena.(first, load32, second, store32, tag_of, third)
+let env.package.dependent.substitution.(same_labels)
+let env.package.dependent.syntax.(identifier, same_bytes, same_name)
+let env.package.dependent.terms.(globals, primitive_type, same_constant_universe)
 
 // Zero starts iteration. An error or end of input yields no occurrence.
 let {pub} next : bytes -> u32 -> (u32, u32, u32, u32) :=
@@ -109,3 +110,107 @@ let {super} ingest_up_to : bytes -> u32 -> u32 -> u32 :=
         ingest_up_to b most (i + 1)
       )
   )
+
+// The level of a free type letter is printed as ^a for a. No source
+// identifier starts with ^, so this cannot hide a written level.
+let show_level_name : bytes -> u32 -> u32 :=
+  | b start -> (
+    let _ := write 94;
+    let c := get (b, start);
+    let _ := write c;
+    match 127 < c with
+      | true  -> write (get (b, start + 1))
+      | false -> 0
+  )
+
+// Bound expansion of shared terms. An inferred level has an empty spelling.
+let {super} show_id : bytes -> bytes -> u32 -> u32 :=
+  | b pool id -> (
+    let n     := first b id;
+    let start := 64 + arena.at_pos b id;
+    match true with
+      | _ when id = 0 -> write 95
+      | _ when n = 0  -> show_level_name b start
+      | _ when 96 < n -> print_slice pool 0     3
+      | _             -> print_slice b    start n
+  )
+
+// Keep a stack of binder keys after the vocabulary, one per preview node.
+// No record in the checked arena changes when a label hides an outer name.
+let {super} symbols : u32 -> bytes -> bytes :=
+  | budget text -> (
+    let pool := alloc (size text + 4 * (budget + 1));
+    let _    := copy_symbols pool text 0;
+    let _    := store32 pool (size pool - 4) 0;
+    pool
+  )
+
+let copy_symbols : bytes -> bytes -> u32 -> u32 :=
+  | pool text i -> match i = size text with
+    | true  -> 0
+    | false -> (
+      let _ := put (pool, i, get (text, i));
+      copy_symbols pool text (i + 1)
+    )
+
+let {super} push_key : bytes -> u32 -> u32 :=
+  | pool key -> (
+    let top := size pool - 4;
+    let old := load32 pool top;
+    let _   := store32 pool (top - old - 4) key;
+    let _   := store32 pool top (old + 4);
+    old
+  )
+
+let {super} pop_key : bytes -> u32 -> u32 :=
+  | pool old -> store32 pool (size pool - 4) old
+
+let {super} mark_outer : bytes -> bytes -> u32 -> u32 :=
+  | b pool key -> hidden_by b pool key (load32 pool (size pool - 4))
+
+let hidden_by : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool key depth -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let inner := load32 pool (size pool - 4 - depth);
+      match true with
+        | _ when inner = key     -> 0
+        | _ when third b key = 0 -> 0
+        | _ when same_name b (third b key) (third b inner) -> print_text "outer "
+        | _ -> hidden_by b pool key (depth - 4)
+    )
+
+// Only claim that labels alone differ for shapes we can compare directly.
+// A path's endpoints may mention corresponding fields or the same outer
+// variable. Never invoke conversion or substitution after a rejection.
+let {super} explain_labels : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let p := first b x;
+    let q := first b y;
+    match true with
+      | _ when same_labels b p q -> 0
+      | _ when matching b (second b x) (second b y) 0 0 8 ->
+        match matching b (third b x) (third b y) p q 8 with
+          | true  -> print_text ". Only labels differ. They are part of the type"
+          | false -> 0
+      | _                                                 -> 0
+  )
+
+let matching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y p q fuel -> match true with
+    | _ when fuel = 0 -> false
+    | _ when x = p    -> y = q
+    | _ when y = q    -> false
+    | _ when x = y    -> true
+    | _ when tag_of b x = tag_of b y -> match tag_of b x with
+      | 3  -> same_constant_universe b x y
+      | 10 -> matching_arguments b x y p q (fuel - 1)
+      | 36 when matching b (third b x) (third b y) p q (fuel - 1) ->
+        matching_arguments b x y p q (fuel - 1)
+      | kind -> primitive_type kind
+    | _                              -> false
+
+let matching_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y p q fuel -> match matching b (first b x) (first b y) p q fuel with
+    | true  -> matching b (second b x) (second b y) p q fuel
+    | false -> false

@@ -189,21 +189,28 @@ let binding_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     write 10
   )
 
+let message_field : u32 -> u32 :=
+  | _ -> emit ",\"message\":"
+
 let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op uri_size n m -> (
     let head := emit
       "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\"";
     let params := emit ",\"params\":{\"uri\":";
     let uri    := quote b 1 uri_size;
-    match op with
-      | 9 -> emit (bytes ",\"diagnostics\":[]}}")
+    let _      := match op with
+      | 9 -> 0
       | _ -> (
         let stamp   := emit (bytes ",\"version\":");
         let version := common.word b 270000;
-        let encoded := match version with
+        match version with
           | _ when version < 2147483648 -> decimal version
-          | _ -> (let sign := write 45; decimal (0 - version));
-        let items := emit (bytes ",\"diagnostics\":[");
+          | _                           -> (let sign := write 45; decimal (0 - version))
+      );
+    let items := emit ",\"diagnostics\":[";
+    let _     := match op with
+      | 9 -> 0
+      | _ -> (
         let (src, initial) := match m with
           | 0 when op = 8 -> filter_snapshot b n
           | 0             -> (270004, 1)
@@ -212,11 +219,11 @@ let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let cap        := match bytes_left with
           | _ when bytes_left < 8192 -> bytes_left
           | _                        -> 8192;
-        let end      := common.receive b 810000 cap;
-        let warnings := lint_rows
-          b 810000 end src (src + n) 0 0 initial (range_fields 0) (lint_titles 0);
-        emit (bytes "]}}")
-      )
+        let end := common.receive b 810000 cap;
+        lint_rows b 810000 end src (src + n) 0 0 initial
+          (range_fields 0) (lint_titles 0)
+      );
+    emit "]}}"
   )
 
 let filter_snapshot : bytes -> u32 -> (u32, u32) :=
@@ -347,7 +354,7 @@ let own_error : bytes -> u32 -> u32 -> u32 :=
     let code   := match space with
       | _ when space < at -> quote b (space + 1) (at - space - 1)
       | _                 -> emit (bytes "\"check\"");
-    let text    := emit (bytes ",\"message\":");
+    let text    := message_field 0;
     let start   := 270004 + safe;
     let stop    := start + common.stride (get (b, start));
     let message := match true with
@@ -399,7 +406,7 @@ let imported_error : bytes -> u32 -> u32 -> u32 :=
     let _     := match close < end with
       | true  -> quote b (open + 1) (close - open - 1)
       | false -> emit "\"check\"";
-    let _ := emit ",\"message\":";
+    let _ := message_field 0;
     let _ := quote b 540000 (end - 540000);
     write 125
   )
@@ -443,7 +450,7 @@ let lint_rows :
       let start := line_start b src limit (line - previous);
       let head  := severity (b, start, start + col, line, 2, initial, fields);
       let code  := quote b i (at - i);
-      let msg   := emit (bytes ",\"message\":");
+      let msg   := message_field 0;
       let title := lint_title (get (b, i + 1)) titles;
       let text  := quote title 0 (size title);
       let close := write 125;

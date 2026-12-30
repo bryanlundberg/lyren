@@ -143,6 +143,15 @@ previews if the difference is visible or it cannot establish that the
 preceding fields agree. The [tests](../../../tests/compiler/evidence/rows.lyr)
 cover both an argument (E37) and a declared result (E38).
 
+When a label hides a free name, the preview marks that use with
+`outer`. In `(w : nat, (outer w = w))` the left endpoint comes from
+the caller and the right one names the first field. This is display
+notation. Rename the caller's variable to write the type in source.
+The [CLI cases](../../../tests/compiler/evidence/library.lyr) distinguish
+a change of label alone from a change of endpoint. The printer compares
+saved references, primitive types, closed universes, applications and
+paths to a bounded depth before saying only labels differ.
+
 In `((nat, a), b)` the printer reaches `nat` by following the first
 component twice. Each step uses one preview node. When the component
 scan cannot locate the difference, the printer can follow those first
