@@ -238,6 +238,8 @@ attack now, and without them the checker accepts it:
 | `letter_sent` in [sent.lyr](../../lyren/elaborate/sent.lyr), for a parameter whose note nobody sees | `own_entry_local`, `own_entry_polymorphic` |
 | `keep_numbers` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `number_leaves_function` and the others with `number_leaves` |
 | `unify_products` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `pair_opened_by_generic` |
+| `drops_agree` in [cleanup_effects.lyr](../../lyren/elaborate/cleanup_effects.lyr) | `destructor_closure_forwarded_callback`, `destructor_closure_wrapped_callback` |
+| `finish_closure_cleanup` in [cleanup_effects.lyr](../../lyren/elaborate/cleanup_effects.lyr), for a call without all inputs, see `held_callee` | `destructor_closure_partial_callback` |
 
 A new refusal needs a program that meets it. Take the refusal out once. If no test
 fails, the attack is missing.

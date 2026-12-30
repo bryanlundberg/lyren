@@ -53,7 +53,8 @@ passing one to an effect-polymorphic callback) stops as unsupported rather than
 erasing `/ log` or rejecting non-owning closures. Like a latent effect, the flag is
 compared in one direction: a pure drop fits where one may log. An unknown that took
 a plain future widens when a later argument for it has the flag, unless a drop, a
-callback or a copy already relied on the pure drop. Destructors that move their
+callback or a copy already relied on the pure drop. [One kind of input](#callbacks-that-log)
+takes such a closure. Destructors that move their
 own receiver whole stop at the declaration instead of scheduling recursive
 cleanup, and constructors inside a destructor or its helpers are tracked in the
 termination call graph (respecting local shadowing) so wrapped owners cannot
@@ -68,6 +69,29 @@ patterns, [owned_inputs.lyr](owned_inputs.lyr) gives each arm the incoming
 owner. A transfer hands it on. An arm that keeps it runs its cleanup even
 if the arm fails. The decision precedes these scopes, so evaluating the
 subject must be unable to fail.
+
+## Callbacks that log
+
+`run (| n -> shut a) 0` may end the callback, and with it `a`, anywhere inside `run`.
+`mark_callbacks` in [cleanup_effects.lyr](cleanup_effects.lyr) lets an input take a
+closure whose captures log if
+
+- the function has a signature and clauses,
+- the row of the call that gives all inputs has `log`,
+- its result holds no function, future or type parameter, and
+- the input itself is written as a function with `log`.
+
+The input then has the drop-effect flag in the signature. So the body may call it, drop
+it or give it to another such input, while returning it, storing it at a plain type or
+handing it to a function without `log` is unsupported `destructor`. That also holds in
+a unit whose callers pass only closures that own nothing. A clause that calls a function
+from around it owns that function and gets its flag.
+
+`held_callee` takes the flag away for a call that gives a function back. Such a call has
+not run, so nothing charged its `log`, and it takes no closure whose captures log. An
+input with an effect variable, as in `(u32 -> u32 / e) -> u32 / e`, takes none either.
+See [MEM.OWN.384 and 385](../.x/tests/ownership/owners/called_rests.lyr) and the attacks
+`destructor_closure_*_callback` in [tests/soundness/ownership](../../tests/soundness/ownership).
 
 ## Moving a field
 

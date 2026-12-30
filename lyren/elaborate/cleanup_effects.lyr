@@ -34,7 +34,9 @@ let finish_closure_cleanup :
             | true  -> 0
             | false -> store_word e capture_cleanup_log own;
         match goal with
-          | goal_function _ -> unsupported e missing_destructor (node_start b node)
+          | goal_function ty -> match drops_log_flag e (resolve e ty) 0 with
+            | 0 -> unsupported e missing_destructor (node_start b node)
+            | _ -> result
           | _ -> (
             let _ := drops_log_flag e (resolve e result) 1;
             result
@@ -349,4 +351,75 @@ let solve_meta : bytes -> u32 -> u32 -> u32 :=
             (new_type e 0 t (load_word e generic_cleanups) 0 0)
       );
     store_word e (unknown + 4) solved
+  )
+
+// The written signature of a declaration. An input that is a function with log may also
+// log as it ends if every call that gives it has log in its row. The flag stands on the
+// input, so the body can neither return it nor hand it to a function that hides the log.
+let mark_callbacks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index written -> (
+    let last := match true with
+      | _ when load_word e first_cleanup = declaration_count e -> 0
+      | _ when written = 0 -> 0
+      | _                  -> saturated_arrow b e (first_declared b e index) written;
+    let given := match last with
+      | 0 -> 0
+      | _ -> type_second e last;
+    let _ := match true with
+      | _ when given = 0 -> 0
+      | _ when opposite (row_has (type_effects e last) effect_log) -> 0
+      | _ when contains e given content_code     -> 0
+      | _ when holds_kind e given type_future    -> 0
+      | _ when holds_kind e given type_parameter -> 0
+      | _ -> mark_inputs_logging e (resolve e written) last;
+    written
+  )
+
+let mark_inputs_logging : bytes -> u32 -> u32 -> u32 :=
+  | e arrow last -> (
+    let domain := resolve e (type_first e arrow);
+    let _      := match type_kind e domain with
+      | 10 when row_has (type_effects e domain) effect_log -> drops_log_flag e domain 1
+      | _                                                  -> 0;
+    match true with
+      | _ when arrow = last -> 0
+      | _ when elaborate_step e 0 ->
+        mark_inputs_logging e (resolve e (type_second e arrow)) last
+      | _                         -> 0
+  )
+
+// The callee of a call. One that gives a function back has not run, so nothing charged
+// the log of the inputs that it holds. It takes them as plain functions.
+let held_callee : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e callee argument -> match true with
+    | _ when load_word e first_cleanup = declaration_count e             -> callee
+    | _ when opposite (is_arrow e (after_arguments b e callee argument)) -> callee
+    | _ -> plain_inputs b e (resolve e callee) argument
+
+let plain_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e arrow argument -> match true with
+    | _ when argument = 0 -> arrow
+    | _ when 0 < type_kind e arrow - type_arrow          -> arrow
+    | _ when opposite (branch e (node_start b argument)) -> arrow
+    | _ -> (
+      let rest := ascend e (plain_inputs b e (resolve e (type_second e arrow))
+        (next_sibling b argument));
+      let input := resolve e (type_first e arrow);
+      let first := match type_kind e input with
+        | 10 when 0 < drops_log_flag e input 0 ->
+          arrow_of e input (type_first e input) (type_second e input)
+        | _                                    -> input;
+      match true with
+        | _ when 0 < first - input -> arrow_of e arrow first rest
+        | _ when 0 < rest - resolve e (type_second e arrow) ->
+          arrow_of e arrow (type_first e arrow) rest
+        | _                                                 -> arrow
+    )
+
+// The same arrow with other parts. The flag stays behind.
+let arrow_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t first second -> (
+    let made := new_type e (noted_word e t) first second (type_effects e t) nowhere;
+    let _    := copy_arrow_usage e t made + set_arrow_number e made (arrow_number e t);
+    made
   )
