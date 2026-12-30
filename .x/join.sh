@@ -509,8 +509,7 @@ function write_list(i, full) {
     close(list_to)
 }
 
-# The configuration of the workspace names the members. The first file that
-# stays open is the one behind --. No module can come between the open files.
+# Files after -- stay open together. No module can come between them.
 BEGIN {
     for (i = 1; i < ARGC; i++) expand(ARGV[i])
     for (i = 1; i <= givens; i++) ARGV[i] = given[i]
@@ -541,14 +540,18 @@ BEGIN {
     ARGC = units + 1
 }
 
-FNR == 1 {
+# Empty files have no first row. Give them the next block offset too.
+function start_files(path) {
     flush_lines()
-    first[++files] = blocks + 1
-    name[files] = FILENAME
-    module[files] = logical[FILENAME]
-    top = 1
-    depth = 0
+    while (files < units) {
+        first[++files] = blocks + 1
+        name[files] = unit[files]
+        module[files] = logical[name[files]]
+        if (name[files] == path) break
+    }
 }
+
+FNR == 1 { start_files(FILENAME); top = 1; depth = 0 }
 
 # A comment leaves an empty line in its place.
 !depth && /^[ \t]*\/\// { $0 = "" }
@@ -584,8 +587,7 @@ listed {
 # Both opening and closing a multiline string take at least three quotes.
 index($0, "\"\"\"") { follow_strings($0) }
 
-# The memory header can come from the last file. Keep rows until END in
-# small blocks, flushing at file boundaries to leave room for module markers.
+# Buffer blocks by file until END since the last file may supply the header.
 {
     pending = pending $0 "\n"
     if (length(pending) >= 512) flush_lines()
@@ -612,14 +614,13 @@ END {
     if (failed) exit 1
     if (listing) exit
     if (header != "") print header
+    start_files("")
     if (!open) open = files + 1
     if (modular) check_paths()
-    flush_lines()
     first[files + 1] = blocks + 1
     for (i = 1; i <= files; i++) {
         if (!raw_mode && is_full(name[i])) {
-            # The writer checks imports against the original full-dialect
-            # sources. Pass their closure in the same order as the unit.
+            # Pass the original full sources in unit order for import checks.
             for (j = i - 1; j > 0; j--) {
                 if (!((name[i], module[j]) in imports) || !is_full(name[j])) continue
                 for (k = 1; k < j; k++)
