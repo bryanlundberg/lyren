@@ -439,7 +439,8 @@ static int prepare(struct gpu_session *s, const struct recording *key,
 }
 
 // Preserve the caller's initial contents even for write-only and inactive
-// lanes. The coherent mappings are idle before every host read or write.
+// lanes. A null source requests zero initialization for an output-only
+// binding. The coherent mappings are idle before every host read or write.
 static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
                            size_t length, uint32_t size, uint32_t tile,
                            uint32_t height, uint32_t depth, uint32_t count,
@@ -477,7 +478,9 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
   if (prepare(s, &key, shader)) return 1;
 
   for (uint32_t i = 0; i < count; ++i) {
-    if (!i && chunk && partials * chunk != p->words[0]) {
+    if (!bindings[i].data) {
+      memset(p->mapped[i], 0, storage_bytes(p, i));
+    } else if (!i && chunk && partials * chunk != p->words[0]) {
       uint32_t width = p->words[0] / height, stride = partials * chunk / height;
       for (uint32_t j = 0; j < height; ++j) {
         uint32_t *row = p->mapped[0] + j * stride;
@@ -499,9 +502,10 @@ static int submit_bindings(struct gpu_session *s, const uint32_t *shader,
 }
 
 // General callers also inspect read-only inputs and inactive sentinels.
-static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
-                  uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
-                  uint32_t count, struct binding *bindings) {
+static inline int launch(struct gpu_session *s, const uint32_t *shader,
+                         size_t length, uint32_t size, uint32_t tile,
+                         uint32_t height, uint32_t depth, uint32_t count,
+                         struct binding *bindings) {
   int status = submit_bindings(s, shader, length, size, tile, height, depth,
                                count, bindings, 0);
   if (status) return status;

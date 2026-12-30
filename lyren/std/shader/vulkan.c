@@ -314,10 +314,12 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
   struct binding buffers[4] = {0};
   int status = 2;
   for (uint32_t i = 0; i < count; ++i) {
+    buffers[i].words = words[i];
+    if (!n || (!tuned && access[i] == 2)) continue;
     uint32_t *data = calloc(words[i], sizeof(*data));
     if (!data) { status = 1; goto done; }
-    buffers[i] = (struct binding){data, words[i]};
-    if (n && (access[i] & 1)) {
+    buffers[i].data = data;
+    if (access[i] & 1) {
       if (typed) {
         data[0] = typed->seed;
       } else if (request) {
@@ -339,17 +341,21 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
   } else if (n) {
     // A prior tuned call must not redirect a regular dispatch.
     if (open_instance(gpu) || select_device(gpu, gpu->primary)) goto done;
-    int result = launch(gpu, shader, length, n, tile, height, depth, count, buffers);
+    int result = submit_bindings(gpu, shader, length, n, tile, height, depth,
+                                 count, buffers, 0);
     if (result) { status = result; goto done; }
   }
   if (reply && !typed && fputc(0, reply) == EOF) goto done;
   for (uint32_t i = 0; i < count && n; ++i) {
     if (!(access[i] & 2)) continue;
+    // The queue is idle. Consume ordinary results before the next dispatch
+    // can replace this mapping. Tuning owns a separate checked host result.
+    const uint32_t *data = tuned ? buffers[i].data : gpu->last.mapped[i];
     if (reply) {
-      if (fwrite(buffers[i].data, 4, words[i], reply) != words[i]) goto done;
+      if (fwrite(data, 4, words[i], reply) != words[i]) goto done;
     } else {
       for (uint32_t j = 0; j < words[i]; ++j)
-        printf("%" PRIu32 "\n", buffers[i].data[j]);
+        printf("%" PRIu32 "\n", data[j]);
     }
   }
   FILE *out = reply ? reply : stdout;

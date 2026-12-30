@@ -91,9 +91,17 @@ int main(int argc, char **argv) {
   assert(run(&s, 0, 4, 37) && attempts == 8 && submissions == 68);
   assert(!s.last.shader && !s.previous.shader);
   assert(!run(&s, 1, 4, 38) && attempts == 9);
+  // Reuse the sum recording with no host allocation for its output.
+  // Only the first word is written. The remaining words held sentinels.
+  uint32_t input[] = {8, 9, UINT32_MAX, 64};
+  struct binding b[] = {{input, 4}, {NULL, 4}};
+  assert(!submit_bindings(&s, shader[1], length[1], 64, 1, 1, 1, 2, b, 0));
+  assert(attempts == 9 && submissions == 70);
+  assert(s.last.mapped[1][0] == 80);
+  for (unsigned i = 1; i < 4; ++i) assert(!s.last.mapped[1][i]);
   failure = VK_ERROR_DEVICE_LOST;
   failures = 1;
-  assert(run(&s, 0, 4, 39) && attempts == 10 && submissions == 69);
+  assert(run(&s, 0, 4, 39) && attempts == 10 && submissions == 70);
   close_device(&s);
   assert(!s.last.shader && !s.previous.shader);
   return 0;

@@ -152,14 +152,21 @@ again for the reply. A session remembers one winner for the exact pair
 of shaders and binding sizes. Each new call still uploads fresh inputs.
 A different tuned shape replaces that choice.
 
-For tuned calls only, the host copies back just the output. During search
+For tuned calls the host copies back just the output. During search
 and the final checked run it compares the idle coherent input mapping
 directly with the original host words. The next submission uploads those
 original words even if the previous candidate changed its mapping.
 A cache hit skips the search and its comparisons. With 1,048,576 input
-words, this saves one 4 MiB host copy per call. Ordinary dispatches still
-copy every binding back so the [map test](../../../tests/compiler/coda/spirv/map.c)
-can check inputs and inactive lanes.
+words, this saves one 4 MiB host copy per call.
+
+For ordinary dispatches the host reads each result directly from the
+idle mapping before accepting the next request. It clears write-only
+mappings in place before submission. For an exchange of 1,048,576
+words this avoids a 4 MiB temporary output and three 4 MiB copies
+(initial zeros, input readback and output readback). It still zeroes
+4 MiB on every call. The lower-level `launch` helper used by the
+[map test](../../../tests/compiler/coda/spirv/map.c) still uploads
+and reads back every binding to check inputs and inactive lanes.
 
 Check the wide case with two rows of 524,287 words. Each row ends on a
 partial chunk. The first sums copies of −1 modulo 2³² and the second has
@@ -285,7 +292,9 @@ tail -c +65 "$D/sum.gpu" > "$D/sum.spv"
 
 The replay expects two module creations for 64 submissions. It checks
 output sentinels, eviction after changing one binding size, memory limits
-and cleanup. Four injected errors on stderr are expected. They exercise
+and cleanup. After reusing a sum recording with a larger output, it
+also checks that the three unwritten words are zero on the next call.
+Four injected errors on stderr are expected. They exercise
 one successful recovery, persistent memory pressure and a device error.
 
 To compare hosts, warm each command once and alternate order for 16 pairs.
