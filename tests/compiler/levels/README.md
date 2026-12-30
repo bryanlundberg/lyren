@@ -67,13 +67,14 @@ In TYP.LEVEL.019, `large` applies `step` 256 times. Both sides apply
 The [comparison](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
 and [kernel](../../../lyren/compiler/dependent/kernel.lyr) now both handle
 the original depth of 512. [Suite 35](../evidence/rows.lyr) checks equality
-through 2,176 inputs built in blocks of 64. At 1,024, 1,536 and 2,048
-it also uses blocks of 256 as above. On `37156c2164` the 1,024 and 1,536
+through 3,072 inputs built in blocks of 64 or 256.
+On `37156c2164` the 1,024 and 1,536
 cases with larger blocks passed conversion but ran out of stack in kernel
 formation at the end of the source. Now only one frame waits for each
 domain check. Changing the innermost input requires E38 at x in either
-construction. The old 2,048-input limit now fits both paths. The longer
-case still stops at `same` on line 25.
+construction. With `a -> u32` or `a -> a` the inputs decide conversion.
+TYP.LEVEL.019 uses `a -> (u32 -> u32)` to keep a result comparison
+pending at every step. It still stops at `same` on line 25.
 
 Each of these changes made the replay fail as shown.
 
