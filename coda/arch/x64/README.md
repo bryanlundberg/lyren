@@ -135,8 +135,9 @@ Program segments sit at [fixed addresses](layout.lyr) with unmapped guards below
 ### Scaled sums
 
 `add x (mul y 4)` is one `lea` when the product stands in the same block.
-Sums can share a scale up to the next call. If another reader still needs
-the product, carrying its input over a call as well can force a spill.
+Only a single-use address with a bound can fold a shared scale, and only
+before the next call. Otherwise, when a bounds check still needs the product,
+keeping its input alive for a separate `lea` can cost a copy or a spill.
 The [kept_counting case](../../../tests/compiler/coda/graph/modules/kept_counting.coda)
 keeps five products over a call while the fuel counter occupies r15.
 The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
