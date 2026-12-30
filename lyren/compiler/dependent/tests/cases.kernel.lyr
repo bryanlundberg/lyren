@@ -1,6 +1,6 @@
 // Start from accepted programs so a parser or elaborator error cannot
 // satisfy a negative test. Offsets refer to the altered declaration. This
-// variant has bytes 0–121 and 190–195, with 107–121 in pairs.lyr.
+// variant has bytes 0–121 and 190–203, with 107–121 in pairs.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -116,40 +116,66 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
       | _               -> 0
   )
 
-// Compare two inputs that refer past a more recent usage. Six records
-// open just the two usages. Negative controls have room for conversion.
+// Compare repeated and alternating usages. Six records open just the
+// two usages. Negative controls have room for conversion.
 let older_usage : bytes -> u32 -> u32 -> u32 :=
   | b id left -> (
     let q := fresh b;
     let r := match id with
       | 194 -> q
       | _   -> fresh b;
-    let a := fresh b;
+    let a := match id with
+      | 201 -> r
+      | _   -> fresh b;
     let x := match id with
       | 192 -> r
       | 195 -> first b left
+      | 198 -> r
       | _   -> q;
-    let y := match id with
-      | 193 -> r
-      | _   -> q;
-    let last  := node b 11 0 (node b 1 0 0 y 0) a a;
+    let last := match id with
+      | 193             -> node b 11 0 (node b 1 0 0 r 0) a a
+      | _ when 195 < id -> alternating_tail b id left a q r
+      | _               -> node b 11 0 (node b 1 0 0 q 0) a a;
     let body  := node b 11 0 (node b 1 0 0 x 0) a last;
     let ty    := node b 11 0 a (second b (third b (third b left))) body;
     let use   := second b left;
     let right := node b 11 0 q use (node b 11 0 r use ty);
     let save  := load32 b 20;
-    let _     := match id with
-      | 191 -> store32 b 20 (arena.blocks b - 120)
-      | _   -> 0;
+    let equal := match id with
+      | 191 -> true
+      | 196 -> true
+      | _   -> false;
+    let _ := match equal with
+      | true  -> store32 b 20 (arena.blocks b - 120)
+      | false -> 0;
     let same := convertible b left right;
     let _    := store32 b 20 save;
     match true with
       | _ when arena.failed b -> 0
-      | _ when same     -> match id with
-        | 191 -> 0
-        | _   -> write 256
-      | _ when id = 191 -> write 256
-      | _               -> 0
+      | _ when same  -> match equal with
+        | true  -> 0
+        | false -> write 256
+      | _ when equal -> write 256
+      | _            -> 0
+  )
+
+// An unmarked input can capture the second usage before its first use.
+let alternating_tail : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b id left a q r -> (
+    let key := match id with
+      | 202 -> r
+      | _   -> fresh b;
+    let y := match id with
+      | 197 -> q
+      | 198 -> q
+      | 199 -> first b (third b left)
+      | 200 -> node b 2 0 0 0 0
+      | _   -> r;
+    let z := match id with
+      | 203 -> r
+      | _   -> q;
+    let last := node b 11 0 (node b 1 0 0 z 0) a a;
+    node b 11 0 key a (node b 11 0 (node b 1 0 0 y 0) a last)
   )
 
 // Give the unused number a boolean signature. Its name hashes to
@@ -440,6 +466,10 @@ let {super} copy_case : bytes -> u32 -> u32 :=
         declarations_from_row b row end_main 0 2900
       )
       | 40 -> declarations_from_row b (overload_row 0) end_main 0 320
+      | _ when 195 < id     -> (
+        let rest := copy_specimen b "forall (a : type 0) -> (x @ p : a) -> " end_main 0;
+        copy_specimen b "a -> (y @ t : a) -> (z @ p : a) -> a) -> f" rest 0
+      )
       | _ when 190 < id     -> copy_specimen b
         "forall (a : type 0) -> (x @ p : a) -> (y @ p : a) -> a) -> f" end_main 0
       | _ when id - 93 < 14 -> copy_specimen b (induction_tail id) end_main 0
