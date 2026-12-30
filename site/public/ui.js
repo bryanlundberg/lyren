@@ -66,7 +66,7 @@ function copyButton(button) {
       const response = await fetch(url, { redirect: 'error' })
       if (!response.ok) throw Error('Download failed')
       const source = await response.text()
-      if (!source.startsWith('let ui_') && !source.startsWith('//')) {
+      if (!source.startsWith('let ') && !source.startsWith('//')) {
         throw Error('Unexpected response')
       }
       await navigator.clipboard.writeText(source)
