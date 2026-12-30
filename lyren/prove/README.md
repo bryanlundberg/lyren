@@ -60,6 +60,11 @@ A step has a number and names earlier steps alone.
   `xs[match n < 4 with | true -> n | false -> 3]` is a proof by [cases](#cases). What an
   inner match gives is known in its own arm only. An arm that fails gives no number, so
   nothing is known of the number of a match that has one.
+- **The parts of a match.** A product of which nothing is known, such as an input, gets
+  one value for each component before the first of several arms. So all arms speak of the
+  same values, and behind `(_, 0) -> 0` the arm `(a, b) -> div a b` divides by a number
+  that is not zero. This holds for tuples and for tuples in them. The payload of an
+  option in such a tuple is a number too, but a tuple in an option is not taken apart.
 - **Questions.** Whether a number is below another one, fits a type or is not zero, and
   whether a statement holds: by what is known there, or by another statement alone.
   A number is not zero if it is above zero or, of a signed type, below zero, or if the

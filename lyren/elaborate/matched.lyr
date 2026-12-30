@@ -12,15 +12,17 @@ let env.s0.mem.(bytes, slack)
 let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let subject := first_child b node;
-    let step    := read_operand b e p subject;
-    let number  := match_numbers b e p node;
-    let made    := match number with
+    let first   := first_child b (next_sibling b subject);
+    let step    := match next_sibling b first with
+      | 0 -> read_operand b e p subject
+      | _ -> read_operand b e p subject |> take_apart b e p subject;
+    let number := match_numbers b e p node;
+    let made   := match number with
       | 0 -> carrier_value b e p node
       | _ -> number;
     let before := steps.doubts     p;
     let _      := steps.open_block p;
     let kept   := keep_current e;
-    let first  := first_child b (next_sibling b subject);
     let still  := keep_current e;
     let ran    := read_arms b e p first subject step kept still number;
     let _      := set_current e still;
@@ -36,6 +38,49 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
       | 0 -> steps.as_result p result
       | _ -> result
   )
+
+// A product of which nothing is known, such as an input, gets a value for each component
+// before the first arm. So all arms speak of the same ones, and behind an arm for (_, 0)
+// the second one is not zero.
+let take_apart : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p subject step -> (
+    let ty := marked_type b e (unwrapped b subject);
+    let (head, _) := steps.components p (steps.known step);
+    match head with
+      | steps.known _ -> step
+      | steps.unknown -> match ty with
+        | 0 -> step
+        | _ when type_kind e ty = type_product -> some_components e p ty 8
+        | _                                    -> step
+  )
+
+// The components may be results, which the program knows better than these steps do.
+let some_components : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e p ty depth -> match depth with
+    | 0 -> steps.add_unread p
+    | _ -> (
+      let held  := resolve e (type_first e ty);
+      let tail  := type_second e ty;
+      let first := match type_kind e held = type_product with
+        | true  -> some_components e p held (depth - 1)
+        | false -> value_of_type e p held |> steps.as_result p;
+      let rest := match tail with
+        | 0 -> 0
+        | _ -> some_components e p tail (depth - 1);
+      steps.add_pair p first rest
+    )
+
+// Some value of a type, with what the type alone says of it.
+let value_of_type : bytes -> bytes -> u32 -> u32 :=
+  | e p ty -> match true with
+    | _ when type_kind e ty = type_fin    -> read_fin p (index_of e ty)
+    | _ when 0 < value_form e ty          -> some_number e p ty
+    | _ when is_measured e ty             -> some_length e p ty
+    | _ when 0 < cases_of e ty            -> some_part   e p ty
+    | _ when type_kind e ty = type_bool   -> steps.add_flag p
+    | _ when type_kind e ty = type_option -> some_outcome e p ty
+    | _ when type_kind e ty = type_result -> some_outcome e p ty
+    | _                                   -> steps.add_unread p
 
 // Give each integer of a tuple its own step. Keep the shape of read_product so
 // a nested pattern takes out exactly the number that the arm gave it.
