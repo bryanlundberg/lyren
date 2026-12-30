@@ -47,18 +47,22 @@ export async function run({
     pool.push(slot)
     const done = data => {
       if (slot.startup !== null) {
-        if (data?.hostId !== hostId) return fail(new TypeError('Incompatible Lyren worker'))
+        if (data?.hostId !== workerHostId) {
+          return fail(new TypeError('Incompatible Lyren worker'))
+        }
         clearTimeout(slot.startup)
         slot.startup = null
         if (!signal.aborted) dispatch(slot)
         return
       }
       if (typeof data?.error === 'string') return fail(new Error(data.error))
-      if (!slot.job || slot.job.result || !validWorkerResult(data)) {
+      // A delayed duplicate may arrive after this slot has been reused.
+      const { job } = slot
+      if (!job || job.result || data?.id !== job.id || !validWorkerResult(data.result)) {
         return fail(new TypeError('Invalid worker result'))
       }
-      slot.job.result = data
-      slot.job.resolve()
+      job.result = data.result
+      job.resolve()
     }
     if (node) {
       worker.on('message', done)
@@ -75,14 +79,14 @@ export async function run({
     return slot
   }
 
-  // Capture memory at the spawn point. Only send it to a worker that
-  // acknowledged this host, once per worker even across multiple scopes.
+  // Capture memory at the spawn point. Each Worker acknowledges this host
+  // once, before the first dispatch. Each dispatch has a fresh job ID.
   function dispatch(slot) {
-    const { snapshot } = slot.job
+    const { id, snapshot } = slot.job
     slot.job.snapshot = null
     try {
       const { words } = host
-      slot.worker.postMessage({ module, words, snapshot, renew }, [snapshot.memory])
+      slot.worker.postMessage({ id, module, words, snapshot, renew }, [snapshot.memory])
     } catch (error) {
       fail(error)
     }
@@ -106,10 +110,10 @@ export async function run({
       const snapshot = {
         memory: memory.buffer.slice(0), pc: pc.value, sp: sp.value, rp: rp.value,
       }
-      slot.job = { promise, resolve, snapshot, result: null }
+      slot.job = { id, promise, resolve, snapshot, result: null }
       jobs.set(id, slot)
       if (slot.startup === null) dispatch(slot)
-      else slot.worker.postMessage({ hostId })
+      else slot.worker.postMessage({ hostId: workerHostId })
       return id
     },
     join: id => jobs.get(id).job.promise,

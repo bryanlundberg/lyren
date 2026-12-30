@@ -53,8 +53,10 @@ or the first dispatch to a child, whichever comes first. A run that stays
 local and never shares a lock skips this allocation.
 Each new Worker confirms [host compatibility](poll.md#reuse-a-generated-host)
 once, before receiving the compiled module, memory snapshot or shared mutex
-table. Reuse skips that exchange. A mismatched Worker rejects the run with
-`Incompatible Lyren worker`. If a Worker does not confirm within 30 seconds,
+table. Reuse skips that exchange. Keep the parent and child scripts from
+the same build. Their message format can change even when the Wasm stays
+identical. A mismatch rejects the run with `Incompatible Lyren worker`.
+If a Worker does not confirm within 30 seconds,
 the host rejects with `Lyren worker startup timed out` and terminates the
 pool. This timer ends on confirmation. It does not limit the job or a mutex
 wait. Pass an abort signal to stop waiting sooner. The parent may already
@@ -67,9 +69,11 @@ The pool keeps idle Workers until the run finishes, fails or is cancelled.
 Use `maxWorkers: 0` to run locally, including on a page without
 `SharedArrayBuffer`. The generated host rejects a positive limit there.
 
+The parent checks that each result belongs to the current job. A delayed
+duplicate cannot supply the result of the next job on the same Worker.
 The host rejects the run and terminates the remaining children if a Worker
-fails or sends an incomplete result. It does the same if either side cannot
-read a message.
+fails or sends a stale or incomplete result. It does the same if either
+side cannot read a message.
 [Aborting a run](promises.md#stop-a-run)
 also interrupts pending joins and stops the children. A guest cancellation joins
 already started tasks before releasing their shared records.

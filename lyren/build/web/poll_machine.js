@@ -1,3 +1,7 @@
+// Version the messages between the two scripts independently of the Wasm.
+// Older scripts exchange result words without a job ID.
+const workerHostId = hostId + ':2'
+
 // The shared record layout is defined in generate/program_mutexes.lyr.
 // Only the state word arbitrates ownership. The holder publishes the
 // payload before releasing it. State 3 grants exclusive recovery.

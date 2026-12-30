@@ -194,6 +194,15 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   })
   await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
   assert.equal(snapshots, 0)
+  // The earlier script knew this Wasm but sent replies without job IDs.
+  const [id] = WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'lyren.host')
+  writeFileSync(dir + '/pool.worker.js', `
+    import { parentPort } from 'node:worker_threads'
+    const hostId = ${JSON.stringify(new TextDecoder().decode(id))}
+    parentPort.on('message', () => parentPort.postMessage({ hostId }))
+  `)
+  await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
+  assert.equal(snapshots, 0)
   writeFileSync(dir + '/pool.worker.js', `
     import { parentPort } from 'node:worker_threads'
     parentPort.on('message', () => parentPort.postMessage([0, 1, 2]))
@@ -211,7 +220,9 @@ test('a worker must send a complete result after startup', { timeout: 10000 }, a
     writeFileSync(dir + '/reply.worker.js', `
       import { parentPort } from 'node:worker_threads'
       parentPort.on('message', message => {
-        parentPort.postMessage(message.snapshot ? ${JSON.stringify(data)} : message)
+        if (!message.snapshot) return parentPort.postMessage(message)
+        const result = ${JSON.stringify(data)}
+        parentPort.postMessage(result?.error ? result : { id: message.id, result })
       })
     `)
     return run({ wasm, imports })
@@ -224,6 +235,30 @@ test('a worker must send a complete result after startup', { timeout: 10000 }, a
   await assert.rejects(reply({ error: 'child stopped' }), /child stopped/)
   await assert.rejects(reply([1, 0, 0]), { message: 'fail oom' })
   assert.equal(await reply([0, -1, 0]), 'value 4294967295\n')
+})
+
+test('a delayed duplicate cannot complete the next join', { timeout: 10000 }, async t => {
+  const wasm = build('duplicate', 'workers', source('scopes'))
+  const { run } = await driver('duplicate')
+  const options = { wasm, maxWorkers: 1, imports: { rounds: () => 2 } }
+  assert.equal(await run(options), 'value 2\n')
+
+  const send = Worker.prototype.postMessage
+  let first, worker
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot) {
+      if (!worker) {
+        worker = this
+        this.once('message', reply => { first = reply })
+      } else {
+        assert.equal(this, worker)
+        assert.ok(first)
+        queueMicrotask(() => this.emit('message', first))
+      }
+    }
+    return send.call(this, message, ...rest)
+  })
+  await assert.rejects(run(options), /Invalid worker result/)
 })
 
 test('a worker message error interrupts a pending join', { timeout: 10000 }, async t => {
