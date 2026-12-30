@@ -514,6 +514,25 @@ right pair and require inequality with space for ordinary conversion.
 | 76–78 | Use an arrow inside the pair, omit a component or use two arrows |
 | 79 | Mark the inner key with braces |
 
+Case 80 compares `p -> (nat, p -> bool)` with a copy over q in a full
+arena. Each step must have the same form and each leaf must refer to
+its own parameter or be the same primitive on both sides. Cases 81–88
+make one change each and leave room for conversion to find inequality.
+
+| Byte | Change |
+| --- | --- |
+| 81 | Replace the pair with an arrow |
+| 82 | Change the first component from nat to usage |
+| 83 | Use free p as the last input |
+| 84 | Change the result from bool to u32 |
+| 85–86 | Capture q in the pair or label its first component |
+| 87 | Change the first input from q to bool |
+| 88 | Write a usage on the last input |
+
+Case 89 compares `p -> (p, p)` with a copy over q in a full arena.
+Case 90 gives the pair the key q, capturing the final component.
+Only 89 expects equality.
+
 For a larger check, start with these declarations.
 
 ```lyren
@@ -535,6 +554,12 @@ The D request must succeed. Replacing the final b in `right` with
 Repeat with `(a, b)` in place of `(a -> b)` in `step`. This builds a
 pair with 513 components, all of the same type. The positive and
 negative D requests must give the same verdicts as for arrows.
+
+For a chain of 256 arrows alternating with 256 pairs, use
+`(a -> (a, b))` in `step` and seven applications of `twice` in `grow`.
+Use `bool` as the final argument of both types in place of a and b.
+The 160 declarations must check and export. Changing only the right
+result to `u32` must give E38 at the first returned x.
 
 ### Nested function types
 

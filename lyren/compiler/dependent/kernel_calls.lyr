@@ -200,40 +200,56 @@ let compare_direct : bytes -> u32 -> u32 -> bool :=
   )
 
 // After same_input, opening two type parameters would give the same
-// fresh variable. Count arrows or pairs whose every leaf is that key.
-// Use the same form throughout both walks. A miss keeps both environments.
-let {super} same_parameter_chain : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b x y form -> match tag_of b (second b x) with
-    | 3 when tag_of b (second b y) = 3 ->
-      match parameter_uses b form (first b x) (third b x) 0 with
-        | 0 -> false
-        | n -> n = parameter_uses b form (first b y) (third b y) 0
+// fresh variable. Compare each arrow or pair in order. No later binder
+// can affect a primitive or a reference to that parameter unless it
+// captures the key. A miss leaves both environments for conversion.
+let {super} same_parameter_chain : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match tag_of b (second b x) with
+    | 3 when tag_of b (second b y) = 3 -> (
+      let p := first b x;
+      let q := first b y;
+      match tag_of b p with
+        | 1 when tag_of b q = 1 -> same_chain b p (third b x) q (third b y)
+        | _                     -> false
+    )
     | _                                -> false
 
-// Reject capture and descend strictly even on damaged evidence.
-// Zero leaves the comparison to ordinary conversion.
-let parameter_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b form p x n -> match tag_of b x with
-    | 1 when x = p -> n
-    | kind when kind = form -> match first b x with
-      | _ when 0 < second b x - p -> 0
-      | key when key = p          -> 0
-      | key when plain_key b form key -> match third b x with
-        | body when body < x -> parameter_uses b form p body (n + 1)
-        | _                  -> 0
-      | _                             -> 0
-    | _                     -> 0
+let same_chain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p x q y -> match tag_of b x with
+    | kind when 0 < kind - tag_of b y -> false
+    | kind when plain_step b kind p x -> match plain_step b kind q y with
+      | false -> false
+      | true  -> match same_leaf b p (second b x) q (second b y) with
+        | true  -> same_chain b p (third b x) q (third b y)
+        | false -> false
+    | _                               -> same_leaf b p x q y
+
+let same_leaf : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p x q y -> match tag_of b x with
+    | _ when x = p -> y = q
+    | kind when primitive_type kind -> tag_of b y = kind
+    | _                             -> false
+
+let plain_step : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b form p x -> match form with
+    | 11 -> plain_key b form p x
+    | 46 -> plain_key b form p x
+    | _  -> false
 
 // Only explicit unrestricted arrows and unlabeled pairs qualify.
 // The second field holds a usage or the final label. The third names
 // the input of an arrow or labels the first component of a pair.
-let plain_key : bytes -> u32 -> u32 -> bool :=
-  | b form key -> match tag_of b key with
-    | 1 when 0 < second b key       -> false
-    | 1 when 0 < arena.braces b key -> false
-    | 1 when form = 46              -> third b key = 0
-    | 1 -> true
-    | _ -> false
+// Require strictly older tails even on damaged evidence.
+let plain_key : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b form p x -> match first b x with
+    | key when key = p                -> false
+    | _ when x < third b x + 1        -> false
+    | key when 0 < second b key       -> false
+    | key when 0 < arena.braces b key -> false
+    | key when tag_of b key = 1 -> match form with
+      | 46 -> third b key = 0
+      | _  -> true
+    | _                         -> false
 
 // Eta for functions (spec 12). Exactly one side is a clause. Both
 // terms have the same type, so the clause gives the input domain.
