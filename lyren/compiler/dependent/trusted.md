@@ -253,8 +253,8 @@ with E38 at x.
 
 On a closed cache miss, `derive_closed` and `derive_step` pass control to
 `derive_binder` by tail calls. Only the binder keeps a frame while it
-derives the two sorts. Keeping the domain and body local to each sort
-reduces the [slots](../../.x/spec/s0/nested-calls.md) in that frame.
+derives the two sorts. It always checks the binder, even on a repeated
+domain. The inner scope needs a [slot](../../.x/spec/s0/nested-calls.md) only for the body.
 Only the result of a closed derivation can enter the cache.
 
 At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
