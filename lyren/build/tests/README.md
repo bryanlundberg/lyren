@@ -361,14 +361,12 @@ in listing order, `/w/linked/b` before `/w/linked/a`.
 
 ### Rebuild the eviction filter after edits
 
-The packed driver could build `//driver:evict` from scratch and reuse it, yet
-exit 1 without a diagnostic on the next edit when the filter imported separate
-full modules for rows and entries. It now reads both from
-[entries.lyr](../capacity/entries.lyr). Importing
-[fnv](../../std/checksum/fnv.lyr) from that module also broke the first
-edit on a packed driver. The bounded hash in the module uses the same
-FNV-1a step for file names and assembled names. Check the following in
-a disposable checkout with a packed `lyr` and an empty build directory.
+An earlier split of [rows.lyr](../capacity/rows.lyr) from
+[entries.lyr](../capacity/entries.lyr) built once but failed on the first edit.
+The [filter](../evict.lyr) now uses both for listing sizes and file lookups.
+Keep the bounded FNV-1a step in entries for file names and assembled names.
+Importing the checksum module there also broke incremental builds.
+Check with a packed `lyr` in a disposable checkout with an empty build directory.
 
 1. Run `lyr build //driver:evict` twice. Expect a build and then reuse.
    Save a copy of `.work/dev/driver/evict.b0` for comparison.
@@ -378,8 +376,8 @@ a disposable checkout with a packed `lyr` and an empty build directory.
 3. Repeat with the slash code 47 changed to 46 in `place_bounds` in
    [entries.lyr](../capacity/entries.lyr). Also change the initial minimum
    in [weights.lyr](../capacity/weights.lyr) from `4294967295` to `4294967294`.
-   Repeat all three edits and restorations once more. Leave the product
-   and its key in place throughout.
+   In rows, change the final slot width from four to five. Repeat all four
+   edits and restorations once more. Keep the product and its key throughout.
 4. Expect reuse on the next unchanged build. Build `//driver/capacity:rows`
    as well to check the original import of `field_ends`.
 

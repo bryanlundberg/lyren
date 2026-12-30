@@ -414,13 +414,16 @@ budget with the empty log. Measure child user plus system CPU time
 and check each complete reply and exit status before comparing medians.
 
 A listing that fits even when charging foreign files needs no classification.
-With no notes to retain and at least one KiB per row available, the filter
-tries counting without indexing the names. A deficit anywhere returns to the
-full listing. In particular, change the final file alone from one byte to
-1,025 bytes. At budget 50,000 it must release that file and two KiB. In this
-case the extra pass costs time. A zero budget skips that trial on a nonempty
-listing. With notes, check that only the latest use of each present file
-returns, even when no entries go.
+With no notes and a positive budget, [rows](../capacity/rows.lyr) counts
+the KiB while sizing the index, skipping the total line of `wc`. If the listing
+fits, graph lookups need just one empty row. Otherwise, count the rest of the
+lines and leave two slots per line plus one free slot for the whole listing.
+The [three-file check](budget.lyr) needs the slots for the first two files
+even when the third file alone exceeds the budget.
+
+Change the final file alone from one byte to 1,025 bytes. At budget 50,000
+the filter must release that file and two KiB. With notes, check that only
+the latest use of each present file returns, even when no entries go.
 
 For the two-row [regression](budget.lyr), omit the final LF. The second file
 at 1,024 bytes just fits. Adding one byte must release only that file.

@@ -1,12 +1,49 @@
-// Keep the original import for readers of cache rows. The eviction filter
-// reads both row and path boundaries from one full module so it can rebuild
-// after an edit with the packed driver.
 let env.core.(
   array.(slice),
+  bool.(bool, false, true),
   mem.(ref),
   num.(u8, u32),
 )
 let env.deps.driver.capacity.entries
+let env.std.num.words.(decimal_span)
 
 let {pub} field_ends : ref (slice u8) -> (u32, u32, u32) :=
   | row -> entries.field_ends row
+
+// Read just the filled prefix of the wc listing. Keep the same count,
+// root match and line end for sizing, indexing and printing.
+let {pub} line_at : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | input root width at n -> (
+    let (count, end) := decimal_span input (entries.count_start input at);
+    entries.listed_in input root width count end n
+  )
+
+// With no use notes, a listing that fits needs only an empty table
+// for graph lookups. Otherwise leave room for every file, even those
+// already counted before the first deficit.
+let {pub} listing_space :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> (bool, u32, u32) :=
+  | input _    _     start n 0      _     -> indexed input start n 0
+  | input root width start n budget true  -> measure n input root width start n budget 0
+  | input _    _     start n _      false -> indexed input start n 0
+
+let measure :
+  u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | _ _ _ _ at n _ _ when n ≤ at -> (true, 1, entries.columns * 4)
+  | 0 input _ _ at n _ rows      -> indexed input at n rows
+  | left input root width at n budget rows -> (
+    let (_, stop, kib) := line_at input root width at n;
+    match budget < kib with
+      | true  -> indexed input (stop + 1) n (rows + 1)
+      | false ->
+        measure (left - 1) input root width (stop + 1) n (budget - kib) (rows + 1)
+  )
+
+// table_until already includes one free row. Each earlier line needs
+// just two more slots to keep the table below half full.
+let indexed : ref (slice u8) -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | input start n seen -> (
+    let (remaining, _) := entries.table_until input start n;
+    let rows := remaining + 2 * seen;
+    (false, rows, rows * entries.columns * 4)
+  )
