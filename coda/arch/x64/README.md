@@ -169,6 +169,7 @@ These take more, because SSE2 lacks them:
 | `veq` of `i64` | The comparison of both halves |
 | `vselect` | `w xor ((v xor w) and m)`, since a blend came later |
 | `shuffle` of groups of four bytes | One to three of `shufps`, `pshufd` and `unpcklps`, see [shuffles.lyr](shuffles.lyr) |
+| A `shuffle` of sixteen consecutive bytes of both vectors | One `vpalignr` in the new form. Otherwise two moves by bytes and one `por` |
 | Any other `shuffle` | The longest pieces, out of the memory. `pshufb` would do it, with SSSE3 |
 
 ### Words that are the bits of a float

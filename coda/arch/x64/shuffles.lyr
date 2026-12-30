@@ -35,7 +35,9 @@ let {pub} make : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when i + j + k + l < broken -> match encoder.is_new b with
         | false -> by_groups b x y i j k l d to
         | true  -> newly b x y i j k l d to
-      | _                             -> by_bytes b at x y d to
+      | _ -> match window_at b at with
+        | 0 -> by_bytes b at x y d to
+        | s -> window b x y s d to
   )
 
 let broken := 256
@@ -51,6 +53,35 @@ let group : bytes -> u32 -> u32 -> u32 :=
         | false -> broken
       | _                -> broken
   )
+
+// The first byte of a window that takes consecutive bytes of both vectors and crosses to the
+// second one, or 0 for any other shuffle. A window starts in the first vector and ends in the
+// second, so its first byte is from 1 to 15.
+let window_at : bytes -> u32 -> u32 :=
+  | b at -> match run_from b at 0 16 with
+    | false -> 0
+    | true  -> match get (b, at) with
+      | 0 -> 0
+      | s -> match s < 16 with
+        | true  -> s
+        | false -> 0
+
+// A window of sixteen bytes that starts at byte s of both vectors. The new form aligns them
+// in one instruction. The old form moves each vector by bytes and joins the parts.
+let window : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y s d to -> match encoder.is_new b with
+    | true  -> (
+      let (r, next) := wides.in_register b y second to;
+      let (q, more) := wides.in_register b x first  next;
+      encoder.three_of b 3 15 d r (encoder.register q) more |> encoder.byte b s
+    )
+    | false -> (
+      let next := wides.bring b y second to;
+      let then := wides.bring b x d next;
+      let more := packed.down_bytes b d s then;
+      let done := packed.up_bytes b second (16 - s) more;
+      encoder.packed b packed.or d (encoder.register second) done
+    )
 
 // Whether all of a shuffle is about groups, and whether two of them are the same.
 let {pub} is_in_groups : bytes -> u32 -> bool :=
