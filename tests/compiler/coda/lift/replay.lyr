@@ -1,8 +1,6 @@
-// Suite 62 holds the lifter to the programs that it reads. C0 makes an image
-// of a program, the lifter makes a module of the image, and both run:
-// machine.lyr runs the image, one record after the other, and the interpreter
-// of Coda runs the module, as it is and after all passes. How the image ends
-// says what the module has to do:
+// Suite 62 runs each C0 image in machine.lyr and its lifted module in
+// the Coda interpreter, both before and after the passes. The image
+// determines what the module must do.
 //
 //   return      It writes the same and spends the same. With one unit less
 //               both run out, and so they do with half of the units.
@@ -386,29 +384,30 @@ let bound_module : bytes -> bytes -> u32 :=
     observe_file dir (append_bytes dir "check") module 0 (alloc 0)
   )
 
+let must_share : bytes -> bytes -> bytes -> u32 :=
+  | dir edit image -> (
+    let _ := redirected dir image;
+    let _ := with_edits image edit 0 |> save (image_path dir);
+    must_refuse dir (image_path dir) "unsupported size"
+  )
+
 let many_functions : bytes -> u32 :=
   | dir -> (
     let _    := program "turns" |> make_image dir;
     let path := image_path dir;
     let (first, full) := filled_turns (load path);
-    let _       := bound_module dir full;
-    let image   := append_bytes full first;
-    let _       := save path image;
-    let _       := must_refuse dir path "unsupported size";
-    let _       := constant_caller full first |> redirected dir;
-    let wrapped := wrapped_constant full first;
-    let _       := redirected dir wrapped;
-    let _       := with_edits wrapped "record 73967 8 0" 0 |> save path;
-    let _       := must_refuse dir path "unsupported size";
-    let callers := shared_callers full first;
-    let _       := redirected dir callers;
-    let _       := with_edits callers "record 73968 1 1" 0 |> save path;
-    let _       := must_refuse dir path "unsupported size";
+    let _     := bound_module dir full;
+    let image := append_bytes full first;
+    let _     := save path image;
+    let _     := must_refuse dir path "unsupported size";
+    let _     := constant_caller full first |> redirected dir;
+    let _     := wrapped_constant full first |> must_share dir "record 73967 8 0";
+    let _     := twice_wrapped full first |> must_share dir "record 73975 8 0";
+    let _     := shared_callers full first |> must_share dir "record 73968 1 1";
+    let _     := local_branches full first |> must_share dir "record 73950 13 73951";
     // Redirect the entry to copies before another head and before the end marker.
     let _ := with_edits image "record 243 14 73955" 0 |> redirected dir;
-    let _ := with_edits image "record 243 14 299"   0 |> redirected dir;
-    let _ := with_edits image "record 303 1 1" 0 |> save (image_path dir);
-    must_refuse dir (image_path dir) "unsupported size"
+    with_edits image "record 243 14 299" 0 |> must_share dir "record 303 1 1"
   )
 
 // The end of the last function takes a head of its own. Keep E clear of it.

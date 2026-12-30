@@ -44,6 +44,18 @@ With the same input the result is `5` and the cost is 1,827 units.
 Replacing the subtraction at 73,967 with division must leave the caller
 numbered and give `unsupported size`.
 
+Append one more wrapper at 73,971. It multiplies the previous zero by
+65,536. The 4,097-function image must still write `5` and spend 1,875
+units. Replacing the multiplication at 73,975 with division leaves
+one body too many.
+
+Replace the final filler with two ten-record functions at 73,937 and
+73,947. Each has a conditional jump to offset six and an unconditional
+jump to offset seven. The second function provides the starting zero
+at 253. Sharing it with the first must preserve the output `5` and
+the cost of 1,779 units. Moving its conditional target to offset four
+would supply 123. That change must prevent sharing and exceed the limit.
+
 In [reenter.lyr](programs/reenter.lyr), append 4,093 copies of the entry
 body and redirect the recursive call at 295 to the first copy at 313.
 The two buffers must remain distinct. For input `AB` the image, `F` and

@@ -84,14 +84,15 @@ its bodies. Omit unused imports from this count. For example, three
 imports and no optional helpers leave 4,091 places for functions.
 
 When the image exceeds 4,094 definitions, retry numbering once.
-[Share](identical.lyr) a called duplicate of a straight-line body of
-at most 64 records. Compare every opcode and operand, including the
-frame and call targets. For a call to an earlier head, compare the
-record of its retained function. That head already has its final
-number. Two wrappers can then share when their callees did. Leave
-forward and recursive targets as written since their numbers may still
-belong to the first walk. Skip imports and branches. Missed hash buckets
-and unused copies stay separate. Keep the original instruction positions,
+[Share](identical.lyr) a called duplicate of a body of at most 64
+records. Compare every opcode and operand, including the frame and
+call targets. A jump must land after the two frame records and inside
+the same function. Hash and compare its target as an offset from the
+function head. Exclude jumps outside that interval and import stubs.
+For a call to an earlier head compare its retained record, which
+already has a final number. Two wrappers can then share when their
+callees did. Leave forward and recursive calls as written. Missed
+hash buckets and unused copies stay separate. Keep all B0 positions,
 including each call and its charge. The high 12 bits of each head count
 omitted records before that head. If another copy would exceed that count,
 keep it. The temporary tables reuse the empty value and join rows.
@@ -101,12 +102,12 @@ On that same retry a called leaf can give its constant at the call site.
 Accept just a literal or two literals followed by an add, subtract or
 multiply, between matching frame moves. A wrapper called at up to five
 sites can replace the first literal with a call to an earlier expanded
-leaf. Require that leaf to start with a literal to bound nesting. Keep the
-entry, imports, unused functions and every jump target numbered.
+body. Allow at most two wrappers before a leaf starting with a literal.
+Keep the entry, imports, unused functions and every jump target numbered.
 
 [The walk](body.lyr) keeps every frame move and pays the leaf's original
-records in a separate segment. A wrapper pays through its call before
-entering the leaf and pays for the rest only after the leaf returns.
+records in a separate segment. Each wrapper pays through its call before
+entering the next body and pays for the rest only after that body returns.
 The site limit bounds duplication of these extra frames and segments.
 The call counts saturate at six in the same byte used to mark targets.
 

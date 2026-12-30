@@ -1,8 +1,8 @@
 // If function numbering runs out, share called copies of a short
-// straight-line body. Keep all B0 positions. In particular an import
+// body. Keep all B0 positions. In particular an import
 // is a function of its position, never a candidate even if its stub
 // has the same bytes. A call can also name a proven earlier alias.
-// There are no branches with targets relative to the body.
+// Compare local jumps by their offsets within the function.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -71,20 +71,27 @@ let complete : bytes -> u32 -> u32 -> bool :=
         | false -> false
     | _                                                        -> false
 
-// Allow one call in place of the first literal. Only an earlier,
-// already expanded leaf with a literal of its own can qualify.
-// Limit duplication of the extra frame and segments to five sites.
+// Allow a call in place of the first literal. Limit each wrapper
+// to five sites and the chain to two wrappers and a literal leaf.
 let candidate : bytes -> u32 -> u32 -> bool :=
   | b i calls -> match image.code_at b (i + 2) with
     | _ when calls = 0        -> false
     | _ when calls = required -> false
     | 1 -> true
     | 14 when calls < many -> match image.operand b (i + 2) with
-      | x when x < i -> match cells.load b (room.ways + 2 * x) with
-        | tag when tag = expanded -> image.code_at b (x + 2) = 1
-        | _                       -> false
+      | x when x < i -> shallow b x
       | _            -> false
     | _                    -> false
+
+// An expanded wrapper already proved that its call refers to an
+// earlier expanded body. That next body must start with a literal.
+let shallow : bytes -> u32 -> bool :=
+  | b x -> match cells.load b (room.ways + 2 * x) with
+    | tag when tag = expanded -> match image.code_at b (x + 2) with
+      | 1  -> true
+      | 14 -> image.code_at b (image.operand b (x + 2) + 2) = 1
+      | _  -> false
+    | _                       -> false
 
 // A tagged function number, an expansion, or zero to keep this function.
 // A missed bucket only costs an opportunity. Never trust a hash alone.
@@ -114,11 +121,14 @@ let lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Only heads strictly before this body have their final numbers.
 // The first walk may have left provisional tags on later functions.
 // Resolve a call through its retained head, keeping the record number
-// for runtime calls, forward references and all other operands.
+// for runtime calls and forward references. For jumps use the same
+// relative position when hashing and when checking a possible match.
 let operand : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b first i op -> (
     let x := image.operand b i;
     match op with
+      | 12 -> x - first
+      | 13 -> x - first
       | 14 when x < first -> (
         let n := cells.load b (room.ways + 2 * x) - room.head_tag;
         match n < room.most_functions with
@@ -128,16 +138,22 @@ let operand : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                 -> x
   )
 
+// Require every jump to land after the two frame records and before
+// the end of this body. A transfer to another function or a trap
+// cannot be compared by relative position.
 let bucket : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b first i end h -> match i with
     | _ when i = end -> room.rows + 4 * (h / 262144)
-    | _ -> match image.code_at b i with
-      | 12 -> 0
-      | 13 -> 0
-      | op -> (
-        let next := (h + op) * 16777619 + operand b first i op;
-        bucket b first (i + 1) end next
-      )
+    | _ -> (
+      let op    := image.code_at b i;
+      let x     := operand b first i op;
+      let local := match op - 12 < 2 with
+        | true  -> x - 2 < end - first - 2
+        | false -> true;
+      match local with
+        | false -> 0
+        | true  -> bucket b first (i + 1) end ((h + op) * 16777619 + x)
+    )
 
 let equal : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b old first k length -> match k with
