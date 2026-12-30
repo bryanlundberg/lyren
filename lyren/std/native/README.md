@@ -84,6 +84,12 @@ and contain ASCII letters, digits, underscores, hyphens and slash separators.
 Unsupported markup, declarations and invalid paths stop the process before
 the window is written.
 
+The [token scanner](rules/tokens.lyr) borrows the stream in the full
+dialect. It returns offsets for names and whitespace and an optional
+offset and value for decimal pixels. The stream commits those offsets.
+A failed word match leaves the first non-space byte unread. Local paths
+can have up to 512 bytes after the initial slash.
+
 ## Why the lowering preserves the layout
 
 This is a manual proof for one fresh [buffer](stream.lyr) filled by the
@@ -116,7 +122,7 @@ requires one at end of input. No node is emitted until `layout` succeeds.
 [Layout tests](layout_spec.lyr) check the exact capacity, overlapping
 copies and the typed tree. [Asset tests](../../../site/tests/assets.lyr)
 compare every GTK protocol byte in English and Japanese and require
-14 invalid inputs to exit with status 1 and empty output.
+17 invalid inputs to exit with status 1 and empty output.
 
 ## A view is a value
 
