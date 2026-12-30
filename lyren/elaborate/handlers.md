@@ -66,14 +66,13 @@ unit gets wrong.
   function. The local may keep only shared loans of places that take none, as of the
   text of a captured view. Then the type of the use stands for the declared one, see
   `lasting_clauses` and `clauses_run_within` in [handler_heads.lyr](handler_heads.lyr).
-  An arm of the `match` may name such a local too, if the local that the name finds at
-  the scope is still the one that it meant in the arm. The answer then holds the loan
-  in any part, as [EFF.HANDLE.192–194, 198–200 and
+  An arm of the `match` may name such a local too. The check judges the local that the
+  name meant in the arm, also where a later local of the same name hides it at the
+  scope. The answer then holds the loan in any part, as [EFF.HANDLE.192–194, 198–200 and
   272–277](../.x/tests/effects/handlers/lent.lyr),
-  [282–290](../.x/tests/effects/handlers/locals.lyr) and
+  [282–291](../.x/tests/effects/handlers/locals.lyr) and
   [292–294](../.x/tests/effects/handlers/local_clauses.lyr) show. Any other loan there,
-  as under a handler that is an input or an arm whose local a later one hides (291), or
-  such an operation as a value, is unsupported.
+  as under a handler that is an input, or such an operation as a value, is unsupported.
 - In the body of a function of the unit, outside of a clause value and a future, such a
   request may also lend what came in with an input, as `missing key` does in
   `lookup : str -> u32 / missing`: the caller holds that place. A call of a function
