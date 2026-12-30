@@ -10,6 +10,13 @@ cleanup before exposing a newly acquired resource to cancellation.
 A cancellation that wins before acquisition creates no obligation.
 If acquisition commits first, the new owner performs cleanup exactly once.
 
+On cancellation of a [future](28-computation.md#suspension), an unpolled
+frame releases only its captures. A suspended frame drops only what it
+still owns, in reverse acquisition order. A capture moved to another
+frame is now that frame's obligation. Cancellation forbids resuming the
+body even while the scope drives mandatory cleanup. See the
+[scheduler traces](../tests/models.md#scheduler-model).
+
 A scope serializes externally delivered events into numbered batches.
 At each poll boundary snapshot the ready set once. Previously committed
 choices are final. Within a batch parent cancellation precedes a deadline

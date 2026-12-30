@@ -257,6 +257,7 @@ let stop_all : [u32] -> scope -> scope :=
   | children s -> match children with
     | [] -> s
     | [first, ..rest] -> unmark slots.running first s
+      |> unmark slots.asleep first
       |> mark slots.stopping first
       |> record history.cancellation first
       |> note (act.stop first)
@@ -288,6 +289,7 @@ let busy : scope -> [u32] :=
     all slots.owing s
       |> slots.followed line
       |> slots.followed (all slots.stopping s)
+      |> slots.followed (all slots.captured s)
   )
 
 let learn : [event.event] -> scope -> scope :=
@@ -316,6 +318,9 @@ let learn_one : event.event -> scope -> scope :=
     | event.suspends child -> mark slots.asleep child s
     | event.resumes  child -> resume child s
     | event.copies (child := child, captures := what) -> copy child what s
+    | event.owns child -> mark slots.captured child s
+    | event.hands (child, next) ->
+      unmark slots.captured child s |> mark slots.captured next
 
 // The scope waits for the report of a child until it tells the child to stop.
 let report := (
@@ -349,7 +354,16 @@ let close : u32 -> scope -> scope :=
       |> lock.leave child
       |> locked s
       |> pay child
+      |> drop_capture child
       |> unmark slots.stopping child
+
+// The capture predates every acquisition of the body. Drop it last, and
+// only in the frame that still holds it when closing finishes.
+let drop_capture : u32 -> scope -> scope :=
+  | child s -> match child with
+    | _ when all slots.captured s |> slots.has child ->
+      unmark slots.captured child s |> note (act.drop child)
+    | _                                              -> s
 
 let pay : u32 -> scope -> scope :=
   | child s -> match child with

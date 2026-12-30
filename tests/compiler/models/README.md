@@ -16,7 +16,7 @@ claim name. An orphaned or incomplete failure stops the replay.
 
 | Model | Rules | Listing |
 | --- | --- | --- |
-| [Scheduler](../../../lyren/.x/tests/models.md#scheduler-model) | [concurrency.lyr](concurrency.lyr) | [concurrency.txt](concurrency.txt) |
+| [Scheduler](../../../lyren/.x/tests/models.md#scheduler-model) | [concurrency.lyr](concurrency.lyr) | [Timelines](concurrency.txt) and [broken rules](concurrency_faults.txt) |
 | [Cache](../../../lyren/.x/tests/models.md#cache-model) | [artifacts.lyr](artifacts.lyr) | [artifacts.txt](artifacts.txt) |
 
 Run a replay alone as the [native replay](../native/README.md) describes, with
@@ -71,7 +71,8 @@ without the mask of a scope that closes
    model have once, and `wrong` stands there without the rule.
 4. Run the replay. It leaves the new listing as `listing` in its directory.
    Read each difference against the chapter before the file replaces the pinned
-   one.
+   one. The scheduler listing spans two files. Split just before the first
+   `without` line. The replay compares their concatenation byte for byte.
 5. The replay compiles a model with the
    [wide limits](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens)
    of C0. The plain ones stop the scheduler model with `E6`, too many

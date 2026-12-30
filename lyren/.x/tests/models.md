@@ -194,6 +194,16 @@ changes a fact of a case, so that another rule decides. The replay pins what
 every timeline does. It also breaks one rule at a time and wants a claim to
 fail.
 
+The timelines beside `concurrency_clone` follow a single linear capture
+through [suspension](../spec/28-computation.md#suspension). The inputs give
+its initial owner (`owns`) and a move to an empty frame (`hands`). The scope
+derives which child drops the capture. Before the first poll there is only
+that drop. When a suspended child closes, it releases the resource acquired
+in its body first. A stopped continuation cannot resume during cleanup.
+A copy is refused for both plain data and a linear owner. After a move only
+the receiving frame drops the capture. The claims require one drop at close
+before publication. The model assumes each reported move is legal.
+
 The chapter leaves some points open, and the model has to choose.
 
 * The parent of an event in the history is the last one of the same child,
