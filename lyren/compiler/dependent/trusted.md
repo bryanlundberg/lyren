@@ -253,10 +253,10 @@ with E38 at x.
 
 On a closed miss, `derive_closed`, `derive_step` and `derive_binder` use tail
 calls. Only `closed_binder` waits for the domain's type. The empty scope and
-the decision to save are implicit in this call. It passes the rank to
-`derive_body` by [tail call](../../.x/spec/s0/nested-calls.md#loops), so
-the inner scope needs space only while checking the body. The binder is
-checked even on a repeated domain. Only closed results enter the cache.
+the decision to save are implicit in this call and in `form_closed_arrow`.
+Each [tail-calls](../../.x/spec/s0/nested-calls.md#loops) the body check.
+Derivation also passes the domain's rank. Both paths check the binder even
+on a repeated domain. Only closed results enter the cache.
 
 At `83fc8c01c5`, n = 640 with lag 192 exhausted the arena during
 derivation. With n = 1,024 and lag 80 it ran out during formation.
