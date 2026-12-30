@@ -5,21 +5,7 @@
 // comes first.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
-
-let binding_quote : bytes -> u32 -> u32 :=
-  | b i -> match source_byte b i with
-    | 32 -> binding_quote b (i + 1)
-    | 9  -> binding_quote b (i + 1)
-    | _  -> i
-
-let binding_start : bytes -> u32 -> u32 :=
-  | b node -> (
-    let start := node_start b node;
-    match source_byte b start with
-      | 114 -> binding_quote b (start + 3) + 1
-      | _   -> start + 1
-  )
+let env.s0.mem.(bytes)
 
 let quoted : bytes -> bytes -> u32 -> bool :=
   | b e node -> (
@@ -42,38 +28,6 @@ let quoted : bytes -> bytes -> u32 -> bool :=
       )
   )
 
-// Every binding word is ASCII. No simple escape denotes an allowed character,
-// so only a Unicode escape needs its value decoded.
-let binding_character : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b node i -> (
-    let c := source_byte b i;
-    match true with
-      | _ when opposite (c = 92) -> (c, i + 1)
-      | _ when source_byte b (node_start b node) = 114 -> (c, i + 1)
-      | _ -> (
-        let next := text_escape b i scalars;
-        match i + 2 < next with
-          | true  -> (digits_value b (i + 3) (next - 1) 16 0, next)
-          | false -> (c, i + 1)
-      )
-  )
-
-let binding_word : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
-  | b node text i j -> match true with
-    | _ when j = size text -> i + 1 = node_end b node
-    | _ when opposite (i + 1 < node_end b node) -> false
-    | _ -> (
-      let (c, next) := binding_character b node i;
-      match c = get (text, j) with
-        | true  -> binding_word b node text next (j + 1)
-        | false -> false
-    )
-
-let denotes : bytes -> u32 -> bytes -> bool :=
-  | b node text -> match node_kind b node = tree_text with
-    | true  -> binding_word b node text (binding_start b node) 0
-    | false -> false
-
 // Check that a field's value is one of two known words.
 let one_of : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
   | b e node word other -> match true with
@@ -81,21 +35,6 @@ let one_of : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
     | _ when denotes b node word        -> 0
     | _ when denotes b node other       -> 0
     | _                                 -> reject_rule e rule_type (node_start b node)
-
-let symbol_letters : bytes -> u32 -> u32 -> bool -> bool :=
-  | b node i first -> match i + 1 < node_end b node with
-    | false -> opposite first
-    | true  -> (
-      let (c, next) := binding_character b node i;
-      let word := match true with
-        | _ when c = 95      -> true
-        | _ when c - 48 < 10 -> opposite first
-        | _ when c - 65 < 26 -> true
-        | _                  -> c - 97 < 26;
-      match word with
-        | true  -> symbol_letters b node next false
-        | false -> false
-    )
 
 let check_symbol : bytes -> bytes -> u32 -> u32 :=
   | b e node -> match true with
@@ -387,14 +326,6 @@ let row_start : bytes -> u32 -> u32 -> u32 :=
       next_sibling b (first_child b written) |> node_start b
     | _                                        -> at
 
-// The declaration that has a name, counted from one, among the first i, or
-// zero. The names of a unit differ.
-let declaration_named : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e name i -> match i with
-    | 0 -> 0
-    | _ when same_global b name (declaration_name e (i - 1)) -> i
-    | _ -> declaration_named b e name (i - 1)
-
 // The subject names a function that the unit declares. A constructor, a
 // clause and any other function value have no declared signature to bind,
 // which is unsupported, and a value that is no function is rejected.
@@ -513,13 +444,8 @@ let documented_rest : bytes -> u32 -> bool -> bool :=
       | _                                      -> false
   )
 
-// Both a binding and an arm of a target match use these C profiles.
-let c_target : bool -> bytes :=
-  | false -> "x86_64-linux-none"
-  | true  -> "thumbv7m-none-eabi"
-
-// Check the symbol and what follows it, in source order. The named targets are the
-// native profile and the board, and each has its one convention.
+// Check the symbol and what follows it in source order. Each environment has
+// one convention. The Apple silicon profile is for imports only.
 let check_symbol_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e index way symbol -> (
     let target     := next_sibling b symbol;
@@ -527,10 +453,16 @@ let check_symbol_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let kept       := bound_value b e (next_sibling b convention);
     let selected   := bound_value b e target;
     let _          := check_symbol b e (bound_value b e symbol);
-    let _          := one_of b e selected (c_target false) (c_target true);
-    let (called, bits) := match names_board b e symbol with
-      | true  -> ("aapcs32-base", 32)
-      | false -> ("sysv64", 64);
+    let mac        := match way = binds_in with
+      | true  -> denotes b selected c_apple_key
+      | false -> false;
+    let _ := match mac with
+      | true  -> one_of b e selected c_apple_key c_apple_key
+      | false -> one_of b e selected c_linux_key c_board_key;
+    let (called, bits) := match true with
+      | _ when mac -> ("aapcs64", 64)
+      | _ when names_board b e symbol -> ("aapcs32-base", 32)
+      | _                             -> ("sysv64", 64);
     let _ := one_of b e (bound_value b e convention) called called;
     let _ := one_of b e kept "infallible" "infallible";
     check_unique b e index way symbol bits 0
@@ -538,7 +470,7 @@ let check_symbol_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let names_board : bytes -> bytes -> u32 -> bool :=
   | b e symbol ->
-    denotes b (bound_value b e (next_sibling b symbol)) (c_target true)
+    denotes b (bound_value b e (next_sibling b symbol)) c_board_key
 
 let check_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e index field direction -> (
@@ -596,6 +528,35 @@ let check_obligation : bytes -> u32 -> u32 -> bool -> u32 :=
       | _ when opposite given -> 0
       | _ when row_has (type_effects e arrow) effect_unsafe -> 0
       | _ -> reject_rule e rule_effect at
+  )
+
+// Chapter 02 gives a field once. An override after a spread has replaced its slot
+// before this filter runs, see spreads.lyr, so a label that stands twice in metadata is
+// a field written twice or one that a spread gives where another stands already. The
+// checks of a product reject both, but no product type is made of metadata.
+let labels_once : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e first element -> match element with
+    | 0 -> true
+    | _ when given_before b first element (field_name b element) ->
+      0 = refuse_twice b e element
+    | _ -> labels_once b e first (next_sibling b element)
+
+let given_before : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b element last name -> match true with
+    | _ when name = 0       -> false
+    | _ when element = last -> false
+    | _ when names_field b element name -> true
+    | _ -> given_before b (next_sibling b element) last name
+
+// A spread writes its fields where its dots start, and they keep the label of the
+// profile. Then the message names it.
+let refuse_twice : bytes -> bytes -> u32 -> u32 :=
+  | b e element -> (
+    let name := field_name b element;
+    let at   := node_start b element;
+    match node_start b name = at with
+      | true  -> reject_because e reason_taken 0 rule_type at
+      | false -> reject_because e reason_spread_twice name rule_type at
   )
 
 // The metadata of foreign is that of a binding without its first two fields. selected is

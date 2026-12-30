@@ -574,6 +574,16 @@ name has both, the processor first, as in `aarch64_macos` and `x64_linux`.
 The key in a binding, such as `x86_64-linux-none`, also names an environment of C and is
 not one of these names.
 
+For imports on `aarch64_macos`, the key is `aarch64-macos` and the convention
+is `aapcs64` with the Apple platform rules. The C environment is little-endian
+LP64. A declaration for this environment cannot select `sysv64`, or bind the
+same symbol on `x64_linux` without a separate arm for `x86_64-linux-none`.
+The [hosted integer subset](../../coda/README.md#native-calls) requires an
+infallible function that makes no callback and uses at most 32,768 bytes of
+C stack. The author of the declaration vouches for those bounds as well as
+the signature. Selecting an environment supplies no library to a freestanding
+build.
+
 ### Features of the processor
 
 A function that needs an instruction which not every processor of the target has asks

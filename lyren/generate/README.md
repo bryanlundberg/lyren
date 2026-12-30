@@ -607,9 +607,9 @@ is unsupported `instance`. An argument `none` takes what the later ones whose ty
 tell, as `true` in `unwrap none true`. One that tells part of its type, as `left true`,
 takes the rest from later ones whose types are sure. A function whose body is
 [foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression` where
-a program names it, since no call of foreign code is lowered yet. Whoever lowers one
-keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of
-`note_effect`, and a top-level value that reaches one is not computed at each use.
+a program names it here. [Native Coda](../coda/README.md#native-calls) also
+keeps [rule 7](../.x/spec/35-abi.md#foreign-functions). A top-level value
+that reaches a foreign call cannot be computed at each use.
 
 | Verdict | Detail |
 | --- | --- |

@@ -1,0 +1,190 @@
+// A checked foreign declaration has no clause. Keep the declaration id for
+// calls, and the symbol of the selected arm for the native linker.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let c_import : bytes -> bytes -> u32 -> bool :=
+  | b e id -> match id < elaborate_declaration_limit with
+    | false -> false
+    | true  -> match foreign_head b (declaration_value e id) with
+      | 0    -> false
+      | head -> prelude_head b e head word_foreign
+
+let c_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o id ty at -> match true with
+    | _ when opposite (host_on_native o) -> unsupported e missing_import at
+    | _ when sep_is_object_o o           -> unsupported e missing_import at
+    | _ -> match c_body b o (declaration_value e id) with
+      | 0    -> unsupported e missing_import at
+      | body -> (
+        let field  := record_elements b (foreign_argument b body);
+        let symbol := bound_value b e field;
+        let target := bound_value b e (next_sibling b field);
+        let key    := match host_on_mac o with
+          | true  -> c_apple_key
+          | false -> c_linux_key;
+        let count := load_word o c_count;
+        match true with
+          | _ when opposite (denotes b target key) -> unsupported e missing_import at
+          | _ when opposite (symbol_letters b symbol (binding_start b symbol) true) ->
+            unsupported e missing_import at
+          | _ when count = import_limit -> exhausted e limit_bindings at
+          | _ -> (
+            let row := import_row count;
+            let _   := store_word o c_count (count + 1);
+            let _   := store_word o row id;
+            let _   := store_word o (row + 140) symbol;
+            c_signature e o row ty 0 at
+          )
+      )
+
+let c_body : bytes -> bytes -> u32 -> u32 :=
+  | b o value -> match node_kind b value with
+    | 17 -> c_arm b (first_arm b value) (match host_on_mac o with
+      | true  -> "aarch64_macos"
+      | false -> "x64_linux")
+    | _  -> value
+
+let c_arm : bytes -> u32 -> bytes -> u32 :=
+  | b arm target -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let key := unwrapped b (first_child b (first_child b arm));
+      match denotes b key target with
+        | true  -> arm_value b arm
+        | false -> c_arm b (next_sibling b arm) target
+    )
+
+let c_signature : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o row ty n at -> match type_kind e ty = type_arrow with
+    | false -> (
+      let _ := store_word o (row + 4) n;
+      match type_kind e ty = type_unit with
+        | true  -> put (o, row + 8, 0)
+        | false -> put (o, row + 8, c_tag e ty at)
+    )
+    | true  -> (
+      let input := resolve e (type_first  e ty);
+      let next  := resolve e (type_second e ty);
+      match true with
+        | _ when type_kind e input = type_unit -> match true with
+          | _ when 0 < n -> unsupported e missing_type_form at
+          | _ when type_kind e next = type_arrow -> unsupported e missing_type_form at
+          | _                                    -> c_signature e o row next n at
+        | _ when n = 128 -> exhausted e limit_bindings at
+        | _ -> (
+          let _ := put (o, row + 9 + n, c_tag e input at);
+          c_signature e o row next (n + 1) at
+        )
+    )
+
+// Keep Wire's narrow tags. For the two full words keep 5 and 6 instead.
+// A sole unit argument has no machine input.
+let c_tag : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match type_kind e ty with
+    | k when k = type_i8     -> 1
+    | k when k = type_i8 + 1 -> 2
+    | k when k = type_u8     -> 3
+    | k when k = type_i8 + 2 -> 4
+    | k when k = type_u32    -> 5
+    | k when k = type_i8 + 3 -> 5
+    | k when k = type_u64    -> 6
+    | k when k = type_i8 + 4 -> 6
+    | _                      -> unsupported e missing_type_form at
+
+let c_symbols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b o k i n -> match i = n with
+    | true  -> k
+    | false -> (
+      let sym := load_word o (import_row i + 140);
+      let _   := w2_set_func o k 0 (out_text_base + load_word o out_used_off);
+      let _   := c_symbol b o sym (binding_start b sym);
+      let _   := w2_set_func o k 1 (out_text_base + load_word o out_used_off);
+      c_symbols b o (k + 1) (i + 1) n
+    )
+
+let c_symbol : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b o sym i -> match i + 1 < node_end b sym with
+    | false -> 0
+    | true  -> (
+      let (c, next) := binding_character b sym i;
+      let _ := out_put o c;
+      c_symbol b o sym next
+    )
+
+// Imports and symbols precede those of the host. As with its C imports,
+// the declaration promises no callbacks and at most host_c_stack bytes.
+let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o k symbol i n -> match i = n with
+    | true  -> w2_imports_from o k symbol 0 (host_first_import o)
+    | false -> (
+      let row  := import_row i;
+      let args := load_word o (row + 4);
+      let _    := w2_number o (w2_func o k 12);
+      let _    := w2_put o 0;
+      let _    := w2_number o (w2_func o symbol 12);
+      let _    := w2_number o args;
+      let _    := c_words o (row + 9) args;
+      let _    := w2_put o 0;
+      let _    := match get (o, row + 8) with
+        | 0 -> w2_number o 0
+        | _ -> (
+          let _ := w2_number o 1;
+          c_words o (row + 8) 1
+        );
+      let _ := w2_put    o 0;
+      let _ := w2_put    o 4;
+      let _ := w2_number o host_c_stack;
+      c_imports o (k + 1) (symbol + 1) (i + 1) n
+    )
+
+let c_words : bytes -> u32 -> u32 -> u32 :=
+  | o start count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let tag := get (o, start);
+      let _   := match tag < 5 with
+        | true  -> w2_put o tag
+        | false -> w2_foreign_word o (tag - 5);
+      c_words o (start + 1) (count - 1)
+    )
+
+// The direct compiler remakes a top-level value at each use. Never replay
+// foreign code that way, even through another function. Follow each emitted
+// body's call gaps once. Field 13 is free until the final file offsets.
+let c_check_values : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o k count -> match true with
+    | _ when k = count          -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let id := w2_func o k 2;
+      let _  := match true with
+        | _ when opposite (id < elaborate_declaration_limit) -> 0
+        | _ when declaration_kind e id = 3 ->
+          c_check_body e o k count (node_start b (declaration_name e id))
+        | _                                -> 0;
+      c_check_values b e o (k + 1) count
+    )
+
+let c_check_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o row count at -> match true with
+    | _ when row - count < load_word o c_count -> unsupported e missing_import at
+    | _ when opposite (row < count)            -> 0
+    | _ when 0 < w2_func o row 13              -> 0
+    | _ -> (
+      let _ := w2_set_func o row 13 1;
+      c_check_calls e o (w2_func o row 10) (w2_func o row 11) count at
+    )
+
+let c_check_calls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o i end count at -> match true with
+    | _ when i = end            -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let what := load_word o (w2_gap_base + 8 * i + 4);
+      let _    := match what % 4 = w2_gap_func with
+        | false -> 0
+        | true  -> c_check_body e o (w2_row_of o (what / 4)) count at;
+      c_check_calls e o (i + 1) end count at
+    )

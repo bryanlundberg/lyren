@@ -79,7 +79,8 @@ The checker checks no layout or requested offset.
 `let ly_add : u32 -> u32 -> u32 := foreign (symbol := "ly_add", ...)` declares a
 [function of another language](../.x/spec/35-abi.md#foreign-functions). It takes the
 fields `symbol`, `target`, `convention` and `failure` in that order, by the rules
-above. `defines` may follow them, a literal for the low bits of the result that the
+above. An import also admits `aarch64-macos` with `aapcs64` for Apple silicon.
+`defines` may follow them, a literal for the low bits of the result that the
 function writes. Fewer than the result has are a type error at the number, so code that
 [writes one byte](../../tests/next/rules/memory/low_byte.lyr) gives no `u64`. The number is
 unsupported for a record, which no single register holds. A second one of the same symbol and target is a type error, and an export of
@@ -180,9 +181,9 @@ the arm. A guard is a stage error, as the build has no value of a run. The arms 
 cover all targets.
 
 An arm names a target by its [name](../.x/spec/35-abi.md#names-of-targets) and `foreign`
-an environment of C. `x64_linux` has `x86_64-linux-none` and `thumbv7m_board` has
-`thumbv7m-none-eabi`. Any other pair is a type error at the `target` field, also for a
-target such as `aarch64_macos`, for which the chapter has no C profile yet.
+an environment of C. `x64_linux` has `x86_64-linux-none`, `aarch64_macos` has
+`aarch64-macos` and `thumbv7m_board` has `thumbv7m-none-eabi`. Any other pair
+is a type error at the `target` field.
 
 If one arm has another body, or if the match is over another value, `foreign` is a scope
 error there. `env.target.name` is unsupported in any other place.
@@ -195,8 +196,9 @@ The [evaluator](../interpret/README.md#outcomes) and the
 where a program names a foreign function, also behind an alias or in an argument. A
 program that only declares one runs, and an export changes nothing.
 `foreign_head` of [tree.lyr](tree.lyr) finds the body for both, also in the arms for
-targets. So no call needs the target of the build yet, and a call for a target that no
-arm names is `unsupported` as any other one.
+targets. The [native Coda path](../coda/README.md#native-calls) selects a matching
+environment for a reachable integer import. A call without a matching arm is
+`unsupported import`.
 
 A signature that names `unsafe` leaves the assumptions about the foreign code to the
 caller, as `ptr.read` does. The caller names the effect or takes the obligation with

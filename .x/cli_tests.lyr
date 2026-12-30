@@ -338,6 +338,7 @@ let coda_next_check : u32 -> u32 -> u32 :=
       | false -> way_is through_b0 way
       | true  -> (
         let _ := way_is through_coda way;
+        let _ := foreign_calls dir driver (is_x64_elf (buffer bin));
         let _ := staged_number dir driver;
         let _ := match is (slice bin 0 4) "\x7fELF" with
           | false -> 0
@@ -364,6 +365,46 @@ let coda_next_check : u32 -> u32 -> u32 :=
             ensure (length bin < 8192) "Expected a compact Coda ELF.\n"
           )
       )
+  )
+
+// Native-only foreign calls have no reference evaluator. Check the exact answers
+// and the path through Coda on both supported hosts. A wrong convention fails
+// during checking. A declaration for the other host fails only when called.
+let foreign_calls : u32 -> u32 -> bool -> u32 :=
+  | dir driver linux -> (
+    let source := file (literal "tests/next/foreign/integers.lyr");
+    let _      := save (join dir (literal "calls.lyr")) source;
+    let args   := "calls.lyr\t--out\tcalls";
+    let way    := program_report dir driver args "   Built  " "calls";
+    let _      := way_is through_coda way;
+    let shown  := command dir (join dir (literal "calls"));
+    let want   := "5\nvalue (5000000000, false, true)\n";
+    let _      := ensure (is shown want) "Wrong native foreign calls.\n";
+    let start  := literal "let take : i32 -> i32 := foreign (symbol := \"abs\", ";
+    let apple  := literal "target := \"aarch64-macos\", ";
+    let sysv   := literal "convention := \"sysv64\", ";
+    let call   := literal "let main :=\n  | () -> take (-5)\n";
+    let end    := append (literal "failure := \"infallible\",)\n") call;
+    let bad    := cat start (append apple sysv) end;
+    let _      := save_with_core dir "abi.lyr" "num.(i32)" bad;
+    let cmd    := append driver (literal "\tbuild\t--dialect\tfull\tabi.lyr");
+    let reply  := buffer (check_result dir cmd 1);
+    let _      := ensure (contains reply 0 "error[N30]") "Wrong C convention.\n";
+    let other  := match linux with
+      | true  -> append apple (literal "convention := \"aapcs64\", ")
+      | false -> append (literal "target := \"x86_64-linux-none\", ") sysv;
+    let _   := save_with_core dir "abi.lyr" "num.(i32)" (cat start other end);
+    let why := buffer (check_result dir cmd 2);
+    let _   := ensure (contains why 0 "N38") "A call used another target's symbol.\n";
+    let own := match linux with
+      | true  -> append (literal "target := \"x86_64-linux-none\", ") sysv
+      | false -> append apple (literal "convention := \"aapcs64\", ");
+    let def := append (cat start own (literal "failure := \"infallible\",)\n"))
+      (literal "let invoke :=\n  | () -> take (-5)\nlet x := invoke ()\n");
+    let main_fn := literal "let main :=\n  | () -> (x, x)\n";
+    let _       := save_with_core dir "abi.lyr" "num.(i32)" (append def main_fn);
+    let msg     := buffer (check_result dir cmd 2);
+    ensure (contains msg 0 "unsupported import") "Replayed a foreign call.\n"
   )
 
 // The full-dialect programs below import the core names each one uses.

@@ -1,0 +1,72 @@
+// Read the same ASCII words when checking a binding and when emitting its symbol.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// Share each C environment key across checks, arm selection and lowering.
+let c_linux_key : bytes := "x86_64-linux-none"
+
+let c_apple_key : bytes := "aarch64-macos"
+
+let c_board_key : bytes := "thumbv7m-none-eabi"
+
+let binding_quote : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 32 -> binding_quote b (i + 1)
+    | 9  -> binding_quote b (i + 1)
+    | _  -> i
+
+let binding_start : bytes -> u32 -> u32 :=
+  | b node -> (
+    let start := node_start b node;
+    match source_byte b start with
+      | 114 -> binding_quote b (start + 3) + 1
+      | _   -> start + 1
+  )
+
+// Every binding word is ASCII. No simple escape denotes an allowed character,
+// so only a Unicode escape needs its value decoded.
+let binding_character : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b node i -> (
+    let c := source_byte b i;
+    match true with
+      | _ when opposite (c = 92) -> (c, i + 1)
+      | _ when source_byte b (node_start b node) = 114 -> (c, i + 1)
+      | _ -> (
+        let next := text_escape b i scalars;
+        match i + 2 < next with
+          | true  -> (digits_value b (i + 3) (next - 1) 16 0, next)
+          | false -> (c, i + 1)
+      )
+  )
+
+let binding_word : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b node text i j -> match true with
+    | _ when j = size text -> i + 1 = node_end b node
+    | _ when opposite (i + 1 < node_end b node) -> false
+    | _ -> (
+      let (c, next) := binding_character b node i;
+      match c = get (text, j) with
+        | true  -> binding_word b node text next (j + 1)
+        | false -> false
+    )
+
+let denotes : bytes -> u32 -> bytes -> bool :=
+  | b node text -> match node_kind b node = tree_text with
+    | true  -> binding_word b node text (binding_start b node) 0
+    | false -> false
+
+let symbol_letters : bytes -> u32 -> u32 -> bool -> bool :=
+  | b node i first -> match i + 1 < node_end b node with
+    | false -> opposite first
+    | true  -> (
+      let (c, next) := binding_character b node i;
+      let word := match true with
+        | _ when c = 95      -> true
+        | _ when c - 48 < 10 -> opposite first
+        | _ when c - 65 < 26 -> true
+        | _                  -> c - 97 < 26;
+      match word with
+        | true  -> symbol_letters b node next false
+        | false -> false
+    )

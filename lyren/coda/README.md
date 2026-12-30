@@ -71,6 +71,45 @@ one stays live. Program mode needs reclamation on return as in the S0 generator
 and [typed refusal](../.x/spec/25-placement.md#backing-storage). Only the
 [host entry](../.x/spec/30-execution.md#program-entry) maps failure to exit.
 
+## Native calls
+
+A native program can call an [infallible C function](../.x/spec/35-abi.md#foreign-functions)
+with fixed integer inputs and an integer result. Use `()` for no inputs or no
+result. For example, on Apple silicon this program prints 5.
+
+```lyren
+let env.core.num.(i32)
+let env.std.io.(println)
+
+let c_abs : i32 -> i32 := foreign (
+  symbol     := "abs",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+)
+
+let main :=
+  | () -> println "${c_abs (-5)}"
+```
+
+For Linux x86-64 use `x86_64-linux-none` and `sysv64`. The
+[two-host example](../../tests/next/foreign/integers.lyr) uses a match on
+`env.target.name`, shared profiles and calls whose order matters. Run it with
+`lyr exec --dialect full --native tests/next/foreign/integers.lyr`.
+The driver links the system library on macOS. On Linux an object with C symbols
+needs the system `cc -no-pie` and the usual C startup files. A missing symbol
+fails at link time. Programs without such imports still produce standalone ELF.
+
+[The producer](c_imports.lyr) keeps the signedness of narrow integers at the
+[boundary](../../coda/system/README.md#functions-of-c). It admits the fixed
+8-, 16-, 32- and 64-bit integers, up to 128 inputs and 128 reachable imports.
+An import promises no callbacks and at most 32 KiB of C stack. Neither the
+linker nor the checker verifies the implementation of that promise. Name
+`unsafe` for calls with external effects. An unused declaration needs no matching
+arm. A call needs the environment of the build. Values that the compiler remakes
+at each use cannot reach these calls, even indirectly. The evaluator, generator,
+separate objects and WebAssembly do not support this path.
+
 ## GPU library mode
 
 For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop),
