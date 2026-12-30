@@ -137,7 +137,10 @@ in w(p mod 9), so at most nine positions are cached. Const pushes a
 known value. Arithmetic folds two constants, except for division and
 remainder by zero. A constant divisor of 2^n gives an unsigned shift
 or a low-bit mask. Division by one keeps the input and remainder by
-one gives zero. Other operations use a 12-bit immediate where possible
+one gives zero. A factor of 2^n on either side of Mul gives a 32-bit
+left shift. The result replaces the lower operand. Multiplying by one
+therefore needs at most a register move. The segment still charges every
+original record. Other operations use a 12-bit immediate where possible
 and registers otherwise. Swap moves values
 between the two registers. Drop of an uncached slot only lowers the
 virtual top. A push that needs a tenth position first stores the
@@ -192,6 +195,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | V, W | Reject a partial record or 65,537 records |
 | X | Divide and take remainders of an input byte and EOF by constant divisors |
 | Y | Take a remainder of two input bytes and reject a zero divisor |
+| Z | Eight bytes of 01 for products of EOF by 0, 1, 2, 3, 65536 and 2^31, including swapped operands |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.

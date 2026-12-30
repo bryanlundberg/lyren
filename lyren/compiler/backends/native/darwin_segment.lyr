@@ -421,9 +421,10 @@ let cache_binary : bytes -> u32 -> u32 :=
         | true  -> 0 < bv
         | false -> true
       | _ -> false;
-    let shift := match id - 48 < 2 with
-      | true  -> power_shift bv 0
-      | false -> 32;
+    let shift := match id with
+      | 47 when ak = 2     -> power_shift (constant_at t q) 0
+      | _ when id - 47 < 3 -> power_shift bv 0
+      | _                  -> 32;
     let immediate := match bk with
       | 2 -> match bv < 4096 with
         | true  -> match id with
@@ -439,7 +440,9 @@ let cache_binary : bytes -> u32 -> u32 :=
         let _ := set_entry t q 2 (fold id (constant_at t q) bv);
         loads
       )
-      | _ when shift < 32 -> loads + by_power t id q shift
+      | _ when shift < 32 -> match id with
+        | 47 -> loads + shift_product t q ak shift
+        | _  -> loads + by_power t id q shift
       | _ when immediate  -> (
         let a := into_reg t q;
         let _ := put (t, 2576 + q, 1);
@@ -455,6 +458,22 @@ let cache_binary : bytes -> u32 -> u32 :=
         let check := divisor t id ((q + 1) % 9) known;
         loads + b + (a + check) + with_register t id (q % 9) ((q + 1) % 9)
       )
+  )
+
+// One operand is a known power of two and the other is in its register.
+// The result always replaces the lower slot, even for 1 * x. LSL by n
+// is UBFM with immr = 32 - n and imms = 31 - n. Word overflow wraps.
+let shift_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t q ak n -> (
+    let dst := q % 9;
+    let src := match ak with
+      | 2 -> (q + 1) % 9
+      | _ -> dst;
+    let _ := put (t, 2576 + q, 1);
+    match n with
+      | 0 when src = dst -> 0
+      | 0                -> gen_move t dst src
+      | _                -> gen (t, 1394637824 - n * 66560 + src * 32 + dst)
   )
 
 // cmp w,#(256*mib),lsl #12 / b.lo +8 / br x26 keeps addresses in memory. In one of 2^n
