@@ -1,0 +1,218 @@
+# How a unit grows under `lyr check --dependent`
+
+The [generator](proof_growth.lyr) for [#8199](https://github.com/ubugeeei-prod/lyren/issues/8199)
+writes one declaration per line. For a zero-based index i, k starts at 17
+and advances by three. Doubling a sample preserves its entire prefix.
+
+| Shape | Declaration at i |
+| --- | --- |
+| small | A natural number with value k |
+| proof | Reflexivity for (m + n) × k = k × m + k × n |
+| generic | Identity at an arbitrary type in universe zero |
+| compute | Reduce a natural eliminator for 48 + (k mod 17) steps in a type |
+| deep | Prove the sum of i + 1 nested additions of 1 to 0 |
+
+The same lines go to a single file and to four modules in order. The last
+file of the split imports all four. Its closing proof and the one in the
+single file say `1 = 1`. The negative control replaces only this by `1 = 0`.
+No proof requests an axiom. The arithmetic laws use the kernel's
+[normal forms](../../lyren/compiler/dependent/numbers.md).
+
+## First refusal
+
+On Darwin arm64 at `5024bac738`, start at eight lines and double each shape
+and layout independently. These are the last accepted counts on that grid,
+with source bytes including imports and the closing proof. The split size
+includes the four module headers in the assembled unit. The last column
+counts bytes in the five proof files after the largest cold split check.
+
+| Shape | One file | Bytes | Split | Bytes | Next doubling, one / split | Cache |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| small | 2,048 | 47,772 | 8,192 | 200,512 | bytes / bytes | 401,806 |
+| proof | 512 | 36,284 | 2,048 | 149,880 | bytes / bytes | 300,542 |
+| generic | 1,024 | 45,056 | 4,096 | 183,716 | bytes / bytes | 368,214 |
+| compute | 512 | 40,936 | 512 | 41,356 | bytes / records | 83,494 |
+| deep | 64 | 14,147 | 64 | 14,567 | nesting / nesting | 29,916 |
+
+Each of the 76 accepted cases gave E38 on the wrong proof, including when
+the split imports had just passed. Each of the ten limits gave E39.
+
+* The [source limit](../../lyren/compiler/dependent/README.md)
+  is 65,535 bytes for the single file and for each independent part.
+  The combined unit with an accepted prefix can reach 1,048,575 bytes.
+* At 1,024 computations the single file has 81,920 bytes. The split
+  accepts the four parts, then runs out of proof records while reading
+  part 3, line 186, column 23 in the assembled unit. The checker still
+  elaborates transparent definitions in [accepted modules](../../lyren/compiler/dependent/modules.md#checked-once).
+* In both layouts the 100th tree exceeds the 200-level expression nesting
+  limit at column 507. Neither fuel nor the time bound ended a series.
+
+## Reproduce the sweep
+
+Use Bash at the root with `lyr` set to the absolute packed driver path.
+Keep the generated cases private, since the driver trusts its own cache.
+
+```bash
+set -eo pipefail
+mkdir -p .work
+u=$(mktemp -d "$PWD/.work/proofs.XXXXXX")
+"$lyr" build --dialect full .x/bench/proof_growth.lyr --out "$u/grow"
+core='let env.core.(num.(nat), proof.(elim, refl), universe.(type))'
+proof_case() {
+  local shape=$1 n=$2 d=$3 i
+  mkdir "$d" "$d/tools"
+  cp lyren/build/tests/modules/.config.lyr "$d/"
+  "$u/grow" "$shape" "$n" > "$d/terms"
+  test "$(wc -l < "$d/terms")" -eq "$n"
+  (
+    cd "$d/tools"
+    { echo "$core"; cat ../terms; } > one.lyr
+    for i in 0 1 2 3; do
+      {
+        echo "$core"
+        sed -n "$((i*n/4+1)),$(((i+1)*n/4))p" ../terms
+      } > "part$i.lyr"
+      echo "let env.part$i"
+    done > many.lyr
+    echo "$core" >> many.lyr
+    for name in one many; do
+      echo 'let end : 1 = 1 := refl' >> "$name.lyr"
+      sed 's/end : 1 = 1/end : 1 = 0/' "$name.lyr" > "${name}wrong.lyr"
+    done
+    sed 's/end : 1 = 1/end : 2 = 2/' many.lyr > manyedit.lyr
+  )
+}
+for shape in small proof generic compute deep; do
+  for layout in one many; do
+    for ((n=8; n<=16384; n*=2)); do
+      d=$u/$shape-$layout-$n
+      proof_case "$shape" "$n" "$d"
+      echo "$shape $layout $n"
+      if (cd "$d" && "$lyr" check --dependent "tools/$layout.lyr") >"$d/log" 2>&1; then
+        if (cd "$d" && "$lyr" check --dependent "tools/${layout}wrong.lyr") \
+            >"$d/log" 2>&1; then exit 1; fi
+        grep -F 'error[E38]' "$d/log"
+      else
+        grep -F 'error[E39]' "$d/log"
+        break
+      fi
+    done
+  done
+done
+```
+
+## Time and memory
+
+Native Apple M2 Max, macOS 26.6.2, other work on the host. The driver
+was rebuilt with the existing packed bind and link, the dependent filter
+with C0 wide and darwin_arm64, both from `5024bac738`. Other workspace
+filters were reused (lsp_parse ID prefix `3b99b59ba8e2`, next_groups
+`d0362ee6456c`). Use these as observations on this machine. No other
+language or processor was timed.
+
+Each entry covers 20 runs. The series starts with eight declarations
+and includes the last accepted count of each layout. A dash means the
+standalone case is past its limit. Each iteration used a fresh workspace
+with an empty proof cache and the same generated bytes. Cold refers to
+that cache only. The OS page cache stayed warm. The order of shapes,
+sizes and standalone versus split reversed between iterations.
+
+1. The standalone file does not import modules, so the driver never
+   stores its proof. The raw checker receives that same source after
+   `K0`, LF and `P`. It must end with the answer D.
+2. Check the split root in a fresh workspace. Five proof files appear.
+3. Check the identical root again. All five files stay.
+4. Change only the closing proof to `2 = 2`. This adds a sixth file. The
+   imports were accepted, but the root goes through the checker again.
+
+The first table reports wall time in milliseconds, median (minimum–maximum).
+A monotonic clock surrounded each launch of `/usr/bin/time -l` including
+process creation, output capture and termination. The raw column also
+includes reading the source into the pipe. The second table gives
+median retired instructions in millions / median peak RSS in KiB.
+Instructions belong to the named process, so the first four columns
+count the driver alone. The raw column counts a separate run of
+`specialize`. RSS is the maximum resident set size reported by time.
+It does not sum simultaneous allocations.
+
+| Shape | N | Standalone | Split cold | Exact hit | Edited root | Raw checker |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| small | 8 | 59.5 (56.1–73.8) | 125.1 (116.2–159.0) | 42.1 (39.2–46.5) | 70.5 (66.2–120.3) | 6.1 (5.7–13.1) |
+| small | 2,048 | 717.3 (647.0–863.9) | 1534.6 (1365.5–1961.4) | 43.9 (41.8–47.3) | 748.5 (659.8–887.9) | 49.6 (48.1–66.5) |
+| small | 8,192 | — | 5841.9 (5112.5–7392.4) | 50.4 (48.4–420.3) | 2849.2 (2536.1–3612.7) | — |
+| proof | 8 | 75.8 (66.0–156.2) | 157.7 (141.5–308.1) | 41.8 (40.5–69.2) | 82.1 (75.4–122.2) | 6.9 (6.3–7.3) |
+| proof | 512 | 907.7 (764.7–1315.5) | 1804.1 (1534.4–2933.6) | 43.4 (41.4–60.1) | 858.1 (758.8–1108.9) | 57.4 (55.0–67.3) |
+| proof | 2,048 | — | 6722.1 (5998.7–8741.6) | 46.7 (44.1–51.0) | 3183.3 (2915.0–4314.9) | — |
+| generic | 8 | 66.7 (63.0–88.6) | 145.8 (135.0–166.8) | 42.0 (39.9–70.8) | 77.1 (72.4–94.2) | 6.5 (5.9–7.0) |
+| generic | 1,024 | 1140.3 (998.8–1336.9) | 2236.3 (2064.0–2950.4) | 43.2 (41.9–48.4) | 1119.1 (991.6–1526.2) | 60.1 (58.0–74.1) |
+| generic | 4,096 | — | 4826.3 (4276.4–6367.7) | 48.1 (45.9–60.1) | 469.0 (441.9–511.6) | — |
+| compute | 8 | 79.0 (71.8–90.2) | 163.9 (153.7–201.8) | 43.2 (40.1–46.0) | 88.0 (78.3–106.5) | 10.4 (10.0–11.1) |
+| compute | 512 | 1226.9 (1117.6–1630.4) | 2332.7 (2126.8–3036.9) | 43.2 (41.4–47.8) | 1099.8 (949.6–1519.4) | 288.1 (281.0–305.2) |
+| deep | 8 | 67.6 (64.7–99.7) | 150.8 (134.8–174.0) | 43.3 (41.0–53.9) | 79.6 (72.0–95.0) | 6.4 (5.7–8.4) |
+| deep | 64 | 80.6 (76.0–87.7) | 142.4 (134.2–162.0) | 44.0 (40.0–56.2) | 81.2 (78.1–94.2) | 21.0 (19.8–30.9) |
+
+Retired instructions (millions) / peak RSS (KiB)
+
+| Shape | N | Standalone | Split cold | Exact hit | Edited root | Raw checker |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| small | 8 | 53.0 / 2,656 | 111.1 / 2,672 | 48.3 / 2,368 | 66.0 / 2,672 | 14.2 / 2,448 |
+| small | 2,048 | 76.3 / 3,024 | 169.0 / 3,056 | 66.6 / 2,416 | 109.4 / 3,056 | 384.8 / 2,992 |
+| small | 8,192 | — | 339.3 / 4,704 | 134.1 / 2,752 | 247.5 / 4,704 | — |
+| proof | 8 | 53.5 / 2,704 | 112.3 / 2,720 | 48.5 / 2,368 | 66.7 / 2,720 | 19.8 / 2,656 |
+| proof | 512 | 66.6 / 3,440 | 146.0 / 3,392 | 57.0 / 2,400 | 89.4 / 3,392 | 460.1 / 3,440 |
+| proof | 2,048 | — | 242.4 / 5,776 | 90.1 / 2,656 | 165.0 / 5,776 | — |
+| generic | 8 | 53.4 / 2,704 | 111.9 / 2,720 | 48.4 / 2,368 | 66.2 / 2,720 | 16.5 / 2,528 |
+| generic | 1,024 | 71.4 / 3,360 | 156.9 / 3,344 | 60.3 / 2,416 | 97.8 / 3,344 | 476.3 / 3,360 |
+| generic | 4,096 | — | 281.8 / 5,840 | 111.1 / 2,720 | 194.6 / 5,840 | — |
+| compute | 8 | 53.4 / 2,864 | 112.3 / 2,848 | 48.6 / 2,368 | 66.9 / 2,848 | 54.4 / 2,864 |
+| compute | 512 | 68.2 / 5,280 | 149.4 / 5,248 | 58.3 / 2,400 | 92.7 / 5,248 | 2723.2 / 5,280 |
+| deep | 8 | 53.5 / 2,656 | 111.9 / 2,672 | 48.4 / 2,368 | 66.4 / 2,672 | 17.1 / 2,528 |
+| deep | 64 | 53.9 / 2,768 | 106.5 / 2,768 | 51.4 / 2,368 | 70.5 / 2,768 | 153.5 / 2,768 |
+
+**One incomplete comparison.** In the split generic case with 4,096
+declarations, the dependent check passes, but replaying the joined source
+through `lsp_parse` with request I returns `L2@154143`. The
+[driver's name_words](../../lyren/cli/proofs.lyr) then skips next_groups.
+With 1,024 declarations the parser succeeds and next_groups runs. This
+explains why the edited root can appear faster at the larger size.
+The split cold and edited rows for 4,096 therefore measure less work.
+Their exact hit reuses the entry left by that path.
+
+To repeat one row, use the definitions above with `specialize` next
+to the driver. The shell's `time` can supply the high-resolution wall
+clock. Keep the direct filter's output apart from its resource report.
+
+```bash
+shape=proof
+n=512
+TIMEFORMAT='%3R seconds'
+for ((i=0; i<20; i++)); do
+  d=$u/repeat-$shape-$n-$i
+  proof_case "$shape" "$n" "$d"
+  (
+    cd "$d"
+    standalone() {
+      time /usr/bin/time -l "$lyr" check --dependent tools/one.lyr
+      time { printf 'K0\nP'; cat tools/one.lyr; } |
+        /usr/bin/time -l "$(dirname "$lyr")/specialize" > result
+      test "$(tail -c1 result)" = D
+    }
+    if (( i % 2 == 0 )); then standalone; fi
+    for src in many many manyedit; do
+      time /usr/bin/time -l "$lyr" check --dependent "tools/$src.lyr"
+    done
+    test "$(find .work/proofs -type f | wc -l)" -eq 6
+    if (( i % 2 == 1 )); then standalone; fi
+  )
+done
+```
+
+## First limit to address
+
+Investigate the 65,535-byte standalone input bound first. It stops four
+of the five single-file shapes and the first independent part of three
+split shapes. The same declarations in smaller modules already check at
+four times the last standalone count for small definitions, proofs and
+generic identities. An increased bound would also need a reliable
+import check at the larger size. More bytes alone cannot fix the record
+or nesting limits. This experiment changes none of them.
