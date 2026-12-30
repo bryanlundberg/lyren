@@ -50,7 +50,8 @@ operators `+`, `-`, `*` and `/`, with a decimal or a quotient among them. Each u
 name is then typed like a numeral, so `let third := 1 / 3` serves as a `rational`, an `f64`
 and an `f32` in one unit. The checker writes the type of the use behind the node of the name,
 and `instance_of` in the evaluator computes the value at that type. So the quotient is
-rounded once, to the format of the use.
+rounded once, to the format of the use. In a function whose calls
+[choose the width](awaited.md#a-number-that-the-calls-fix), that is the format of the call.
 
 A declaration with a signature, one with a name in its value and one of whole numerals alone
 keep the one type that they had before.

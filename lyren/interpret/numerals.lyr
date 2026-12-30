@@ -114,27 +114,27 @@ let named_scalar := 2097152
 // follows. Each call may give the function another one.
 let input_scalar := 1048576
 
-// The scalar that a call gave the input, or zero where a clause value did not keep it.
-let scalar_of_input : bytes -> u32 -> u32 :=
-  | v word -> (
-    let name  := syntax_node_base + (word - input_scalar) * 20;
-    let bound := bound_input v name (run_binding_count v);
-    let value := match bound with
-      | 0 -> captured_input v name (load_word v 64)
-      | n -> run_binding_value v (n - 1);
-    match value with
-      | 0 -> 0
-      | _ -> match value_kind v value with
-        | 2  -> value_second v value
-        | 24 -> value_second v value
-        | _  -> 0
-  )
+// More in the row of a name, which can also hold the node of a clause, see chosen.lyr. No
+// node lies as high, and this is a multiple of named_scalar.
+let input_mark_base := 1073741824
 
-let bound_input : bytes -> u32 -> u32 -> u32 :=
-  | v name i -> match true with
-    | _ when i = load_word v 20                -> 0
-    | _ when run_binding_name v (i - 1) = name -> i
-    | _                                        -> bound_input v name (i - 1)
+let names_input : u32 -> bool :=
+  | word -> word - input_scalar < named_scalar - input_scalar
+
+// The scalar that the checker solved, for an input that of its number in this call. It is
+// zero where a clause value did not keep the input.
+let solved_scalar : bytes -> u32 -> u32 :=
+  | v word -> match names_input word with
+    | false -> word
+    | true  -> (
+      let name  := syntax_node_base + (word - input_scalar) * 20;
+      let value := match bound_by v name (run_binding_count v) with
+        | 0 -> captured_input v name (load_word v 64)
+        | n -> run_binding_value v (n - 1);
+      match value with
+        | 0 -> 0
+        | _ -> value_second v value
+    )
 
 let captured_input : bytes -> u32 -> u32 -> u32 :=
   | v name capture -> match true with
@@ -154,18 +154,11 @@ let numeral_value : bytes -> bytes -> u32 -> u32 :=
   )
 
 let plain_numeral : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v node word -> (
-    let known := known_number v node;
-    match known with
-      | _ when input_scalar < word + 1 -> match scalar_of_input v word with
-        | 0     -> lacking v lacking_expression (node_start b node)
-        | given -> settled v (number_value b v node) given (node_start b node)
-      | 0 when word = 0             -> number_value b v node
-      | 0 when word = word_rational -> ratio_numeral b v node |> keep_number v node
-      | 0 ->
-        settled v (number_value b v node) word (node_start b node) |> keep_number v node
-      | _ -> known
-  )
+  | b v node word -> match known_number v node with
+    | 0 when word = 0         -> number_value b v node
+    | 0 when names_input word -> solved_scalar v word |> compute_at b v node
+    | 0     -> compute_at b v node word |> keep_number v node
+    | known -> known
 
 // Where the digits of a numeral start, and their base.
 let spelled_digits : bytes -> u32 -> (u32, u32) :=
