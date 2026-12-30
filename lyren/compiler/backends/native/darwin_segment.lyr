@@ -487,35 +487,56 @@ let gen_address : bytes -> u32 -> u32 :=
     passes + gen (t, 3592356672)
   )
 
+// A 12-bit byte offset fits even the smallest memory. Otherwise materialize
+// the address and check it before using the register offset form.
+let byte_access : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t q reg immediate indexed -> (
+    let offset := match get (t, 2576 + q) with
+      | 2 -> constant_at t q
+      | _ -> 4096;
+    match offset < 4096 with
+      | true  -> gen (t, immediate + 1024 * offset + 608 + reg)
+      | false -> (
+        let a     := into_reg t q;
+        let r     := q % 9;
+        let check := gen_address t r;
+        a + check + gen (t, indexed + r * 65536 + 608 + reg)
+      )
+  )
+
 let cache_load : bytes -> u32 :=
   | t -> (
     let loads := ensure t 1;
     let q     := get (t, 2562) - 1;
-    let a     := into_reg t q;
+    let load  := byte_access t q (q % 9) 960495616 945842176;
     let _     := put (t, 2576 + q, 1);
-    let r     := q % 9;
-    let check := gen_address t r;
-    let load  := 945842176 + r * 65536 + 608 + r;
-    loads + a + (check + gen (t, load))
+    loads + load
   )
 
-// cmp w,#256 / b.lo +8 / br x26 for the value, then the address.
+// Only a known byte can skip cmp w,#256 / b.lo +8 / br x26.
 let cache_store : bytes -> u32 :=
   | t -> (
-    let loads   := ensure t 2;
-    let q       := get (t, 2562) - 2;
-    let _       := put (t, 2562, q);
-    let v       := into_reg t (q + 1);
-    let a       := into_reg t q;
-    let ra      := q % 9;
-    let rv      := (q + 1) % 9;
-    let value   := gen (t, 1896087583 + rv * 32);
-    let reject  := gen (t, 1409286211) + gen (t, 3592356672);
-    let address := gen_address t ra;
-    let strb    := 941647872 + ra * 65536 + 608 + rv;
-    let store   := gen (t, strb);
-    let _       := put (t, 2564, 0);
-    loads + (v + a) + (value + reject) + (address + store)
+    let loads := ensure t 2;
+    let q     := get (t, 2562) - 2;
+    let _     := put (t, 2562, q);
+    let known := match get (t, 2577 + q) with
+      | 2 -> constant_at t (q + 1)
+      | _ -> 256;
+    let rv := match known with
+      | 0 -> 31
+      | _ -> (q + 1) % 9;
+    let v := match known with
+      | 0 -> 0
+      | _ -> into_reg t (q + 1);
+    let check := match known < 256 with
+      | true  -> 0
+      | false -> (
+        let cmp := gen (t, 1896087583 + rv * 32);
+        cmp + gen (t, 1409286211) + gen (t, 3592356672)
+      );
+    let store := byte_access t q rv 956301312 941647872;
+    let _     := put (t, 2564, 0);
+    loads + v + check + store
   )
 
 // Dropping an uncached slot only moves the virtual top.

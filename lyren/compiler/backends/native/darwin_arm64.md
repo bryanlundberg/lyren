@@ -119,8 +119,10 @@ id 25. The saved return address still points immediately past the branch.
 read, branch, call or return. Every trap exits 1, so once nothing more can
 reach stdout, an earlier trap looks like a later one. A segment therefore
 charges its fuel and checks its stack once. Its ordinary records carry
-neither check. Load and Store keep their address and value checks, and
-division keeps its zero check. A program whose fuel ends inside a segment
+neither check. Load and Store use immediate byte offsets for known addresses
+below 4096, which fit every memory. Other addresses keep their range check.
+Store checks the value unless it is a known byte and uses WZR for a known
+zero. Division keeps its zero check. A program whose fuel ends inside a segment
 reports exhausted fuel even if one of these checks would have failed first.
 
 A segment opens at its first plain record and ends at a Jump, Zero or
@@ -178,6 +180,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 
 | Selector | Expected result |
 | --- | --- |
+| 0 | Store at 0, 4095 and 4096. Input A gives 41 2a ff 00. EOF traps on Store |
 | 1, 2 | Exit 1 on Dup with an empty or full stack |
 | 3, 4 | Exit 1 on Add with one input or Const and Call with no free operand |
 | 5 | Reject internal opcode 26 after Halt |
