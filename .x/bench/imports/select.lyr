@@ -1,0 +1,134 @@
+// Benchmark entry for the Wire v2 linker. Its input is the object
+// bundle of the driver. The root is last, and each earlier module
+// supplies one function called directly by it. No other edges cross
+// modules. A byte per module before the result says which objects
+// still need linking after the optimizer has seen this smaller unit.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let st   := alloc st_total_size;
+    let inp  := alloc lnk_in_limit;
+    let out  := alloc lnk_out_limit;
+    let _    := read_all_modules st inp;
+    let n    := lnk_load4 st st_mod_count;
+    let root := n - 1;
+    let _    := resolve_stubs st 0 (lnk_load4 st st_stub_count);
+    let _    := accept_layout st root;
+    let left := alloc n;
+    let body := root_bodies st inp root;
+    let _    := choose_imports st inp root body left 0;
+    let _    := mark_live_funcs st inp out;
+    let _    := walk_all_bodies st inp out 1;
+    let _    := finalize_tables st;
+    let _    := walk_all_bodies st inp out 2;
+    let _    := deferred left 0 n;
+    write_linked_module st inp out
+  )
+
+let accept_layout : bytes -> u32 -> u32 :=
+  | st root -> match true with
+    | _ when lnk_load4 st st_has_main = 0 -> lnk_fail "missing root"
+    | _ when opposite (lnk_load4 st st_stub_count = root) ->
+      lnk_fail "need one stub per leaf module"
+    | _ when opposite (lnk_load4 st (fn_row (lnk_load4 st st_main_fn) + 12) = root) ->
+      lnk_fail "main must be in the final module"
+    | _ -> root_data st (lnk_load4 st (mod_row root)) (lnk_load4 st st_seg_count)
+
+let root_data : bytes -> u32 -> u32 -> u32 :=
+  | st first n -> match n with
+    | 0 -> 0
+    | _ -> match lnk_load4 st (seg_row (n - 1) + 8) < first with
+      | true  -> lnk_fail "static data in leaf"
+      | false -> root_data st first (n - 1)
+
+let choose_imports : bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | st inp root body left i -> match i < root with
+    | false -> 0
+    | true  -> (
+      let sr  := stub_row i;
+      let sym := lnk_load4 st (sr + 8);
+      let fn  := fn_row (fn_find st sym - 1);
+      let m   := lnk_load4 st (fn + 12);
+      let mr  := mod_row m;
+      let _   := match true with
+        | _ when opposite (lnk_load4 st sr = root) -> lnk_fail "indirect import"
+        | _ when opposite (m < root)               -> lnk_fail "local stub"
+        | _ when 0 < get (left, m)                 -> lnk_fail "repeated module"
+        | _ when opposite (lnk_load4 st (mr + 40) = 1) -> lnk_fail "expected one body"
+        | _ when 0 < lnk_load4 st (mr + 36)            -> lnk_fail "host import in leaf"
+        | _ when 0 < lnk_load4 st (fn + 8)             -> lnk_fail "feature in leaf"
+        | _                                            -> 0;
+      let _ := match small_body inp (lnk_load4 st (fn + 16)) with
+        | true  -> put (left, m, 1)
+        | false -> (
+          let index := lnk_load4 st (sr + 4) - lnk_load4 st (mod_row root + 36);
+          let _     := restore_stub st inp root fn body index;
+          put (left, m, 2)
+        );
+      choose_imports st inp root body left (i + 1)
+    )
+
+// A one-block function with at most eight instructions fits the budget.
+// A larger body stays in the original object until the final link.
+let small_body : bytes -> u32 -> bool :=
+  | inp start -> (
+    let (blocks, p) := lnk_get_var inp (start + 2);
+    let (_, q)      := lnk_get_var inp p;
+    let (count, _)  := lnk_get_var inp q;
+    match blocks with
+      | 1 -> count < 9
+      | _ -> false
+  )
+
+// Resolution has already checked signatures. Put the original typed
+// stub and its name back into this slot. Calls retain the same index.
+// The final link must find the symbol in the original deferred object.
+let restore_stub : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp root fn at index -> (
+    let (len, start) := lnk_get_var inp at;
+    match index with
+      | 0 -> (
+        let name := str_row (lnk_load4 st fn);
+        let size := lnk_load4 st (name + 4);
+        let tmp  := alloc (size + 3);
+        let _    := lnk_copy tmp 0 "e__" 0 3;
+        let _    := lnk_copy tmp 3 st (st_str_bytes + lnk_load4 st name) size;
+        let _    := lnk_store4 st fn (intern_str st tmp 0 (size + 3));
+        let _    := lnk_store4 st (fn + 12) root;
+        let _    := lnk_store4 st (fn + 16) start;
+        lnk_store4 st (fn + 20) (start + len)
+      )
+      | _ -> restore_stub st inp root fn (start + len) (index - 1)
+  )
+
+// Find section 12 of the root. No leaf in the sample has static data.
+let root_bodies : bytes -> bytes -> u32 -> u32 :=
+  | st inp root -> (
+    let mr    := mod_row root;
+    let first := lnk_load4 st mr;
+    body_section inp first (first + 16) (lnk_load4 st (mr + 4))
+  )
+
+let body_section : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | inp base at end -> match at < end with
+    | false -> lnk_fail "missing bodies"
+    | true  -> (
+      let id := get (inp, at);
+      let (len, p) := lnk_get_var inp (at + 2);
+      let start := align_up_rel base p (sec_align id);
+      match id with
+        | 12 -> start
+        | _  -> body_section inp base (start + len) end
+    )
+
+let deferred : bytes -> u32 -> u32 -> u32 :=
+  | left i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (left, i));
+      deferred left (i + 1) n
+    )

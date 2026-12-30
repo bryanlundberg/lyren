@@ -1,5 +1,8 @@
 # Benchmarks
 
+[Cross-module imports](imports/README.md) compares local optimization, importing
+small functions and optimizing the whole linked program on Apple silicon.
+
 [Finite functions](finite.md) compares the evaluator and a translated
 dependent definition at every constructor before checking a law.
 

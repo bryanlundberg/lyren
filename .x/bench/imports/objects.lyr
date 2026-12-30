@@ -1,0 +1,101 @@
+// Alternate driver entry for the import benchmark. On these small inputs
+// one process per filter gets through the whole list of passes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let cli_main : u32 -> u32 :=
+  | _ -> (
+    let mode := arg 1;
+    let path := arg 2;
+    let host := record_byte (native_selector 0) 0;
+    let unit := match arg 4 with
+      | 0 -> object_bundle path host
+      | h when is h "ready" -> file path
+      | _                   -> fail "Expected ready or no fourth argument.";
+    match is mode "objects" with
+      | true  -> out unit
+      | false -> (
+        let target := match host with
+          | 77 -> macos_tool
+          | 69 -> linux_tool
+          | _  -> "";
+        let cw := probe_mode mode target unit;
+        match arg 3 with
+          | 0   -> out cw
+          | dst -> match first_code target cw 0 |> all_code target cw with
+            | direct_skipped _  -> fail "Cannot lower benchmark."
+            | direct_object obj -> (
+              let _ := publish_code dst obj;
+              out (append (digits (length obj)) (lf 0))
+            )
+      )
+  )
+
+// The same inputs and checks as native_separate, on small units too.
+let object_bundle : u32 -> u32 -> u32 :=
+  | path host -> (
+    let files := root_unit path |> with_library;
+    let _     := ensure (1 < sep_count_mods files 0 0) "Need imports.";
+    let (_, cut)     := joined_input files;
+    let (mods, n, h) := sep_collect_mods files cut;
+    let (ifaces, sz) := sep_extract_all mods n;
+    let (objs, cnt)  := sep_compile_all mods 0 n h ifaces host sz 0 0 (literal "") 0;
+    append (sep_u32 cnt) objs
+  )
+
+let probe_mode : u32 -> bytes -> u32 -> u32 :=
+  | mode target unit -> match true with
+    | _ when is mode "local" -> execute ("coda_link", unit)
+    | _ when is mode "all"   -> safe_round (execute ("coda_link", unit))
+    | _ when is mode "full"  -> full_round target (execute ("coda_link", unit))
+    | _ when is mode "small" -> selected_round unit target false
+    | _ when is mode "wrong" -> selected_round unit target true
+    | _ -> fail "Expected objects, local, small, all, full or wrong."
+
+let safe_round : u32 -> u32 :=
+  | cw -> (
+    let passes := literal "write inline uncalled fold dead inline uncalled\n";
+    execute ("optimize", append passes cw)
+  )
+
+let full_round : bytes -> u32 -> u32 :=
+  | target cw -> (
+    let passes := append (literal "wide ") (literal (passes_for target));
+    let result := execute ("optimize", append passes cw);
+    let _      := ensure (starts result "CODA") "Incomplete pass sequence.";
+    result
+  )
+
+// Only a complete program can use every pass. The negative control
+// applies them with a body still missing and must fail at the final link.
+let selected_round : u32 -> bytes -> bool -> u32 :=
+  | unit target wrong -> (
+    let n       := sep_rec_u32 unit 0;
+    let chosen  := execute ("choose", unit);
+    let partial := slice chosen n (length chosen);
+    let _       := ensure (starts partial "CODA") "Invalid selection.";
+    let ready   := match wrong with
+      | true  -> full_round target partial
+      | false -> safe_round partial;
+    let (cnt, raw) := pending_objects chosen unit 0 n 4 0 (literal "");
+    match cnt with
+      | 0 -> ready
+      | _ -> (
+        let more := append (sep_u32 (length ready)) ready;
+        execute ("coda_link", cat (sep_u32 (cnt + 1)) raw more)
+      )
+  )
+
+let pending_objects : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | chosen unit i n at cnt raw -> match i < n with
+    | false -> (cnt, raw)
+    | true  -> (
+      let next := at + 4 + sep_rec_u32 unit at;
+      match record_byte chosen i with
+        | 2 -> (
+          let more := append raw (slice unit at next);
+          pending_objects chosen unit (i + 1) n next (cnt + 1) more
+        )
+        | _ -> pending_objects chosen unit (i + 1) n next cnt raw
+    )
