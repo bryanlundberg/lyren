@@ -56,33 +56,42 @@ let sep_rec_u32 : u32 -> u32 -> u32 :=
       record_byte h (off + 2) * 65536 +
       record_byte h (off + 3) * 16777216
 
-// Populate module table `mods` (20 bytes per module: path, source, close,
-// iface, flags) and return `(mods, mcnt, pkg_hdr)`.
+// Path, part to parse, closing header, interface, flags and original file text.
+let sep_stride := 24
+
+let sep_origin := new (u32, u32)
+
+let sep_location : bytes -> u32 -> sep_origin :=
+  | mods at -> sep_origin (load_word mods at, load_word mods (at + 20))
+
 let sep_collect_mods : bytes -> (bytes, u32, u32) :=
   | files -> (
     let mcnt := sep_count_mods files 0 0;
-    let mods := alloc (mcnt * 20);
-    let pkg  := sep_fill_mods files mods 0 0 (literal "");
+    let mods := alloc (mcnt * sep_stride);
+    // Parse the same parts that exceeded the joined limit. Restoring a comment
+    // here could put an individual file over the limit before it exports a name.
+    let pkg := sep_fill_mods files (joined_parts files) mods 0 0 (literal "");
     (mods, mcnt, pkg)
   )
 
-let sep_fill_mods : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | files mods row m pkg -> match load_word files row with
+let sep_fill_mods : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | files parts mods row m pkg -> match load_word files row with
     | 0    -> pkg
     | path -> match sep_is_pkg_row files row with
       | true  ->
-        sep_fill_mods files mods (row + 12) m
+        sep_fill_mods files parts mods (row + 12) m
           (append (load_word files (row + 8)) (lf 0))
       | false -> (
-        let source := load_word files (row + 4);
+        let source := load_word parts (row + 4);
         let close  := sep_norm_close (load_word files (row + 8));
-        let at     := m * 20;
+        let at     := m * sep_stride;
         let _      := store_word mods at path;
         let _      := store_word mods (at + 4)  source;
         let _      := store_word mods (at + 8)  close;
         let _      := store_word mods (at + 12) 0;
         let _      := store_word mods (at + 16) 0;
-        sep_fill_mods files mods (row + 12) (m + 1) pkg
+        let _      := store_word mods (at + 20) (load_word files (row + 4));
+        sep_fill_mods files parts mods (row + 12) (m + 1) pkg
       )
 
 let sep_norm_close : u32 -> u32 :=
@@ -100,14 +109,14 @@ let sep_extract_from : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | mods m mcnt blob troom -> match m < mcnt with
     | false -> (blob, troom * 2 + 32768)
     | true  -> (
-      let at     := m * 20;
-      let path   := load_word mods at;
+      let at     := m * sep_stride;
+      let origin := sep_location mods at;
       let source := load_word mods (at + 4);
       let close  := load_word mods (at + 8);
       let tree   := match ask next_parser "I" [source] with
         | finished img -> img
         | stopped line ->
-          sep_explain_file path source (framed "f" line source) 0;
+          sep_explain_file origin source (framed "f" line source) 0;
       let req   := [sep_u32 m, sep_u32 (length close), close, tree];
       let iface := match ask "next_split" "I" req with
         | finished out -> out
@@ -137,7 +146,7 @@ let sep_check_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | mods m mcnt pkg_hdr ifaces_blob -> match m < mcnt with
     | false -> 0
     | true  -> (
-      let flags  := load_word mods (m * 20 + 16);
+      let flags  := load_word mods (m * sep_stride + 16);
       let is_std := flags / 2 % 2 = 1;
       let _      := match is_std with
         | true  -> 0
@@ -153,8 +162,8 @@ let sep_check_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let sep_check_one :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
   | mods mcnt pkg_hdr ifaces_blob m for_prog -> (
-    let at      := m * 20;
-    let path    := load_word mods at;
+    let at      := m * sep_stride;
+    let origin  := sep_location mods at;
     let source  := load_word mods (at + 4);
     let close   := load_word mods (at + 8);
     let cut_req := [
@@ -173,17 +182,17 @@ let sep_check_one :
     let lti     := match ask next_parser "I" [cut_src] with
       | finished tree -> tree
       | stopped line  ->
-        sep_explain_file path source (framed "f" line cut_src) prefix;
+        sep_explain_file origin source (framed "f" line cut_src) prefix;
     let scopes := start_tool "next_groups" "N" [lti];
     let (types, marked) := sep_checked_types lti for_prog;
     let decided := finish_tool scopes |> end_of;
-    let _       := sep_accept path source lti prefix (last_line decided);
+    let _       := sep_accept origin source lti prefix (last_line decided);
     let known   := match end_of types with
       | finished found -> [found, lti]
-      | stopped _      -> [sep_explain_file path source (framed "v" 0 lti) prefix];
+      | stopped _      -> [sep_explain_file origin source (framed "v" 0 lti) prefix];
     let verdict := start_tool next_settler "U" known |> finish_tool |> end_of;
-    let _       := sep_accept path source lti prefix verdict;
-    let _       := sep_check_unimported path source prefix (lines_before decided);
+    let _       := sep_accept origin source lti prefix verdict;
+    let _       := sep_check_unimported origin source prefix (lines_before decided);
     (lti, marked)
   )
 
@@ -197,18 +206,18 @@ let sep_checked_types : u32 -> bool -> (u32, u32) :=
         | stopped _  -> (plain_types lti, marked)
     )
 
-let sep_accept : u32 -> u32 -> u32 -> u32 -> filter_end -> u32 :=
-  | path source lti prefix verdict -> match verdict with
-    | stopped _     -> sep_explain_file path source (framed "v" 0 lti) prefix
+let sep_accept : sep_origin -> u32 -> u32 -> u32 -> filter_end -> u32 :=
+  | origin source lti prefix verdict -> match verdict with
+    | stopped _     -> sep_explain_file origin source (framed "v" 0 lti) prefix
     | finished line -> match line with
       | _ when starts line "accepted" -> line
       | _ when starts line "unsupported import" ->
-        sep_explain_hint path source (framed "v" line lti) prefix
+        sep_explain_hint origin source (framed "v" line lti) prefix
           "\tNo file of the full dialect has this module. a/b.lyr is env.a.b."
-      | _ -> sep_explain_file path source (framed "v" line lti) prefix
+      | _ -> sep_explain_file origin source (framed "v" line lti) prefix
 
-let sep_check_unimported : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | path source prefix lacks -> match length lacks with
+let sep_check_unimported : sep_origin -> u32 -> u32 -> u32 -> u32 :=
+  | origin source prefix lacks -> match length lacks with
     | 0 -> 0
     | n -> (
       let b     := buffer lacks;
@@ -219,27 +228,37 @@ let sep_check_unimported : u32 -> u32 -> u32 -> u32 -> u32 :=
       let moved := sep_shift_rows raw 0 prefix (length source) true;
       match length moved with
         | 0 -> 0
-        | _ -> explain (sep_single_files path source) moved
+        | _ -> sep_report origin source moved
     )
 
-let sep_explain_hint : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | path source rows prefix hint -> (
+let sep_explain_hint : sep_origin -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | origin source rows prefix hint -> (
     let shifted := sep_shift_rows (buffer rows) 0 prefix (length source) false;
     match length shifted with
-      | 0 -> explain (sep_single_files path source) 0
+      | 0 -> sep_report origin source 0
       | _ -> (
         let end  := stop (buffer shifted) 0;
         let rest := slice shifted end (length shifted);
         let full := cat (slice shifted 0 end) (literal hint) rest;
-        explain (sep_single_files path source) full
+        sep_report origin source full
       )
   )
 
-let sep_explain_file : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | path source rows prefix -> (
+let sep_explain_file : sep_origin -> u32 -> u32 -> u32 -> u32 :=
+  | origin source rows prefix -> (
     let shifted := sep_shift_rows (buffer rows) 0 prefix (length source) false;
-    explain (sep_single_files path source) shifted
+    sep_report origin source shifted
   )
+
+// The prefix is gone. Use both texts to map byte offsets past omitted comments.
+let sep_report : sep_origin -> u32 -> u32 -> u32 :=
+  | (sep_origin (path, original)) source rows -> match length rows with
+    | 0 -> fail "The checker gave no verdict."
+    | _ -> (
+      let files := sep_single_files path original;
+      let parts := sep_single_files path source;
+      explain_parts files parts (buffer rows)
+    )
 
 // Shift `N<code>@<off> <msg>\n` rows from cut-unit coordinates back to the
 // target file by subtracting `prefix`. When `drop_prefix` is true, rows in
@@ -324,7 +343,7 @@ let sep_compile_all :
     match m < mcnt with
       | false -> (objs, cnt)
       | true  -> (
-        let flags   := load_word mods (m * 20 + 16);
+        let flags   := load_word mods (m * sep_stride + 16);
         let is_std  := flags / 2 % 2 = 1;
         let has_pub := flags % 2 = 1;
         let is_root := flags / 8 % 2 = 1;

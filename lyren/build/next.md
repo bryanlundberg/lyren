@@ -207,15 +207,15 @@ declaration that it does not name. `lyr test --coverage` and `--mutate` keep the
 whole as well, since they count each function that no case runs.
 
 A [parse](../syntax/README.md#limits-and-cost) takes at most 262,143 bytes, 65,536 tokens
-and 65,520 nodes. If the files have more than 96 KiB, the comments of the program go too,
-and a report of coverage does without what nothing names.
-A comment with malformed UTF-8 or a
+and 65,520 nodes. Above 96 KiB the driver also drops whole-line comments from the
+program and unused declarations from coverage. A comment with malformed UTF-8 or a
 [forbidden control](../.x/spec/03-syntax.md#tokens-and-source-spans) stays on its line
-so the lexer can report N15 at the original column.
-[tests/next/units](../../tests/next/units/transcript.txt) has such a program and mistakes
-in two of its files. A unit that is too long even so ends with the limit that it reaches,
-N21, N22 or N23. The checker writes more nodes into the same table, for the arms that match
-a text among others, so N23 can come from it as well.
+so the lexer can report N15 at the original column. See [units](../../tests/next/units).
+If the result still exceeds the byte limit and has several files, `lyr check` and
+native builds [process the modules separately](../cli/separate.lyr) with those same
+cuts. Each parse must fit, including any imported interfaces. N21, N22 and N23 report
+the byte, token and node limits. The checker also adds nodes, for example for text
+patterns, so it too can report N23.
 
 The files of a unit may have 3,000,000 bytes together, with their comments, and 300 of
 them may be modules that an import leads to. Past that `lyr` ends with status 1 and a
