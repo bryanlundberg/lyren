@@ -220,8 +220,14 @@ fails because `.x/join.sh` finds no writer. Add the module to `full_modules`
 or `pass_modules` in [inputs.lyr](../inputs.lyr).
 
 The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and
-with a selection of other suites. Changing the writer keeps all passes until
-its S0 changes. Changing `passes.txt` invalidates suites 51 and 52. Editing
+with a selection of other suites. Run `plain` before `first` to record the
+passes. The latter also assembles the source tree for the edit tests.
+The remaining probes run in groups of up to six. They read the same passes,
+and each has its own working directory. The malformed-row probe edits a
+private copy. The job collects each status and prints the logs in probe order.
+
+Changing the writer keeps all passes until its S0 changes. Changing
+`passes.txt` invalidates suites 51 and 52. Editing
 `next/cases.txt` invalidates only suite 51. Changing `forward.lyr` or the S0
 of `masks` invalidates only suite 52. Changing the SPIR-V compiler and kernel cases
 invalidates only suite 3. Changing shared S0 also invalidates processor passes.

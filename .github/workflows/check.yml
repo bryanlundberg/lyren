@@ -185,9 +185,8 @@ jobs:
           probe=$(mktemp -d)
           bash .x/join.sh "$t/reuse_tests.lyr" | ./bind | ./link > "$probe/test"
           chmod 700 "$probe/test"
-          for mode in plain first same changed masks pass_table pass_source scenario \
-              spirv graph arm unlisted x64 bad adapters component tables wasm engine; do
-            run="$probe/$mode"
+          reuse_probe() {
+            local mode=$1 run="$probe/$1"
             mkdir -p "$run/fast"
             if [[ $mode != plain ]]; then
               ln -s "$dir"/fast/{lsp_parse,next_groups,lsp_check,lsp_settle} "$run/fast/"
@@ -278,7 +277,33 @@ jobs:
                 cp -a "$run/tree-3/." "$probe/source/"
               fi
             )
-          done
+          }
+          # Only these two probes write the shared passes. The first lookup
+          # of the other suites also prepares the source for the edits.
+          reuse_probe plain
+          reuse_probe first
+
+          # Each reader has its own tree and tools. Replay the logs in order
+          # and collect every exit status before checking the resulting trees.
+          probe_group() {
+            local mode i failed=0
+            local -a modes=("$@") pids=()
+            for mode in "$@"; do
+              reuse_probe "$mode" > "$probe/$mode.log" 2>&1 &
+              pids+=("$!")
+            done
+            for i in "${!pids[@]}"; do
+              if ! wait "${pids[i]}"; then
+                echo "Reuse probe ${modes[i]} failed" >&2
+                failed=1
+              fi
+              cat "$probe/${modes[i]}.log"
+            done
+            return "$failed"
+          }
+          probe_group same changed masks pass_table pass_source scenario
+          probe_group spirv graph arm unlisted x64 bad
+          probe_group adapters component tables wasm engine
           wasm="$probe/wasm/tree-52/tests/compiler/wasm"
           test ! -e "$wasm/core"
           test ! -e "$wasm/poll"
