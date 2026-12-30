@@ -77,16 +77,21 @@ unit gets wrong.
   as under a handler that is an input, or such an operation as a value, is unsupported.
 - In the body of a function of the unit, outside of a clause value and a future, such a
   request may also lend what came in with an input, as `missing key` does in
-  `lookup : str -> u32 / missing`: the caller holds that place. A call of a function
-  whose body requests so, or calls a function that does, with an argument that names a
-  local or an input, lends what its arguments bring as a request at the call would, so
-  a call that lends a text of the computation is rejected `region`, and one right in
-  the computation of a handler that answers each such operation of the row passes, see
-  [EFF.HANDLE.278–281](../.x/tests/effects/handlers/callers.lyr) and `lent_callee` in
-  [lent_requests.lyr](lent_requests.lyr). The marks of the check tell what each name
-  of the body is. A call of a function whose check has not ended, as one of itself,
-  lends its arguments too, but a sure loan of a local is unsupported there, and such a
-  function is no value: `apply lookup t` is unsupported.
+  `lookup : str -> u32 / missing`: the caller holds that place. The checker notes which
+  inputs the requests of a function lend, also through the functions that it calls. A
+  call lends what goes into these inputs as a request at the call would, so a call that
+  lends one of them a text of the computation is rejected `region`, and one right in the
+  computation of a handler that answers each such operation of the row passes. An input
+  that no request takes may hold any text. A function that lends an input is no value:
+  `apply lookup t` is unsupported.
+- That holds for a function that calls itself, too, and for a group of functions. While
+  the check of a callee has not ended, what a call would lend waits until a request of
+  the group takes that input, see `if_lent` in [lent_requests.lyr](lent_requests.lyr) and
+  [EFF.HANDLE.278–281 and 853–858](../.x/tests/effects/handlers/callers.lyr). If a
+  request takes a local that holds a loan, as `same` after `let same := key;`, nothing
+  tells whose loan that is. It counts as one of every input, and a call that lends a
+  local to such a function is unsupported. So is a group where more than 256 different
+  calls wait.
 - What a request that comes back lends may have ended after `k`, so to name it there is
   rejected `region`. The work after `k` names nothing else of its clause whose type has
   room for a loan. See [settled.lyr](settled.lyr).

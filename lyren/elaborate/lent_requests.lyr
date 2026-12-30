@@ -1,87 +1,217 @@
 // Calls of a function whose requests that never come back lend what its inputs bring,
-// chapter 28, rule 11 of handlers by clauses: lost_request in requests.lyr judges each
-// such call as a request at the call would be judged, and lost_value refuses such a
-// function as a value. The body of the callee tells, by the marks of its check.
+// chapter 28, rule 11 of handlers by clauses. The check of such a request notes which
+// inputs of the function around it the request lends, and that of a call which of them
+// go on to the callee, see lost_request in requests.lyr. So a call is judged as a
+// request at its place would be, for the arguments that the callee lends.
+//
+// A callee whose check has not ended, or that has called one, may still lend more. So
+// what follows for the call waits in a row until the callee lends one of the inputs.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// The declaration, counted from one, of a function of the unit at the head of a call
-// whose requests that never come back may lend what its arguments bring: one whose body
-// lends so, see lends_inputs, or one whose check has not ended. Zero for any other
-// head.
-let lent_callee : bytes -> bytes -> u32 -> u32 :=
-  | b e head -> (
-    let found := match true with
-      | _ when node_is_not b head tree_name -> 0
-      | _ when 0 < find_local b e head      -> 0
-      | _                                   -> find_declaration b e head;
-    match true with
-      | _ when found = 0 -> 0
-      | _ when opposite (declaration_state e (found - 1) = 2) -> found
-      | _ when lends_inputs b e found found lent_depth        -> found
-      | _                                                     -> 0
+// For each declaration, counted from one, the set of its inputs that its requests lend:
+// 2 ^ n for the input n, and one more if nothing tells which of them it really lends.
+// The first word belongs to no declaration. A new reading of the unit clears all of
+// these, see clear_reading.
+let lent_sets := 1833712
+
+// How many rows wait, and the rows of 24 bytes: a callee, the set of its inputs, what
+// follows, two words for that and an offset.
+let waiting_count := 1850100
+
+let waiting_rows  := 1850104
+
+let waiting_limit := 256
+
+// The inputs from the 31st on share the set of all.
+let every_input := 2147483646
+
+// Any of them, where nothing tells.
+let some_input := 2147483647
+
+let input_set : u32 -> u32 :=
+  | n -> match n - 1 < 30 with
+    | true  -> power_of_two n
+    | false -> every_input
+
+// The inputs that the callee lends as far as is known. Zero stands for an operation
+// that never comes back, which lends all of them.
+let lent_set : bytes -> u32 -> u32 :=
+  | e callee -> match callee with
+    | 0 -> every_input
+    | _ -> load_word e (lent_sets + callee * 4)
+
+// Word 76 counts the open checks that a recursive use has reached. Without one, no
+// callee lends more than is known.
+let perhaps_lends : bytes -> u32 -> bool :=
+  | e callee -> match lent_set e callee with
+    | 0 -> 0 < load_word e 76
+    | _ -> true
+
+// What follows if the callee lends one of the inputs in the set: a reason to reject the
+// call, zero for one without words, or one of these. A declaration lends a set of its
+// inputs, or the call or the use as a value is unsupported.
+let follows_lent  := 1
+
+let follows_value := 2
+
+let if_lent : bytes -> (u32, u32) -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e call what about at -> (
+    let count := match load_word e 76 with
+      | 0 -> 0
+      | _ -> load_word e waiting_count;
+    match count = waiting_limit with
+      | true  -> unclear_region e reason_failure_loan at
+      | false -> (
+        let (callee, inputs) := call;
+        let (first, second)  := about;
+        let row := waiting_rows + count * 24;
+        let _   := store_word e row callee;
+        let _   := store_word e (row + 4)  inputs;
+        let _   := store_word e (row + 8)  what;
+        let _   := store_word e (row + 12) first;
+        let _   := store_word e (row + 16) second;
+        let _   := store_word e (row + 20) at;
+        match waits_already e row waiting_rows with
+          | true  -> 0
+          | false -> (
+            let _ := store_word e waiting_count (count + 1);
+            end_waiting e 0
+          )
+      )
   )
 
-// So many calls deep the walk below follows callees, and then it takes them to lend.
-let lent_depth := 4
+// Whether a row from other on tells the same as this one, but for the offset.
+let waits_already : bytes -> u32 -> u32 -> bool :=
+  | e row other -> match other = row with
+    | true  -> false
+    | false -> match same_words e row other 20 with
+      | true  -> true
+      | false -> waits_already e row (other + 24)
 
-// Whether the body of the declaration found requests an operation that never comes
-// back, or calls a function that may lend to one, with an argument that names a local
-// or an input. The check marked each name, see marks.lyr, and a name without a mark
-// counts as a local. A call of root, the function whose calls are being judged, adds
-// nothing to what its own requests lend. A walk that runs out lends.
-let lends_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e root found depth -> (
-    let value := declaration_value e (found - 1);
+let same_words : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e left right count -> match count with
+    | 0 -> true
+    | _ -> match load_word e left = load_word e right with
+      | true  -> same_words e (left + 4) (right + 4) (count - 4)
+      | false -> false
+
+// Take out the rows from i on whose callee lends one of the inputs, and do what
+// follows. That may be the end for a row before.
+let end_waiting : bytes -> u32 -> u32 :=
+  | e i -> (
+    let row   := waiting_rows + i * 24;
+    let count := load_word e waiting_count;
+    let set   := lent_set e (load_word e row);
     match true with
-      | _ when depth = 0 -> true
-      | _ when lends_here b e root value depth -> true
-      | _ -> lending_in b e root (first_child b value) depth
+      | _ when count < i + 1 -> 0
+      | _ when opposite (shares_mark set (load_word e (row + 4)) 1) ->
+        end_waiting e (i + 1)
+      | _ -> (
+        let what   := load_word e (row + 8);
+        let first  := load_word e (row + 12);
+        let second := load_word e (row + 16);
+        let at     := load_word e (row + 20);
+        let _      := copy_caught e (waiting_rows + (count - 1) * 24) row 24;
+        let _      := store_word e waiting_count (count - 1);
+        let untold := mask_has set 1;
+        let _      := match what with
+          | 1 -> (
+            let slot := lent_sets + first * 4;
+            let more := match untold with
+              | true  -> with_flag second 1
+              | false -> second;
+            store_word e slot (unite (load_word e slot) more 1)
+          )
+          | 2 -> unsupported e missing_expression at
+          | _ when untold -> unclear_region e reason_failure_loan at
+          | _ when what = reason_failure_loan -> unclear_region e what at
+          | _ -> (
+            let _ := note_reason e what first second;
+            reject_rule e rule_region at
+          );
+        end_waiting e 0
+      )
   )
 
-// Whether node, a later sibling of it or one below them lends so.
-let lending_in : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e root node depth -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (elaborate_step e 0)  -> true
-    | _ when lends_here b e root node depth -> true
-    | _ when lending_in b e root (first_child b node) depth -> true
-    | _ -> lending_in b e root (next_sibling b node) depth
-
-// Whether node is such a request or call.
-let lends_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e root node depth -> match node_is b node tree_apply with
-    | false -> false
-    | true  -> (
-      let head := first_child b node;
-      let mark := match node_is b head tree_name with
-        | true  -> meaning_mark e head
-        | false -> 0;
-      let found := match true with
-        | _ when mark < declared_mark + 1 -> 0
-        | _ when prelude_mark - 1 < mark  -> 0
-        | _                               -> mark - declared_mark;
-      let lends := match true with
-        | _ when found = 0    -> false
-        | _ when found = root -> false
-        | _ when request_word b e (found - 1) = word_lost -> true
-        | _ when opposite (may_be_lost e (declaration_type e (found - 1))) -> false
-        | _ when opposite (declaration_state e (found - 1) = 2)            -> true
-        | _ -> lends_inputs b e root found (depth - 1);
-      match lends with
-        | false -> false
-        | true  -> mentions_local b e (next_sibling b head)
+// A call lends the arguments from the n-th on, and the declaration decl around it lends
+// the callee what it got itself.
+let lend_arguments : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e call argument n -> match argument with
+    | 0 -> 0
+    | _ -> (
+      let (callee, decl) := call;
+      let clauses := declaration_value e (decl - 1) |> unwrapped b;
+      let from    := lent_inputs b e argument (first_child b clauses);
+      let at      := node_start b argument;
+      let _       := match from with
+        | 0 -> 0
+        | _ -> if_lent e (callee, input_set n) follows_lent (decl, from) at;
+      lend_arguments b e call (next_sibling b argument) (n + 1)
     )
 
-// Whether a name in node, its later siblings or below them is a local or an input, or
-// has no mark yet.
-let mentions_local : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (elaborate_step e 0) -> true
-    | _ when node_is b node tree_name -> match meaning_mark e node < declared_mark with
-      | true  -> true
-      | false -> mentions_local b e (next_sibling b node)
-    | _ when mentions_local b e (first_child b node) -> true
-    | _ -> mentions_local b e (next_sibling b node)
+// The inputs that the locals in a node stand for, if their type has room for a loan. A
+// local that no pattern of a clause binds may hold a loan from any input.
+let lent_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node clause -> match find_local b e node with
+    | 0 -> lent_within b e (first_child b node) clause 0
+    | found when loan_free e (binding_type e (found - 1)) -> 0
+    | found -> bound_input b clause (binding_name e (found - 1))
+
+let lent_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node clause set -> match node with
+    | 0 -> set
+    | _ -> unite set (lent_inputs b e node clause) 1
+      |> lent_within b e (next_sibling b node) clause
+
+let bound_input : bytes -> u32 -> u32 -> u32 :=
+  | b clause binder -> match clause with
+    | 0 -> some_input
+    | _ -> (
+      let inputs := first_child b (first_child b clause);
+      let body   := clause_body b clause;
+      let direct := part_with b inputs binder 1;
+      let number := match true with
+        | _ when 0 < direct -> direct
+        | _ when node_with b body tree_match match_of_clauses -> (
+          let subject := first_child b body;
+          let arm     := first_child b (next_sibling b subject);
+          chosen_input b inputs (unwrapped b subject) arm binder
+        )
+        | _                                                   -> 0;
+      match number with
+        | 0 -> bound_input b (next_sibling b clause) binder
+        | _ -> input_set number
+    )
+
+// The parse filter makes one clause of a set whose patterns choose, see arms.lyr. It
+// gives the subject a name for each input that they test, which starts where that input
+// does, and each arm a pattern for each of these names.
+let chosen_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs names arm binder -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let pattern := first_child b (first_child b arm);
+      let (part, first) := match node_is b names tree_tuple with
+        | true  -> (first_child b (unwrapped b pattern), first_child b names)
+        | false -> (pattern, names);
+      match part_with b part binder 1 with
+        | 0 -> chosen_input b inputs names (next_sibling b arm) binder
+        | n -> node_start b (nth_argument b first n) |> input_from b inputs 1
+    )
+
+let input_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern n start -> match explicit_from b pattern with
+    | 0 -> 0
+    | input when node_start b input = start -> n
+    | input -> input_from b (next_sibling b input) (n + 1) start
+
+// Which of the patterns from one on, counted from n, is the node or has it below, or
+// zero.
+let part_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern node n -> match explicit_from b pattern with
+    | 0 -> 0
+    | input when input = node -> n
+    | input when 0 < part_with b (first_child b input) node 1 -> n
+    | input -> part_with b (next_sibling b input) node (n + 1)

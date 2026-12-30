@@ -288,9 +288,9 @@ let lent_through_two_calls := (
   ),
 )
 
-// Pending: lookup calls itself with a text of its own, which ends when the request
-// leaves that call. The checker leaves a call of a function whose check has not ended
-// unsupported where a local is lent.
+// lookup calls itself with a text of its own, which ends when the request leaves that
+// call. The first clause lends the request the key, so the second one may not lend it a
+// local.
 let lent_to_itself := (
   id := "EFF.HANDLE.281",
   source := raw """
@@ -315,10 +315,213 @@ let lent_to_itself := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := region,
     at := (line := 11, text := "(string.view shorter)"),
     message := "The request leaves the scope of shorter.",
+  ),
+)
+
+// The same through a group. wander is checked before anything tells that search lends its
+// key, and the text of wander ends when the request leaves.
+let lent_around_a_group := (
+  id := "EFF.HANDLE.853",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let wander : str -> u32 -> u32 / missing :=
+      | key 0 -> str.len key
+      | _ n   -> (
+        let own : string := "R0077";
+        search (string.view own) (n - 1)
+      )
+
+    let search : str -> u32 -> u32 / missing :=
+      | key 0 -> missing key
+      | key n -> wander key (n - 1)
+
+    let main : () -> u32 :=
+      | () -> with reported
+        wander "R007" 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 11, text := "(string.view own)"),
+    message := "The request leaves the scope of own.",
+  ),
+)
+
+// The control of EFF.HANDLE.281: no request takes the key, so the text of a call may end
+// with it.
+let own_text_stays := (
+  id := "EFF.HANDLE.854",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> u32 -> u32 / missing :=
+      | _ 0 -> missing "deep"
+      | _ n -> (
+        let shorter : string := "R0077";
+        lookup (string.view shorter) (n - 1)
+      )
+
+    let main : () -> u32 :=
+      | () -> with reported
+        lookup "R007" 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "104",
+    native := pass,
+  ),
+)
+
+// Only the first input goes to a request. The second one may be a text of the call.
+let lent_beside_the_key := (
+  id := "EFF.HANDLE.855",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> str -> u32 -> u32 / missing :=
+      | key _    0 -> missing key
+      | key note n -> (
+        let longer : string := "${note}+";
+        lookup key (string.view longer) (n - 1)
+      )
+
+    let main : () -> u32 :=
+      | () -> with reported
+        lookup "R007" "" 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "104",
+    native := pass,
+  ),
+)
+
+// The first input chooses the clause, and the second one is the key. The call lends its
+// text to that one.
+let lent_as_a_later_input := (
+  id := "EFF.HANDLE.856",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : u32 -> str -> u32 / missing :=
+      | 0 key -> missing key
+      | n _   -> (
+        let shorter : string := "R0077";
+        lookup (n - 1) (string.view shorter)
+      )
+
+    let main : () -> u32 :=
+      | () -> with reported
+        lookup 1 "R007"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 11, text := "(n - 1)"),
+    message := "The request leaves the scope of shorter.",
+  ),
+)
+
+// The handler around the call of itself answers before shorter ends.
+let answered_in_each_call := (
+  id := "EFF.HANDLE.857",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> u32 -> u32 / missing :=
+      | key 0 -> missing key
+      | _ n   -> (
+        let shorter : string := "R0077";
+        with reported
+          lookup (string.view shorter) (n - 1)
+      )
+
+    let main : () -> u32 :=
+      | () -> with reported
+        lookup "R007" 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "105",
+    native := pass,
+  ),
+)
+
+// The request takes the length of the text and no loan of it.
+let length_of_own_text := (
+  id := "EFF.HANDLE.858",
+  source := raw """
+    let stop : u32 -> a / stop
+
+    let caught : (() -> u32 / (stop, e)) -> u32 / e :=
+      | (stop n _) -> n + 100
+      | x          -> x
+
+    let lookup : str -> u32 -> u32 / stop :=
+      | key 0 -> stop (str.len key)
+      | _ n   -> (
+        let shorter : string := "R0077";
+        lookup (string.view shorter) (n - 1)
+      )
+
+    let main : () -> u32 :=
+      | () -> with caught
+        lookup "R007" 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "105",
+    native := pass,
   ),
 )

@@ -393,93 +393,96 @@ let may_be_lost : bytes -> u32 -> bool :=
 //
 // In the body of a function of the unit, outside of a clause value and a future, any
 // other loan came in with an input or is of a value of the top level: the caller holds
-// its place, so the request passes there. Each call of a function whose body lends so,
-// see lent_callee in lent_requests.lyr, lends what its arguments bring as a request at
-// the call would. Where the body is not checked yet, as at a call of itself, a sure
-// loan of a local is unsupported, and a call of itself lends nothing that its own
-// requests do not.
+// its place, so the request passes there and the function lends those inputs. A call of
+// a function lends what goes into the inputs that the callee lends as a request at the
+// call would, see lent_requests.lyr.
 let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head base payload made -> (
-    let entry  := operation_entry b e head;
-    let callee := match entry with
-      | 0 -> lent_callee b e (unwrapped b head)
+    let name  := unwrapped b head;
+    let found := match find_local b e name with
+      | 0 -> find_declaration b e name
       | _ -> 0;
-    let asks := match true with
-      | _ when 0 < find_local b e head -> false
-      | _ when 0 < callee              -> true
-      | _                              -> is_lost entry;
+    let word := match found with
+      | 0 -> 0
+      | _ -> request_word b e (found - 1);
+    let callee := match word = word_lost with
+      | true  -> 0
+      | false -> found;
+    let every := (callee, every_input);
     match true with
-      | _ when opposite asks -> made
-      | _ when may_be_lost e made ->
-        unsupported e missing_expression (node_start b head)
+      | _ when found = 0 -> made
+      | _ when opposite (perhaps_lends e callee) -> made
+      | _ when may_be_lost e made -> (
+        let _ := if_lent e every follows_value (0, 0) (node_start b head);
+        made
+      )
       | _ -> (
+        let at    := node_start b payload;
         let floor := newer (scope_floor e) (capture_floor e);
-        let (sure, perhaps) := newest_owners e base 0 0 1;
-        let at      := node_start b payload;
-        let certain := match callee with
-          | 0 -> true
-          | _ -> declaration_state e (callee - 1) = 2;
-        let held := match base < loan_count e with
-          | true  -> true
-          | false -> 0 < lending_name b e payload 0;
+        let _     := lend_locals b e base (callee, floor) head at;
         // The declaration being checked, and how many clause values and futures
         // around the request it checks, see crossing.lyr.
         let decl   := load_word e elaborate_decl_now % raised_loan;
-        let bodies := load_word e crossing_open % 256;
-        let lose   := match floor < sure with
-          | false -> 0
-          | true  -> match true with
-            | _ when opposite certain -> 1
-            | _ when opposite (sure - 1 < binding_count e) -> 2
-            | _                                            -> 3;
-        let _ := match lose with
-          | 1 -> unclear_region e reason_failure_loan at
-          | 2 -> reject_rule e rule_region at
-          | 3 -> (
-            // The operation at head would take a loan of the binding at sure - 1.
-            let index  := sure - 1;
-            let reason := match resolve e (binding_type e index) = prim type_string with
-              | true  -> reason_lost_text
-              | false -> reason_lost_loan;
-            let _ := note_reason e reason (noted_binding e index) head;
-            reject_rule e rule_region at
-          )
-          | _ when opposite held   -> 0
-          | _ when floor < perhaps -> unclear_region e reason_failure_loan at
-          | _ when answered_here b e head callee -> note_answered e base at
-          | _ when 0 < bodies -> unclear_region e reason_failure_loan at
-          | _ when decl = 0   -> unclear_region e reason_failure_loan at
-          | _                 -> 0;
+        let bodies := match decl with
+          | 0 -> 1
+          | _ -> load_word e crossing_open % 256;
+        let _ := match true with
+          | _ when answered_here b e head found -> note_answered e base floor at
+          | _ when bodies = 0 -> lend_arguments b e (callee, decl) payload 1
+          | _ when loan_count e + lent_within b e payload 0 0 < base + 1 -> 0
+          | _ -> if_lent e every reason_failure_loan (0, 0) at;
         made
       )
   )
 
+// The call lends each local of the innermost body, those from floor on, whose loan is
+// in a row from i on.
+let lend_locals :
+  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e i call head at -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let (callee, floor) := call;
+      let flags    := loan_flags e i;
+      let owner    := lent_owner e i;
+      let index    := owner - 1;
+      let doubtful := match lent_again e i with
+        | true  -> true
+        | false -> mask_has flags loan_doubtful;
+      let what := match true with
+        | _ when doubtful -> reason_failure_loan
+        | _ when opposite (index < binding_count e) -> 0
+        | _ when resolve e (binding_type e index) = prim type_string -> reason_lost_text
+        | _ -> reason_lost_loan;
+      let _ := match floor < owner with
+        | false -> 0
+        | true  -> (
+          // The callee would take a loan of the binding at index.
+          let set   := input_set (flags % loan_part / loan_argument);
+          let about := (noted_binding e index, head);
+          if_lent e (callee, set) what about at
+        );
+      lend_locals b e (i + 1) call head at
+    )
+
 // Whether the innermost handler call answers the operation of a request that stands
 // right in the body of its computation, or each operation that never comes back of the
-// row of the callee, see lent_callee. A clause value or a future between them may run
+// row of the callee, see lost_request. A clause value or a future between them may run
 // after the call, under another handler, so the request stands right in it only if
 // neither does.
 let answered_here : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head callee -> (
-    let body  := load_word e elaborate_answered_body;
-    let f     := resolve e (load_word e elaborate_answered_handler);
-    let entry := operation_entry b e head;
-    let comp  := resolve e (type_first e f);
-    let asked := names_of (last_effects e comp);
-    let row   := match callee with
-      | 0 -> 0
-      | _ -> (
-        let called := resolve e (declaration_type e (callee - 1));
-        names_of (last_effects e called)
-      );
+  | b e head found -> (
+    let body   := load_word e elaborate_answered_body;
+    let f      := resolve e (load_word  e elaborate_answered_handler);
+    let comp   := resolve e (type_first e f);
+    let asked  := names_of (last_effects e comp);
+    let called := resolve e (declaration_type e (found - 1));
     match true with
       | _ when body = 0 -> false
       | _ when opposite (type_kind e f = type_arrow) -> false
-      | _ when callee = 0 -> match has_name e asked entry with
-        | true  -> stands_right_in b e body head
-        | false -> false
-      | _ when answers_lost e asked row -> stands_right_in b e body head
-      | _                               -> false
+      | _ when answers_lost e asked (names_of (last_effects e called)) ->
+        stands_right_in b e body head
+      | _                                                              -> false
   )
 
 // Whether the names that a handler answers hold each name from names on that never
@@ -522,15 +525,16 @@ let holds_start : bytes -> u32 -> u32 -> bool :=
 // The handler gets what the request lends and may give it back in its answer, in any
 // part of it, which no type shows. So each loan of a place that a name holds is noted
 // for the answer, see hold_answered in scoped.lyr, and any other loan, or one more
-// than the rows hold, is unsupported.
-let note_answered : bytes -> u32 -> u32 -> u32 :=
-  | e i at -> match i < loan_count e with
+// than the rows hold, is unsupported. lend_locals judges those of the innermost body,
+// from floor on.
+let note_answered : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e i floor at -> match i < loan_count e with
     | false -> 0
     | true  -> (
       let _ := match loan_holder e i with
-        | 0 -> answered_place e i at
-        | _ -> 0;
-      note_answered e (i + 1) at
+        | 0 when lent_owner e i < floor + 1 -> answered_place e i at
+        | _                                 -> 0;
+      note_answered e (i + 1) floor at
     )
 
 let answered_place : bytes -> u32 -> u32 -> u32 :=
@@ -568,7 +572,7 @@ let answer_row : u32 -> u32 :=
 
 // Such an operation is requested where it is named, so no other use of it may take a
 // loan, as let g := stop; or apply stop t does: no request would show it. Nor may a
-// function whose calls lend as such a request does, see lent_callee.
+// function whose calls lend as such a request does, see lent_requests.lyr.
 let lost_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e node declared ty at -> match true with
     | _ when node = load_word e proof_head -> 0
@@ -576,8 +580,7 @@ let lost_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> unsupported e missing_expression at
       | false -> 0
     | _ when opposite (may_be_lost e ty) -> 0
-    | _ when 0 < lent_callee b e node    -> unsupported e missing_expression at
-    | _                                  -> 0
+    | _ -> if_lent e (declared, every_input) follows_value (0, 0) at
 
 // Whether a function has an input whose type has room for a loan.
 let input_lends : bytes -> u32 -> bool :=
