@@ -65,8 +65,12 @@ All peers finish publishing before any read and finish reading before a
 slot is reused. No barrier depends on an arbitrary user branch, and no
 operation needs synchronization across workgroups.
 
-- [Exchange](collectives.lyr) reads lane `lane XOR mask` in the same group
-  and row. A missing peer reads as zero.
+- [Exchange](collectives.lyr) reads the input at column `x XOR mask`.
+  Since the mask is below 64, the group number stays the same. Apply
+  XOR before adding the row offset, even when rows are unaligned. In
+  a partial group the peer may be absent even if the destination
+  exists. Such a lane writes zero. The checked identity and disjoint
+  bindings allow the load to bypass shared storage and barriers.
 - One group owns a whole row for ordinary sums and inclusive scans. A sum accumulates
   every 64th element per lane and combines partials at decreasing XOR
   distances down to 1. Only lane zero writes the result. A scan combines successively

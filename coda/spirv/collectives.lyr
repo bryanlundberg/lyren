@@ -20,15 +20,22 @@ let env.package.spirv.offload
 
 let env.package.spirv.schedule
 
-// Read a peer in the same row and group. A missing peer gives zero.
+// The mask is below 64, so XOR leaves the group index unchanged.
+// The input is an identity map over a separate, read-only binding.
+// Fetch the peer directly and test its position within the row.
 let {pub} exchange : bytes -> u32 :=
   | b -> (
-    let valid := less b index (lit b (plan.a b));
-    let at    := add b index (multiply b (row b) (lit b (plan.a b)));
-    let _     := share b left_tile (lane b) (padded b 0 at valid);
-    let _     := synchronize b;
-    let other := flip b (lane b) (lit b (plan.c b));
-    write_if b 1 at valid (shared b left_tile other)
+    let n     := lit b (plan.a b);
+    let start := multiply b (row b) n;
+    let other := flip b index (lit b (plan.c b));
+    let src   := add b start other;
+    let dst   := add b start index;
+    match plan.a b % width with
+      | 0 -> store_at b 1 dst (read_at b 0 src)
+      | _ -> (
+        let value := padded b 0 src (less b other n);
+        write_if b 1 dst (less b index n) value
+      )
   )
 
 // Wide integer trees keep their ordinary width unless the host specializes
