@@ -193,6 +193,17 @@ let {pub} extract : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     word b (on_two (op + 65536 * r + 1024 * (r + n - 1)) d x) to
   )
 
+// `ubfiz wd, wx, #shift, #n` puts the low n bits above shift zeros.
+let {pub} place_low : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d x shift n to -> (
+    let op := 1392508928 + 65536 * ((32 - shift) % 32) + 1024 * (n - 1);
+    word b (on_two op d x) to
+  )
+
+// `sbfm wd, wx, #0, #(n-1)` extends a byte or halfword into an i32.
+let {pub} sign_low : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d x n to -> word b (on_two (318767104 + 1024 * (n - 1)) d x) to
+
 // `and d, x, #m` where m has n ones, from 1 to one less than the width.
 let {pub} keep_bits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x n to -> (
@@ -266,10 +277,10 @@ let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 4294967295 when 4294901759 < low ->
       word b (on_two 2457862144 d (4294967295 - low)) to
     | _ ->
-      word b (on_two 3531603968 d (low % 65536)) to
-        |> insert b d 1 (low  / 65536)
-        |> insert b d 2 (high % 65536)
-        |> insert b d 3 (high / 65536)
+      insert b d to 0 (low % 65536) to
+        |> insert b d to 1 (low  / 65536)
+        |> insert b d to 2 (high % 65536)
+        |> insert b d to 3 (high / 65536)
 
 // How many instructions that takes.
 let {pub} price : u32 -> u32 -> u32 :=
@@ -279,7 +290,8 @@ let {pub} price : u32 -> u32 -> u32 :=
       | _ when 4294901759 < low -> 1
       | _                       -> 2
     | 4294967295 when 4294901759 < low -> 1
-    | _ -> 1 + one_for (low / 65536) + one_for (high % 65536) + one_for (high / 65536)
+    | _ -> one_for (low % 65536) + one_for (low / 65536)
+      + one_for (high % 65536) + one_for (high / 65536)
 
 let one_for : u32 -> u32 :=
   | quarter -> match quarter with
@@ -296,11 +308,17 @@ let short : bytes -> u32 -> u32 -> u32 -> u32 :=
         word b (on_two 1384120320 d (n % 65536)) to
           |> word b (on_two 1923088384 d (n / 65536))
 
-// `movk d, #n, lsl #16` and so on for a quarter from 1 to 3.
-let insert : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b d quarter n to -> match n with
+// Start with movz at the first nonzero quarter. Further movk
+// instructions preserve exactly the quarters written so far.
+let insert : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d start quarter n to -> match n with
     | 0 -> to
-    | _ -> word b (on_two (4068474880 + 2097152 * quarter) d n) to
+    | _ -> (
+      let op := match start = to with
+        | true  -> 3531603968
+        | false -> 4068474880;
+      word b (on_two (op + 2097152 * quarter) d n) to
+    )
 
 // `ldr d, [x, #8 * k]` and `str`. A half is an i32 at `[x, #4 * k]`.
 let {pub} load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

@@ -1,0 +1,182 @@
+// A unary i32 leaf can depend on just the bottom few input bits.
+// Try every possible index with the graph's word arithmetic. Keep
+// the answers in two registers if one common extension recovers
+// every result. No data section or extra memory access is needed.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.analyses
+
+let env.package.graph.cells.(load, load4, store, store4)
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.places
+
+let env.package.graph.number
+
+let env.package.graph.words
+
+let env.package.arch.encoder
+
+// Before instruction selection rewrites the graph in place, use
+// 128 word slots to evaluate a candidate. Reserve twenty bytes per
+// export in order, for its format and two packed constants. The
+// machine passes leave this analysis scratch intact through emission.
+let slot : u32 -> u32 :=
+  | v -> analyses.scratch + 4 * v
+
+let first := analyses.scratch + 512
+
+let room  := (places.starts - first) / 20
+
+let row : u32 -> u32 :=
+  | k -> first + 20 * k
+
+let {pub} prepare : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ when k = room  -> 0
+    | _ -> (
+      let f := names.exported b k |> names.code b;
+      let p := row k;
+      let _ := store4 b p (inspect b f (p + 4));
+      prepare b (k + 1) count
+    )
+
+// Require one block, one i32 input and one i32 result. The first
+// two definitions must be a literal and its AND with the input in
+// either order. No later operand may name the original input.
+let inspect : bytes -> u32 -> u32 -> u32 :=
+  | b f table -> (
+    let list := code.inputs     b f;
+    let at   := code.after_list b list;
+    match true with
+      | _ when number.misses (load4 b (code.results b f) = 1) -> 0
+      | _ when number.misses (load b (code.blocks b f) = 1)   -> 0
+      | _ when number.misses (load4 b list = 1)               -> 0
+      | _ when 0 < load b at -> 0
+      | _ when number.misses (load b (at + 6) = 8) -> 0
+      | _ -> match load4 b (at + 8) with
+        | 1     -> masked b at table
+        | 65536 -> masked b at table
+        | _     -> 0
+  )
+
+let masked : bytes -> u32 -> u32 -> u32 :=
+  | b at table -> (
+    let mask := load4 b (at + 2);
+    let _    := store4 b (slot 1) mask;
+    match mask with
+      | 3  -> collect b (at + 12) 2 0 0 table
+      | 7  -> collect b (at + 12) 3 0 0 table
+      | 15 -> collect b (at + 12) 4 0 0 table
+      | _  -> 0
+  )
+
+// The verifier ensures operands precede their uses. Only literal
+// words and total i32 operations are allowed. Zero means failure,
+// since even a return of the unmasked argument must be rejected.
+let result : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match load b at with
+    | 22             -> load b (at + 4)
+    | _ when v = 128 -> 0
+    | 0 -> (
+      let _ := store4 b (slot v) (load4 b (at + 2));
+      result b (at + 6) (v + 1)
+    )
+    | op when op - 4 < 4 -> 0
+    | op when 13 < op    -> 0
+    | op -> (
+      let x := load b (at + 2);
+      let y := load b (at + 4);
+      match x * y with
+        | 0 -> 0
+        | _ -> (
+          let a := load4 b (slot x);
+          let c := load4 b (slot y);
+          let (_, z, _) := number.pair op 0 a 0 c 0;
+          let _ := store4 b (slot v) z;
+          result b (at + 6) (v + 1)
+        )
+    )
+
+// Mode zero still permits either extension. An unsigned high half
+// requires zero extension (1), a negative value sign extension (2).
+// A mixture or any wider value needs the ordinary entry.
+let fit : u32 -> u32 -> u32 -> u32 :=
+  | mode n size -> match true with
+    | _ when n < size / 2 -> mode
+    | _ when n < size     -> match mode with
+      | 2 -> 3
+      | _ -> 1
+    | _ when n + size / 2 < size -> match mode with
+      | 1 -> 3
+      | _ -> 2
+    | _                          -> 3
+
+let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at bits i mode table -> match true with
+    | _ when mode = 3              -> 0
+    | _ when i = number.power bits -> bits + 8 * mode
+    | _ -> (
+      let _ := store4 b (slot 2) i;
+      match result b at 3 with
+        | 0 -> 0
+        | v -> (
+          let n    := load4 b (slot v);
+          let next := match bits with
+            | 2 -> (
+              let _ := store4 b (table + 4 * i) n;
+              mode
+            )
+            | 3 -> (
+              let _ := store b (table + 2 * i) (n % 65536);
+              fit mode n 65536
+            )
+            | _ -> (
+              let _ := put (b, table + i, n % 256);
+              fit mode n 256
+            );
+          collect b at bits (i + 1) next table
+        )
+    )
+
+// Compare the actual number of instruction bytes, including the
+// literal moves. A unary direct entry adds six instructions to its
+// body. A lookup uses nine plus the moves for the two constants.
+let {pub} entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k body to -> match true with
+    | _ when number.misses (k < room) -> 0
+    | _ -> match load4 b (row k) with
+      | 0 -> 0
+      | format -> (
+        let p := row k + 4;
+        let x := encoder.price (load4 b p) (load4 b (p + 4));
+        let y := encoder.price (load4 b (p + 8)) (load4 b (p + 12));
+        match 4 * (9 + x + y) < body + 24 with
+          | false -> 0
+          | true  -> emit b p (format % 8) (format / 8) to
+      )
+
+// Scale the index to a bit offset. Its bit 6 chooses the register,
+// and the variable shift uses only bits 0..5. Write w8 to clear
+// the upper word, including when the i32 result is negative.
+let emit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table bits mode to -> (
+    let width := number.power (7 - bits);
+    let at    := encoder.load_half b 8 0 0 to
+      |> encoder.place_low b 8 8 (7 - bits) bits
+      |> encoder.compare_number b 0 8 64
+      |> encoder.literal b 9 (load4 b table) (load4 b (table + 4))
+      |> encoder.literal b 10 (load4 b (table + 8)) (load4 b (table + 12))
+      |> encoder.choose b 9 9 10 encoder.below
+      |> encoder.operation b words.shr_u 1 8 9 8;
+    let end := match true with
+      | _ when width = 32 -> encoder.lower_half b 8 8 at
+      | _ when mode = 2   -> encoder.sign_low b 8 8 width at
+      | _                 -> encoder.keep_bits b 0 8 8 width at;
+    encoder.store b 8 1 0 end |> encoder.literal b 0 0 0 |> encoder.return b
+  )

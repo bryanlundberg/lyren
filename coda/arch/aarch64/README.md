@@ -34,7 +34,7 @@ Division by zero traps in Coda and gives zero here, so the code checks the
 divisor unless it is a nonzero literal. An operation without a use has no
 code, except for that test.
 
-A number of 64 bits can take four instructions, one for each quarter. From three on,
+A 64-bit literal can start with `movz` at any nonzero quarter. From three moves on,
 `ldr` reads it from [behind the function](behind.lyr) instead, where each number stands
 once. That takes one instruction and needs no register before the use, so it also serves
 a function with calls. `ldr` gets 1 MiB far, so a function with more than 65,536 bytes
@@ -218,9 +218,9 @@ An exported function has an [entry](entry.lyr) with the type
 The ordinary entry keeps x29 on its frame so a trap can reset the stack.
 It saves each pair of x19 to x28 changed by the module. A program saves all pairs.
 For [integer leaves](../../../tests/compiler/coda/machine/README.md#direct-entries)
-the entry can hold the result pointer in x16 and copy up to six register operations.
-When every export qualifies with a limit of 64, [exports.lyr](exports.lyr)
-can keep just the entries. No internal function or shared exit is reachable.
+the entry can use x16 and copy up to six operations, or up to 64 when
+[exports.lyr](exports.lyr) can keep only entries. A masked i32 input can
+use a smaller [lookup in two registers](lookups.lyr).
 
 ## Object file
 

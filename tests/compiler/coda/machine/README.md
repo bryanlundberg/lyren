@@ -364,6 +364,32 @@ entry. The eight operations of `pairs` must run in the public entry.
 Overwriting the first word before the move must break `pairs` and leave
 the mixed module above intact.
 
+### Masked inputs
+
+[table_entries](../graph/modules/table_entries.coda) checks a
+[lookup](../../../../coda/arch/aarch64/lookups.lyr) in two registers.
+The graph must begin with a literal mask and an AND with its sole i32
+input. Evaluate all 4, 8 or 16 indices with the same word operations
+as the interpreter, before instruction selection rewrites operands.
+The answers have 32, 16 or 8 bits each. A single choice of zero or
+sign extension must reproduce all of them. A variable right shift
+uses the low six bits of the scaled index, and bit six selects the
+register. Emit only if the entry is smaller, counting literal moves.
+
+The shared scratch holds 128 word slots and a format and two constants
+per export. Only the first 127 exports fit. Later exports, larger
+functions, effects and uses of the original input keep the usual path.
+
+* `steps` returns C(n+4,5) for n = x & 7, from five nested sums.
+* Write P(n) = n + n² + … + n⁸. The word table holds 65537 P(x & 3).
+  The signed byte table holds (P(x & 15) mod 256) − 128.
+* `mixed` gives −1 at zero and 253 at two. Neither extension works
+  for both. In `raw`, 7 and −1 differ by the contribution of bit 31.
+
+The [entry edits](entries.txt) break ordinary inline copies. Only
+`mixed` and `raw` should then fail. The [object calls](objects.txt)
+also check that negative i32 values have a zero upper word.
+
 ## Wrong lowerers
 
 Each line of [wrong.txt](wrong.txt) puts a mistake into the lowerer and runs a
