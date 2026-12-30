@@ -281,12 +281,22 @@ let choose : bytes -> u32 -> u32 -> u32 -> u32 -> wishes.trait -> u32 :=
 // second one does the same where the two can change sides.
 let wished : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v at kind -> (
-    let wish := wishes.of b v;
+    let wish := wishes.of b v |> unless_contested b v;
     match at * changes_first 0 with
       | 0 -> wish
       | _ when is_free b kind wish -> wish
       | _                          -> of_operand b at kind
   )
+
+// An input of a function or of a block lives through the loop that it starts. It would stay
+// in a register that a product takes, so it gives up the wish for that register and has one
+// move at the start instead of a slot around each product.
+let unless_contested : bytes -> u32 -> u32 -> u32 :=
+  | b v wish -> match is_contested b wish with
+    | false -> wish
+    | true  -> match get4 (b, tables.definitions + 4 * v) with
+      | 0 -> 0
+      | _ -> wish
 
 let changes_first : u32 -> u32 :=
   | _ -> match bank.changes_first with
@@ -581,12 +591,39 @@ let is_free_double : bytes -> u32 -> bool :=
       | 1 -> false
       | _ -> true
 
-// The upper registers first, since inputs and results use the lower ones.
+// The upper registers first, since inputs and results use the lower ones. Those that a
+// product or a quotient takes come after the registers that a call leaves alone, if the
+// function makes one, since a value would go to a slot and back around each of them.
 let free_down : bytes -> u32 -> u32 :=
   | b spot -> match spot with
-    | 0 -> free_up b bank.first_kept
+    | 0 -> match free_kept b bank.first_kept with
+      | 0 -> match free_contested b 1 with
+        | 0 -> free_up b bank.first_kept
+        | s -> s
+      | s -> s
     | _ when get (b, tables.taken + spot) = 1 -> free_down b (spot - 1)
+    | _ when is_contested b spot              -> free_down b (spot - 1)
     | _                                       -> spot
+
+let is_contested : bytes -> u32 -> bool :=
+  | b spot -> match bank.is_taken_by_products spot with
+    | false -> false
+    | true  -> cells.load b tables.products = 1
+
+// The first free register of those that a call leaves alone, or 0.
+let free_kept : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when last_kept b < spot               -> 0
+    | _ when get (b, tables.taken + spot) = 1 -> free_kept b (spot + 1)
+    | _                                       -> spot
+
+// The first free register that was left out, or 0.
+let free_contested : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when bank.last_free < spot            -> 0
+    | _ when get (b, tables.taken + spot) = 1 -> free_contested b (spot + 1)
+    | _ when is_contested b spot              -> spot
+    | _                                       -> free_contested b (spot + 1)
 
 let free_up : bytes -> u32 -> u32 :=
   | b spot -> match spot with

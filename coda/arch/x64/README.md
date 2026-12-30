@@ -112,6 +112,8 @@ shift by a value needs cl. A division and `mul_high_u` need rax and rdx.
 [products.lyr](products.lyr) tracks which values live in rax, rcx and rdx across each
 block so those operations only put a register aside when its value outlives them, and
 fuses an adjacent 64-bit `mul` and `mul_high_u` on the same operands into one `mul`.
+A function with one of these gives rax and rdx to other values last, see
+[the choice of spots](../../machine/README.md#how-a-spot-is-chosen).
 
 A word divided by a literal needs neither. The upper half of a product of 64 bits is
 [the quotient](quotients.lyr), and the rest is what so many times the literal leaves of
