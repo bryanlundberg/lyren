@@ -186,6 +186,52 @@ On Apple M4 Max, `DP matmul 1 1 262144 times` took 512 → 162 µs and
 410 → 692 µs. Both keep the square schedule. The choice is a static
 heuristic. Check other devices before changing it.
 
+### Shallow integer products
+
+When both output axes exceed four, consider a strip for k ≤ 4 and at
+least 262,144 output words. The lane can expand the entire dot product
+without shared tiles or barriers. Use adjacent columns (`matrix-1x64`)
+when n > 8 and the launch height m fits 65,535. For n ≤ 8 use adjacent
+rows (`matrix-64x1`). Keep the 8 × 8 square if the strip needs more
+workgroups after rounding, or if either limit fails. Shorter outputs can
+lose even when the group counts tie. On one M2 Max, a forced row strip
+for 257 × 4 × 63 took 199.5 µs against 193 µs for the square over 96 pairs.
+
+Compare the dispatch with the standalone square on the same Vulkan
+device. Start in the Bash session from [the host guide](../../lyren/std/shader/teams.md#prepare-the-shaders).
+The [replay](../../tests/compiler/coda/spirv/matrix.c) uses trusted
+shaders and dimensions in m, k, n order. It updates one input and the
+affected row of an independent wrapping CPU product on each round.
+It checks both inputs and every output, including partial tiles.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
+  tests/compiler/coda/spirv/matrix.c $(pkg-config --libs vulkan) -o "$D/matrix"
+while read -r m k n; do
+  for req in KP DP; do
+    { echo "$req matmul $m $k $n times"; cat "$D/ops.cw"; } |
+      "$D/compile_spirv" > "$D/$req.bin"
+  done
+  spirv-val --target-env vulkan1.1 "$D/KP.bin"
+  tail -c +65 "$D/DP.bin" | spirv-val --target-env vulkan1.1 -
+  "$D/matrix" "$m" "$k" "$n" "$D/KP.bin" "$D/DP.bin"
+done > "$D/products.csv" <<'SHAPES'
+1024 4 1024
+4095 3 127
+65536 2 5
+513 4 511
+512 5 512
+SHAPES
+```
+
+The CSV gives m, k, n, round, square nanoseconds and dispatch nanoseconds.
+Both schedules warm up six times. The next 32 pairs alternate order.
+Times include copies and the queue wait, excluding reference arithmetic
+and comparison. For 1024 × 4 × 1024 the medians were 525 and 494 µs on
+one M2 Max via MoltenVK, and 47,563.5 and 3,430.5 µs on SwiftShader.
+The last two cases keep the square and compare it with itself. No driver
+timing is required for correctness.
+
 ## Recognizing a loop
 
 `AP auto n 1 1 name` checks a permitted export and reports the schedule

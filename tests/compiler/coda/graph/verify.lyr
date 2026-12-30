@@ -381,10 +381,11 @@ let check_trace : bytes -> bytes -> bytes -> bytes -> u32 :=
     let bytes  := shader_bytes dir input;
     let prefix := part line 2;
     let offset := match true with
-      | _ when starts_with prefix "TP" -> typed_header bytes
-      | _ when starts_with prefix "DG" -> grid_header (part line 0) bytes
-      | _ when starts_with prefix "D"  -> dispatch_header bytes
-      | _                              -> 0;
+      | _ when starts_with prefix "TP"         -> typed_header bytes
+      | _ when starts_with prefix "DP matmul " -> matrix_header (part line 0) bytes
+      | _ when starts_with prefix "DG"         -> grid_header (part line 0) bytes
+      | _ when starts_with prefix "D"          -> dispatch_header bytes
+      | _                                      -> 0;
     let _     := require (get4 (bytes, offset) = 119734787) "SPIR-V magic";
     let trace := shader_ops bytes (offset + 20) tag;
     let _     := require (same trace (part line 3)) trace;
@@ -408,6 +409,33 @@ let check_math : bytes -> bytes -> bytes -> u32 :=
     let header    := append_bytes "\"" (append_bytes name "\"#");
     let data      := append_bytes size_word (append_bytes binary rows);
     observe dir (append_bytes dir tool) (append_bytes header data) 0 (alloc 0)
+  )
+
+// These products exceed the workgroup model's small storage regions.
+// Check the complete dispatch and the unrolled strip instruction trace.
+let matrix_header : bytes -> bytes -> u32 :=
+  | name bytes -> (
+    let (x, y, left, right, out) := match same name "shallow_row" with
+      | true  -> (1024, 1024, 4096, 4096, 1048576)
+      | false -> (
+        let _ := require (same name "shallow_column") name;
+        (65536, 5, 131072, 10, 327680)
+      );
+    let header := alloc 64;
+    let _      := put4 (header, 0,  844121932); // LGP2
+    let _      := put4 (header, 4,  x);
+    let _      := put4 (header, 8,  y);
+    let _      := put4 (header, 12, 1);
+    let _      := put4 (header, 16, 3);
+    let _      := put4 (header, 20, 1);
+    let _      := put4 (header, 32, left);
+    let _      := put4 (header, 36, right);
+    let _      := put4 (header, 40, out);
+    let _      := put4 (header, 48, 1);
+    let _      := put4 (header, 52, 1);
+    let _      := put4 (header, 56, 2);
+    let _      := require (starts_with bytes header) "matrix dispatch";
+    64
   )
 
 let dispatch_header : bytes -> u32 :=
