@@ -374,10 +374,20 @@ the body's cleanup under the handler, then drops the inputs and pending
 work before a sibling's result becomes visible. See
 [EFF.HANDLE.859–866](../.x/tests/effects/handlers/meetings.lyr).
 
+An answer can itself pause. The clause owns the inputs until it returns
+their replacements. Each turn, including cancellation, uses the handlers,
+provider and task scope around the answering handler. A nested `with alloc`
+keeps its own arena for the body and its cleanup. Once the body returns,
+a pause in the work after `k` keeps the active call and the older work
+separate. Cancellation unwinds that call before discarding the rest.
+See [EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr).
+
 A turn is `unsupported` elsewhere:
 
-- in other arguments, in a guard, in an index or traced write, in a clause
-  answering a request or in the work after `k`,
+- in other arguments, in a guard, in an index or traced write, or during
+  synchronous destruction or a deferred descriptor close,
+- when a child would suspend holding [an enclosing handler's
+  inputs](../elaborate/handlers.md#turns-of-a-clause),
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 

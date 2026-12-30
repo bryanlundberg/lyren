@@ -30,28 +30,48 @@ let scheduled_future : bytes -> bytes -> u32 -> u32 -> u32 :=
       let known := known_future g b ty at;
       let _     := match generation_failed g with
         | true  -> 0
-        | false -> mark_task_body g (future_index g b known at);
+        | false -> (
+          let _ := mark_scheduling g (load_word g 92 - 1) 2;
+          mark_task_body g (future_index g b known at)
+        );
       known
     )
 
 let task_body : bytes -> u32 -> bool :=
-  | g index -> get (g, generate_arena_size + 2792 + index) = 1
+  | g index -> mask_has (get (g, generate_arena_size + 2792 + index)) 1
 
 let mark_task_body : bytes -> u32 -> u32 :=
-  | g index -> match task_body g index with
-    | true  -> 0
-    | false -> (
-      let _ := put (g, generate_arena_size + 2792 + index, 1);
-      1
-    )
+  | g index -> mark_scheduling g index 1
+
+// Bit 1 follows calls down from a scheduled child. Bit 2 follows
+// calls up from a function that schedules children of its own.
+let schedules_children : bytes -> u32 -> bool :=
+  | g index -> mask_has (get (g, generate_arena_size + 2792 + index)) 2
+
+let mark_scheduling : bytes -> u32 -> u32 -> u32 :=
+  | g index bit -> (
+    let at    := generate_arena_size + 2792 + index;
+    let flags := get (g, at);
+    match mask_has flags bit with
+      | true  -> 0
+      | false -> (
+        let _ := put (g, at, flags + bit);
+        1
+      )
+  )
 
 // Calling from a scope body also gives the callee a parent queue.
 // Further calls inherit that parent even across ordinary helpers.
 let spread_task : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g caller callee called -> match true with
-    | _ when mask_has called called_within -> mark_task_body g callee
-    | _ when task_body g caller            -> mark_task_body g callee
-    | _                                    -> 0
+  | g caller callee called -> (
+    let down := match true with
+      | _ when mask_has called called_within -> mark_task_body g callee
+      | _ when task_body g caller            -> mark_task_body g callee
+      | _                                    -> 0;
+    match schedules_children g callee with
+      | true  -> down + mark_scheduling g caller 2
+      | false -> down
+  )
 
 let nested_pause : bytes -> u32 -> u32 :=
   | g index -> match true with

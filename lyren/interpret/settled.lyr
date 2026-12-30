@@ -16,19 +16,33 @@ let settle_value : bytes -> bytes -> u32 -> u32 -> u32 :=
     let around := load_word v run_settled;
     let list   := new_value v value_answers 0 0 0 at;
     let _      := store_word v run_settled list;
-    let _      := hand_open v (open_node v node) body;
+    let open   := open_node v node;
+    let _      := hand_open v open body;
     let value  := match run_halted v with
       | true  -> 0
       | false -> evaluate b v body take_consume;
     let _ := store_word v run_settled around;
     match paused v value with
       | true  -> pause_step v step_settled list value at
-      | false -> take_waiting b v list value false at
+      | false -> take_waiting b v list value open false at
+  )
+
+// The active function already left the list. It owns the value until
+// it returns, and cancellation must release it before the older work.
+let continue_waiting : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b v pause cancelled at -> (
+    let child := value_third v pause;
+    let value := match cancelled with
+      | true  -> drop_pause b v child at
+      | false -> resume_pause b v child at;
+    match paused v value with
+      | true  -> wait_again v pause value
+      | false -> take_waiting b v (value_first v pause) value in_open cancelled at
   )
 
 // A run that ends drops the functions in the order in which they would have run.
-let take_waiting : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b v list value cancelled at -> (
+let take_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v list value open cancelled at -> (
     let first := match list with
       | 0 -> 0
       | _ -> value_first v list;
@@ -40,8 +54,13 @@ let take_waiting : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
         let next    := match true with
           | _ when cancelled    -> drop_value b v waiting at
           | _ when run_halted v -> drop_value b v waiting at
-          | _                   -> call_waiting b v waiting value at;
-        take_waiting b v list next cancelled at
+          | _ -> (
+            let _ := hand_open v open in_open;
+            call_waiting b v waiting value at
+          );
+        match paused v next with
+          | true  -> pause_step v step_waiting list next at
+          | false -> take_waiting b v list next open cancelled at
       )
   )
 

@@ -245,3 +245,377 @@ let kept_value := (
     native := pass,
   ),
 )
+
+// Each request returns the next state only after the clause resumes.
+let suspended_answer := (
+  id := "EFF.HANDLE.867",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : u32 -> (() -> u32 / (ask, e)) -> (u32, u32) / (async, e) :=
+      | s (ask n k) -> (
+        give_turn ();
+        k (s + 1) (n + s)
+      )
+      | s x -> (x, s)
+
+    let work :=
+      | (n : u32) -> with give n
+        let x := ask n
+        let y := ask (n + 1)
+        x + y
+
+    let main :=
+      | () -> (join (future (work 1), future (work 3))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((6, 3), (14, 5))",
+    native := pass,
+  ),
+)
+
+// A resumed clause still asks outside its handler. The body asks inside.
+let answer_outside := (
+  id := "EFF.HANDLE.868",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let get : () -> u32 / get
+
+    let read : u32 -> (() -> a / (get, e)) -> a / e :=
+      | n -> (
+        | (get () k) -> k n
+        | x          -> x
+      )
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, get, e) :=
+      | (ask n k) -> (
+        give_turn ();
+        give_turn ();
+        k (n + get ())
+      )
+      | x -> x
+
+    let work :=
+      | (n : u32) -> with read n
+        with give
+          with read 9
+            let x := ask 3
+            x + get ()
+
+    let main :=
+      | () -> (join (future (work 1), future (work 3))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(13, 15)",
+    native := pass,
+  ),
+)
+
+// Both waiting functions pause. The newest still finishes first.
+let suspended_work := (
+  id := "EFF.HANDLE.869",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, e) :=
+      | (ask n k) -> (
+        let x := k n;
+        give_turn ();
+        x * 10 + n
+      )
+      | x -> x
+
+    let work :=
+      | (n : u32) -> with give
+        let x := ask n
+        let y := ask (n + 1)
+        x + y
+
+    let main :=
+      | () -> (join (future (work 1), future (work 3))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(321, 743)",
+    native := pass,
+  ),
+)
+
+// Cancellation stops the active function and discards its older sibling.
+let cancelled_work := (
+  id := "EFF.HANDLE.870",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, log, e) :=
+      | (ask n k) -> (
+        let x := k n;
+        log "start ${n}";
+        give_turn ();
+        log "never";
+        x * 10 + n
+      )
+      | x -> x
+
+    let work :=
+      | (n : u32) -> with give
+        let x := ask n
+        x + ask (n + 1)
+
+    let main :=
+      | () -> (
+        let r := (race (future (work 1), future (u32 5))).await;
+        log "won ${r}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start 2", "won 5"),
+    native := pass,
+  ),
+)
+
+// The clause owns the box while it waits. Cancelling it destroys the box once.
+let cancelled_answer := (
+  id := "EFF.HANDLE.871",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let tick : () -> () / tick
+
+    let keep : box u32 -> (() -> a / (tick, e)) -> (a, box u32) / (async, log, e) :=
+      | s (tick () k) ->
+        log "start"
+        give_turn ()
+        log "never"
+        k s ()
+      | s x -> (x, s)
+
+    let work :=
+      | () ->
+        let s := box (u32 3)
+        let (n, _) := with keep s
+          tick ()
+          u32 1
+        n
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (u32 2))
+        let n := (race (future (work ()), t)).await
+        log "won ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "won 2"),
+    drops := ("keep",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The first future pauses only through a dynamically selected clause.
+// Its cancellation must leave the stateless handler available to the parent.
+let race_during_answer := (
+  id := "EFF.HANDLE.872",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, e) :=
+      | (ask n k) -> (
+        give_turn ();
+        k (n + 2)
+      )
+      | x -> x
+
+    let main :=
+      | () -> with give
+        let n := (race (future (ask 3), future (u32 2))).await
+        n + ask 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "8",
+    native := pass,
+  ),
+)
+
+// The clause allocates on the heap. The body returns to its empty arena.
+let providers_after_turn := (
+  id := "EFF.HANDLE.873",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let settle : result u32 oom -> u32 :=
+      | ok n  -> n
+      | err _ -> 100
+
+    let measure : u32 -> u32 / alloc :=
+      | n -> with attempt (
+        let kept := box n;
+        n + 1
+      ) |> settle
+
+    let give : (() -> a / (ask, e)) -> a / (async, alloc, e) :=
+      | (ask n k) -> (
+        give_turn ();
+        k (measure n)
+      )
+      | x -> x
+
+    let work :=
+      | () -> with give
+        let b := arena 0
+        with alloc b
+          let n := ask 4
+          (n, measure 7)
+
+    let main :=
+      | () -> (join (future (work ()), future (u32 2))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((5, 100), 2)",
+    drops := ("measure",),
+    destroys := ("box",),
+    native := pass,
+  ),
+)
+
+// Each request crosses a turn before k and two more after it.
+let both_sides := (
+  id := "EFF.HANDLE.874",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, e) :=
+      | (ask n k) -> (
+        give_turn ();
+        let x := k n;
+        give_turn ();
+        give_turn ();
+        x * 10 + n
+      )
+      | x -> x
+
+    let work :=
+      | (n : u32) -> with give
+        let x := ask n
+        let y := ask (n + 1)
+        x + y
+
+    let main :=
+      | () -> (join (future (work 1), future (work 3))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(321, 743)",
+    native := pass,
+  ),
+)
+
+// On success the resumed clause returns ownership to the handler.
+let returned_input := (
+  id := "EFF.HANDLE.875",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let tick : () -> () / tick
+
+    let keep : box u32 -> (() -> a / (tick, e)) -> (a, box u32) / (async, e) :=
+      | s (tick () k) ->
+        give_turn ()
+        k s ()
+      | s x -> (x, s)
+
+    let work :=
+      | () ->
+        let s := box (u32 3)
+        let (n, box x) := with keep s
+          tick ()
+          u32 1
+        n + x
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (u32 2))
+        (join (future (work ()), t)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(4, 2)",
+    drops := ("work",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Cancellation releases the body's buffer before closing its allocation arena.
+let cancelled_body_provider := (
+  id := "EFF.HANDLE.876",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : () -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, e) :=
+      | (ask () k) -> (
+        give_turn ();
+        k 1
+      )
+      | x -> x
+
+    let work :=
+      | () -> with give
+        let small := arena 1
+        with alloc small
+          let owned : vec u32 := mut (vec.empty ())
+          vec.push (u32 4) owned
+          log "start"
+          let x := ask ()
+          x + vec.len owned
+
+    let main :=
+      | () ->
+        let n := (race (future (work ()), future (u32 7))).await
+        log "won ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "won 7"),
+    drops := ("give",),
+    destroys := ("vec",),
+    native := pass,
+    buffers := "small+[1] small-[1]",
+    heap := "0",
+  ),
+)

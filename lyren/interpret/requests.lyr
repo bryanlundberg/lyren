@@ -46,7 +46,7 @@ let evaluate_asking : bytes -> bytes -> u32 -> u32 :=
     let word := first_child b node;
     let at   := node_start b node;
     match asking_word b node with
-      | 240 -> request_answer b v word at
+      | 240 -> request_answer b v node at
       | 241 -> leave_request b v word at
       | 248 -> set_aside b v word at
       | 249 -> settle_value b v node at
@@ -66,7 +66,12 @@ let answer_requests : bytes -> bytes -> u32 -> u32 -> u32 :=
     let tasks := load_word v run_open_tasks;
     let sets  := load_word v run_settled;
     let _     := new_value v value_answers held (load_word v 72) tasks at;
-    let _     := new_value v value_answers (load_word v 40) sets 0 at;
+    // While a clause owns the inputs, the empty slot alone cannot say
+    // whether its answer will have replacements.
+    let state := match held with
+      | 0 -> 0
+      | _ -> 1;
+    let _ := new_value v value_answers (load_word v 40) sets state at;
     match run_halted v with
       | true  -> 0
       | false -> (
@@ -91,7 +96,7 @@ let resume_handled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := store_word v slot outer;
     match true with
       | _ when paused v value     -> wait_again v pause value
-      | _ when slot = run_settled -> take_waiting b v frame value false at
+      | _ when slot = run_settled -> take_waiting b v frame value in_open false at
       | _                         -> finish_answers b v frame value at
   )
 
@@ -105,7 +110,7 @@ let drop_handled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := drop_scope b v pause (run_binding_count v) at;
     let _     := store_word v slot outer;
     match slot = run_settled with
-      | true  -> take_waiting b v frame 0 true at
+      | true  -> take_waiting b v frame 0 0 true at
       | false -> drop_inputs b v (value_first v (frame + 16)) at
   )
 
@@ -324,18 +329,33 @@ let cut_chain : bytes -> u32 -> u32 -> u32 :=
 
 // The function takes the inputs of the handler and then those of the request.
 let request_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v word at -> (
+  | b v node at -> (
+    let word  := first_child b node;
     let name  := first_child b word;
     let input := next_sibling b word;
     let (frame, answering) := find_function b v name (load_word v run_handlers);
     match frame with
       | 0 when known_operation b name -> ask_now b v name input at
       | 0 -> lacking v lacking_call at
-      | _ -> answer_request b v input frame answering at
+      | _ when answer_in_flight v frame -> lacking v lacking_call at
+      | _ -> answer_request b v input frame answering (open_node v node) at
   )
 
-let answer_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v input frame answering at -> (
+let answer_in_flight : bytes -> u32 -> bool :=
+  | v frame -> match value_third v (frame + 32) with
+    | 0 -> false
+    | _ -> value_first v (frame + 16) = 0
+
+// A child may pause with its own inputs. It cannot take those of a
+// surrounding handler away from the caller or other children.
+let shared_answer : bytes -> u32 -> bool :=
+  | v frame -> match frame with
+    | 0 -> false
+    | _ when answer_in_flight v frame -> true
+    | _                               -> shared_answer v (value_third v frame)
+
+let answer_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v input frame answering open at -> (
     let base  := run_binding_count v;
     let _     := component_values b v input;
     let given := taken_inputs b v base at;
@@ -346,17 +366,33 @@ let answer_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let all    := inputs_before v held given;
         let _      := store_word v (frame + 20) 0;
         let callee := new_value v value_partial answering all 0 at;
-        let result := call_outside b v callee frame at;
-        match held with
-          | _ when run_halted v -> 0
-          | 0 -> result
-          | _ -> (
-            let (later, value) := split_product v result at;
-            let _ := store_word v (frame + 20) later;
-            value
-          )
+        let result := call_outside b v callee frame open false at;
+        match paused v result with
+          | true  -> pause_step v step_answer frame result at
+          | false -> finish_answer v frame result at
       )
   )
+
+let continue_answer : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b v pause cancelled at -> (
+    let frame  := value_first v pause;
+    let child  := value_third v pause;
+    let result := call_outside b v child frame in_open cancelled at;
+    match true with
+      | _ when cancelled       -> 0
+      | _ when paused v result -> wait_again v pause result
+      | _                      -> finish_answer v frame result at
+  )
+
+let finish_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v frame result at -> match value_third v (frame + 32) with
+    | _ when run_halted v -> 0
+    | 0 -> result
+    | _ -> (
+      let (later, value) := split_product v result at;
+      let _ := store_word v (frame + 20) later;
+      value
+    )
 
 // The arguments held and then more.
 let inputs_before : bytes -> u32 -> u32 -> u32 :=
@@ -369,9 +405,9 @@ let inputs_before : bytes -> u32 -> u32 -> u32 :=
       held
     )
 
-// Call a function that has all its inputs outside of the handler at frame.
-let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v callee frame at -> (
+// Enter, resume and unwind a clause in the context around its handler.
+let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v callee frame open cancelled at -> (
     let handlers := load_word v run_handlers;
     let provider := load_word v 72;
     let tasks    := load_word v run_open_tasks;
@@ -382,11 +418,14 @@ let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _        := store_word v run_open_tasks (value_third v (frame + 16));
     let _        := store_word v 40 (value_first v (frame + 32));
     let _        := store_word v run_settled (value_second v (frame + 32));
-    let result   := call_clause b v callee 0 at;
-    let _        := store_word v run_handlers handlers;
-    let _        := store_word v 72 provider;
-    let _        := store_word v run_open_tasks tasks;
-    let _        := store_word v 40 running;
-    let _        := store_word v run_settled sets;
+    let result   := match true with
+      | _ when cancelled       -> drop_pause b v callee at
+      | _ when paused v callee -> resume_pause b v callee at
+      | _                      -> apply_node b v 0 open callee 0 at;
+    let _ := store_word v run_handlers handlers;
+    let _ := store_word v 72 provider;
+    let _ := store_word v run_open_tasks tasks;
+    let _ := store_word v 40 running;
+    let _ := store_word v run_settled sets;
     result
   )

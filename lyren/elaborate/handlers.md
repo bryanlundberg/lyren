@@ -320,13 +320,15 @@ let request_0 :=
 Word 36 names the innermost link. Here 1 is the number of the only handler, and the
 link holds the `n` of `give` as its first own word. The inputs of a handler stand in the
 link, too, and what a clause gives for the rest replaces them. A clause takes memory from
-the provider around its handler, which the link names. So a request costs a walk over
-the links between it and its handler and two calls, and it allocates nothing.
+the provider around its handler, which the link names. A synchronous request with
+no work after `k` walks the links and calls the clause without allocating a frame.
 The handler gives its block back at the end, also after a failure.
 
-The link owns what the inputs own. A clause cannot fail before it gives the next ones, so
-no exit finds a link without them. If the computation leaves the handler, a helper such
-as `close_u4` closes the link and drops its owners. At the end the inputs move out of it.
+The link owns the inputs while the body runs. An answering clause takes
+them and returns their replacements. A [pause](../generate/resumes.lyr)
+keeps the link with the clause's frame. On cancellation the clause drops
+its inputs and clears the call number. A helper such as `close_u4` then
+closes the empty link without dropping its owners again.
 
 The function of a request to the host has one more arm, for `0` in the place of the
 link: no handler is left, so it calls `host_time`. A program whose `main` may not ask
@@ -358,3 +360,23 @@ number and the words that it holds. Each type of a handler with such work has a 
 `settle_N` that takes a value through a list, a block after the other. If the rest
 leaves, the list is dropped with its link. Such a request costs one block more until the
 handler ends, so a handler that only counts does better with an input as its state.
+
+### Turns of a clause
+
+When a function on the list pauses, the frame retains the unstarted tail.
+The point number is 65542 plus the answer row index for either kind of pause.
+The row identifies the clause or the type of the work to resume.
+See [EFF.HANDLE.867–876](../.x/tests/effects/handlers/answers.lyr).
+
+Each child can install a handler with inputs of its own. A handler
+around several children can answer without state across a pause.
+If it takes state, a suspended answer would leave the other children
+without inputs. Cancellation could even destroy the state that the
+parent still needs. For example, in EFF.HANDLE.867, moving `with give 3`
+around `(join (future (ask 1), future (ask 2))).await` would allow
+both requests to take the same input.
+
+The evaluator reports `unsupported` if a child suspends with an enclosing
+handler's inputs. The generator conservatively refuses a handler with
+inputs and a pausing clause when its computation can schedule children.
+The [queue analysis](../generate/queues.lyr) follows calls through helpers.

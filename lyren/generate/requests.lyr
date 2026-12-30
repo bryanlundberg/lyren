@@ -29,8 +29,8 @@
 // where no link is left, see host.lyr.
 //
 // The link owns what the inputs of the handler own while c () runs. A clause takes them
-// and gives the ones for the next request. It cannot fail before that, so no exit finds
-// the link without them.
+// and gives the ones for the next request. Cancellation during the clause leaves
+// the link empty, marked by a zero call number, see resumes.lyr.
 //
 // The table at generate_answer_base starts with the number of calls of ANSWERS, that of
 // the rows and 1 once the program needs links. Each row has six words: the operation,
@@ -149,14 +149,18 @@ let lower_request : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when opposite (entry_known g b) -> failed_pair (lacking g lacking_instance at)
       | _ -> (
         let last   := unwind_count g;
-        let direct := load_word g 100 = first;
-        let form   := call_form g direct false ty;
+        let paused := pauses_itself g;
+        let direct := passes_pause g (load_word g 100 = first) paused;
+        let form   := call_form g direct paused ty;
         let _      := note_status g;
         let (status, value) := open_call g direct form at;
+        let _ := open_turns g paused;
         let _ := emit_request_name g (load_word g 92 - 1);
         let _ := emit_text g " m (word_at m 36) (word_at m 36)";
         let _ := emit_arguments g b (last - count) last;
         let _ := pop_unwind g count;
+        let _ := meet_pause g b paused direct (opposite (form = call_whole))
+          status value at;
         let _ := close_call_form g form;
         let _ := close_step g direct status at;
         landed_call g ty status value form direct at
@@ -276,9 +280,16 @@ let wait_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when generation_failed g -> 0
       | _ when owned known         -> lacking g lacking_input at
       | _ -> (
-        let index  := shape_code g known - 1;
-        let given  := function_type g b index at;
-        let _      := refuse_pause g index pause_gives at;
+        let index := shape_code g known - 1;
+        let given := function_type g b index at;
+        // An answer takes the inputs until it returns. Another child
+        // could need them meanwhile, or survive a cancelled answer.
+        let _ := match true with
+          | _ when states = 0 -> 0
+          | _ when schedules_children g (load_word g 92 - 1) ->
+            refuse_pause g index pause_gives at
+          | _                                                -> 0;
+        let _      := mark_answer g b operation index;
         let _      := note_call g index at;
         let _      := mark_callee g index;
         let held   := push_words g known operand 0 0 at;
@@ -399,9 +410,16 @@ let emit_link_drop : bytes -> u32 -> u32 -> u32 :=
 let emit_closer : bytes -> u32 -> u32 :=
   | g place -> (
     let ty := type_product_base + place * 128;
-    let _  := emit_text g "m : bytes) (link : u32) : u32 -> (";
-    let _  := emit_link_owners g ty 0 link_inputs 0;
-    let _  := emit_drops g ty 0 0;
+    let _  := emit_text g "m : bytes) (link : u32) : u32 -> ";
+    let _  := match pause_register g 32 with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_text g "match block_word m link 1 with";
+        emit_text g "\n  | 0 -> link_close m link\n  | _ -> "
+      );
+    let _ := emit_byte g 40;
+    let _ := emit_link_owners g ty 0 link_inputs 0;
+    let _ := emit_drops g ty 0 0;
     emit_text g "\n    link_close m link\n  )\n"
   )
 
@@ -554,17 +572,10 @@ let emit_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
     let inputs := match states with
       | 0 -> 0
       | _ -> states - 1;
-    let serves := 0 < declared_field g index 2;
-    let _      := emit_text g "\n    | ";
-    let _      := emit_decimal g (load_word g (row + 4));
-    let _      := emit_text g " -> (\n      let _ := set_word m 36 ";
-    let _      := emit_text g "(block_word m link 0);";
-    let _      := match serves with
-      | true  -> (
-        let _ := emit_text g "\n      let own := provider_select m ";
-        emit_text g "(block_word m link 2);"
-      )
-      | false -> 0;
+    let _ := emit_text g "\n    | ";
+    let _ := emit_decimal g (load_word g (row + 4));
+    let _ := emit_text g " -> (";
+    let _ := enter_answer g index;
     let _ := emit_text g "\n      let (status, value, second) := ";
     let _ := emit_callee g b index;
     let _ := emit_linked g (load_word g (row + 12)) held 0;
@@ -572,13 +583,7 @@ let emit_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := emit_members g 1 (words + 1);
     let _ := emit_padding g b index (held + inputs + words);
     let _ := emit_byte g 59;
-    let _ := match serves with
-      | true  -> emit_text g "\n      let _ := provider_select m own;"
-      | false -> 0;
-    let _ := emit_text g "\n      let _ := set_word m 36 top;";
-    let _ := match states with
-      | 0 -> emit_text g "\n      (status, value, second)"
-      | _ -> emit_replaced g index inputs;
+    let _ := leave_answer g row index;
     emit_text g "\n    )"
   )
 

@@ -648,8 +648,7 @@ tasks start once, and gives each of its workers as much room. So state a number 
 for longer than that. If the tasks of a function cannot lie in the machine, for example
 since it has too many variables, they all stay, as if the scope had no number.
 
-A program of a test has one worker, and so has the evaluator. So a test sees the order of
-the events that the evaluator has.
+Tests and the evaluator use one worker and observe the same event order.
 
 ## What is unsupported
 
@@ -663,4 +662,5 @@ while assembling the group, earlier futures drop their captures. An outer
 handle that the next future would have taken stays with the caller. See
 [failure handlers](lowering.md).
 
-A handler clause answering a request or running work after `k` cannot itself pause.
+A synchronous destructor or deferred descriptor close cannot pause in a handler.
+See [handler inputs shared by children](../elaborate/handlers.md#turns-of-a-clause).

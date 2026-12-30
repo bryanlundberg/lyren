@@ -158,7 +158,11 @@ let install_handler :
         | 31 -> run_handler_rest b v scope sequence open at
         | 70 -> run_handler_rest b v scope sequence open at
         | _  -> lacking v lacking_expression at
-      | _ when kind = value_handler -> evaluate b v (scope_body_of b scope) how
+      | _ when kind = value_handler -> (
+        let body := scope_body_of b scope;
+        let _    := hand_open v open body;
+        evaluate b v body how
+      )
       | _ when kind = value_attempt -> (
         let body := scope_body_of b scope;
         let _    := hand_open v open body;
@@ -171,8 +175,34 @@ let install_handler :
       | true  -> finish_attempt b v value (value_first v made) use at
       | false -> value;
     let _ := store_word v 72 previous;
-    let _ := end_arenas v arenas at;
-    result
+    match kind with
+      | 31 when paused v result -> (
+        let rest := new_value v value_rest (value_first v made) arenas 0 at;
+        pause_step v step_provider rest result at
+      )
+      | _ -> (
+        let _ := end_arenas v arenas at;
+        result
+      )
+  )
+
+// Keep the provider alive for the whole body, including its cleanup.
+// The provider around a request's handler still serves the clause.
+let continue_provider : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b v pause cancelled at -> (
+    let rest     := value_first v pause;
+    let previous := load_word v 72;
+    let _        := store_word v 72 (value_first v rest);
+    let result   := match cancelled with
+      | true  -> drop_scope b v pause (run_binding_count v) at
+      | false -> resume_pause b v (value_third v pause) at;
+    let _ := store_word v 72 previous;
+    match paused v result with
+      | true  -> wait_again v pause result
+      | false -> (
+        let _ := end_arenas v (value_second v rest) at;
+        result
+      )
   )
 
 // An arena ends with the first place that holds the value it was made for:
