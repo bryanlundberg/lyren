@@ -5,7 +5,8 @@ a wrong one. Up to round 9 there were 18 programs, 28 up to round 13 and 30 in r
 14 to 16. [Rounds 17 and 18](#rounds-17-and-18-30-december-2026) cover three new
 programs separately. [Round 19](#round-19-30-december-2026) covers all 33.
 [Round 20](#round-20-30-december-2026) compares the three review cases before and
-after the change to guard diagnostics.
+after the change to guard diagnostics. [Round 21](#round-21-30-december-2026)
+checks the same cases with a single diagnostic for a possible bitwise OR.
 The rubric changed up to round 4 and the messages of the compiler since then.
 Six judges give two independent scores to each message.
 [README.md](README.md#read-the-report) explains the numbers, and
@@ -461,3 +462,39 @@ All clear messages beat the wrong ones. The only disagreement was on *place*
 for the wrong control of `bitwise_or` after the change. Five of six tune pairs
 agreed there, but Scott's pi was −0.09, below the 0.80 threshold. This small
 comparison does not establish agreement for the whole rubric.
+
+## Round 21, 30 December 2026
+
+For `| n -> n | 1`, N2 already explained why the bar starts a clause and
+suggested `(n | 1)`. N3 then asked for a body after an arrow the reader had
+never written. The [editor](../../lyren/lsp/README.md#sources-in-the-full-dialect)
+now reports N2 alone when it offers that hint. The parser still keeps both
+missing nodes. A written arrow with no body still gets N3, even in the next
+clause on the same line.
+
+We expected at least 22 for `bitwise_or`, full marks for *focus* and no other
+changed message. We collected all 33 cases before and after the change. Only
+`bitwise_or` changed, and all 33 reference outputs matched. The three review
+cases produced the same judge and repair packets before the change as after
+[#8069](https://github.com/ubugeeei-prod/lyren/pull/8069) in round 20. We used
+those scores as the baseline. Six new judges and four new repairers read the
+new packets with the same rubric and the same held case, `callback_effect`.
+
+| Compiler message out of 24 | Round 20 | Round 21 |
+| --- | ---: | ---: |
+| `bitwise_or` | 18 | 24 |
+| `guarded_slice` | 24 | 23 |
+| `callback_effect` | 22 | 22 |
+
+For `bitwise_or` both scores for *focus* rose from 0 to 2 and both for *truth*
+from 1 to 2. The repairer grouped the expression. Native and interpreted runs
+both printed `1, 7, 7`. The old message also led to a successful repair, so
+the [12 attempts](repairs/21.tsv) show no gain in repair success. All three
+repairs with compiler messages worked. Every clear message beat the wrong one.
+In all six pairs with different repair outcomes the better one scored higher.
+
+The only disagreement was on *truth* for the unchanged `guarded_slice` message.
+One judge questioned whether adding `/ fail bounds` alone would make a short
+packet fail given the fallback clause. Five of six tune pairs agreed on *truth*.
+Scott's pi was 0.69, below 0.80. This small round measures the change to the OR
+hint and leaves the rubric unchanged.

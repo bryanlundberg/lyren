@@ -157,13 +157,13 @@ expression without a value is found by `lyr check` alone.
 
 ## Sources in the full dialect
 
-The [syntax library](../syntax/) parses each snapshot. Every missing
-node, unexpected token and invalid token of a recovered tree is an error
-at its UTF-16 range, and the built-in linter adds its warnings as usual.
-A missing node has zero width at the end of the token before it. For
-`let f := | x -> x | y` and `let g := 0` on the next line, the clause
-`| y` lacks its arrow and body, so N2 and N3 sit at line 0, character 21,
-and `g` keeps no error.
+The editor reports missing nodes and unexpected or invalid tokens in the
+[tree](../syntax/) at their UTF-16 ranges and adds lint warnings. A missing node has
+zero width at the end of the preceding token. In `let f := | x -> x | y`, the
+[parser](../.x/spec/05-bars.md#editor-contract) keeps the missing arrow and body
+of `| y`. One N2 at line 0, character 21 suggests grouping for bitwise OR.
+With `| y` on its own line the editor reports both N2 and N3. With `| y ->`
+and no body it reports N3 alone. A following `let g := 0` keeps no error.
 
 The [next-dialect checker](../elaborate/) then checks a complete tree
 without running it, and its first verdict adds one item, or one for each arm
