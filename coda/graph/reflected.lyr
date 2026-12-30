@@ -15,7 +15,7 @@ let env.package.graph.stand
 
 let env.package.graph.sum_plan.(axis, input, node, pair, plan)
 
-let env.package.graph.sum_plan.(starts, stride, trips)
+let env.package.graph.sum_plan.(signed_half, starts, stride, trips)
 
 let {pub} coordinate : bytes -> u32 -> u32 -> u32 :=
   | b v k -> match k with
@@ -94,13 +94,20 @@ let collect : bytes -> u32 -> u32 -> u32 -> bool :=
         )
     )
 
-// A linear mean has denominator two. A square needs another factor
-// of three, even on axes with a non-unit stride.
-let factor : bytes -> u32 -> u32 :=
+// The denominator is twice an odd scale (three for any square).
+// Count odd endpoint coefficients and active axes. The parity of
+// scale*c + q*d is independent of the choice of scale.
+let factors : bytes -> u32 -> (u32, u32, u32) :=
   | b k -> match k with
-    | _ when k = load b (plan + 6)         -> 1
-    | _ when load4 b (squares + 4 * k) = 0 -> factor b (k + 1)
-    | _                                    -> 3
+    | _ when k = load b (plan + 6) -> (1, 0, 0)
+    | _ -> (
+      let (scale, odd, used) := factors b (k + 1);
+      let c := load4 b (coefficients + 4 * k);
+      match load4 b (squares + 4 * k) with
+        | 0 when c = 0 -> (scale, odd, used)
+        | 0            -> (scale, odd + c % 2, used + 1)
+        | q            -> (3, odd + (c + q * stride b k) % 2, used + 1)
+    )
 
 let debit : u32 -> u32 -> u32 -> u32 :=
   | left c bound -> (
@@ -116,25 +123,46 @@ let debit : u32 -> u32 -> u32 -> u32 :=
 // Divide the signed range by the maximum volume on descent. Deduct
 // twice the maximum magnitude of each term on return. The odd part
 // of the denominator is already accounted for on entry.
-let capacity : bytes -> u32 -> u32 -> (u32, u32) :=
+let capacity : bytes -> u32 -> u32 -> u32 :=
   | b k room -> match k with
-    | _ when k = load b (plan + 6) -> (room, 0)
+    | _ when k = load b (plan + 6) -> room
     | _ -> (
       let (_, upper) := expression_bits.of_value b (load b (axis k + 2));
       match upper with
-        | 0 -> (0, 0)
+        | 0 -> 0
         | _ -> (
           let bound := upper - 1;
           let count := bound / stride b k + 1;
-          let (left, used) := capacity b (k + 1) (room / count);
-          let c    := load4 b (coefficients + 4 * k);
-          let next := debit left c bound;
+          let left  := capacity b (k + 1) (room / count);
+          let c     := load4 b (coefficients + 4 * k);
+          let next  := debit left c bound;
           match load4 b (squares + 4 * k) with
-            | 0 when c = 0 -> (left, used)
-            | 0            -> (next, used + 1)
-            | _ when 65535 < bound -> (0, 0)
-            | q -> (debit next q (bound * bound), used + 1)
+            | 0 -> next
+            | _ when 65535 < bound -> 0
+            | q -> debit next q (bound * bound)
         )
+    )
+
+// For E = a + last and T = E^2 - a(last + d), six times the
+// mean square is 2T + dE. Store the coefficients of E and T.
+// If every endpoint coefficient is even, halve before emitting.
+// The lost high bit of the half is immaterial: volume * E is
+// twice the sum of this index over the rectangle, even on wrap.
+let prepare : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b k scale early -> match k with
+    | _ when k = load b (plan + 6) -> 0
+    | _ -> (
+      let p := coefficients + 4 * k;
+      let t := squares + 4 * k;
+      let q := load4 b t;
+      let c := scale * load4 b p + q * stride b k;
+      let _ := match early with
+        | true  -> store4 b p (signed_half c)
+        | false -> (
+          let _ := store4 b p c;
+          store4 b t (q + q)
+        );
+      prepare b (k + 1) scale early
     )
 
 let first : bytes -> u32 -> u32 :=
@@ -185,7 +213,7 @@ let partner : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _                                        -> partner b k (j + 1) q
 
 // With shared endpoint z and remaining endpoints x,y the difference
-// is (x-y)(2(x+y+z)-3). The linear means differ by (x-y)/2.
+// in T is (x-y)(x+y+z-2). The endpoint sums differ by x-y.
 // Leave the sum of their coefficients on j. Both counts still
 // contribute to the volume, including when either interval is empty.
 let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -202,16 +230,14 @@ let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> sum
       | false -> (
         let all := pair b 1 (pair b 1 a n) y;
-        let w   := weighted b (node b 0 (3 * (c - q)) 0) (2 * q) all;
+        let w   := weighted b (node b 0 (c - 2 * q) 0) q all;
         pair b 1 sum (pair b 3 (pair b 2 x y) w)
       )
   )
 
-// Six times the mean square is 2(E^2 - a(last + d)) + dE.
-// Merge the last term with the linear contribution.
-let add_axis : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k m sum scale -> (
-    let c := scale * load4 b (coefficients + 4 * k);
+let add_axis : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k m sum -> (
+    let c := load4 b (coefficients + 4 * k);
     let q := load4 b (squares + 4 * k);
     let j := partner b k (k + 1) q;
     match q with
@@ -220,34 +246,37 @@ let add_axis : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let a := first b k;
         let (e, after) := endpoints b k m a q;
-        let next := weighted b sum (c + q * stride b k) e;
+        let next := weighted b sum c e;
         match q with
           | 0 -> next
           | _ -> (
             let t := pair b 2 (pair b 3 e e) (pair b 3 a after);
-            weighted b next (2 * q) t
+            weighted b next q t
           )
       )
   )
 
-// An empty axis gives zero volume even if an endpoint wraps. The
-// full numerator is even. After halving, divide by three in the
-// word ring when a square contributed to the sum.
-let total : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k volume sum scale -> match k with
+// If the coefficients are already halved, divide by the odd scale
+// and add the bias independently of the volume. Otherwise the whole
+// product must precede the signed shift. Zero volume cancels both.
+let total : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b k volume sum scale early -> match k with
     | _ when k = load b (plan + 6) -> (
-      let both  := pair b 3 volume sum;
-      let half  := pair b 13 both (node b 0 1 0);
+      let half := match early with
+        | true  -> sum
+        | false -> pair b 13 (pair b 3 volume sum) (node b 0 1 0);
       let exact := match scale with
         | 1 -> half
         | _ -> pair b 3 half (node b 0 2863311531 0);
       let bias := node b 0 (load4 b (coefficients + 36)) 0;
-      pair b 1 exact (pair b 3 volume bias)
+      match early with
+        | true  -> pair b 3 volume (pair b 1 exact  bias)
+        | false -> pair b 1 exact  (pair b 3 volume bias)
     )
     | _ -> (
       let m    := trips b k;
-      let next := add_axis b k m sum scale;
-      total b (k + 1) (pair b 3 volume m) next scale
+      let next := add_axis b k m sum;
+      total b (k + 1) (pair b 3 volume m) next scale early
     )
 
 let {pub} find : bytes -> u32 -> u32 -> u32 :=
@@ -257,11 +286,17 @@ let {pub} find : bytes -> u32 -> u32 -> u32 :=
       | _ when misses (collect b s v 1)                 -> 65535
       | _ when misses (load4 b (coefficients + 32) = 1) -> 65535
       | _ -> (
-        let scale := factor b 0;
-        let (room, used) := capacity b 0 (2147483647 / scale);
-        match true with
-          | _ when room = 0 -> 65535
-          | _ when used < 2 -> 65535
-          | _               -> total b 0 (node b 0 1 0) (node b 0 0 0) scale
+        let (scale, odd, used) := factors b 0;
+        let ready := match true with
+          | _ when used < 2 -> false
+          | _ when odd = 0  -> true
+          | _               -> 0 < capacity b 0 (2147483647 / scale);
+        match ready with
+          | false -> 65535
+          | true  -> (
+            let early := odd = 0;
+            let _     := prepare b 0 scale early;
+            total b 0 (node b 0 1 0) (node b 0 0 0) scale early
+          )
       )
   )

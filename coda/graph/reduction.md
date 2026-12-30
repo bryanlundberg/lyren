@@ -45,9 +45,14 @@ Compare [reflected_sums](../../tests/compiler/coda/graph/modules/reflected_sums.
 
 For a nonempty axis with last point `l`, set `E = a + l`. Expanding the sum of `(a + d*j)²` gives six times the mean square `Q = 2(E² - a(l + d)) + dE`. For updates `z + Σ(c_k i_k + q_k i_k²)`, form one numerator `V * Σ(3c_k E_k + q_k Q_k)`. Every axis length divides `V`, so the numerator is a multiple of six. Add `V*z` and the seed separately.
 
-Reserve a factor of three in the signed bound above and charge `2|q_k|(u_k - 1)²` alongside each linear term. Require `u_k - 1 ≤ 65535` before squaring. This proves the final numerator fits even when individual endpoint operations wrap. An empty axis still makes it zero. Halve by signed shift and multiply by `2863311531`, the inverse of three modulo `2^32`.
+Let `r = 3` for a quadratic update and `r = 1` for an affine one. With `T = E² - a(l + d)` each axis contributes `A E + 2q T` to the sum before scaling by `V / (2r)`, where `A = r c + q d`. Choose the same division for all axes.
 
-At unit stride `Q(a,n) = 2(a² + an + n²) - 3(a + n) + 1`. Two axes with opposite square coefficients and a common start or bound `z'` can share a product. With remaining endpoints `x,y`, their difference in `Q` is `(x - y)(2(x + y + z') - 3)`. Their endpoint sums differ by `x - y` too. Move the combined linear coefficient to the second axis and keep both lengths in the volume. See the [quadratic tests](../../tests/compiler/coda/graph/forward.md#runtime-starts).
+- When all `A` are even, use `(A/2) E + q T` directly. Halving the wrapped signed word can change the exact half by a multiple of `2^31`. But `V E` is twice the sum of the index over the rectangle, so that difference vanishes modulo `2^32`. This needs no bound on the numerator. Keep `q` intact since doubling it first could lose a bit.
+- Otherwise halve the full product by signed shift only under the signed bound above. For squares reserve a factor of three and charge `2|q_k|(u_k - 1)²` alongside each linear term. Require `u_k - 1 ≤ 65535` before squaring. This proves the final numerator fits even when individual endpoint operations wrap.
+
+An empty axis makes the volume zero in either case. For squares divide by three by multiplying by `2863311531`, its inverse modulo `2^32`. With halved coefficients this can precede multiplication by the volume. Add the bias after division so a single product with `V` covers both the bias and the terms in the indices.
+
+At unit stride `T(a,n) = (a + n - 1)² - an`. Two axes with opposite coefficients of `T` and a common start or bound `z'` can share a product. With remaining endpoints `x,y`, their difference in `T` is `(x - y)(x + y + z' - 2)`. Their endpoint sums differ by `x - y`. Move the combined endpoint coefficient to the second axis and keep both lengths in the volume. See the [quadratic tests](../../tests/compiler/coda/graph/forward.md#runtime-starts).
 
 ### Reassociated updates
 
