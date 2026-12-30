@@ -328,3 +328,171 @@ let main :=
     let b := with attempt (nest 6);
     (a, b)
   )
+
+=== bush_trees
+// Vecs of vecs, a node with three ways, and one that ends in no way.
+let rose := (
+  | node (u32, vec rose)
+)
+
+let tree := (
+  | leaf
+  | fork (tree, box u32, tree)
+  | both (box tree, string, option (box tree), result (box tree) u32, box u32)
+)
+
+let nested : u32 -> rose -> rose / alloc, state, diverge :=
+  | 0 all -> all
+  | n all -> (
+    let kids := mut (vec.empty ());
+    let _    := vec.push (node (n, vec.empty ())) kids;
+    let _    := vec.push all kids;
+    let _    := vec.push (node (n + 1, vec.empty ())) kids;
+    nested (n - 1) (node (n + 2, kids))
+  )
+
+let grown : u32 -> u32 -> tree -> tree / alloc, fail oom, diverge :=
+  | 0 _ all  -> all
+  | n by all -> match rem (n + by) 4 with
+    | 0 -> grown (n - 1) by (fork (all, box n, fork (leaf, box n, leaf)))
+    | 1 -> grown (n - 1) by (fork (fork (leaf, box n, leaf), box n, all))
+    | 2 -> grown (n - 1) by (both (box all, "t${n}", none, err n, box n))
+    | _ -> grown (n - 1) by (both (box leaf, "", some (box all), ok (box leaf), box n))
+
+let added : slice rose -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum when i < slice.len xs -> added xs (i + 1) (sum + in_rose xs[i])
+  | _ _ sum -> sum
+
+let in_rose : ref {l} rose -> u32 / diverge :=
+  | node (n, kids) -> added (vec.view kids) 0 n
+
+let in_tree : ref {l} tree -> u32 / diverge :=
+  | leaf -> 1
+  | fork (a, box n, b) -> in_tree a * 3 + n + in_tree b
+  | both (box a, name, b, c, box n) -> (
+    let more := match b with
+      | none         -> 2
+      | some (box x) -> in_tree x;
+    let rest := match c with
+      | ok (box x) -> in_tree x
+      | err x      -> x;
+    in_tree a + str.len (string.view name) + more + rest * 5 + n
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let all   := nested 3 (node (0, vec.empty ()));
+    let trees := grown 2 n leaf;
+    turn (n - 1) (sum + in_rose all + rem (in_tree trees) 1000)
+  )
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== bush_mutual
+// Two sums that hold each other through boxes and vecs.
+let stmt := (
+  | skip
+  | assign (string, box expr)
+  | seq (vec stmt)
+  | branch (box expr, box stmt, box stmt)
+)
+
+let expr := (
+  | lit u32
+  | add (box expr, box expr)
+  | call (string, vec expr)
+  | block (box stmt, option (box expr))
+)
+
+let grown : u32 -> stmt -> expr -> (stmt, expr) / alloc, state, fail oom, diverge :=
+  | 0 s x -> (s, x)
+  | n s x -> match rem n 4 with
+    | 0 -> grown (n - 1) (assign ("v${n}", box x)) (block (box s, none))
+    | 1 -> (
+      let all := mut (vec.empty ());
+      let _   := vec.push s    all;
+      let _   := vec.push skip all;
+      grown (n - 1) (seq all) (add (box (lit n), box x))
+    )
+    | 2 -> (
+      let all := mut (vec.empty ());
+      let _   := vec.push (lit n) all;
+      let _   := vec.push x       all;
+      grown (n - 1) (branch (box (lit n), box s, box skip)) (call ("f", all))
+    )
+    | _ -> grown (n - 1) skip (block (box s, some (box x)))
+
+let in_stmt : ref {l} stmt -> u32 / diverge :=
+  | skip                         -> 1
+  | assign (name, box x)         -> str.len (string.view name) + in_expr x
+  | seq all                      -> in_stmts (vec.view all) 0 3
+  | branch (box x, box a, box b) -> in_expr x + in_stmt a * 2 + in_stmt b
+
+let in_expr : ref {l} expr -> u32 / diverge :=
+  | lit n                    -> n
+  | add (box a, box b)       -> in_expr a + in_expr b * 3
+  | call (name, all)         -> in_exprs (vec.view all) 0 (str.len (string.view name))
+  | block (box s, none)      -> in_stmt s
+  | block (box s, some (box x)) -> in_stmt s + in_expr x
+
+let in_stmts : slice stmt -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum when i < slice.len xs -> in_stmts xs (i + 1) (sum + in_stmt xs[i])
+  | _ _ sum -> sum
+
+let in_exprs : slice expr -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum when i < slice.len xs -> in_exprs xs (i + 1) (sum + in_expr xs[i])
+  | _ _ sum -> sum
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let (s, x) := grown 4 skip (lit 7);
+    turn (n - 1) (sum + rem (in_stmt s) 1000 + rem (in_expr x) 1000)
+  )
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== bush_many_ways
+// Seven ways out of a node need more numbers than the low bits of its address have.
+let wide := (
+  | end
+  | row (wide, wide, wide, wide, wide, wide, wide, u32)
+)
+
+let grown : u32 -> wide -> wide / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> match rem n 7 with
+    | 0 -> grown (n - 1) (row (all, end, end, end, end, end, end, n))
+    | 1 -> grown (n - 1) (row (end, all, end, end, end, end, end, n))
+    | 2 -> grown (n - 1) (row (end, end, all, end, end, end, end, n))
+    | 3 -> grown (n - 1) (row (end, end, end, all, end, end, end, n))
+    | 4 -> grown (n - 1) (row (end, end, end, end, all, end, end, n))
+    | 5 -> grown (n - 1) (row (end, end, end, end, end, all, end, n))
+    | _ -> (
+      let more := row (end, end, end, end, end, end, end, 1);
+      grown (n - 1) (row (more, end, end, all, end, end, more_of n, n))
+    )
+
+let more_of : u32 -> wide / alloc, fail oom :=
+  | n -> row (end, end, end, end, end, end, end, n)
+
+let summed : ref {l} wide -> u32 / diverge :=
+  | end -> 0
+  | row (a, b, c, d, e, f, g, n) -> (
+    let left  := summed a + summed b + summed c;
+    let right := summed d + summed e + summed f + summed g;
+    left + right + n
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let all := grown 8 end;
+    turn (n - 1) (sum + summed all)
+  )
+
+let main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> turn 30 0

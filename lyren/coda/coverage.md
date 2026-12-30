@@ -34,7 +34,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | `rational`, `decimal`, rounding | Design: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Design: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
-| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage and non-cyclic owners. Design for [counted owners](programs.md#counted-owners) and general cleanup |
+| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage and owners. Design for [counted owners](programs.md#counted-owners) and general cleanup |
 | | `lazy` | Design: a [function](programs.md#6-instances) without an input that runs at most once. If it is never forced, its captures are dropped |
 | | `mem.uninit`, bit fields, `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell) |
 | | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks) |
@@ -44,7 +44,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | Devices | Open: [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537), then [one form each](hosts.md#devices) |
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
 | [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers) |
-| [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for non-cyclic drops and failure unwind. Design for [cycles](programs.md#drops-without-recursion) |
+| [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind. Design for destructors |
 | [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt`, provider scopes and [handlers](links.md) without work behind `k`. Design for that work and [states](suspension.md) |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Design: [scopes](suspension.md#4-scopes-and-cancellation), [reports and repetition](suspension.md#7-time-limits-repetition-and-reports) |
 | | Workers | Design for [Lyren scheduling](suspension.md#6-workers) on targets with thread support |

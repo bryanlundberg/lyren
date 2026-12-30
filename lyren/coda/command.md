@@ -56,16 +56,15 @@ are between characters. A `string` is the address of a record with its length in
 
 ## Nodes
 
-Elsewhere the nodes of a sum that holds itself, as a list, stay until the program ends. In a
-command they are blocks like those of a box, and their owner gives them back, see
+In a library the nodes of a sum that holds itself, as a list, stay until the end. In a
+program they are blocks like those of a box, and their owner gives them back, see
 [nodes.lyr](nodes.lyr). A sum with a single constructor that has a payload keeps no tag in its
 nodes, so `cons (1, rest)` takes 8 bytes and not 16.
 
-A drop that calls itself for each node goes as deep as the list is long, unless that call is
-the last thing it does. So the drop of a node reads its parts, gives the block back and ends
-with the drop of the last part. A list of a million nodes needs no stack for that.
+The drop of a list or a tree is [one loop](programs.md#drops-without-recursion), so a million
+nodes need no stack for that.
 
-The depth of all other calls is a matter of the engine. It has a stack of its own and traps at
+The depth of calls is a matter of the engine. It has a stack of its own and traps at
 its end. The frames of functions that call themselves and wait have about 1 MiB together. They
 end at the address 1,048,576 where they can, since an address below it is a number of three
 bytes in the module.

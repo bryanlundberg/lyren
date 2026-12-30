@@ -1,0 +1,360 @@
+// The loop that owner_trails.lyr describes, as the body of the function that drops a
+// handle whose type leads back to itself.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Drop the handle that the function got. A vec is a place of the caller and not a block.
+// This place is a container of its own then, with the last number.
+//
+// Each turn of the loop begins in one block. Its third argument is the step: the row of
+// the container that the others stand for, one step for the place of a vec, and one for
+// each way that comes back with its trail.
+let trail_emit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty handle at -> (
+    let t      := resolve e ty;
+    let placed := type_kind e t = type_vec;
+    match trail_fits e f placed at with
+      | false -> unsupported e missing_memory at
+      | true  -> (
+        let ways  := load_word f trail_number_off;
+        let taken := load_word f trail_way_off;
+        let live  := ir_new_block e f 0 0 at;
+        let done  := ir_new_block e f 0 0 at;
+        let turn  := ir_new_i32_block e f 3;
+        let above := ir_new_i32_block e f 1;
+        let _     := store_word f trail_turn_off  turn;
+        let _     := store_word f trail_above_off above;
+        let _     := trail_when_block e f t handle live done at;
+        let _     := ir_enter_block f live;
+        let none  := emit_const32 e f 0 at;
+        let _     := match placed with
+          | false -> trail_enter e f 0 handle none at
+          | true  -> trail_enter e f trail_place_step handle none at;
+        let _     := ir_enter_block f done;
+        let _     := ir_end_return f 0 0;
+        let count := match placed with
+          | true  -> ways + 1
+          | false -> ways;
+        let first := load_word f ir_blk_count_off;
+        let _     := trail_new_blocks e f (trail_way_step + count) at;
+        let _     := ir_enter_block     f turn;
+        let args  := ir_blk_args_vstart f turn;
+        let cases := ir_case_start f;
+        let given := trail_push_steps e f placed first count 0 0 at;
+        let _     := ir_end_covered f (args + 2) cases given;
+        let _     := trail_count_from f 0 0;
+        let _     := trail_emit_rows e f first args 0 at;
+        let _     := match placed with
+          | false -> 0
+          | true  -> (
+            let _ := ir_enter_block f (first + trail_place_step);
+            let _ := trail_stand f args (args + 1);
+            let _ := trail_count_from f taken ways;
+            let _ := trail_handle e f trail_drops t 0 false at;
+            ir_end_return f 0 0
+          );
+        let start := first + trail_way_step;
+        let _     := trail_emit_ways e f t args start (taken, ways) count 0 at;
+        trail_emit_above e f placed count at
+      )
+  )
+
+let trail_count_from : bytes -> u32 -> u32 -> u32 :=
+  | f way number -> (
+    let _ := store_word f trail_way_off way;
+    store_word f trail_number_off number
+  )
+
+let trail_push_steps :
+  bytes -> bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f placed first count i given at -> match i < trail_way_step + count with
+    | false -> given
+    | true  -> (
+      let taken := match true with
+        | _ when i = trail_place_step            -> placed
+        | _ when trail_place_step < i            -> true
+        | _ when i < load_word f trail_count_off -> trail_in_cycle f i
+        | _                                      -> false;
+      match taken with
+        | false -> trail_push_steps e f placed first count (i + 1) given at
+        | true  -> (
+          let _ := ir_push_case e f i (first + i) 0 0 at;
+          trail_push_steps e f placed first count (i + 1) (given + 1) at
+        )
+    )
+
+// Take `address` and `trail` for the current container and the way back.
+let trail_stand : bytes -> u32 -> u32 -> u32 :=
+  | f address trail -> (
+    let _ := store_word f trail_at_off address;
+    store_word f trail_up_off trail
+  )
+
+// Begin the next turn.
+let trail_enter : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f step address trail at -> (
+    let which := emit_const32 e f step at;
+    trail_enter_by e f which address trail at
+  )
+
+let trail_enter_by : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f which address trail at -> (
+    let (args, _) := coda_two_i32 e f address trail at;
+    let _ := ir_vlist_push e f which at;
+    ir_end_jump f (load_word f trail_turn_off) args 3
+  )
+
+let trail_emit_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f first args row at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (row < load_word f trail_count_off) -> 0
+    | _ when opposite (trail_in_cycle f row) ->
+      trail_emit_rows e f first args (row + 1) at
+    | _ -> (
+      let _ := ir_enter_block f (first + row);
+      let _ := trail_stand f args (args + 1);
+      let _ := store_word f trail_row_off row;
+      let _ := trail_contents e f trail_drops row at;
+      let _ := trail_leave e f at;
+      trail_emit_rows e f first args (row + 1) at
+    )
+
+// The container is empty. Its block goes back, and the trail says where to go on.
+let trail_leave : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let _ := trail_free e f at;
+      trail_go_up e f (load_word f trail_up_off) at
+    )
+
+let trail_go_up : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f trail at ->
+    ir_end_jump f (load_word f trail_above_off) (ir_vlist_push e f trail at) 1
+
+// An element goes back with its buffer.
+let trail_free : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let t       := load_word f (trail_row (load_word f trail_row_off));
+    let address := load_word f trail_at_off;
+    match type_kind e t with
+      | 29 -> dr_free_box e f (resolve e (type_first e t)) address at
+      | 43 -> node_free e f t (load_word f trail_ctor_off) address at
+      | _  -> 0
+  )
+
+// Go on in `live` if a handle leads to a block or a buffer, and in `done` if not.
+let trail_when_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t handle live done at -> match trail_can_be_odd e t with
+    | false -> host_when e f handle live done
+    | true  -> (
+      let odd := emit_binary e f op_and handle (emit_const32 e f 1 at) at;
+      host_when e f odd done live
+    )
+
+let trail_can_be_odd : bytes -> u32 -> bool :=
+  | e t -> match coda_is_heap_sum e t with
+    | true  -> coda_sum_has_nullary e t
+    | false -> false
+
+// The block that all containers go to, with their trail. The number in its low bits says
+// which way comes back in the next turn.
+let trail_emit_above : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
+  | e f placed count at -> (
+    let above := load_word f trail_above_off;
+    let trail := ir_blk_args_vstart f above;
+    let _     := ir_enter_block     f above;
+    match count with
+      | 0 -> ir_end_return f 0 0
+      | _ -> (
+        let _ := match placed with
+          | true  -> 0
+          | false -> (
+            let done := ir_new_block e f 0 0 at;
+            let more := ir_new_block e f 0 0 at;
+            let _    := host_when e f trail more done;
+            let _    := ir_enter_block f done;
+            let _    := ir_end_return f 0 0;
+            ir_enter_block f more
+          );
+        let bits   := emit_const32 e f (load_word f trail_even_off - 1) at;
+        let number := emit_binary e f op_and trail bits at;
+        let which  := heap_addr_at e f number trail_way_step at;
+        trail_enter_by e f which trail trail at
+      )
+  )
+
+// Find the container that has the way, and the part of it by the tags that it still has.
+let trail_emit_ways :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f t trail first all count i at -> match true with
+    | _ when elaborate_failed e   -> 0
+    | _ when opposite (i < count) -> 0
+    | _ -> (
+      let _    := ir_enter_block f (first + i);
+      let here := trail_address e f trail i at;
+      let _    := trail_stand f here 0;
+      let (taken, ways) := all;
+      let _ := match i = ways with
+        | false -> (
+          let _ := trail_count_from f 0 0;
+          trail_return_from e f i 0 at
+        )
+        | true  -> (
+          let _ := trail_count_from f taken ways;
+          trail_handle e f (trail_returns i) t 0 false at
+        );
+      trail_emit_ways e f t trail first all count (i + 1) at
+    )
+
+let trail_return_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f number row at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (row < load_word f trail_count_off) -> 0
+    | _ when opposite (trail_in_cycle f row) ->
+      trail_return_from e f number (row + 1) at
+    | _ -> (
+      let _   := store_word f trail_row_off row;
+      let way := load_word f trail_way_off;
+      let _   := trail_contents e f trail_counts row at;
+      match number < load_word f trail_number_off with
+        | false -> trail_return_from e f number (row + 1) at
+        | true  -> (
+          let _ := store_word f trail_way_off way;
+          let _ := store_word f trail_number_off (load_word f (trail_row row + 8));
+          trail_contents e f (trail_returns number) row at
+        )
+    )
+
+// A part that no way leads out of.
+let trail_drop_whole : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t off at -> match true with
+    | _ when opposite (dr_type_owns e f t at) -> 0
+    | _ when opposite (ir_goes_on e f)        -> 0
+    | _ -> (
+      let here := load_word f trail_at_off;
+      let (vs, vc) := coda_layout_load e f t here off false at;
+      dr_drop_value e f t vs vc at
+    )
+
+// Nothing in this container comes after its last way. So it ends here, and the next one
+// takes over its trail.
+let trail_drop_last : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t off at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let here   := load_word f trail_at_off;
+      let trail  := load_word f trail_up_off;
+      let handle := emit_load32 e f (heap_addr_at e f here off at) at;
+      let _      := trail_free e f at;
+      let live   := ir_new_block e f 0 0 at;
+      let done   := ir_new_block e f 0 0 at;
+      let _      := trail_when_block e f t handle live done at;
+      let _      := ir_enter_block f done;
+      let _      := trail_go_up e f trail at;
+      let _      := ir_enter_block f live;
+      trail_enter e f (trail_find e f t 0) handle trail at
+    )
+
+// Write the trail over the handle and go down. `behind` is where this container goes on.
+let trail_drop_way : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f t off taken at -> match type_kind e t = type_vec with
+    | true  -> trail_drop_vec e f t off taken at
+    | false -> match ir_goes_on e f with
+      | false -> 0
+      | true  -> (
+        let (way, number) := taken;
+        let row    := trail_find e f t 0;
+        let here   := load_word f trail_at_off;
+        let trail  := load_word f trail_up_off;
+        let place  := heap_addr_at e f here off at;
+        let handle := emit_load32 e f place at;
+        let live   := ir_new_block e f 0 0 at;
+        let done   := ir_new_block e f 0 0 at;
+        let behind := ir_new_i32_block e f 2;
+        let _      := store_word f (trail_back_base + 4 * way) behind;
+        let _      := trail_when_block e f t handle live done at;
+        let _      := ir_enter_block f done;
+        let _      := trail_go_on e f behind here trail at;
+        let _      := ir_enter_block f live;
+        let _      := emit_store32 e f place trail at;
+        let _      := trail_enter e f row handle (trail_made e f here number at) at;
+        let _      := ir_enter_block f behind;
+        trail_stand_in f behind
+      )
+
+let trail_stand_in : bytes -> u32 -> u32 :=
+  | f block -> (
+    let args := ir_blk_args_vstart f block;
+    trail_stand f args (args + 1)
+  )
+
+// Go on behind a way, once what it led to is gone. The trail lies where the handle was.
+let trail_come_back : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t off way at -> (
+    let behind := load_word f (trail_back_base + 4 * way);
+    let here   := load_word f trail_at_off;
+    let place  := match type_kind e t = type_vec with
+      | true  -> off + 4
+      | false -> off;
+    let word := emit_load32 e f (heap_addr_at e f here place at) at;
+    trail_go_on e f behind here word at
+  )
+
+let trail_made : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f address number at -> match load_word f trail_shift_off with
+    | 0  -> heap_addr_at e f address number at
+    | by -> (
+      let moved := emit_binary e f op_shl address (emit_const32 e f by at) at;
+      heap_addr_at e f moved number at
+    )
+
+// The other way round. The number of the trail is known.
+let trail_address : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f trail number at -> match load_word f trail_shift_off with
+    | 0  -> emit_binary e f op_sub   trail (emit_const32 e f number at) at
+    | by -> emit_binary e f op_shr_u trail (emit_const32 e f by     at) at
+
+let trail_go_on : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f block address trail at -> (
+    let (args, count) := coda_two_i32 e f address trail at;
+    ir_end_jump f block args count
+  )
+
+// A vec has its trail in the word of the provider and the elements that are left in that of
+// the length. `turn` drops the last one of them, or the buffer if there is none.
+let trail_drop_vec : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f t off taken at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let (way, number) := taken;
+      let row    := trail_find e f t 0;
+      let elem   := resolve e (type_first e t);
+      let stride := coda_layout_size  e elem at;
+      let align  := coda_layout_align e elem at;
+      let here   := load_word f trail_at_off;
+      let trail  := load_word f trail_up_off;
+      let turn   := ir_new_i32_block e f 2;
+      let some   := ir_new_block e f 0 0 at;
+      let none   := ir_new_block e f 0 0 at;
+      let _      := store_word f (trail_back_base + 4 * way) turn;
+      let _      := emit_store32 e f (heap_addr_at e f here (off + 12) at) trail at;
+      let count  := emit_load32 e f (heap_addr_at e f here (off + 4) at) at;
+      let _      := trail_go_on e f turn here count at;
+      let _      := ir_enter_block     f turn;
+      let now    := ir_blk_args_vstart f turn;
+      let _      := host_when e f (now + 1) some none;
+      let _      := ir_enter_block f some;
+      let index  := emit_binary e f op_sub (now + 1) (emit_const32 e f 1 at) at;
+      let _      := emit_store32 e f (heap_addr_at e f now (off + 4) at) index at;
+      let buffer := emit_load32 e f (heap_addr_at e f now off at) at;
+      let next   := coda_elem_addr e f buffer index stride at;
+      let _      := trail_enter e f row next (trail_made e f now number at) at;
+      let _      := ir_enter_block f none;
+      let freed  := emit_load32 e f (heap_addr_at e f now off at) at;
+      let room   := emit_load32 e f (heap_addr_at e f now (off + 8)  at) at;
+      let kept   := emit_load32 e f (heap_addr_at e f now (off + 12) at) at;
+      let _      := req_emit_free_dyn e f freed room stride align at;
+      trail_stand f now kept
+    )

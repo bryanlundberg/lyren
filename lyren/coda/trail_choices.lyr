@@ -1,0 +1,292 @@
+// The alternatives in a container: those of an option, a result and a sum in line, and the
+// nodes of a sum that holds itself. All begin with the same number, since the tag says
+// which one is there, and the one with the most ways counts.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The type, its place in the container, whether it is dropped last there, the number that
+// each alternative begins with, and how many there are.
+let trail_fork := new (u32, u32, bool, u32, u32)
+
+let trail_choose : bytes -> bytes -> trail_task -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f todo t off last at -> (
+    let from := load_word f trail_number_off;
+    let fork := trail_fork (t, off, last, from, trail_choices e t);
+    match todo with
+      | trail_drops          -> trail_drop_fork e f fork at
+      | trail_returns wanted -> trail_return_fork e f fork wanted at
+      | _                    -> trail_count_fork e f todo fork 0 from at
+  )
+
+let trail_choices : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t = type_sum with
+    | false -> 2
+    | true  -> trail_count_ctors e t (first_constructor e (type_second e t))
+
+let trail_count_ctors : bytes -> u32 -> u32 -> u32 :=
+  | e t ctor -> match ctor with
+    | 0 -> 0
+    | _ -> 1 + trail_count_ctors e t (later_constructor e (type_second e t) ctor)
+
+let trail_count_fork :
+  bytes -> bytes -> trail_task -> trail_fork -> u32 -> u32 -> u32 -> u32 :=
+  | e f todo fork i most at -> (
+    let trail_fork (_, _, _, from, count) := fork;
+    match i < count with
+      | false -> store_word f trail_number_off most
+      | true  -> (
+        let _   := store_word f trail_number_off from;
+        let _   := trail_arm e f todo fork i at;
+        let top := larger most (load_word f trail_number_off);
+        trail_count_fork e f todo fork (i + 1) top at
+      )
+  )
+
+// One alternative.
+let trail_arm : bytes -> bytes -> trail_task -> trail_fork -> u32 -> u32 -> u32 :=
+  | e f todo fork i at -> (
+    let trail_fork (t, off, last, _, _) := fork;
+    let (payload, place) := trail_choice e f t i at;
+    trail_part e f todo payload (off + place) last at
+  )
+
+// The payload of an alternative, or 0, and where it lies.
+let trail_choice : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t i at -> match type_kind e t with
+    | 7  -> match i with
+      | 0 -> (0, 0)
+      | _ -> (
+        let inner := resolve e (type_first e t);
+        let (own, full) := coda_type_layout e inner at;
+        let layout (_, align, _, _, _, _) := own;
+        match codec_of full own with
+          | explicit_tag -> (inner, round_up 1 align)
+          | sole_none    -> (0,     0)
+          | spare_code _ -> (inner, 0)
+      )
+    | 33 -> (
+      let left  := resolve e (type_first  e t);
+      let right := resolve e (type_second e t);
+      let align := larger (coda_layout_align e left at) (coda_layout_align e right at);
+      let front := match is_either e t with
+        | true  -> 0
+        | false -> 1;
+      match i = front with
+        | true  -> (left,  round_up 1 align)
+        | false -> (right, round_up 1 align)
+    )
+    | _  -> (
+      let first   := first_constructor e (type_second e t);
+      let ctor    := trail_ctor_at e t first i;
+      let payload := coda_ctor_payload e ctor t at;
+      match true with
+        | _ when payload = 0          -> (0, 0)
+        | _ when coda_is_heap_sum e t -> (payload, node_offset e f t payload at)
+        | _ -> (
+          let (count, _, align) := coda_sum_metrics e t first 0 0 1 at;
+          match count with
+            | 1 -> (payload, 0)
+            | _ -> (payload, round_up (code_bytes count) align)
+        )
+    )
+
+let trail_ctor_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t ctor i -> match i with
+    | 0 -> ctor
+    | _ -> trail_ctor_at e t (later_constructor e (type_second e t) ctor) (i - 1)
+
+// Drop the alternative that is there, and go on behind it. A node ends in each of them.
+let trail_drop_fork : bytes -> bytes -> trail_fork -> u32 -> u32 :=
+  | e f fork at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let trail_fork (t, off, _, from, count) := fork;
+      let here  := load_word f trail_at_off;
+      let trail := load_word f trail_up_off;
+      let tag   := trail_read_tag e f t off at;
+      let join  := ir_new_i32_block e f 2;
+      let first := load_word f ir_blk_count_off;
+      let _     := trail_new_blocks e f count at;
+      let cases := ir_case_start f;
+      let given := trail_push_blocks e f fork first 0 0 at;
+      let _     := ir_end_covered f tag cases given;
+      match trail_drop_arms e f fork (here, trail) (first, join) 0 from false at with
+        | false -> 0
+        | true  -> (
+          let _ := ir_enter_block f join;
+          trail_stand_in f join
+        )
+    )
+
+// The number of the alternative that is there.
+let trail_read_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t off at -> (
+    let here := load_word f trail_at_off;
+    match type_kind e t with
+      | 7  -> (
+        let (own, full) := coda_type_layout e (type_first e t) at;
+        let layout (_, _, spot, width, _, _) := own;
+        match codec_of full own with
+          | sole_none    -> emit_const32 e f 0 at
+          | explicit_tag -> emit_load8 e f (heap_addr_at e f here off at) at
+          | spare_code code -> (
+            let held := coda_load_unsigned e f width here (off + spot) at;
+            emit_binary e f op_ne held (emit_const32 e f code at) at
+          )
+      )
+      | 33 -> emit_load8 e f (heap_addr_at e f here off at) at
+      | _  -> match coda_is_heap_sum e t with
+        | true  -> node_read_tag e f t here at
+        | false -> match trail_choices e t with
+          | 1     -> emit_const32 e f 0 at
+          | count -> coda_load_unsigned e f (code_bytes count) here off at
+  )
+
+let trail_new_blocks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_new_block e f 0 0 at;
+      trail_new_blocks e f (count - 1) at
+    )
+
+let trail_push_blocks :
+  bytes -> bytes -> trail_fork -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f fork first i given at -> (
+    let trail_fork (t, _, _, _, count) := fork;
+    match true with
+      | _ when opposite (i < count) -> given
+      | _ when opposite (trail_is_there e f t i at) ->
+        trail_push_blocks e f fork first (i + 1) given at
+      | _ -> (
+        let _ := ir_push_case e f i (first + i) 0 0 at;
+        trail_push_blocks e f fork first (i + 1) (given + 1) at
+      )
+  )
+
+// A constructor without a payload makes no node.
+let trail_is_there : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t i at -> match coda_is_heap_sum e t with
+    | false -> true
+    | true  -> (
+      let (payload, _) := trail_choice e f t i at;
+      0 < payload
+    )
+
+// Whether one of the alternatives goes on behind itself.
+let trail_drop_arms :
+  bytes -> bytes -> trail_fork -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> bool ->
+    u32 -> bool :=
+  | e f fork stand blocks i most ends at -> (
+    let trail_fork (t, _, _, from, count) := fork;
+    match true with
+      | _ when elaborate_failed e   -> false
+      | _ when opposite (i < count) -> (
+        let _ := store_word f trail_number_off most;
+        ends
+      )
+      | _ when opposite (trail_is_there e f t i at) ->
+        trail_drop_arms e f fork stand blocks (i + 1) most ends at
+      | _ -> (
+        let (here, trail) := stand;
+        let (first, join) := blocks;
+        let _    := ir_enter_block f (first + i);
+        let _    := trail_stand f here trail;
+        let _    := store_word f trail_number_off from;
+        let _    := trail_note_ctor e f t i;
+        let _    := trail_arm e f trail_drops fork i at;
+        let top  := larger most (load_word f trail_number_off);
+        let goes := match coda_is_heap_sum e t with
+          | true  -> (
+            let _ := trail_leave e f at;
+            ends
+          )
+          | false -> match ir_goes_on e f with
+            | false -> ends
+            | true  -> (
+              let now := load_word f trail_at_off;
+              let _   := trail_go_on e f join now (load_word f trail_up_off) at;
+              true
+            );
+        trail_drop_arms e f fork stand blocks (i + 1) top goes at
+      )
+  )
+
+// The block of a node goes back by its constructor.
+let trail_note_ctor : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t i -> match coda_is_heap_sum e t with
+    | false -> 0
+    | true  -> (
+      let first := first_constructor e (type_second e t);
+      store_word f trail_ctor_off (trail_ctor_at e t first i)
+    )
+
+// Read the tags again to find the way that comes back.
+let trail_return_fork : bytes -> bytes -> trail_fork -> u32 -> u32 -> u32 :=
+  | e f fork wanted at -> (
+    let trail_fork (t, off, _, from, count) := fork;
+    let way := load_word f trail_way_off;
+    let _   := trail_count_fork e f trail_counts fork 0 from at;
+    let hit := match wanted < from with
+      | true  -> false
+      | false -> wanted < load_word f trail_number_off;
+    match hit with
+      | false -> 0
+      | true  -> (
+        let _     := store_word f trail_way_off way;
+        let tag   := trail_read_tag e f t off at;
+        let first := load_word f ir_blk_count_off;
+        let _     := trail_new_blocks e f count at;
+        let cases := ir_case_start f;
+        let given := trail_push_returns e f fork wanted first 0 0 at;
+        let _     := ir_end_covered f tag cases given;
+        let _     := store_word f trail_way_off way;
+        trail_return_arms e f fork wanted first 0 from at
+      )
+  )
+
+let trail_push_returns :
+  bytes -> bytes -> trail_fork -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f fork wanted first i given at -> (
+    let trail_fork (_, _, _, _, count) := fork;
+    match i < count with
+      | false -> given
+      | true  -> match trail_arm_has e f fork wanted i at with
+        | false -> trail_push_returns e f fork wanted first (i + 1) given at
+        | true  -> (
+          let _ := ir_push_case e f i (first + i) 0 0 at;
+          trail_push_returns e f fork wanted first (i + 1) (given + 1) at
+        )
+  )
+
+// Whether an alternative has a way with this number. Its ways are counted then.
+let trail_arm_has : bytes -> bytes -> trail_fork -> u32 -> u32 -> u32 -> bool :=
+  | e f fork wanted i at -> (
+    let trail_fork (_, _, _, from, _) := fork;
+    let _ := store_word f trail_number_off from;
+    let _ := trail_arm e f trail_counts fork i at;
+    wanted < load_word f trail_number_off
+  )
+
+let trail_return_arms :
+  bytes -> bytes -> trail_fork -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f fork wanted first i most at -> (
+    let trail_fork (_, _, _, from, count) := fork;
+    match true with
+      | _ when elaborate_failed e   -> 0
+      | _ when opposite (i < count) -> store_word f trail_number_off most
+      | _ -> (
+        let way := load_word f trail_way_off;
+        let _   := match trail_arm_has e f fork wanted i at with
+          | false -> 0
+          | true  -> (
+            let _ := store_word f trail_way_off    way;
+            let _ := store_word f trail_number_off from;
+            let _ := ir_enter_block f (first + i);
+            trail_arm e f (trail_returns wanted) fork i at
+          );
+        let top := larger most (load_word f trail_number_off);
+        trail_return_arms e f fork wanted first (i + 1) top at
+      )
+  )

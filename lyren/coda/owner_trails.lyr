@@ -1,0 +1,483 @@
+// Drops of values whose type leads back to itself, as those of a list, in the constant
+// room of a loop. See "Drops without recursion" in programs.md.
+//
+// A *container* is what one turn of the loop drops: the block of a box or a node, or one
+// element of a vec. A *way* leads down from a container to one of the same cycle. The
+// loop has the address of its container and a *trail*: the address of the container above
+// with the number of the way that it took there, or 0. Before it goes down, it writes its
+// own trail over the handle that it follows, which nobody reads any more. For a vec that
+// is the word of the provider, and the word of the length counts the elements.
+//
+// The tags in a container stay as they are, so alternatives share their numbers. The last
+// way of a block needs no number either: the block goes back first, and its trail goes
+// on to the next container. So a list writes no trail at all.
+//
+// This file finds the containers and numbers their ways, and trail_emit.lyr writes the
+// loop. A row has 12 bytes: the type of a handle, whether it is in the cycle, and the number
+// of the first way in there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let trail_type_limit := 32
+
+let trail_way_limit  := 256
+
+// The steps that a turn of the loop begins with: one for each row, then the place of a vec
+// that the function got, then one for each way that comes back.
+let trail_place_step := trail_type_limit
+
+let trail_way_step   := trail_type_limit + 1
+
+let trail_count_off  := own_seen_base + 2 * own_groups
+
+// The address and the trail in the current block.
+let trail_at_off := trail_count_off + 4
+
+let trail_up_off := trail_count_off + 8
+
+// How many ways and how many numbers the containers before this one have.
+let trail_way_off    := trail_count_off + 12
+
+let trail_number_off := trail_count_off + 16
+
+// How many numbers the low bits of a trail have room for.
+let trail_even_off := trail_count_off + 20
+
+// Set if a type in the cycle has a form that the loop does not know.
+let trail_odd_off := trail_count_off + 24
+
+// The row and the constructor of the current container.
+let trail_row_off  := trail_count_off + 28
+
+let trail_ctor_off := trail_count_off + 32
+
+// The block that goes up.
+let trail_above_off := trail_count_off + 36
+
+// How far the address in a trail moves up to make room for its number.
+let trail_shift_off := trail_count_off + 40
+
+// One more than the place of a drop in the module whose addresses move, or 0.
+let trail_moved_off := trail_count_off + 44
+
+// The block that each turn begins in.
+let trail_turn_off  := trail_count_off + 48
+
+let trail_rows_base := trail_count_off + 52
+
+// One byte for each pair of rows: whether the first holds the second.
+let trail_holds_base := trail_rows_base + 12 * trail_type_limit
+
+// For each way the block that goes on behind it.
+let trail_back_base := trail_holds_base + trail_type_limit * trail_type_limit
+
+let dr_arena_total  := trail_back_base + 4 * trail_way_limit
+
+let trail_reset : bytes -> u32 :=
+  | f -> store_word f trail_moved_off 0
+
+// What to do with each part of a container, the last one first.
+let trail_task := (
+  // Write down which handles are there.
+  | trail_gathers
+  // Count the ways and the numbers.
+  | trail_counts
+  // Drop the parts.
+  | trail_drops
+  // Go to where the way with this number comes back.
+  | trail_returns u32
+)
+
+// Whether a value of this handle leads to another one of its type. The rows of the cycle
+// are ready then.
+let trail_begin : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match dr_type_has e f ty at true with
+    | false -> false
+    | true  -> (
+      let _ := store_word f trail_count_off  0;
+      let _ := store_word f trail_way_off    0;
+      let _ := store_word f trail_number_off 0;
+      let _ := store_word f trail_even_off   8;
+      let _ := store_word f trail_odd_off    0;
+      let _ := trail_add e f (resolve e ty) 0;
+      let _ := trail_gather_from e f 0 at;
+      let _ := trail_mark_from f 0 0;
+      trail_in_cycle f 0
+    )
+
+let trail_in_cycle : bytes -> u32 -> bool :=
+  | f row -> 0 < load_word f (trail_row row + 4)
+
+let trail_row : u32 -> u32 :=
+  | i -> trail_rows_base + 12 * i
+
+// The row of a type, which can be new.
+let trail_add : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t i -> (
+    let row := trail_find e f t i;
+    match true with
+      | _ when row < load_word f trail_count_off -> row
+      | _ when row = trail_type_limit -> (
+        let _ := store_word f trail_odd_off 1;
+        0
+      )
+      | _ -> (
+        let _ := store_word f (trail_row row) t;
+        let _ := store_word f (trail_row row + 4) 0;
+        let _ := store_word f trail_count_off (row + 1);
+        let _ := trail_clear f row 0;
+        row
+      )
+  )
+
+// The row of a type, or one more than the last one.
+let trail_find : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t i -> match i < load_word f trail_count_off with
+    | false -> i
+    | true  -> match inst_same_type e (load_word f (trail_row i)) t with
+      | true  -> i
+      | false -> trail_find e f t (i + 1)
+
+let trail_clear : bytes -> u32 -> u32 -> u32 :=
+  | f row i -> match i < trail_type_limit with
+    | false -> 0
+    | true  -> (
+      let _ := put (f, trail_holds_base + trail_type_limit * row + i, 0);
+      trail_clear f row (i + 1)
+    )
+
+let trail_gather_from : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row at -> match row < load_word f trail_count_off with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f trail_row_off row;
+      let _ := trail_contents e f trail_gathers row at;
+      trail_gather_from e f (row + 1) at
+    )
+
+// A row is in the cycle if it holds the first one, or one that is in the cycle.
+let trail_mark_from : bytes -> u32 -> u32 -> u32 :=
+  | f row marked -> match row < load_word f trail_count_off with
+    | false -> match marked with
+      | 0 -> 0
+      | _ -> trail_mark_from f 0 0
+    | true  -> match true with
+      | _ when trail_in_cycle f row -> trail_mark_from f (row + 1) marked
+      | _ when trail_leads f row 0  -> (
+        let _ := store_word f (trail_row row + 4) 1;
+        trail_mark_from f (row + 1) 1
+      )
+      | _                           -> trail_mark_from f (row + 1) marked
+
+let trail_leads : bytes -> u32 -> u32 -> bool :=
+  | f row i -> match i < load_word f trail_count_off with
+    | false -> false
+    | true  -> match get (f, trail_holds_base + trail_type_limit * row + i) with
+      | 0 -> trail_leads f row (i + 1)
+      | _ -> match i with
+        | 0 -> true
+        | _ -> match trail_in_cycle f i with
+          | true  -> true
+          | false -> trail_leads f row (i + 1)
+
+// Whether each number has room in a trail. That is in the bits that are 0 in each address
+// of a container, or an address moves up by four bits. In the 4,096 pages that a program
+// has at most, such a trail has six bits for the number.
+let trail_fits : bytes -> bytes -> bool -> u32 -> bool :=
+  | e f placed at -> (
+    let _    := trail_number e f 0 at;
+    let ways := match placed with
+      | false -> load_word f trail_number_off
+      | true  -> (
+        // The place of a vec is as even as a word.
+        let _ := trail_lower_even f 4;
+        load_word f trail_number_off + 1
+      );
+    match true with
+      | _ when 0 < load_word f trail_odd_off  -> false
+      | _ when load_word f trail_even_off < 4 -> false
+      | _ when trail_way_limit < load_word f trail_way_off + 1 -> false
+      | _ when ways < load_word f trail_even_off + 1 ->
+        trail_moves f 0 (load_word f trail_even_off)
+      | _ when ways < 65 -> (
+        let _ := store_word f trail_moved_off (at + 1);
+        trail_moves f 4 64
+      )
+      | _                -> false
+  )
+
+// Number the ways of all containers in the cycle.
+let trail_number : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row at -> match row < load_word f trail_count_off with
+    | true  -> (
+      let _ := match trail_in_cycle f row with
+        | false -> 0
+        | true  -> (
+          let first := load_word f trail_number_off;
+          let _     := store_word f (trail_row row + 8) first;
+          let _     := store_word f trail_row_off row;
+          let _     := trail_contents e f trail_counts row at;
+          match first < load_word f trail_number_off with
+            | false -> 0
+            | true  -> trail_note_even e f row at
+        );
+      trail_number e f (row + 1) at
+    )
+    | false -> 0
+
+// An element begins where its type wants it, and a block at a multiple of 8.
+let trail_note_even : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row at -> (
+    let t := load_word f (trail_row row);
+    match type_kind e t = type_vec with
+      | false -> 0
+      | true  ->
+        coda_layout_align e (resolve e (type_first e t)) at |> trail_lower_even f
+  )
+
+let trail_lower_even : bytes -> u32 -> u32 :=
+  | f even -> match even < load_word f trail_even_off with
+    | true  -> store_word f trail_even_off even
+    | false -> 0
+
+// An address above 256 MiB would lose bits. The pages are known behind all functions.
+let trail_check_pages : bytes -> bytes -> bytes -> u32 :=
+  | e o f -> match load_word f trail_moved_off with
+    | 0     -> 0
+    | place -> (
+      let pages := match sep_is_object f with
+        | true  -> 4097
+        | false -> load_word o out_pages_off;
+      match pages < 4097 with
+        | true  -> 0
+        | false -> unsupported e missing_memory (place - 1)
+    )
+
+let trail_moves : bytes -> u32 -> u32 -> bool :=
+  | f by room -> (
+    let _ := store_word f trail_shift_off by;
+    let _ := store_word f trail_even_off  room;
+    true
+  )
+
+// Go through what the container of a handle has.
+let trail_contents : bytes -> bytes -> trail_task -> u32 -> u32 -> u32 :=
+  | e f todo row at -> (
+    let t := load_word f (trail_row row);
+    match coda_is_heap_sum e t with
+      | true  -> trail_choose e f todo t 0 true at
+      | false -> trail_part e f todo (type_first e t) 0 true at
+  )
+
+// Go through a part at `off` in the container. It is the last one that is dropped there,
+// or `last` is false.
+let trail_part : bytes -> bytes -> trail_task -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f todo ty off last at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0              -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (descend_by e 4 at) -> 0
+      | _ -> (
+        let _ := match trail_passes e f todo t with
+          | true  -> trail_inside e f todo t off last at
+          | false -> match todo with
+            | trail_drops -> trail_drop_whole e f t off at
+            | _           -> 0;
+        ascend_by e 4 0
+      )
+  )
+
+// Whether a type has a way in line. Without one its own function drops it.
+let trail_passes : bytes -> bytes -> trail_task -> u32 -> bool :=
+  | e f todo t -> match todo with
+    | trail_gathers -> true
+    | _             -> trail_has_way e f t
+
+let trail_inside : bytes -> bytes -> trail_task -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f todo t off last at -> match type_kind e t with
+    | 6  -> match fields_of e t with
+      | 0      -> trail_part e f todo (type_second e t) off last at
+      | fields -> trail_fields e f todo fields off (bare_layout 0 1) last at
+    | 7  -> trail_choose e f todo t off last at
+    | 15 -> trail_part e f todo (type_first e t) off last at
+    | 27 -> match trail_is_packed e todo t with
+      | true  -> store_word f trail_odd_off 1
+      | false ->
+        trail_fields e f todo (coda_fields_of e t) off (bare_layout 0 1) last at
+    | 29 -> trail_handle e f todo t off last  at
+    | 30 -> trail_handle e f todo t off false at
+    | 33 -> trail_choose e f todo t off last  at
+    | 43 -> match true with
+      | _ when coda_is_heap_sum e t -> trail_handle e f todo t off last at
+      | _ when family_record e (type_second e t) ->
+        trail_fields e f todo (fields_of e t) off (bare_layout 0 1) last at
+      | _                                        -> trail_choose e f todo t off last at
+    | 44 -> trail_components e f todo t off (bare_layout 0 1) last at
+    | 46 -> trail_elements   e f todo t off (index_of    e t) last at
+    | _  -> 0
+
+// The handles of a packed record can lie anywhere, and a trail wants a multiple of 4.
+let trail_is_packed : bytes -> trail_task -> u32 -> bool :=
+  | e todo t -> match todo with
+    | trail_gathers -> false
+    | _             -> placing_code e t = layout_packed
+
+// Fields go from the last one to the first.
+let trail_fields :
+  bytes -> bytes -> trail_task -> u32 -> u32 -> layout -> bool -> u32 -> u32 :=
+  | e f todo field off placed last at -> match field with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let ty := field_type e field;
+      let (own, _) := coda_type_layout e ty at;
+      let start  := field_start placed own false;
+      let behind := coda_add_field e placed own false at;
+      let alone  := trail_alone e f ty last at;
+      let _      := trail_fields e f todo (next_field e field) off behind alone at;
+      trail_part e f todo ty (off + start) last at
+    )
+
+let trail_components :
+  bytes -> bytes -> trail_task -> u32 -> u32 -> layout -> bool -> u32 -> u32 :=
+  | e f todo comp off placed last at -> match comp with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let ty := type_first e comp;
+      let (own, _) := coda_type_layout e ty at;
+      let start  := field_start placed own false;
+      let behind := coda_add_field e placed own false at;
+      let alone  := trail_alone e f ty last at;
+      let _      := trail_components e f todo (type_second e comp) off behind alone at;
+      trail_part e f todo ty (off + start) last at
+    )
+
+// Whether nothing is left to drop once the parts behind this one are gone.
+let trail_alone : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | e f ty last at -> match last with
+    | false -> false
+    | true  -> opposite (dr_type_owns e f ty at)
+
+let trail_elements :
+  bytes -> bytes -> trail_task -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f todo t off left last at -> match true with
+    | _ when left = 0           -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when trail_is_gathering todo ->
+      trail_part e f todo (type_first e t) off last at
+    // An element has a way, and so many do not fit.
+    | _ when trail_type_limit < index_of e t -> store_word f trail_odd_off 1
+    | _ -> (
+      let ty     := type_first e t;
+      let stride := coda_layout_size e ty at;
+      let final  := match left with
+        | 1 -> last
+        | _ -> false;
+      let _ := trail_part e f todo ty (off + stride * (left - 1)) final at;
+      trail_elements e f todo t off (left - 1) last at
+    )
+
+let trail_is_gathering : trail_task -> bool :=
+  | todo -> match todo with
+    | trail_gathers -> true
+    | _             -> false
+
+// A handle in a container.
+let trail_handle : bytes -> bytes -> trail_task -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f todo t off last at -> match todo with
+    | trail_gathers -> (
+      let row  := trail_add e f t 0;
+      let from := trail_holds_base + trail_type_limit * load_word f trail_row_off;
+      put (f, from + row, 1)
+    )
+    | trail_counts  -> match last with
+      | true  -> 0
+      | false -> (
+        let _ := trail_take_way f;
+        0
+      )
+    | trail_drops   -> match last with
+      | true  -> trail_drop_last e f t off at
+      | false -> trail_drop_way e f t off (trail_take_way f) at
+    | trail_returns wanted -> match last with
+      | true  -> 0
+      | false -> (
+        let (way, number) := trail_take_way f;
+        match number = wanted with
+          | false -> 0
+          | true  -> trail_come_back e f t off way at
+      )
+
+// The next way and its number.
+let trail_take_way : bytes -> (u32, u32) :=
+  | f -> (
+    let way    := load_word f trail_way_off;
+    let number := load_word f trail_number_off;
+    let _      := store_word f trail_way_off    (way    + 1);
+    let _      := store_word f trail_number_off (number + 1);
+    (way, number)
+  )
+
+// Whether a type has a handle of the cycle in line.
+let trail_has_way : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> false
+      | _ when opposite (descend_by e 4 0) -> false
+      | _ -> (
+        let hit := trail_has_way_in e f t;
+        let _   := ascend_by e 4 0;
+        hit
+      )
+  )
+
+let trail_has_way_in : bytes -> bytes -> u32 -> bool :=
+  | e f t -> match type_kind e t with
+    | 6  -> match fields_of e t with
+      | 0      -> trail_has_way e f (type_second e t)
+      | fields -> trail_field_has e f fields
+    | 7  -> trail_has_way   e f (type_first     e t)
+    | 15 -> trail_has_way   e f (type_first     e t)
+    | 27 -> trail_field_has e f (coda_fields_of e t)
+    | 29 -> trail_is_known e f t
+    | 30 -> trail_is_known e f t
+    | 33 -> match trail_has_way e f (type_first e t) with
+      | true  -> true
+      | false -> trail_has_way e f (type_second e t)
+    | 43 -> match true with
+      | _ when coda_is_heap_sum e t              -> trail_is_known e f t
+      | _ when family_record e (type_second e t) -> trail_field_has e f (fields_of e t)
+      | _ -> trail_ctor_has e f t (first_constructor e (type_second e t))
+    | 44 -> match trail_has_way e f (type_first e t) with
+      | true  -> true
+      | false -> trail_has_way e f (type_second e t)
+    | 46 -> match index_of e t with
+      | 0 -> false
+      | _ -> trail_has_way e f (type_first e t)
+    | _  -> false
+
+let trail_field_has : bytes -> bytes -> u32 -> bool :=
+  | e f field -> match field with
+    | 0 -> false
+    | _ -> match trail_has_way e f (field_type e field) with
+      | true  -> true
+      | false -> trail_field_has e f (next_field e field)
+
+let trail_ctor_has : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f t ctor -> match ctor with
+    | 0 -> false
+    | _ -> match trail_has_way e f (coda_ctor_payload e ctor t 0) with
+      | true  -> true
+      | false -> trail_ctor_has e f t (later_constructor e (type_second e t) ctor)
+
+let trail_is_known : bytes -> bytes -> u32 -> bool :=
+  | e f t -> (
+    let row := trail_find e f t 0;
+    match row < load_word f trail_count_off with
+      | true  -> trail_in_cycle f row
+      | false -> false
+  )

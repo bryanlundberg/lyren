@@ -1,0 +1,185 @@
+=== cycle_lists
+// A list of nodes, one through a box, and one whose link is the first part of its node.
+let nums := (
+  | nil
+  | cons (u32, nums)
+)
+
+let boxed := (
+  | last
+  | link (string, box boxed, u32)
+)
+
+let snoc := (
+  | none_yet
+  | then (snoc, box u32)
+)
+
+let numbers : u32 -> nums -> nums / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> numbers (n - 1) (cons (n, all))
+
+let links : u32 -> boxed -> boxed / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> links (n - 1) (link ("n${n}", box all, n))
+
+let snocs : u32 -> snoc -> snoc / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> snocs (n - 1) (then (all, box n))
+
+let total : ref {l} nums -> u32 -> u32 / diverge :=
+  | nil sum            -> sum
+  | (cons (n, xs)) sum -> total xs (sum + n)
+
+let linked : ref {l} boxed -> u32 -> u32 / diverge :=
+  | last sum                      -> sum
+  | (link (name, box xs, n)) sum -> linked xs (sum * 3 + n + str.len (string.view name))
+
+let ended : ref {l} snoc -> u32 -> u32 / diverge :=
+  | none_yet sum           -> sum
+  | (then (xs, box n)) sum -> ended xs (sum * 2 + n)
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let xs := numbers 5 nil;
+    let ys := links 5 last;
+    let zs := snocs 3 none_yet;
+    turn (n - 1) (sum + total xs 0 + rem (linked ys 0) 1000 + ended zs 0)
+  )
+
+let main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== cycle_paths
+// Trees that a tail call reads along one path, so no function waits for another one.
+let rose := (
+  | node (u32, vec rose)
+)
+
+let tree := (
+  | leaf
+  | fork (tree, box u32, tree)
+  | both (string, box tree, option (box tree))
+)
+
+let nested : u32 -> rose -> rose / alloc, state, diverge :=
+  | 0 all -> all
+  | n all -> (
+    let kids := mut (vec.empty ());
+    let _    := vec.push all kids;
+    let _    := vec.push (node (n, vec.empty ())) kids;
+    let _    := vec.push (node (n, vec.empty ())) kids;
+    nested (n - 1) (node (n + 2, kids))
+  )
+
+let grown : u32 -> tree -> tree / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> match rem n 4 with
+    | 0 -> grown (n - 1) (fork (fork (leaf, box n, leaf), box n, all))
+    | 1 -> grown (n - 1) (fork (leaf, box n, all))
+    | 2 -> grown (n - 1) (both ("t${n}", box all, some (box leaf)))
+    | _ -> grown (n - 1) (both ("", box all, none))
+
+let along : ref {l} rose -> u32 -> u32 / fail bounds, diverge :=
+  | (node (n, kids)) sum when 0 < vec.len kids -> along (vec.view kids)[0] (sum * 2 + n)
+  | (node (n, _)) sum -> sum + n
+
+let inside : ref {l} tree -> u32 -> u32 / diverge :=
+  | leaf sum                      -> sum
+  | (fork (_, box n, more)) sum   -> inside more (sum * 2 + n)
+  | (both (name, box more, _)) sum ->
+    inside more (sum * 3 + str.len (string.view name))
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail bounds, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let xs := nested 2 (node (1, vec.empty ()));
+    let t  := grown 4 leaf;
+    turn (n - 1) (sum + along xs 0 + inside t 0)
+  )
+
+let main : () -> u32 / alloc, state, fail bounds, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== cycle_ends
+// Lists that end in other ways: one in a record, one replaced in a place, a head without
+// its tail, one on the way out of a failure, and a vec of lists.
+let nums := (
+  | nil
+  | cons (u32, box nums)
+)
+
+let kept := (name : string, all : nums, more : option nums)
+
+let numbers : u32 -> nums -> nums / alloc, fail oom, diverge :=
+  | 0 all -> all
+  | n all -> numbers (n - 1) (cons (n, box all))
+
+let total : ref {l} nums -> u32 -> u32 / diverge :=
+  | nil sum                -> sum
+  | (cons (n, box xs)) sum -> total xs (sum + n)
+
+let headed : nums -> u32 :=
+  | nil         -> 0
+  | cons (n, _) -> n
+
+let failing : u32 -> u32 / alloc, fail oom, fail u32, diverge :=
+  | n -> (
+    let xs := numbers n nil;
+    let _  := match n < 4 with
+      | true  -> 0
+      | false -> fail (total xs 0);
+    total xs 0
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail bounds, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let more   := some (numbers 2 nil);
+    let record := kept (name := "r${n}", all := numbers 4 nil, more := more);
+    let place  := mut (numbers 5 nil);
+    place := numbers 3 nil;
+    let many := mut (vec.empty ());
+    let _    := vec.push (numbers 2 nil) many;
+    let _    := vec.push nil             many;
+    let _    := vec.push (numbers 3 nil) many;
+    let head := headed (numbers 6 nil);
+    let lost := match with (attempt u32) (failing (rem n 8)) with
+      | ok x  -> x
+      | err x -> x * 2;
+    let here := total record.all 0 + total place 0 + total (vec.view many)[2] 0;
+    turn (n - 1) (sum + here + head + lost)
+  )
+
+let main : () -> u32 / alloc, state, fail bounds, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== cycle_inner_box
+// Searching outer visits nums. A later search from nums must visit it again.
+let nums := (
+  | nil
+  | cons (u32, box nums)
+)
+
+let outer := (
+  | empty
+  | more (box nums)
+)
+
+let first : ref {l} nums -> u32 :=
+  | nil         -> 0
+  | cons (n, _) -> n
+
+let main : () -> (u32, u32) / alloc, fail oom :=
+  | () -> (
+    let _     := empty;
+    let _     := box nil;
+    let alone := box (cons (3, box (cons (4, box nil))));
+    let held  := more (box (cons (5, box nil)));
+    let box a := ref alone;
+    let sum   := match ref held with
+      | empty        -> 0
+      | more (box b) -> first b;
+    (first a, sum)
+  )

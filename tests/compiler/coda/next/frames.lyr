@@ -263,30 +263,32 @@ let stress_req_align16 : bytes -> u32 :=
 // A box that is dropped twice or never ends these turns, or changes what they add up.
 // They have a process of their own, since each takes much of the memory of a suite.
 let run_request_turns : bytes -> u32 :=
-  | dir -> (
-    let _ := stress_turns dir "req_refilled"      "value (190000, 2, 1)\n";
-    let _ := stress_turns dir "req_default_drops" "value 20000\n";
-    let _ := stress_turns dir "parts_turns"       "value 9990000\n";
-    let _ := stress_turns dir "grown_in_place"    "value 9606252\n";
-    let _ := stress_turns dir "clause_owners"     "value 9990000\n";
-    let _ := stress_turns dir "exchange_owners"   "value 9990000\n";
-    let _ := stress_turns dir "exchange_bounds"   "value 6900000\n";
-    stress_turns dir "exchange_fields" "value 6220000\n"
-  )
+  | dir -> stress_rows dir "turn 20000 0" [
+    ("req_refilled", "value (190000, 2, 1)\n"),
+    ("req_default_drops", "value 20000\n"),
+    ("parts_turns", "value 9990000\n"),
+    ("grown_in_place", "value 9606252\n"),
+    ("clause_owners", "value 9990000\n"),
+    ("exchange_owners", "value 9990000\n"),
+    ("exchange_bounds", "value 6900000\n"),
+    ("exchange_fields", "value 6220000\n")
+  ]
 
 // The same for what a call, an arm or a failure ends.
 let run_ended_turns : bytes -> u32 :=
   | dir -> (
-    let _ := stress_turns dir "req_ended_part_drops"   "value 5130000\n";
-    let _ := stress_turns dir "req_moved_arguments"    "value 7740000\n";
-    let _ := stress_turns dir "req_moved_failing"      "value 240000\n";
-    let _ := stress_turns dir "req_ended_arguments"    "value 3800000\n";
-    let _ := stress_turns dir "req_discarded_attempts" "value 80000\n";
-    let _ := stress_turns dir "req_lent_parts"         "value (3320000, 4)\n";
-    let _ := stress_turns dir "links_turns" "value 983433\n";
-    let _ := stress_turns dir "lost_turns"  "value 996727\n";
     let _ := stress_caught_boxes dir;
-    stress_turns dir "req_lent_values" "value 420000\n"
+    stress_rows dir "turn 20000 0" [
+      ("req_ended_part_drops", "value 5130000\n"),
+      ("req_moved_arguments", "value 7740000\n"),
+      ("req_moved_failing", "value 240000\n"),
+      ("req_ended_arguments", "value 3800000\n"),
+      ("req_discarded_attempts", "value 80000\n"),
+      ("req_lent_parts", "value (3320000, 4)\n"),
+      ("links_turns", "value 983433\n"),
+      ("lost_turns", "value 996727\n"),
+      ("req_lent_values", "value 420000\n")
+    ]
   )
 
 // One page for 100,000 turns of each way that ends a joined text (#4830).
@@ -318,23 +320,10 @@ let stress_rows : bytes -> bytes -> [(bytes, bytes)] -> u32 :=
 // failure yet, so no program of the files has one.
 let stress_caught_boxes : bytes -> u32 :=
   | dir -> (
-    let s0  := "let split : u32 -> u32 / alloc, fail oom, fail (box u32) :=\n";
-    let s1  := "  | n -> fail (box n)\n\n";
-    let s2  := "let turn : u32 -> u32 / alloc, fail oom, diverge :=\n";
-    let s3  := "  | n -> match n with\n    | 0 -> 5\n    | _ -> (\n";
-    let s4  := "      let _ := with (attempt (box u32)) (split n);\n";
-    let s5  := "      let _ := with attempt (split n);\n      turn (n - 1)\n    )\n\n";
-    let s6  := "let main : () -> u32 / alloc, fail oom, diverge :=\n";
-    let s7  := "  | () -> turn 20000\n";
-    let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
+    let src := load (next_file "stress/caught_boxes.txt");
     let hdr := "coda 2 {\n  memory 1\n";
-    run_native_prog_pages dir "coda-emit" "caught_boxes" (append_bytes p0 p1) 1 hdr 0
-      "value 5\n" ""
+    run_native_prog_pages dir "coda-emit" "caught_boxes" src 1 hdr 0 "value 5\n" ""
   )
-
-let stress_turns : bytes -> bytes -> bytes -> u32 :=
-  | dir name expected -> stress_in_page dir "turn 20000 0" name expected
 
 let stress_in_page : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir turns name expected -> (
@@ -365,20 +354,7 @@ let stress_box_reuse : bytes -> u32 :=
   )
 
 let box_reuse_source : bytes -> bytes :=
-  | iters -> (
-    let s0 := "let loop : u32 -> u32 -> u32 / alloc, state, diverge, fail oom :=\n";
-    let s1 := "  | n acc -> match n with\n    | 0 -> acc\n    | _ -> (\n";
-    let s2 := "      let b := box (u32 1, u64 n, u64 2, u64 3);\n";
-    let s3 := "      let c := cell (box (u32 1));\n";
-    let s4 := "      cell.set c (box (u32 2));\n";
-    let s5 := "      let box (a, _, _, _) := b;\n";
-    let s6 := "      loop (n - 1) (acc + a)\n    )\n\n";
-    let s7 := "let main : () -> u32 / alloc, state, diverge, fail oom :=\n";
-    let s8 := append_bytes "  | () -> loop " (append_bytes iters " 0\n");
-    let p0 := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1 := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    append_bytes (append_bytes p0 p1) s8
-  )
+  | iters -> edited (load (next_file "stress/box_reuse.txt")) "TURNS" iters
 
 // Step 4 heap OOM & unwind reclamation: exhaust 1 page (64 KiB) with boxes
 // inside `with attempt`, verify `fail oom` is caught and all blocks are freed
@@ -434,16 +410,7 @@ let test_end_control : bytes -> u32 :=
       "| false -> opposite (ir_blk_ended f (ir_cur_blk f))"
       "| false -> true" "wrong-ends";
     let _    := compile_wide dir unit "wrong-ends";
-    let s0   := "let add : u32 -> u32 -> u32 / fail u32 :=\n";
-    let s1   := "  | a b when a < b -> a + b\n  | a _ -> fail a\n\n";
-    let s2   := "let run : u32 -> u32 / fail u32 :=\n  | n -> add n (fail 1)\n\n";
-    let s3   := "let main : () -> u32 :=\n";
-    let s4   := "  | () -> match with (attempt u32) (run 1) with\n";
-    let s5   := "    | ok v  -> v\n    | err e -> e\n";
-    let p0   := append_bytes (append_bytes s0 s1) s2;
-    let p1   := append_bytes (append_bytes s3 s4) s5;
-    let src  := append_bytes dir "ends.lyr";
-    let _    := save src (append_bytes p0 p1);
+    let src  := next_file "stress/failing_argument.txt";
     let pair := append_bytes dir "ends-pair";
     let _    := prepare_pair dir (alloc 65536) src (append_bytes dir "ends.tree")
       (append_bytes dir "next-checked") "" pair true "ends";

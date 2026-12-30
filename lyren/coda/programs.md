@@ -134,7 +134,7 @@ Program-supplied providers implement [chapter 43](../.x/spec/43-operations.md) `
 
 ### Headers
 
-Unit/type-determined words preceding the user address (innermost to outermost, invisible to views): (1) [cycle-walk](#drops-without-recursion) parent, edge, and destructor-consumed mask; (2) arena prev/next links (if unit has reset + `no_drop`/`rc`); (3) provider word (if unit has user provider); (4) raw block start (`align > 8`). Types needing headers with user providers (or exact-slot `vec`s) are refused until [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) decides whether requests may include header bytes.
+Unit/type-determined words preceding the user address (innermost to outermost, invisible to views): (1) destructor-consumed mask, if the type is in a [cycle](#drops-without-recursion); (2) arena prev/next links (if unit has reset + `no_drop`/`rc`); (3) provider word (if unit has user provider); (4) raw block start (`align > 8`). Types needing headers with user providers (or exact-slot `vec`s) are refused until [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) decides whether requests may include header bytes.
 
 ### Operations on raw blocks
 
@@ -150,18 +150,21 @@ Unit/type-determined words preceding the user address (innermost to outermost, i
 
 Step 0 passes `lsp_settle` request [`E`](../elaborate/README.md) (exact partial moves, implicit loans, implicit args—currently omitted by [program.lyr](../cli/program.lyr) beyond [marks.lyr](../elaborate/marks.lyr)) into `next_coda` so lowering never re-derives ownership. Each scope tracks a reverse-drop list of request-owning values (and `defer` / destructor types; frame-only values need no entry unless containing owned fields): bindings, owned inputs (transferred on call), and pending temporaries push entries; moves/returns end entries (partial field moves keep remaining fields); branch-conditional moves add a join-block drop flag; assignments evaluate, store, then drop old if live and reset flag in place; `no_drop` suppresses / `into_inner` restores an entry; `with defer e` adds an exit action (suspending `e` becomes a [state point](suspension.md#4-scopes-and-cancellation)); unconsumed linear values at exit refuse the unit.
 
-Per-type drop functions run any destructor (taking live parts owned—never a holed loan—and returning/recording partial-consumption masks via `0` in cycle links or [header](#headers) masks; destructors cannot fail/suspend and count in `D`), drop remaining fields in reverse order, and free the block. Destructor effects are not yet accepted by the [checker](../interpret/README.md).
+Per-type drop functions run any destructor (taking live parts owned—never a holed loan—and returning/recording partial-consumption masks via [header](#headers) masks; destructors cannot fail/suspend and count in `D`), drop remaining fields in reverse order, and free the block. Destructor effects are not yet accepted by the [checker](../interpret/README.md).
 
 ### Drops without recursion
 
-Because [chapter 31](../.x/spec/31-cost.md#stack-capacity) bounds destruction stack, cyclic types (recursive sums, cycles via `box`/`vec`/`rc`/captures/[packages](#6-instances)/[states](suspension.md)) drop iteratively without recursion:
+Because [chapter 31](../.x/spec/31-cost.md#stack-capacity) bounds destruction stack, a type that holds itself (recursive sums, cycles via `box`/`vec`) drops in one loop, see [owner_trails.lyr](owner_trails.lyr). `rc`, captures, [packages](#6-instances) and [states](suspension.md) are not in the loop yet.
 
-| Cycle | Parent/edge storage during walk |
-| --- | --- |
-| `<= 4` edges, 4-byte-aligned containers, no mask | Overwrites dead link field (handle for `box`/node, `len` for `vec`) with parent + 2-bit edge |
-| Any other | Block/buffer header stores `(parent, edge, mask)`; element parent stores index in dead link field |
+A *container* is a block or a vec element. A *way* is a handle in it that leads to a container of the same cycle. The loop holds the address of its container and a *trail*: the address of the container above plus the number of the way taken there, or 0 at the end.
 
-Tags are never re-read (may hold niches). Non-container owners (frames, outer types, packages) start one walk (`parent = 0`) per cyclic field/vec element; ascending steps to the previous edge/element and frees finished blocks; non-cyclic fields drop via bounded-depth calls. An out-of-repo byte-level model matched recursive drops across 54,000 random types (handles, niche options, vecs, inline arrays, packed containers, frame places, partial destructors) and caught 4 bugs (`rc`/functions/packages/states omitted). Unlike the [generator](../generate/program.md) (which defers child drops until reuse), eager drops run destructors at `drop x` ([21](../.x/spec/21-resources.md#usage-and-lifetime)).
+- Going down writes the own trail over the followed handle, which nobody reads any more. For a vec that is the provider word, and the length word counts the elements left. So a drop needs no header.
+- Tags stay as they are and are read again on the way back, so alternatives share numbers. Only an option has its tag in a handle, and there it is not read, since `none` has no way.
+- Nothing in a container drops after its last way. So its block goes back first and its trail passes on. A list writes no trail at all.
+- Numbers use the bits that are 0 in each address. If there are more, the address moves up by 4 bits, which gives 64 numbers in the 4,096 pages of a program. A type with more ways is refused.
+- Owners outside of the cycle start one loop per field or vec element. Fields outside of the cycle drop via calls of bounded depth.
+
+Fields drop in the order of a recursive drop. Only the block of a last way goes back earlier, which no program sees. A destructor in a cycle has to run on the way down and to say which fields it took, for which the type needs a [header](#headers). Unlike the [generator](../generate/program.md) (which defers child drops until reuse), eager drops run destructors at `drop x` ([21](../.x/spec/21-resources.md#usage-and-lifetime)).
 
 ## 6. Instances
 

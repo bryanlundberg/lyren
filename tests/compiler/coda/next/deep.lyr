@@ -8,6 +8,59 @@ let run_deep_files : bytes -> u32 :=
     report mains " recursions beside frames matched the evaluator\n"
   )
 
+// One page of blocks for so many turns, and then a million links of each shape. A drop
+// that called itself for each would leave the stack of the process.
+let run_cycles : bytes -> u32 :=
+  | dir -> (
+    let _ := turn_cycles dir [
+      ("cycle_lists", "value 8940000\n"),
+      ("cycle_paths", "value 900000\n"),
+      ("bush_trees", "value 1235000\n"),
+      ("bush_mutual", "value 980000\n"),
+      ("bush_many_ways", "value 860000\n"),
+      ("cycle_ends", "value 855000\n")
+    ];
+    let source := load (next_file "stress/long_cycles.txt");
+    let header := "coda 2 {\n  memory 4096\n  room 144\n";
+    let _      := run_native_prog_expect dir "long_cycles" source header "value 10\n";
+    show "a million links ended in one loop\n"
+  )
+
+let turn_cycles : bytes -> [(bytes, bytes)] -> u32 :=
+  | dir rows -> match rows with
+    | [] -> 0
+    | [(name, out), ..rest] -> (
+      let _ := turn_cycle dir "coda-emit" name "turn 20000 0" 0 out "";
+      turn_cycles dir rest
+    )
+
+let turn_cycle : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | dir tool name turns code out err -> (
+    let few := load (section_source dir "entry-" name);
+    let src := edited few "turn 30 0" turns;
+    run_native_request dir tool "turns" src "PR\x01" "coda 2 {\n" code out err
+  )
+
+// A build that forgets the blocks of nodes runs out of them, and one that gives each back
+// twice adds 72 up where 91 is right.
+let test_cycle : bytes -> bool -> u32 :=
+  | dir twice -> (
+    let free := "node_free e f t (load_word f trail_ctor_off) address at";
+    let put  := match twice with
+      | true  -> append_bytes free (append_bytes " + " free)
+      | false -> "0";
+    let unit := write_edited_within wide_unit_room dir "coda-emit.lyr" free put
+      "wrong-cycle";
+    let _ := compile_wide dir unit "wrong-cycle";
+    match twice with
+      | false -> turn_cycle dir "wrong-cycle" "bush_many_ways" "turn 20000 0" 1 ""
+        "main failed with oom\n"
+      | true  -> (
+        let _ := turn_cycle dir "coda-emit" "bush_trees" "turn 2 0" 0 "value 91\n" "";
+        turn_cycle dir "wrong-cycle" "bush_trees" "turn 2 0" 0 "value 72\n" ""
+      )
+  )
+
 let run_deep_full : bytes -> u32 :=
   | dir -> (
     let full := "Not completed: the call stack is full\n";
