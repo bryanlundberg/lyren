@@ -50,6 +50,11 @@ A step has a number and names earlier steps alone.
   as the statement `b ≤ a` and the number `a - b`, and `checked.add a b` as a number `k`
   with `b ≤ k` and `a = k - b`. The pattern `some k` asks for the statement and names the
   number, and `none` asks for the opposite. The result of any other one is unknown.
+- **Sums.** A value of a sum whose payloads lie in line is the place of its constructor
+  among the others, and a number for each integer in a payload. So `wait n -> div 9 n` is
+  proved behind `wait 0 -> 0`, in a unit with a refinement or without one. Any other sum
+  says nothing. See [tags.lyr](../elaborate/tags.lyr) and
+  [cases.lyr](../elaborate/cases.lyr).
 - **Events.** A statement holds or fails from here on, or a block begins or ends. What a
   block learned ends with it. A guard holds in its arm, and each later arm knows that the
   earlier ones failed. The right operand of `∧` runs only where the left one holds.
