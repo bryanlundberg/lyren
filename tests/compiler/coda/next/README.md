@@ -264,6 +264,9 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    difference beyond either end of `i64`. The [`long_range` exports](failure_programs.txt)
    check changes of sign, narrow widths and inputs whose low word would fit
    by itself. The [cases](cases.txt) require a zero payload on failure.
+   `long_odd_widths` and `long_odd_bounds` there compute with 65 to 127 bits at both ends
+   of their ranges, and `long_odd_places` puts such numbers into records, arrays, vecs,
+   cells, closures and failures.
    `long_floats` there rounds `u128` and `i128` to both floats: ties that go to the
    even number, a bit far below a tie, and the largest `f32` before infinite. It also
    flips every bit with `~`.

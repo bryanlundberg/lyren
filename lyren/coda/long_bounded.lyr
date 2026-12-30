@@ -18,18 +18,41 @@ let lower_long_bounded :
       | false -> (0, 0)
       | true  -> (
         let signed := long_is_signed e ty;
-        let (value, overflow) := match op with
+        let (whole, past) := match op with
           | 42 -> long_bounded_product e f x y signed at
           | _  -> long_bounded_sum e f x y signed (op = 43) at;
+        let (value, overflow) := long_bounded_width e f whole past ty at;
         match form with
           | 61 -> ir_vlist_one e f overflow at
           | 60 -> long_checked e f value overflow at
           | _  -> (
-            let end := long_endpoint e f x y signed op at;
+            let far := long_endpoint e f x y signed op at;
+            let end := long_end_width e f far ty at;
             long_saturated e f value end overflow at
           )
       )
   )
+
+// Below 128 bits a result can fit into the two words and still not into its type.
+let long_bounded_width :
+  bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> ((u32, u32), u32) :=
+  | e f value overflow ty at -> match coda_int_width e ty = 128 with
+    | true  -> (value, overflow)
+    | false -> (
+      let (_, high) := value;
+      let (low, kept) := long_normalize e f value ty at;
+      let cut := emit_binary e f op_ne kept high at;
+      ((low, kept), emit_binary e f op_or overflow cut at)
+    )
+
+// The ends of 128 bits, shifted down, are the ends of a narrower type.
+let long_end_width : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f end ty at -> match coda_int_width e ty = 128 with
+    | true  -> end
+    | false -> (
+      let by := emit_const64 e f (128 - coda_int_width e ty) 0 at;
+      long_near e f end by false (long_is_signed e ty) at
+    )
 
 // Compare the full wrapped result with the first operand. For a negative
 // second operand the expected direction reverses.
