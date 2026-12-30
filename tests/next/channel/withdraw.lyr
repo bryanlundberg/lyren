@@ -1,0 +1,56 @@
+// Cancel with a receiver waiting. No incomplete scalar can escape with "after".
+let env.core.(
+  effect.(diverge, state),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async, future, join, race, scope),
+  text.(string),
+)
+let env.std.(channel, channel.(line))
+
+let give_turn : () -> () / async
+
+let main :=
+  | () -> channel.open work
+
+let work :=
+  | (c : ref line) (d : ref line) -> with scope 1
+    (join (future (send c), future (drain d))).await
+
+let send :=
+  | (c : ref line) -> (
+    let winner := (race (future (big c), future (quick ()))).await;
+    let sent   := channel.send c "after";
+    (winner, sent, channel.finish c)
+  )
+
+let quick : () -> string / async :=
+  | () -> (
+    give_turn ();
+    give_turn ();
+    give_turn ();
+    "quick"
+  )
+
+let big : ref line -> string / async, net, diverge :=
+  | c -> (
+    let text := doubled 16 "月";
+    match channel.send c (string.view text) with
+      | ok _  -> "sent"
+      | err _ -> "error"
+  )
+
+let doubled : u32 -> string -> string / diverge :=
+  | 0 text -> text
+  | n text -> doubled (n - 1) "${text}${text}"
+
+let drain : ref line -> string / async, net, alloc, state, diverge :=
+  | d -> match channel.receive d with
+    | ok (some "after") -> (
+      match channel.receive d with
+        | ok none -> "after then end"
+        | _       -> "missing end"
+    )
+    | _                 -> "wrong text"

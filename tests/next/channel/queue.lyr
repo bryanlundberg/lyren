@@ -1,0 +1,70 @@
+// No receiver runs during either cancellation. A full queue still accepts a seal.
+let env.core.(
+  effect.(diverge, state),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async, future, race, scope),
+  text.(str, string),
+)
+let env.std.(channel, channel.(line))
+
+let give_turn : () -> () / async
+
+let main :=
+  | () -> (
+    let idle := channel.open exercise;
+    (idle, channel.open seal)
+  )
+
+let exercise :=
+  | (a : ref line) (b : ref line) -> with scope 1
+    let big   := doubled 16 "x"
+    let first := (race (future (send a (string.view big)), future (later ()))).await
+    let after := channel.send a "after"
+    let got   := read b
+    (first, after, got, channel.finish a, read b)
+
+let seal :=
+  | (a : ref line) (b : ref line) -> with scope 1
+    let full   := doubled 15 "y"
+    let filled := channel.send a (string.view full)
+    let second := (race (future (send a ""), future (later ()))).await
+    (filled, second, finish a b)
+
+let finish :=
+  | (a : ref line) (b : ref line) -> (
+    let done  := channel.finish a;
+    let again := channel.finish a;
+    let late  := channel.send a "late";
+    let count := read b;
+    let end   := read b;
+    let more  := read b;
+    let back  := channel.send b "";
+    (done, again, late, count, end, more, back, read a)
+  )
+
+let doubled : u32 -> string -> string / diverge :=
+  | 0 text -> text
+  | n text -> doubled (n - 1) "${text}${text}"
+
+let send : ref line -> str -> u32 / async, net, diverge :=
+  | a text -> match channel.send a text with
+    | ok _  -> 1
+    | err _ -> 2
+
+let later : () -> u32 / async :=
+  | () -> (
+    give_turn ();
+    give_turn ();
+    give_turn ();
+    9
+  )
+
+// Count one more than the length to distinguish an empty text from the end.
+let read : ref line -> u32 / async, net, alloc, state, diverge :=
+  | b -> match channel.receive b with
+    | ok (some text) -> 1 + u32 (str.len (string.view text))
+    | ok none        -> 0
+    | err _          -> 999

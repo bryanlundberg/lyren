@@ -1,0 +1,355 @@
+// Complete texts on native lines. The end number carries a private request kind
+// above its generation. Ordinary byte requests and TCP descriptors use none of
+// these tags. See env.std.channel and the layout in program_lines.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let line_step := 268435456
+
+let line_command : u32 -> u32 :=
+  | number -> match is_line number with
+    | true  -> number / line_step % 8
+    | false -> 0
+
+let message_end : u32 -> u32 :=
+  | number -> line_mark + number % line_step
+
+// The lock orders both directions so ask can acquire both rights at once.
+// Never suspend with it held. A worker copies at most one ring at a time.
+let line_lock : u32 -> u32 :=
+  | number -> match shared_put (line_place number + 28) 1 with
+    | 0 -> 0
+    | _ -> line_lock number
+
+let line_unlock : u32 -> u32 :=
+  | number -> shared_put (line_place number + 28) 0
+
+let rights_at : u32 -> u32 :=
+  | number -> line_place number + 20 + line_side number * 4
+
+// A raw pair uses byte counts, a channel uses charges and lengths. Choose once
+// so a program cannot mistake raw bytes for a committed head. Hold the lock.
+let line_mode : u32 -> u32 -> bool :=
+  | number mode -> (
+    let at := line_place number + 32;
+    match shared_word at with
+      | 0 -> shared_put at mode = 0
+      | n -> n = mode
+  )
+
+let raw_line : u32 -> bool :=
+  | number -> match line_stands number with
+    | false -> false
+    | true  -> (
+      let _  := line_lock number;
+      let ok := match line_stands number with
+        | false -> false
+        | true  -> line_mode number 1;
+      let _ := line_unlock number;
+      ok
+    )
+
+// Delay admission until the task polls and can register its defer. Cancelling
+// the unanswered request then has no right to release.
+let waits_to_send : u32 -> bool :=
+  | number -> match line_command number with
+    | 0 -> false
+    | 5 -> false
+    | _ -> true
+
+let send_ready : bytes -> u32 -> u32 :=
+  | m request -> (
+    let called := block_word m request 7;
+    match waits_to_send called with
+      | false -> answer_net m request 0 0 0
+      | true  -> settle_net m request (line_admit (message_end called)
+        (line_command called))
+  )
+
+let line_admit : u32 -> u32 -> u32 :=
+  | number rights -> match line_stands number with
+    | false -> 0 - 9
+    | true  -> (
+      let _      := line_lock number;
+      let answer := line_grant number rights;
+      let _      := line_unlock number;
+      answer
+    )
+
+// Bit zero grants a send, bit one a receive. Finish needs the first only
+// until the seal is set. No right excludes the other direction.
+let line_grant : u32 -> u32 -> u32 :=
+  | number rights -> (
+    let held := shared_word (rights_at number);
+    let way  := line_way number (line_side number);
+    match true with
+      | _ when opposite_of (line_stands number) -> 0 - 9
+      | _ when 4 < rights -> 0 - 22
+      | _ when opposite_of (line_mode number 2) -> 0 - 22
+      | _ when rights = 4 -> match held % 2 with
+        | 1 -> 0 - 39
+        | _ -> match true with
+          | _ when shared_word (way + 20) = 1 -> 0
+          | _ when line_ends_there number     -> 0 - 32
+          | _ -> (
+            let _ := shared_put (way + 20) 1;
+            let _ := line_tell_all way;
+            0
+          )
+      | _ when 0 < rights % 2 * (held % 2) + rights / 2 * (held / 2) -> 0 - 39
+      | _ -> (
+        let _ := shared_put (rights_at number) (rights + held);
+        0
+      )
+  )
+
+// A sender owns the offer and its acknowledgement. A withdrawing receiver
+// restarts only uncommitted work. It cannot take back an acknowledgement.
+let line_release : u32 -> u32 -> (u32, u32) :=
+  | number rights -> match line_stands number with
+    | false -> (1, 9)
+    | true  -> (
+      let _    := line_lock number;
+      let held := shared_word (rights_at number);
+      let side := line_side number;
+      let _    := match true with
+        | _ when opposite_of (line_stands number) -> 0
+        | _ when 3 < rights            -> 0
+        | _ when held % 2 < rights % 2 -> 0
+        | _ when held / 2 < rights / 2 -> 0
+        | _ -> (
+          let _ := match rights % 2 with
+            | 0 -> 0
+            | _ -> line_withdraw (line_way number side);
+          let _ := match rights / 2 with
+            | 0 -> 0
+            | _ -> line_rewind (line_way number (1 - side));
+          shared_put (rights_at number) (held - rights)
+        );
+      let _ := line_unlock number;
+      (0, 0)
+    )
+
+// Each way stores the offer length, bytes supplied and bytes copied at 4, 8
+// and 12. At 16 a committed rendezvous waits for the sender to observe it.
+// The seal at 20 never takes a place in the queue.
+let line_withdraw : u32 -> u32 :=
+  | way -> (
+    let _ := shared_put (way + 4)  0;
+    let _ := shared_put (way + 16) 0;
+    line_rewind way
+  )
+
+let line_rewind : u32 -> u32 :=
+  | way -> (
+    let _ := shared_put (way + 8)  0;
+    let _ := shared_put (way + 12) 0;
+    line_tell_all way
+  )
+
+// One two-bit digit per unit of capacity, in a separate 8192-byte array.
+// The low bit contributes to the length and the high bit says to continue.
+// A length n needs at most max(1, n) digits. Neither an empty text nor one
+// that fills the ring needs extra capacity. Old digits outside Q do not count.
+let digit_at : u32 -> u32 -> u32 :=
+  | ring pos -> ring + line_room + pos % line_room / 16 * 4
+
+let line_write_size : u32 -> u32 -> u32 -> u32 :=
+  | ring pos count -> (
+    let at   := digit_at ring pos;
+    let unit := power_of (pos % 16 * 2) 1;
+    let old  := shared_word at;
+    let base := old - old / unit % 4 * unit;
+    match count < 2 with
+      | true  -> shared_put at (base + count * unit)
+      | false -> (
+        let _ := shared_put at (base + (2 + count % 2) * unit);
+        line_write_size ring (pos + 1) (count / 2)
+      )
+  )
+
+let line_read_size : u32 -> u32 -> u32 :=
+  | ring pos -> (
+    let word  := shared_word (digit_at ring pos);
+    let digit := word / power_of (pos % 16 * 2) 1 % 4;
+    match digit < 2 with
+      | true  -> digit
+      | false -> digit % 2 + 2 * line_read_size ring (pos + 1)
+  )
+
+let line_charge : u32 -> u32 :=
+  | count -> match count with
+    | 0 -> 1
+    | _ -> count
+
+let line_offer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m number at count -> match line_stands number with
+    | false -> 0 - 9
+    | true  -> (
+      let _      := line_lock number;
+      let answer := line_publish m number at count;
+      let _      := line_unlock number;
+      answer
+    )
+
+// A buffered publication changes the tail only once. A larger text uses
+// the same area as scratch while Q is empty. No source address survives a poll.
+let line_publish : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m number at count -> (
+    let side := line_side number;
+    let way  := line_way  number side;
+    let ring := line_ring number side;
+    let sent := shared_word way;
+    let used := sent - shared_word (way + 64);
+    match true with
+      | _ when opposite_of (line_stands number)       -> 0 - 9
+      | _ when shared_word (rights_at number) % 2 = 0 -> 0 - 9
+      | _ when shared_word (way + 16) = 1             -> 1
+      | _ when line_ends_there number                 -> 0 - 32
+      | _ when shared_word (way + 20) = 1             -> 0 - 32
+      | _ when line_room < count -> match used with
+        | 0 -> line_supply m way ring at count
+        | _ -> 0 - 11
+      | _ when line_room - used < line_charge count -> 0 - 11
+      | _ -> (
+        let _ := line_write_size ring sent count;
+        let _ := line_copy m 2049 ring (sent % line_room) at count;
+        let _ := shared_put way (sent + line_charge count);
+        let _ := line_wake (way + 128);
+        1
+      )
+  )
+
+let line_supply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m way ring at count -> (
+    let sent := shared_word (way + 8);
+    match true with
+      | _ when opposite_of (sent = shared_word (way + 12)) -> 0 - 11
+      | _ when count < sent -> 0 - 22
+      | _ -> (
+        let part := match count - sent < line_room with
+          | true  -> count - sent
+          | false -> line_room;
+        let _ := line_copy m 2049 ring 0 (at + sent) part;
+        let _ := shared_put (way + 4) count;
+        let _ := shared_put (way + 8) (sent + part);
+        let _ := line_wake (way + 128);
+        0 - 11
+      )
+  )
+
+// The receiver keeps its private destination across waits. The vec is on loan
+// to this request. Its backing may move, so look it up again for each copy.
+// A count of one means a text, including the empty text. Zero means end.
+let receive_ready : bytes -> u32 -> u32 :=
+  | m request -> (
+    let called := block_word m request 7;
+    match line_command called with
+      | 6 -> line_accept m request (message_end called)
+      | _ -> pour_octets m request
+  )
+
+let line_accept : bytes -> u32 -> u32 -> u32 :=
+  | m request number -> match line_stands number with
+    | false -> settle_net m request (0 - 9)
+    | true  -> (
+      let _      := line_lock number;
+      let answer := line_take_text m (block_word m request 9) number;
+      let _      := line_unlock number;
+      match nothing_yet answer with
+        | true  -> wait_ready m request
+        | false -> settle_net m request answer
+    )
+
+let line_take_text : bytes -> u32 -> u32 -> u32 :=
+  | m vec number -> (
+    let side  := 1 - line_side number;
+    let way   := line_way  number side;
+    let ring  := line_ring number side;
+    let taken := shared_word (way + 64);
+    match true with
+      | _ when opposite_of (line_stands number)   -> 0 - 9
+      | _ when shared_word (rights_at number) < 2 -> 0 - 9
+      | _ when 0 < shared_word way - taken ->
+        line_take_head m vec way ring taken
+      | _ when line_ends_there number     -> 0
+      | _ when shared_word (way + 20) = 1 -> 0
+      | _ when shared_word (way + 8) = shared_word (way + 12) -> 0 - 11
+      | _ -> line_meet m vec way ring
+  )
+
+let line_take_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec way ring taken -> (
+    let count := line_read_size ring taken;
+    match vec_reserve m vec 1 count with
+      | 0 -> (
+        let _ := match count with
+          | 0 -> 0
+          | _ -> line_copy m 2051 ring (taken % line_room)
+            (block_start m (vec_buffer m vec)) count;
+        let _ := block_put m vec 1 count;
+        let _ := shared_put (way + 64) (taken + line_charge count);
+        let _ := line_wake (way + 132);
+        1
+      )
+      | _ -> 0 - 12
+  )
+
+// Only the last fragment makes the text visible and acknowledges the send.
+let line_meet : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec way ring -> (
+    let count := shared_word (way + 4);
+    let sent  := shared_word (way + 8);
+    let heard := shared_word (way + 12);
+    match vec_reserve m vec 1 count with
+      | 0 -> (
+        let at     := block_start m (vec_buffer m vec);
+        let _      := line_copy m 2051 ring 0 (at + heard) (sent - heard);
+        let _      := shared_put (way + 12) sent;
+        let answer := match count = sent with
+          | false -> 0 - 11
+          | true  -> (
+            let _ := block_put m vec 1 count;
+            let _ := shared_put (way + 16) 1;
+            1
+          );
+        let _ := line_wake (way + 132);
+        answer
+      )
+      | _ -> 0 - 12
+  )
+
+// The waiter has already installed its mark. Read the same state that decides
+// whether another attempt can do useful work, including a withdrawal.
+let message_waits : bytes -> u32 -> u32 -> bool :=
+  | m request called -> (
+    let number := message_end called;
+    let _      := line_lock number;
+    let waits  := match true with
+      | _ when opposite_of (line_stands number) -> false
+      | _ when line_ends_there number           -> false
+      | _ when line_command called = 5 ->
+        send_blocked (line_way number (line_side number)) (block_word m request 8)
+      | _ -> receive_blocked (line_way number (1 - line_side number));
+    let _ := line_unlock number;
+    waits
+  )
+
+let send_blocked : u32 -> u32 -> bool :=
+  | way count -> (
+    let used := shared_word way - shared_word (way + 64);
+    match true with
+      | _ when shared_word (way + 20) = 1 -> false
+      | _ when shared_word (way + 16) = 1 -> false
+      | _ when line_room < count -> match used with
+        | 0 -> opposite_of (shared_word (way + 8) = shared_word (way + 12))
+        | _ -> true
+      | _                        -> line_room - used < line_charge count
+  )
+
+let receive_blocked : u32 -> bool :=
+  | way -> match true with
+    | _ when shared_word (way + 20) = 1 -> false
+    | _ when 0 < shared_word way - shared_word (way + 64) -> false
+    | _ -> shared_word (way + 8) = shared_word (way + 12)

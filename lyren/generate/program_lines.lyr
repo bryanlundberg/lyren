@@ -9,31 +9,30 @@
 //          once it was told something and 2 while it sleeps, and one more than both ends of
 //          the pair of sockets that wakes it. The ends stay open for the next worker, since
 //          another thread may still write there.
-//   4096   120 lines of 512 octets: 1 if it is taken, how often it was, the numbers of its
+//   4096   96 lines of 512 octets: 1 if it is taken, how often it was, the numbers of its
 //          two ends, or zeros once they are closed, and 1 once one of them is. The two ways
 //          follow at 128 and 320, the first one from the end 0 to the end 1. Each has how
 //          many octets ever went in, 64 behind it how many came out, and 128 behind it one
 //          more than the worker that waits for octets and then the one that waits for room.
-//   65536  a ring of 32,768 octets for each way
+//   65536  a ring of 32,768 octets and 8192 octets of lengths for each way
 //   7929856  pinned mutexes, see program_mutexes.lyr
 //   8355840  shared arc counts, see program_counts.lyr
 //
-// On a line no two threads write the same word except the marks, which are put and
-// read in one step. A thread puts how far it is only behind the octets themselves. A task
+// Each line has two rights words at 20 and 24 and a lock at 28. See
+// program_messages.lyr for how text transfers use them. A waiting task
 // that finds nothing first says that it waits and then looks again. So either it sees the
 // octets, or their sender sees that it waits.
 //
 // The number of an end is above that of any descriptor. It has the end in its lowest bit,
-// the line in the next seven and how often that was taken in those up to the highest one.
-// A program without other workers has no shared memory, and one can take all lines. Then
-// a line is a pair of sockets.
+// the line in the next seven and its generation in the next twenty. The next
+// three bits select private text operations. Retire a slot before it wraps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let line_mark     := 2147483648
 
-let line_count    := 120
+let line_count    := 96
 
 let line_room     := 32768
 
@@ -68,10 +67,12 @@ let line_way : u32 -> u32 -> u32 :=
   | number side -> line_place number + 128 + 192 * side
 
 let line_ring : u32 -> u32 -> u32 :=
-  | number side -> 65536 + (number / 2 % 128 * 2 + side) * line_room
+  | number side -> 65536 + (number / 2 % 128 * 2 + side) * 40960
 
 let line_stands : u32 -> bool :=
-  | number -> shared_word (line_end number (line_side number)) = number
+  | number -> match number / 2 % 128 < line_count with
+    | false -> false
+    | true  -> shared_word (line_end number (line_side number)) = number
 
 let line_ends_there : u32 -> bool :=
   | number -> shared_word (line_end number (1 - line_side number)) = 0
@@ -84,14 +85,18 @@ let line_open : u32 -> u32 :=
 
 let line_take : u32 -> u32 :=
   | i -> match i with
-    | 120 -> 0
-    | _   -> match shared_put (line_place (i * 2)) 1 with
+    | 96 -> 0
+    | _  -> match shared_put (line_place (i * 2)) 1 with
+      | 0 when shared_word (line_place (i * 2) + 4) = 1048575 -> line_take (i + 1)
       | 0 -> (
         let place  := line_place (i * 2);
-        let times  := (shared_word (place + 4) + 1) % 8388608;
+        let times  := shared_word (place + 4) + 1;
         let number := line_mark + times * 256 + i * 2;
         let _      := shared_put (place + 4)  times;
         let _      := shared_put (place + 16) 0;
+        let _      := shared_put (place + 20) 0;
+        let _      := shared_put (place + 24) 0;
+        let _      := shared_put (place + 32) 0;
         let _      := line_clear (line_way number 0);
         let _      := line_clear (line_way number 1);
         let _      := shared_put (line_end number 0) number;
@@ -103,6 +108,11 @@ let line_take : u32 -> u32 :=
 let line_clear : u32 -> u32 :=
   | way -> (
     let _ := shared_put way 0;
+    let _ := shared_put (way + 4)   0;
+    let _ := shared_put (way + 8)   0;
+    let _ := shared_put (way + 12)  0;
+    let _ := shared_put (way + 16)  0;
+    let _ := shared_put (way + 20)  0;
     let _ := shared_put (way + 64)  0;
     let _ := shared_put (way + 128) 0;
     shared_put (way + 132) 0
@@ -115,10 +125,13 @@ let line_close : u32 -> (u32, u32) :=
     | false -> (1, 9)
     | true  -> (
       let place := line_place number;
+      let _     := line_lock  number;
       let _     := shared_put (line_end number (line_side number)) 0;
       let _     := line_tell_all (line_way number 0);
       let _     := line_tell_all (line_way number 1);
-      let _     := match shared_put (place + 16) 1 with
+      let last  := shared_put (place + 16) 1;
+      let _     := line_unlock number;
+      let _     := match last with
         | 0 -> 0
         | _ -> shared_put place 0;
       (0, 0)
@@ -222,6 +235,7 @@ let line_has_none : bytes -> u32 -> bool :=
   | m request -> (
     let number := block_word m request 7;
     match true with
+      | _ when 0 < line_command number          -> message_waits m request number
       | _ when line_ends_there number           -> false
       | _ when opposite_of (line_stands number) -> false
       | _ -> match block_word m request 5 with

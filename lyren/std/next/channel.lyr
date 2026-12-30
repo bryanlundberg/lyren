@@ -2,8 +2,7 @@
 //
 // Workers share no memory, so one that owns a value answers the questions of the
 // others about it. A line has two ends. What goes in at one comes out at the other,
-// whole and in order. Each end belongs to one task at a time, since a long text takes
-// several calls of the system, and no other text may come between them.
+// whole and in order. Native ends admit one send and one receive at a time.
 //
 // This is a first version for texts. The channel of chapter 21 takes every type that
 // may go to another task, see channel.md.
@@ -60,17 +59,35 @@ let {pub} close : line -> () / net :=
 
 let drop_peer : u32 -> result () u32 / net
 
-// Send a text. The task waits while the line is full, which it is with a few long texts
-// or some hundred short ones that nobody has received.
-//
-// A text travels in parts of at most 60,000 bytes, none of which cuts a letter. Ten
-// digits stand in front of each part: 1 if it is the last one or 2, and its size.
+// Native ends reserve three bits above their generation. The driver interprets
+// 1, 2 and 3 as rights, 4 as a seal, 5 as an offer and 6 as a take. An ordinary
+// descriptor from a recorded host still uses ten digits before each part.
+let step : u32 := 268435456
+
+// Send one text. Keep the loan until either commitment or withdrawal.
 let {pub} send : ref line -> str -> result () io_error / async, net, diverge :=
+  | (held number) text when 2147483648 ≤ number  -> (
+    let right := number + step;
+    match tell_peer right (bytes "") with
+      | err cause -> err (named cause)
+      | ok _ -> (
+        let _ := with defer
+          drop_peer right;
+        offer number text
+      )
+  )
   | (held number) text when str.len text < 60000 -> (
     let framed := "${1000000000 + str.len text}${text}";
     told number (str.bytes (string.view framed)) 0
   )
   | (held number) text -> parts number (str.bytes text) 0
+
+// A wake asks for a fresh view. No pointer into a suspended task is retained.
+let offer : u32 -> str -> result () io_error / async, net, diverge :=
+  | number text -> match tell_peer (number + 5 * step) (str.bytes text) with
+    | err cause -> err (named cause)
+    | ok 0      -> offer number text
+    | ok _      -> ok ()
 
 let parts : u32 -> bytes -> u32 -> result () io_error / async, net, diverge :=
   | number data at when at < slice.len data ∧ 60000 < slice.len data - at -> (
@@ -102,6 +119,11 @@ let letter_start : bytes -> u32 -> u32 / diverge :=
 
 // Say that no text follows. The other end can still send.
 let {pub} finish : ref line -> result () io_error / async, net, diverge :=
+  | (held number) when 2147483648 ≤ number -> (
+    match tell_peer (number + 4 * step) (bytes "") with
+      | err cause -> err (named cause)
+      | ok _      -> ok ()
+  )
   | (held number) -> told number (bytes "0000000000") 0
 
 let told : u32 -> bytes -> u32 -> result () io_error / async, net, diverge :=
@@ -119,12 +141,35 @@ let tell_peer : u32 -> bytes -> result u32 u32 / async, net
 // scope. The bytes of a part lie in a vec of this call until they are a text.
 let {pub} receive :
   ref line -> result (option string) io_error / async, net, alloc, state, diverge :=
+  | (held number) when 2147483648 ≤ number -> (
+    let right := number + 2 * step;
+    match tell_peer right (bytes "") with
+      | err cause -> err (named cause)
+      | ok _ -> (
+        let _ := with defer
+          drop_peer right;
+        take_text_line number
+      )
+  )
   | (held number) -> (
     let desk := arena 400000;
     let data := mut (vec.empty_in desk ());
     match with (attempt oom) (next number data "") with
       | ok answer -> answer
       | err _     -> err (named 12)
+  )
+
+// Only the last copy sets the length. An empty text is distinct from a seal.
+let take_text_line :
+  u32 -> result (option string) io_error / async, net, alloc, state, diverge :=
+  | number -> (
+    let data := mut (vec.empty ());
+    match pour_peer (number + 6 * step) 1 data with
+      | err cause -> err (named cause)
+      | ok 0      -> ok none
+      | ok _ -> match str.from_utf8 (vec.view data) with
+        | err _   -> err (named 84)
+        | ok text -> ok (some "${text}")
   )
 
 let next :
@@ -162,6 +207,18 @@ let further :
 let {pub} ask :
   ref line -> str ->
     result (option string) io_error / async, net, alloc, state, diverge :=
+  | (held number) text when 2147483648 ≤ number -> (
+    let right := number + 3 * step;
+    match tell_peer right (bytes "") with
+      | err cause -> err (named cause)
+      | ok _ -> (
+        let _ := with defer
+          drop_peer right;
+        match offer number text with
+          | err cause -> err cause
+          | ok _      -> take_text_line number
+      )
+  )
   | end text -> match send end text with
     | err cause -> err cause
     | ok _      -> receive end

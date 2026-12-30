@@ -67,7 +67,9 @@ let host_read_port : bytes -> u32 -> (u32, u32) :=
 // The queue forgets a closed connection, so the tasks that hear it look again.
 let host_drop_peer : bytes -> u32 -> (u32, u32) :=
   | m socket -> match is_line socket with
-    | true  -> line_close socket
+    | true  -> match line_command socket with
+      | 0 -> line_close socket
+      | n -> line_release (message_end socket) n
     | false -> drop_socket m socket
 
 let drop_socket : bytes -> u32 -> (u32, u32) :=
@@ -79,13 +81,12 @@ let drop_socket : bytes -> u32 -> (u32, u32) :=
       | _  -> settled (host_close socket)
   )
 
-// Two connected ends, which any worker can use, see program_lines.lyr. If no line is
-// free, they are sockets, since the process has the descriptors.
+// Reserve both queues at creation. A byte stream cannot revoke a partial message.
 let host_pair_peers : bytes -> (u32, u32, u32) :=
   | _ -> (
     let first := line_open 0;
     match first with
-      | 0 -> socket_pair 0
+      | 0 -> (1, 24, 0)
       | _ -> (0, first, first + 1)
   )
 
@@ -314,12 +315,18 @@ let take_caller : bytes -> u32 -> u32 :=
 
 let send_from : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m number at count -> match is_line number with
-    | true  -> line_send m number at count
+    | true  -> match line_command number with
+      | 5 -> line_offer m (message_end number) at count
+      | _ -> match raw_line number with
+        | true  -> line_send m number at count
+        | false -> 0 - 9
     | false -> host_socket (89, number, at, count, m)
 
 let receive_at : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m number at count -> match is_line number with
-    | true  -> line_hear m number at count
+    | true  -> match raw_line number with
+      | true  -> line_hear m number at count
+      | false -> 0 - 9
     | false -> host_socket (91, number, at, count, m)
 
 let cancel_net : bytes -> u32 -> u32 :=

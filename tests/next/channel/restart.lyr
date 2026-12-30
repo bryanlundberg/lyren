@@ -1,0 +1,57 @@
+// A receiver that gives up between two pieces must get a fresh first piece.
+// At a 32768-byte cut even the last UTF-8 letter is incomplete.
+let env.core.(
+  effect.(diverge, state),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async, future, join, race, scope),
+  text.(string),
+)
+let env.std.(channel, channel.(line))
+
+let give_turn : () -> () / async
+
+let main :=
+  | () -> channel.open work
+
+let work :=
+  | (a : ref line) (b : ref line) -> with scope 1
+    (join (future (send a), future (read b))).await
+
+let send :=
+  | (a : ref line) -> (
+    let text := doubled 16 "月";
+    let sent := channel.send a (string.view text);
+    (sent, channel.finish a)
+  )
+
+let read :=
+  | (b : ref line) -> (
+    let won   := (race (future (take b), future (quick ()))).await;
+    let retry := take b;
+    (won, retry, take b)
+  )
+
+let take : ref line -> string / async, net, alloc, state, diverge :=
+  | b -> (
+    let whole := doubled 16 "月";
+    match channel.receive b with
+      | ok (some text) when text = whole -> "whole"
+      | ok (some _) -> "partial"
+      | ok none     -> "end"
+      | err _       -> "error"
+  )
+
+let quick : () -> string / async :=
+  | () -> (
+    give_turn ();
+    give_turn ();
+    give_turn ();
+    "quick"
+  )
+
+let doubled : u32 -> string -> string / diverge :=
+  | 0 text -> text
+  | n text -> doubled (n - 1) "${text}${text}"

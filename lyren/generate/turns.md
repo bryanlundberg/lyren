@@ -622,12 +622,11 @@ time, and these rules hold for it alone:
 
 ### Lines between workers
 
-`pair_peers` gives two ends that tasks on different workers can use, and
-[`env.std.channel`](../std/next/channel.md) stands on it. Each way is a ring of 32,768
-octets in the memory that all threads [share](../compiler/backends/native/workers.md#shared-memory),
-see [program_lines.lyr](program_lines.lyr). No thread takes a lock:
+`pair_peers` gives each direction a [shared](../compiler/backends/native/workers.md#shared-memory)
+ring of 32,768 octets even with one worker. See [program_lines.lyr](program_lines.lyr).
 
-- Only the sender writes how many octets went in, and only the receiver how many came out.
+- The [channel driver](program_messages.lyr) locks a line for one copy at a time.
+  It queues a whole text or [meets a receiver](../std/next/channel.md#cancellation).
 - A task that finds the ring empty, or full, says so in the ring and then looks once more.
   So the other side either sees that somebody waits or has put its octets in time.
 - Each worker says whether it is awake or sleeps. To tell an awake one takes a word in

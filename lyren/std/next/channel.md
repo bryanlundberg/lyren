@@ -27,23 +27,20 @@ that owns the value and two that ask.
 | `pair ()` | Makes a line and gives both ends away, for tasks that outlive the function. The program has to close them |
 | `close end` | Closes an end. No task may use it any more |
 | `send end text` | Sends a text. The task waits while the line is full |
-| `receive end` | Waits for the next text. The answer is `none` once after the other end has finished, and always if it is closed |
+| `receive end` | Waits for the next text. After draining a finished or closed direction it always gives `none` |
 | `ask end text` | Sends a text and receives the one that answers it |
 | `finish end` | Says that no text follows. The other end can still send |
 
-Both ends can send. The table describes the current stage. With uninterrupted
-transfers the texts arrive whole and in order. See [cancellation](#cancellation)
-before racing a line operation.
+Both ends can send. The table describes native programs.
 
-- **An end belongs to one task at a time.** A long text goes over the line in several steps.
-  If two tasks send at one end, their texts can mix. So give each task that asks a line of
-  its own. That is also faster than taking turns.
-- **A line that is full makes the sender wait.** The worker ring holds 32,768
-  bytes per direction, including headers. Socket capacity varies. Two tasks
-  sending long texts without receiving can wait for each other forever.
-- **`none` comes once for a `finish` in this stage.** It consumes a marker.
-  Another receive can wait until the peer closes. The full profile seals
-  a direction permanently and answers `none` on every read after drain.
+- **Each end admits one sender and one receiver.** A competing operation gives
+  `err occupied`. An `ask` takes both rights together and keeps them until it ends.
+- **Each direction holds 32,768 units.** A text costs its length in bytes,
+  or one unit for an empty text. A text that fits waits for all its room at
+  once. A larger text waits for a receiver. Two tasks sending long texts
+  without receiving can wait for each other forever.
+- **A seal takes no space.** After `finish`, another `finish` succeeds but
+  sending gives `err closed`. The reverse direction stays open.
 - **`open` owns both ends.** It closes the first and then the second before the
   caller sees the outcome, as the [recorded run](../../../tests/next/channel/cleanup.run)
   shows. `body` has them on loan and may
@@ -73,11 +70,17 @@ stands, even if the branch later loses a race. A send too large to queue
 meets a receiver directly. Cancelling either before their joint commitment
 releases the pairing without waiting for more room.
 
-The [current library](channel.lyr) can suspend between requests while the
-only record of a prefix belongs to the interrupted task. Avoid reusing a
-line after interrupting a transfer on this implementation. Ending the
-enclosing `open` closes both ends. Neither a shorter part nor flushing
-a suffix in cleanup provides the full guarantee.
+The [native driver](../../generate/program_messages.lyr) keeps the head until
+it has room for the entire text. A large transfer can split even a UTF-8
+character. Only the final copy publishes the result. If a receiver withdraws,
+the sender starts again at byte zero. If a sender withdraws, the receiver
+waits for the next message. Neither withdrawal needs the peer to run.
+An `ask` interrupted after it sent its request leaves that request sent.
+
+The [native tests](../../../tests/next/channel/transcript.txt) cover cancellation
+with a waiting peer, a full queue, an idle peer and a retry of a long transfer.
+A recorded host with ordinary descriptor numbers retains the legacy ten-digit
+framing for byte scripts. Those scripts cannot model these cancellation points.
 
 The [scheduled probes](../../.x/tests/effects/tasks/channel.lyr) compare
 each interrupted run with its uninterrupted partner. On Linux x86-64 at
@@ -113,8 +116,9 @@ The system has a part only if the receiver sleeps, and then the sender wakes it.
 receiver first looks for the answer for a moment, since that is often sooner there than a
 thread wakes. [turns.md](../../generate/turns.md#lines-between-workers) has the details.
 
-A program without workers uses a pair of connected sockets instead, and so does one that
-has more than 120 lines open, from the next line on. That is why the effect is `net`. See
+A single worker uses the same queues. Each direction has another 8192 bytes
+for lengths. The shared store fits 96 live lines. If no slot is available,
+creation returns an error. The effect is `net`, as for
 [`pair_peers`](../../elaborate/host.md#connections).
 
 ## What is missing

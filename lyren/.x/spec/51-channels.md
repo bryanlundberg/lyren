@@ -234,14 +234,13 @@ resource, ordering and wake observations are preserved.
 
 ## Stage and acceptance
 
-The [current line](../../std/next/channel.lyr) uses ten-byte headers and
-parts of up to 60,000 bytes. A [host request](../../elaborate/host.md#connections)
-can finish before the operation does. The next request can lose a race.
-A driver that cancels one request correctly can therefore still lose
-a header or splice two texts. A raw socket needs a protocol capable of
-revoking private transfers. The existing byte requests alone do not
-supply it. No changes to TCP read and write semantics follow from this
-chapter.
+The [native driver](../../generate/program_messages.lyr) uses a queue of
+complete texts and a revocable transfer when a text exceeds the queue.
+The [library](../../std/next/channel.lyr) still uses ten-byte headers and
+parts of up to 60,000 bytes for ordinary descriptors in recorded runs.
+There a [host request](../../elaborate/host.md#connections) can finish
+before the operation does. A byte script alone cannot establish the
+native cancellation guarantees. TCP retains its byte operations.
 
 Record the order of offers, commitments and revocations, the starting
 capacity and queue, the injected transport cuts and host completions
@@ -261,7 +260,7 @@ The [finite model](../tests/models.md#line-model) checks transitions with
 a small budget. The [programs](../tests/effects/tasks/channel.lyr) exercise
 the public operations. Keep the two implementation issues open until
 the target drivers reproduce the schedules and the controls, including
-a peer that makes no further progress during cancellation. The current
-single finish marker and public numeric constructor are stage limitations.
+a peer that makes no further progress during cancellation. The public
+numeric constructor remains a stage limitation.
 A program relying on a second receive blocking after finish must instead
 wait for an explicit message on a live direction.
