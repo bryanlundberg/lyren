@@ -370,18 +370,19 @@ let free_of : bytes -> u32 -> u32 -> bool :=
 
 // Budget left for a loan-free type, else zero. inside counts sums from one.
 let free_within : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e ty what inside depth budget -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    let left := budget - 1;
-    match kind with
-      | _ when budget < 2          -> 0
-      | _ when depth = 0           -> 0
-      | _ when kind < type_nominal -> left
-      | _ when kind - type_u64 < 8 -> left
-      | _ when kind - type_ptr < 8 -> left
-      | _                          -> free_part e t kind what inside depth left
-  )
+  | e ty what inside depth budget -> match true with
+    | _ when budget < 2 -> 0
+    | _ when depth = 0  -> 0
+    | _ -> (
+      let t    := resolve e ty;
+      let kind := type_kind e t;
+      let left := budget - 1;
+      match kind with
+        | _ when kind < type_nominal -> left
+        | _ when kind - type_u64 < 8 -> left
+        | _ when kind - type_ptr < 8 -> left
+        | _                          -> free_part e t kind what inside depth left
+    )
 
 // The kinds that walks meet most often come first.
 let free_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -398,116 +399,159 @@ let free_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when index + 1 = inside -> rest
         | _                         -> free_declared e index what depth rest
     )
-    | 42 when 0 < inside -> match inside = most_word with
-      | true  -> unsure_free e left
-      | false -> left
-    | _ when stores_nothing e t what -> left
-    | 42 -> free_letter e t what left
-    | 16 when reserve_reading e 8 0 -> free_record e t what inside depth left
-    | 16 -> 0
-    | 11 -> free_letter e t what left
-    | 45 -> left
-    | 65 -> left
-    | 67 -> left
-    | 81 -> left
-    | _ when laned_type e t          -> left
-    | _ when stays_bound e t what    -> 0
-    | _ when leaf_kind kind          -> left
-    | 18 when owes_free e t          -> left
-    | _ when holds_instant kind what -> 0
-    | _ when opposite (has_room e 0) -> 0
     | 44 -> free_both e t what inside depth left
     | 33 -> free_both e t what inside depth left
     | 48 -> free_both e t what inside depth left
-    | _ when is_holder_kind kind -> match what with
-      | 0  -> 0
-      | 7  -> 0
-      | 9  -> match kind with
-        | 18 -> left
-        | _  -> 0
-      | 3  -> free_loan e t depth left
-      | 4  -> free_loan e t depth left
-      | 2  -> match kind with
-        | 10 when limited e t -> 0
-        | 14 -> 0
-        | 51 -> 0
-        | _  -> left
-      | 6  -> match kind with
-        | 10 when limited e t -> 0
-        | 10 -> free_within e (type_second e t) what inside depth left
-        | 14 -> 0
-        | 18 -> left
-        | 51 -> 0
-        | _  -> free_within e (type_first e t) what inside depth left
-      | 1  -> match kind with
-        | 10 -> 0
-        | 18 -> left
-        | _  -> free_within e (type_first e t) what inside depth left
-      | 8  -> match kind with
-        | 14 -> 0
-        | 51 -> 0
-        | _  -> left
-      | 11 -> left
-      | 5  -> match kind with
-        | 10 -> 0
-        | 14 -> 0
-        | 51 -> 0
-        | _  -> left
-      | _  -> left
-    | 6  -> free_within e (type_second e t) what inside depth left
-    // A cell takes a loan if its contents have room for one, and so does what an
-    // exclusive loan lends. A parameter of the sum being read may have it.
-    | 15 -> (
-      let held := type_first e t;
-      match what with
-        | 3 -> free_within e held any_loan 0 depth left
-        | _ -> free_within e held what inside depth left
-    )
+    | 16 -> match reserve_reading e 8 0 with
+      | true  -> free_record e t what inside depth left
+      | false -> 0
+    // A function cannot look into a type parameter (a_store, a_link, an_outsider).
+    | 42 -> match true with
+      | _ when 0 < inside   -> match inside = most_word with
+        | true  -> unsure_free e left
+        | false -> left
+      | _ when what - 3 < 2 -> left
+      | _ when what = 7     -> left
+      | _                   -> free_letter e t what left
+    // An unknown leads to no store/link (3, 4) and holds no pending future (2).
+    | 11 -> match what - 2 < 3 with
+      | true  -> left
+      | false -> free_letter e t what left
+    | 18 -> match true with
+      | _ when owes_free e t -> left
+      | _ when what = 0      -> 0
+      | _ when what = 7      -> 0
+      | _ when has_room e 0  -> left
+      | _                    -> 0
+    | 10 -> free_holder e t kind what inside depth left
+    | 28 -> free_holder e t kind what inside depth left
+    | 8  -> free_holder e t kind what inside depth left
+    | 9  -> free_holder e t kind what inside depth left
+    | 14 -> free_holder e t kind what inside depth left
+    | 51 -> free_holder e t kind what inside depth left
+    | 6  -> match has_room e 0 with
+      | true  -> free_within e (type_second e t) what inside depth left
+      | false -> 0
+    // A cell takes a loan if its contents have room for one; reset inside for a_store.
+    | 15 -> match has_room e 0 with
+      | false -> 0
+      | true  -> (
+        let held := type_first e t;
+        match what with
+          | 3 -> free_within e held any_loan 0 depth left
+          | _ -> free_within e held what inside depth left
+      )
     // linear excludes both owners. A write asks only for a vec, even in a box.
-    | _ when kind - 29 < 2 -> (
-      let element := type_first e t;
-      match what with
-        | 11 -> 0
-        | 5  -> match kind with
-          | 30 -> 0
-          | _  -> free_within e element what inside depth left
-        | _  -> free_within e element what inside depth left
-    )
-    | 7  -> free_within e (type_first e t) what inside depth left
-    | 27 -> free_within e (type_first e t) what inside depth left
-    | 46 -> free_within e (type_first e t) what inside depth left
-    | _ when kind - 57 < 2 -> free_within e (type_first e t) what inside depth left
-    | _ when kind - 68 < 2 -> free_within e (type_first e t) what inside depth left
-    | _ when kind - 89 < 2 -> free_within e (type_first e t) what inside depth left
-    | _ when kind - 74 < 6 -> free_within e (type_first e t) what inside depth left
-    | _                    -> free_letter e t what left
+    | 30 -> match true with
+      | _ when opposite (has_room e 0) -> 0
+      | _ when what = 11               -> 0
+      | _ when what = 5                -> 0
+      | _ -> free_within e (type_first e t) what inside depth left
+    | 29 -> match true with
+      | _ when opposite (has_room e 0) -> 0
+      | _ when what = 11               -> 0
+      | _ -> free_within e (type_first e t) what inside depth left
+    | 7  -> free_first e t what inside depth left
+    | 27 -> free_first e t what inside depth left
+    | 46 -> free_first e t what inside depth left
+    | 57 -> free_first e t what inside depth left
+    | 74 -> free_first e t what inside depth left
+    | 75 -> free_first e t what inside depth left
+    | 76 -> free_first e t what inside depth left
+    | 78 -> free_first e t what inside depth left
+    | 79 -> free_first e t what inside depth left
+    | 89 -> free_first e t what inside depth left
+    | 90 -> free_first e t what inside depth left
+    // Bound kinds (31, 52, 58, 68, 69, 77): a duty or address keeps them in place.
+    | 58 -> free_bound_first e t what inside depth left
+    | 68 -> free_bound_first e t what inside depth left
+    | 69 -> free_bound_first e t what inside depth left
+    | 77 -> free_bound_first e t what inside depth left
+    | 50 -> left
+    | 45 -> left
+    | 53 -> left
+    | 54 -> left
+    | 56 -> left
+    | 65 -> left
+    | 66 -> left
+    | 67 -> left
+    | 81 -> left
+    | 82 -> left
+    | 83 -> left
+    | 86 -> left
+    | 52 -> match seeks_bound what with
+      | true  -> 0
+      | false -> left
+    // A provider or its handler serves a new place (a_store, a_link).
+    | 31 -> match true with
+      | _ when what - 3 < 2     -> left
+      | _ when seeks_bound what -> 0
+      | _ when has_room e 0     -> free_letter e t what left
+      | _                       -> 0
+    | 32 -> match true with
+      | _ when what - 3 < 2 -> left
+      | _ when has_room e 0 -> free_letter e t what left
+      | _                   -> 0
+    | _  -> match has_room e 0 with
+      | true  -> free_letter e t what left
+      | false -> 0
+
+let free_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t what inside depth left -> match has_room e 0 with
+    | true  -> free_within e (type_first e t) what inside depth left
+    | false -> 0
+
+let free_bound_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t what inside depth left -> match true with
+    | _ when seeks_bound what -> 0
+    | _ when has_room e 0     -> free_within e (type_first e t) what inside depth left
+    | _                       -> 0
+
+// Holder kinds other than str: ref, mut, arrow, future, slice and task.
+let free_holder : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t kind what inside depth left -> match what with
+    | 0 -> 0
+    | 7 -> 0
+    | _ when opposite (has_room e 0) -> 0
+    | 9  -> 0
+    | 3  -> free_loan e t kind depth left
+    | 4  -> free_loan e t kind depth left
+    | 2  -> match kind with
+      | 10 when limited e t -> 0
+      | 14 -> 0
+      | 51 -> 0
+      | _  -> left
+    | 6  -> match kind with
+      | 10 when limited e t -> 0
+      | 10 -> free_within e (type_second e t) what inside depth left
+      | 14 -> 0
+      | 51 -> 0
+      | _  -> free_within e (type_first e t) what inside depth left
+    | 1  -> match kind with
+      | 10 -> 0
+      | _  -> free_within e (type_first e t) what inside depth left
+    | 8  -> match kind with
+      | 14 -> 0
+      | 51 -> 0
+      | _  -> left
+    | 11 -> left
+    | 5  -> match kind with
+      | 10 -> 0
+      | 14 -> 0
+      | 51 -> 0
+      | _  -> left
+    | _  -> left
 
 // Both words of these kinds hold parts, see holds_second.
 let free_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e t what inside depth left -> (
-    let rest := free_within e (type_first e t) what inside (depth - 1) left;
-    free_within e (type_second e t) what inside depth rest
-  )
-
-// Whether a type leads to no such place: a function cannot look into a value of
-// a type parameter, nor anyone into one of an unknown type, and what a provider
-// or its handler serves is a new place. A type still unknown where a name ends
-// holds no pending future either, since nothing made a value of it.
-let stores_nothing : bytes -> u32 -> u32 -> bool :=
-  | e t what -> (
-    let closed := match type_kind e t with
-      | 11 -> true
-      | 31 -> true
-      | 32 -> true
-      | 42 -> true
-      | _  -> false;
-    match what with
-      | 3 -> closed
-      | 4 -> closed
-      | 2 -> type_kind e t = type_meta
-      | 7 -> type_kind e t = type_parameter
-      | _ -> false
-  )
+  | e t what inside depth left -> match has_room e 0 with
+    | false -> 0
+    | true  -> (
+      let rest := free_within e (type_first e t) what inside (depth - 1) left;
+      match rest with
+        | 0 -> 0
+        | _ -> free_within e (type_second e t) what inside depth rest
+    )
 
 let free_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e field what inside depth budget -> match field with
@@ -525,8 +569,8 @@ let free_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // What a loan leads to: an exclusive one lets its holder replace all of it, and
 // a shared one the contents of a cell. A slice lends its elements. A function
 // or a future gives nobody the places that it retains.
-let free_loan : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e t depth left -> match type_kind e t with
+let free_loan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t kind depth left -> match kind with
     | 8  -> free_within e (type_first e t) a_store  0 depth left
     | 28 -> free_within e (type_first e t) a_store  0 depth left
     | 9  -> free_within e (type_first e t) any_loan 0 depth left
