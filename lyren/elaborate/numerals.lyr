@@ -44,14 +44,24 @@ let asks_sharing := 10
 
 let in_local     := 11
 
-// The last byte of the first word says whose uses may fix the number: those of a local
-// function, see bind_unwritten, or of a declaration, see hold_numbers. No declaration
-// closes one of the latter before the unit ends.
+// The last byte of the first word says whose uses may fix the number, in bits that add
+// up where two numbers meet. Full Lyren generalizes that of a function. The uses of a
+// local one share it up to the end of its declaration, see bind_unwritten, and those of
+// a declaration are read where the unit ends, see hold_numbers. That of a table is not
+// general and stays open as long. table_numbers.lyr tells the bits from of_table on.
 let held_open      := 3
 
 let by_local       := 1
 
-let by_declaration := 2
+let by_table       := 2
+
+let by_declaration := 3
+
+let of_table       := 4
+
+let as_input       := 8
+
+let once_given     := 16
 
 // That byte in the first word of a type.
 let held_kind := 16777216
@@ -99,14 +109,40 @@ let meet_type : bytes -> u32 -> u32 -> bool :=
 let join_open : bytes -> u32 -> u32 -> bool :=
   | e later earlier -> (
     let _ := keep_rank e (earlier + asks_integer) (get (e, later + asks_integer));
-    let _ := keep_rank e (earlier + held_open)    (get (e, later + held_open));
     let _ := keep_rank e (earlier + asks_width)   (get (e, later + asks_width));
     let _ := ask_fraction e earlier (match fraction_asked e later with
       | 3     -> fraction_only
       | asked -> asked);
+    let _ := join_ties e later earlier;
     let _ := count_shared e earlier;
     0 < stand_for e later earlier
   )
+
+// A number that meets one of a table may be what a call passes, and that of a local,
+// whose uses full Lyren keeps apart, says nothing about it.
+let join_ties : bytes -> u32 -> u32 -> u32 :=
+  | e later earlier -> (
+    let tie := mask_union (get (e, later + held_open)) (get (e, earlier + held_open)) 1;
+    let made := match mask_has tie of_table with
+      | false -> tie
+      | true  -> match loosely_shared e later + loosely_shared e earlier with
+        | 0 -> general_tie e (mask_union tie once_given 1)
+        | _ -> mask_union tie (by_local + once_given) 1;
+    put (e, earlier + held_open, made)
+  )
+
+let loosely_shared : bytes -> u32 -> u32 :=
+  | e open -> match get (e, open + held_open) with
+    | 0 -> get (e, open + asks_sharing)
+    | _ -> 0
+
+// Where a local shares a number, any type that a table meets may come from there.
+let general_tie : bytes -> u32 -> u32 :=
+  | e tie -> match mask_has tie by_table with
+    | false -> tie
+    | true  -> match load_word e elaborate_shared % tied_use with
+      | 0 -> tie
+      | _ -> mask_union tie by_local 1
 
 // The calls of a function give the number that they fix a record of its own. Whatever
 // takes its type from there, as x in let x := dbl 4 true, has this very record, so a
@@ -119,15 +155,19 @@ let stand_for : bytes -> u32 -> u32 -> u32 :=
   | e open ty -> (
     let bare := unnamed_number e ty;
     let t    := resolve e bare;
-    let tie  := get (e, open + held_open);
+    let tie  := general_tie e (get (e, open + held_open)) % of_table;
+    let own  := tie_of e t;
+    let both := mask_union tie own 1;
     let made := match true with
-      | _ when tie = 0 -> bare
-      | _ when tie < get (e, t + held_open) + 1 -> t
+      | _ when tie = 0    -> bare
+      | _ when both = own -> t
       | _ when t = default_word () -> (
-        let _ := keep_rank e (t + held_open) (tie / by_declaration * tie);
+        let _ := match tie with
+          | 1 -> 0
+          | _ -> put (e, t + held_open, both);
         t
       )
-      | _ -> new_scalar e (type_kind e t + tie * held_kind) (type_first e t) nowhere;
+      | _ -> new_scalar e (type_kind e t + both * held_kind) (type_first e t) nowhere;
     let _ := store_word e (open + 4) made;
     let _ := count_shared e open;
     made
@@ -135,7 +175,7 @@ let stand_for : bytes -> u32 -> u32 -> u32 :=
 
 // Whose uses fix a number, open or not, or zero.
 let tie_of : bytes -> u32 -> u32 :=
-  | e ty -> get (e, resolve e ty + held_open)
+  | e ty -> get (e, resolve e ty + held_open) % of_table
 
 // A tied number tells its share by itself. Counted with the others, it would excuse
 // every other mistake with numbers in the declaration. That of a local function counts
@@ -187,7 +227,9 @@ let differ : bytes -> u32 -> u32 -> bool :=
 
 let blame_sharing : bytes -> u32 -> bool :=
   | e ty -> (
-    let part := match load_word e elaborate_shared % tied_use + tie_of e ty with
+    let tie  := tie_of e ty;
+    let part := match load_word e elaborate_shared % tied_use + tie % by_table with
+      | 0 when tie = by_table -> false
       | 0 -> shares_numeral e ty
       | _ -> true;
     match part with
@@ -384,7 +426,7 @@ let close_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
       | _ -> match found with
         | 0 -> ask_open e t asks_sharing
         | _ -> 0;
-    let held := load_word e held_checks * (get (e, t + held_open) / by_declaration);
+    let held := load_word e held_checks * (tie_of e t / by_table);
     match walk with
       | share_types  -> ask_open e t in_local
       | check_values -> check_closed b e t
@@ -412,14 +454,14 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
       | _ when divides_exactly e t ty ->
         reject_because e reason_divisor 0 rule_type at
       | _ when is_open e ty -> match true with
-        | _ when 0 < load_word e held_checks * (tie_of e ty / by_declaration) -> 0
+        | _ when 0 < load_word e held_checks * (tie_of e ty / by_table) -> 0
         // Once a decimal closes to rational it has no shared choice
         // left either. A conflicting use must get a type error.
         | _ when 0 < fraction_asked e ty -> match true with
           | _ when open_asks e ty asks_integer -> unsupported e missing_expression at
           | _ when 0 < tie_of e ty             -> 0
           | _                                  -> put (e, ty + asks_sharing, 0)
-        | _ when 0 < get (e, ty + asks_width) -> match default_computation e ty at with
+        | _ when 0 < width_asked e ty    -> match default_computation e ty at with
           | true  -> 0
           | false -> unsupported e missing_expression at
         | _ when numeral_holds b e numeral (prim type_u32) -> 0
@@ -427,9 +469,9 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
       | _ when numeral_holds b e numeral ty -> 0
       | _ -> (
         let uses   := load_word e elaborate_shared;
-        let shared := match tie_of e t with
-          | 2 -> 0
-          | _ -> uses % tied_use + uses / tied_use;
+        let shared := match tie_of e t / by_table with
+          | 0 -> uses % tied_use + uses / tied_use
+          | _ -> 0;
         match shared with
           | 1 when open_asks e t in_local -> reject_numeral e ty at
           | _ -> (

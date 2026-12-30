@@ -1,0 +1,145 @@
+// The numbers of a value that holds clause values and is none itself, as ops in
+//
+//   let ops := (inc := (| n -> n + 1), dbl := (| n -> n * 2))
+//
+// Its uses share each number up to the end of the unit, see hold_numbers. One that no
+// use fixed takes its default there, as a numeral does. Full Lyren computes at that
+// default with exact integers and this checker with a u32, which wraps. So only a
+// number that no run computes with may take it. A clause that takes a number runs once
+// it was given one, and an open number that a call passes meets that of its input, see
+// join_ties. What is left is a number that the value has without a call:
+//
+//   let ops := (inc := (| n -> n + 1), top := 4294967295)
+//
+// So a number may take the default if a clause of the value takes it, nothing in the
+// value has it before, and no other open number met it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Whether this is an open number of a table that no clause was given.
+let never_given : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (is_open e t) -> false
+      | _ when 0 < fraction_asked e t -> false
+      | _ -> get (e, t + held_open) = by_table + of_table + as_input
+  )
+
+// The width that computations ask of an open number, or zero if none of them runs.
+let width_asked : bytes -> u32 -> u32 :=
+  | e open -> match never_given e open with
+    | true  -> 0
+    | false -> get (e, open + asks_width)
+
+// Hold the numbers of a table for its uses. One that a local shares as well is general
+// in full Lyren, where another use of the local may have another type.
+let mark_table : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value ty -> (
+    let _ := mark_numbers e ty (general_tie e by_table + of_table) 0 0;
+    mark_supplies b e value 0 ty
+  )
+
+// Tie each open number of a type to the uses of its function, see stand_for. A function
+// that hands on what it takes to a clause of a table has a number of that table, which
+// stays one for all uses.
+let mark_held : bytes -> u32 -> u32 -> u32 :=
+  | e ty tie -> mark_numbers e ty tie 0 0
+
+let mark_given : bytes -> u32 -> u32 :=
+  | e ty -> mark_numbers e ty once_given 0 0
+
+// Add a tie to each open number of a type. One that is among the first count inputs of
+// the arrow is an input of its clause instead.
+let mark_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty tie arrow count -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0 -> 0
+      | _ when kind = type_numeral -> (
+        let place := t + held_open;
+        let own   := get (e, place);
+        let added := match true with
+          | _ when takes_open e arrow count t -> as_input
+          | _ when tie < of_table -> match own < of_table with
+            | true  -> tie
+            | false -> 0
+          | _                     -> tie;
+        put (e, place, mask_union own added 1)
+      )
+      | _ when opposite (holds_part kind) -> 0
+      | _ when opposite (branch e 0)      -> 0
+      | _ -> (
+        let _ := ascend e (mark_numbers e (type_first e t) tie arrow count);
+        match holds_second kind with
+          | true  -> mark_numbers e (type_second e t) tie arrow count
+          | false -> 0
+      )
+  )
+
+let takes_open : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e arrow count number -> match count with
+    | 0 -> false
+    | _ -> (
+      let t := resolve e arrow;
+      match true with
+        | _ when opposite (type_kind e t = type_arrow) -> false
+        | _ when resolve e (type_first e t) = number   -> true
+        | _ -> takes_open e (type_second e t) (count - 1) number
+    )
+
+// Which numbers the values from node on have without a call. A constructor, a product
+// and an array only hold their parts. What anything else computes with is unknown, so
+// it has all numbers of the whole type.
+let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node later whole -> (
+    let inner := unwrapped b (component_value b node);
+    let kind  := node_kind b inner;
+    let first := first_child b inner;
+    let parts := match kind with
+      | 9  -> first
+      | 29 -> first
+      | 7 when only_holds b e first -> next_sibling b first
+      | _                           -> 0;
+    let noted := noted_type e inner;
+    let _     := match true with
+      | _ when 0 < parts            -> mark_supplies b e parts 1 whole
+      | _ when kind = tree_text     -> mark_text b e first whole
+      | _ when noted = 0            -> mark_given e whole
+      | _ when kind = tree_clauses  -> mark_clause b e first noted
+      | _ when kind = tree_name     -> mark_given e noted
+      | _ when numeral_node b inner -> mark_given e noted
+      | _                           -> mark_given e whole;
+    match later * next_sibling b node with
+      | 0    -> 0
+      | next -> mark_supplies b e next 1 whole
+  )
+
+let mark_text : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | _ e hole whole -> match hole with
+    | 0 -> 0
+    | _ -> mark_given e whole
+
+// A clause gives its numbers once it has all its inputs. An input that is a function
+// takes what the clause passes, and that may be a number of the clause itself.
+let mark_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e clause ty -> match next_sibling b clause with
+    | 0 -> (
+      let first := first_child b (first_child b clause);
+      mark_numbers e ty once_given ty (explicit_count b (explicit_from b first) 0)
+    )
+    | _ -> mark_given e ty
+
+// Whether a call of this head only holds its argument: some, ok, err, inl, inr or an
+// alternative of a declared sum.
+let only_holds : bytes -> bytes -> u32 -> bool :=
+  | b e head -> (
+    let code := word_code b head;
+    match true with
+      | _ when 0 < constructor_named b e head -> true
+      | _ when code = 1         -> unshadowed_head b e head
+      | _ when result_word code -> unshadowed_head b e head
+      | _                       -> false
+  )
