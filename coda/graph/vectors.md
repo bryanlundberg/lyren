@@ -403,11 +403,27 @@ use one vector per test. These profiles only change CPU and Wasm code.
 
 The [native program builder](../../lyren/cli/program.lyr) requests
 `bare lanes aarch64` for macOS and `all lanes x64` for Linux on x86-64.
-The Wasm profile is explicit. All keep 128-bit vectors. Four i32 or two
-f64 lanes form a vector. On a 64-word in-place multiply, two vectors
+The Wasm profile is explicit. The graph keeps 128-bit vectors.
+Four i32 or two f64 lanes form a vector. On a 64-word in-place multiply, two vectors
 per test reduced time on an M4 Max. Four did better in V8.
 
-The [writer](lanewise.lyr) prices copies only for a known initial count
+For a single stream in a function that requires `x64.avx2`, `vec_x64`
+also prices [two halves](tiles.lyr) in one 256-bit register. Use the
+same pressure budget and body limits as below. Charge for a second
+address and load and count the entire scalar remainder. An unknown
+length can use both halves since the entry test requires eight elements.
+The vector test always requires a whole group. No access reaches into
+the tail. [Dispatch](features.md) remains explicit.
+
+The [writer](lanewise.lyr) puts the two loads together, then the two
+copies of each operation, then both stores. A splat supplies both halves.
+The [x64 lowerer](../arch/x64/README.md#avx2) can combine each pair.
+The halves touch disjoint bytes of the same stream. A proof of
+independence over 16 bytes between different streams cannot license this
+reordering. Keep their original order. [This map](../../tests/compiler/coda/graph/modules/lane_widths.coda)
+exercises a 256-bit body, the plain 128-bit path and a scalar tail.
+
+For separate vectors the writer prices copies only for a known initial count
 up to 65,535, at most two header inputs, both blocks at most 96 bytes
 each and no alias tests. It estimates pressure per copy from the input
 and stream counts plus half the body size in six-byte units. The budgets
