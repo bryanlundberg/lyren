@@ -58,11 +58,11 @@ alone. The kernel derives `x = x` for it at the type of x, so a checker that gav
 
 ## Reading a long equality error
 
-For `s = (x+y+z)*(x+y+z)*(x+y+z)*(x+y+z)`, expanding the left side of
-`s = s + 1` can use the whole type preview. Both the goal and the type
-of `refl` then end with `= ...`. The [renderer](display.lyr) adds
-“The constant term is 0 on the left and 1 on the right.” Left and right
-mean the two sides of the goal.
+At the preview limit, the [renderer](display.lyr) shows `a*b+c` as
+`(a * b + ...)` if only the first term fits. It omits a final zero.
+For `s = (x+y+z)*(x+y+z)*(x+y+z)*(x+y+z)`, the goal `s = s + 1` and
+the type of `refl` both end with `= ...`. The renderer compares the sides
+of the goal and adds “The constant term is 0 on the left and 1 on the right.”
 
 When the constants agree, the renderer follows matching product records
 in both [normal forms](numbers.md). For `s + 2*x = s + 3*x` it can name

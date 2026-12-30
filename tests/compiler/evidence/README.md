@@ -100,8 +100,10 @@ against independent coefficients. Increasing just the coefficient
 of `c` by one must give E38. A closed remainder reports E37. An indivisible term
 in an open sum or a missing input reports E36.
 For `p (d * n * n + k)`, check zero, a root across limbs, both neighbors
-of a square (E37), a wrong witness (E38) and a known factor with a
-square coefficient. Mixed factors and a cube leave the input open (E36).
+of a square (E37), a wrong witness (E38), permuted pairs of factors
+and the square of `a*b+c`. Change or drop a cross term, leave one factor
+unpaired or ask for a cube and the input stays open (E36). Check that a
+type preview marks a missing summand with `+ ...` and omits a final zero.
 Count the uses of the inferred root and check both endpoints of a path.
 Check that an erased input can be recovered and that halving `2*m`
 uses a linear `m` once while halving `4*m` uses it twice.
