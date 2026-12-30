@@ -1,0 +1,120 @@
+// MEM.BORROW - chapter 26, Borrow checking, and chapter 28, Functions: a clause value
+// that a local holds keeps a loan of each place that it reads or writes for as long as
+// the local may still run. A write beside those places is free. A write into one, or a
+// second clause value that may write the same place, conflicts with the loan. These
+// are the computation_split and computation_overlap scenarios of
+// lyren/.x/tests/computation/README.md, which S0 cannot run.
+
+// The clause value reads p.left, and main writes p.right beside it.
+let read_beside_write := (
+  id := "MEM.BORROW.674",
+  source := raw """
+    let pair := (
+      left  : u32,
+      right : u32
+    )
+
+    let main :=
+      | () -> (
+        let p : pair := mut (pair (left := 1, right := 2));
+        let read_left :=
+          | () -> p.left;
+        p.right := 5;
+        read_left () + p.right
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+// A write of the field that the clause value still reads conflicts with its loan.
+let read_under_write := (
+  id := "MEM.BORROW.675",
+  source := raw """
+    let pair := (
+      left  : u32,
+      right : u32
+    )
+
+    let main :=
+      | () -> (
+        let p : pair := mut (pair (left := 1, right := 2));
+        let read_left :=
+          | () -> p.left;
+        p.left := 5;
+        read_left () + p.right
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "p.left := 5"),
+    message := "read_left still reads p.left, which the write changes.",
+  ),
+)
+
+// Two clause values write xs[i] and xs[j], and i and j may name the same element.
+let writes_that_may_meet := (
+  id := "MEM.BORROW.676",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [1, 2,];
+        let i  : fin 2       := 0;
+        let j  : fin 2       := 1;
+        let bump_i :=
+          | () -> (
+            xs[i] := xs[i] + 1;
+          );
+        let bump_j :=
+          | () -> (
+            xs[j] := xs[j] + 10;
+          );
+        bump_i ();
+        bump_j ();
+        (xs[0], xs[1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 12, text := "xs[j] + 10"),
+    message := "bump_i may still write xs[i], and xs[j] may be the same element.",
+  ),
+)
+
+// Two numerals name two elements, so the two clause values write apart.
+let writes_apart := (
+  id := "MEM.BORROW.677",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [1, 2,];
+        let bump_0 :=
+          | () -> (
+            xs[0] := xs[0] + 1;
+          );
+        let bump_1 :=
+          | () -> (
+            xs[1] := xs[1] + 10;
+          );
+        bump_0 ();
+        bump_1 ();
+        (xs[0], xs[1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, 12)", native := pass),
+)

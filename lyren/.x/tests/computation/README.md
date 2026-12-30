@@ -48,3 +48,17 @@ S0 has no places, ownership, function values, handlers or futures.
   need effect rows with handlers, regions and continuations.
 * Eight rows from `computation_unpolled` to `computation_recursive` need
   futures.
+
+## In the next dialect
+
+The next-dialect corpus checks some of these rows and runs the accepted
+ones in the evaluator and natively:
+
+| ID | Cases |
+| --- | --- |
+| computation_strict | RUN.EVAL.082 to 087 in [prefixes](../evaluation/terms/prefixes.lyr) |
+| computation_split | MEM.BORROW.674 in [captured places](../ownership/borrows/captured_places.lyr), and 675 writes the field that is read |
+| computation_overlap | MEM.BORROW.676 there, and 677 writes two numerals apart |
+| computation_move | MEM.OWN.371 in [repeats](../ownership/owners/repeats.lyr) |
+| computation_twice | MEM.OWN.372 there |
+| computation_escape | MEM.BORROW.157, 158 and 403 in [bodies](../ownership/borrows/bodies.lyr) |
