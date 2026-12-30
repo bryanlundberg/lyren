@@ -92,11 +92,16 @@ function for each request, and `env.std.fs` the ones for an open file:
 - A target that lacks a service refuses the program before code generation, at the
   operation that asks for it.
 
-An error says what a program can act on, and the number of the system stays inside
-the library:
+An error says what a program can act on. The system error number stays
+inside the library. A transfer counts bytes in the same
+[target index type](24-layout.md#a-checked-domain-per-type) as `slice.len`,
+`uint env.target.index_bits`. The example instantiates `index` for a
+32-bit target. On a target with 64-bit indices, use `u64` for the alias.
 
 ```lyren
-let env.core.num.(u64)
+let env.core.num.(u32)
+
+let index    := u32
 
 let io_error := (
   | missing
@@ -108,8 +113,8 @@ let io_error := (
 )
 
 let progress_error := (
-  | ended   u64
-  | stopped (u64, io_error)
+  | ended   index
+  | stopped (index, io_error)
 )
 ```
 
