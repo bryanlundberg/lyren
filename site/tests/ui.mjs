@@ -32,6 +32,14 @@ test('keyboard selection keeps tabs, visible panels and focus synchronized', asy
   b.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Home' }))
   assert.equal(document.activeElement, a)
   assert.deepEqual([a.tabIndex, b.tabIndex], [0, -1])
+  for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+    const init = { key: 'ArrowRight', [modifier]: true }
+    const event = Object.assign(new Event('keydown', { cancelable: true }), init)
+    a.dispatchEvent(event)
+    assert.equal(event.defaultPrevented, false, modifier)
+    assert.equal(document.activeElement, a, modifier)
+    assert.equal(a['aria-selected'], 'true', modifier)
+  }
   app.dispose()
 })
 
