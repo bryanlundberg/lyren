@@ -1,11 +1,12 @@
 // The planner stores one byte per node in the last table of this buffer.
 let env.core.(
-  array.(array),
+  array.(array, slice),
   bool.(bool, decide_bool, false, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
   proof.(refine),
+  text.(str),
 )
 
 let {pub} state_table : u32 := 9437184
@@ -199,3 +200,62 @@ let finish_row : ref (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 -> row :
       | _                            -> missing_field
   )
   | _ _ _ _ _ -> missing_field
+
+// Keep the two kinds of target under one tag. The planner checks for a
+// suite again when writing a selector. Zero is not a row tag.
+let {pub} row_tag : ref (array u8 buffer_size) -> u32 -> u32 :=
+  | b p when p < graph_room -> (
+    match b[p] with
+      | 109 when word_is b p (str.bytes "member")   -> 2
+      | 112 when word_is b p (str.bytes "profile")  -> 3
+      | 112 when word_is b p (str.bytes "package")  -> 4
+      | 108 when word_is b p (str.bytes "library")  -> 5
+      | 98 when word_is b p (str.bytes "binary")    -> 6
+      | 115 when word_is b p (str.bytes "suite")    -> 6
+      | 100 when word_is b p (str.bytes "depends")  -> 7
+      | 118 when word_is b p (str.bytes "variants") -> 8
+      | 103 when word_is b p (str.bytes "generate") -> 9
+      | 100 when word_is b p (str.bytes "dialect")  -> 10
+      | 97 when word_is b p (str.bytes "axiom")     -> 10
+      | _                                           -> 0
+  )
+  | _ _ -> 0
+
+// Leave the machine names shared with the driver to the caller.
+let {pub} mode_code : ref (array u8 buffer_size) -> u32 -> u32 :=
+  | b p when p < graph_room -> (
+    match b[p] with
+      | 98 when word_is b p (str.bytes "b0")                -> 66
+      | 110 when word_is b p (str.bytes "native")           -> 78
+      | 110 when word_is b p (str.bytes "native_optimized") -> 80
+      | 120 when word_is b p (str.bytes "x64_linux_optimized")    -> 88
+      | 97 when word_is b p (str.bytes "aarch64_macos_optimized") -> 65
+      | 119 when word_is b p (str.bytes "wasm1")            -> 87
+      | 119 when word_is b p (str.bytes "wasip1")           -> 49
+      | 119 when word_is b p (str.bytes "wasip1_optimized") -> 86
+      | 119 when word_is b p (str.bytes "wasip2")           -> 50
+      | 119 when word_is b p (str.bytes "wasip2_optimized") -> 67
+      | 119 when word_is b p (str.bytes "wasip3")           -> 51
+      | 119 when word_is b p (str.bytes "wasip3_optimized") -> 71
+      | _                                                   -> 0
+  )
+  | _ _ -> 0
+
+// A graph word ends at a control byte inside the graph, never in the
+// owner table. In particular a matching prefix is not enough.
+let {pub} word_is : ref (array u8 buffer_size) -> u32 -> ref (slice u8) -> bool :=
+  | b i word -> same_word b i word (slice.len word)
+
+let same_word : ref (array u8 buffer_size) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | b i _ 0 when i < graph_room -> (
+    match b[i] with
+      | x when x < 32 -> true
+      | _             -> false
+  )
+  | b i word left when 0 < left ∧ left ≤ slice.len word ∧ i < graph_room -> (
+    let x := word[slice.len word - left];
+    match b[i] with
+      | y when x = y -> same_word b (i + 1) word (left - 1)
+      | _            -> false
+  )
+  | _ _ _ _ -> false

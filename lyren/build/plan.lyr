@@ -9,7 +9,7 @@ let env.memory := 15
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4)
 let env.package.plan.reports.(check, has_space, label_of, malformed, odd_byte, too_long)
 let env.package.plan.reports.(circle, generated, library_mode, missing)
 let env.package.plan.reports.(no_backend, no_label, no_library, no_path, no_profile)
@@ -32,8 +32,8 @@ let main : u32 -> u32 :=
     let _     := read_profiles b start 1;
     let _     := link (b, start);
     match start with
-      | _ when matches b 1 "@plan" 0     -> plan_rows b 0 (every_target b start true)
-      | _ when matches b 1 "@packages" 0 ->
+      | _ when visits.word_is b 1 "@plan" -> plan_rows b 0 (every_target b start true)
+      | _ when visits.word_is b 1 "@packages" ->
         every_target b start false |> units.render b 0
       | _ -> (
         let _ := find_targets b start 1;
@@ -101,7 +101,9 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
       index_rows b (i + 10) 0
     )
     | _ -> (
-      let t := tag (b, i);
+      let t := match visits.row_tag b i with
+        | 0   -> check false malformed
+        | tag -> tag;
       let (name, last, next) := match visits.read_row b i t with
         | visits.positions offsets -> offsets
         | visits.spaced_field      -> (check false has_space, 0, 0)
@@ -136,29 +138,8 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
 // The rows of a workspace root start with the word workspace alone.
 let root_row : bytes -> u32 -> bool :=
   | b i -> match i with
-    | _ when matches b i "workspace" 0 -> get (b, i + 9) = 10
-    | _                                -> false
-
-let matches : bytes -> u32 -> bytes -> u32 -> bool :=
-  | b i s j -> match j with
-    | _ when j = size s              -> get (b, i) < 32
-    | _ when get (b, i) = get (s, j) -> matches b (i + 1) s (j + 1)
-    | _                              -> false
-
-let tag : (bytes, u32) -> u32 :=
-  | (b, p) -> match get (b, p) with
-    | 109 when matches b p "member" 0   -> 2
-    | 112 when matches b p "profile" 0  -> 3
-    | 112 when matches b p "package" 0  -> 4
-    | 108 when matches b p "library" 0  -> 5
-    | 98 when matches b p "binary" 0    -> 6
-    | 115 when matches b p "suite" 0    -> 6
-    | 100 when matches b p "depends" 0  -> 7
-    | 118 when matches b p "variants" 0 -> 8
-    | 103 when matches b p "generate" 0 -> 9
-    | 100 when matches b p "dialect" 0  -> 10
-    | 97 when matches b p "axiom" 0     -> 10
-    | _                                 -> check false malformed
+    | _ when visits.word_is b i "workspace" -> get (b, i + 9) = 10
+    | _                                     -> false
 
 // Byte 1 starts a request, never a member. Root a separate profile trie
 // there until DFS reuses the child table. Keep the first row for lookup,
@@ -223,8 +204,8 @@ let {super} store : bytes -> u32 -> u32 -> u32 :=
 // Only a member path may be exactly ".", which names that directory.
 let member_path : bytes -> u32 -> u32 -> u32 :=
   | b t p -> match t with
-    | 2 when matches b p "." 0 -> 0
-    | _                        -> path b p
+    | 2 when visits.word_is b p "." -> 0
+    | _                             -> path b p
 
 // A refusal quotes the entire field, including any preceding directory.
 let {super} path : bytes -> u32 -> u32 :=
@@ -324,24 +305,15 @@ let {super} value : bytes -> u32 -> u32 :=
 // selects X, aarch64_macos selects A, native P in place of N, wasip1 V in place
 // of 1, wasip2 C in place of 2 and wasip3 G in place of 3.
 let mode_at : bytes -> u32 -> u32 :=
-  | b mode -> match mode with
-    | _ when matches b mode "b0" 0               -> 66
-    | _ when matches b mode "native" 0           -> 78
-    | _ when matches b mode "native_optimized" 0 -> 80
-    | _ when matches b mode "x64_linux_optimized" 0       -> 88
-    | _ when matches b mode "aarch64_macos_optimized" 0   -> 65
-    | _ when matches b mode (target_name aarch64_macos) 0 -> 77
-    | _ when matches b mode "wasm1" 0            -> 87
-    | _ when matches b mode "wasip1" 0           -> 49
-    | _ when matches b mode "wasip1_optimized" 0 -> 86
-    | _ when matches b mode "wasip2" 0           -> 50
-    | _ when matches b mode "wasip2_optimized" 0 -> 67
-    | _ when matches b mode "wasip3" 0           -> 51
-    | _ when matches b mode "wasip3_optimized" 0 -> 71
-    | _ when matches b mode (target_name x64_linux) 0 -> match get (b, stop b mode) with
-      | 9 -> 68
-      | _ -> 69
-    | _                                               -> no_backend b mode
+  | b mode -> match visits.mode_code b mode with
+    | 0 when visits.word_is b mode (target_name aarch64_macos) -> 77
+    | 0 when visits.word_is b mode (target_name x64_linux)     -> (
+      match get (b, stop b mode) with
+        | 9 -> 68
+        | _ -> 69
+    )
+    | 0    -> no_backend b mode
+    | code -> code
 
 let link : (bytes, u32) -> u32 :=
   | (b, i) -> match get (b, i) with
@@ -567,8 +539,8 @@ let emit_mode : bytes -> u32 -> u32 -> bool -> u32 :=
           | 68 -> check rich malformed
           | _  -> 0;
         let _ := match root with
-          | _ when matches b root "suite" 0 -> suite_selector b root mode rich
-          | _                               -> write mode;
+          | _ when visits.word_is b root "suite" -> suite_selector b root mode rich
+          | _                                    -> write mode;
         let end := stop b name;
         let _   := match get (b, end) with
           | 9 -> rest (b, end + 1)
