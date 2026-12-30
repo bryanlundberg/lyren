@@ -98,9 +98,9 @@ The [document runner](../tests/compiler/document/shards.lyr) prints the line of
 numbers over the table and holds a bound for it, how many rules at least run on
 both sides. Changes that add evidence need no new number. When it fails there, a
 rule lost evidence, so look for the reason before you move the bound. No rule may
-have nothing, so a new rule comes with a case or a program that names it.
-Many rules state a value or an order and forbid nothing, so they keep an
-empty cell for good. [rules.txt](../tests/compiler/document/rules.txt) holds
+rely on a model alone or have nothing. Give a new rule a compiler case.
+[One-sided rules](rule-sides.md) explains each remaining empty cell and
+the observation to make instead. [rules.txt](../tests/compiler/document/rules.txt) holds
 evidence of every kind for an index of its own, and
 [rules.out](../tests/compiler/document/rules.out) the page for it.
 
