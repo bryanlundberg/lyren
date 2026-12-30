@@ -264,6 +264,9 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    difference beyond either end of `i64`. The [`long_range` exports](failure_programs.txt)
    check changes of sign, narrow widths and inputs whose low word would fit
    by itself. The [cases](cases.txt) require a zero payload on failure.
+   `long_floats` there rounds `u128` and `i128` to both floats: ties that go to the
+   even number, a bit far below a tie, and the largest `f32` before infinite. It also
+   flips every bit with `~`.
    [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
    has divisors of one word and of two on both sides of a number, and `long_numbers`
    numerals and patterns that take more than 64 bits. `signed_quotients` checks

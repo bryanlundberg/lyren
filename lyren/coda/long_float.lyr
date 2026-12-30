@@ -1,0 +1,97 @@
+// The nearest `f32` or `f64` of a `u128` or `i128`, ties to even. Coda converts only one
+// word, so the magnitude is moved until its top bit is set, and the bits below the upper
+// word are noted in the lowest bit of that word. That bit lies under both of the bits that
+// round, so one conversion rounds as the whole number would. A power of two brings the
+// result back, and it changes no digits. Nothing here branches.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_float_from_long :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f src_ty dst_k argument at -> (
+    let value := lower_long b e f argument at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match long_is_signed e src_ty with
+        | false -> ir_vlist_one e f (long_rounded e f value dst_k at) at
+        | true  -> (
+          let (_, high) := value;
+          let by   := emit_const64 e f 63 0 at;
+          let sign := emit_binary e f op_shr_s high by at;
+          let size := long_signed_by e f value sign  at;
+          let near := long_rounded   e f size  dst_k at;
+          ir_vlist_one e f (float_signed e f near sign dst_k at) at
+        )
+  )
+
+// A number whose upper word is 0 moves up by a whole word first.
+let long_rounded : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e f (low, high) dst_k at -> (
+    let zero  := emit_const64 e f 0 0 at;
+    let empty := emit_unary e f op_extend_u (emit_binary e f op_eq high zero at) at;
+    let mask  := emit_binary e f op_sub zero empty at;
+    let lent  := emit_binary e f op_and low  mask  at;
+    let upper := emit_binary e f op_or  high lent  at;
+    let lower := emit_binary e f op_xor low  lent  at;
+    let moved := emit_binary e f op_and mask (emit_const64 e f 64 0 at) at;
+    let (top, rest, total) := long_normalized e f upper lower moved 32 at;
+    let odd  := emit_unary e f op_extend_u (emit_binary e f op_ne rest zero at) at;
+    let word := emit_binary e f op_or top odd at;
+    let near := emit_typed_unary e f op_from_u dst_k word at;
+    emit_binary e f op_fmul near (float_power e f total dst_k at) at
+  )
+
+// Move up by `step` if the top `step` bits are 0, then by half of it, down to 1.
+let long_normalized :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | e f high low total step at -> match step with
+    | 0 -> (high, low, total)
+    | _ -> (
+      let zero  := emit_const64 e f 0 0 at;
+      let above := emit_binary e f op_shr_u high (emit_const64 e f (64 - step) 0 at) at;
+      let small := emit_unary e f op_extend_u (emit_binary e f op_eq above zero at) at;
+      let mask  := emit_binary e f op_sub zero small at;
+      let by    := emit_binary e f op_and mask (emit_const64 e f step 0 at) at;
+      // In two steps, so no bit crosses for a count of 0.
+      let half  := emit_binary e f op_shr_u low (emit_const64 e f 1  0 at) at;
+      let rest  := emit_binary e f op_xor   by  (emit_const64 e f 63 0 at) at;
+      let cross := emit_binary e f op_shr_u half  rest  at;
+      let moved := emit_binary e f op_shl   high  by    at;
+      let upper := emit_binary e f op_or    moved cross at;
+      let lower := emit_binary e f op_shl   low   by    at;
+      let sum   := emit_binary e f op_add   total by    at;
+      long_normalized e f upper lower sum (step / 2) at
+    )
+
+// 2 to the power of 64 - total, from the bits of its exponent.
+let float_power : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f total dst_k at -> match dst_k = coda_f64 with
+    | true  -> (
+      let biased := emit_binary e f op_sub (emit_const64 e f 1087 0 at) total at;
+      let bits   := emit_binary e f op_shl biased (emit_const64 e f 52 0 at) at;
+      emit_unary e f op_from_bits bits at
+    )
+    | false -> (
+      let word   := emit_unary e f op_wrap total at;
+      let biased := emit_binary e f op_sub (emit_const32 e f 191 at) word at;
+      let bits   := emit_binary e f op_shl biased (emit_const32 e f 23 at) at;
+      emit_unary e f op_from_bits bits at
+    )
+
+// Set the sign bit where the number was negative. Rounding to even is the same on both
+// sides of zero.
+let float_signed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f near sign dst_k at -> (
+    let bits := emit_unary e f op_bits near at;
+    let flag := match dst_k = coda_f64 with
+      | true  -> (
+        let top := emit_const64 e f 0 2147483648 at;
+        emit_binary e f op_and sign top at
+      )
+      | false -> (
+        let top := emit_const32 e f 2147483648 at;
+        emit_binary e f op_and (emit_unary e f op_wrap sign at) top at
+      );
+    emit_unary e f op_from_bits (emit_binary e f op_xor bits flag at) at
+  )
