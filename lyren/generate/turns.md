@@ -248,10 +248,10 @@ An unfinished round of a race inside a task yields to the enclosing queue.
 For a [delayed cleanup](../elaborate/results.md#delayed-cleanup) a cancellation
 at a point in the protected rest crosses the first implicit `attempt`.
 [locals.lyr](locals.lyr) emits the work of the next binding before testing
-the cancellation input `w`. Only a normal resumption reads the result.
-In the parent, an await or a turn can reveal a failing child. Its scope's
-failure flag also passes the cleanup before leaving the parent. See
-[RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr).
+the cancellation input `w` and the scope's failure flag. Neither exit
+drops the uninitialized result. Its words can hold a sibling's error.
+Move flags stay in the frame until the protected body ends. See
+[RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr).
 
 For a direct close on a fixed descriptor, [locals.lyr](locals.lyr)
 puts the number and the resolved function on the unwind stack. The

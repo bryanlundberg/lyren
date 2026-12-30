@@ -493,5 +493,8 @@ from the outside in. [pauses.lyr](pauses.lyr) releases each inner scope
 before running the delayed work with the outer bindings still live. A
 parent can also encounter a failed child while giving its turn or awaiting
 the child. Its current binding then performs the same cleanup immediately.
-[RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr) compare the
+No binding takes the interrupted result on either exit. A sibling's
+error remains with the parent even when the interrupted body could have
+raised the same type. [RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr)
+and [803–815](../.x/tests/evaluation/units/deferred_owners.lyr) compare the
 order of the calls, the drop frames and the values destroyed.

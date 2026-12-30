@@ -92,6 +92,9 @@ without a type stays unsupported.
 - `fail e` keeps the words of `e` and its type in the machine and gives the status 1. All that
   the function holds is dropped after that, newest first, and nothing on the way
   out keeps other words. So a call that passes the failure on does nothing for it.
+  An owned string stays live across [delayed cleanup](turns.md#children-that-pause).
+  [RUN.UNIT.810–813](../.x/tests/evaluation/units/deferred_owners.lyr)
+  distinguish the error of the body from the error of another child.
 - `x?` gives what `ok` carries and raises what `err` carries. An `x` of another type
   is a type error.
 - Neither the row nor the signature has to name the failure. A row that does, as
@@ -149,7 +152,7 @@ without a type stays unsupported.
 
 ## What is missing
 
-A `fail` or `x?` that raises an owner, a kept attempt whose body gives a loan,
+A `fail` or `x?` that raises an owner other than text, a kept attempt that gives a loan,
 a bare `fail` in a row, an initializer of a field that raises, and a kept attempt
 around a call of the function that it is in where no row tells the type. A kept attempt
 right around a division counts its divisor as one that may be zero, also where the

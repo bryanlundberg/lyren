@@ -330,12 +330,15 @@ fail with a `bool` or a `u32`, the original payload still reaches the correspond
 the entire error, including a sum, as [EFF.FAIL.297](../.x/tests/effects/failure/sums.lyr)
 shows.
 
-A protected rest may suspend when its result and error copy and the
-cleanup is pure or only logs. The [evaluator](../interpret/ownership.md#turns-of-children)
+A protected rest may suspend when the cleanup is pure or only logs.
+Its result or error can carry an owner. On cancellation the protected
+rest has supplied neither, so only its live locals need destruction.
+The [evaluator](../interpret/ownership.md#turns-of-children)
 and [generator](../generate/turns.md#children-that-pause) run the work of
 each active scope before the winner of a race or a sibling's failure is
 visible. Neither an unstarted child nor a child cancelled before registration
-has that cleanup. See [RUN.UNIT.331–342 and 367](../.x/tests/evaluation/units/cancellation.lyr).
+has that cleanup. See [RUN.UNIT.331–342 and 367](../.x/tests/evaluation/units/cancellation.lyr)
+and [RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr).
 
 At each suspension the checker remembers which owners and fields the
 innermost cleanup could find missing. A deferred read or move must be valid
@@ -367,7 +370,6 @@ checker reports unsupported `effects` in these cases, see
 | --- | --- |
 | An unknown failure type or a single anonymous sum payload | Cleanup cannot distinguish it from the sum that `attempt` builds |
 | An `e` that may suspend | A suspended cleanup would need its own cancellation state |
-| A rest that may suspend and return or raise an owner | A cancelled frame cannot take an owner from its skipped result |
 | A rest that may suspend and work with effects beyond `log` | The cleanup must preserve the outstanding failure |
 | A non-resuming request outside the direct case above | It passes every `attempt` |
 | A fallible `e` before such a request | Its failure would replace the pending request |

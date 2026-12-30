@@ -1,0 +1,474 @@
+// RUN.UNIT - 26, Exit paths, and 29, Scope arbitration. A suspended
+// protected body can return or raise an owner. Cancellation skips its result.
+
+// The caller gets the only owner after cleanup.
+let join_owner := (
+  id := "RUN.UNIT.803",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        b
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let (box x, y) := (join (future (keep b), future (u32 4))).await
+        log "returned ${x + y}"
+        x + y
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "returned 7"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A task can deliver that owner to a join with a local future.
+let task_owner := (
+  id := "RUN.UNIT.804",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        b
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        with scope
+          let t := spawn (future (keep b))
+          let (box x, y) := (join (t, future (u32 4))).await
+          log "returned ${x + y}"
+          x + y
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "returned 7"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The losing call still owns its argument at cancellation.
+let lose_owner := (
+  id := "RUN.UNIT.805",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        b
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let c := box (u32 4)
+        let (box x) := (race (future (keep b), future c)).await
+        log "returned ${x}"
+        x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "returned 4"),
+    drops := ("keep", "main",),
+    destroys := ("box", "box",),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A move before the pause leaves the inner scope responsible for the box.
+let move_before_pause := (
+  id := "RUN.UNIT.806",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+        let x := b
+        give_turn ()
+        x
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let c := box (u32 4)
+        let (box x) := (race (future (keep b), future c)).await
+        log "returned ${x}"
+        x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "returned 4"),
+    drops := ("keep", "main",),
+    destroys := ("box", "box",),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A successful return moves the box past both destructors.
+let return_across_cleanup := (
+  id := "RUN.UNIT.807",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let a := file 1
+        let _ := with defer
+          log "cleanup"
+        let c := file 2
+        give_turn ()
+        b
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let (box x, _) := (join (future (keep b), future (u32 4))).await
+        log "returned ${x}"
+        x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "cleanup", "closed 1", "returned 3"),
+    drops := ("drop", "drop", "main",),
+    destroys := ("file", "file", "box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// On cancellation each destructor runs on its own side of the deferred work.
+let cancel_across_cleanup := (
+  id := "RUN.UNIT.808",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let a := file 1
+        let _ := with defer
+          log "cleanup"
+        let c := file 2
+        give_turn ()
+        b
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let c := box (u32 4)
+        let (box x) := (race (future (keep b), future c)).await
+        log "returned ${x}"
+        x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "cleanup", "closed 1", "returned 4"),
+    drops := ("drop", "drop", "keep", "main",),
+    destroys := ("file", "file", "box", "box",),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The move flag survives a second suspension and both registrations.
+let cancel_after_resume := (
+  id := "RUN.UNIT.809",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | b ->
+        let _ := with defer
+          log "outer"
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        give_turn ()
+        b
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        with scope
+          let t := spawn (future (keep b))
+          let c := box (u32 4)
+          let (box x) := (
+            race (
+              t,
+              future (
+                give_turn ();
+                c
+              )
+            )
+          ).await
+          log "returned ${x}"
+          x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "outer", "returned 4"),
+    drops := ("keep", "main",),
+    destroys := ("box", "box",),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The resumed child delivers its own error after both cleanups.
+let raise_owner := (
+  id := "RUN.UNIT.810",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : string -> u32 / async, log, fail string :=
+      | b ->
+        let _ := with defer
+          log "outer"
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let main :=
+      | () ->
+        let b : string := "code ${u32 5}"
+        let answer := with attempt
+          (
+            race (
+              future (stop b),
+              future (
+                give_turn ();
+                u32 4
+              )
+            )
+          ).await
+        match answer with
+          | ok n  -> n
+          | err s -> (
+            log s;
+            u32 8
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "outer", "code 5",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The cancelled child never owns the error of the other future.
+let leave_peer_error := (
+  id := "RUN.UNIT.811",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : string -> u32 / async, log, fail string :=
+      | b ->
+        let _ := with defer
+          log "outer"
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        fail b
+        u32 1
+
+    let lose : string -> u32 / fail string :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b : string := "code ${u32 5}"
+        let c : string := "peer ${u32 6}"
+        let answer := with attempt
+          (race (future (stop b), future (lose c))).await
+        match answer with
+          | ok n  -> n
+          | err s -> (
+            log s;
+            u32 8
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "outer", "peer 6",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure of a task also skips the pending error of its parent.
+let leave_task_error := (
+  id := "RUN.UNIT.812",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : string -> u32 / fail string :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b : string := "code ${u32 5}"
+        let c : string := "peer ${u32 6}"
+        let answer := with attempt
+          with scope
+            let _ := spawn (future (lose c))
+            let _ := with defer
+              log "cleanup"
+            give_turn ()
+            fail b
+            u32 1
+        match answer with
+          | ok n  -> n
+          | err s -> (
+            log s;
+            u32 8
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 6",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The parent still drops its own box while passing on a task failure.
+let leave_task_box := (
+  id := "RUN.UNIT.813",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : string -> u32 / fail string :=
+      | s -> fail s
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let c : string := "peer ${u32 6}"
+        let answer := with attempt
+          with scope
+            let _ := spawn (future (lose c))
+            let _ := with defer
+              log "cleanup"
+            give_turn ()
+            b
+        match answer with
+          | ok (box n) -> n
+          | err s -> (
+            log s;
+            u32 8
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "peer 6",),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// An input passed to a future cannot be used again.
+let used_after_join := (
+  id := "RUN.UNIT.814",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | held ->
+        let _ := with defer
+          log "cleanup"
+        give_turn ()
+        held
+
+    let main :=
+      | () ->
+        let held := box (u32 3)
+        let (box x, y) := (join (future (keep held), future (u32 4))).await
+        let (box z) := held
+        x + z + y
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 14, text := "held"),
+    message := "The future took held before it returned the box to the pattern.",
+  ),
+)
+
+// A successful return and a deferred move cannot both own the argument.
+let used_by_cleanup := (
+  id := "RUN.UNIT.815",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let keep : box u32 -> box u32 / async, log :=
+      | held ->
+        let _ := with defer
+          let (box x) := held
+          log "cleanup"
+        give_turn ()
+        held
+
+    let main :=
+      | () ->
+        let held := box (u32 3)
+        let (box x, y) := (join (future (keep held), future (u32 4))).await
+        x + y
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 6, text := "held"),
+    message := "The protected rest already moved held into its result.",
+  ),
+)
