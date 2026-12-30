@@ -565,16 +565,16 @@ shrink to one more slot than the pair bound. Each group checks its
 own space before the result can overwrite an unread triple. With 29
 variables the same comparison still runs out of space.
 
-The [sum rules](../lyren/compiler/dependent/sums.md#sharing-a-closed-method)
-reuse small closed motives and methods. Suite 35 checks a composition
-of two folds with 80 additions each and a step that captures an input.
+[Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse small closed
+motives and methods. Suite 35 tests two 80-addition folds and a step capturing an input.
+[Type comparisons](../lyren/compiler/dependent/specialize.md#sharing-during-checking)
+release scratch so Hall and interpolation export with their proofs.
 [Transparent calls](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
 can delay opening the body. Suite 20 checks even an unused argument.
-[Call replay](../lyren/compiler/dependent/kernel_calls.lyr) now fits the
-[range proof and two transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set) in one export.
+[Call replay](../lyren/compiler/dependent/kernel_calls.lyr) fits the
+[range proof and two transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set).
 
-When comparing
-[nested function types](../tests/compiler/evidence/usages.md#nested-function-types)
+For [nested function types](../tests/compiler/evidence/usages.md#nested-function-types)
 or [dependent pairs](../tests/compiler/evidence/usages.md#nested-pair-types),
 the checker carries both renamings to the next input. Suite 20 checks
 domains, usages and both labels of an inner pair with room for just

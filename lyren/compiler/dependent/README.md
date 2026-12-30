@@ -650,8 +650,10 @@ keeps a shared `a`. A substitution that reaches the variable still copies
 each use, and the kernel reconstructs the type of a shared term at each
 use. When `wrap a = a -> a` is applied through `twice`, the work doubles with each
 application: fifteen check in 0.08 s on darwin-01 and sixteen exhaust the arena (E39).
-The kernel also stops with E39 after 16,000 declarations and calls, since it numbers them
-for its cache. The [level replay](../../../tests/compiler/levels/README.md) pins both.
+Reusing scratch for declarations, calls and
+[large comparisons](specialize.md#sharing-during-checking) consumes cache rounds.
+A required round past the last gives E39.
+See the [level replay](../../../tests/compiler/levels/README.md).
 
 Write the level after `type`. The checker
 [inserts binders](implicits.md#levels-without-a-binder) for unbound one-letter

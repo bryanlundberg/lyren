@@ -380,19 +380,19 @@ and lines of types. Each accepted case stands before the changes to it.
 | 47 | Refuse a different right argument on the second visit to the left application | 0, K |
 | 48 | Refuse the same bodies after pairing i with k instead of j | 0, K |
 | 49 | As 48, reusing the old pairing's address in a new kernel round | 0, K |
+| 50, 52 | Compare `∀ x, f^80 x = 3` with a renaming twice, starting with plain or numbered keys | 0, K |
+| 51, 53 | Leave y free under a different binder in the second comparison | 1, E38@0 and LF |
+| 54 | Compare in the last round and keep the temporary records | 0, K |
 
-Bytes 46–49 check the structural comparison before replaying the unchanged
-`let main : nat := 3`. An unexpected comparison result stops the probe before K.
+Bytes 46–54 check comparison before replaying `let main : nat := 3`.
+Keeping stale cache keys makes both 50 and 52 refuse the renaming.
 
-A dimension is a list of cells, each a list of atoms, as in
-[faces.md](../../../lyren/compiler/dependent/faces.md). The first walk over the
-records checks the kind of each part, and that it is older than the record that names
-it. Otherwise a list could lead back into itself.
+Each [dimension](../../../lyren/compiler/dependent/faces.md) lists cells of atoms.
+The first walk checks kinds and requires older links to exclude cycles.
 
-A point keeps the two ends of its path, since a substitution for the dimension takes
-one of them. The kernel compares them with the ends in the type of the path, which
-case 5 is for. In case 6 a clause converts to the ends by eta, although its first two
-fields are z and x. So the walk asks for real ends. Case 26 gives K if conversion
+A point keeps both ends for dimension substitution. Case 5 compares them
+with the ends in its path type. In case 6 a clause converts to them by eta, but its
+first two fields are z and x. The walk asks for real ends. Case 26 gives K if conversion
 compares two points by their paths and dimensions alone and not by their ends.
 
 The path of case 7 is x at both ends and p in between, so it is not constant. A kernel

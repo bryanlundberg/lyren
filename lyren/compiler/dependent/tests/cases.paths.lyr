@@ -8,9 +8,10 @@ let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(at_pos, first, load32, node, second, store32, third)
+let env.package.dependent.check.(fits)
 let env.package.dependent.composition.(same_body)
 let env.package.dependent.faces.(atom, true_face)
-let env.package.dependent.kernel.(first_round, next_round)
+let env.package.dependent.kernel.(first_round, last_round, next_round)
 let env.package.dependent.substitution.(apply)
 let env.package.dependent.terms.(fresh, globals, level, universe)
 let env.package.dependent.tests.mutations.(copy_specimen, last_binder)
@@ -100,6 +101,7 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
     let value := last_binder b (first  b entry);
     let claim := last_binder b (second b entry);
     match true with
+      | _ when 49 < id -> compare_again b id entry
       | _ when 45 < id -> shared_points b id
       | _ when id < 4  -> function_path b id (first b entry) claim
       | _ when id < 14 -> point_kept b id entry
@@ -122,6 +124,52 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
       | _ when id < 44 -> forged_sum b id (first b entry)
       | _              -> forged_ends b id (first b entry) (second b entry)
   )
+
+// Compare forall x, f^80 x = 3 with a renaming. Reuse the same addresses
+// to check it again. In the odd case y is now free in the right body.
+// The last round must keep its scratch to avoid reusing cache keys.
+let compare_again : bytes -> u32 -> u32 -> u32 :=
+  | b id entry -> (
+    let n     := second b entry;
+    let f     := fresh b;
+    let x     := fresh b;
+    let y     := fresh b;
+    let z     := fresh b;
+    let lhs   := node b 36 0 n (iterate b f x 80) (first b entry);
+    let rhs   := node b 36 0 n (iterate b f y 80) (first b entry);
+    let v     := fresh b;
+    let term  := node b 19 0 v (node b 11 0 x n lhs) 0;
+    let same  := node b 11 0 y n rhs;
+    let other := node b 11 0 z n rhs;
+    let next  := match id % 2 with
+      | 0 -> same
+      | _ -> other;
+    let _ := match id with
+      | 54             -> store32 b 52 last_round
+      | _ when 51 < id -> store32 b 52 first_round
+      | _              -> 0;
+    let start := load32 b 20;
+    let got   := fits b v term same 38;
+    match true with
+      | _ when arena.failed b -> write 256
+      | _ when got = v -> match id with
+        | 54 when start < load32 b 20 -> 0
+        | 54 -> write 256
+        | _ when load32 b 20 = start -> (
+          let result := fits b v term next 38;
+          match id % 2 with
+            | 0 when result = v     -> 0
+            | 1 when arena.failed b -> 0
+            | _                     -> write 256
+        )
+        | _                          -> write 256
+      | _              -> write 256
+  )
+
+let iterate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f x n -> match n with
+    | 0 -> x
+    | _ -> iterate b f (apply b f x) (n - 1)
 
 // In the two bodies, each level uses the very same child twice. The
 // expanded tree exceeds the walk limit, but the graph has only 16 levels.

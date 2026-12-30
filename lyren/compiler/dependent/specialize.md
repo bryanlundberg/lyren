@@ -78,11 +78,18 @@ applies the head. It still checks each source argument in order, including
 arguments the function ignores.
 
 The two cache words belong to the semantic node created by `apply`.
-Parsed applications keep their source offsets. During rechecking the
-kernel pairs each key with the declaration's record index. That lets it
-release temporary records after every definition. An address reused under
-a different binder cannot retrieve the old answer. Lowering uses the fresh
-root parameter list as its key and can reuse the same two words.
+Parsed applications keep their source offsets. Once the checker or kernel
+reuses temporary storage, each key pairs a record index with a round number
+above all plain addresses. Lowering uses the fresh root parameter list as
+its key and can reuse the same two words.
+
+In [`fits`](check.lyr), the checked value and both types predate conversion.
+On success only the value is needed. If comparison allocated more than 64
+records, start a new round before reclaiming them. Smaller comparisons keep
+their cache. At the last round keep the records too. A failed comparison
+can still need the types for a weaker bound or a diagnostic.
+The [path probes](../../../tests/compiler/evidence/mutations.md) compare
+two functions again at the same addresses, with and without a free variable.
 
 ## Executing on real inputs
 
