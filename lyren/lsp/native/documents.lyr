@@ -1,7 +1,7 @@
 // Scratch offsets 4 and 8 hold the end of the dense document index and the
 // size of its live records. After the transfer window come the total size of
 // the trees, the current dialect, a byte per URI, the token
-// comparison windows and eleven handles per document.
+// comparison windows and thirteen handles per document.
 // The URI marks must stay outside the index. During compaction copy_live
 // treats every non-zero word in it as a record handle.
 let env.core.bool.(bool, false, true)
@@ -62,7 +62,7 @@ let edit_data    := delete_key + 32
 let close_edit   := edit_data + 32
 
 // One previous local analysis for the last edited document. Only the
-// nine handles from undo_start on move with the live records. Its owner
+// eleven handles from undo_start on move with the live records. Its owner
 // is a slot of the index, never a handle in the record store.
 let undo_slot   := close_edit + 32
 
@@ -70,9 +70,9 @@ let undo_size   := undo_slot + 4
 
 let undo_start  := undo_size + 4
 
-let index_start := undo_start + 36
+let index_start := undo_start + 44
 
-let entry_size  := 44
+let entry_size  := 52
 
 let initialize_documents : u32 -> u32 :=
   | _ -> (
@@ -359,20 +359,26 @@ let tree_budget := 268435456
 // Fill an empty cache slot. A record past the budget stays
 // available for this request alone.
 let keep_cached : u32 -> u32 -> u32 :=
-  | position handle -> (
-    let b    := scratch 0;
-    let size := record_size handle;
-    let _    := match tree_budget < load_word b trees_word + size with
+  | position handle -> match handle with
+    | 0 -> 0
+    | _ -> match charge_cache (scratch 0) (record_size handle) with
+      | true  -> store_word (scratch 0) position handle
+      | false -> 0
+
+// Admit a joined source, its tree and its marks together. The undo
+// snapshot gives way to current results under the same budget.
+let charge_cache : bytes -> u32 -> bool :=
+  | b size -> (
+    let _ := match tree_budget < load_word b trees_word + size with
       | true  -> drop_undo b
       | false -> 0;
     let trees := load_word b trees_word + size;
-    match handle with
-      | 0 -> 0
-      | _ when tree_budget < trees -> 0
-      | _ -> (
+    match tree_budget < trees with
+      | true  -> false
+      | false -> (
         let _ := store_word b trees_word trees;
         let _ := store_word b 8 (load_word b 8 + size);
-        store_word b position handle
+        true
       )
   )
 

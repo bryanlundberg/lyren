@@ -73,24 +73,69 @@ let length_of : u32 -> u32 :=
 // A document that imports has its types in the unit of all its files, which the driver
 // joins. It gives no unit whose end is not the text of the document.
 let unit_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> typed_unit :=
-  | server label uri snapshot slot image -> (
-    let (unit, verdict) := local_types server label slot image;
-    match imports_files verdict with
-      | false -> unit
-      | true  -> (
-        let joined_reply := ask_driver server label driver_joined_tool uri snapshot;
-        let joined       := output_of joined_reply;
-        let text         := length snapshot - 4;
-        let joint        := length_of joined;
-        match joint with
-          | _ when text < joint -> checked_unit server label (joint - text) joined
-          | _                   -> untyped
+  | server label uri snapshot slot image ->
+    match load_word (scratch 0) (slot + 44) with
+      | 0 -> (
+        let (unit, verdict) := local_types server label slot image;
+        match imports_files verdict with
+          | false -> unit
+          | true  -> joined_types server label uri snapshot slot 0
       )
+      | previous -> joined_types server label uri snapshot slot previous
+
+// A saved join proves only that this local tree needs imports. The
+// driver must still read disk on every request, even at the same version.
+// Only equal bytes can reuse the accepted image and marks. The slot fixes
+// the document text and therefore its starting offset in the joined unit.
+let joined_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> typed_unit :=
+  | server label uri snapshot slot previous -> (
+    let reply  := ask_driver server label driver_joined_tool uri snapshot;
+    let joined := output_of reply;
+    let text   := length snapshot - 4;
+    let joint  := length_of joined;
+    let b      := scratch 0;
+    match text < joint with
+      | false -> untyped
+      | true  -> match same previous joined with
+        | true -> typed (joint - text, load_word b (slot + 20), load_word b (slot + 48))
+        | false -> (
+          let unit := checked_unit server label (joint - text) joined;
+          let _    := match unit with
+            | untyped                 -> 0
+            | typed (_, marks, image) -> keep_joined b slot previous joined marks image;
+          unit
+        )
   )
 
-// The first type request on a complete local tree asks for marks. Share
-// them only after that same image has passed settlement. A joined image
-// can change on disk even when the document stays open at one version.
+// +20 holds local marks when +44 is empty. A joined result replaces
+// all three handles together, including during undo and compaction.
+let keep_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slot previous joined marks image -> match tree_of slot with
+    | 0 -> 0
+    | _ -> (
+      let _ := match previous with
+        | 0 -> 0
+        | _ -> (
+          let prior := record_size (load_word b (slot + 20));
+          let tree  := record_size (load_word b (slot + 48));
+          let cost  := record_size previous + prior + tree;
+          let _     := store_word b 8 (load_word b 8 - cost);
+          let _     := store_word b trees_word (load_word b trees_word - cost);
+          let _     := store_word b (slot + 20) 0;
+          let _     := store_word b (slot + 44) 0;
+          store_word b (slot + 48) 0
+        );
+      let size := record_size joined + record_size marks + record_size image;
+      match charge_cache b size with
+        | false -> 0
+        | true  -> (
+          let _ := store_word b (slot + 20) marks;
+          let _ := store_word b (slot + 44) joined;
+          store_word b (slot + 48) image
+        )
+    )
+
+// Keep local marks only after settlement accepts the same image.
 let local_types : bytes -> bytes -> u32 -> u32 -> (typed_unit, u32) :=
   | server label slot image -> match load_word (scratch 0) (slot + 20) with
     | 0 -> (
