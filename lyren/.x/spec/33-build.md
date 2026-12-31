@@ -94,6 +94,65 @@ trees from product membership observations. A broken test configuration
 cannot prevent a product build. An explicit test request must report it.
 An editor can open either module independently.
 
+## Source selection
+
+Select the language before reading an ordinary source. A command line
+override for a file unit or an explicit editor setting takes precedence.
+Otherwise walk from the root source's directory up to the workspace root,
+inclusive. Use the first package or workspace that **declares** a dialect.
+Omission inherits. If there is no declaration, use **full Lyren**, also
+for a standalone package or a loose file. A unit passed as a list of files
+has its root last. Format each independent document at its own path.
+
+A configuration cannot choose its own reader. During bootstrap the driver
+and editor always read `.config.lyr` as S0, even under a file override.
+The [successor driver](32-toolchain.md#retiring-s0) uses the pinned Lyren
+edition of the build library. In both cases the value of `dialect` in that
+module applies to the sources it governs. An error resolving a required
+configuration stops selection. Neither a comment, an import, a parse error
+nor a successful check in a second language can change the selection.
+
+For example, with no declaration anywhere, `let main := | () -> 65`
+reports `value 65` on a full file run and under explicit interpretation.
+An import of `env.s0.io` in the same unit fails. During migration an
+explicit `dialect := s0` still gives the old program its byte stream,
+which is empty for that definition of `main`. Removing the field restores
+the full observations on a warm build. See the [project](../../build/tests/projects.lyr),
+[package](../../build/tests/dialects.lyr) and [editor](../../../tests/compiler/lsp/imports.lyr)
+checks and [migration instructions](../../build/next.md#dialects).
+
+## One checked program
+
+For a fixed revision, edition, target and declared inputs, every consumer
+of a unit must agree on the following decisions.
+
+1. Resolve the same roots and imports. Check each producer against its
+   imports and give consumers its [checked interface](18-interfaces.md#interface-contracts).
+   An importer cannot reopen the producer's inference by joining source
+   texts or supplying a different expected type.
+2. Fix overloads, inferred types, effects, evidence, usage, captures,
+   exit and cleanup obligations before erasure. Keep transparent terms
+   available to conversion. Record target queries and comptime observations.
+   Kernel rechecking validates evidence independently. It never selects a
+   different solution. A package check includes its [laws](55-laws-and-goals.md#the-gate).
+3. Check, interpretation, replay, native and Wasm lowering consume those
+   decisions. No process boundary or serialized tree is required. Share
+   work by [query identity](34-artifacts.md#query-identity). A partial
+   editor snapshot may report incomplete judgments for that revision.
+   It cannot certify a product or supply evidence from a previous buffer.
+
+A program can pass checking and require an unsupported backend operation.
+Report the phase and distinguish an invalid program, an unsupported
+operation, a resource limit and a compiler fault. Only an explicit
+unsupported operation or a documented local lowering limit may select
+another equivalent lowering of the same checked input. Discard any partial
+output first. Respect the requested target, mode, budgets and capabilities.
+A failed proof, failed verification, malformed response, cancellation or
+unexpected tool exit stops the request. Never restart a program after a
+host effect, publish an unchecked product or silently interpret a failed
+native build. An optional optimization may retain its last verified input
+under the [optimization contract](32-toolchain.md#optimization-budgets).
+
 ## Bootstrap exit criteria
 
 Keep the [seed and C0 handoff](32-toolchain.md#distribution-and-trust)
@@ -119,8 +178,11 @@ The driver reads the package graph around the caller. A new full-dialect
 application has native `dev` and `release` profiles. Existing workspaces keep
 their declared backends. Selecting `--release` means `--profile release`.
 
-- `lyr check` checks binary roots with their dependencies, or library roots
-  when the graph has no binaries. It runs no tasks and publishes no executable.
+- `lyr check` checks every declared binary and library root and its imports,
+  including a library unused by a binary. Do not scan unlisted siblings.
+  The bootstrap driver still checks S0 libraries only through reachable
+  binaries when there are binaries. Check runs no tasks and publishes no
+  executable.
 - `lyr build` builds all binaries under `dev` unless a profile is selected.
 - `lyr test` runs declared suite labels and targets of test actions once each.
   Test files are relative to the workspace root. A task name alone does not

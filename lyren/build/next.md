@@ -36,8 +36,12 @@ let env.std.build.(full, package)
 let {pub} project := package (dialect := full,)
 ```
 
-Source text never selects a dialect. `lyr check`/`run`/`build`/`fmt` and the
-[LSP](../lsp/README.md) ([imports](../lsp/README.md#imports)) pick the first match:
+Source text never selects a dialect. A [configuration module](../.x/spec/33-build.md#source-selection)
+keeps the bootstrap reader even with an explicit file override. For
+ordinary sources, `check`, `run`, `build`, `test`, `fmt` and the
+[LSP](../lsp/README.md) use the first applicable rule. An error stays
+in the selected dialect. The driver never retries a rejected file as S0.
+
 1. `--dialect full|s0` right after the command, or after mode + options (`--memory`,
    `--stack`, `--frame-room`, `--js`, `--workers`) for `exec`/`run`/`build`.
 2. The nearest [configuration](../std/build/README.md) that names a dialect,
@@ -328,7 +332,11 @@ let main :=
 
 Accepted units evaluate [`comptime`](../elaborate/stages.md) expressions (failure -> `N34`,
 [stage.lyr](../../tests/next/stage.lyr); value without [literal](../interpret/stages.md) ->
-`N38`). Exit codes ([transcript.txt](../../tests/next/transcript.txt), [cli/next.lyr](../cli/next.lyr)):
+`N38`).
+
+### Exit codes
+
+See the [transcript](../../tests/next/transcript.txt) and [driver](../cli/next.lyr).
 
 | Exit | Meaning | Codes |
 | ---: | --- | --- |
@@ -346,6 +354,11 @@ on. `exec`, `build` and `run` say nothing of it, whether or not they take the pr
 the cache.
 
 ## Native programs
+
+The following describes the bootstrap implementation. The [checked
+program contract](../.x/spec/33-build.md#one-checked-program) governs
+which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
+also cover builds that still invoke the generator.
 
 `lyr build [--memory MIB|--frame-room KIB] [--stack KIB] FILE... [--out PROGRAM]` compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->

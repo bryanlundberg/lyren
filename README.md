@@ -352,7 +352,7 @@ At the [repository root](#get-started), use `"$lyr"` in place of `lyr`.
 
 | Part | How to select it | What it does |
 | --- | --- | --- |
-| [Full dialect](lyren/build/next.md) | `lyr new` or `dialect := full` | Check, evaluate or compile programs like the packet parser. |
+| [Full dialect](lyren/build/next.md) | Default, or `dialect := full` inside an S0 project | Check, evaluate or compile programs like the packet parser. |
 | [Dependent checker](lyren/compiler/dependent/README.md) | `lyr check --dependent FILE` | Check types and proofs, including cubical paths. |
 | [S0](lyren/.x/spec/s0/README.md) | `dialect := s0` | Bootstrap the compiler and write workspace tools. |
 

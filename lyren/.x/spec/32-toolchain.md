@@ -74,6 +74,41 @@ next dialect, which reads parts of their language, is written in S0.
 
 At each transition pin source, toolchain, target, options and dependencies. Compare successive binaries, interfaces and observations. Record expected representation changes and the first generation where they occur. Preserve the original image audit even when later builds agree. The Rust reference is retired, so keep the starting artifact reproducible and its provenance documented.
 
+### Retiring S0
+
+C1, C2 and C3 name compiler capabilities. They add no source dialects.
+Use [one checked program](33-build.md#one-checked-program) for the editor,
+reference execution and target lowering. Keep the interpreter as an
+independent observation of checked behavior. Native and Wasm code share
+verified Coda where supported. An implementation of a pass in S0, an S0
+source input and a pass that emits S0 are three separate dependencies.
+
+For [the migration](https://github.com/lyren-lang/lyren/issues/4409),
+retire a route at its last consumer. Require the following evidence.
+
+- Exercise cold builds, reuse after an edit and separate compilation.
+  Compare accepted and rejected programs, diagnostic locations, public
+  schemes, assumptions, cleanup and observable results, including stream
+  I/O and termination. Use matched host inputs and budgets. For concurrent
+  runs compare permitted outcomes under the same replay choices.
+- On each supported host record build CPU and elapsed time, peak memory,
+  output size and execution cost separately for the same workloads.
+  Include programs that read input. Repeat noisy measurements. Investigate
+  regressions in each dimension before switching. Keep size and resource
+  limits fixed during comparison.
+- Build the driver, build library and compiler with their replacements.
+  Replay the [two clean generations](33-build.md#bootstrap-exit-criteria)
+  from the pinned successor image with C0 tools unavailable. Audit the
+  image's origin independently. Trace configuration evaluation, tool builds,
+  tests, editor requests, templates and release packaging. Require no
+  active S0 reader, joined S0 unit, full-to-S0 module bridge or S0 code
+  generator, including on a refusal or a cache miss.
+
+Retain original inputs and expected observations for historical replay.
+Remove live selection of S0, its templates and bridges with their last
+uses. A former `dialect := s0` declaration must then report a migration
+error. Never silently reinterpret a pinned project.
+
 ## Lowering and Coda
 
 Check names, types, evidence, usage, effects and lifetime obligations before erasure. Keep transparent computation available where conversion reads it. Erase irrelevant evidence and specialize known dictionaries. Lower runtime values, explicit cleanup paths and closures into an independently verifiable IR. Other language front ends must be able to use Coda without a Lyren installation or Lyren proof terms. Learn from LLVM, MLIR and Cranelift without requiring any of them to build or run.

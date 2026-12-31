@@ -4,9 +4,9 @@
 
 ## 処理段階から診断コードを引く {#lookup}
 
-まず [CLI の診断形式](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics-and-workspace-suites)と[`full` dialect のコード一覧](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#L205-L216)を参照します．`full` dialect では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
+まず [CLI の診断形式](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics-and-workspace-suites)と[`full` dialect のコード一覧](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#exit-codes)を参照します．`full` dialect では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
 
-例えば[ドライバの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L75-L80)では `first.lyr` の S0 のインポートに N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` のように[dialect を明示した検査](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L221-L222)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
+例えば[ドライバの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L75-L79)では `first.lyr` の `env.s0.io` に N30 が出ます．このモジュールは S0 専用です．指定のないプロジェクトでは `full` が選ばれ，エラーが起きても言語は切り替わりません．`lyr check --dialect s0 first.lyr` のように[dialect を明示した検査](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L218-L219)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
 
 ## パス，文字単位の列，バイト位置 {#locations}
 
@@ -66,6 +66,6 @@ let reply : packet := (two, (7, (9, end)))
 
 ## 練習問題 —— 三つの実行失敗を見分ける {#status}
 
-`stop.lyr`，`wide.lyr`，`budget.lyr` の[三つの実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L92-L115)を読みます．プログラムに書いた失敗まで実際に進んだのはどれでしょうか．
+`stop.lyr`，`wide.lyr`，`budget.lyr` の[三つの実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L90-L113)を読みます．プログラムに書いた失敗まで実際に進んだのはどれでしょうか．
 
 [stop.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/stop.lyr) だけです．`before` を記録した後，`checked 7` が `n < 3` を満たさず，処理されなかった失敗が N34 と終了値 1 で報告されます．`wide.lyr` の N35 と終了値 2 は評価器が式に未対応という意味です．[budget.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/budget.lyr) の N36 と終了値 3 は評価器がステップ数の上限に達したという意味です．回数を減らしてループを確かめます．どちらの警告からも元の入力に対する結果は分かりません．

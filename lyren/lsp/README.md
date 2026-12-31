@@ -29,9 +29,9 @@ UTF-16 character offsets.
   `untitled:` from its working directory. It queries the driver via
   [editor.lyr](../cli/editor.lyr) on open and invalidates the choice when
   `.config.lyr` saves. A broken configuration reports its error at the first
-  `let`. Setting
-  `initializationOptions.dialect` to `"full"` or `"s0"` overrides all documents (other
-  values return `InvalidParams`).
+  `let`. Setting `initializationOptions.dialect` to `"full"` or `"s0"`
+  overrides ordinary documents. Other values return `InvalidParams`.
+  [Configuration modules](next.lyr) retain their own reader.
 - **Hover, definition, references, highlights, inlay hints.**
   - `textDocument/hover` queries the latest accepted snapshot (Markdown fenced `lyren`
     block if preferred, else plaintext), returning `name : type` + UTF-16 range (or

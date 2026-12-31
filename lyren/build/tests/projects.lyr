@@ -12,6 +12,7 @@ let main : u32 -> u32 :=
     let work   := arg 2;
     let _      := option_cases driver work;
     let _      := missing_native_tools driver work;
+    let _      := default_dialect driver work;
     let _      := prompt_cases driver work;
     let _      := refused_answers driver work;
     out (literal "Project creation checks passed.\n")
@@ -141,6 +142,70 @@ let lyr_result : (u32, u32, u32) -> u32 -> bytes -> u32 :=
         fail "Unexpected lyr stdout.\n"
       );
     err
+  )
+
+// One ordinary package, without a dialect at either level. The same bytes
+// compile in S0, where an unwritten result is silent. Change the workspace
+// without touching the source or discarding the warm product.
+let default_dialect : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let dir   := fresh_dir work "default";
+    let app   := fresh_dir dir  "app";
+    let root  := under dir ".config.lyr";
+    let names :=
+      literal "let env.std.build.(member, native, profile, s0, workspace)\n";
+    let member := literal "  members := [member (name := \"app\", path := \"app\")],\n";
+    let head   := cat names (literal "let {pub} root := workspace (\n") member;
+    let dev    :=
+      literal "  profiles := [profile (name := \"dev\", backend := native)],\n";
+    let config := append head dev;
+    let plain  := append config (literal ")\n");
+    let old    := append config (literal "  dialect := s0,\n)\n");
+    let words  := literal "let env.std.build.(binary, package)\n";
+    let target :=
+      literal "let {pub} app := package (targets := [binary (name := \"main\")])\n";
+    let _    := save (under app ".config.lyr") (append words target);
+    let _    := save (under app "main.lyr")   (literal "let main :=\n  | () -> 65\n");
+    let _    := save (under app "layout.lyr") (literal "let f:=| x y->x || y\n");
+    let _    := save root plain;
+    let _    := default_routes driver dir;
+    let _    := save root old;
+    let _    := lyr_result (lyr_session driver dir 0 "\ttest\t//app:main") 0 "";
+    let laid := lyr_session driver dir 0 "\tfmt\tapp/layout.lyr";
+    let _    := lyr_result laid 0 "let f:=\n  | x y ->x\n  |\n  | y\n";
+    let _    := editor_dialect driver dir "app/main.lyr" "s0";
+    let _    := save root plain;
+    default_routes driver dir
+  )
+
+let default_routes : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let cfg := lyr_session driver dir 0 "\tcheck\t--dialect\tfull\t.config.lyr";
+    let _   := lyr_result cfg 0 "";
+    let fmt := lyr_session driver dir 0 "\tfmt\tapp/layout.lyr";
+    let _   := lyr_result fmt 0 "let f :=\n  | x y -> x \xe2\x88\xa8 y\n";
+    let _   := lyr_result (lyr_session driver dir 0 "\tcheck") 0 "";
+    let _   := lyr_result (lyr_session driver dir 0 "\tcheck\tapp/main.lyr") 0 "";
+    let _   := lyr_result (lyr_session driver dir 0 "\tbuild\t//app:main")   0 "";
+    let _ := lyr_result (lyr_session driver dir 0 "\ttest\t//app:main")  0 "value 65\n";
+    let _ := lyr_result (lyr_session driver dir 0 "\trun\tapp/main.lyr") 0 "value 65\n";
+    let run := lyr_session driver dir 0 "\texec\t--interpret\tapp/main.lyr";
+    let _   := lyr_result run 0 "value 65\n";
+    let _   := editor_dialect driver dir "app/main.lyr" "full";
+    editor_dialect driver dir ".config.lyr" "s0"
+  )
+
+// The editor sends a length-prefixed URI and its unsaved buffer. Even an
+// S0-only import in that buffer cannot choose the reader.
+let editor_dialect : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | driver dir name expected -> (
+    let uri    := append (literal "file://") (under dir name);
+    let prefix := alloc 4;
+    let _      := store_word prefix 0 (length uri);
+    let input  := cat (literal prefix) uri (literal "let env.s0.io.(write)\n");
+    let path   := under dir "snapshot";
+    let _      := save path input;
+    lyr_result (lyr_session driver dir path "\tlsp\tdialect") 0 expected
   )
 
 // A native program and a file suite that each ask for memory at their top and

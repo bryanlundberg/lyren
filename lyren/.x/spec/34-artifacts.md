@@ -59,6 +59,14 @@ selected dictionaries, rule budgets and grammar identities where read.
 An empty recorded input list and an unavailable trace differ. Never use
 wall clock, worker order or checkout path as semantic identity.
 
+For [source selection](33-build.md#source-selection), record the effective
+reader and the configuration observations that selected it, including
+nearer absent declarations and the stopping boundary. Creating, removing
+or saving a nearer configuration must invalidate that lookup even with
+unchanged source bytes. If selection and other observed results are
+unchanged, downstream work can still be reused. A file override need
+not depend on configurations that selection never read.
+
 Recheck observed inputs in order, replace obsolete branch edges and prune
 unchanged outputs. Separate signature, evidence, body, summary, object
 and source-map keys. A changed proof rechecks its evidence. Invalidate

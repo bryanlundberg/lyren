@@ -17,7 +17,7 @@ Standard next-dialect fixtures test `<name>.in`, its layout (idempotence), and a
 | Layout / moved string limits | 8,441 seq elements in 14 groups (22 then 23 `ab;`); 65,531 then 65,532 top-level multiline string lines | 262,143-byte idempotent layout, then `lyr: FILE: The layout exceeds 262143 bytes` |
 | Aligned layout limits & marks | 2 decls + comment at 262,143 vs 262,144 bytes, 8,191 vs 8,192 lines; 0-byte in comment, bytes 254/255 in broken decl | Aligned then unaligned layout (idempotent); unaligned layout for special bytes (idempotent) |
 | Crowded line / batch | `let x := f` + 21,842 `(a)` groups (5 tokens below limit); 512 error-body decls × 2 in one `fmt_next` | Idempotent layout within fuel/width budget; layout of one twice within repair limit |
-| Dialect / arguments / missing | [sample.in](sample.in) without workspace dialect + `lyr help fmt`; bad flags (`--dialect` after file, missing/extra arg, `--dialect` + `--blocks`); missing path (both dialects) + empty file | [sample.s0](sample.s0) (S0 rules) + usage; [transcript.txt](../../usage/transcript.txt) lines; `lyr: Missing source file PATH` then empty |
+| Dialect / arguments / missing | [sample.in](sample.in) in this repository’s explicit S0 workspace + `lyr help fmt`; bad flags (`--dialect` after file, missing/extra arg, `--dialect` + `--blocks`); missing path (both dialects) + empty file | [sample.s0](sample.s0) (S0 rules) + usage; [transcript.txt](../../usage/transcript.txt) lines; `lyr: Missing source file PATH` then empty |
 | S0 fixtures / bodies / blocks | First 7 [S0 layout fixtures](../tooling/layout/); [bodies.in](bodies.in) (+ layout/CRLF); [sequences.in](sequences.in) (+ layout/CRLF with `--blocks`, then without) | Matching `.out`, [bodies.out](bodies.out), [sequences.out](sequences.out) (C0 gives identical image for both) |
 | S0 comment run / inline arms / matches | 20,000 comments before decl; 4,500 inline match arms; 1,024 inline matches + 1 on next line | Idempotent within fuel; 49,525 bytes (2-space arms); 1,024 sets at 4 spaces, last at 8 spaces |
 | S0 gaps / step columns | Clause + 2 comments with CRLF/spaces/tabs (×2); tab after comment, lone CR, quoted/unquoted `;`, 2 bindings on one line | Clause 2 spaces in, 2nd comment +2 spaces, 1st comment spaces and trailing tab+space kept; tab/CR block opening, only unquoted `;` ends block, step-changing layout keeps source, all 5 idempotent |
@@ -44,6 +44,12 @@ Limits and refused arguments exit 1 with empty stdout and one stderr line; the n
 - **S0 bodies & sequences**: [bodies.in](bodies.in) indents continuation lines 2 spaces in (sibling clauses/comments stay; inline arms 1 level past match; last example closes and opens a group on one line so only `x` and `wide` align, leaving `seed`'s row out). [sequences.in](sequences.in) tests `--blocks` per [blocks.md](../../../lyren/fmt/blocks.md) (`noted` comments around elided signs, `main` multi-step lines).
 
 ## Representative sources
+
+The two passes and the respaced variants all use the full reader.
+To exercise a configuration as ordinary text, first copy its bytes
+to the lane's plain source path. Keep the original path in diagnostics.
+The [project tests](../../../lyren/build/tests/projects.lyr) check the
+fixed reader used at the actual `.config.lyr` path.
 
 [corpus.lyr](corpus.lyr) lists every tracked `.lyr` under `lyren/.x/tests`, `lyren/.x/spec`, `lyren/syntax`, `lyren/fmt`, `tests/dependent`, this directory (including `.in`), `tests/compiler/*/cases`, [tests/compiler/clauses](../clauses/) ([04-typed-clauses.md](../../../lyren/.x/spec/04-typed-clauses.md)), and [tests/cases](../../cases/). Each formats to a fixed point; [check.lyr](check.lyr) (built after syntax library) verifies the first pass without running layout:
 - Same pre-resolution tree (including missing/error nodes), except single-atom groups may unwrap; complete sources stay complete.

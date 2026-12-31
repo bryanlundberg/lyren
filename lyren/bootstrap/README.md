@@ -43,6 +43,11 @@ this for the generation of the seed and the last one.
 Use Lyren for new language tools. Keep parsing, type checking, code
 generation and build policy in Lyren.
 
+See [retiring S0](../.x/spec/32-toolchain.md#retiring-s0) for the comparisons
+required at each switch and the clean builds with the successor seed.
+A [full default](../build/next.md#dialects) alone still leaves this repository's
+explicit S0 workspace, the configuration evaluator and compiler tools.
+
 Keep each original observation until its replacement reproduces it from a
 fresh path. Record disagreements, unsupported cases and negative controls.
 Remove the old implementation and its runtime dependency in the same change

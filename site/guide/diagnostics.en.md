@@ -4,9 +4,9 @@ Keep the command, source location and exit status together. The same expression 
 
 ## Look up a code by stage {#lookup}
 
-Start with the [CLI diagnostic format](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics-and-workspace-suites) and the [full-dialect code list](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#L205-L216). For the full dialect, N1 through N33 cover the front end, N34 through N37 come from the evaluator and N38 and N39 come from the generator. A bracketed number on its own line in a transcript records the exit status.
+Start with the [CLI diagnostic format](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics-and-workspace-suites) and the [full-dialect code list](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#exit-codes). For the full dialect, N1 through N33 cover the front end, N34 through N37 come from the evaluator and N38 and N39 come from the generator. A bracketed number on its own line in a transcript records the exit status.
 
-For example, the [driver transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L75-L80) shows N30 at the S0 import in `first.lyr`. Read the help line before editing. S0 accepts this file. The [explicit check](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L221-L222) with `lyr check --dialect s0 first.lyr` ends with `[0]`. Use that override for an S0 source. For a proof checked with `lyr check --dependent`, look up the E code in the [dependent transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt).
+For example, the [driver transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L75-L79) shows N30 at the S0-only import `env.s0.io` in `first.lyr`. An unmarked project uses full Lyren and a check stays in that dialect even on error. The [explicit check](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L218-L219) with `lyr check --dialect s0 first.lyr` ends with `[0]`. Use that override for an S0 source. For a proof checked with `lyr check --dependent`, look up the E code in the [dependent transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt).
 
 ## Path, character column and byte offset {#locations}
 
@@ -66,6 +66,6 @@ Compare E38 in [reject/levels.lyr](https://github.com/lyren-lang/lyren/blob/main
 
 ## Exercise — distinguish three failed runs {#status}
 
-Read the [three executions](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L92-L115) of `stop.lyr`, `wide.lyr` and `budget.lyr`. Which one actually reached a failure written by the programmer?
+Read the [three executions](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L90-L113) of `stop.lyr`, `wide.lyr` and `budget.lyr`. Which one actually reached a failure written by the programmer?
 
 Only [stop.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/stop.lyr). It logs `before`, then `checked 7` fails the test `n < 3`. N34 and status 1 report the uncaught failure. N35 and status 2 for `wide.lyr` mean the evaluator lacks support for the expression. N36 and status 3 for [budget.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/budget.lyr) mean the evaluator ran out of steps. Try a smaller count to test the loop. Neither warning establishes a result for the original input.

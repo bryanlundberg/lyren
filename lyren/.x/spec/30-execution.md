@@ -39,6 +39,12 @@ insufficient. No new keyword or user-selectable safety switch is involved.
   a stage trap. It grants no permission to lower a safe failed check to
   that trap. See the [target observations](../tests/execution.jsonl).
 
+The [same checked program](33-build.md#one-checked-program) supplies the
+reference interpreter, recorded replay and compiled execution. Compare
+results, declared failures, cleanup and host observations under matching
+inputs. A limit in an execution tool cannot turn into a source-level
+failure caught by `attempt`.
+
 ## Program entry
 
 A program starts at `main : () -> t / e` of its root module. What `main` still
