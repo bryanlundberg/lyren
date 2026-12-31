@@ -338,7 +338,7 @@ async function file(name) {
   if (!response.ok) throw Error(t('Could not load example.', 'サンプルを読み込めません．'))
   return response.text()
 }
-const params = new URLSearchParams(location.hash.slice(1))
+let params = new URLSearchParams(location.hash.slice(1))
 let original
 let active
 let ticket = 0
@@ -355,6 +355,9 @@ function unsaved() {
 function discard() {
   return !unsaved() || confirm(t('Discard your edits?', '編集を破棄しますか？'))
 }
+function address(name) {
+  return location.pathname + (name === 'shared' ? '#' + params : '?example=' + name)
+}
 async function choose(name) {
   if (!discard()) { example.value = active; return }
   const id = ++ticket
@@ -368,7 +371,7 @@ async function choose(name) {
     speak(full ? 'full' : 's0')
     original = values
     active = example.value = name
-    history.replaceState(null,'',location.pathname + (name === 'shared' ? location.hash : '?example=' + name))
+    history.replaceState(null,'',address(name))
     load(values)
   } catch (error) {
     if (id === ticket) {
@@ -400,6 +403,15 @@ try {
 if (params.has('code')) {
   example.append(new Option(t('Shared program','共有されたプログラム'),'shared'))
   choose('shared')
+  // Another link opened in this tab changes the fragment without a new page.
+  window.addEventListener('hashchange', () => {
+    const next = new URLSearchParams(location.hash.slice(1))
+    if (!next.has('code') || String(next) === String(params)) return
+    if (!discard()) return history.replaceState(null,'',address(active))
+    params = next
+    original = undefined
+    choose('shared')
+  })
 } else {
   const name = new URLSearchParams(location.search).get('example')
   choose([...example.options].some(o => o.value === name) ? name : 'full/hello')
