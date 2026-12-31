@@ -142,6 +142,7 @@ test('navigation waits for the latest result and passes failed requests back to 
   const location = new URL('https://example.test/learn/start/')
   const fallback = [], renders = [], jobs = []
   location.assign = url => fallback.push(url)
+  location.reload = () => fallback.push('reload')
   const history = { pushState: (_, __, url) => { location.href = url } }
   Object.assign(globalThis, { window: win, document: doc, location, history })
   t.after(() => {
@@ -179,6 +180,12 @@ test('navigation waits for the latest result and passes failed requests back to 
   jobs[3].reject(new Error('offline'))
   await tick()
   assert.deepEqual(fallback, ['https://example.test/learn/unavailable/'])
+  // The address of Back is already in place, so only a reload can fetch its page.
+  location.href = 'https://example.test/learn/a/#part'
+  win.dispatchEvent(new Event('popstate'))
+  jobs[4].reject(new Error('offline'))
+  await tick()
+  assert.deepEqual(fallback.slice(1), ['reload'])
   stop()
   assert.equal(click('/learn/a/'), false)
   app.dispose()
