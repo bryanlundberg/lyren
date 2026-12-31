@@ -286,7 +286,8 @@ export async function createClient(source = '/client.wasm') {
           release?.()
           release = render(result.value, url)
         } catch {
-          if (pop || location.href === url.href) location.replace(url.href)
+          // To replace an address by itself would only follow its fragment.
+          if (pop || location.href === url.href) location.reload()
           else location.assign(url.href)
         }
       }
