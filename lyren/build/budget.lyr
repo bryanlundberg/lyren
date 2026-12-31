@@ -5,12 +5,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.capacity.(cache_kib)
-
-// The budget in KiB: that of the workspace, or the SIZE of lyr --cache SIZE.
-let budget := (
-  | of_workspace u32
-  | of_command   u32
+let env.package.capacity.(
+  after_use_line, cache_kib, compact_line, find_line, note_start, recent_uses,
 )
 
 // A file suite runs as a B0 image in memory, or as a program below .work if the
@@ -21,17 +17,26 @@ let suite_form := (
 )
 
 // The descriptor of the lock that this command holds, its notes and what the
-// rows of the root say.
-let ledger := new (lock : u32, notes : bytes, budget : budget, suites : suite_form)
+// rows of the root say. An explicit --cache budget applies even when the
+// command did not touch a product. Keep its source alongside the KiB count.
+let ledger := new (
+  lock : u32, notes : bytes, kib : u32, explicit : bool, suites : suite_form
+)
 
 let open_ledger : u32 -> u32 -> ledger :=
   | dir rows -> (
-    let b := buffer rows;
+    let b    := buffer rows;
+    let lock := hold_directory dir;
+    let text := cache_size 0;
+    let (kib, explicit) := match text with
+      | 0 -> (row_kib b (cache_row b 0), false)
+      | _ -> (size_kib text, true);
     ledger (
-      lock   := hold_directory dir,
-      notes  := alloc 262144,
-      budget := budget_of b,
-      suites := form_of b 0,
+      lock     := lock,
+      notes    := alloc 262144,
+      kib      := kib,
+      explicit := explicit,
+      suites   := form_of b 0,
     )
   )
 
@@ -47,14 +52,6 @@ let hold_directory : u32 -> u32 :=
       | _                          -> host_open (0, 0, buffer dir);
     let _ := host_lock (fd, 1);
     fd
-  )
-
-let budget_of : bytes -> budget :=
-  | rows -> (
-    let text := cache_size 0;
-    match text with
-      | 0 -> of_workspace (row_kib rows (cache_row rows 0))
-      | _ -> of_command (size_kib text)
   )
 
 // Outside of a workspace there is no row.
@@ -129,33 +126,29 @@ let put_fields : bytes -> u32 -> u32 -> [u32] -> u32 :=
 // that to the next one.
 let settle : u32 -> u32 -> ledger -> u32 :=
   | dir graph book -> (
-    let ledger (lock := lock, notes := notes, budget := limit, ..) := book;
+    let ledger (lock := lock, notes := notes, kib := kib,
+                explicit := given, ..) := book;
     match dir with
-      | _ when dir = 0             -> 0
-      | _ when is_idle limit notes -> 0
+      | 0 -> 0
+      | _ when is_idle given notes -> 0
       | _ -> (
         let path := relative_path dir (use_log 0);
         match path with
           | 0 -> 0
           | _ -> match host_lock (lock, 6) with
-            | 0 -> enter dir graph (kib_of limit) (notes_before path) notes
+            | 0 -> enter dir graph kib (notes_before path) notes
             | _ -> 0
       )
   )
 
 // A command that uses nothing below .work looks there only if it has a budget of
 // its own or runs programs from files.
-let is_idle : budget -> bytes -> bool :=
-  | limit notes -> match program_place 0 with
-    | in_file   -> false
-    | in_memory -> match limit with
-      | of_workspace _ -> load_word notes 0 = 0
-      | of_command _   -> false
-
-let kib_of : budget -> u32 :=
-  | limit -> match limit with
-    | of_workspace kib -> kib
-    | of_command   kib -> kib
+let is_idle : bool -> bytes -> bool :=
+  | given notes -> match given with
+    | true  -> false
+    | false -> match program_place 0 with
+      | in_file   -> false
+      | in_memory -> load_word notes 0 = 0
 
 // The notes of all commands stand below a line with the budget for which .work
 // is in order.
@@ -167,9 +160,10 @@ let use_log : u32 -> u32 :=
 let notes_before : u32 -> u32 :=
   | path -> (
     let text := read_slot (buffer path) (16 * 1048576);
-    match length text with
+    let n    := length text;
+    match n with
       | 0 -> 0
-      | _ -> match record_byte text (length text - 1) with
+      | _ -> match record_byte text (n - 1) with
         | 10 -> text
         | _  -> 0
   )
@@ -181,7 +175,7 @@ let enter : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
       | repeated       -> 0
       | reordered text -> cache_file dir (use_log 0) text
       | changed -> (
-        let text := notes_text old (first_note old) (size old - 1) notes;
+        let text := notes_text old (after_use_line old 0) (size old - 1) notes;
         look dir graph kib text
       )
   )
@@ -196,7 +190,7 @@ let news := (
 let news_of : u32 -> bytes -> bytes -> news :=
   | kib old notes -> match kib with
     | _ when is_unsettled kib old -> changed
-    | _ when ends_with old notes  -> repeated
+    | _ when recent_uses old notes (load_word notes 0) -> repeated
     | _ -> (
       let marks := alloc (size old);
       match mark_lines old marks notes (alloc 0) 4 0 with
@@ -216,55 +210,41 @@ let is_unsettled : u32 -> bytes -> bool :=
       | 0 -> true
       | _ -> 0 < decimal_at old 0 0 - kib
 
-// The old notes have a line before the first note.
-let ends_with : bytes -> bytes -> bool :=
-  | old notes -> (
-    let n  := load_word notes 0;
-    let at := size old - 1 - n;
-    match size old with
-      | _ when size old < n + 2       -> false
-      | _ when get (old, at - 1) = 10 -> equal_chunk old at notes 4 n
-      | _                             -> false
-  )
-
-// The usual order needs one forward scan. On the first wrap, index
-// the old lines so a reversed batch need not scan the log per target.
-// A duplicate still matches the first occurrence at or after near,
-// wrapping only when no such occurrence remains.
+// A duplicate matches the first occurrence at or after near. On a wrap,
+// build an index only if a third note remains. Retrying the last two
+// needs at most two more passes over the log. The byte after the next
+// line is zero when the batch ends here or just after that line.
 let mark_lines : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
   | old marks notes heads i near -> match get (notes, i) with
     | 0 -> true
     | _ -> (
-      let n  := line_end notes i + 1 - i;
-      let at := match size heads with
-        | 0            -> find_line old near notes i n
-        | _ when n < 5 -> find_line old near notes i n
-        | _ when equal_chunk old near notes i n -> near
-        | _ -> (
-          let link := load_word heads (note_slot heads notes i n);
-          linked_note old marks notes i n near link
-        );
+      let next    := after_use_line notes i;
+      let n       := next - i;
+      let indexed := match size heads with
+        | 0 -> false
+        | _ -> 4 < n;
+      let at := match indexed with
+        | false -> find_line old near notes i n
+        | true  -> match equal_chunk old near notes i n with
+          | true  -> near
+          | false -> (
+            let link := load_word heads (note_slot heads notes i n);
+            linked_note old marks notes i n near link
+          );
       match get (old, at) with
         | 0 when near = 0 -> false
         | 0 -> (
           let table := match size heads with
-            | 0 -> index_notes old marks (alloc ((at / 24 + 1) * 4)) at
-            | _ -> heads;
+            | 0 when 0 < get (notes, after_use_line notes next) ->
+              index_notes old marks (alloc ((at / 24 + 1) * 4)) at
+            | _                                                 -> heads;
           mark_lines old marks notes table i 0
         )
         | _ -> (
           let _ := put (marks, at, 1);
-          mark_lines old marks notes heads (i + n) (at + n)
+          mark_lines old marks notes heads next (at + n)
         )
     )
-
-// The place of the line that has the n bytes of notes at i, or of the zero byte
-// at the end.
-let find_line : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | old at notes i n -> match get (old, at) with
-      | 0 -> at
-      | _ when equal_chunk old at notes i n -> at
-      | _ -> find_line old (line_end old at + 1) notes i n
 
 // A line has one mark byte followed by room for a link if it is at
 // least five bytes long. Link offsets plus one from last to first, so
@@ -284,12 +264,6 @@ let index_notes : bytes -> bytes -> bytes -> u32 -> bytes :=
       index_notes old marks heads at
     )
 
-let note_start : bytes -> u32 -> u32 :=
-  | old i -> match i with
-    | 0 -> 0
-    | _ when get (old, i - 1) = 10 -> i
-    | _                            -> note_start old (i - 1)
-
 let note_slot : bytes -> bytes -> u32 -> u32 -> u32 :=
   | heads b i n -> hash_letter b i (i + n) 0 % (size heads / 4) * 4
 
@@ -301,20 +275,12 @@ let linked_note : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> linked_note old marks notes i n near (load_word marks link)
     | _                  -> linked_note old marks notes i n near (load_word marks link)
 
-// Compact only after every lookup succeeds. A moved line ends before
-// the next unread line, including the trailing zero put_bytes writes.
+// Only the first byte of a line is a mark. Ignore the links in between.
 let copy_unmarked : bytes -> bytes -> u32 -> u32 -> u32 :=
   | old marks i to -> match get (old, i) with
     | 0 -> to
     | _ -> (
-      let end  := line_end old i + 1;
-      let next := match get (marks, i) with
-        | 0 when i = to -> end
-        | 0 -> (
-          let _ := put_bytes old to old i end;
-          to + end - i
-        )
-        | _ -> to;
+      let (end, next) := compact_line old i to (get (marks, i) = 1);
       copy_unmarked old marks end next
     )
 
@@ -325,14 +291,6 @@ let notes_text : bytes -> u32 -> u32 -> bytes -> u32 :=
     let text := reserve (end - i + n);
     let _    := write_store (write_store (text + 4) old i (end - i)) notes 4 n;
     text
-  )
-
-let first_note : bytes -> u32 :=
-  | old -> (
-    let end := line_end old 0;
-    match get (old, end) with
-      | 0 -> end
-      | _ -> end + 1
   )
 
 // Without an answer of both programs all stays as it is, and the next command

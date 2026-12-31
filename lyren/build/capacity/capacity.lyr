@@ -1,18 +1,11 @@
 // Command-line cache budgets are counted in KiB.
 let env.core.(
-  arith.(checked),
   array.(slice),
-  bool.(false, true),
-  mem.(ref),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
-  option.(none, some),
   result.(err, ok, result),
-)
-
-let cache_unit := (
-  | kibibytes
-  | mebibytes
-  | gibibytes
 )
 
 let {pub} cache_error := (
@@ -22,45 +15,120 @@ let {pub} cache_error := (
 )
 
 // Read the driver's NUL-terminated buffer. Up to nine decimal digits fit
-// in a word. Only conversion to KiB can exceed it.
+// in a word. Check the common iB and NUL suffix once for all three units.
 let {pub} cache_kib : ref (slice u8) -> result u32 cache_error :=
   | text -> cache_at text 0 0
 
 let cache_at : ref (slice u8) -> u32 -> u32 -> result u32 cache_error :=
   | text at count when at < slice.len text -> (
-    let c := text[at];
-    match c with
-      | _ when c - 48 < 10 -> (
+    let c     := text[at];
+    let digit := u32 c - 48;
+    match digit with
+      | _ when digit < 10 -> (
         match at < 9 with
           | false -> err cache_digits
-          | true  -> cache_at text (at + 1) (count * 10 + u32 (c - 48))
+          | true  -> cache_at text (at + 1) (count * 10 + digit)
       )
-      | _ when at = 0 -> err cache_digits
-      | _
-        when (at + 4 = slice.len text)
-          ∧ (at + 1 < slice.len text)
-          ∧ (at + 2 < slice.len text)
-          ∧ (at + 3 < slice.len text) -> (
-            cache_quantity count c text[at + 1] text[at + 2] text[at + 3]
-          )
-      | _ -> err cache_suffix
+      | _ when at = 0     -> err cache_digits
+      | _ when 4 ≤ slice.len text ∧ (at = slice.len text - 4) -> (
+        match text[at + 1] with
+          | 105 when (text[at + 2] = 66) ∧ (text[at + 3] = 0) -> cache_quantity count c
+          | _                                                 -> err cache_suffix
+      )
+      | _                                                     -> err cache_suffix
   )
   | _ _ _ -> err cache_suffix
 
-// The ASCII bytes of KiB, MiB or GiB and the terminating zero.
-let cache_quantity : u32 -> u8 -> u8 -> u8 -> u8 -> result u32 cache_error :=
-  | count 75 105 66 0 -> scale_kib kibibytes count
-  | count 77 105 66 0 -> scale_kib mebibytes count
-  | count 71 105 66 0 -> scale_kib gibibytes count
-  | _ _ _ _ _         -> err cache_suffix
-
-let scale_kib : cache_unit -> u32 -> result u32 cache_error :=
-  | unit count -> (
-    let factor := match unit with
-      | kibibytes -> 1
-      | mebibytes -> 1024
-      | gibibytes -> 1048576;
-    match checked.mul count factor with
-      | none     -> err cache_overflow
-      | some kib -> ok kib
+// Scaling MiB or GiB to KiB consumes 10 or 20 bits of the word.
+// Check the remaining 22 or 12 bits before multiplying. The parser
+// already limits the unscaled KiB count to nine decimal digits.
+let cache_quantity : u32 -> u8 -> result u32 cache_error :=
+  | count 75 -> ok count
+  | count 77 -> (
+    match count < 4194304 with
+      | true  -> ok (count * 1024)
+      | false -> err cache_overflow
   )
+  | count 71 -> (
+    match count < 4096 with
+      | true  -> ok (count * 1048576)
+      | false -> err cache_overflow
+  )
+  | _ _ -> err cache_suffix
+
+// A use log has a budget line, a sequence of LF-terminated notes, then
+// NUL. The driver's new notes have a four-byte length in front of them.
+// A suffix of an older, longer target is not a whole note.
+let {pub} recent_uses : ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
+  | old notes n when 2 ≤ slice.len old ∧ n ≤ slice.len old - 2 -> (
+    let at := slice.len old - 1 - n;
+    match old[at - 1] with
+      | 10 -> same_use_bytes n old at notes 4
+      | _  -> false
+  )
+  | _ _ _ -> false
+
+let same_use_bytes : u32 -> ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | 0 _ _ _ _ -> true
+  | left a i b j when i < slice.len a ∧ j < slice.len b ∧ (a[i] = b[j]) ->
+    same_use_bytes (left - 1) a (i + 1) b (j + 1)
+  | _ _ _ _ _ -> false
+
+let {pub} find_line : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | old at notes i n -> scan_use_lines (slice.len old) old at notes i n
+
+let scan_use_lines :
+  u32 -> ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | left old at notes i n when 0 < left ∧ at < slice.len old -> (
+    match old[at] with
+      | 0 -> at
+      | _ when same_use_bytes n old at notes i -> at
+      | _ -> scan_use_lines (left - 1) old (after_use_line old at) notes i n
+  )
+  | _ _ at _ _ _ -> at
+
+// A zero byte ends the old log.
+let {pub} after_use_line : ref (slice u8) -> u32 -> u32 :=
+  | old i when i < slice.len old -> (
+    match old[i] with
+      | 0  -> i
+      | 10 -> i + 1
+      | _  -> after_use_line old (i + 1)
+  )
+  | _ i -> i
+
+// Walk backwards from the LF to build the index in log order.
+let {pub} note_start : ref (slice u8) -> u32 -> u32 :=
+  | old at when 0 < at ∧ at ≤ slice.len old -> (
+    match old[at - 1] with
+      | 10 -> at
+      | _  -> note_start old (at - 1)
+  )
+  | _ _ -> 0
+
+// Advance one line after every lookup has succeeded. A mark means the
+// line will be appended later. Keep the mark buffer in the driver so
+// that the public border only needs one mutable loan.
+let {pub} compact_line : mut (slice u8) -> u32 -> u32 -> bool -> (u32, u32) / state :=
+  | old i to true -> (after_use_line old i, to)
+  | old i to _ when i = to -> (
+    let end := after_use_line old i;
+    (end, end)
+  )
+  | old i to _ -> (
+    let end := move_use_line old i to;
+    (end, to + end - i)
+  )
+
+// The write cursor never overtakes the unread suffix. Copy a moved
+// line in a single pass. The caller uses only the returned prefix.
+let move_use_line : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | old i to when to < i ∧ i < slice.len old -> (
+    let c := old[i];
+    old[to] := c;
+    match c with
+      | 0  -> i
+      | 10 -> i + 1
+      | _  -> move_use_line old (i + 1) (to + 1)
+  )
+  | _ i _ -> i

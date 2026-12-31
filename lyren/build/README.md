@@ -195,9 +195,22 @@ orphaned products/keys, unlisted package rows, lint-rule stamps, file-suite and 
 programs, and other [cached file programs](next.md). Present targets, present module rows,
 and external files stay (budget `0` also evicts rows and plans, keeping only products).
 
-`.work/.config/use.log` tracks usage; sizes are scanned only when new entries are logged,
-budget changes, or `--linked` runs. Eviction requires an exclusive lock on `.work`'s parent
-directory (commands hold a shared lock; symlinks lock the owner directory without traversing).
+`.work/.config/use.log` tracks usage. Scan sizes only when a new entry appears,
+the budget changes or `--linked` runs. Eviction requires an exclusive lock
+on the parent of `.work`. Commands hold a shared lock. A symlink locks the
+owner directory without following links into another cache.
+
+The [full-dialect helpers](capacity/capacity.lyr) compare complete notes, find
+the boundaries of a line in either direction and compact the log in place.
+The [driver](budget.lyr) keeps marks and links outside the log. It passes
+one mark at a time across the [module boundary](../modules/README.md#the-border)
+so a mutable loan of the log cannot alias the marks. A match moves the first
+occurrence at or after the cursor to the end, wrapping around if necessary.
+When a search wraps with at most two notes left, it scans for those
+notes directly. Longer batches build the index on the first wrap.
+Only after every note matches can the driver compact the retained rows.
+The [workspace test](tests/writes.lyr) checks duplicates, short rows without
+links and a move whose source overlaps its destination.
 
 ### Generate API documentation
 
