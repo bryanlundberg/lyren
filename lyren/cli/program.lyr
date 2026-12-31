@@ -389,8 +389,8 @@ let lifted_program : u32 -> u32 -> u32 -> u32 :=
 // A request says what the module may ask of the system, see ../../coda/lift/README.md.
 let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | target request bound stack log -> match ask "lift" request [bound] with
-    | finished module -> lowered_coda target module stack log |> direct_output
-    | stopped verdict -> passed_over "lift" verdict |> direct_output
+    | finished module -> module_code target module stack log |> optional_output
+    | stopped verdict -> passed_over "lift" verdict
 
 // Only the direct pipeline reads the marks.
 let native_aim : u32 -> unit_aim :=
@@ -401,34 +401,44 @@ let native_aim : u32 -> unit_aim :=
 
 // The program may take this many KiB of stack, or as many as it needs for 0.
 let lowered_coda : bytes -> u32 -> u32 -> u32 -> direct_result :=
-  | target module stack log ->
-    match passes_for target |> shared_coda log module with
-      | direct_skipped why  -> direct_skipped why
-      | direct_object ready -> first_code target ready stack |> all_code target ready
+  | target module stack log -> module_code target module stack log |> direct_pass
+
+let direct_pass : coda_result -> direct_result :=
+  | result -> match result with
+    | coda_output output           -> direct_object output
+    | coda_stopped (unit, verdict) -> coda_refusal unit verdict
+
+let module_code : bytes -> u32 -> u32 -> u32 -> coda_result :=
+  | target module stack log -> (
+    let result := passes_for target |> shared_coda log module;
+    match result with
+      | coda_stopped _    -> result
+      | coda_output ready -> first_code target ready stack |> all_code target ready
+  )
 
 // With this turn a lowerer can have 16 times the work, as `optimize` behind `wide`.
 // If it has not the budget for that, it ends without a word.
-let first_code : bytes -> u32 -> u32 -> direct_result :=
+let first_code : bytes -> u32 -> u32 -> coda_result :=
   | target module stack ->
     match ask target "" [module, run_request widest_turn stack] with
-      | finished output -> direct_object output
+      | finished output -> coda_output output
       | stopped verdict -> match length verdict with
         | 0 -> pass_ask target [module, run_request 0 stack]
-        | _ -> passed_over target verdict
+        | _ -> coda_stopped (target, verdict)
 
 // A module can be too much for one run of the lowerer. Then the answer is a list of
 // numbers and what the next run needs, which gets it behind the module.
-let all_code : bytes -> u32 -> direct_result -> direct_result :=
+let all_code : bytes -> u32 -> coda_result -> coda_result :=
   | target module result -> match result with
-    | direct_skipped why   -> direct_skipped why
-    | direct_object answer -> match starts answer "[" with
+    | coda_stopped _     -> result
+    | coda_output answer -> match starts answer "[" with
       | true  -> pass_ask target [module, answer] |> all_code target module
-      | false -> direct_object answer
+      | false -> coda_output answer
 
-let pass_ask : bytes -> [u32] -> direct_result :=
+let pass_ask : bytes -> [u32] -> coda_result :=
   | target texts -> match ask target "" texts with
-    | finished output -> direct_object output
-    | stopped verdict -> passed_over target verdict
+    | finished output -> coda_output output
+    | stopped verdict -> coda_stopped (target, verdict)
 
 let coda_ask : bytes -> bytes -> [u32] -> direct_result :=
   | unit request texts -> ask unit request texts |> coda_answer unit
@@ -452,18 +462,20 @@ let coda_refusal : bytes -> u32 -> direct_result :=
       direct_skipped no_direct_reason
     )
 
-// The lifter, the passes and the lowerers read a module or an image that a filter wrote.
-// If one of them has an error, the program still has another way, which needs none of
-// them, so the user gets it. A line on stderr says so, and the tests take it for a
-// failure.
-let passed_over : bytes -> u32 -> direct_result :=
+// A generated program can still use its ordinary backend if acceleration fails.
+let optional_output : coda_result -> u32 :=
+  | result -> match result with
+    | coda_output output           -> output
+    | coda_stopped (unit, verdict) -> passed_over unit verdict
+
+let passed_over : bytes -> u32 -> u32 :=
   | unit verdict -> match is_refusal verdict with
-    | true  -> direct_skipped (direct_refused (unit, verdict))
+    | true  -> 0
     | false -> (
       let lead := literal "Coda failed in ";
       let rest := literal ", so this program is built without it.\n";
       let _    := log (cat lead (verdict_line unit verdict) rest);
-      direct_skipped no_direct_reason
+      0
     )
 
 let is_refusal : u32 -> bool :=
