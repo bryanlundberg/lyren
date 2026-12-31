@@ -194,7 +194,7 @@ function playground(text) {
   source.selectionStart = source.selectionEnd = 0
   const path = new URL('../public/playground/insight.js', import.meta.url)
   const script = readFileSync(path, 'utf8').replace(/^import .*$/gm, '')
-    .replace('export function connect', 'function connect').replace('import.meta.url', '""')
+    .replaceAll('export function ', 'function ').replace('import.meta.url', '""')
   const createCard = () => ({ show() {}, hide() {}, leave() {} })
   const context = {
     document, window: new Node(), Event, Worker, LineIndex, createTokenizer, createCard

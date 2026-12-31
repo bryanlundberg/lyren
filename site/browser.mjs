@@ -106,6 +106,34 @@ async function checkSkipLink(page, origin) {
   }
 }
 
+async function checkTutorialColors(page, origin) {
+  // A color transition can leave the native text invisible on the first IME frame.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto(origin + '/ja/learn/hello/')
+  await page.locator('.learn-edit').click()
+  const code = page.locator('.learn-code')
+  const marks = page.locator('.learn-marks')
+  await marks.locator('.t1').first().waitFor()
+  const text = 'let word := "日本語"'
+  await code.fill(text)
+  await marks.locator('.t4').filter({ hasText: '日本語' }).waitFor()
+  assert.equal(await marks.textContent(), text)
+  const visible = await code.evaluate(field => {
+    const style = getComputedStyle(field)
+    const before = style.color
+    field.dispatchEvent(new CompositionEvent('compositionstart'))
+    return style.color !== before && style.color !== 'rgba(0, 0, 0, 0)'
+  })
+  assert.ok(visible, 'native text must appear as soon as composition starts')
+  assert.ok(await marks.isHidden())
+  await code.dispatchEvent('compositionend')
+  await marks.waitFor()
+  page.once('dialog', dialog => dialog.accept())
+  await page.locator('.learn-edit').click()
+  assert.ok(await marks.isHidden())
+  assert.ok(await code.isHidden())
+}
+
 async function main() {
   if (options.help) {
     console.log('node site/browser.mjs [--record NEW_DIR | --compare DIR] ' +
@@ -173,6 +201,7 @@ async function main() {
     const journey = await runJourney(page, reader, { origin: base })
     console.log(JSON.stringify(journey))
     await checkSkipLink(page, base)
+    await checkTutorialColors(page, base)
     await context.close()
     if (failures.length) throw Error(failures.join('\n'))
     if (record) {

@@ -114,7 +114,7 @@ function example(article, signal) {
   const dialect = lessonDialect(play.dataset.play)
   const slug = encodeURIComponent(play.dataset.play)
   const playground = controls.dataset.playground
-  let phase = 'V', initial = source, original, job
+  let phase = 'V', initial = source, original, job, colors
   const changes = () => [code.value !== initial, stdin.value !== original]
   const dirty = () => !!request('D', [phase.charCodeAt(0), ...changes()])
 
@@ -174,8 +174,11 @@ function example(article, signal) {
           edit.textContent = edit.dataset[key]
           sample.parentElement.hidden = true
           code.focus({preventScroll:true})
+          colors = new AbortController()
+          void highlightExample(code, colors.signal)
           break
         case 'restore':
+          colors?.abort()
           initial = code.value = source
           sample.parentElement.hidden = false
           inputLabel.hidden = code.hidden = true
@@ -221,8 +224,38 @@ function example(article, signal) {
     }
   }, {signal})
   window.addEventListener('pagehide', () => dispatch('c'), {signal})
-  signal.addEventListener('abort', () => dispatch('c'))
+  signal.addEventListener('abort', () => {
+    colors?.abort()
+    dispatch('c')
+  })
   return dirty
+}
+
+// Load the editor only on Edit. Leave the textarea readable if loading fails.
+async function highlightExample(code, signal) {
+  const marks = code.parentElement.querySelector('.learn-marks')
+  if (!marks || !globalThis.ResizeObserver) return
+  const { highlight } = await import('./playground/insight.js').catch(() => ({}))
+  if (!highlight || signal.aborted) return
+  const layer = highlight(code, marks)
+  const observer = new ResizeObserver(layer.size)
+  observer.observe(code)
+  code.addEventListener('input', layer.refresh, {signal})
+  code.addEventListener('scroll', layer.sync, {signal})
+  code.addEventListener('compositionstart', () => { marks.hidden = true }, {signal})
+  code.addEventListener('compositionend', () => {
+    layer.refresh()
+    marks.hidden = false
+  }, {signal})
+  signal.addEventListener('abort', () => {
+    observer.disconnect()
+    layer.stop()
+    marks.hidden = true
+    marks.replaceChildren()
+  })
+  layer.refresh()
+  layer.size()
+  marks.hidden = false
 }
 
 // A missing policy leaves the server links and examples intact.

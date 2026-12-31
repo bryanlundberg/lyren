@@ -18,38 +18,22 @@ if (typeof document === 'undefined') {
   }
 }
 
-const wordsOfS0 = [
-  'let', 'match', 'with', 'when', 'new', 'true', 'false', 'u32', 'bool', 'bytes',
-  'read', 'write', 'alloc', 'get', 'put', 'get4', 'put4', 'size', 'slack',
-]
+// Look up the last item beginning at or before the given offset.
+function floor(entries, offset, start) {
+  let lo = 0, hi = entries.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (start(entries[mid]) <= offset) lo = mid + 1
+    else hi = mid
+  }
+  return lo - 1
+}
 
-export function connect({ onEdit, onRun, onUses, notify }) {
-  const $ = id => document.getElementById(id)
-  const source = $('source'), marks = $('marks'), back = $('undoJump')
-  const gutter = document.querySelector('.gutter')
-  const view = createCard()
-  const menu = document.querySelector('.suggest')
-  const ja = document.documentElement.lang === 'ja'
-  const history = []
+// Both editors keep input, selection and undo in a native textarea.
+export function highlight(source, marks, { gutter, afterPaint } = {}) {
   const index = new LineIndex()
   const lines = index.starts
-  let words = wordsOfS0
-  let code = '', rows = [], fallback = null, nodes = 0
-  let worker, pending, releaseTab = false, menuIndex = 0, menuAt = -1
-  let awaitingSymbols = -1
-  const lineHeight = 24, pad = 16
-  const highlights = globalThis.CSS?.highlights
-
-  // Look up the last item beginning at or before the given offset.
-  function floor(entries, offset, start) {
-    let lo = 0, hi = entries.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (start(entries[mid]) <= offset) lo = mid + 1
-      else hi = mid
-    }
-    return lo - 1
-  }
+  let fallback = null, nodes = 0, worker, pending
 
   const line = offset => floor(lines, offset, n => n)
   function part(offset) {
@@ -94,7 +78,7 @@ export function connect({ onEdit, onRun, onUses, notify }) {
     row.node.replaceChildren(fragment)
   }
 
-  function patch() {
+  function patch(code) {
     const { removed, added, anchor } = index.update(code)
     if (code.length > 81919 || lines.length > 8192) {
       fallback = document.createTextNode(code)
@@ -124,7 +108,7 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   }
 
   function color() {
-    if (pending || fallback || !code) return
+    if (pending || fallback || !source.value) return
     if (!worker) {
       try {
         worker = new Worker(import.meta.url, { type: 'module' })
@@ -136,7 +120,7 @@ export function connect({ onEdit, onRun, onUses, notify }) {
         if (!fallback) {
           for (const row of changed) paint(row)
           sync()
-          select()
+          afterPaint?.()
           color()
         }
       }
@@ -150,7 +134,8 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   }
 
   function sync() {
-    marks.scrollTop = gutter.scrollTop = source.scrollTop
+    if (gutter) gutter.scrollTop = source.scrollTop
+    marks.scrollTop = source.scrollTop
     marks.scrollLeft = source.scrollLeft
   }
 
@@ -158,6 +143,49 @@ export function connect({ onEdit, onRun, onUses, notify }) {
     marks.style.width = source.clientWidth + 'px'
     marks.style.height = source.clientHeight + 'px'
     sync()
+  }
+
+  function refresh() {
+    const oldCount = lines.length
+    patch(source.value)
+    if (gutter && oldCount !== lines.length) {
+      gutter.textContent = lines.map((_, i) => i + 1).join('\n')
+    }
+    sync()
+    color()
+  }
+
+  function stop() {
+    worker?.terminate()
+  }
+
+  return { refresh, size, sync, stop, lines, line, range }
+}
+
+const wordsOfS0 = [
+  'let', 'match', 'with', 'when', 'new', 'true', 'false', 'u32', 'bool', 'bytes',
+  'read', 'write', 'alloc', 'get', 'put', 'get4', 'put4', 'size', 'slack',
+]
+
+export function connect({ onEdit, onRun, onUses, notify }) {
+  const $ = id => document.getElementById(id)
+  const source = $('source'), marks = $('marks'), back = $('undoJump')
+  const gutter = document.querySelector('.gutter')
+  const view = createCard()
+  const menu = document.querySelector('.suggest')
+  const ja = document.documentElement.lang === 'ja'
+  const history = []
+  const layer = highlight(source, marks, { gutter, afterPaint: select })
+  const { lines, line, range, sync } = layer
+  let words = wordsOfS0
+  let code = '', rows = []
+  let releaseTab = false, menuIndex = 0, menuAt = -1
+  let awaitingSymbols = -1
+  const lineHeight = 24, pad = 16
+  const highlights = globalThis.CSS?.highlights
+
+  function size() {
+    layer.size()
     dismiss()
   }
 
@@ -166,13 +194,9 @@ export function connect({ onEdit, onRun, onUses, notify }) {
     back.disabled = true
     rows = []
     code = source.value
-    const oldCount = lines.length
-    patch()
-    if (oldCount !== lines.length) gutter.textContent = lines.map((_, i) => i + 1).join('\n')
+    layer.refresh()
     dismiss()
-    sync()
     select()
-    color()
   }
 
   function current() {
