@@ -22,6 +22,7 @@ It carries no public stability promise.
 | [Channel commitment and cancellation](51-channels.md) | [Finite transitions](../tests/models.md#line-model) and [framed line programs](../tests/effects/tasks/channel.lyr) |
 | [Evaluation at build time](52-comptime.md) | [Arguments](../tests/effects/staging/known.lyr), [private state](../tests/effects/staging/local.lyr) and [logical work](../tests/models.md#build-work-model) |
 | [Pattern coverage](53-coverage.md) | [Useful and shadowed arms](../tests/types/matches/usefulness.lyr), [literals and empty alternatives](../tests/types/matches/boundaries.lyr) |
+| [Law coverage and goal queries](55-laws-and-goals.md) | [Explicit claims](../tests/evidence/claims/proofs.lyr), [missing terms](../tests/evidence/goals/reports.lyr), [question marks](../tests/syntax/goals/boundaries.lyr) |
 | [Refactoring without losing evidence](54-refactoring.md) | [Predicates](../tests/types/slice/lengths.lyr), [numeric locals](../tests/inference/numerals/locals.lyr), [named effect rows](../tests/effects/rows/named.lyr) |
 | [Library dispositions, traversal, I/O and randomness](19-services.md) | [services](../tests/services.jsonl) |
 | [Native and WebAssembly interfaces](35-abi.md) | [abi](../tests/abi.jsonl) |

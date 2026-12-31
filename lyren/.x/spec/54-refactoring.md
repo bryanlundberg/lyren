@@ -29,6 +29,11 @@ fact. A function call still obeys the usual calling convention. The
 guarantee applies before optimization, including in a debug build.
 It does not require deciding the equivalence of arbitrary programs.
 
+For a [law](55-laws-and-goals.md#what-proves-a-law), preserve the resolved
+claim through import aliases, transparent forwarding definitions and
+extraction of a helper. Writing the formula anew can preserve its meaning
+while dropping the explicit link to the declaration.
+
 ## A condition across a call
 
 ```lyren

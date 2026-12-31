@@ -49,9 +49,11 @@ declared holes. They provide no general argument placeholder. A
 
 A proposal for `x |> f _ y` would need to specify where the hole is in scope
 and preserve evaluation order. The operator rule alone does not decide whether
-to add such a hole only inside pipelines. Whether a [named goal](55-laws-and-goals.md#undecided)
-such as `?step` can stand for a term that is still to be written is undecided. It
-would never stand for an argument, and no accepted program contains one.
+to add such a hole only inside pipelines.
+
+**Rejected.** A [named goal](55-laws-and-goals.md#open-goals) such as `?step`
+cannot stand for an argument or an unfinished proof. Query the expected type
+at the cursor. The postfix `?` retains its ordinary meaning.
 
 ## ALT004 · Trailing callbacks
 
