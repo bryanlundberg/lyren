@@ -52,7 +52,8 @@ let most_records := 49152
 let enough := (memo_places.log_stop - memo_places.log) / 4 * 3
 
 // An entry from another run that this one used has this in place of the 1. All of its own
-// stay anyway. A blob that stays has so much more in front.
+// stay anyway. A blob that stays has so much more in front. So has one from another run
+// that this one asked for, also if no entry names it: then the next run asks for it again.
 let used  := 3
 
 let stays := 2147483648
@@ -250,12 +251,17 @@ let probe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match record with
       | 0 -> new_blob b from stop hash n
       | _ -> match has_words b record from stop hash with
-        | true  -> place record
         | false -> probe b from stop hash (n + 1)
+        | true  -> (
+          let _ := match record < cells.load4 b news with
+            | true  -> keep b record
+            | false -> 0;
+          place record
+        )
   )
 
 let has_words : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b record from stop hash -> match cells.load4 b record with
+  | b record from stop hash -> match cells.load4 b record % stays with
     | kind when kind = (stop - from) / 2 -> match cells.load4 b (record + 4) with
       | other when other = hash -> is_equal b from stop (record + 8)
       | _                       -> false
@@ -486,7 +492,7 @@ let after : bytes -> u32 -> u32 :=
       | _ -> record + 8 + 2 * (kind % stays)
   )
 
-// Mark the blobs of each entry that stays.
+// Mark the blobs of each entry that stays, and all blobs of this run.
 let choose : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b record from stop -> match record with
     | _ when record = stop -> 0
@@ -494,7 +500,9 @@ let choose : bytes -> u32 -> u32 -> u32 -> u32 :=
       let next := after b record;
       let kind := cells.load4 b record;
       let _    := match kind % 2 with
-        | 0 -> 0
+        | 0 -> match record < from with
+          | true  -> 0
+          | false -> keep b record
         | _ when kind = used -> keep_blobs b (record + 4) 5
         | _ -> match record < from with
           | true  -> 0
