@@ -17,6 +17,8 @@ let env.package.arch.macos
 
 let env.package.system.calls
 
+let env.package.system.frameworks
+
 let half : u32 -> u32 :=
   | n -> (
     let _ := write (n % 256);
@@ -63,6 +65,10 @@ let zeros : u32 -> u32 :=
 // The commands of the header stand in front of the code.
 let header_size := 312
 
+// The names of frameworks are commands of their own behind the others.
+let code_at : bytes -> u32 :=
+  | b -> header_size + frameworks.length b
+
 // Write a program. Its entry is the only export.
 let {pub} program : bytes -> u32 -> u32 -> u32 :=
   | b _ stop -> print b stop
@@ -75,9 +81,10 @@ let {pub} print : bytes -> u32 -> u32 :=
     let called := calls.count b;
     let needs  := calls.needed_count b;
     let length := stop - places.other_code;
-    let _      := segment length called;
+    let _      := segment b length called;
     let _      := system 0;
-    let _      := tables b (header_size + length + 8 * called) count needs;
+    let _      := tables b (code_at b + length + 8 * called) count needs;
+    let _      := frameworks.print b;
     let _      := code b places.other_code stop;
     let _      := relocations b count called;
     let _      := symbols b 0 count 1 |> needed b 0 called;
@@ -88,21 +95,21 @@ let {pub} print : bytes -> u32 -> u32 :=
 
 // The header of the file with four commands. The first one is for the only
 // segment and its section `__text`, which has code alone.
-let segment : u32 -> u32 -> u32 :=
-  | length called -> (
+let segment : bytes -> u32 -> u32 -> u32 :=
+  | b length called -> (
     let _ := word 4277009103;
     let _ := word macos.machine;
     let _ := word 0;
     let _ := word 1;
-    let _ := word 4;
-    let _ := word (header_size - 32);
+    let _ := word (4 + frameworks.count b);
+    let _ := word (code_at b - 32);
     let _ := words 0 2;
     let _ := word 25;
     let _ := word 152;
     let _ := words 0 4;
     let _ := long 0;
     let _ := long length;
-    let _ := long header_size;
+    let _ := long (code_at b);
     let _ := long length;
     let _ := words 7 2;
     let _ := word 1;
@@ -111,11 +118,11 @@ let segment : u32 -> u32 -> u32 :=
     let _ := label "__TEXT";
     let _ := long 0;
     let _ := long length;
-    let _ := word header_size;
+    let _ := word (code_at b);
     let _ := word 2;
     let _ := match called with
       | 0 -> word 0
-      | _ -> word (header_size + length);
+      | _ -> word (code_at b + length);
     let _ := word called;
     let _ := word 2147484672;
     words 0 3

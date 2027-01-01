@@ -115,7 +115,6 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | --- | --- | --- |
 | Device registers | Implement [mapped loads and stores](hosts.md#devices) and check the [transaction cases](../../coda/.x/tests/extensions.md) | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
 | Waiting for process signals | Supply a scoped [listener](../.x/spec/19-services.md#awaited-signals) and wake the waiting task | [#9830](https://github.com/lyren-lang/lyren/issues/9830) |
-| Frameworks in macOS packages | Preserve [link requirements](../.x/spec/35-abi.md#macos-frameworks) through the driver | [#9948](https://github.com/lyren-lang/lyren/issues/9948) |
 | Bounds that a source states, chapter 31 | Validate the declared resource bound | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 | `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | Erase only checked integer reindexing. Keep computing maps explicit | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Conversions to `float 16` and to `float 128` | Handle destination widths symmetrically | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |

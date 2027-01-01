@@ -1,0 +1,118 @@
+// The frameworks whose functions a program imports. The object file has a command with two
+// strings for each of them, `-framework` and the name, and the linker takes these as if
+// they stood in its command line. So whoever links a program need not know its imports.
+// Each name comes once, in the order of the bytes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.imports
+
+let env.package.graph.text
+
+let {pub} count : bytes -> u32 :=
+  | b -> count_from b (next b 0) 0
+
+let count_from : bytes -> u32 -> u32 -> u32 :=
+  | b list n -> match list with
+    | 0 -> n
+    | _ -> count_from b (next b list) (n + 1)
+
+// The bytes of all these commands.
+let {pub} length : bytes -> u32 :=
+  | b -> length_from b (next b 0) 0
+
+let length_from : bytes -> u32 -> u32 -> u32 :=
+  | b list sum -> match list with
+    | 0 -> sum
+    | _ -> length_from b (next b list) (sum + size_of b list)
+
+// A command starts with three words. Eleven bytes follow for the option and its zero, then
+// the name with one. The size is a multiple of eight.
+let size_of : bytes -> u32 -> u32 :=
+  | b list -> (12 + 11 + cells.load b list + 1 + 7) / 8 * 8
+
+let {pub} print : bytes -> u32 :=
+  | b -> next b 0 |> print_from b
+
+let print_from : bytes -> u32 -> u32 :=
+  | b list -> match list with
+    | 0 -> 0
+    | _ -> (
+      let _ := word 45;
+      let _ := size_of b list |> word;
+      let _ := word 2;
+      let _ := text.show "-framework";
+      let _ := write 0;
+      let n := cells.load b list;
+      let _ := letters b (list + 2) n;
+      let _ := size_of b list - 23 - n |> zeros;
+      next b list |> print_from b
+    )
+
+let word : u32 -> u32 :=
+  | n -> (
+    let _ := write (n % 256);
+    let _ := write (n / 256   % 256);
+    let _ := write (n / 65536 % 256);
+    write (n / 16777216)
+  )
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b at |> write;
+      letters b (at + 2) (left - 1)
+    )
+
+let zeros : u32 -> u32 :=
+  | left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := write 0;
+      zeros (left - 1)
+    )
+
+// The list with the least name behind that of another list, or the least of all for 0. The
+// answer is 0 behind the last one.
+let next : bytes -> u32 -> u32 :=
+  | b behind -> least b behind imports.first (imports.stop b) 0
+
+let least : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b behind at stop best -> match at with
+    | _ when at = stop -> best
+    | _ -> (
+      let list := imports.framework b at;
+      let more := match list with
+        | 0 -> false
+        | _ -> match behind with
+          | 0 -> true
+          | _ -> is_below b behind list 0;
+      let better := match more with
+        | false -> best
+        | true  -> lower b list best;
+      least b behind (imports.after b at) stop better
+    )
+
+let lower : bytes -> u32 -> u32 -> u32 :=
+  | b list best -> match best with
+    | 0 -> list
+    | _ -> match is_below b list best 0 with
+      | true  -> list
+      | false -> best
+
+// Whether a name comes before another one.
+let is_below : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b one other k -> match true with
+    | _ when k = cells.load b other -> false
+    | _ when k = cells.load b one   -> true
+    | _ -> (
+      let x := cells.load b (one   + 2 + 2 * k);
+      let y := cells.load b (other + 2 + 2 * k);
+      match x = y with
+        | true  -> is_below b one other (k + 1)
+        | false -> x < y
+    )

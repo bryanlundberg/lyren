@@ -40,14 +40,38 @@ let c_keep : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | _ when opposite (denotes b target key) -> unsupported e missing_import at
           | _ when opposite (symbol_letters b symbol (binding_start b symbol) true) ->
             unsupported e missing_import at
-          | _ when count = import_limit -> exhausted e limit_bindings at
+          | _ when opposite (c_has_room o count) -> exhausted e limit_bindings at
           | _ -> (
             let row := import_row count;
             let _   := store_word o c_count (count + 1);
             let _   := store_word o (row + 140) symbol;
+            let _   := store_word o (row + 144) (c_framework b e field);
             c_keep_signature b e o f id ty count at
           )
       )
+
+// Each import has two names and one more for a framework, see w2_name_limit.
+let c_has_room : bytes -> u32 -> bool :=
+  | o count -> 2 * count + c_frameworks o count 0 + 2 < 2 * import_limit
+
+let c_frameworks : bytes -> u32 -> u32 -> u32 :=
+  | o i n -> match i with
+    | 0 -> n
+    | _ -> match load_word o (import_row (i - 1) + 144) with
+      | 0 -> c_frameworks o (i - 1) n
+      | _ -> c_frameworks o (i - 1) (n + 1)
+
+// The node with the name of the framework that has a symbol, or 0. The checker lets it stand
+// only behind the failure policy, and only for macOS.
+let c_framework : bytes -> bytes -> u32 -> u32 :=
+  | b e symbol -> (
+    let failure := next_sibling b symbol |> next_sibling b |> next_sibling b;
+    let field   := next_sibling b failure;
+    match field with
+      | 0 -> 0
+      | _ when binds_field b field "framework" -> bound_value b e field
+      | _                                      -> 0
+  )
 
 let c_keep_signature :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -135,12 +159,21 @@ let c_symbols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b o k i n -> match i = n with
     | true  -> k
     | false -> (
-      let sym := load_word o (import_row i + 140);
-      let _   := w2_set_func o k 0 (out_text_base + load_word o out_used_off);
-      let _   := c_symbol b o sym (binding_start b sym);
-      let _   := w2_set_func o k 1 (out_text_base + load_word o out_used_off);
-      c_symbols b o (k + 1) (i + 1) n
+      let row := import_row i;
+      let own := match load_word o (row + 144) with
+        | 0    -> k
+        | name -> c_name b o k name;
+      c_symbols b o (c_name b o own (load_word o (row + 140))) (i + 1) n
     )
+
+// Write a name for row k, and return the next row.
+let c_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b o k node -> (
+    let _ := w2_set_func o k 0 (out_text_base + load_word o out_used_off);
+    let _ := c_symbol b o node (binding_start b node);
+    let _ := w2_set_func o k 1 (out_text_base + load_word o out_used_off);
+    k + 1
+  )
 
 let c_symbol : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b o sym i -> match i + 1 < node_end b sym with
@@ -151,7 +184,7 @@ let c_symbol : bytes -> bytes -> u32 -> u32 -> u32 :=
       c_symbol b o sym next
     )
 
-// Imports and symbols precede those of the host. An adapter for borrowed
+// Imports and symbols precede those of the host. A framework comes before its symbol. An adapter for borrowed
 // slices reserves additional C stack for calls into numerical libraries.
 let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | o k symbol i n -> match i = n with
@@ -160,12 +193,21 @@ let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let row  := import_row i;
       let args := load_word o (row + 4);
       let _    := w2_number o (w2_func o k 12);
-      let _    := w2_put o 0;
-      let _    := w2_number o (w2_func o symbol 12);
-      let _    := w2_number o args;
-      let _    := c_words o (row + 9) 0 args;
-      let _    := w2_put o 0;
-      let _    := match get (o, row + 8) with
+      let own  := match load_word o (row + 144) with
+        | 0 -> (
+          let _ := w2_put o 0;
+          symbol
+        )
+        | _ -> (
+          let _ := w2_put o 4;
+          let _ := w2_number o (w2_func o symbol 12);
+          symbol + 1
+        );
+      let _ := w2_number o (w2_func o own 12);
+      let _ := w2_number o args;
+      let _ := c_words o (row + 9) 0 args;
+      let _ := w2_put o 0;
+      let _ := match get (o, row + 8) with
         | 0 -> w2_number o 0
         | _ -> match get (o, row + c_second_tag) with
           | 0 -> (
@@ -183,7 +225,7 @@ let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when load_word o row < c_slice_base   -> w2_number o host_c_stack
         | _ when 0 < get (o, row + c_record_mark) -> w2_number o host_c_stack
         | _                                       -> w2_number o c_slice_stack;
-      c_imports o (k + 1) (symbol + 1) (i + 1) n
+      c_imports o (k + 1) (own + 1) (i + 1) n
     )
 
 let c_words : bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -103,7 +103,7 @@ let link_object : u32 -> u32 :=
     // includes the source key, which can change without changing the object.
     let name  := append (literal "\x00-lSystem\x00-final_output\x00lyren-") stamp;
     let files := append (literal "\x00-o\x00") (separate staged object);
-    let args  := cat flags name files;
+    let args  := cat (append flags (named_frameworks object)) name files;
     let (linked, _) := inspect args same_env;
     let _ := match linked with
       | 0 -> macho_path staged 2
@@ -141,6 +141,41 @@ let is_macho : bytes -> u32 -> bool :=
     | _ when load_word header 12 = kind ->
       equal_chunk header 0 "\xcf\xfa\xed\xfe\x0c\x00\x00\x01" 0 8
     | _                                 -> false
+
+// The frameworks that the object names, see coda/system/macos/frameworks.lyr, as arguments.
+// The linker takes them from the object as well, but only warns if it has none with a name.
+let named_frameworks : u32 -> u32 :=
+  | path -> (
+    let fd    := io_result (host_open (133120, 0, buffer path));
+    let b     := alloc 65536;
+    let count := io_result (host_read (fd, 0, size b, b));
+    let _     := io_result (host_close fd);
+    let end   := 32 + load_word b 20;
+    match count < end with
+      | true  -> invalid path "Too many commands in front of the code."
+      | false -> frameworks_from b 32 end (literal "")
+  )
+
+let frameworks_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end found -> match at < end with
+    | false -> found
+    | true  -> (
+      let length := load_word b (at + 4);
+      let more   := match load_word b at with
+        | 45 when equal_chunk b (at + 12) "-framework\x00" 0 11 -> (
+          let name := record_bytes b (at + 23) (text_end b (at + 23));
+          append found (separate (literal "\x00-framework") name)
+        )
+        | _                                                     -> found;
+      match length with
+        | 0 -> found
+        | _ -> frameworks_from b (at + length) end more
+    )
+
+let text_end : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 0 -> at
+    | _ -> text_end b (at + 1)
 
 // LYREN_LD replaces Apple's linker with one that takes the same arguments.
 // Unset and empty mean the default. Any other value must be absolute and
