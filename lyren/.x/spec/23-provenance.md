@@ -77,6 +77,27 @@ For example, given `p := ptr.from_ref x` and a returned address `a`,
 `ptr.with_address p a` uses the bounds and permissions of `x`. Neither
 the number nor a raw pointer at that address can extend the loan.
 
+## Loans carried by values
+
+A shared reference names the place lent to it. Copying the reference,
+packing it in a value, binding it in a pattern and passing or returning it
+preserve that place and its access limits. A borrow of the slot holding
+the reference instead names the slot. Ending the slot cannot invalidate
+an extracted reference to a still-live independent place. Keeping the
+slot alive cannot extend the lifetime of its referent.
+
+Thus `ptr.from_ref` on a reference extracted from a tuple argument
+can give a pointer into the caller's storage. Its validity after return
+depends on the original place and permissions. A pointer into the
+callee's own argument storage cannot be used to read it after return.
+Repeated loans of the same live field with no intervening relocation
+give the same observed address, even across separate calls. They can
+have different lifetimes. Each execution path must preserve these
+observations, even when it elides the aggregate or inlines the call.
+
+See [reads after extraction](../tests/ownership/pointers/reads.lyr)
+and [loan flow through writes](26-destruction.md#shared-loans-in-local-storage).
+
 ## Pointer signatures
 
 A is the unsigned word of the pointer's target address space and D its

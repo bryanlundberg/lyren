@@ -148,6 +148,41 @@ Each rule follows solely from published types and CFG edges, never callee bodies
 
 See [paths](../tests/ownership/borrows/paths.lyr), [results](../tests/ownership/borrows/results.lyr), [given](../tests/ownership/borrows/given.lyr), [held](../tests/ownership/borrows/held.lyr), [tasks](../tests/ownership/borrows/tasks.lyr), [parts](../tests/ownership/borrows/parts.lyr), [elements](../tests/ownership/borrows/elements.lyr), [passed](../tests/ownership/borrows/passed.lyr), [stores](../tests/ownership/borrows/stores.lyr), [bodies](../tests/ownership/borrows/bodies.lyr), [payloads](../tests/effects/failure/payloads.lyr), [raised](../tests/effects/failure/raised.lyr) and [captures](../tests/effects/failure/captures.lyr).
 
+### Shared loans in local storage
+
+A local `mut` place, `cell` or `vec` can hold shared loans of any
+referent type. Only the reference needs to copy. Track each stored
+value's loans through its parts as above. A read of a stored reference
+takes its [original place](23-provenance.md#loans-carried-by-values)
+and the loans reaching the read. A borrow of the storage itself still
+depends on that storage. For example, growing a vector can invalidate
+a view of its slots without invalidating an earlier copy of a reference
+to a separate owner.
+
+- Check each write against incoming loans. On an edge that definitely
+  replaces a known slot, give the slot the new value's loans after
+  accounting for any use of the old value. This includes assignment
+  and `cell.set`. A copy taken earlier or the value returned by
+  `cell.replace` keeps the old loans independently.
+- A successful `vec.push` adds the element's loans to those of the
+  existing elements. A use of the whole vector or a read of an element
+  uses the union of their loans. A failed push that leaves the vector
+  unchanged adds none.
+- A call that may store by signature adds each matching input's loans
+  to each possible destination. Keep the old possibilities too unless
+  the published contract guarantees replacement on that exit. Include
+  writes that can precede failure. Apply the same rule through aliases
+  and join possible contents at branches and loop heads.
+
+A later use through any alias or an extracted value keeps the corresponding
+loans live. Reject moves, conflicting writes and storage death while they
+are live, including escape through a return or caller storage. A definite
+replacement can end the old loan only if no other live use remains. These
+are static requirements. They add no runtime loan table or per-write scan.
+
+See [local writes and escapes](../tests/ownership/borrows/fixed_loans.lyr)
+and [stores through signatures](../tests/ownership/borrows/stores.lyr).
+
 ### Loans across delayed calls
 
 A partial application can move a fresh owner into a borrowing input's

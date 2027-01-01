@@ -1,5 +1,5 @@
-// MEM.BORROW - 26, A place whose value has a loan: the loan stays the one of its first value,
-// since nothing here stores another one. #10029.
+// MEM.BORROW - 26, Shared loans stored in mutable places before and after writes.
+// A write to a disjoint field leaves an existing loan in place. #10029.
 
 // A reader has the bytes that it reads beside what it collects. The writes go to the rest.
 let written_beside := (
@@ -170,4 +170,211 @@ let another_loan := (
       )
     """,
   check := (status := pending, verdict := accept),
+)
+
+// #10334. A read copies the loan of the current value. It does not follow later writes.
+let reads_of_cell := (
+  id := "MEM.BORROW.789",
+  law := "R073",
+  source := raw """
+    let main :=
+      | () -> (
+        let a   := u32 1;
+        let b   := u32 2;
+        let c   := cell (ref a);
+        let old := cell.get c;
+        cell.set c (ref b);
+        old * 10 + u32 (cell.get c)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "12", native := pending),
+)
+
+// A definite replacement ends the slot's dependence on a.
+let replaced_local := (
+  id := "MEM.BORROW.790",
+  law := "R073",
+  source := raw """
+    let main :=
+      | () -> (
+        let a    := mut (u32 1);
+        let b    := u32 2;
+        let best := mut (ref a);
+        best := ref b;
+        a    := 3;
+        a * 10 + u32 best
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "32", native := pending),
+)
+
+// A copy made before the replacement still lends a.
+let copied_before_write := (
+  id := "MEM.BORROW.791",
+  law := "R073",
+  source := raw """
+    let main :=
+      | () -> (
+        let a    := mut (u32 1);
+        let b    := u32 2;
+        let best := mut (ref a);
+        let old  := best;
+        best := ref b;
+        a    := 3;
+        old * 10 + u32 best
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 8, text := "a"),
+    message := "old still lends a after the assignment to best.",
+  ),
+)
+
+let replaced_cell_owner := (
+  id := "MEM.BORROW.792",
+  law := "R073",
+  source := raw """
+    let main :=
+      | () -> (
+        let a := u32 1;
+        let b := mut (u32 2);
+        let c := cell (ref a);
+        cell.set c (ref b);
+        b := 3;
+        (cell.get c) + 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "b := 3"),
+    message := "c lends b through the last read.",
+  ),
+)
+
+// The vector copies a loan even though the handle itself cannot copy.
+let lent_to_vector := (
+  id := "MEM.BORROW.793",
+  law := "R073",
+  source := raw """
+    let handle := new u32
+
+    let read : ref handle -> u32 :=
+      | (handle n) -> n
+
+    let main :=
+      | () -> (
+        let h := handle 7;
+        let xs : vec (ref handle) := mut (vec.empty ());
+        let _ := vec.push (ref h) xs;
+        match vec.pop xs with
+          | some r -> read r
+          | none   -> u32 0
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "7", native := pending),
+)
+
+let moved_while_lent_to_vector := (
+  id := "MEM.BORROW.794",
+  law := "R073",
+  source := raw """
+    let handle := new u32
+
+    let close : handle -> () :=
+      | h -> ()
+
+    let main :=
+      | () -> (
+        let h := handle 7;
+        let xs : vec (ref handle) := mut (vec.empty ());
+        let _ := vec.push (ref h) xs;
+        close h;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "h;"),
+    message := "xs still holds a loan of h when close takes it.",
+  ),
+)
+
+// A named region permits a store without promising that every call performs it.
+let possible_store := (
+  id := "MEM.BORROW.795",
+  law := "R075",
+  source := raw """
+    let put : ref (cell (ref {q} u32)) -> ref {q} u32 -> () / state :=
+      | c x -> ()
+
+    let main :=
+      | () -> (
+        let a := mut (u32 1);
+        let b := u32 2;
+        let c := cell (ref a);
+        put c (ref b);
+        a := 3;
+        (cell.get c) + 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "a := 3"),
+    message := "The signature of put permits c to retain its original loan.",
+  ),
+)
+
+let escaping_tuple := (
+  id := "MEM.BORROW.796",
+  law := "R075",
+  source := raw """
+    let pick : (ref u32, u32) -> ref u32 :=
+      | (a, _) -> a
+
+    let bad : () -> ref u32 :=
+      | () -> (
+        let x := u32 5;
+        pick (ref x, u32 0)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 7, text := "pick (ref x, u32 0)"),
+    message := "The tuple carries a loan of x, which ends with bad.",
+  ),
+)
+
+// The new loan is the only one read after a definite write.
+let read_after_cell_write := (
+  id := "MEM.BORROW.797",
+  law := "R073",
+  source := raw """
+    let main :=
+      | () -> (
+        let a := u32 1;
+        let b := u32 2;
+        let c := cell (ref a);
+        cell.set c (ref b);
+        (cell.get c) + 0
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "2", native := pending),
 )
