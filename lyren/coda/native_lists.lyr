@@ -1,0 +1,86 @@
+// How a program for macOS gets the facts of many entries of a folder with one call. A program
+// asks with `pour_open file 4294967295 vec`, see ../std/fs/survey.lyr, which also says what a
+// record has. Linux has no such call, so nobody there gets one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Two numbers that only a component uses otherwise, see component_files.lyr: the import and
+// the part that calls it.
+let native_bulk := 99
+
+let rt_bulk     := 100
+
+// What a record has: the sets themselves, an error, the name, the kind, the time of the last
+// change, the mode and the flags. Then what is mounted and the size of a folder, and the size
+// of anything else.
+let bulk_common    := 2684748809
+
+let bulk_of_folder := 36
+
+let bulk_of_file   := 512
+
+// Read from an open file, or its records if the program asks for 4294967295 bytes. fs.lyr asks
+// for no more than 262144, so the passes leave the other way out of most programs.
+let native_came : bytes -> bytes -> file_source -> u32 -> u32 -> u32 -> u32 :=
+  | e f source vl most at -> match source with
+    | fill_file -> match native_on_mac f with
+      | false -> emit_rt_call_n e f rt_next vl 3 1 at
+      | true  -> (
+        let bulk := ir_empty_block e f;
+        let next := ir_empty_block e f;
+        let done := ir_new_i32_block e f 1;
+        let all  := emit_const32 e f 4294967295 at;
+        let _    := host_when e f (emit_binary e f op_eq most all at) bulk next;
+        let _    := ir_enter_block f bulk;
+        let came := emit_rt_call_n e f rt_bulk vl 3 1 at;
+        let _    := ir_end_jump f done (ir_vlist_push e f came at) 1;
+        let _    := ir_enter_block f next;
+        let came := emit_rt_call_n e f rt_next vl 3 1 at;
+        let _    := ir_end_jump f done (ir_vlist_push e f came at) 1;
+        let _    := ir_enter_block f done;
+        ir_blk_args_vstart f done
+      )
+    | _         -> emit_rt_call_n e f rt_next vl 3 1 at
+
+// rt_bulk(file, to, count) -> i32: the records of the next entries, and how many bytes they
+// take, or 0 minus the error.
+let native_emit_bulk : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let file  := ir_begin_words e f 3 1;
+    let to    := file + 1;
+    let asked := emit_const32 e f native_facts_at 0;
+    let _ := bulk_list e f [5, bulk_common, 0, bulk_of_folder, bulk_of_file, 0] asked;
+    let zero  := emit_const64 e f 0 0 0;
+    let vl    := ir_vlist_push e f file  0;
+    let _     := ir_vlist_push e f asked 0;
+    let _     := ir_vlist_push e f to    0;
+    let _     := ir_vlist_push e f (emit_unary e f op_extend_u (file + 2) 0) 0;
+    let _     := ir_vlist_push e f zero 0;
+    let _     := ir_vlist_push e f (emit_const32 e f 24 0) 0;
+    let count := emit_rt_call_n e f native_bulk vl 6 1 0;
+    let _     := native_tell_lost e f count;
+    let next  := ir_new_i32_block e f 2;
+    let some  := ir_empty_block e f;
+    let done  := ir_empty_block e f;
+    let _     := ir_end_jump f next (command_pair e f to count) 2;
+    let _     := ir_enter_block     f next;
+    let at    := ir_blk_args_vstart f next;
+    let left  := at + 1;
+    let _     := host_when e f left some done;
+    let _     := ir_enter_block f some;
+    let end   := emit_binary e f op_add at (emit_load32 e f at 0) 0;
+    let _     := ir_end_jump f next
+      (command_pair e f end (emit_binary e f op_sub left (emit_const32 e f 1 0) 0)) 2;
+    let _ := ir_enter_block f done;
+    let _ := host_return e f (emit_binary e f op_sub at to 0);
+    file_print b e o f rt_bulk
+  )
+
+let bulk_list : bytes -> bytes -> [u32] -> u32 -> u32 :=
+  | e f words at -> match words with
+    | [] -> 0
+    | [word, ..rest] -> (
+      let _ := emit_store32 e f at (emit_const32 e f word 0) 0;
+      bulk_list e f rest (file_plus e f at 4)
+    )

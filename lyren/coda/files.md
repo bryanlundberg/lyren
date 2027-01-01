@@ -21,6 +21,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [native_figures.lyr](native_figures.lyr) | The time and the random bytes on Linux or macOS |
 | [native_writes.lyr](native_writes.lyr) | Writing and changing files on Linux or macOS |
 | [native_folders.lyr](native_folders.lyr) | Folders, links and the running folder there |
+| [native_lists.lyr](native_lists.lyr) | The facts of many entries at once on macOS |
 | [native_trees.lyr](native_trees.lyr) | Copying a file and removing a folder with all in it there |
 
 What a program sees is that of the [generator](../generate/program.md), and
@@ -43,6 +44,7 @@ imports these functions of the system, each only if something calls it:
 | File metadata | `linux 4` | `c "stat"` |
 | Link metadata | `linux 6` | `c "lstat"` |
 | Folder entries | `linux 217` | `c "__getdirentries64"` |
+| Facts of many entries | None | `c "getattrlistbulk"` |
 | Open file metadata | `linux 5` | `c "fstat"` |
 | Open or remove below an open folder | `linux 257`, `263` | `c "openat"`, `"unlinkat"` |
 | Read a link, ask for the running folder | `linux 89`, `79` | `c "readlink"`, `"getcwd"` |

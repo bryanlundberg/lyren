@@ -175,6 +175,20 @@ handling unchanged.
 
 See the [listener cases](../tests/effects/host/cleanup.lyr).
 
+### Facts of a whole directory
+
+`env.std.fs.survey.entries` folds over the entries of a directory with the name and the facts
+of each of them.
+
+* The facts are those of `symlink_metadata` at some moment of the walk. Two entries may
+  show different moments, and a walk of a directory that changes may miss an entry.
+* An entry whose facts the system refuses, or which has gone, gives an `err` and does not end the
+  walk. An error of the directory itself ends it with that `err`.
+* How many calls the system gets is no part of the contract. An implementation may ask for
+  many entries at once where that gives the same facts, and has to ask for the entry itself
+  where it would not, as for a directory that a mounted volume covers.
+* There is no second form for one system. A program that uses `survey` means the same everywhere.
+
 ### Read-only file views
 
 `env.std.fs.map_read` lends a whole regular file to one callback.

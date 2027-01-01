@@ -1,0 +1,197 @@
+// env.std.fs.survey: the names in a directory together with the facts of each entry. A walk
+// that wants sizes and times asks the system once for many entries where it can, and once for
+// each of them elsewhere. Both ways give the same answers.
+//
+// Only getattrlistbulk of macOS has such a list today. pour_open gives its records if the
+// program asks for 4294967295 bytes of a directory, and err 21 on every other system, see
+// ../../elaborate/host.md.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  fs, fs.path,
+  fs.(facts, file_type),
+  host.(io_error, named),
+  num.u32, slice, vec,
+)
+
+// Give the name and the facts of each entry to step, with what it has made of those before.
+// The facts are those of symlink_metadata, so a link tells of itself. They are an err if the
+// entry has gone meanwhile or the system does not tell. The names . and .. are not among them.
+let {pub} entries :
+  (b -> str -> result facts io_error -> b / (alloc, fail oom, fs.read, e)) -> b ->
+    ref string -> result b io_error / (alloc, diverge, fail oom, fs.read, state, e) :=
+  // The slash lets nothing but a directory open. A file would give its bytes as records.
+  | step made path -> match open_file (path.join "" (string.view path)) with
+    | err cause -> err (named cause)
+    | ok number -> (
+      let first := (
+        with defer (close_file number)
+          in_bulk step made path number
+      );
+      match first with
+        | ended all    -> ok all
+        | broken cause -> err (named cause)
+        | no_list kept -> one_by_one step kept path
+    )
+
+let open_file : ref string -> result u32 u32 / fs.read
+
+let close_file : u32 -> result () u32 / fs.read
+
+let in_bulk :
+  (b -> str -> result facts io_error -> b / (alloc, fail oom, fs.read, e)) -> b ->
+    ref string -> u32 -> outcome b / (alloc, diverge, fail oom, fs.read, state, e) :=
+  | step made path number -> (
+    let data := mut (vec.empty ());
+    match pour_open number 4294967295 data with
+      | err 12 -> fail (oom ())
+      | err _  -> no_list made
+      | ok _   -> each_batch step made path number data
+  )
+
+// What became of the list of the system: it came to its end, it broke off, or the system has
+// none for this directory and step has not run.
+let outcome :=
+  | b -> (
+    | ended   b
+    | broken  u32
+    | no_list b
+  )
+
+let pour_open : u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let each_batch :
+  (b -> str -> result facts io_error -> b / (alloc, fail oom, fs.read, e)) -> b ->
+    ref string -> u32 -> mut (vec u8) ->
+    outcome b / (alloc, diverge, fail oom, fs.read, state, e) :=
+  | step made path number data -> match vec.len data with
+    | 0 -> ended made
+    | _ -> (
+      let next := each_record step made path (vec.view data) 0;
+      vec.truncate 0 data;
+      match pour_open number 4294967295 data with
+        | err 12    -> fail (oom ())
+        | err cause -> broken cause
+        | ok _      -> each_batch step next path number data
+    )
+
+let each_record :
+  (b -> str -> result facts io_error -> b / (alloc, fail oom, fs.read, e)) -> b ->
+    ref string -> slice u8 -> u32 -> b / (alloc, diverge, fail oom, fs.read, e) :=
+  | step made path data at -> match record data at with
+    | none -> made
+    | some (name, next, known) -> (
+      let found := match known with
+        | some info -> ok info
+        | none      -> asked name path;
+      each_record step (step made name found) path data next
+    )
+
+let asked : str -> ref string -> result facts io_error / alloc, fail oom, fs.read :=
+  | name path -> (
+    let place := path.join name (string.view path);
+    fs.symlink_metadata place
+  )
+
+// Ask for each entry. The list of names needs no call of its own for an entry, but its facts
+// do.
+let one_by_one :
+  (b -> str -> result facts io_error -> b / (alloc, fail oom, fs.read, e)) -> b ->
+    ref string -> result b io_error / (alloc, fail oom, fs.read, e) :=
+  | step made path -> match fs.read_dir path with
+    | err cause -> err cause
+    | ok found  -> (
+      let next :=
+        | (so_far : b) (_ : file_type) (name : str) ->
+          step so_far name (asked name path);
+      ok (fs.entries next made found)
+    )
+
+// The record at a place: the name, where the next record starts, and the facts unless they
+// have to come from elsewhere. There is none at the end of the data, nor if a record leads
+// out of them. A record has, in words of 32 bits and the order of the machine: its length, the
+// five sets of what it holds, an error if the first set has one, where the name starts from
+// here and its length with a zero behind it, the kind, the time of the last change in two
+// times 64 bits, the mode and the flags. A directory then says whether something is mounted
+// there, and all end with the size.
+let {pub} record : slice u8 -> u32 -> option (str, u32, option facts) :=
+  | data at -> (
+    let next := at + word data at;
+    let one  := part data at next;
+    match slice.len one < 32 with
+      | true  -> none
+      | false -> parted one next
+  )
+
+let has_error := 536870912
+
+// What the first set of a record with facts has: the name, the kind, the time, the mode, the
+// flags and the sets themselves.
+let whole := 2147877897
+
+// What a firmlink has among its flags. It shows the directory that it covers.
+let leads_on := 8388608
+
+let parted : slice u8 -> u32 -> option (str, u32, option facts) :=
+  | data next -> (
+    let common := word data 4;
+    let front  := match common & has_error with
+      | 0 -> 24
+      | _ -> 28;
+    let start := front + word data front;
+    let count := word data (front + 4);
+    let info  := match common with
+      | _ when common = whole -> known data 32 (word data 12) (word data 16)
+      | _                     -> none;
+    match slice.len (part data start (start + count)) with
+      | 0 -> none
+      | _ -> match str.from_utf8 (part data start (start + count - 1)) with
+        | ok name -> some (name, next, info)
+        | err _   -> none
+  )
+
+// The facts behind the name. folders and files are the sets of what only those have. Where
+// something else shows in place of an entry, what the record tells is that of the hidden one.
+let known : slice u8 -> u32 -> u32 -> u32 -> option facts :=
+  | data at folders files -> (
+    let mode  := word data (at + 20);
+    let cover := (word data (at + 24) & leads_on) + word data (at + 28);
+    let kind  := mode & 61440;
+    match (kind, folders, files, cover) with
+      | (16384, 36, _, 0) -> some (told kind mode data at (at + 32))
+      | (16384, _,  _, _) -> none
+      | (_, _, 512, _)    -> some (told kind mode data at (at + 28))
+      | _                 -> none
+  )
+
+let told : u32 -> u32 -> slice u8 -> u32 -> u32 -> facts :=
+  | kind mode data at size ->
+    facts (
+      kind        := fs.kind_of kind,
+      size        := double data size,
+      permissions := mode & 4095,
+      modified    := (double data (at + 4), word data (at + 12)),
+    )
+
+let double : slice u8 -> u32 -> u64 :=
+  | data at -> u64 (word data at) + u64 (word data (at + 4)) * 4294967296
+
+// Zero behind the data, which no record of the system leads to.
+let word : slice u8 -> u32 -> u32 :=
+  | data at when 3 < slice.len data ∧ at < slice.len data - 3 ->
+    u32.of_bytes_le [data[at], data[at + 1], data[at + 2], data[at + 3]]
+  | _ _ -> 0
+
+// Nothing if the range leads out of the data.
+let part : slice u8 -> u32 -> u32 -> slice u8 :=
+  | data from stop when from < stop ∧ stop ≤ slice.len data -> data[from..stop]
+  | data _ _ -> data[0..0]

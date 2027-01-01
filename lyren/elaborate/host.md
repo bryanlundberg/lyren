@@ -78,7 +78,10 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
   bytes that it had. A recorded run has the bytes, as in
   `pour_input 9 = ok (bytes "hey")`.
 - Nothing closes a file that `open_file` opened but `close_file` and the end of the
-  program. A directory opens too, and `pour_open` then answers `err 21`.
+  program. A directory opens too, and `pour_open` then answers `err 21`. Only if the program
+  asks for 4294967295 bytes, the system may give records of the entries instead, which
+  [`env.std.fs.survey`](../std/fs/survey.lyr) describes. A program of the direct compiler for macOS
+  does, and an answer of 0 bytes is the end of the directory.
 - `run_program` gets its words in one text, the path first, each with a NUL behind
   it, and the number of the words. If the text holds another number of them, a word
   has a NUL inside, and the answer is `err 22`.

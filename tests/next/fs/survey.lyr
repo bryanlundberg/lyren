@@ -1,0 +1,87 @@
+// survey DIRECTORY builds a few entries in a directory that must not exist and asks for the
+// facts of each of them in two ways. Both give the same on Linux and on macOS.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  fs,
+  fs.(facts),
+  fs.path, fs.survey,
+  host.(argument, exit, failure, io_error, reason, success),
+  io.(println),
+  text,
+)
+
+let main : () -> exit / alloc, diverge, fail oom, fs.read, fs.write, io, log, state :=
+  | () -> match argument 0 with
+    | none     -> failure 2
+    | some top -> match fs.exists top with
+      | true  -> failure 1
+      | false -> (
+        let _ := fs.create_dir top;
+        let _ := fs.create_dir (below top "folder");
+        let _ := fs.write_text (below top "file") "hello";
+        let _ := fs.write_text (below top "été")  "";
+        let _ := fs.set_permissions 320 (below top "été");
+        let _ := fs.symlink_to "gone" (below top "link");
+        surveyed top top;
+        surveyed top (below top "folder");
+        surveyed top (below top "file");
+        surveyed top (below top "none");
+        let _ := fs.remove_file (below top "file");
+        let _ := fs.remove_file (below top "été");
+        let _ := fs.remove_file (below top "link");
+        let _ := fs.remove_dir  (below top "folder");
+        let _ := fs.remove_dir top;
+        success
+      )
+
+let surveyed :
+  ref string -> ref string -> () / alloc, diverge, fail oom, fs.read, log, state :=
+  | top folder -> (
+    let none := seen (same := 0, other := "");
+    told (survey.entries (looked top) none folder)
+  )
+
+let below : ref string -> str -> string / alloc, fail oom :=
+  | top name -> path.join name (string.view top)
+
+// How many entries have the facts that symlink_metadata gives, and the names of the others.
+let seen := (
+  same  : u32,
+  other : string
+)
+
+let looked :
+  ref string -> seen -> str -> result facts io_error ->
+    seen / alloc, fail oom, fs.read :=
+  | top (seen (same := same, other := other)) name found ->
+    match alike found (fs.symlink_metadata (ref (below top name))) with
+      | true  -> seen (same := same + 1, other := other)
+      | false -> seen (same := same,     other := "${other} ${name}")
+
+let alike : result facts io_error -> result facts io_error -> bool / alloc, fail oom :=
+  | (ok a) (ok b) -> text.equal (string.view (spelled a)) (string.view (spelled b))
+  | _ _           -> false
+
+let spelled : facts -> string / alloc, fail oom :=
+  | known -> (
+    let (seconds, nanos) := known.modified;
+    let kind := match known.kind with
+      | fs.file      -> "file"
+      | fs.directory -> "directory"
+      | fs.symlink   -> "link"
+      | fs.other     -> "other";
+    "${kind} ${known.size} ${known.permissions} ${seconds} ${nanos}"
+  )
+
+let told : result seen io_error -> () / alloc, fail oom, log :=
+  | err cause -> println "${reason cause}"
+  | ok all    -> println "${all.same} the same, others:${all.other}"
