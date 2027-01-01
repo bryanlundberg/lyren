@@ -1,0 +1,251 @@
+// What a proof knows of floating numbers: their order. Each number that is no NaN has a
+// place among those of its format, its key. Both zeros have 2^63. The bits without the sign
+// say how far any other number is above or below that. So x < y holds exactly if neither is
+// a NaN and the key of x is below that of y.
+//
+// A step that stands for a floating number is its key to the prover. A NaN has some key,
+// too, about which nothing is ever known: a comparison says something only if it held.
+//
+// A conversion to an integer asks whether the key lies between those of the ends of the
+// numbers that fit, see ask_rounding.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The code of a format as float_shape takes it, or zero for any other type. Nothing here
+// reads the 128 bits of the widest one.
+let float_word_of : bytes -> bytes -> u32 -> u32 :=
+  | b e written -> (
+    let ty := marked_type b e written;
+    match ty with
+      | 0 -> 0
+      | _ -> match type_kind e ty - type_f16 with
+        | 0 -> 256
+        | 1 -> 58
+        | 2 -> 59
+        | _ -> 0
+  )
+
+// A comparison of two numbers of one format. If it does not hold, either of them may be a
+// NaN, so a second statement that nobody knows stands beside the order.
+let read_float_order : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p node left first second -> (
+    let right := next_sibling b left;
+    let known := match node_detail b node with
+      | 60 -> true
+      | 62 -> true
+      | 15 -> true
+      | 16 -> true
+      | _  -> false;
+    let word := match known with
+      | true  -> float_word_of b e left
+      | false -> 0;
+    match true with
+      | _ when word = 0 -> some_value b e p node
+      | _ when opposite (float_word_of b e right = word) -> some_value b e p node
+      | _ -> (
+        let x     := float_side b e p word left  first;
+        let y     := float_side b e p word right second;
+        let order := match node_detail b node with
+          | 60 -> steps.compare p steps.less   x y
+          | 62 -> steps.compare p steps.less   y x
+          | 15 -> steps.compare p steps.atmost x y
+          | _  -> steps.compare p steps.atmost y x;
+        steps.add_unread p |> steps.add_both p order
+      )
+  )
+
+// The key of a numeral, or the step of any other operand.
+let float_side : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p word written step -> (
+    let numeral := unwrapped b written;
+    match numeral_node b numeral with
+      | false -> step
+      | true  -> (
+        let number := unsigned_number b numeral;
+        match 64 < node_end b number - node_start b number with
+          | true  -> step
+          | false -> numeral_key b e p word numeral number
+      )
+  )
+
+// The digits lie where those of the checker do, and the words of the number come back in
+// front of them.
+let key_words := 602120
+
+let numeral_key : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p word numeral number -> (
+    let _    := clear_words b (digits_base - 4096) (digits_base + 8192);
+    let _    := read_literal b e numeral number;
+    let low  := load_word b key_words;
+    let high := load_word b (key_words + 4);
+    let _    := clear_words b (digits_base - 4096) (digits_base + 8192);
+    let sign := match word with
+      | 256 -> 32768
+      | _   -> 2147483648;
+    let minus := node_kind b numeral = tree_prefix;
+    match word with
+      | 59 -> key_step p minus (high % sign) low
+      | _  -> key_step p minus 0 (low % sign)
+  )
+
+// What read_literal found.
+let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e numeral words exponent -> (
+    let word := float_word_of b e numeral;
+    let (low, high) := literal_format b numeral word words exponent;
+    let _ := store_word b key_words low;
+    store_word b (key_words + 4) high
+  )
+
+// A numeral of few digits needs little work, whatever its exponent is.
+let long_work : bytes -> u32 -> u32 -> bool :=
+  | _ _ _ -> true
+
+// The number 2^63 plus or minus high * 2^32 + low. A difference of exact numbers is that
+// of two naturals, so no key may lie below zero. No part of the sum wraps.
+let key_step : bytes -> bool -> u32 -> u32 -> u32 :=
+  | p minus high low -> (
+    let (upper, lower) := match minus with
+      | false -> (2147483648 + high, low)
+      | true  -> match low with
+        | 0 -> (2147483648 - high, 0)
+        | _ -> (2147483647 - high, 0 - low);
+    let form  := steps.exact_form;
+    let half  := steps.add_number p 65536 form;
+    let part  := steps.add_number p upper form;
+    let moved := steps.compute p steps.product part  half form;
+    let first := steps.compute p steps.product moved half form;
+    match lower with
+      | 0 -> first
+      | _ -> steps.compute p steps.sum first (steps.add_number p lower form) form
+  )
+
+// A conversion that asks for no proof of its argument, or one that rounds.
+let read_other_conversion : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p node head argument -> match rounding_mode b head with
+    | 0 -> read_typed b e p node
+    | 5 -> read_typed b e p node
+    | _ -> read_rounding b e p node head argument
+
+// The argument of a conversion such as u32.trunc x, and the question whether its result
+// has a place in the type. What it gives is some number of that type.
+let read_rounding : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p node head argument -> (
+    let step := read_value b e p argument;
+    let word := float_word_of b e argument;
+    let _    := match asked_of e head with
+      | 131071 when 0 < word -> ask_rounding b p head word step
+      | _                    -> 0;
+    some_value b e p node
+  )
+
+// Both ends of the numbers that round to one of the type. With u32.trunc these are the
+// numbers above -1 and below 2^32.
+let ask_rounding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p head word step -> (
+    let (bits, signed) := first_child b head |> word_code b |> rounding_range;
+    let mode := rounding_mode b head;
+    let low  := least_rounded p word mode bits signed step;
+    let high := most_rounded p word mode bits step;
+    steps.ask p steps.valid (steps.add_both p low high) 0 head
+  )
+
+// The key of 2^k, of which an infinity takes the place if the format has no such number.
+let power_key : u32 -> u32 -> u32 :=
+  | word k -> (
+    let (exponents, _) := float_shape word;
+    let most := power_of_two exponents - 1;
+    match most / 2 + k < most with
+      | true  -> most / 2 + k
+      | false -> most
+  )
+
+// A key with this exponent and nothing behind the point, plus or minus 2^j.
+let key_near : bytes -> u32 -> bool -> u32 -> bool -> u32 -> u32 :=
+  | p word minus exponent more j -> (
+    let (upper, lower) := key_of word exponent;
+    let (high, low)    := match true with
+      | _ when j = no_step -> (0, 0)
+      | _ when j < 32      -> (0, power_of_two j)
+      | _                  -> (power_of_two (j - 32), 0);
+    match more with
+      | true  -> key_step p minus (upper + high) (lower + low)
+      | false -> (
+        let borrow := match lower < low with
+          | true  -> 1
+          | false -> 0;
+        key_step p minus (upper - high - borrow) (lower - low)
+      )
+  )
+
+let no_step := 99
+
+let key_of : u32 -> u32 -> (u32, u32) :=
+  | word exponent -> match word with
+    | 59 -> (exponent * 1048576, 0)
+    | 58 -> (0, exponent * 8388608)
+    | _  -> (0, exponent * 1024)
+
+// The greatest whole number of the type is 2^bits - 1. Rounding down leaves every number
+// below 2^bits there. Rounding up does so to that number itself, and to the nearest one up
+// to a half behind it, where the even number is 2^bits. A format with too few digits for
+// these has no number between them and 2^bits.
+let most_rounded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | p word mode bits step -> (
+    let (_, digits) := float_shape word;
+    let end := power_key word bits;
+    match mode with
+      | 3 when bits < digits + 1 -> key_near p word false end false (digits - bits)
+        |> steps.compare p steps.atmost step
+      | 4 when bits < digits     -> key_near p word false end false (digits - bits - 1)
+        |> steps.compare p steps.less step
+      | _ -> key_near p word false end true no_step |> steps.compare p steps.less step
+  )
+
+let least_rounded : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | p word mode bits signed step -> match signed with
+    | false -> match mode with
+      | 2 -> steps.compare p steps.atmost (key_step p false 0 0) step
+      | 4 -> (
+        let half := key_near p word true (power_key word 0 - 1) true no_step;
+        steps.compare p steps.atmost half step
+      )
+      | _ -> (
+        let one := key_near p word true (power_key word 0) true no_step;
+        steps.compare p steps.less one step
+      )
+    | true  -> least_signed p word mode bits step
+
+// The least number of the type is -2^bits, which is even. No infinity rounds to it.
+let least_signed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | p word mode bits step -> (
+    let (exponents, digits) := float_shape word;
+    let end := power_key word bits;
+    let far := end = power_of_two exponents - 1;
+    match mode with
+      | 4 when bits + 1 < digits -> (
+        let half := key_near p word true end true (digits - 2 - bits);
+        steps.compare p steps.atmost half step
+      )
+      | 2 when opposite far -> (
+        let least := key_near p word true end true no_step;
+        steps.compare p steps.atmost least step
+      )
+      | _ when far -> (
+        let least := key_near p word true end true no_step;
+        steps.compare p steps.less least step
+      )
+      | _ when mode = 4 -> at_least p word end step
+      | _ when bits < digits -> (
+        let next := key_near p word true end true (digits - 1 - bits);
+        steps.compare p steps.less next step
+      )
+      | _                    -> at_least p word end step
+  )
+
+let at_least : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p word end step -> (
+    let least := key_near p word true end true no_step;
+    steps.compare p steps.atmost least step
+  )
