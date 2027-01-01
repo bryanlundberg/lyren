@@ -1,7 +1,8 @@
 ;; All the waits of a Preview 2 command share this list in lookup_room.
 ;; At 8 is its head and at 12 its length. An event holds the next event,
 ;; the address of the link to itself and its pollable. The caller owns
-;; the event and the resource behind the pollable, even after a wake.
+;; the event and the resource behind the pollable, even after a wake. The
+;; link is 0 for an event that is not in the list, and 1 once it has come.
 (module
   (import "x" "m" (memory 1))
   (import "x" "a" (func $alloc (param i32 i32 i32 i32) (result i32)))
@@ -25,7 +26,7 @@
   (func $remove (export "c") (param $at i32)
     (local $link i32) (local $next i32)
     (local.set $link (i32.load offset=4 (local.get $at)))
-    (if (i32.eqz (local.get $link)) (then (return)))
+    (if (i32.lt_u (local.get $link) (i32.const 2)) (then (return)))
     (local.set $next (i32.load (local.get $at)))
     (if (local.get $next) (then
       (i32.store offset=4 (local.get $next) (local.get $link))))
@@ -74,4 +75,5 @@
         (local.set $i (i32.sub (local.get $i) (i32.const 1)))
         (br 1))))
     (call $remove (local.get $at))
+    (i32.store offset=4 (local.get $at) (i32.const 1))
     (local.get $at)))

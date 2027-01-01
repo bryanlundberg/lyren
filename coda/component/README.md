@@ -148,7 +148,7 @@ With `front`, the program leaves bytes `0..11` to the host (`next_coda` manages 
 
 [sync_net.lyr](sync_net.lyr) shares the [0.3 core API](#connections-of-wasi-03). [sync_tcp.wat](glue/sync_tcp.wat) completes bind+listen before returning a port; connect/accept/read/write may return `-11`; writes respect `check-write`; [sync_bytes.wat](glue/sync_bytes.wat) uses bytes `0..11` and reads into caller memory.
 
-[sync_poll.wat](glue/sync_poll.wat) keeps one pollable per waiting socket end or [lookup](glue/sync_lookup.wat) plus an optional timer (ready events beat simultaneous timeouts; cancellation drops pollable before stream; ≤ 16,384 entries/poll). Lookups collect up to 32 host-order addresses. Both use [private storage](glue/lookup_room.wat) (1 KiB per socket/lookup). Worlds: [talks_2.wit](../../tests/compiler/coda/component/worlds/talks_2.wit), [lookup_2.wit](../../tests/compiler/coda/component/worlds/lookup_2.wit).
+[sync_poll.wat](glue/sync_poll.wat) keeps one pollable per waiting socket end or [lookup](glue/sync_lookup.wat) plus an optional timer (ready events beat simultaneous timeouts; the first `tcp_wait` behind an event answers `0`; cancellation drops pollable before stream; ≤ 16,384 entries/poll). Lookups collect up to 32 host-order addresses. Both use [private storage](glue/lookup_room.wat) (1 KiB per socket/lookup). Worlds: [talks_2.wit](../../tests/compiler/coda/component/worlds/talks_2.wit), [lookup_2.wit](../../tests/compiler/coda/component/worlds/lookup_2.wit).
 
 ## Connections of WASI 0.3
 

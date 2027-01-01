@@ -85,7 +85,7 @@
       (return (call $more (local.get $at)))))
     (if (i32.eq (local.get $op) (i32.const 257)) (then (return (local.get $n))))
     (if (i32.le_u (local.get $op) (i32.const 259)) (then
-      (if (i32.load offset=4 (local.get $at)) (then
+      (if (i32.gt_u (i32.load offset=4 (local.get $at)) (i32.const 1)) (then
         (call $cancel (local.get $at))
         (call $end (i32.load offset=16 (local.get $at)))))
       (call $free (local.get $at))

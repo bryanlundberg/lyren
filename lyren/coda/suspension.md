@@ -322,7 +322,7 @@ the ways out.
 
 ### Waits for a time
 
-A program for Linux or macOS waits for the times of [`pass_time`](../std/next/process.md) in
+A program waits for the times of [`pass_time`](../std/next/process.md) in
 [one place](clocks.lyr), between two polls of `main`:
 
 - The clock is read there once, so all tasks of a round see the same time. A task that waits
@@ -338,7 +338,7 @@ A time limit is a `race` of the work with such a wait. It stops the work only wh
 waits. Work without a wait goes on to its end in its first turn, and if it stands first the
 timer never starts, which `lyr check` [says](../elaborate/effects.md#race-arms-that-never-start).
 [time_programs.txt](../../tests/compiler/coda/next/time_programs.txt) compares both with the
-evaluator. A command with more than [these forms](command.md#timers) needs the generator.
+evaluator. A command does [the same](command.md#rounds) for what its shorter forms leave.
 
 ### Waits for a connection
 

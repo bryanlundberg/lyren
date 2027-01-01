@@ -194,6 +194,8 @@ let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | true  -> net_ready e f part peer addr count at
     | false -> socket_registered e f part peer addr count at
 
+// Among other tasks this one gives its turn instead of a sleep, and looks at each of the
+// next ones whether the event is there. A cancellation takes the interest back.
 let socket_registered :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f part peer addr count at -> (
@@ -218,9 +220,18 @@ let socket_registered :
     let _      := host_when e f event sleep poll;
     let _      := ir_enter_block f sleep;
     let stop   := emit_const64 e f 4294967295 2147483647 at;
-    let _      := socket_sleep e f stop at;
-    let _      := ir_end_jump f poll 0 0;
-    let _      := ir_enter_block f done;
+    let _      := match st_stops f with
+      | false -> (
+        let _ := socket_sleep e f stop at;
+        ir_end_jump f poll 0 0
+      )
+      | true  -> (
+        let _ := clock_lower e f stop at;
+        let _ := turn_give_own e f wait at;
+        let _ := socket_interest e f part peer socket_forget at;
+        net_canceled e f at
+      );
+    let _ := ir_enter_block f done;
     answer
   )
 

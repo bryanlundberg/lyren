@@ -182,13 +182,18 @@
     (if (local.tee $why (call $reason (i32.const 36))) (then (return (local.get $why))))
     (i32.load16_u (i32.const 40)))
 
-  ;; Share one event among tasks waiting for the same end.
+  ;; Share one event among tasks waiting for the same end. Once it has
+  ;; come, the first answer is 0, as the operation can go on then.
   (func (export "7") (param $at i32) (param $which i32) (result i32)
     (local $event i32) (local $h i32)
     (local.set $event (local.get $at))
     (if (i32.eq (local.get $which) (i32.const 1)) (then
       (local.set $event (i32.add (local.get $at) (i32.const 16)))))
-    (if (i32.load offset=4 (local.get $event)) (then (return (local.get $event))))
+    (local.set $h (i32.load offset=4 (local.get $event)))
+    (if (i32.eq (local.get $h) (i32.const 1)) (then
+      (i32.store offset=4 (local.get $event) (i32.const 0))
+      (return (i32.const 0))))
+    (if (local.get $h) (then (return (local.get $event))))
     (if (i32.load offset=44 (local.get $at))
       (then
         (if (local.get $which)

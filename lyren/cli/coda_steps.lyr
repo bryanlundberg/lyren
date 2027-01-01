@@ -20,7 +20,8 @@ let sep_u8 : u32 -> u32 :=
     record_bytes b 0 1
   )
 
-// Every step can ask to repeat the whole compilation with depth checks, or without a guess.
+// Every step can ask to repeat the whole compilation with depth checks, without a guess, or
+// with rounds for the tasks of a command.
 let direct_program : bytes -> [u32] -> direct_result :=
   | request texts -> (
     let result := direct_steps request texts;
@@ -31,7 +32,9 @@ let direct_program : bytes -> [u32] -> direct_result :=
             direct_program (deep_request request) texts
           | _ when guessed_wrong request reply  ->
             direct_program (plain_request request) texts
-          | _                                   -> result
+          | _ when starts reply "unsupported rounds@" ->
+            direct_program (rounds_request request) texts
+          | _                                         -> result
         | _                         -> result
       | _                  -> result
   )
@@ -94,10 +97,19 @@ let coda_module : bytes -> [u32] -> filter_end :=
 
 // R and F already request frame checks. Retry an unbounded recursion only once.
 let asks_for_depth : bytes -> u32 -> bool :=
-  | request reply -> match get (request, size request - 1) with
-    | 82 -> false
-    | 70 -> false
-    | _  -> starts reply "unsupported recursion@"
+  | request reply -> match true with
+    | _ when has_letter request 82 -> false
+    | _ when has_letter request 70 -> false
+    | _                            -> starts reply "unsupported recursion@"
+
+// A letter of a request behind the one for its system.
+let has_letter : bytes -> u32 -> bool :=
+  | request letter -> match size request with
+    | 3 -> get (request, 2) = letter
+    | 4 -> match get (request, 2) = letter with
+      | true  -> true
+      | false -> get (request, 3) = letter
+    | _ -> false
 
 let guessed_wrong : bytes -> u32 -> bool :=
   | request reply -> match get (request, size request - 1) with
@@ -106,10 +118,20 @@ let guessed_wrong : bytes -> u32 -> bool :=
 
 let deep_request : bytes -> bytes :=
   | request -> match get (request, 1) with
+    | 73 when has_letter request 84 -> "PITR"
+    | 74 when has_letter request 84 -> "PJTR"
     | 73 -> "PIR"
     | 74 -> "PJR"
     | 77 -> "PMR"
     | _  -> "PER"
+
+// Only a command without a T gets this answer, see ../coda/command_waits.lyr.
+let rounds_request : bytes -> bytes :=
+  | request -> match get (request, 1) with
+    | 73 when has_letter request 82 -> "PITR"
+    | 74 when has_letter request 82 -> "PJTR"
+    | 73 -> "PIT"
+    | _  -> "PJT"
 
 // Only a request for a native program has a Q behind it, see ../coda/recursion.md.
 let plain_request : bytes -> bytes :=

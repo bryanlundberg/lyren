@@ -234,7 +234,7 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 - [`next_coda`](../coda/command.md#connections) lowers a single task that
   listens, connects, reads and writes. [meeting.lyr](../../tests/next/commands/meeting.lyr)
   joins a listener and a caller and races an accept against a timer.
-  The generator takes the nested tasks in `talks` and `sends`.
+  Nested tasks, as in `talks` and `sends`, wait [in rounds](../coda/command.md#rounds).
 - **The host gives the network.** Wasmtime does it with `-S inherit-network`. Without that
   `listen` and `connect` fail with `denied`.
 - **Preview 1 cannot have them.** It has no function that opens a port or calls one, so
@@ -245,8 +245,8 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
   `localhost` and names below it as `127.0.0.1`. For other names `connect` asks the host
   for the addresses and tries them in order. Grant `allow-ip-name-lookup` as well for
   these calls. A listener still needs a local address.
-- Nothing runs while all tasks wait. `sends` has 34 KB as a component and 61 KB on the host,
-  and a server of `env.std.http` that counts its visitors 71 KB and 118.
+- Nothing runs while all tasks wait. `sends` has 16 KB as a component of WASI 0.3,
+  and a server of `env.std.http` that counts votes 73 KB, still through the generator.
 
 #### Sizes
 

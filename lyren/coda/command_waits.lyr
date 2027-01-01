@@ -1,0 +1,73 @@
+// The tasks of a command that wait in rounds, as those of clocks.lyr do in a program for a
+// processor. A 'T' behind the 'PI' or 'PJ' of the request asks for it. Without that only the
+// forms of timers.lyr, spread.lyr and socket_tasks.lyr wait beside each other. They need no
+// states, so lyr asks for rounds if next_coda refuses a command without them.
+//
+// A round of a component with connections ends in tcp_next, which waits for the first event
+// or the earliest time. If some task has moved on, that time is 0, and it only looks for
+// events that are there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Where the earliest deadline and the reading of the clock are. A processor has them behind
+// the buffer of err_rt.lyr, whose end a command has 12 bytes further on.
+let rounds_wake_at := 4120
+
+let rounds_host_at := 968
+
+// What st_waits_off says of a command that has no rounds but could wait in some. 1 stands
+// for one that has them.
+let rounds_possible := 2
+
+let rounds_could : bytes -> u32 :=
+  | f -> store_word f st_waits_off rounds_possible
+
+// Ask for the same request with a T if that may take what was refused. A recursion asks for
+// its R first.
+let rounds_ask : bytes -> bytes -> u32 :=
+  | e f -> match true with
+    | _ when opposite (load_word f st_waits_off = rounds_possible) -> 0
+    | _ when opposite (verdict e = verdict_unsupported)            -> 0
+    | _ when verdict_detail e = missing_depth -> 0
+    | _ -> (
+      let at := verdict_offset e;
+      let _  := store_word e verdict_kind 0;
+      unsupported e missing_rounds at
+    )
+
+// Whether main is polled in rounds of clocks.lyr.
+let has_rounds : bytes -> bool :=
+  | f -> match is_native f with
+    | true  -> true
+    | false -> waits_in_rounds f
+
+let waits_in_rounds : bytes -> bool :=
+  | f -> load_word f st_waits_off = 1
+
+// The place for one of the two words of clocks.lyr.
+let rounds_place : bytes -> u32 -> u32 :=
+  | f place -> match true with
+    | _ when opposite (is_command f) -> place
+    | _ when keeps_host_page f       -> place - clock_wake_at + rounds_host_at
+    | _                              -> place - clock_wake_at + rounds_wake_at
+
+// Whether the program can wait for a connection, as clock_asked has noted.
+let rounds_poll : bytes -> bool :=
+  | f -> match is_command f with
+    | false -> false
+    | true  -> 1 < load_word f st_clock_off
+
+let rounds_next : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f wake at -> (
+    let _ := socket_sleep e f wake at;
+    clock_note e f clock_now_at (clock_read e f at) at
+  )
+
+// Whether what a helper or the host gives has 64 bits. Only a component has a clock that
+// gives its reading, see figure_now.
+let rt_gives_long : bytes -> u32 -> bool :=
+  | f id -> match true with
+    | _ when id = rt_long_divide -> true
+    | _ when id = file_time      -> in_component f
+    | _                          -> exact_gives_word id

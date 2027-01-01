@@ -97,8 +97,8 @@ the monotonic clock and waits until the resulting deadline.
 [`with scope (spawn (future work)).await`](../../tests/next/commands/rest.lyr) when
 the immediate wait is the whole scope. With a
 [worker count](../../tests/next/commands/numbered.lyr), it evaluates that
-expression first and skips the child if control leaves the scope. A command
-with more work in the scope uses [the generator](../generate/program.md).
+expression first and skips the child if control leaves the scope. More work
+in the scope waits [in rounds](#rounds).
 
 For an immediate [join](../../tests/next/commands/batches.lyr) or a
 [race of two or more timers](../../tests/next/commands/deadlines.lyr),
@@ -106,9 +106,9 @@ For an immediate [join](../../tests/next/commands/batches.lyr) or a
 with a single delay. It can then print literal text and return an integer or unit.
 A pair can also return an `ok` containing one.
 A helper can keep literal text across the wait. Its continuation has no drop
-for a string owner on resumption or cancellation. Both command targets
-[refuse such an argument](../../tests/compiler/coda/next/timer_refusals.txt)
-with `unsupported memory` at the argument.
+for a string owner on resumption or cancellation, so a child with
+[such an argument](../../tests/compiler/coda/next/timer_refusals.txt) waits
+[in rounds](#rounds).
 The delay can come from a helper. Lowering follows the checked calls to `pass_time`,
 so the library still decides how to handle negative and very large durations.
 
@@ -120,7 +120,7 @@ ready batch in argument order and returns the results in argument order.
 join carries the previous clock sample and completed results around a loop.
 Each child runs once, on the first sample that reaches its deadline.
 
-Stored tasks and a second suspension in a child use the generator.
+Stored tasks and a second suspension in a child wait [in rounds](#rounds).
 
 For a [`spread` of equal delays](../../tests/next/commands/timers.lyr), starts and
 deadlines have the same order. [spread.lyr](spread.lyr) keeps one deadline per
@@ -142,7 +142,39 @@ join in the [library](../std/next/process.lyr) by following the calls and binder
 The limit and count must be literals. Zero lanes means one and zero jobs means
 no calls. Both paths accept up to 127 active lanes. A lambda without
 captures can sleep and print text with the index, directly or through a helper
-that takes an integer literal and the text. Other cases use the generator.
+that takes an integer literal and the text. Other cases wait [in rounds](#rounds).
+
+## Rounds
+
+The forms above need no state for a task. If a command has tasks that they do not
+take, `next_coda` answers `unsupported rounds`, and `lyr` asks again with a `T` behind
+`PI` or `PJ`. Then each function with `async` has a [state](suspension.md#states-on-one-worker),
+as in a program for a processor, and `main` is polled [in rounds](suspension.md#waits-for-a-time).
+[command_waits.lyr](command_waits.lyr) ends one with a single wait for what comes first:
+
+- A component with connections calls `tcp_next`, which takes the earliest deadline too.
+  If a task has moved on, the deadline is 0, so the call only looks for events.
+- Any other component waits for the clock, and Preview 1 in `poll_oneoff`.
+- A connection that is not ready registers with `tcp_wait` and gives its turn. In each
+  later round `tcp_wait` tells whether it still waits, without a call of the host. A
+  cancellation calls `tcp_forget`.
+
+So any nesting of `join`, `race` and scopes works, with timers, connections and files
+beside each other. A file still comes as a whole in the turn of its task.
+[twice.lyr](../../tests/next/commands/twice.lyr) waits twice in each child.
+[sends.lyr](../../tests/next/commands/sends.lyr) and
+[talks.lyr](../../tests/next/commands/talks.lyr) serve and call in one program:
+
+| Program | WASI | Generator | Rounds |
+| --- | --- | ---: | ---: |
+| `beside` | 0.1 | 26,451 | 5,654 |
+| `beside` | 0.3 | 26,043 | 8,111 |
+| `sends` | 0.2 | 47,378 | 18,112 |
+| `sends` | 0.3 | 44,833 | 16,068 |
+| `talks` | 0.2 | 60,412 | 31,506 |
+| `talks` | 0.3 | 58,445 | 29,641 |
+
+Sizes are in bytes, on 2027-01-01.
 
 ## Connections
 
@@ -176,8 +208,8 @@ A socket call can also race a timer on its right. If the timer wins, the
 command calls `tcp_forget` before the timer continues. This leaves a listener
 available for the [next call](../../tests/next/commands/meeting.lyr).
 These forms take a local listener or a literal address and a port, and a
-pure named callback returning `u32`. The generator handles callbacks that
-suspend again, including [talks.lyr](../../tests/next/commands/talks.lyr).
+pure named callback returning `u32`. Callbacks that suspend again, as in
+[talks.lyr](../../tests/next/commands/talks.lyr), wait [in rounds](#rounds).
 
 ## Functions that can fail
 
