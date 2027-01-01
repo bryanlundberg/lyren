@@ -263,8 +263,10 @@ uncalled loads modes given unread wholes fold share ranges dead line absorb unca
 dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once copies loads inputs fold share ranges callers line
 checks gather checks dead unroll inputs fold dead nest retest nest apart ranges line hoist ahead seek assured dead prune share hoist line cases charges dead
-merge uncalled
+merge uncalled given fold dead line absorb uncalled line loads fold hoist dead line
 ```
+
+The words behind `merge uncalled` are [one more round](late_round.md) over what the others made known.
 
 For x86-64 and aarch64, `aside_x64` or `aside_a64` comes last, since `inputs` takes the new inputs away again.
 
@@ -272,7 +274,7 @@ Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `wr
 
 ### Size of a request
 
-Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request)): read/verify/write = `31×work + 3×start_data`, each pass = `6–40×work` ([passes.lyr](passes.lyr), `move` [can cost more](tails.md#what-a-move-costs); see [small-function credits](reduction.md#request-size)). Single pass fits up to 1,000,000 work; local sequence 202,000; `all` 39,000. Consecutive local passes fuse in [groups](groups.md) (`report` runs one at a time). With `some`, unfinished work returns `some <remaining passes>\n<module bytes>` (most passes split [between functions](groups.md#a-pass-in-several-requests); oversized single passes return `unsupported size`, skipped by [boot](../../lyren/build/native_darwin.md#a-pass-that-is-too-much)).
+Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request)): read/verify/write = `31×work + 3×start_data`, each pass = `6–40×work` ([passes.lyr](passes.lyr), `move` [can cost more](tails.md#what-a-move-costs); see [small-function credits](reduction.md#request-size)). Single pass fits up to 1,000,000 work; local sequence 202,000; `all` about 25,000. Consecutive local passes fuse in [groups](groups.md) (`report` runs one at a time). With `some`, unfinished work returns `some <remaining passes>\n<module bytes>` (most passes split [between functions](groups.md#a-pass-in-several-requests); oversized single passes return `unsupported size`, skipped by [boot](../../lyren/build/native_darwin.md#a-pass-that-is-too-much)).
 
 ### Bounds of numbers
 

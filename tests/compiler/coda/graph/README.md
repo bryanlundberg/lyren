@@ -358,6 +358,13 @@ payloads, arm effects and later readers. The [runs](rewrites.txt) check
 a hit, both misses, wraparound and a bad address on each path. See the
 [proof](../../../../coda/graph/README.md#a-scaled-result).
 
+### One more round
+
+[late_chain](modules/late_chain.coda) hands a number through three functions and
+[longer_chain](modules/longer_chain.coda) through four. After `all` the first one has
+[nothing left](modules/late_chain_after.coda), and the last function of the second one keeps
+its input, see [the round](../../../../coda/graph/late_round.md).
+
 ### Loop entries
 
 [loop_entries](modules/loop_entries.coda) has one loop behind a block and behind a switch,
