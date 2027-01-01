@@ -337,12 +337,15 @@ guard proves the bound in the first arm, and 3 satisfies it in the second.
 | Blocks inside each other | 128 |
 | Steps of one search | 512, or 3,072 with all that the arms of a match say |
 | Steps of all searches of a unit, 16 more for each session | 23,040 |
+| Of those, what each declaration gives back before its own searches | 3,072 |
 | Of those, before a question with a check is left open | 6,144 |
 | Variables, terms and facts of a session | [Those of Tono](../../tono/README.md#limits) |
 
 A question past a limit is open. The count of all searches keeps the filter from running
 out of the instructions that its [memory](../bootstrap/b0/README.md#memory) pays for.
-So a place may stay open only because earlier declarations spent the searches. Where no
+A declaration that takes no more than its share is proved wherever it stands, also behind
+[many others](../../tests/next/refusals/proof_shares.lyr). Only one that takes more can find
+the searches spent, by itself or by others like it. Where no
 check stands in for its proof the unit ends with `limit proofs` and not with a missing
 guard, see [proof_budget](../../tests/next/refusals/proof_budget.lyr). A question that a
 search finished stays refused, see [the late index](../../tests/next/refusals/proof_budget_late.lyr).
