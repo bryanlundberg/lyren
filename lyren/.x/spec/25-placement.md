@@ -247,6 +247,69 @@ no effect or hidden heap permission to the source.
 [Backing cases](../tests/evaluation/units/backing.lyr) distinguish quota,
 physical refusal, publication and the layout observed across a move.
 
+### Providers in a program
+
+Keep `provider` as the type of `arena n`. A program supplies an ordinary
+[implicit dictionary](18-interfaces.md#one-operation-one-name) for its
+own type. The target protocol in `env.core.mem` is `serves`. A schematic
+declaration follows. The region `r` is fresh for each loan.
+
+```lyren
+let {pub} serves :=
+  | p -> (
+    reserve : ref {r} p -> layout -> result (reservation {r}) oom / state r,
+    release : ref {r} p -> reservation {r} -> () / state r,
+  )
+```
+
+Use the same dictionary for `alloc`, [`mem.reserve`](43-operations.md#blocks-of-a-provider)
+and explicit collection providers. Select it once. A grant retains that
+binding and the provider instance through release. An ambient change or
+a different dictionary in the receiving module cannot redirect it.
+A statically known instance can use direct calls with no tag or lookup.
+
+* `with alloc p` borrows its evaluated provider shared. A temporary provider
+  lasts through the body and cleanup. Returning `arena n` by value before
+  borrowing it is valid. Move its state into the destination. Returning a
+  loan or a block backed by a local provider is a lifetime error.
+* The two methods may use state confined to this provider and its
+  backing. They must be total, with neither suspension, unhandled
+  failure, implicit allocation nor reentry into the same provider.
+  A refusal is `err oom`. The allocation operation keeps its ordinary
+  row. The provider's internal state does not add another public effect.
+  Parallel requests require the [same atomicity](29-concurrency.md#what-tasks-share-with-their-surroundings)
+  as for the built-in arena.
+* A `reservation {r}` is a sealed, single-use claim on uninitialized,
+  exclusive storage of the requested layout. It cannot be made from an
+  address or a count. The library alone binds a successful reservation
+  to the requesting provider as an [owned block](43-operations.md#blocks-of-a-provider).
+  Check that the layout of each successful return equals the request.
+  Refuse the dictionary if the equality or lifetime cannot be established.
+* To delegate, `mem.backing shape outer` requests a block from an explicit
+  outer provider and packages that duty in a reservation. The outer loan
+  must last at least as long as the reservation. Its failure is `err oom`.
+  `mem.release_backing ticket` consumes the reservation and returns the
+  block to that outer provider. Both use the state of the named backing.
+  A method that decides against a grant after obtaining a ticket must
+  release it. At final release the original dictionary receives the ticket
+  once, after payload cleanup. No implicit retry or fallback is permitted.
+
+For example, a provider that owns its backing can pass the request on
+unchanged. A limit or counter can be checked before the call.
+
+```lyren
+let pool := new provider
+
+let {pooled : serves pool} := (
+  reserve := (| (pool outer) shape -> mem.backing shape outer),
+  release := (| _ ticket -> mem.release_backing ticket),
+)
+```
+
+The checker currently knows only the built-in provider. See the
+[protocol cases](../tests/ownership/resources/blocks.lyr) and
+[#10015](https://github.com/lyren-lang/lyren/issues/10015).
+
 ## Destination passing
 
 An initialization destination is exclusive, aligned, sufficiently large,

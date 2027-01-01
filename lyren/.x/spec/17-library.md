@@ -127,14 +127,14 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.array` | `array`, `slice`, `vec` |
 | `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
 | `env.core.effect` | `effect`, `log`, `state`, `fail`, `diverge`, `attempt` |
-| `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range` |
+| `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range`. Target also [`stack_full`](31-cost.md#logical-stack-charges) |
 | `env.core.io` | `print`, `println`, `debug` |
 | `env.core.lazy` | `lazy` |
-| `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear` |
+| `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear`. Target also [`serves`, `reservation`](25-placement.md#providers-in-a-program) |
 | `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
 | `env.core.option` | `option`, `some`, `none` |
-| `env.core.path` | `path`, `transport`, `ua`, `glue`, `unglue` |
-| `env.core.proof` | `refl`, `elim`, `refine`, `decide`, `yes`, `no` |
+| `env.core.path` | `path`, `transport`, `ua`, `glue`, `unglue`. `env.std.proof.path` re-exports the same `transport` |
+| `env.core.proof` | `refl`, `elim`, `refine`, `decide`, `yes`, `no`. Target also [`cast`](27-transport.md#reindexing-a-value) |
 | `env.core.ptr` | `ptr`, `ptr_mut`, `unsafe` |
 | `env.core.reflect` | `derive` |
 | `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |

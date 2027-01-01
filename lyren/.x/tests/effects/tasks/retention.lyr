@@ -292,21 +292,110 @@ let spread_jobs := (
   ),
 )
 
-// two_additions supplies an explicit continuation store for down. Save one
-// pending addition per recursive step. Its two reserved slots exclude the active
-// state and the cleanup reserve. A third request raises fail oom before descent.
+// Naming the child must not change the verdict of EFF.TASK.885.
+let retained_by_name := (
+  id := "EFF.TASK.867",
+  source := raw """
+    let down : u32 -> u32 / async, diverge :=
+      | 0 -> 0
+      | n -> (
+        let later := future (down (n - 1));
+        1 + later.await
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := recursive_frame,
+    at := (line := 5, text := ".await"),
+    message := "The next state is still held by value across this addition.",
+  ),
+)
+
+// The callee takes the scope requirement through a function argument.
+let indirect_submission := (
+  id := "EFF.TASK.868",
+  environment := one_slot,
+  source := raw """
+    let submit : u32 -> () / async :=
+      | n -> (
+        let _ := spawn (future n);
+        ()
+      )
+
+    let twice : (u32 -> () / async) -> () / async :=
+      | f -> (
+        f 1;
+        f 2
+      )
+
+    let main : () -> () / async :=
+      | () -> with scope 2
+        twice submit
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := task_capacity,
+    at := (line := 15, text := "twice submit"),
+    message := "The callback leaves one child on each call even with two workers.",
+  ),
+)
+
+let retired_through_callback := (
+  id := "EFF.TASK.869",
+  environment := one_slot,
+  source := raw """
+    let submit : u32 -> () / async :=
+      | n -> (
+        let job := spawn (future n);
+        let _   := job.await;
+        ()
+      )
+
+    let twice : (u32 -> () / async) -> () / async :=
+      | f -> (
+        f 1;
+        f 2
+      )
+
+    let main : () -> () / async :=
+      | () -> with scope 2
+        twice submit
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+    observation := "The callback peaks at one and leaves zero children.",
+  ),
+)
+
+// Each invocation has fresh quota and enough backing. The parent lives
+// outside that quota. The third box fails before the base case runs.
 let bounded_store := (
   id := "EFF.TASK.898",
-  environment := two_additions,
   source := raw """
-    let down : u32 -> u32 / async, diverge, fail oom :=
-      | 0 -> 0
-      | n -> 1 + (future (down (n - 1))).await
+    let env.core.(
+      effect.(attempt, diverge, fail),
+      failure.(oom),
+      mem.(alloc, arena, box),
+      num.(u32),
+      result.(err, ok),
+      task.(async, future),
+    )
 
-    let run : u32 -> u32 / async, diverge :=
-      | n -> match with attempt (down n) with
-        | ok x  -> x
-        | err _ -> 99
+    let down : u32 -> u32 / async, diverge, alloc, fail oom :=
+      | 0 -> 0
+      | n -> (
+        let later := box (future (down (n - 1)));
+        1 + later.await
+      )
+
+    let run : u32 -> u32 / async, diverge, alloc :=
+      | n -> with alloc (arena 2)
+        match with attempt (down n) with
+          | ok x  -> x
+          | err _ -> 99
 
     let main :=
       | () -> (run 0, run 1, run 2, run 3, run 2)
@@ -314,7 +403,7 @@ let bounded_store := (
   check := (
     status := pending,
     verdict := accept,
-    observation := "After a refusal both slots are free for the next invocation.",
+    observation := "Two child frames fit. The third request fails before descent.",
   ),
   execute := (status := pending, value := "(0, 1, 2, 99, 2)", native := pending),
 )

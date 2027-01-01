@@ -148,6 +148,23 @@ Each rule follows solely from published types and CFG edges, never callee bodies
 
 See [paths](../tests/ownership/borrows/paths.lyr), [results](../tests/ownership/borrows/results.lyr), [given](../tests/ownership/borrows/given.lyr), [held](../tests/ownership/borrows/held.lyr), [tasks](../tests/ownership/borrows/tasks.lyr), [parts](../tests/ownership/borrows/parts.lyr), [elements](../tests/ownership/borrows/elements.lyr), [passed](../tests/ownership/borrows/passed.lyr), [stores](../tests/ownership/borrows/stores.lyr), [bodies](../tests/ownership/borrows/bodies.lyr), [payloads](../tests/effects/failure/payloads.lyr), [raised](../tests/effects/failure/raised.lyr) and [captures](../tests/effects/failure/captures.lyr).
 
+### Loans across delayed calls
+
+A partial application can move a fresh owner into a borrowing input's
+capture. Supplying an existing loan, even one returned by `view (box 40)`,
+keeps only that loan. It cannot extend the origin. If the completed call
+can lend a captured owner in its result, the owner survives through the
+enclosing expression of that call under the same rule as a direct call.
+Otherwise it ends after the callee, or with the uncalled function.
+See [retained inputs](../tests/ownership/borrows/unnamed_kept.lyr).
+
+Treat the body of a lazy argument like the body of a future. Only running
+the body can create its locals. An unforced argument never creates them.
+Suspension keeps live owners through cancellation cleanup. Neither a
+successful result nor a failure can lend a body-local owner beyond that
+body. Strict captures keep their own lifetimes.
+See the [delayed cases](../tests/ownership/borrows/tasks.lyr).
+
 ### Evidence across mutation
 
 Proofs about [immutable observations](10-elaboration.md#runtime-indices) persist for their context; a separate static judgment links a place at a program point to the value a legal load would return (mutable places never appear as live type indices).

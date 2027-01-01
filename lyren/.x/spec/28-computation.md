@@ -321,13 +321,69 @@ let skip : u32 -> u32 / async, diverge :=
 
 `down` retains a pending addition per frame and is rejected (a decreasing argument or `down 5` supplies no storage). `skip` reuses one frame across self/mutual transitions by preparing new inputs once and proving before overwriting that no loan, pin, handler, wake or cleanup needs the old frame (tail position alone is insufficient; checked non-tail transforms preserving suspension observations are allowed; optional inlining cannot decide validity).
 
+Follow the retained state through a local name, a returned value, a closure
+and each input of `join`, `race` or `spawn`. Naming the future in `down` and
+then awaiting it retains the same edge. Moving it to a scope changes the
+owner of the state. The scope must still exhibit finite storage for it.
+Trace only states that can coexist. Constructing a future and dropping it
+unpolled needs room for the captures, without an active recursive call.
+
 Alternatively, store continuations in explicit finite-layout slots, charging slots to their provider and active polling stack [separately](31-cost.md#composition) (same for [task storage](29-concurrency.md#scope-requirements)):
 
 - Proved fit in reserved slots adds no allocation effect.
 - Bounded stores without that proof require typed refusal before installing the next state, reserving space to report refusal and run cleanup (exact fit including reserve succeeds).
 - Growing stores contribute their actual requests (typically [`alloc, fail oom`](25-placement.md#storage-in-contracts)); no row alone supplies storage or changes layout.
 
-Giving `down` two slots for pending additions (plus active state and cleanup reserve) with `fail oom` lets `down 2` return `2`, while `down 3` fails on the third request before entering `down 0` without running either pending addition. See [retention cases](../tests/effects/tasks/retention.lyr).
+### Boxed futures
+
+Use the ordinary owning indirection at a recursive edge
+([#10069](https://github.com/lyren-lang/lyren/issues/10069)).
+
+```lyren
+let env.core.(
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, box),
+  num.(u32),
+  task.(async, future),
+)
+
+let depth : u32 -> u32 / async, diverge, alloc, fail oom :=
+  | 0 -> 0
+  | n -> (
+    let later := box (future (depth (n - 1)));
+    1 + later.await
+  )
+```
+
+The box holds one complete child frame. The parent retains a handle and
+its own pending addition. Compute the child's layout with the same cut
+at the next box. An inline cycle elsewhere is still an error. Apply the
+[ordinary box request](25-placement.md#backing-storage) once, after capture
+and before the first poll. On refusal drop the evaluated captures once
+without entering the child.
+
+For a box of a future the canonical [awaitable](#awaitable-values) consumes
+the box and polls its contents in place. It retains the handle through
+quiescence and cleanup, then releases it once, also on failure or
+cancellation. The output and latent row are those of the inner future.
+The same representation is a valid child of `join`, `race` or `spawn`.
+There is no implicit unboxing into the parent's frame, second allocation
+or recursive search through boxes. A box alone covers no extra
+[task registrations](29-concurrency.md#task-slots).
+
+With a fresh two-slot arena, sufficient backing and room to poll and
+clean up, `depth 2` returns 2. At 3 the third request fails before
+`depth 0` runs. Neither addition runs. Release does not promise a refund
+of an arena's quota. See the [retention cases](../tests/effects/tasks/retention.lyr).
+
+In [process](../../std/next/process.lyr) box the recursive input to
+`join` in both `linked` and `lanes` when their lengths are dynamic.
+Keep the concurrent pipeline and the requested degree of overlap. A
+fixed pool that serializes peers waiting for one another can deadlock.
+This requires `alloc, fail oom` also on `spread` and its lane builder.
+The current unboxed definitions need migration before enforcing the
+cycle check on named futures.
 
 ### Awaitable values
 

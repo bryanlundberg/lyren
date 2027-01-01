@@ -100,3 +100,93 @@ let released_twice := (
     message := "The first release took b.",
   ),
 )
+
+// Chapter 25, Providers in a program. Move the state before borrowing it.
+let returned_provider := (
+  id := "MEM.RES.071",
+  source := raw """
+    let make : u32 -> provider :=
+      | n -> arena n
+
+    let main :=
+      | () -> with attempt
+        let r := make 1
+        with alloc r
+          let (box n) := box (u32 7)
+          n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 7", native := pending),
+)
+
+// Delegation uses the enclosing field even when another arena is active.
+let supplied_pool := (
+  id := "MEM.RES.072",
+  source := raw """
+    let pool := new provider
+
+    let {pooled : serves pool} := (
+      reserve := (| (pool outer) shape -> mem.backing shape outer),
+      release := (| _ ticket -> mem.release_backing ticket),
+    )
+
+    let main :=
+      | () -> with attempt
+        let p := pool (arena 1)
+        with alloc (arena 0)
+          with alloc p
+            let (box n) := box (u32 7)
+            n
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "ok 7", native := pending),
+)
+
+// A backing refusal reaches the caller even with quota in the ambient arena.
+let refused_pool := (
+  id := "MEM.RES.073",
+  source := raw """
+    let pool := new provider
+
+    let {pooled : serves pool} := (
+      reserve := (| (pool outer) shape -> mem.backing shape outer),
+      release := (| _ ticket -> mem.release_backing ticket),
+    )
+
+    let main :=
+      | () -> with attempt
+        let p := pool (arena 0)
+        with alloc (arena 1)
+          with alloc p
+            let (box n) := box (u32 7)
+            n
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "err oom", native := pending),
+)
+
+let release_cannot_wait := (
+  id := "MEM.RES.074",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pool := new provider
+
+    let {pooled : serves pool} := (
+      reserve := (| (pool outer) shape -> mem.backing shape outer),
+      release := (
+        | _ ticket -> (
+          give_turn ();
+          mem.release_backing ticket
+        )
+      ),
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := effect,
+    at := (line := 9, text := "give_turn"),
+    message := "Provider release must finish without suspending.",
+  ),
+)

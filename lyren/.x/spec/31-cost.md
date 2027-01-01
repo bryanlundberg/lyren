@@ -224,7 +224,7 @@ for depth, and any result kept for the second call counts in its live K.
   the decrease needs its own argument. A certified tail transfer, including
   a mutual one, adds zero. Prove that no pending work or borrowed storage
   requires the old frame and that the convention guarantees reuse (R044).
-* Apply the target profile's schedule to the bound. If the resulting peak
+* Apply the [logical schedule](#logical-stack-charges) to the bound. If the resulting peak
   fits the published allowance at entry, include it in the caller's peak,
   erase the proof and omit the dynamic check. A finite integer domain
   alone need not suffice. A `u64` countdown can retain 2^64 − 1 frames
@@ -257,14 +257,48 @@ that reaches `k`.
 
 #### Logical stack charges
 
-Each target profile must publish a default capacity per stack and a
-deterministic schedule in logical bytes. State the allowance for bounded
-regions, the charge for each kind of retained transfer, the size and
-alignment rules for live places, and the reserve for reporting and cleanup.
-Fix the profile, entry capacity and charge sites before optional optimization.
-Record them in interface summaries, artifact identity and replays. A missing
-schedule or incompatible profile blocks execution. Never derive a default
-from available host memory, backend choice or a process stack pointer.
+Profile 1 has a single schedule for checking source, including libraries
+compiled separately. Hosted targets and Wasm start each independent stack
+with 8,388,608 logical bytes. Keep 65,536 bytes of that capacity in reserve,
+leaving **8,323,072** for growth. This is an allowance, with no obligation
+to commit that many bytes at startup. Acyclic fixed storage and machine
+overheads belong in [physical validation](#physical-validation).
+
+* Charge each retained recursive transfer and each retained continuation
+  64 bytes plus its live places. Count the same transfer only once. A
+  certified replacement retains nothing. Charge a runtime-sized stack
+  place at reservation, even outside a cycle, for its rounded size alone.
+* Use the typed program after erasure and before optional optimization.
+  Count each distinct live root in the retained state once, including
+  evaluated operands needed on return and places needed only for loans
+  or cleanup. Exclude transferred inputs, dead roots, static data and
+  storage already charged or supplied elsewhere. A live field retains
+  its containing place. A handle counts without its backing.
+* Round **each root** up to a multiple of eight. Before rounding, use
+  scalar widths in whole bytes rounded up, one byte for a Boolean, zero
+  for unit and eight per address, index word or owning handle. Count the
+  address and length of a slice. Sum fields in an inline product, multiply
+  by the count in an array and add one tag to the largest payload of a
+  sum. The tag takes the fewest whole bytes that distinguish the variants.
+  Ignore padding, niches, register assignment and physical field order.
+  Unfold transparent wrappers. For a sealed or variable representation
+  require its published logical size function in the same units. A missing
+  size gives no bound and cannot be guessed from the host ABI.
+
+For example, a `u16` countdown retaining seven `u64` values in one product
+needs at most 65,535 × 120 = 7,864,200 bytes. Eight take 65,535 × 128 =
+8,388,480, which exceeds the allowance. With no live payload exactly
+130,048 transfers of 64 bytes fit. See the
+[profile cases](../tests/ownership/resources/depth.lyr) and
+[#10014](https://github.com/lyren-lang/lyren/issues/10014).
+
+Fix the schedule, charge sites and default entry requirements in the
+interface. Record actual capacity in the artifact identity and replay.
+A board descriptor or explicit room selection may supply a different
+capacity. Recheck elided charges and the reserve there. Reject the image
+if a required fit cannot be established. Extra room affects dynamic
+refusals without narrowing a published row. A missing or incompatible
+schedule blocks execution. Never infer capacity from available host memory.
 
 Use this [capacity protocol](30-execution.md#panic-free-safe-code).
 

@@ -337,3 +337,101 @@ let pattern_behind_loan := (
   ),
   execute := (status := pass, value := "33", native := pass),
 )
+
+// Retaining an already borrowed value cannot turn the loan into an owner.
+let held_view := (
+  id := "MEM.BORROW.748",
+  source := raw """
+    let env.core.(mem.(box, ref), num.(u32))
+
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) n -> a + n
+
+    let view : ref (box u32) -> ref (box u32) :=
+      | b -> b
+
+    let main :=
+      | () -> (
+        let f := add (view (box 40));
+        f 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 11, text := "box 40"),
+    message := "The box lent by view ends with the initializer.",
+  ),
+)
+
+// Completing the call releases the held owner before the next step.
+let held_until_call := (
+  id := "MEM.BORROW.749",
+  law := "R148",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let add : ref file -> u32 -> u32 / log :=
+      | (file a) n -> (
+        log "in";
+        a + n
+      )
+
+    let main :=
+      | () -> (
+        let f := add (file 40);
+        log "ready";
+        let n := f 2;
+        log "done";
+        n
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    trace := ("ready", "in", "closed", "done"),
+    native := pending,
+  ),
+)
+
+// Without a call the owner ends with the function value.
+let held_without_call := (
+  id := "MEM.BORROW.750",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let add : ref file -> u32 -> u32 / log :=
+      | (file a) n -> (
+        log "in";
+        a + n
+      )
+
+    let main :=
+      | () -> (
+        let f := add (file 40);
+        log "done"
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, trace := ("done", "closed"), native := pending),
+)

@@ -95,6 +95,46 @@ side still owns its evaluated input and must discharge it on the failure
 path. Work already admitted remains with the scope. See the
 [capacity cases](../tests/effects/tasks/retention.lyr).
 
+### Task slots
+
+A slot is the scope's capacity for one admitted child through retirement.
+Infer the reservation from the checked program. A build may cap it per
+scope, in whole slots ([#10249](https://github.com/lyren-lang/lyren/issues/10249)).
+There is no slot count in the source. In particular, `with scope 1` can
+host two live children. The build limit can only reject a reservation.
+It cannot change the row, insert a wait or authorize a heap request.
+
+For each incoming scope identity, publish the peak additional live slots
+`H` and the change `D` at each exit in the interface, with the handle
+identities consumed or returned. Keep this contract on function values.
+Compose a path through A then B as follows.
+
+```text
+D = D_A + D_B
+H = max(H_A, D_A + H_B)
+```
+
+Submission adds one. A proved retirement subtracts one, including for a
+job received from the caller. Count it against that job exactly once.
+Keep distinct exits through cleanup and apply B only to exits that reach
+it. Take the maximum over feasible paths. Include obligations of children
+that can coexist, without assuming an early poll. An inner scope reserves
+its own slots and retires them before returning. Its bytes still count
+towards the enclosing storage peak.
+
+For reserved slots, check the incoming count plus the peak at the call
+or submission against the limit, inclusively. Prove the actual byte
+capacity, alignment and lifetime of the chosen places as well. Reuse
+across different child types requires space for either layout. A capacity
+limit supplies no proof of termination or bound on a growing cycle.
+An explicit store must cover the registration, terminal report and cleanup
+as well as the frame. Boxing only the frame leaves the slot count intact.
+
+In [EFF.TASK.894–896](../tests/effects/tasks/retention.lyr), `one_slot`
+and `two_slots` are build limits of one and two. Two calls with
+`(H, D) = (1, 1)` need two slots. With `(1, 0)` they need one, including
+through an imported helper or a function argument.
+
 ## Workers
 
 A worker is one thread of execution with a loop, a heap, ready tasks and host
@@ -106,7 +146,7 @@ what may cross.
 | Work | Where it runs | What has to cross |
 | --- | --- | --- |
 | A future under `join` or `race` | On the worker that awaits it | Nothing |
-| A task of `spawn` | On a worker that its scope chooses once, before the first poll | Its captures and its result |
+| A task of `spawn` | On a worker that its scope chooses once, before the first poll | Its captures, result and escaping failure payloads |
 
 * A task stays on its worker from the first poll until it is quiescent. No
   executor takes over a task that has begun. So the check at `spawn` is enough,

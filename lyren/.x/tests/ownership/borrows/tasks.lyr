@@ -469,3 +469,125 @@ let spawned_callback_loan := (
     message := "The callback in t borrows a cell that cannot be shared.",
   ),
 )
+
+// The losing future drops its lender during cancellation, before race publishes.
+let future_lender_cancelled := (
+  id := "MEM.BORROW.752",
+  law := "R011",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+      task.(async, future, race),
+    )
+
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let view : ref file -> ref file :=
+      | f -> f
+
+    let slow : ref file -> u32 / async, log :=
+      | (file n) -> (
+        log "in";
+        give_turn ();
+        give_turn ();
+        log "out";
+        n
+      )
+
+    let main :=
+      | () -> (
+        let f := future (slow (view (file 3)));
+        let g := future (
+          give_turn ();
+          u32 4
+        );
+        let n := (race (f, g)).await;
+        log "done";
+        n
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("in", "closed", "done"), native := pass),
+)
+
+// A loan of the body's own file cannot cross the await.
+let future_lender_escapes := (
+  id := "MEM.BORROW.753",
+  law := "R012",
+  source := raw """
+    let env.core.(
+      mem.(ref),
+      num.(u32),
+      task.(future),
+    )
+
+    let file := new u32
+
+    let view : ref file -> ref file :=
+      | f -> f
+
+    let read : ref file -> u32 :=
+      | (file n) -> n
+
+    let main :=
+      | () -> (
+        let f := future (view (file 3));
+        read f.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 17, text := "file 3"),
+    message := "The loan outlives the future's local file.",
+  ),
+)
+
+// The right operand's file is made only on demand and ends before force returns.
+let lazy_lender := (
+  id := "MEM.BORROW.754",
+  law := "R152",
+  source := raw """
+    let env.core.(
+      bool.(bool, false, true),
+      effect.(log),
+      lazy.(lazy),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let view : ref file -> ref file :=
+      | f -> f
+
+    let read : ref file -> u32 :=
+      | (file n) -> n
+
+    let pick : bool -> lazy (u32 / log) -> u32 / log :=
+      | true x  -> (
+        log "ask";
+        let n := force x;
+        log "done";
+        n
+      )
+      | false _ -> 0
+
+    let main :=
+      | () -> pick false (read (view (file 2))) + pick true (read (view (file 3)))
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, trace := ("ask", "closed", "done"), native := pending),
+)

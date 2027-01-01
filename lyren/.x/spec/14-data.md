@@ -100,11 +100,31 @@ For `n` bytes, boundary `i` holds at `0`, `n`, or any byte not in `0x80..0xBF` (
 
 Hole-free literals (including empty, raw, multiline) default to `ref str` over immutable program storage (zero allocation); expecting an owner makes an independent `str` (use `str.of : ref str -> str / alloc, fail oom` to own a view; owners coerce to `ref str`, never vice versa). Outside [templates](#templates), any interpolated literal constructs an owner requiring `alloc, fail oom` plus hole effects (`show : u32 -> str / alloc, fail oom` can return `"${n}"`; bare `u32 -> str` cannot; check rows before folding/destination-passing/inlining; see [storage contracts](25-placement.md#storage-in-contracts)).
 
-An owner made of a hole-free literal starts on the program storage of its text. It asks its provider when it grows, never when it is made, so a provider without room still takes it. Its row has `alloc, fail oom` all the same, so a hole that is added later changes no signature. A literal without text owns nothing: `""`, `raw ""` and a multiline literal without lines or with one empty line are pure, also as owners. So a handler that found no room can always answer with one ([cases](../tests/ownership/text/construction.lyr)).
+A hole-free owner starts on immutable program storage, independent of the
+active provider. Creating it consumes no quota, including under `arena 0`.
+The first operation requiring writable storage must obtain it before
+writing. It may never mutate the literal or another owner's bytes.
+A nonempty owned literal still has `alloc, fail oom` in its contract so
+adding a hole preserves that signature. Determine emptiness from the
+decoded literal, before folding. `""`, `raw ""` and a multiline literal
+without lines or with one empty line are pure owners. An ordinary call
+such as `str.of ""` keeps its declared row.
+See [MEM.TEXT.085–087](../tests/ownership/text/construction.lyr).
 
 Evaluate holes once left to right, retaining rendered data, then check full UTF-8 byte length without wraparound and request one byte-aligned allocation (empty results make no allocation request and still move as owners; overflow/refusal raises `fail oom`). Apply [partial initialization](25-placement.md#destination-passing), publishing only on success (failed args never invoke consumers or write prefixes, while earlier hole effects stand; fusion preserves provider requests/refusals; see [`construction.lyr`](../tests/ownership/text/construction.lyr)). Logging, patterns, comparisons, and hole rendering read owners by shared loan (explicit consuming calls inside holes still consume; value moves follow [copying](21-resources.md#copying)).
 
-An owned text ends with the provider that served it, as a [box](21-resources.md#placement-and-costs) does. That holds for an interpolated literal, for `str.of` and for every other operation that makes one, since each asks the nearest provider for its bytes. An arena can then keep the bytes itself and give all of them back at once. So reject a text that may leave `with alloc r`, in a result, a failure or a place that lives longer. A use that only reads the text stays inside, as `println "${n}"` and `str.len "${n}"` do. Build a text that has to leave under the provider that is to own it:
+A text that may hold storage from a provider cannot outlive it, just
+like a [box](21-resources.md#placement-and-costs). Track the origin
+through moves, fields, success and failure. An interpolated literal and
+`str.of` can both acquire such storage. Reject either escaping a local
+arena even if an optimizer could precompute its bytes. A scope selecting
+a provider does not shorten the life of that provider or retag earlier
+owners. An unchanged hole-free literal can leave. A subsequent growth
+must obey the lifetime of the provider that serves it.
+
+Reading `str.len "${n}"` inside the arena may return the length.
+Build a text that has to leave under its intended provider, as in these
+[arena cases](../tests/ownership/text/served.lyr).
 
 ```lyren
 let env.core.(
