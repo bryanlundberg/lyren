@@ -1,0 +1,135 @@
+// The wait of a task for the standard input, which `pour_input` with `async` asks for. Only a
+// program whose tasks wait in rounds of clocks.lyr has another one to go on meanwhile. With
+// none the read itself waits. Behind the wait the read has what it asks for at once, and a
+// task that is given up before has taken nothing.
+//
+// A program for a processor puts descriptor 0 into the table of net_waits.lyr. A command of
+// WASI Preview 1 keeps a word for the round at rounds_event: 1 if some task waits for the
+// input, and 2 behind a poll that found some.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let input_wanted := 1
+
+let input_there  := 2
+
+// The longest wait of one poll in nanoseconds, a day.
+let input_most_low  := 2485698560
+
+let input_most_high := 20116
+
+// The inputs of the call stand in front of the wait, so they may only be names and numbers.
+// Those of env.std.host are.
+let lower_heard : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when 0 < replay_mode f            -> (unsupported e missing_effect_set at, 0)
+    | _ when in_component f               -> (unsupported e missing_expression at, 0)
+    | _ when opposite (input_plain b arg) -> (unsupported e missing_expression at, 0)
+    | _ when opposite (input_plain b (next_sibling b arg)) ->
+      (unsupported e missing_expression at, 0)
+    | _ when opposite (st_stops f) -> lower_filled b e f fill_input arg at
+    | _ -> (
+      let most := lower_scalar b e f arg at;
+      let wait := ir_empty_block_at e f at;
+      let read := ir_empty_block_at e f at;
+      let _    := host_when e f most wait read;
+      let _    := ir_enter_block f wait;
+      let _    := match is_native f with
+        | true  -> net_waits e f (emit_const32 e f 0 at) net_reads read at
+        | false -> input_turns e f read at;
+      let _ := net_canceled e f at;
+      let _ := ir_enter_block f read;
+      lower_filled b e f fill_input arg at
+    )
+
+let input_plain : bytes -> u32 -> bool :=
+  | b node -> match node_kind b (unwrapped b node) with
+    | 1 -> true
+    | 2 -> true
+    | _ -> false
+
+// Leave this block for `read` once there is input. A cancellation goes on behind this.
+let input_turns : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f read at -> (
+    let look  := ir_empty_block_at e f at;
+    let take  := ir_empty_block_at e f at;
+    let wait  := ir_empty_block_at e f at;
+    let _     := ir_end_jump f look 0 0;
+    let _     := ir_enter_block f look;
+    let place := rounds_event e f at;
+    let found := emit_binary e f op_eq (emit_load32 e f place at)
+      (emit_const32 e f input_there at) at;
+    let _ := host_when e f found take wait;
+    let _ := ir_enter_block f take;
+    let _ := emit_store32 e f place (emit_const32 e f 0 at) at;
+    let _ := ir_end_jump f read 0 0;
+    let _ := ir_enter_block f wait;
+    let _ := emit_store32 e f place (emit_const32 e f input_wanted at) at;
+    let _ := clock_lower e f (emit_const64 e f 4294967295 2147483647 at) at;
+    turn_give_own e f look at
+  )
+
+// End a round of a command of Preview 1 that reads its input with `async`.
+let input_round : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f wake at -> (
+    let both  := ir_empty_block_at e f at;
+    let alone := ir_empty_block_at e f at;
+    let done  := ir_empty_block_at e f at;
+    let place := rounds_event e f at;
+    let _     := host_when e f (emit_load32 e f place at) both alone;
+    let _     := ir_enter_block f alone;
+    let _     := clock_sleep e f wake at;
+    let _     := ir_end_jump f done 0 0;
+    let _     := ir_enter_block f both;
+    let now   := clock_read e f at;
+    let ready := input_poll e f (input_span e f wake now at) at;
+    let two   := emit_const32 e f input_there at;
+    let _     := emit_store32 e f place (emit_binary e f op_mul ready two at) at;
+    let _     := clock_note e f clock_now_at (clock_read e f at) at;
+    let _     := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// How long the poll may take: none behind the time, and at most a day.
+let input_span : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f wake now at -> (
+    let most := emit_const64 e f input_most_low input_most_high at;
+    let none := emit_const64 e f 0 0 at;
+    let left := emit_binary e f op_sub  wake now  at;
+    let long := emit_binary e f op_lt_u most left at;
+    let over := emit_binary e f op_lt_s wake now  at;
+    input_either e f over none (input_either e f long most left at) at
+  )
+
+let input_either : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f test yes no at -> (
+    let mask := emit_binary e f op_sub (emit_const64 e f 0 0 at)
+      (emit_unary e f op_extend_u test at) at;
+    let other := emit_binary e f op_xor yes no at;
+    emit_binary e f op_xor no (emit_binary e f op_and other mask at) at
+  )
+
+// Ask for the input and the clock in one call. Its two subscriptions of 48 bytes and the two
+// events of 32 behind them lie in the empty output buffer, as in figure_poll. An event for
+// the input has the 1 of its subscription in front.
+let input_poll : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let zero  := emit_const32 e f 0 at;
+    let one   := emit_const32 e f 1 at;
+    let sub   := emit_const32 e f file_record at;
+    let _     := emit_fill e f sub zero (emit_const32 e f 160 at) at;
+    let _     := emit_store32 e f sub one at;
+    let _     := emit_store32 e f (emit_const32 e f (file_record + 8)  at) one  at;
+    let _     := emit_store32 e f (emit_const32 e f (file_record + 64) at) one  at;
+    let _     := emit_store64 e f (emit_const32 e f (file_record + 72) at) span at;
+    let event := file_record + 96;
+    let vl    := ir_vlist_push e f sub at;
+    let _     := ir_vlist_push e f (emit_const32 e f event at) at;
+    let _     := ir_vlist_push e f (emit_const32 e f 2     at) at;
+    let _     := ir_vlist_push e f (emit_const32 e f file_told_at at) at;
+    let error := emit_rt_call_n e f host_wait vl 4 1 at;
+    let _     := emit_check e f (emit_binary e f op_eq error zero at) at;
+    emit_binary e f op_or (emit_load32 e f (emit_const32 e f event at) at)
+      (emit_load32 e f (emit_const32 e f (event + 32) at) at) at
+  )

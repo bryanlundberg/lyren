@@ -45,6 +45,7 @@ let net_asks : host_operation -> bool :=
     | op_pour_peer    -> true
     | op_tell_peer    -> true
     | op_pass_command -> true
+    | op_pass_input   -> true
     | _               -> false
 
 // Main keeps the tables.
@@ -105,6 +106,23 @@ let net_round : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Wait at most for a span until a row is ready. The result is how many are, or an error
 // below zero, as after a signal.
 let net_sleep : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f table bytes span at -> match native_on_mac f with
+    | true  -> net_sleep_mac   e f table bytes span at
+    | false -> net_sleep_linux e f table bytes span at
+
+// poll of macOS has the same rows and takes milliseconds. A wait of no time stays one.
+let net_sleep_mac : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f table bytes span at -> (
+    let count := emit_binary e f op_shr_u bytes (emit_const32 e f 3 at) at;
+    let some  := emit_binary e f op_ne span (emit_const64 e f 0 0 at) at;
+    let time  := emit_binary e f op_mul (clock_millis e f span at) some at;
+    let vl    := command_pair e f table count;
+    let _     := ir_vlist_push e f count at;
+    let _     := ir_vlist_push e f time  at;
+    emit_rt_call_n e f host_wait vl 4 1 at
+  )
+
+let net_sleep_linux : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f table bytes span at -> (
     let time  := clock_spanned e f span at;
     let zero  := emit_const32 e f 0 at;
