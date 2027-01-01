@@ -42,6 +42,7 @@ let evaluate_lanes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | shuffles_lanes     -> evaluate_shuffle b v argument at
     | shows_bits         -> evaluate_each b v argument lanes_recoded at
     | reads_bits         -> evaluate_each b v argument lanes_recoded at
+    | recuts_lanes       -> evaluate_recut     b v argument at
     | selects_lanes      -> evaluate_selection b v argument at
     | other_call         -> lacking v lacking_expression at
 
@@ -270,6 +271,90 @@ let change_each : bytes -> single_rule -> (u32, u32) -> u32 -> u32 -> u32 -> u32
         let lane := add_lane v last made at;
         change_each v rule words (value_first v from) lane at
       )
+
+// simd.lanes t v has the bits of v in lanes of t. Wider lanes take several of the old
+// ones, the first of them lowest, and narrower ones are parts of one.
+let evaluate_recut : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v named at -> (
+    let held  := evaluate b v (next_sibling b named) take_consume;
+    let word  := inside_parentheses b named |> word_code b;
+    let width := lane_width word;
+    let from  := value_second v held |> lane_width;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (holds_lanes v held) -> lacking v lacking_expression at
+      | _ when width = 0 -> lacking v lacking_expression at
+      | _ when from = 0  -> lacking v lacking_expression at
+      | _ -> (
+        let count := value_third v held * from / width;
+        let made  := new_value v value_lanes 0 word count at;
+        let first := value_first v held;
+        let _     := match from < width with
+          | true  -> gather_lanes v word (from, width) first made (0, 0) 0 at
+          | false -> split_lanes v word (from, width) first made 0 at;
+        made
+      )
+  )
+
+let lane_width : u32 -> u32 :=
+  | word -> match word with
+    | 58 -> 32
+    | 59 -> 64
+    | _ when integer_word word -> word_bits word
+    | _                        -> 0
+
+// Put the bits of each old lane above those before it, until a new lane is full.
+let gather_lanes :
+  bytes -> u32 -> (u32, u32) -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | v word widths from last sum filled at -> match from with
+    | 0 -> 0
+    | _ when opposite (enter_lane v at) -> 0
+    | _ -> (
+      let (narrow, wide) := widths;
+      let (low, high)    := sum;
+      let part := value_second v from |> value_first v |> low_bits narrow;
+      let now  := match filled < 32 with
+        | true  -> (low + part * power_of_two filled, high)
+        | false -> (low, high + part * power_of_two (filled - 32));
+      let rest := value_first v from;
+      match filled + narrow = wide with
+        | false -> gather_lanes v word widths rest last now (filled + narrow) at
+        | true  -> (
+          let (one, two) := now;
+          let lane := add_lane v last (lane_number v word one two at) at;
+          gather_lanes v word widths rest lane (0, 0) 0 at
+        )
+    )
+
+// A new lane is no wider than an old one and lies in one of its two words, or is all of it.
+let split_lanes :
+  bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v word widths from last taken at -> match from with
+    | 0 -> 0
+    | _ when opposite (enter_lane v at) -> 0
+    | _ -> (
+      let (wide, narrow) := widths;
+      let held := value_second v from;
+      let (low, high) := match taken < 32 with
+        | true  -> (value_first v held / power_of_two taken, value_third v held)
+        | false -> (value_third v held / power_of_two (taken - 32), 0);
+      let lane := add_lane v last (lane_number v word low high at) at;
+      match taken + narrow = wide with
+        | true  -> split_lanes v word widths (value_first v from) lane 0 at
+        | false -> split_lanes v word widths from lane (taken + narrow) at
+    )
+
+// A number of a scalar with these bits. That of a float is no number of two words.
+let lane_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v word low high at -> match word with
+    | 58 -> new_value v value_float low word 0    at
+    | 59 -> new_value v value_float low word high at
+    | _  -> fixed v word low high at
+
+let low_bits : u32 -> u32 -> u32 :=
+  | width word -> match width with
+    | 32 -> word
+    | _  -> word % power_of_two width
 
 // The lane that a numeral names, as a number of its own.
 let evaluate_lane : bytes -> bytes -> u32 -> u32 -> u32 :=

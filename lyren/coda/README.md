@@ -220,6 +220,7 @@ A handler is for Program mode too, see [links.md](links.md).
 | `&`, `\|`, `^` on integer vectors | `vand`, `vor`, `vxor` on each pair of words |
 | `<<`, `>>` on integer vectors | `vshl`, `vshr_u` or `vshr_s` with one shared `i32`; a count that is no numeral takes the scalar `lt_u` guard first |
 | `simd.shuffle` | One `shuffle` if `<= 2` source `v128`s, else several |
+| `simd.lanes t v` | No instruction: a `v128` does not say how wide its lanes are |
 | `simd.bitmask` | Join the masked `vbits` results in lane order, low word first |
 | `simd.any`, `simd.all`, `simd.count_true` comparisons | `vbits` masking unused lanes; [lanes.lyr](lanes.lyr) joins complete mask words with `vor`/`vand` before one `vbits` for `any`/`all`, and pairwise-adds counts for direct `<= 32`-bit comparisons; any other use gives a small `nat`, so only a program has it |
 | `simd.load`, `simd.store` | `load128`/`store128` plus lane-by-lane tail |

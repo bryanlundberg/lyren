@@ -314,6 +314,7 @@ The following operations complement elementwise `+`, `-`, `*` and float `/`.
 | `simd.lane` | literal `< N`, `lanes[A,N]` | `A` |
 | `simd.shuffle` | `M` literals `< 2N`, `lanes[A,N]`, `lanes[A,N]` | `lanes[A,M]` (second input indexed from `N`) |
 | `simd.bits`, `simd.from_bits` | `lanes[f32\|f64,N]` <-> `lanes[u32\|u64,N]` | Bit-preserving cast |
+| `simd.lanes t` | `lanes[S,N]` with `N × bits(S) = M × bits(T)` | `lanes[T,M]`, the same bits, lane 0 lowest on every target |
 | `simd.of_bytes_le`, `simd.of_bytes_be` | `lanes[u8,N × k]` | `lanes[A,N]` for a [k-byte integer](#byte-order-of-lanes) |
 | `simd.bytes_le`, `simd.bytes_be` | `lanes[A,N]` | `lanes[u8,N × k]` |
 

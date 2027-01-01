@@ -32,6 +32,7 @@ gives such a type another name, as for [other types](fragment.md).
 | `simd.lane k v` | Lane `k` as one scalar, for a decimal numeral below `n` | this page |
 | `simd.shuffle (k, ...) v w` | A vector with as many lanes as the tuple has numerals. Each names a lane of `v`, from 0 to `n - 1`, or one of `w` behind them, up to `2 * n - 1` | this page |
 | `simd.bits v`, `simd.from_bits v` | The lanes of a `simd f32 n` as a `simd u32 n` with the same bits, of an `f64` as `u64`, and back | this page |
+| `simd.lanes t v` | The bits of a `simd s n` as lanes of `t`, as many as fill them: `simd.lanes u32 v` of a `simd u8 16` is a `simd u32 4`. Lane zero of either has the lowest bits | [Lanes of another width](#lanes-of-another-width) |
 | `simd.load xs`, `simd.load_unaligned xs` | For a `slice t n` or a loan of one a `simd t n` whose lane `i` is `xs[i]`. It reads those `n` elements and nothing else | chapter 43, the book |
 | `simd.store v xs` | Writes lane `i` of a `simd t n` to `xs[i]`, for a `mut (slice t n)`, and gives `()` | chapter 43 |
 | `simd.count_true m` | How many lanes of a mask are true, a `nat` | the book |
@@ -62,6 +63,19 @@ would shift by 32, which the program has to exclude, as for a
 or count once before using it twice.
 [RUN.LANE.078](../.x/tests/evaluation/lanes/bits.lyr) rotates by 16, 12, 8 and 7 and
 checks all eight lanes after one BLAKE3 G round.
+
+## Lanes of another width
+
+A hash reads words from bytes. `simd.lanes u32 (simd.load xs[i..i + 16])` takes sixteen bytes
+of a `slice u8` with one load and gives the four words that `xs[i] | xs[i + 1] << 8 | ...`
+would give. The order is part of the language and not of the processor: the first narrow
+lane holds the lowest bits of the first wide one, on each target. It costs no instruction.
+
+The first argument names the scalar, as in `stack.array u32 256`, so no annotation is
+needed, and the count follows from the size. Both scalars are integers of 8, 16, 32 or 64
+bits or a strict `f32` or `f64`. Any other is unsupported, and a vector whose bits do not
+fill whole lanes of the new scalar is a type error. `simd.bits` and `simd.from_bits` stay
+the short forms for lanes of one width.
 
 ## Loads and stores
 

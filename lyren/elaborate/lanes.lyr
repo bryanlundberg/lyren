@@ -238,6 +238,7 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
         )
         | shows_bits     -> recoded_lanes b e first false
         | reads_bits     -> recoded_lanes b e first true
+        | recuts_lanes   -> recut_lanes b e first second
         | selects_lanes  -> (
           // select_lanes m x y : by rule R086 the mask has as many lanes as x and y.
           let mask := mask_operand b e first;
@@ -334,3 +335,44 @@ let recoded_lanes : bytes -> bytes -> u32 -> bool -> u32 :=
       | _ -> lanes_of e (coded_scalar e code at) (type_first e ty / lane_span)
         missing_expression at
   )
+
+// simd.lanes t v : simd t m for a simd s n of the same size. Lane zero of either has the
+// lowest bits, so four lanes of u8 make a u32 as four bytes in memory do on a processor
+// that puts the lowest first.
+let recut_lanes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e named node -> (
+    let at     := node_start b named;
+    let scalar := coded_scalar e (word_code b (unwrapped b named)) at;
+    let width  := match scalar with
+      | 0 -> 0
+      | _ -> lane_bits e scalar;
+    let ty := match width with
+      | 0 -> 0
+      | _ -> vector_operand b e node;
+    let held := match ty with
+      | 0 -> 0
+      | _ -> lane_bits e (type_second e ty);
+    let all := type_first e ty / lane_span * held;
+    match true with
+      | _ when has_verdict e   -> 0
+      | _ when width = 0       -> unsupported e missing_expression at
+      | _ when held = 0        -> unsupported e missing_expression (node_start b node)
+      | _ when 0 < all % width -> reject_rule e rule_type at
+      | _                      -> lanes_of e scalar (all / width) missing_expression at
+  )
+
+// The bits of a lane that has all of its bits in memory: an integer of 8, 16, 32 or 64
+// bits, or a strict f32 or f64. Zero for any other.
+let lane_bits : bytes -> u32 -> u32 :=
+  | e scalar -> match type_kind e scalar with
+    | 38 when type_fast e scalar = 0 -> 32
+    | 39 when type_fast e scalar = 0 -> 64
+    | _ -> match integer_form e scalar with
+      | 0 -> 0
+      | form when integer_exact < form + 1 -> 0
+      | form -> match form % integer_signed with
+        | 8  -> 8
+        | 16 -> 16
+        | 32 -> 32
+        | 64 -> 64
+        | _  -> 0
