@@ -36,7 +36,8 @@ says so with a byte 253 and the number of columns in front of the source.
 - A clause whose arrow's line still passes the limit moves its body to
   the next line, one level past that line, and the lines inside the body
   move one level in with it. A body that is a group stays on the arrow's
-  line and breaks like any other group.
+  line and breaks like any other group. A type as a body follows the arrow rules
+  of a declared type, one level past the line that it starts.
 - A group that stays on its line breaks once that line passes the limit.
   Its content, or each component of a product, starts a line one level
   past the line that opened it, and the closing delimiter starts a line
